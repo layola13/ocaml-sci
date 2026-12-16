@@ -91,7 +91,12 @@ type fnctx = {
 
 let fresh_label ctx hint =
   ctx.tmp_counter <- ctx.tmp_counter + 1;
-  Printf.sprintf ".L%s_%s_%d" (sanitize ctx.fsig.fname) hint ctx.tmp_counter
+  (* Test titles are quoted text; sanitizing them can merge distinct
+     names. Use their declaration identity in a private namespace. *)
+  if is_test ctx.fsig then
+    Printf.sprintf ".L.sa.test_tmp.%d.%s.%d" ctx.fsig.fid hint ctx.tmp_counter
+  else
+    Printf.sprintf ".L%s_%s_%d" (sanitize ctx.fsig.fname) hint ctx.tmp_counter
 
 let emit ctx s = Buffer.add_string ctx.buf s; Buffer.add_char ctx.buf '\n'
 

@@ -1,0 +1,22 @@
+@test "meter reading"() -> f64:
+entry:
+    reading = uitofp 11 as f64
+    return reading
+
+@test "meter-reading"() -> f64:
+entry:
+    reading = uitofp 13 as f64
+    return reading
+
+@main() -> i32:
+entry:
+    indoor = call @"meter reading"()
+    outdoor = call @"meter-reading"()
+    indoor_ok = fcmp_eq indoor, 11.0
+    outdoor_ok = fcmp_eq outdoor, 13.0
+    both = and indoor_ok, outdoor_ok
+    br both -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

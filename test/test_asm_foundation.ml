@@ -186,6 +186,26 @@ entry:
 
 
 
+let native_quoted_labels () =
+  let m = Flattener.parse_file "test/fixtures/quoted_function_labels/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let tests = List.filter Syntax.is_test m.Syntax.sigs in
+  if List.length tests <> 2 then failwith "expected two distinct quoted functions";
+  List.iter
+    (fun sig_ ->
+       let label suffix = Printf.sprintf ".L.sa.test_tmp.%d.%s" sig_.Syntax.fid suffix in
+       let check branch suffix =
+         let target = label suffix in
+         if List.length (List.filter (String.equal (target ^ ":")) lines) <> 1 ||
+            not (List.mem (branch ^ " " ^ target) lines) then
+           failwith "the branch and definition must agree on this declaration's temporary"
+       in
+       check "jns" "uitofp_ok.1";
+       check "jmp" "uitofp_done.2")
+    tests
+
+
 let ordinary_fallthrough () =
   let m = parse {|@price(units: i64) -> i64:
 entry:
@@ -1629,6 +1649,7 @@ let () =
         ("repeat-constructed-scalar-names", repeat_constructed_scalar_names)
     | [_; "branch-ret-label"] -> ("branch-ret-label", branch_return_label)
     | [_; "scoped-source-labels"] -> ("scoped-source-labels", scoped_source_labels)
+    | [_; "native-quoted-labels"] -> ("native-quoted-labels", native_quoted_labels)
     | [_; "ordinary-fallthrough"] -> ("ordinary-fallthrough", ordinary_fallthrough)
     | [_; "ordinary-counted-loop"] -> ("ordinary-counted-loop", ordinary_counted_loop)
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
