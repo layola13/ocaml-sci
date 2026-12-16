@@ -1,0 +1,22 @@
+// Single-threaded compare-exchange on one initialized local signed field.
+@main() -> i32:
+entry:
+    record = stack_alloc 8
+    store record+0, 0 as u64
+    store record+0, -17 as i16
+    store record+2, 901 as u16
+    previous, changed = cmpxchg record+0, -17, 29 as i16 seq_cst acquire
+    current = load record+0 as i16
+    neighbor = load record+2 as u16
+    !record
+    before_ok = eq previous, -17
+    updated_ok = eq current, 29
+    neighbor_ok = eq neighbor, 901
+    exchange_ok = and before_ok, changed
+    fields_ok = and updated_ok, neighbor_ok
+    ok = and exchange_ok, fields_ok
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

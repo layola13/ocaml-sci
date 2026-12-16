@@ -1063,6 +1063,19 @@ entry:
   check expanded;
   expect_same_asm direct expanded
 
+let signed_local_cmpxchg () =
+  let m = Flattener.parse_file "test/fixtures/signed_local_cmpxchg/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec exchange = function
+    | "movsx rax, word ptr [rdi]" :: "mov rcx, -17" :: "cmp ax, cx" :: _ -> true
+    | _ :: rest -> exchange rest
+    | [] -> false
+  in
+  if not (exchange lines && List.mem "mov [rdi], dx" lines) then
+    failwith "the local i16 exchange must return a signed old value and compare/write a word"
+
+
 let native_owned_growvec () =
   let m = Flattener.parse_file "test/fixtures/owned_growvec/main.sa" in
   ignore (Compile.verify m);
@@ -1465,6 +1478,7 @@ let () =
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "quoted-store-operand"] -> ("quoted-store-operand", quoted_store_operand)
+    | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
     | [_; "native-owned-growvec"] -> ("native-owned-growvec", native_owned_growvec)
     | [_; "iso-minute-preserves-seconds"] -> ("iso-minute-preserves-seconds", iso_minute_preserves_seconds)
     | [_; "native-program-arguments"] -> ("native-program-arguments", native_program_arguments)

@@ -966,9 +966,15 @@ let emit_function m fsig texts =
           | I32 -> emit ctx (Printf.sprintf "    movsxd rax, %s" addr)
           | I64 | U64 | Ptr | Blob_handle ->
               emit ctx (Printf.sprintf "    mov rax, %s" addr)
+          | I8 | I16 ->
+              emit ctx (Printf.sprintf "    movsx rax, %s %s" (width_suffix cty) addr)
           | _ -> emit ctx (Printf.sprintf "    movzx rax, %s %s" (width_suffix cty) addr));
          load_op ctx "rcx" expected;
-         emit ctx "    cmp rax, rcx";
+         (* Keep the returned signed value extended, but compare at the field width. *)
+         (match cty with
+          | I8 -> emit ctx "    cmp al, cl"
+          | I16 -> emit ctx "    cmp ax, cx"
+          | _ -> emit ctx "    cmp rax, rcx");
          let l_ok = fresh_label ctx "cmpxchg_ok" in
          let l_done = fresh_label ctx "cmpxchg_done" in
          emit ctx (Printf.sprintf "    je %s" l_ok);
