@@ -1349,6 +1349,23 @@ let native_math_log () =
      not (Util.contains asm "    fldln2\n    fld qword ptr [rsp]\n    fyl2x\n    fstp qword ptr [rsp]\n") then
     failwith "natural log must use the shared direct binary64 ABI and ln(2) scale"
 
+let native_math_log1p () =
+  let m = Flattener.parse_file "test/fixtures/native_math_log1p/main.sa" in
+  ignore (Compile.verify m);
+  let name = "sa_math_log1p" in
+  let sig_ = Syntax.find_sig m name in
+  let target = Emit_asm.direct_callable_label name sig_ in
+  let sum = target ^ "_sum" and store = target ^ "_store" in
+  let asm = Emit_asm.emit_asm m in
+  if target = name || Emit_asm.callable_label name sig_ <> name ||
+     not (Util.contains asm ("call " ^ target ^ "\n    movq rax, xmm0\n")) ||
+     not (Util.contains asm
+            ("    btr rax, 63\n    mov rcx, 0x3fd0000000000000\n    cmp rax, rcx\n    ja " ^
+             sum ^ "\n    fld qword ptr [rsp]\n    fyl2xp1\n    jmp " ^ store ^ "\n" ^
+             sum ^ ":\n    fld1\n    fadd qword ptr [rsp]\n    fyl2x\n" ^
+             store ^ ":\n    fstp qword ptr [rsp]\n")) then
+    failwith "log1p must use FYL2XP1 only in its defined range and otherwise log 1+x in extended precision"
+
 let native_math_log10 () =
   let m = Flattener.parse_file "test/fixtures/native_math_log10/main.sa" in
   ignore (Compile.verify m);
@@ -2235,6 +2252,7 @@ let () =
     | [_; "native-math-log2"] -> ("native-math-log2", native_math_log2)
     | [_; "native-math-log10"] -> ("native-math-log10", native_math_log10)
     | [_; "native-math-log"] -> ("native-math-log", native_math_log)
+    | [_; "native-math-log1p"] -> ("native-math-log1p", native_math_log1p)
     | [_; "native-math-circular-inverse"] -> ("native-math-circular-inverse", native_math_circular_inverse)
     | [_; "native-checked-i64"] -> ("native-checked-i64", native_checked_i64)
     | [_; "native-positive-power-fraction"] ->

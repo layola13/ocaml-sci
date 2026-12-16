@@ -1,0 +1,35 @@
+// Normal binary64 values on both sides of the log1p range split.
+// The tiny inputs themselves are representable but 1+x rounds to 1 in f64.
+@extern sa_math_log1p(x: f64) -> f64
+
+@main() -> i32:
+entry:
+    positive = call @sa_math_log1p(1.0)
+    negative = call @sa_math_log1p(-0.5)
+    tiny_pos = call @sa_math_log1p(2.7755575615628914e-17)
+    tiny_neg = call @sa_math_log1p(-2.7755575615628914e-17)
+    zero = call @sa_math_log1p(-0.0)
+    small = call @sa_math_log1p(-0.25)
+    pos_bits = bitcast positive as u64
+    neg_bits = bitcast negative as u64
+    tiny_pos_bits = bitcast tiny_pos as u64
+    tiny_neg_bits = bitcast tiny_neg as u64
+    zero_bits = bitcast zero as u64
+    scaled = fmul small, 1000000.0
+    millionths = fptosi scaled as i64
+    pos_ok = eq pos_bits, 0x3fe62e42fefa39ef
+    neg_ok = eq neg_bits, 0xbfe62e42fefa39ef
+    tiny_pos_ok = eq tiny_pos_bits, 0x3c80000000000000
+    tiny_neg_ok = eq tiny_neg_bits, 0xbc80000000000000
+    zero_ok = eq zero_bits, 0x8000000000000000
+    small_ok = eq millionths, -287682
+    ordinary_ok = and pos_ok, neg_ok
+    tiny_ok = and tiny_pos_ok, tiny_neg_ok
+    small_ok_all = and small_ok, zero_ok
+    both = and ordinary_ok, tiny_ok
+    ok = and both, small_ok_all
+    br ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1

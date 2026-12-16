@@ -54,10 +54,15 @@ let callable_label name = function
 let native_hypot_label = ".Lsa_math_hypot_direct"
 let native_atan2_label = ".Lsa_math_atan2_direct"
 let native_atan_label = ".Lsa_math_atan_direct"
+type native_log_operand =
+  | Log_argument of string
+  | Log_one_plus_argument
+
 let native_logarithms =
-  [ "sa_math_log2", (".Lsa_math_log2_direct", "fld1");
-    "sa_math_log10", (".Lsa_math_log10_direct", "fldlg2");
-    "sa_math_log", (".Lsa_math_log_direct", "fldln2") ]
+  [ "sa_math_log2", (".Lsa_math_log2_direct", Log_argument "fld1");
+    "sa_math_log10", (".Lsa_math_log10_direct", Log_argument "fldlg2");
+    "sa_math_log", (".Lsa_math_log_direct", Log_argument "fldln2");
+    "sa_math_log1p", (".Lsa_math_log1p_direct", Log_one_plus_argument) ]
 
 let uses_plain_binary_extern name ty = function
   | Some { fname; fkind = External;
@@ -2284,16 +2289,36 @@ let emit_builtins m buf =
     e "    ret"
   end;
   List.iter
-    (fun (name, (label, scale)) ->
+    (fun (name, (label, operand)) ->
        if called name && Option.is_some (native_logarithm name (find_sig m name)) then begin
-         (* FYL2X pops the input and multiplies log2(x) by the base
-            conversion constant. Preserve the direct binary64 SA ABI. *)
          e (label ^ ":");
          e "    sub rsp, 16";
          e "    mov [rsp], rdi";
-         e ("    " ^ scale);
-         e "    fld qword ptr [rsp]";
-         e "    fyl2x";
+         (match operand with
+          | Log_argument scale ->
+              e ("    " ^ scale);
+              e "    fld qword ptr [rsp]";
+              e "    fyl2x"
+          | Log_one_plus_argument ->
+              (* abs(x) <= 1/4 stays inside the defined FYL2XP1 interval.
+                 Do not round 1+x first there, since that can erase x.
+                 Else add in x87 precision and use FYL2X on the sum. *)
+              let sum = label ^ "_sum" and store = label ^ "_store" in
+              e "    fldln2";
+              e "    mov rax, rdi";
+              e "    btr rax, 63";
+              e "    mov rcx, 0x3fd0000000000000";
+              e "    cmp rax, rcx";
+              e ("    ja " ^ sum);
+              e "    fld qword ptr [rsp]";
+              e "    fyl2xp1";
+              e ("    jmp " ^ store);
+              e (sum ^ ":");
+              e "    fld1";
+              e "    fadd qword ptr [rsp]";
+              e "    fyl2x";
+              e (store ^ ":"));
+         (* Both forms leave one x87 value; round it to binary64 for XMM0. *)
          e "    fstp qword ptr [rsp]";
          e "    movsd xmm0, qword ptr [rsp]";
          e "    add rsp, 16";
