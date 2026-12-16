@@ -1,0 +1,11 @@
+// Pick the compact local record; the alternate is a valid wider layout.
+[IF false]
+#def Record_SIZE = 24
+#def Record_qty = +0
+#def Record_increment = +16
+[ELSE]
+#def Record_SIZE = 16
+#def Record_qty = +0
+#def Record_increment = +8
+[END_IF]
+#def EXPECTED_TOTAL = Record_increment + 26

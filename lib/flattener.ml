@@ -526,18 +526,71 @@ let register_def ctx ln t =
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:"#def requires NAME = expression" ()
 
+let if_condition_text directive =
+  let rest = String.trim (String.sub directive 3 (String.length directive - 3)) in
+  if Util.ends_with rest "]" then
+    String.trim (String.sub rest 0 (String.length rest - 1))
+  else rest
+
+let literal_if_condition = function
+  | "true" -> Some true
+  | "false" -> Some false
+  | _ -> None
+
+(* A self-contained literal layout choice can select its definitions
+   before the ordinary global definition pass. Leave its control
+   markers for the real expansion pass. Gaps or a different source
+   can mean that an earlier pass removed a macro or expanded an
+   import; don't treat such a region as a choice of only constants. *)
+let literal_layout_defs opener selected lines =
+  let rec gather previous in_selected saw_else defs kept = function
+    | ln :: rest when ln.file = opener.file && ln.lineno = previous + 1 ->
+        let t = String.trim (Util.strip_comment ln.text) in
+        if t = "[END_IF]" then Some (List.rev defs, List.rev (ln :: kept), rest)
+        else if t = "[ELSE]" && not saw_else then
+          gather ln.lineno (not selected) true defs (ln :: kept) rest
+        else if t = "" then gather ln.lineno in_selected saw_else defs (ln :: kept) rest
+        else if starts_word t "#def" then
+          let defs = if in_selected then (ln, t) :: defs else defs in
+          gather ln.lineno in_selected saw_else defs kept rest
+        else None
+    | _ -> None
+  in
+  gather opener.lineno selected false [] [] lines
+
 let collect_defs ctx lines =
-  let out = ref [] in
-  List.iter
-    (fun ln ->
-       let t = String.trim ln.text in
-       if starts_word t "#def" then
-         (* The prepass consumes these lines before the normal line parser
-            can remove comments. Use the same quote-aware comment rule. *)
-         register_def ctx ln (String.trim (Util.strip_comment t))
-       else out := ln :: !out)
-    lines;
-  List.rev !out
+  let rec go depth out = function
+    | [] -> List.rev out
+    | ln :: rest ->
+        let t = String.trim ln.text in
+        let t =
+          if Util.starts_with t "[" || starts_word t "#def" then
+            String.trim (Util.strip_comment t)
+          else t
+        in
+        if starts_word t "#def" then begin
+          register_def ctx ln t;
+          go depth out rest
+        end
+        else if starts_word t "[IF" then begin
+          let choice =
+            if depth = 0 && Util.ends_with ln.file ".sal" && Util.ends_with t "]" then
+              Option.bind (literal_if_condition (if_condition_text t))
+                (fun selected -> literal_layout_defs ln selected rest)
+            else None
+          in
+          match choice with
+          | Some (defs, kept, tail) ->
+              List.iter (fun (line, text) -> register_def ctx line text) defs;
+              go depth (List.rev_append kept (ln :: out)) tail
+          | None -> go (depth + 1) (ln :: out) rest
+        end
+        else if starts_word t "[REP" then go (depth + 1) (ln :: out) rest
+        else if t = "[END_IF]" || t = "[END_REP]" then
+          go (max 0 (depth - 1)) (ln :: out) rest
+        else go depth (ln :: out) rest
+  in
+  go 0 [] lines
 
 let fold_defs ctx text =
   let n = String.length text in
@@ -2134,16 +2187,16 @@ let find_block_end arr start opener closer =
 
 let eval_if_cond ctx tok ~file ~lineno =
   let tok = String.trim tok in
-  if tok = "true" then true
-  else if tok = "false" then false
-  else if Util.starts_with tok "defined(" && Util.ends_with tok ")" then begin
+  match literal_if_condition tok with
+  | Some b -> b
+  | None when Util.starts_with tok "defined(" && Util.ends_with tok ")" -> begin
     let nm =
       String.trim
         (String.sub tok 8 (String.length tok - 9))
     in
     Hashtbl.mem ctx.defs nm
   end
-  else
+  | None ->
     (match Hashtbl.find_opt ctx.defs tok with
      | Some v -> v <> 0L
      | None ->
@@ -2335,13 +2388,7 @@ let rec emit_lines ctx ~depth lines =
            i := stop + 1)
     end
     else if starts_word t "[IF" then begin
-      let rest = String.trim (String.sub t 3 (String.length t - 3)) in
-      let rest =
-        if Util.ends_with rest "]" then
-          String.trim (String.sub rest 0 (String.length rest - 1))
-        else rest
-      in
-      let cond = eval_if_cond ctx rest ~file:ln.file ~lineno:ln.lineno in
+      let cond = eval_if_cond ctx (if_condition_text t) ~file:ln.file ~lineno:ln.lineno in
       (* locate ELSE / END_IF at this nesting level *)
       let else_pos = ref None and end_pos = ref None in
       let d = ref 1 and j = ref (!i + 1) in

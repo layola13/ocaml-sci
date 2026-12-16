@@ -687,6 +687,21 @@ let local_module_sidecars () =
     failwith "the ordinary sidecar-backed function must be called in the same ASM module"
 
 
+let conditional_layout_sidecar () =
+  let m = Flattener.parse_file "test/fixtures/conditional_layout_sidecar/main.sa" in
+  ignore (Compile.verify m);
+  let relevant = Array.to_list m.Syntax.insts |> List.filter_map (fun i ->
+    match i.Syntax.body with
+    | Syntax.Alloc { stack = true; size = Syntax.Imm n; _ } -> Some ("size", n)
+    | Syntax.Store { offset; _ } -> Some ("store", offset)
+    | Syntax.Load { offset; _ } -> Some ("load", offset)
+    | Syntax.Op { op = Syntax.Op_eq; b = Some (Syntax.Imm n); _ } -> Some ("expect", n)
+    | _ -> None)
+  in
+  if relevant <> ["size", 16L; "store", 0L; "store", 8L;
+                  "load", 0L; "load", 8L; "expect", 34L] then
+    failwith "only the chosen layout may define size, offsets, and dependent constants"
+
 let native_target_local_import () =
   let source imports =
     let main = {|@main() -> i32:
@@ -1778,6 +1793,7 @@ let () =
     | [_; "word-bitwise-result"] -> ("word-bitwise-result", word_bitwise_result)
     | [_; "in-range-local-fields"] -> ("in-range-local-fields", in_range_local_fields)
     | [_; "local-module-sidecars"] -> ("local-module-sidecars", local_module_sidecars)
+    | [_; "conditional-layout-sidecar"] -> ("conditional-layout-sidecar", conditional_layout_sidecar)
     | [_; "native-target-local-import"] ->
         ("native-target-local-import", native_target_local_import)
     | [_; "module-header-comments"] -> ("module-header-comments", module_header_comments)

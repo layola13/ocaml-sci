@@ -1,0 +1,15 @@
+@main() -> i32:
+entry:
+    record = stack_alloc Record_SIZE
+    store record+Record_qty, 14 as i64
+    store record+Record_increment, 20 as i64
+    qty = load record+Record_qty as i64
+    increment = load record+Record_increment as i64
+    !record
+    total = add qty, increment
+    ok = eq total, EXPECTED_TOTAL
+    br ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1
