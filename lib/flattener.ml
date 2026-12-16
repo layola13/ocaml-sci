@@ -588,7 +588,10 @@ let fold_defs ctx text =
     else if c = '"' then begin
       Buffer.add_char b c; in_q := not !in_q; incr i
     end
-    else if not !in_q && Util.is_ident_start c then begin
+    else if not !in_q && Util.is_ident_start c &&
+            (!i = 0 || not (Util.is_ident_char text.[!i - 1])) then begin
+      (* A definition matches a whole name, not a numeric suffix such
+         as the x10 in 0x10. *)
       let start = !i in
       let j = ref !i in
       while !j < n && (Util.is_ident_char text.[!j] || text.[!j] = '.') do incr j done;
