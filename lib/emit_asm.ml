@@ -451,7 +451,11 @@ let emit_op ctx ?lhs_at_use dst op a b c target_ty =
        load_op ctx "rax" a;
        emit ctx "    movq xmm0, rax";
        emit ctx "    cvttsd2si rax, xmm0";
-       trunc ();
+       (match target_ty with
+        | Some I32 ->
+            (* Keep the signed i32 value in the ordinary word slot. *)
+            emit ctx "    movsxd rax, eax"
+        | _ -> trunc ());
        store_op ctx "rax" dst
    | Op_sitofp ->
        load_op ctx "rax" a;
@@ -951,7 +955,7 @@ let emit_function m fsig texts =
              | Op_fpext -> F64
              | Op_sitofp | Op_uitofp ->
                  (match target_ty with Some t -> t | None -> F64)
-             | Op_fptosi -> I64
+             | Op_fptosi -> if target_ty = Some I32 then I32 else I64
              | Op_bitcast -> (match target_ty with Some t -> t | None -> value_ty_of a)
              | _ -> F64)
           else if op_is_compare op then I1
@@ -968,6 +972,7 @@ let emit_function m fsig texts =
          | Op_trunc, Some ty when is_integer ty -> Hashtbl.replace block_widths dst (`Direct ty)
          (* The explicitly converted layout is known in this block only. *)
          | Op_fptrunc, Some F32 -> Hashtbl.replace block_widths dst (`Local F32)
+         | Op_fptosi, Some I32 -> Hashtbl.replace block_widths dst (`Local I32)
          | Op_fpext, Some F64 ->
              (match a with
               | Reg r when Hashtbl.find_opt block_widths r = Some (`Local F32) ->

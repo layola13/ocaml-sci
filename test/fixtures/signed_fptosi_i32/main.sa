@@ -1,0 +1,20 @@
+@main() -> i32:
+entry:
+    fraction = -7.75
+    whole = fptosi fraction as i32
+    signed_ok = eq whole, -7
+    bits = zext whole as u64
+    bits_ok = eq bits, 4294967289
+    ok = and signed_ok, bits_ok
+    !fraction
+    !whole
+    !signed_ok
+    !bits
+    !bits_ok
+    br ok -> EXPECTED, UNEXPECTED
+EXPECTED:
+    !ok
+    return 0
+UNEXPECTED:
+    !ok
+    return 1

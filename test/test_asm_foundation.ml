@@ -60,6 +60,18 @@ let operator_spelled_register () =
   if uses <> [`Remainder; `Assign] then
     failwith "the opcode and the same-spelled register must remain distinct"
 
+let signed_fptosi_i32 () =
+  let m = Flattener.parse_file "test/fixtures/signed_fptosi_i32/main.sa" in
+  ignore (Compile.verify m);
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  let rec after_conversion = function
+    | "cvttsd2si rax, xmm0" :: "movsxd rax, eax" :: rest -> rest
+    | _ :: rest -> after_conversion rest
+    | [] -> failwith "the i32 conversion must produce a signed word slot"
+  in
+  if not (List.mem "mov rcx, 4294967295" (after_conversion lines)) then
+    failwith "the in-block widening must use the actual i32 source width"
+
 let duplicate_repeat () =
   let line repeat = "@const FILL = repeat:" ^ repeat ^ "\n" in
   let main = "@main() -> i32:\nL_ENTRY:\n    return 0\n" in
@@ -1943,6 +1955,7 @@ let () =
     | [_; "numeric-boundary"] -> ("numeric-boundary", numeric_boundary)
     | [_; "qualified-numeric-defs"] -> ("qualified-numeric-defs", qualified_numeric_defs)
     | [_; "operator-spelled-register"] -> ("operator-spelled-register", operator_spelled_register)
+    | [_; "signed-fptosi-i32"] -> ("signed-fptosi-i32", signed_fptosi_i32)
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "nested-byte-constant"] -> ("nested-byte-constant", nested_byte_constant)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)
