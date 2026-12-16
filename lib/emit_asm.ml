@@ -69,13 +69,21 @@ let uses_plain_binary_extern name ty = function
 let uses_native_hypot = uses_plain_binary_extern "sa_math_hypot" F64
 let uses_native_atan2 = uses_plain_binary_extern "sa_math_atan2" F64
 
-let native_logarithm name = function
+let native_f64_unary specs name = function
   | Some { fname; fkind = External;
            params = [{ pty = F64; pcap = By_value; pnominal = None; _ }];
            return_ty = F64; return_cap = None; return_nominal = None;
            return_fallible = false; is_variadic = false; _ } when name = fname ->
-      List.assoc_opt name native_logarithms
+      List.assoc_opt name specs
   | _ -> None
+
+let native_logarithm = native_f64_unary native_logarithms
+
+let native_circular_inverses =
+  [ "sa_math_asin", (".Lsa_math_asin_direct", true);
+    "sa_math_acos", (".Lsa_math_acos_direct", false) ]
+
+let native_circular_inverse = native_f64_unary native_circular_inverses
 
 let unicode_normalization_name = "sa_unicode_normalize"
 
@@ -139,9 +147,12 @@ let direct_callable_label name callee =
     match native_logarithm name callee with
     | Some (label, _) -> label
     | None ->
-        (match native_checked_i64 name callee with
-         | Some mnemonic -> checked_i64_label mnemonic
-         | None -> callable_label name callee)
+        (match native_circular_inverse name callee with
+         | Some (label, _) -> label
+         | None ->
+             (match native_checked_i64 name callee with
+              | Some mnemonic -> checked_i64_label mnemonic
+              | None -> callable_label name callee))
 
 let emit_native_panic_rax write =
   write "    add rax, 128";
@@ -2283,6 +2294,43 @@ let emit_builtins m buf =
          e "    ret"
        end)
     native_logarithms;
+  let circular_calls =
+    List.filter
+      (fun (name, _) ->
+         Option.is_some (native_circular_inverse name (find_sig m name)) &&
+         called name)
+      native_circular_inverses
+  in
+  if circular_calls <> [] then begin
+    List.iter
+      (fun (_, (label, asin)) ->
+         e (label ^ ":");
+         e (if asin then "    mov eax, 1" else "    xor eax, eax");
+         e "    jmp .Lsa_math_circular_inverse")
+      circular_calls;
+    e ".Lsa_math_circular_inverse:";
+    (* Use the factored complement in extended precision. Taking its
+       nonnegative root preserves the principal quadrant at both endpoints. *)
+    e "    sub rsp, 16";
+    e "    mov [rsp], rdi";
+    e "    fld1";
+    e "    fsub qword ptr [rsp]";
+    e "    fld1";
+    e "    fadd qword ptr [rsp]";
+    e "    fmulp st(1), st(0)";
+    e "    fsqrt";
+    e "    fabs";
+    e "    fld qword ptr [rsp]";
+    e "    test eax, eax";
+    e "    jz .Lsa_math_circular_angle";
+    e "    fxch st(1)";
+    e ".Lsa_math_circular_angle:";
+    e "    fpatan";
+    e "    fstp qword ptr [rsp]";
+    e "    movsd xmm0, qword ptr [rsp]";
+    e "    add rsp, 16";
+    e "    ret"
+  end;
   if called "sa_math_hypot" && uses_native_hypot (find_sig m "sa_math_hypot") then begin
     (* Match the interpreter's expression, including the order of the
        separately rounded operations. This is not a scaled libc hypot. *)

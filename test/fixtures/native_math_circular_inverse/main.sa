@@ -1,0 +1,49 @@
+// Principal circular inverse values, in radians, on the ordinary direct ABI.
+@extern sa_math_asin(x: f64) -> f64
+@extern sa_math_acos(x: f64) -> f64
+
+@micro_radians(angle: f64) -> i64:
+entry:
+    scaled = fmul angle, 1000000.0
+    fixed = fptosi scaled as i64
+    return fixed
+
+@main() -> i32:
+entry:
+    asin_pos = call @sa_math_asin(0.25)
+    asin_neg = call @sa_math_asin(-0.25)
+    acos_pos = call @sa_math_acos(0.25)
+    acos_neg = call @sa_math_acos(-0.25)
+    a = call @micro_radians(asin_pos)
+    b = call @micro_radians(asin_neg)
+    c = call @micro_radians(acos_pos)
+    d = call @micro_radians(acos_neg)
+    a_ok = eq a, 252680
+    b_ok = eq b, -252680
+    c_ok = eq c, 1318116
+    d_ok = eq d, 1823476
+    asin_interior = and a_ok, b_ok
+    acos_interior = and c_ok, d_ok
+    interior = and asin_interior, acos_interior
+    br interior -> endpoints, mismatch
+endpoints:
+    asin_upper = call @sa_math_asin(1.0)
+    asin_lower = call @sa_math_asin(-1.0)
+    acos_upper = call @sa_math_acos(1.0)
+    acos_lower = call @sa_math_acos(-1.0)
+    e = call @micro_radians(asin_upper)
+    f = call @micro_radians(asin_lower)
+    g = call @micro_radians(acos_upper)
+    h = call @micro_radians(acos_lower)
+    e_ok = eq e, 1570796
+    f_ok = eq f, -1570796
+    g_ok = eq g, 0
+    h_ok = eq h, 3141592
+    asin_endpoints = and e_ok, f_ok
+    acos_endpoints = and g_ok, h_ok
+    endpoints_ok = and asin_endpoints, acos_endpoints
+    br endpoints_ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1
