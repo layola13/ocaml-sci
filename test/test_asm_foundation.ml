@@ -201,6 +201,45 @@ entry:
 
 
 
+
+let ordinary_counted_loop () =
+  let m = parse {|@accumulate(limit: i64) -> i64:
+entry:
+    index = 0
+    total = 0
+    jmp head
+head:
+    more = slt index, limit
+    br more -> step, done
+step:
+    !more
+    index = add index, 1
+    total = add total, index
+    jmp head
+done:
+    !more
+    return total
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec section name seen = function
+    | label :: rest when String.starts_with ~prefix:".L" label &&
+                         String.ends_with ~suffix:("." ^ name ^ ":") label ->
+        (List.rev seen, String.sub label 0 (String.length label - 1), rest)
+    | line :: rest -> section name (line :: seen) rest
+    | [] -> failwith ("missing loop label " ^ name)
+  in
+  let _, head, after_head = section "head" [] lines in
+  let condition, step, after_step = section "step" [] after_head in
+  let updates, done_, _ = section "done" [] after_step in
+  let transfers = List.filter (fun line -> String.starts_with ~prefix:"j" line) in
+  if transfers condition <> ["jne " ^ step; "jmp " ^ done_] ||
+     transfers updates <> ["jmp " ^ head] ||
+     List.length (List.filter (String.equal "add rax, rcx") updates) <> 2 then
+    failwith "counted loop must retain its two updates and explicit backedge"
+
 let selected_scalar_width () =
   let m = parse {|@selected(flag: i64) -> i64:
 entry:
@@ -301,6 +340,7 @@ let () =
     | [_; "branch-ret-label"] -> ("branch-ret-label", branch_return_label)
     | [_; "scoped-source-labels"] -> ("scoped-source-labels", scoped_source_labels)
     | [_; "ordinary-fallthrough"] -> ("ordinary-fallthrough", ordinary_fallthrough)
+    | [_; "ordinary-counted-loop"] -> ("ordinary-counted-loop", ordinary_counted_loop)
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
     | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)
     | [_; "stack-argument-alignment"] ->
