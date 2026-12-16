@@ -1,0 +1,5 @@
+#def Bill_SIZE = 8
+#def Bill_offer = +0
+#def Bill_count = +1
+#def Bill_unit = +2
+#def Bill_adjust = +4

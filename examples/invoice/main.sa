@@ -1,0 +1,33 @@
+@import "billing/calc"
+
+@main() -> i32:
+entry:
+    row = stack_alloc Bill_SIZE
+    store row+Bill_offer, 1 as u8
+    store row+Bill_count, 4 as u8
+    store row+Bill_unit, 125 as u16
+    store row+Bill_adjust, -20 as i32
+    with_offer = call @invoice_total(&row)
+
+    store row+Bill_offer, 0 as u8
+    store row+Bill_count, 3 as u8
+    store row+Bill_unit, 80 as u16
+    without_offer = call @invoice_total(&row)
+
+    store row+Bill_count, 0 as u8
+    empty = call @invoice_total(&row)
+    !row
+
+    offer_ok = eq with_offer, 480
+    normal_ok = eq without_offer, 240
+    empty_ok = eq empty, 0
+    nonempty_ok = and offer_ok, normal_ok
+    ok = and nonempty_ok, empty_ok
+    !with_offer
+    !without_offer
+    !empty
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

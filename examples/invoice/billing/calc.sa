@@ -1,0 +1,29 @@
+@export invoice_total(&row: ptr) -> i64:
+entry:
+    offer = load row+Bill_offer as u8
+    count = load row+Bill_count as u8
+    unit_price = load row+Bill_unit as u16
+    adjustment = load row+Bill_adjust as i32
+    !row
+    index = 0
+    total = 0
+    jmp head
+head:
+    more = slt index, count
+    br more -> add_unit, check_offer
+add_unit:
+    !more
+    total = add total, unit_price
+    index = add index, 1
+    jmp head
+check_offer:
+    !more
+    applies = eq offer, 1
+    br applies -> discounted, unchanged
+discounted:
+    !applies
+    adjusted = add total, adjustment
+    return adjusted
+unchanged:
+    !applies
+    return total
