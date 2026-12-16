@@ -1,0 +1,26 @@
+// The declared natural logarithm uses the existing direct f64 ABI.
+@extern sa_math_log(x: f64) -> f64
+
+@main() -> i32:
+entry:
+    one = call @sa_math_log(1.0)
+    two = call @sa_math_log(2.0)
+    half = call @sa_math_log(0.5)
+    three = call @sa_math_log(3.0)
+    one_bits = bitcast one as u64
+    two_bits = bitcast two as u64
+    half_bits = bitcast half as u64
+    scaled = fmul three, 1000000.0
+    three_millionths = fptosi scaled as i64
+    one_ok = eq one_bits, 0
+    two_ok = eq two_bits, 0x3fe62e42fefa39ef
+    half_ok = eq half_bits, 0xbfe62e42fefa39ef
+    three_ok = eq three_millionths, 1098612
+    symmetric = and two_ok, half_ok
+    other = and one_ok, three_ok
+    ok = and symmetric, other
+    br ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1

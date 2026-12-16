@@ -1337,6 +1337,18 @@ let native_math_circular_inverse () =
      not (Util.contains asm "    fxch st(1)\n.Lsa_math_circular_angle:\n    fpatan\n") then
     failwith "asin and acos must share the complement but choose their own quadrant"
 
+let native_math_log () =
+  let m = Flattener.parse_file "test/fixtures/native_math_log/main.sa" in
+  ignore (Compile.verify m);
+  let name = "sa_math_log" in
+  let sig_ = Syntax.find_sig m name in
+  let target = Emit_asm.direct_callable_label name sig_ in
+  let asm = Emit_asm.emit_asm m in
+  if target = name || Emit_asm.callable_label name sig_ <> name ||
+     not (Util.contains asm ("call " ^ target ^ "\n    movq rax, xmm0\n")) ||
+     not (Util.contains asm "    fldln2\n    fld qword ptr [rsp]\n    fyl2x\n    fstp qword ptr [rsp]\n") then
+    failwith "natural log must use the shared direct binary64 ABI and ln(2) scale"
+
 let native_math_log10 () =
   let m = Flattener.parse_file "test/fixtures/native_math_log10/main.sa" in
   ignore (Compile.verify m);
@@ -2206,6 +2218,7 @@ let () =
     | [_; "native-math-atan2"] -> ("native-math-atan2", native_math_atan2)
     | [_; "native-math-log2"] -> ("native-math-log2", native_math_log2)
     | [_; "native-math-log10"] -> ("native-math-log10", native_math_log10)
+    | [_; "native-math-log"] -> ("native-math-log", native_math_log)
     | [_; "native-math-circular-inverse"] -> ("native-math-circular-inverse", native_math_circular_inverse)
     | [_; "native-checked-i64"] -> ("native-checked-i64", native_checked_i64)
     | [_; "native-positive-power-fraction"] ->

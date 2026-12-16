@@ -55,7 +55,8 @@ let native_hypot_label = ".Lsa_math_hypot_direct"
 let native_atan2_label = ".Lsa_math_atan2_direct"
 let native_logarithms =
   [ "sa_math_log2", (".Lsa_math_log2_direct", "fld1");
-    "sa_math_log10", (".Lsa_math_log10_direct", "fldlg2") ]
+    "sa_math_log10", (".Lsa_math_log10_direct", "fldlg2");
+    "sa_math_log", (".Lsa_math_log_direct", "fldln2") ]
 
 let uses_plain_binary_extern name ty = function
   | Some { fname; fkind = External;
