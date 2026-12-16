@@ -649,6 +649,35 @@ mismatch:
   if not (has_constant lines && List.mem "movzx rax, byte ptr [rax]" lines) then
     failwith "the read-only constant must retain its bytes and use an unsigned byte load"
 
+
+let readonly_integer_load_width () =
+  let m = parse {|@const TABLE = hex:\xef\x00\x84\x03
+@main() -> i32:
+entry:
+    data = &TABLE
+    item = load data+0 as i8
+    first = zext item as u64
+    half = lshr item, 1
+    !item
+    item = load data+2 as u16
+    second = zext item as u64
+    !item
+    !data
+    result = add first, half
+    value = add result, second
+    return value
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let observed =
+    List.filter (function
+      | "movsx rax, byte ptr [rax]" | "movzx rax, word ptr [rax + 2]"
+      | "and rax, 255" | "and rax, 65535" -> true
+      | _ -> false) lines
+  in
+  if observed <> ["movsx rax, byte ptr [rax]"; "and rax, 255"; "and rax, 255";
+                  "movzx rax, word ptr [rax + 2]"; "and rax, 65535"] then
+    failwith "a subsequent local use must read the actual fixed-width load type"
+
 let stack_argument_alignment ~indirect () =
   let tables, addresses, calls, cleanup, first_fn, second_fn =
     if indirect then
@@ -734,6 +763,8 @@ let () =
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)
+    | [_; "readonly-integer-load-width"] ->
+        ("readonly-integer-load-width", readonly_integer_load_width)
     | [_; "local-f64-call-result"] -> ("local-f64-call-result", local_f64_call_result)
     | [_; "integer-width-across-scalar-leaves"] ->
         ("integer-width-across-scalar-leaves", integer_width_across_scalar_leaves)

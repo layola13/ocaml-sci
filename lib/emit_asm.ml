@@ -649,7 +649,8 @@ let emit_function m fsig texts =
      only an explicit truncation in the block or agreement from both
      actual jump sites. Join facts cannot supply another join. *)
   let ordered_lhs_types = Hashtbl.create 4 in
-  let block_widths : (string, [ `Direct of prim_type | `Common of prim_type ]) Hashtbl.t =
+  let block_widths :
+      (string, [ `Direct of prim_type | `Common of prim_type | `Loaded of prim_type ]) Hashtbl.t =
     Hashtbl.create 4
   in
   let jump_widths = Hashtbl.create 4 in
@@ -715,7 +716,7 @@ let emit_function m fsig texts =
            let local = Hashtbl.create 4 in
            Hashtbl.iter (fun reg -> function
              | `Direct ty -> Hashtbl.replace local reg ty
-             | `Common _ -> ()) block_widths;
+             | `Common _ | `Loaded _ -> ()) block_widths;
            Hashtbl.replace jump_widths i local
          end;
          Hashtbl.clear block_widths
@@ -735,7 +736,16 @@ let emit_function m fsig texts =
      | _ -> Hashtbl.clear block_widths);
     match body with
     | Alloc { dst; _ } -> set_ty dst Ptr
-    | Load { dst; ty; _ } -> set_ty dst ty
+    | Load { dst; base; ty; is_take; _ } ->
+        set_ty dst ty;
+        (* Physical integer loads establish a local width. A fallible
+           base may instead be lowered as a status/payload slot, so don't
+           use its annotation to prove that this is a fixed-width load. *)
+        if not is_take && not (Hashtbl.mem fallible_payload base) then
+          (match ty with
+           | I8 | U8 | I16 | U16 | I32 | U32 | I64 | U64 ->
+               Hashtbl.replace block_widths dst (`Loaded ty)
+           | _ -> ())
     | Atomic_load { dst; ty; _ } -> set_ty dst ty
     | Cmpxchg { dst; ok; ty; _ } ->
         set_ty dst (match ty with Some t -> t | None -> U64);
@@ -749,7 +759,7 @@ let emit_function m fsig texts =
         (match a with
          | Reg r when integer_op_uses_lhs_type op ->
              (match Hashtbl.find_opt block_widths r with
-              | Some (`Direct ty | `Common ty) ->
+              | Some (`Direct ty | `Common ty | `Loaded ty) ->
                   Hashtbl.replace ordered_lhs_types i (ty, true)
               | None when !ordered_scalar_body ->
                   (match Hashtbl.find_opt reg_ty r with
