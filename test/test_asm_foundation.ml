@@ -728,6 +728,54 @@ mismatch:
   if not (List.for_all (fun read -> List.mem read caller) reads) then
     failwith "the caller must read the two results and the untouched neighbor"
 
+
+let mixed_padded_layout_stride () =
+  let fields = Layout.parse_fields "tag:u8,count:u16,amount:u64,flags:u8" in
+  let rows, size, align = Layout.layout ~target_bits:64 fields in
+  if size <> 24 || align <> 8 ||
+     rows <> ["tag", 0, 1, 1; "count", 2, 2, 2;
+              "amount", 8, 8, 8; "flags", 16, 1, 1] then
+    failwith "the 64-bit layout must include both interior and trailing padding";
+  let sidecar = Layout.render_text ~name:"MixedRow" ~target_bits:64 fields in
+  let m = parse (sidecar ^ {|#def EntryPair_SIZE = (MixedRow_SIZE * 2)
+@main() -> i32:
+entry:
+    records = stack_alloc EntryPair_SIZE
+    memset records, 90, EntryPair_SIZE
+    second = ptr_add records, MixedRow_SIZE
+    store records+MixedRow_tag, 17 as u8
+    store records+MixedRow_count, 513 as u16
+    store records+MixedRow_amount, 0x0102030405060708 as u64
+    store records+MixedRow_flags, 23 as u8
+    store second+MixedRow_tag, 29 as u8
+    store second+MixedRow_count, 769 as u16
+    store second+MixedRow_amount, 0x1112131415161718 as u64
+    store second+MixedRow_flags, 47 as u8
+    tail = load records+23 as u8
+    !second
+    !records
+    return 0
+|}) in
+  let insts = Array.to_list m.Syntax.insts in
+  let stride = List.exists (fun i ->
+    match i.Syntax.body with
+    | Syntax.Ptr_add { dst = "second"; base = "records"; off = Syntax.Imm 24L } -> true
+    | _ -> false) insts
+  in
+  let slots = List.filter_map (fun i ->
+    match i.Syntax.body with
+    | Syntax.Store { base; offset; ty; _ } -> Some (base, offset, ty)
+    | _ -> None) insts
+  in
+  let expected base = List.map (fun (offset, ty) -> base, offset, Some ty)
+    [0L, Sa_types.U8; 2L, Sa_types.U16; 8L, Sa_types.U64; 16L, Sa_types.U8]
+  in
+  if not stride || slots <> expected "records" @ expected "second" then
+    failwith "generated offsets and array stride must reach the actual tagged stores";
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  if not (List.mem "mov rcx, 24" lines && List.mem "mov [rax + 8], rcx" lines) then
+    failwith "the native array address and word store must use the generated layout"
+
 let stack_argument_alignment ~indirect () =
   let tables, addresses, calls, cleanup, first_fn, second_fn =
     if indirect then
@@ -812,6 +860,8 @@ let () =
     | [_; "local-module-sidecars"] -> ("local-module-sidecars", local_module_sidecars)
     | [_; "caller-owned-result-buffer"] ->
         ("caller-owned-result-buffer", caller_owned_result_buffer)
+    | [_; "mixed-padded-layout-stride"] ->
+        ("mixed-padded-layout-stride", mixed_padded_layout_stride)
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)
