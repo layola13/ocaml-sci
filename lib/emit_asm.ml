@@ -385,11 +385,22 @@ let emit_op ctx ?lhs_at_use dst op a b c target_ty =
        load_op ctx "rax" a;
        emit ctx "    test rax, rax";
        emit ctx (Printf.sprintf "    jns %s" l_ok);
-       emit ctx "    btc rax, 63";
-       emit ctx "    cvtsi2sd xmm0, rax";
-       emit ctx "    mov rax, 0x43e0000000000000";
-       emit ctx "    movq xmm1, rax";
-       emit ctx "    addsd xmm0, xmm1";
+       (match target_ty with
+        | None | Some F64 ->
+            (* Halving makes the input fit a signed word. Keep the lost
+               bit sticky so conversion rounds once; doubling is exact. *)
+            emit ctx "    mov rcx, rax";
+            emit ctx "    and ecx, 1";
+            emit ctx "    shr rax, 1";
+            emit ctx "    or rax, rcx";
+            emit ctx "    cvtsi2sd xmm0, rax";
+            emit ctx "    addsd xmm0, xmm0"
+        | Some _ ->
+            emit ctx "    btc rax, 63";
+            emit ctx "    cvtsi2sd xmm0, rax";
+            emit ctx "    mov rax, 0x43e0000000000000";
+            emit ctx "    movq xmm1, rax";
+            emit ctx "    addsd xmm0, xmm1");
        emit ctx (Printf.sprintf "    jmp %s" l_done);
        emit ctx (Printf.sprintf "%s:" l_ok);
        emit ctx "    cvtsi2sd xmm0, rax";

@@ -890,6 +890,25 @@ entry:
    | _ -> failwith "the explicit callee must retain its name, and both arguments their values");
   expect_same_asm same_name (parse (source "base_price"))
 
+let unsigned_to_f64_rounds_once () =
+  let m = parse {|@as_counter_value(units: u64) -> f64:
+entry:
+    value = uitofp units as f64
+    return value
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec rounded = function
+    | "mov rcx, rax" :: "and ecx, 1" :: "shr rax, 1" :: "or rax, rcx" ::
+      "cvtsi2sd xmm0, rax" :: "addsd xmm0, xmm0" :: _ -> true
+    | "sa_f_main:" :: _ | [] -> false
+    | _ :: rest -> rounded rest
+  in
+  if not (rounded lines) then
+    failwith "unsigned f64 conversion must preserve the sticky bit and round only once"
+
 let decimal_exponent_in_mixed_call () =
   let source price = {|#def e1 = 2
 @remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
@@ -1290,6 +1309,8 @@ let () =
         ("readonly-integer-load-width", readonly_integer_load_width)
     | [_; "local-call-definition-argument"] ->
         ("local-call-definition-argument", local_call_definition_argument)
+    | [_; "unsigned-to-f64-rounds-once"] ->
+        ("unsigned-to-f64-rounds-once", unsigned_to_f64_rounds_once)
     | [_; "decimal-exponent-in-mixed-call"] ->
         ("decimal-exponent-in-mixed-call", decimal_exponent_in_mixed_call)
     | [_; "branch-call-result-width"] ->
