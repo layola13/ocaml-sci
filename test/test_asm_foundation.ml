@@ -126,6 +126,24 @@ let nested_repeat_constant () =
             "sa_const_FRAME:\n    .ascii \"A\"\n    .fill 3, 1, 46\n    .ascii \"!?\"\n") then
     failwith "the assembler did not emit the packed fields in declaration order"
 
+let direct_constant_field_load () =
+  let m = Flattener.parse_file "test/fixtures/direct_constant_field_load/main.sa" in
+  ignore (Compile.verify m);
+  let fsig = Option.get (Syntax.find_sig m "main") in
+  let (lo, hi) = Syntax.func_range m fsig in
+  let (_, locals) = Referee.collect_reg_names m fsig lo hi in
+  let result = Array.to_list m.Syntax.insts |> List.filter_map (fun inst ->
+    match inst.Syntax.body with
+    | Syntax.Load { base; offset; ty; is_take = false; _ } ->
+        Some (Referee.resolve_const_load m locals ~base ~offset ~ty)
+    | _ -> None
+  ) in
+  if result <> [Ok (Some "TOTALS")] then
+    failwith "a direct read must select the imported constant, not a local stack slot";
+  if not (Util.contains (Emit_asm.emit_asm m)
+            "    lea rax, [rip + sa_const_TOTALS]\n    mov eax, dword ptr [rax + 4]\n") then
+    failwith "the native load must use the constant's exact field address and width"
+
 let explicit_macro_rest () =
   let m = Flattener.parse_file "test/fixtures/explicit_macro_rest/main.sa" in
   ignore (Compile.verify m);
@@ -2009,6 +2027,7 @@ let () =
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "nested-byte-constant"] -> ("nested-byte-constant", nested_byte_constant)
     | [_; "nested-repeat-constant"] -> ("nested-repeat-constant", nested_repeat_constant)
+    | [_; "direct-constant-field-load"] -> ("direct-constant-field-load", direct_constant_field_load)
     | [_; "layout-json-field-types"] -> ("layout-json-field-types", layout_json_field_types)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)
     | [_; "explicit-macro-rest"] -> ("explicit-macro-rest", explicit_macro_rest)

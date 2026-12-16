@@ -210,15 +210,15 @@ let atomic_rmw_memory_ops ty addr =
   in
   ("    " ^ read ^ addr, Printf.sprintf "    mov %s, %s" addr out_reg)
 
-let emit_load ctx dst ty base offset =
-  if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
+let emit_load ?const_name ctx dst ty base offset =
+  if const_name = None && Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
     load_op ctx "rax" (Reg (status_slot_name base));
     store_op ctx "rax" dst
-  end else if Hashtbl.mem ctx.fallible_regs base && offset = 8L then begin
+  end else if const_name = None && Hashtbl.mem ctx.fallible_regs base && offset = 8L then begin
     load_op ctx "rax" (Reg base);
     store_op ctx "rax" dst
   end else begin
-  load_op ctx "rax" (Reg base);
+  load_op ctx "rax" (match const_name with Some name -> Const_ref name | None -> Reg base);
   (match ty with
    | I8 -> emit ctx (Printf.sprintf "    movsx rax, %s %s" (width_suffix ty) (mem_ref "rax" offset))
    | U8 | I1 -> emit ctx (Printf.sprintf "    movzx rax, %s %s" (width_suffix ty) (mem_ref "rax" offset))
@@ -1104,8 +1104,15 @@ let emit_function m fsig texts =
               emit ctx "    sub rsp, rax";
               emit ctx "    mov rax, rsp";
               store_op ctx "rax" dst)
-     | Load { dst; base; offset; ty; is_take = _ } ->
-         emit_load ctx dst ty base offset
+     | Load { dst; base; offset; ty; is_take } ->
+         let const_name =
+           match Referee.resolve_const_load m (Lazy.force verified_local_names) ~base ~offset ~ty with
+           | Ok None -> None
+           | Ok (Some _ as source) when not is_take -> source
+           | Ok (Some _) -> emit_error "cannot take from a constant"
+           | Error (_, message) -> emit_error message
+         in
+         emit_load ?const_name ctx dst ty base offset
      | Store { base; offset; value; ty } -> emit_store ctx base offset value ty
      | Atomic_load { dst; base; offset; ty; ordering = _ } ->
          emit_load ctx dst ty base offset

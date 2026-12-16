@@ -178,6 +178,23 @@ let rid (fctx : fctx) inst name =
 let is_const_name fctx name =
   Hashtbl.mem fctx.const_index name && not (Hashtbl.mem fctx.reg_id name)
 
+(* Resolve a direct scalar load from the same local/constant name view
+   used by the verifier. Only materialized, non-relocatable bytes qualify. *)
+let resolve_const_load module_ reg_id ~base ~offset ~ty =
+  if Hashtbl.mem reg_id base then Ok None
+  else match find_const module_ base with
+  | None -> Ok None
+  | Some c ->
+      match c.ckind, ty with
+      | (Utf8 | Hex), (I8 | U8 | I16 | U16 | I32 | U32 | I64 | U64) ->
+          let last_start = String.length c.cbytes - prim_type_bytes ty in
+          if offset < 0L || offset > Int64.of_int last_start then
+            Error (Trap.Capability_mismatch, "load is outside the declared constant bytes")
+          else Ok (Some c.cname)
+      | _ ->
+          Error (Trap.Unsupported_type,
+                 "direct constant loads require a fixed-width integer and plain bytes")
+
 let is_consumed_mask m = m = Cap.mask_consumed
 let is_live_mask m =
   m <> 0 && not (is_consumed_mask m) && m <> Cap.mask_untracked
@@ -676,29 +693,34 @@ let process_inst st fctx idx =
         (bind st fctx inst (rid fctx inst dst) Cap.mask_active
            ~stack ~alloc_root:(not stack && not inst.from_macro)
            ~ephemeral:inst.from_macro ())
-  | Load { dst; base; ty; is_take; _ } ->
+  | Load { dst; base; offset; ty; is_take } ->
       if is_take && is_const_name fctx base then
         fail fctx inst Trap.Const_mutation
           (Printf.sprintf "cannot take from @const '%s'" base) ~reg:base ();
-      let bid = rid fctx inst base in
-      read_check st fctx inst bid;
-      let interior = ty = Ptr in
-      let parent =
-        if mask_of st bid land Cap.mask_borrow_view <> 0 then bid
-        else if iparent_of st bid >= 0 then iparent_of st bid
-        else bid
-      in
-      let mask =
-        if ty = Ptr && mask_of st bid = Cap.mask_untracked then Cap.mask_untracked
-        else if interior then Cap.mask_active lor Cap.mask_interior_ptr
-        else Cap.mask_active
-      in
-      ignore
-        (bind st fctx inst (rid fctx inst dst) mask
-           ~iparent:(if interior then parent else -1)
-           ~ephemeral:
-             ((is_scalar ty && not interior) ||
-              (interior && has_flag st bid f_ephemeral) || ty = Ptr) ())
+      (match resolve_const_load fctx.module_ fctx.reg_id ~base ~offset ~ty with
+      | Error (trap, message) -> fail fctx inst trap message ~reg:base ()
+      | Ok (Some _) ->
+          ignore (bind st fctx inst (rid fctx inst dst) Cap.mask_active ~ephemeral:true ())
+      | Ok None ->
+          let bid = rid fctx inst base in
+          read_check st fctx inst bid;
+          let interior = ty = Ptr in
+          let parent =
+            if mask_of st bid land Cap.mask_borrow_view <> 0 then bid
+            else if iparent_of st bid >= 0 then iparent_of st bid
+            else bid
+          in
+          let mask =
+            if ty = Ptr && mask_of st bid = Cap.mask_untracked then Cap.mask_untracked
+            else if interior then Cap.mask_active lor Cap.mask_interior_ptr
+            else Cap.mask_active
+          in
+          ignore
+            (bind st fctx inst (rid fctx inst dst) mask
+               ~iparent:(if interior then parent else -1)
+               ~ephemeral:
+                 ((is_scalar ty && not interior) ||
+                  (interior && has_flag st bid f_ephemeral) || ty = Ptr) ()))
   | Store { base; value; _ } ->
       if is_const_name fctx base then
         fail fctx inst Trap.Const_mutation

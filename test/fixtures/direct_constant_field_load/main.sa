@@ -1,0 +1,11 @@
+@import "data"
+
+@main() -> i32:
+entry:
+    amount = load TOTALS+4 as u32
+    exact = eq amount, 42
+    br exact -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
