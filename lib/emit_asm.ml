@@ -135,6 +135,26 @@ let mem_ref addr_reg offset =
   else if off > 0 then Printf.sprintf "[%s + %d]" addr_reg off
   else Printf.sprintf "[%s - %d]" addr_reg (-off)
 
+(* Both sides of the single-threaded RMW use one physical field type.
+   The old value is returned in a word slot, with the normal integer extension. *)
+let atomic_rmw_memory_ops ty addr =
+  let cty = match ty with Some t -> t | None -> U64 in
+  let read, out_reg =
+    match cty with
+    | I1 | U8 -> ("movzx rax, byte ptr ", "dl")
+    | I8 -> ("movsx rax, byte ptr ", "dl")
+    | U16 -> ("movzx rax, word ptr ", "dx")
+    | I16 -> ("movsx rax, word ptr ", "dx")
+    | U32 -> ("mov eax, dword ptr ", "edx")
+    | I32 -> ("movsxd rax, dword ptr ", "edx")
+    | I64 | U64 | F64 | Ptr | Blob_handle -> ("mov rax, ", "rdx")
+    | Void | F32 | V128 ->
+        emit_error
+          (Printf.sprintf "atomic_rmw type '%s' is not supported by the asm emitter"
+             (prim_type_name cty))
+  in
+  ("    " ^ read ^ addr, Printf.sprintf "    mov %s, %s" addr out_reg)
+
 let emit_load ctx dst ty base offset =
   if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
     load_op ctx "rax" (Reg (status_slot_name base));
@@ -998,9 +1018,10 @@ let emit_function m fsig texts =
           | None -> ());
          emit ctx (Printf.sprintf "%s:" l_done);
          store_op ctx "rax" dst
-     | Atomic_rmw { dst; base; offset; value; rmw_op; _ } ->
+     | Atomic_rmw { dst; base; offset; value; rmw_op; ty; _ } ->
+         let read, write = atomic_rmw_memory_ops ty (mem_ref "rdi" offset) in
          load_op ctx "rdi" (Reg base);
-         emit ctx (Printf.sprintf "    mov rax, %s" (mem_ref "rdi" offset));
+         emit ctx read;
          load_op ctx "rcx" value;
          (match rmw_op with
           | Rmw_add -> emit ctx "    mov rdx, rax"; emit ctx "    add rdx, rcx"
@@ -1025,7 +1046,7 @@ let emit_function m fsig texts =
               emit ctx "    cmp rax, rcx";
               emit ctx "    cmova rdx, rax";
               emit ctx "    cmovbe rdx, rcx");
-         emit ctx (Printf.sprintf "    mov %s, rdx" (mem_ref "rdi" offset));
+         emit ctx write;
          store_op ctx "rax" dst
      | Fence _ -> emit ctx "    mfence"
      | Borrow { dst; src; _ } ->

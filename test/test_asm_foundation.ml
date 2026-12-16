@@ -1063,6 +1063,32 @@ entry:
   check expanded;
   expect_same_asm direct expanded
 
+let atomic_rmw_declared_width () =
+  (* Classify a symbolic operand only: no program or memory access is emitted. *)
+  let cases = [
+    Some Sa_types.I1, "movzx rax, byte ptr", "dl";
+    Some Sa_types.I8, "movsx rax, byte ptr", "dl";
+    Some Sa_types.U8, "movzx rax, byte ptr", "dl";
+    Some Sa_types.I16, "movsx rax, word ptr", "dx";
+    Some Sa_types.U16, "movzx rax, word ptr", "dx";
+    Some Sa_types.I32, "movsxd rax, dword ptr", "edx";
+    Some Sa_types.U32, "mov eax, dword ptr", "edx";
+    Some Sa_types.I64, "mov rax,", "rdx";
+    None, "mov rax,", "rdx";
+  ] in
+  List.iter (fun (ty, read, written_reg) ->
+    let addr = "[field]" in
+    let expected = ("    " ^ read ^ " " ^ addr, "    mov " ^ addr ^ ", " ^ written_reg) in
+    if Emit_asm.atomic_rmw_memory_ops ty addr <> expected then
+      failwith "the abstract RMW load and store must match their declared field"
+  ) cases;
+  List.iter (fun ty ->
+    match Emit_asm.atomic_rmw_memory_ops (Some ty) "[field]" with
+    | _ -> failwith "an unsupported RMW type must not fall back to a word access"
+    | exception Emit_asm.Emit_error _ -> ()
+  ) [Sa_types.Void; Sa_types.F32; Sa_types.V128]
+
+
 let signed_local_cmpxchg () =
   let m = Flattener.parse_file "test/fixtures/signed_local_cmpxchg/main.sa" in
   ignore (Compile.verify m);
@@ -1478,6 +1504,7 @@ let () =
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "quoted-store-operand"] -> ("quoted-store-operand", quoted_store_operand)
+    | [_; "atomic-rmw-declared-width"] -> ("atomic-rmw-declared-width", atomic_rmw_declared_width)
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
     | [_; "native-owned-growvec"] -> ("native-owned-growvec", native_owned_growvec)
     | [_; "iso-minute-preserves-seconds"] -> ("iso-minute-preserves-seconds", iso_minute_preserves_seconds)
