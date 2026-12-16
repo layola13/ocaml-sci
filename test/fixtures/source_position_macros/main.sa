@@ -1,0 +1,16 @@
+@main() -> i32:
+entry:
+    #loc "invoice.sla":27:5
+    EXPAND LINE! origin_line
+    EXPAND COLUMN! origin_column
+    EXPAND COLUMN! physical_column
+    same_line = eq origin_line, 27
+    same_column = eq origin_column, 5
+    default_column = eq physical_column, 1
+    same_position = and same_line, same_column
+    exact = and same_position, default_column
+    br exact -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

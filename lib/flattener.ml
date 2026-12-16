@@ -2669,16 +2669,14 @@ let rec emit_lines ctx ~depth lines =
                       let (n, col) =
                         match ctx.pending_upstream with
                         | Some u -> (u.uline, u.ucol)
-                        | None -> (ln.lineno, 1)
+                        | None ->
+                            (* The previous real instruction can supply its
+                               position without making #loc sticky. *)
+                            (match ctx.insts_rev with
+                             | { upstream = Some u; _ } :: _ -> (u.uline, u.ucol)
+                             | _ -> (ln.lineno, 1))
                       in
-                      let _ = n in
-                      let value =
-                        if name = "LINE!" then
-                          (match ctx.pending_upstream with
-                           | Some u -> u.uline
-                           | None -> ln.lineno)
-                        else col
-                      in
+                      let value = if name = "LINE!" then n else col in
                       emit_synth (Printf.sprintf "%s = add 0, %d" out_reg value);
                       true
                   | _ ->

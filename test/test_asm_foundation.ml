@@ -1360,6 +1360,22 @@ let stringify_literal_bytes () =
                  (8L, Syntax.Imm (Int64.of_int (String.length expected)), Some Sa_types.U64) ] then
     failwith "STRINGIFY! must store the readonly pointer and byte length through the Slice layout"
 
+let source_position_macros () =
+  let m = Flattener.parse_file "test/fixtures/source_position_macros/main.sa" in
+  ignore (Compile.verify m);
+  let positions = Array.to_list m.Syntax.insts |> List.filter_map (fun inst ->
+    match inst.Syntax.body with
+    | Syntax.Op { dst; op = Syntax.Op_add; a = Syntax.Imm 0L;
+                  b = Some (Syntax.Imm n); _ } ->
+        let location = Option.map (fun u -> (u.Syntax.uline, u.Syntax.ucol)) inst.Syntax.upstream in
+        Some (dst, n, location)
+    | _ -> None
+  ) in
+  if positions <> ["origin_line", 27L, Some (27, 5);
+                   "origin_column", 5L, None;
+                   "physical_column", 1L, None] then
+    failwith "location macros must see the immediately previous annotation without carrying it forward"
+
 let annotated_text_pointer () =
   let m = Flattener.parse_file "test/fixtures/annotated_text_pointer/main.sa" in
   ignore (Compile.verify m);
@@ -2033,6 +2049,7 @@ let () =
     | [_; "quoted-store-operand"] -> ("quoted-store-operand", quoted_store_operand)
     | [_; "annotated-text-pointer"] -> ("annotated-text-pointer", annotated_text_pointer)
     | [_; "stringify-literal-bytes"] -> ("stringify-literal-bytes", stringify_literal_bytes)
+    | [_; "source-position-macros"] -> ("source-position-macros", source_position_macros)
     | [_; "atomic-rmw-declared-width"] -> ("atomic-rmw-declared-width", atomic_rmw_declared_width)
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
     | [_; "native-format-module-dependencies"] ->
