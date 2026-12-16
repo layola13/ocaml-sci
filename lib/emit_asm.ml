@@ -53,6 +53,7 @@ let callable_label name = function
 
 let native_hypot_label = ".Lsa_math_hypot_direct"
 let native_atan2_label = ".Lsa_math_atan2_direct"
+let native_atan_label = ".Lsa_math_atan_direct"
 let native_logarithms =
   [ "sa_math_log2", (".Lsa_math_log2_direct", "fld1");
     "sa_math_log10", (".Lsa_math_log10_direct", "fldlg2");
@@ -79,6 +80,9 @@ let native_f64_unary specs name = function
   | _ -> None
 
 let native_logarithm = native_f64_unary native_logarithms
+
+let uses_native_atan callee =
+  Option.is_some (native_f64_unary ["sa_math_atan", ()] "sa_math_atan" callee)
 
 let native_circular_inverses =
   [ "sa_math_asin", (".Lsa_math_asin_direct", true);
@@ -144,6 +148,7 @@ let direct_callable_label name callee =
      Keep the address of the original unsupported extern separate. *)
   if uses_native_hypot callee then native_hypot_label
   else if uses_native_atan2 callee then native_atan2_label
+  else if uses_native_atan callee then native_atan_label
   else
     match native_logarithm name callee with
     | Some (label, _) -> label
@@ -2344,7 +2349,18 @@ let emit_builtins m buf =
     e "    sqrtsd xmm0, xmm0";
     e "    ret"
   end;
-  if called "sa_math_atan2" && uses_native_atan2 (find_sig m "sa_math_atan2") then begin
+  let emit_atan =
+    uses_native_atan (find_sig m "sa_math_atan") && called "sa_math_atan"
+  in
+  if emit_atan then begin
+    (* atan(x) is atan2(x, +1). Reuse our private binary helper,
+       not an externally callable or indirect ABI. *)
+    e (native_atan_label ^ ":");
+    e "    mov rsi, 0x3ff0000000000000";
+    e ("    jmp " ^ native_atan2_label)
+  end;
+  if emit_atan ||
+     (called "sa_math_atan2" && uses_native_atan2 (find_sig m "sa_math_atan2")) then begin
     (* FPATAN takes (ST(1), ST(0)) as (y, x), with quadrant handling.
        Consume both temporary x87 slots and return one binary64 in XMM0. *)
     e (native_atan2_label ^ ":");

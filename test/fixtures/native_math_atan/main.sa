@@ -1,0 +1,26 @@
+// Exercise unary atan without declaring the private binary helper.
+@extern sa_math_atan(x: f64) -> f64
+
+@main() -> i32:
+entry:
+    plus = call @sa_math_atan(1.0)
+    minus = call @sa_math_atan(-1.0)
+    zero = call @sa_math_atan(0.0)
+    half = call @sa_math_atan(0.5)
+    plus_bits = bitcast plus as u64
+    minus_bits = bitcast minus as u64
+    zero_bits = bitcast zero as u64
+    half_scaled = fmul half, 1000000.0
+    half_millionths = fptosi half_scaled as i64
+    plus_ok = eq plus_bits, 0x3fe921fb54442d18
+    minus_ok = eq minus_bits, 0xbfe921fb54442d18
+    zero_ok = eq zero_bits, 0
+    half_ok = eq half_millionths, 463647
+    signed_ok = and plus_ok, minus_ok
+    other_ok = and zero_ok, half_ok
+    ok = and signed_ok, other_ok
+    br ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1

@@ -1373,6 +1373,21 @@ let native_math_log2 () =
      not (Util.contains asm "    fld1\n    fld qword ptr [rsp]\n    fyl2x\n    fstp qword ptr [rsp]\n") then
     failwith "base-two log must consume its actual direct argument and return binary64"
 
+let native_math_atan () =
+  let m = Flattener.parse_file "test/fixtures/native_math_atan/main.sa" in
+  ignore (Compile.verify m);
+  let name = "sa_math_atan" in
+  let sig_ = Syntax.find_sig m name in
+  let target = Emit_asm.direct_callable_label name sig_ in
+  let asm = Emit_asm.emit_asm m in
+  if Syntax.find_sig m "sa_math_atan2" <> None || target = name ||
+     Emit_asm.callable_label name sig_ <> name ||
+     not (Util.contains asm ("call " ^ target ^ "\n    movq rax, xmm0\n")) ||
+     not (Util.contains asm
+            ("    mov rsi, 0x3ff0000000000000\n    jmp " ^
+             Emit_asm.native_atan2_label ^ "\n" ^ Emit_asm.native_atan2_label ^ ":\n")) then
+    failwith "unary atan must use atan2(x, +1) via the private binary64 helper"
+
 let native_math_atan2 () =
   let m = Flattener.parse_file "test/fixtures/native_math_atan2/main.sa" in
   ignore (Compile.verify m);
@@ -2216,6 +2231,7 @@ let () =
         ("local-call-definition-argument", local_call_definition_argument)
     | [_; "native-math-hypot"] -> ("native-math-hypot", native_math_hypot)
     | [_; "native-math-atan2"] -> ("native-math-atan2", native_math_atan2)
+    | [_; "native-math-atan"] -> ("native-math-atan", native_math_atan)
     | [_; "native-math-log2"] -> ("native-math-log2", native_math_log2)
     | [_; "native-math-log10"] -> ("native-math-log10", native_math_log10)
     | [_; "native-math-log"] -> ("native-math-log", native_math_log)
