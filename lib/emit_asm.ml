@@ -1945,8 +1945,38 @@ let emit_builtins m buf =
   if declared "sa_math_pow" && not (defined "sa_math_pow") then begin
     e "sa_math_pow:";
     e "    sub rsp, 16";
-    e "    movq [rsp], rdi";
-    e "    movq [rsp+8], rsi";
+    e "    mov [rsp], rdi";
+    e "    mov [rsp+8], rsi";
+    (* Keep special inputs on the existing path. For a positive normal
+       base and a normal exponent, split y*log2(x) into two terms:
+       f2xm1 needs a fraction in [-1,1], and fscale restores the integer. *)
+    e "    mov rax, rdi";
+    e "    shr rax, 52";
+    e "    test eax, eax";
+    e "    jz .Lsa_pow_legacy";
+    e "    cmp eax, 2047";
+    e "    jae .Lsa_pow_legacy";
+    e "    mov rax, rsi";
+    e "    shl rax, 1";
+    e "    shr rax, 53";
+    e "    test eax, eax";
+    e "    jz .Lsa_pow_legacy";
+    e "    cmp eax, 2047";
+    e "    jae .Lsa_pow_legacy";
+    e "    fld qword ptr [rsp+8]";
+    e "    fld qword ptr [rsp]";
+    e "    fyl2x";
+    e "    fld st(0)";
+    e "    frndint";
+    e "    fxch st(1)";
+    e "    fsub st(0), st(1)";
+    e "    f2xm1";
+    e "    fld1";
+    e "    faddp";
+    e "    fscale";
+    e "    fstp st(1)";
+    e "    jmp .Lsa_pow_store";
+    e ".Lsa_pow_legacy:";
     e "    fldln2";
     e "    fld qword ptr [rsp]";
     e "    fyl2x";
@@ -1957,6 +1987,7 @@ let emit_builtins m buf =
     e "    f2xm1";
     e "    fld1";
     e "    faddp";
+    e ".Lsa_pow_store:";
     e "    fstp qword ptr [rsp]";
     e "    movq xmm0, [rsp]";
     e "    add rsp, 16";

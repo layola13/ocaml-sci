@@ -909,6 +909,25 @@ entry:
   if not (rounded lines) then
     failwith "unsigned f64 conversion must preserve the sticky bit and round only once"
 
+let native_positive_power_fraction () =
+  let m = parse {|@extern sa_math_pow(base: f64, exponent: f64) -> f64
+@main() -> i32:
+entry:
+    scaled = call @sa_math_pow(16.0, 0.5)
+    !scaled
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec scaling = function
+    | "fld qword ptr [rsp+8]" :: "fld qword ptr [rsp]" :: "fyl2x" ::
+      "fld st(0)" :: "frndint" :: "fxch st(1)" :: "fsub st(0), st(1)" ::
+      "f2xm1" :: "fld1" :: "faddp" :: "fscale" :: "fstp st(1)" :: _ -> true
+    | ".Lsa_pow_legacy:" :: _ | [] -> false
+    | _ :: rest -> scaling rest
+  in
+  if not (List.mem "call sa_math_pow" lines && scaling lines) then
+    failwith "native power must separate the fraction from its integer scaling"
+
 let decimal_exponent_in_mixed_call () =
   let source price = {|#def e1 = 2
 @remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
@@ -1309,6 +1328,8 @@ let () =
         ("readonly-integer-load-width", readonly_integer_load_width)
     | [_; "local-call-definition-argument"] ->
         ("local-call-definition-argument", local_call_definition_argument)
+    | [_; "native-positive-power-fraction"] ->
+        ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "unsigned-to-f64-rounds-once"] ->
         ("unsigned-to-f64-rounds-once", unsigned_to_f64_rounds_once)
     | [_; "decimal-exponent-in-mixed-call"] ->
