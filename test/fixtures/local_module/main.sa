@@ -1,0 +1,11 @@
+@import "lib/fees"
+@main() -> i32:
+entry:
+    total = call @price(8)
+    ok = eq total, 11
+    !total
+    br ok -> yes, no
+yes:
+    return 0
+no:
+    return 1

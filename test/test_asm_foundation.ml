@@ -378,6 +378,20 @@ no:
   if List.filter (fun line -> List.mem line ordered) lines <> ordered then
     failwith "fixed-width local fields used the wrong offset, width, or extension"
 
+
+let local_module_sidecars () =
+  (* The fixture includes ordinary same-directory sidecars. Run this
+     named case with the repository as the working directory. *)
+  let m = Flattener.parse_file "test/fixtures/local_module/main.sa" in
+  ignore (Compile.verify m);
+  (match List.filter (fun fn -> fn.Syntax.fname = "price") m.Syntax.sigs with
+   | [{ Syntax.fkind = Sa_types.Exported; return_ty = Sa_types.I64; _ }] -> ()
+   | _ -> failwith "a matching sidecar and definition must form one local function");
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  if List.length (List.filter (String.equal "sa_f_price:") lines) <> 1 ||
+     not (List.mem "call sa_f_price" lines) then
+    failwith "the ordinary sidecar-backed function must be called in the same ASM module"
+
 let stack_argument_alignment ~indirect () =
   let tables, addresses, calls, cleanup, first_fn, second_fn =
     if indirect then
@@ -457,6 +471,7 @@ let () =
     | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)
     | [_; "word-arithmetic-width"] -> ("word-arithmetic-width", word_arithmetic_width)
     | [_; "in-range-local-fields"] -> ("in-range-local-fields", in_range_local_fields)
+    | [_; "local-module-sidecars"] -> ("local-module-sidecars", local_module_sidecars)
     | [_; "stack-argument-alignment"] ->
         ("stack-argument-alignment", stack_argument_alignment ~indirect:false)
     | [_; "indirect-stack-arguments"] ->
