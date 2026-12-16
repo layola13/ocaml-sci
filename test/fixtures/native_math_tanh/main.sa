@@ -1,0 +1,39 @@
+// tanh is the only declared helper, including when it uses expm1 internally.
+@extern sa_math_tanh(x: f64) -> f64
+
+@main() -> i32:
+entry:
+    zero = call @sa_math_tanh(-0.0)
+    small_pos = call @sa_math_tanh(1.0e-16)
+    small_neg = call @sa_math_tanh(-1.0e-16)
+    one = call @sa_math_tanh(1.0)
+    neg_one = call @sa_math_tanh(-1.0)
+    near_one = call @sa_math_tanh(19.0)
+    neg_limit = call @sa_math_tanh(-20.0)
+    zero_bits = bitcast zero as u64
+    small_pos_bits = bitcast small_pos as u64
+    small_neg_bits = bitcast small_neg as u64
+    near_one_bits = bitcast near_one as u64
+    neg_limit_bits = bitcast neg_limit as u64
+    one_scaled = fmul one, 1000000.0
+    neg_one_scaled = fmul neg_one, 1000000.0
+    one_millionths = fptosi one_scaled as i64
+    neg_one_millionths = fptosi neg_one_scaled as i64
+    zero_ok = eq zero_bits, 0x8000000000000000
+    small_pos_ok = eq small_pos_bits, 0x3c9cd2b297d889bc
+    small_neg_ok = eq small_neg_bits, 0xbc9cd2b297d889bc
+    one_ok = eq one_millionths, 761594
+    neg_one_ok = eq neg_one_millionths, -761594
+    near_one_ok = eq near_one_bits, 0x3fefffffffffffff
+    neg_limit_ok = eq neg_limit_bits, 0xbff0000000000000
+    small_ok = and small_pos_ok, small_neg_ok
+    one_cases_ok = and one_ok, neg_one_ok
+    large_ok = and near_one_ok, neg_limit_ok
+    a = and zero_ok, small_ok
+    b = and one_cases_ok, large_ok
+    ok = and a, b
+    br ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1

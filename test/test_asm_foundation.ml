@@ -1349,6 +1349,23 @@ let native_math_log () =
      not (Util.contains asm "    fldln2\n    fld qword ptr [rsp]\n    fyl2x\n    fstp qword ptr [rsp]\n") then
     failwith "natural log must use the shared direct binary64 ABI and ln(2) scale"
 
+let native_math_tanh () =
+  let m = Flattener.parse_file "test/fixtures/native_math_tanh/main.sa" in
+  ignore (Compile.verify m);
+  let name = "sa_math_tanh" in
+  let sig_ = Syntax.find_sig m name in
+  let target = Emit_asm.direct_callable_label name sig_ in
+  let asm = Emit_asm.emit_asm m in
+  if Syntax.find_sig m "sa_math_expm1" <> None || target = name ||
+     Emit_asm.callable_label name sig_ <> name ||
+     not (Util.contains asm ("call " ^ target ^ "\n    movq rax, xmm0\n")) ||
+     not (Util.contains asm (Emit_asm.native_expm1_label ^ ":\n")) ||
+     not (Util.contains asm
+            ("    call " ^ Emit_asm.native_expm1_label ^
+             "\n    movsd qword ptr [rsp+8], xmm0\n")) ||
+     not (Util.contains asm "    fadd st(0), st(1)\n    fdivp st(1), st(0)\n    fstp qword ptr [rsp+8]\n") then
+    failwith "tanh must use the private expm1 and form the ratio before rounding"
+
 let native_math_expm1 () =
   let m = Flattener.parse_file "test/fixtures/native_math_expm1/main.sa" in
   ignore (Compile.verify m);
@@ -2269,6 +2286,7 @@ let () =
     | [_; "native-math-log"] -> ("native-math-log", native_math_log)
     | [_; "native-math-log1p"] -> ("native-math-log1p", native_math_log1p)
     | [_; "native-math-expm1"] -> ("native-math-expm1", native_math_expm1)
+    | [_; "native-math-tanh"] -> ("native-math-tanh", native_math_tanh)
     | [_; "native-math-circular-inverse"] -> ("native-math-circular-inverse", native_math_circular_inverse)
     | [_; "native-checked-i64"] -> ("native-checked-i64", native_checked_i64)
     | [_; "native-positive-power-fraction"] ->

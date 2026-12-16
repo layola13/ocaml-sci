@@ -56,6 +56,8 @@ let native_atan2_label = ".Lsa_math_atan2_direct"
 let native_atan_label = ".Lsa_math_atan_direct"
 let native_expm1_name = "sa_math_expm1"
 let native_expm1_label = ".Lsa_math_expm1_direct"
+let native_tanh_name = "sa_math_tanh"
+let native_tanh_label = ".Lsa_math_tanh_direct"
 type native_log_operand =
   | Log_argument of string
   | Log_one_plus_argument
@@ -90,6 +92,9 @@ let native_logarithm = native_f64_unary native_logarithms
 
 let uses_native_expm1 callee =
   Option.is_some (native_f64_unary [native_expm1_name, ()] native_expm1_name callee)
+
+let uses_native_tanh callee =
+  Option.is_some (native_f64_unary [native_tanh_name, ()] native_tanh_name callee)
 
 let uses_native_atan callee =
   Option.is_some (native_f64_unary ["sa_math_atan", ()] "sa_math_atan" callee)
@@ -160,6 +165,7 @@ let direct_callable_label name callee =
   else if uses_native_atan2 callee then native_atan2_label
   else if uses_native_atan callee then native_atan_label
   else if uses_native_expm1 callee then native_expm1_label
+  else if uses_native_tanh callee then native_tanh_label
   else
     match native_logarithm name callee with
     | Some (label, _) -> label
@@ -2331,7 +2337,11 @@ let emit_builtins m buf =
          e "    ret"
        end)
     native_logarithms;
-  if called native_expm1_name && uses_native_expm1 (find_sig m native_expm1_name) then begin
+  let emit_tanh =
+    called native_tanh_name && uses_native_tanh (find_sig m native_tanh_name)
+  in
+  if emit_tanh ||
+     (called native_expm1_name && uses_native_expm1 (find_sig m native_expm1_name)) then begin
     e (native_expm1_label ^ ":");
     (* At |x| <= 2^-54 the nearest binary64 result is x, including
        signed zero and subnormals. Keep nonfinite and saturated inputs
@@ -2404,6 +2414,55 @@ let emit_builtins m buf =
     e ".Lsa_expm1_ln2_lo:";
     e "    .quad 0x3dea39ef35793c76";
     e "    .popsection"
+  end;
+  if emit_tanh then begin
+    e (native_tanh_label ^ ":");
+    e "    mov rdx, rdi";
+    e "    mov rax, rdi";
+    e "    btr rax, 63";
+    e "    mov rcx, 0x7ff0000000000000";
+    e "    cmp rax, rcx";
+    e "    ja .Lsa_tanh_nan";
+    (* Nearest binary64 is x for |x| <= 2^-28, and signed one
+       for |x| >= 20. This preserves signed zero and bounds 2*|x|. *)
+    e "    mov rcx, 0x3e30000000000000";
+    e "    cmp rax, rcx";
+    e "    jbe .Lsa_tanh_bits";
+    e "    mov rcx, 0x4034000000000000";
+    e "    cmp rax, rcx";
+    e "    jae .Lsa_tanh_limit";
+    (* For z = expm1(2*|x|), tanh magnitude is z/(z+2). Use positive
+       z and keep the denominator in x87 precision: adding 2 in
+       binary64 near saturation could round away the increment. *)
+    e "    sub rsp, 24";
+    e "    mov [rsp], rdx";
+    e "    movq xmm0, rax";
+    e "    addsd xmm0, xmm0";
+    e "    movq rdi, xmm0";
+    e ("    call " ^ native_expm1_label);
+    e "    movsd qword ptr [rsp+8], xmm0";
+    e "    fld qword ptr [rsp+8]";
+    e "    fld1";
+    e "    fadd st(0), st(0)";
+    e "    fadd st(0), st(1)";
+    e "    fdivp st(1), st(0)";
+    e "    fstp qword ptr [rsp+8]";
+    e "    mov rdi, [rsp+8]";
+    e "    mov rdx, [rsp]";
+    e "    add rsp, 24";
+    e "    jmp .Lsa_tanh_sign";
+    e ".Lsa_tanh_limit:";
+    e "    mov rdi, 0x3ff0000000000000";
+    e ".Lsa_tanh_sign:";
+    e "    shr rdx, 63";
+    e "    shl rdx, 63";
+    e "    or rdi, rdx";
+    e "    jmp .Lsa_tanh_bits";
+    e ".Lsa_tanh_nan:";
+    e "    bts rdi, 51";
+    e ".Lsa_tanh_bits:";
+    e "    movq xmm0, rdi";
+    e "    ret"
   end;
   let circular_calls =
     List.filter
