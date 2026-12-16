@@ -402,6 +402,15 @@ entry:
     failwith "explicit zext and lshr must read the operand type at their own use"
 
 
+let base64_bulk_quanta () =
+  let m = Flattener.parse_file "test/fixtures/base64_bulk_quanta/main.sa" in
+  ignore (Compile.verify m);
+  let asm = Emit_asm.emit_asm m in
+  if not (Util.contains asm "sa_b64dec_simd:\n" &&
+          Util.contains asm ".Lsa_b64bulk_table:" &&
+          not (Util.contains asm "stub for extern sa_b64dec_simd")) then
+    failwith "the standard bulk decoder must emit its actual alphabet table"
+
 let base64url_caller_buffer () =
   let m = Flattener.parse_file "test/fixtures/base64url_caller_buffer/main.sa" in
   ignore (Compile.verify m);
@@ -2094,6 +2103,7 @@ let () =
     | [_; "three-forward-predecessors"] -> ("three-forward-predecessors", three_forward_predecessors)
     | [_; "unicode-normalization"] -> ("unicode-normalization", unicode_normalization)
     | [_; "base64url-caller-buffer"] -> ("base64url-caller-buffer", base64url_caller_buffer)
+    | [_; "base64-bulk-quanta"] -> ("base64-bulk-quanta", base64_bulk_quanta)
     | [_; "sign-extension-of-unsigned-input"] ->
         ("sign-extension-of-unsigned-input", sign_extension_of_unsigned_input)
     | [_; "copied-width-after-nested-join"] ->

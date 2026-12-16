@@ -94,6 +94,18 @@ let uses_native_base64url_encode = function
       fname = base64url_encode_name
   | _ -> false
 
+let b64_bulk_decode_name = "sa_b64dec_simd"
+
+let uses_native_b64_bulk_decode = function
+  | Some { fname; fkind = External;
+           params = [{ pty = Ptr; pcap = Borrow; pnominal = None; _ };
+                     { pty = U64; pcap = By_value; pnominal = None; _ };
+                     { pty = Ptr; pcap = Borrow; pnominal = None; _ }];
+           return_ty = U64; return_cap = None; return_nominal = None;
+           return_fallible = false; is_variadic = false; _ } ->
+      fname = b64_bulk_decode_name
+  | _ -> false
+
 let checked_i64_operations = [
   "sa_num_add_checked", "add";
   "sa_num_sub_checked", "sub";
@@ -1991,6 +2003,10 @@ let emit_builtins m buf =
   let native_base64url_encode =
     needs_native_helper base64url_encode_name &&
     uses_native_base64url_encode (find_sig m base64url_encode_name)
+  in
+  let native_b64_bulk_decode =
+    needs_native_helper b64_bulk_decode_name &&
+    uses_native_b64_bulk_decode (find_sig m b64_bulk_decode_name)
   in
   let called name =
     let found = ref false in
@@ -12466,6 +12482,7 @@ let emit_builtins m buf =
     Emit_unicode_normalization.emit e ~panic:emit_native_panic_rax
   end;
   if native_base64url_encode then Emit_base64url.emit e;
+  if native_b64_bulk_decode then Emit_base64_bulk.emit e;
   if declared "sa_str_is_ascii" && not (defined "sa_str_is_ascii") then begin
     e "sa_str_is_ascii:";
     e "    xor ecx, ecx";
@@ -24033,6 +24050,7 @@ let emit_builtins m buf =
        if is_extern fsig && not (List.mem fsig.fname builtin_externs) &&
           not (native_unicode && uses_native_unicode (Some fsig)) &&
           not (native_base64url_encode && uses_native_base64url_encode (Some fsig)) &&
+          not (native_b64_bulk_decode && uses_native_b64_bulk_decode (Some fsig)) &&
           not (defined fsig.fname)
        then begin
          e (Printf.sprintf "# ocaml-sci stub for extern %s: exits 99 (link a real runtime to replace)" fsig.fname);

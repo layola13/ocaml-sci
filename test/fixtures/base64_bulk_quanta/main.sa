@@ -1,0 +1,24 @@
+// Standard Base64, two complete quanta. The caller provides writable storage.
+@const ENCODED = utf8:"+//vAQID"
+@const EXPECTED = hex:\xfb\xff\xef\x01\x02\x03
+@extern sa_b64dec_simd(&data: ptr, data_len: u64, &out: ptr) -> u64
+@extern memcmp(&left: ptr, &right: ptr, size: u64) -> i32
+
+@main() -> i32:
+entry:
+    output = stack_alloc 8
+    store output+6, 92 as u8
+    written = call @sa_b64dec_simd(&ENCODED, 8, &output)
+    length_ok = eq written, 6
+    br length_ok -> compare, wrong
+compare:
+    diff = call @memcmp(&output, &EXPECTED, 6)
+    bytes_ok = eq diff, 0
+    tail = load output+6 as u8
+    tail_ok = eq tail, 92
+    ok = and bytes_ok, tail_ok
+    br ok -> done, wrong
+done:
+    return 0
+wrong:
+    return 1
