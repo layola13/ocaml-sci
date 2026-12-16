@@ -1136,6 +1136,17 @@ let iso_minute_preserves_seconds () =
     failwith "updating minutes must keep the full remainder of the original minute"
 
 
+let combined_stdout_helpers () =
+  let m = Flattener.parse_file "test/fixtures/combined_stdout_helpers/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  List.iter (fun name ->
+    if not (List.mem ("call " ^ name) lines) ||
+       List.length (List.filter (String.equal (name ^ ":")) lines) <> 1 then
+      failwith ("the combined stdout program needs its own " ^ name ^ " symbol")
+  ) ["sa_print_bytes"; "sys_print"]
+
+
 let native_program_arguments () =
   let m = Flattener.parse_file "test/fixtures/native_program_arguments/main.sa" in
   ignore (Compile.verify m);
@@ -1508,6 +1519,7 @@ let () =
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
     | [_; "native-owned-growvec"] -> ("native-owned-growvec", native_owned_growvec)
     | [_; "iso-minute-preserves-seconds"] -> ("iso-minute-preserves-seconds", iso_minute_preserves_seconds)
+    | [_; "combined-stdout-helpers"] -> ("combined-stdout-helpers", combined_stdout_helpers)
     | [_; "native-program-arguments"] -> ("native-program-arguments", native_program_arguments)
     | [_; "native-exact-byte-key"] -> ("native-exact-byte-key", native_exact_byte_key)
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)

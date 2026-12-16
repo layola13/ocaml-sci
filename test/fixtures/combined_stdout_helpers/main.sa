@@ -1,0 +1,9 @@
+@extern sa_print_bytes(&text: ptr, length: u64) -> void
+@const FIRST = utf8:"build "
+@const LAST = utf8:"ready\n"
+
+@main() -> i32:
+entry:
+    call @sa_print_bytes(&FIRST, 6)
+    call @sys_print(&LAST, 6)
+    return 0

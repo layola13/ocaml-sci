@@ -1728,7 +1728,8 @@ let emit_builtins m buf =
     e "    syscall";
     e "    ret"
   end;
-  if (declared "sys_print" || called "sys_print") && not (defined "sys_print") && not (declared "sa_print_bytes") then begin
+  (* Both stdout helpers can be referenced by one standalone module. *)
+  if (declared "sys_print" || called "sys_print") && not (defined "sys_print") then begin
     e "sys_print:";
     e "    mov rdx, rsi";
     e "    mov rsi, rdi";
