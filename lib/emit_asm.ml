@@ -1743,8 +1743,15 @@ let emit_builtins m buf =
     (* A plain void main has no exit value in EAX. *)
     if main.return_ty = Void && not main.return_fallible then
       e "    xor edi, edi"
-    else
+    else begin
       e "    mov edi, eax";
+      (* For a fallible integer result, EAX is the internal status
+         and RDX supplies the process code only on ordinary success. *)
+      if main.return_fallible && main.return_cap = None && is_integer main.return_ty then begin
+        e "    test eax, eax";
+        e "    cmove edi, edx"
+      end
+    end;
     e "    mov eax, 60";
     e "    syscall");
   if declared "sa_print_bytes" && not (defined "sa_print_bytes") then begin

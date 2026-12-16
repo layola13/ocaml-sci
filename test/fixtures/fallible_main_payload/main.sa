@@ -1,0 +1,14 @@
+@base_code() -> i32:
+entry:
+    return 12
+
+@add_code(base: i32, extra: i32) -> i32:
+entry:
+    code = add base, extra
+    return code
+
+@main() -> i32!:
+entry:
+    base = call @base_code()
+    result = call @add_code(base, 7)
+    return result

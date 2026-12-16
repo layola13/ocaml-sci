@@ -1254,6 +1254,20 @@ entry:
   check value "mov edi, eax"
 
 
+let native_fallible_main_payload () =
+  let m = Flattener.parse_file "test/fixtures/fallible_main_payload/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec dispatch = function
+    | "call sa_f_main" :: "mov edi, eax" :: "test eax, eax" ::
+      "cmove edi, edx" :: "mov eax, 60" :: "syscall" :: _ -> true
+    | _ :: rest -> dispatch rest
+    | [] -> false
+  in
+  if not (dispatch lines) then
+    failwith "a successful fallible integer main must exit using its payload"
+
+
 let native_program_arguments () =
   let m = Flattener.parse_file "test/fixtures/native_program_arguments/main.sa" in
   ignore (Compile.verify m);
@@ -1633,6 +1647,8 @@ let () =
     | [_; "vtable-callable-symbols"] -> ("vtable-callable-symbols", vtable_callable_symbols)
     | [_; "combined-stdout-helpers"] -> ("combined-stdout-helpers", combined_stdout_helpers)
     | [_; "native-main-exit-status"] -> ("native-main-exit-status", native_main_exit_status)
+    | [_; "native-fallible-main-payload"] ->
+        ("native-fallible-main-payload", native_fallible_main_payload)
     | [_; "native-program-arguments"] -> ("native-program-arguments", native_program_arguments)
     | [_; "native-exact-byte-key"] -> ("native-exact-byte-key", native_exact_byte_key)
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)
