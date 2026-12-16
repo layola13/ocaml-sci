@@ -581,6 +581,34 @@ let fold_defs ctx text =
   let b = Buffer.create n in
   let in_q = ref false and esc = ref false in
   let i = ref 0 in
+  let is_digit = function '0' .. '9' -> true | _ -> false in
+  let digits c = is_digit c || c = '_' in
+  let token_char c = Util.is_ident_char c || c = '.' in
+  let decimal_exponent i =
+    if i < 2 || text.[i - 1] <> '.' ||
+       (text.[i] <> 'e' && text.[i] <> 'E') then false
+    else
+      (* Digits before [e] already prevent substitution in [2.0e1].
+         Check the complete numeric token when the point is adjacent:
+         [2.e1] is one literal, even if [e1] is also a defined name. *)
+      let rec start j =
+        if j > 0 && digits text.[j - 1] then start (j - 1) else j
+      in
+      let rec stop j =
+        if j < n && digits text.[j] then stop (j + 1) else j
+      in
+      let first = start (i - 1) in
+      let exp = i + 1 in
+      let exp =
+        if exp < n && (text.[exp] = '+' || text.[exp] = '-') then exp + 1
+        else exp
+      in
+      let last = stop exp in
+      first < i - 1 && is_digit text.[first] &&
+      (first = 0 || not (token_char text.[first - 1])) &&
+      exp < last && is_digit text.[exp] &&
+      (last = n || not (token_char text.[last]))
+  in
   while !i < n do
     let c = text.[!i] in
     if !esc then begin Buffer.add_char b c; esc := false; incr i end
@@ -600,8 +628,8 @@ let fold_defs ctx text =
       while !endpos > start && text.[!endpos - 1] = '.' do decr endpos done;
       let tok = String.sub text start (!endpos - start) in
       (match Hashtbl.find_opt ctx.defs tok with
-       | Some v -> Buffer.add_string b (Int64.to_string v)
-       | None -> Buffer.add_string b tok);
+       | Some v when not (decimal_exponent start) -> Buffer.add_string b (Int64.to_string v)
+       | _ -> Buffer.add_string b tok);
       Buffer.add_char b (if !endpos < n then text.[!endpos] else ' ');
       i := !endpos + 1;
       if !endpos >= n then i := n

@@ -701,6 +701,32 @@ mismatch:
   | "movq rax, xmm0" :: _ -> ()
   | _ -> failwith "the local caller must take the f64 result from xmm0"
 
+let decimal_exponent_in_mixed_call () =
+  let source price = {|#def e1 = 2
+@remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
+entry:
+    count_as_float = sitofp items as f64
+    total_fee = fmul unit_fee, count_as_float
+    due = fsub price, total_fee
+    return due
+@main() -> i32:
+entry:
+    due = call @remaining_charge(|} ^ price ^ {|, e1, 1.5)
+    !due
+    return 0
+|} in
+  let scientific = parse (source "2.e1") in
+  let arguments = Array.to_list scientific.Syntax.insts |> List.filter_map (fun inst ->
+    match inst.Syntax.body with
+    | Syntax.Call { func = "remaining_charge"; args; _ } ->
+        Some (List.map (fun a -> a.Syntax.aval) args)
+    | _ -> None)
+  in
+  (match arguments with
+   | [[Syntax.Float_lit 20.0; Syntax.Imm 2L; Syntax.Float_lit 1.5]] -> ()
+   | _ -> failwith "a decimal exponent is part of its f64 literal, not a #def name");
+  expect_same_asm scientific (parse (source "20.0"))
+
 let readonly_utf8_bytes () =
   let m = parse {|@const LABEL = utf8:"猫//A"
 @main() -> i32:
@@ -1038,6 +1064,8 @@ let () =
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)
     | [_; "readonly-integer-load-width"] ->
         ("readonly-integer-load-width", readonly_integer_load_width)
+    | [_; "decimal-exponent-in-mixed-call"] ->
+        ("decimal-exponent-in-mixed-call", decimal_exponent_in_mixed_call)
     | [_; "local-f64-call-result"] -> ("local-f64-call-result", local_f64_call_result)
     | [_; "integer-width-across-scalar-leaves"] ->
         ("integer-width-across-scalar-leaves", integer_width_across_scalar_leaves)
