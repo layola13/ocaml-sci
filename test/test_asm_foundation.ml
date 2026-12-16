@@ -474,6 +474,57 @@ let local_module_sidecars () =
      not (List.mem "call sa_f_price" lines) then
     failwith "the ordinary sidecar-backed function must be called in the same ASM module"
 
+
+let caller_integer_across_two_calls () =
+  let m = parse {|@service_fee(units: i64) -> i64:
+entry:
+    subtotal = add units, 5
+    return subtotal
+@packing_cost(boxes: i64) -> i64:
+entry:
+    subtotal = mul boxes, 3
+    return subtotal
+@main() -> i32:
+entry:
+    subtotal = add 31, 49
+    fee = call @service_fee(7)
+    packing = call @packing_cost(3)
+    subtotal_ok = eq subtotal, 80
+    fee_ok = eq fee, 12
+    packing_ok = eq packing, 9
+    retained_ok = and subtotal_ok, fee_ok
+    ok = and retained_ok, packing_ok
+    !fee
+    !packing
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec after mark = function
+    | line :: rest when line = mark -> rest
+    | _ :: rest -> after mark rest
+    | [] -> failwith ("missing caller instruction " ^ mark)
+  in
+  let slot_after mark lines =
+    match after mark lines with
+    | line :: rest ->
+        (match String.split_on_char ',' line with
+         | [lhs; " rax"] when String.starts_with ~prefix:"mov [rbp-" lhs ->
+             (String.sub lhs 4 (String.length lhs - 4), rest)
+         | _ -> failwith ("missing frame store after " ^ mark))
+    | [] -> failwith ("missing frame store after " ^ mark)
+  in
+  let subtotal, rest = slot_after "add rax, rcx" (after "sa_f_main:" lines) in
+  let fee, rest = slot_after "call sa_f_service_fee" rest in
+  let packing, rest = slot_after "call sa_f_packing_cost" rest in
+  let slots = [subtotal; fee; packing] in
+  if List.length (List.sort_uniq String.compare slots) <> 3 ||
+     not (List.for_all (fun slot -> List.mem ("mov rax, " ^ slot) rest) slots) then
+    failwith "the caller must retain and read three independent integer frame slots"
+
 let stack_argument_alignment ~indirect () =
   let tables, addresses, calls, cleanup, first_fn, second_fn =
     if indirect then
@@ -556,6 +607,8 @@ let () =
     | [_; "word-arithmetic-width"] -> ("word-arithmetic-width", word_arithmetic_width)
     | [_; "in-range-local-fields"] -> ("in-range-local-fields", in_range_local_fields)
     | [_; "local-module-sidecars"] -> ("local-module-sidecars", local_module_sidecars)
+    | [_; "caller-integer-across-two-calls"] ->
+        ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "stack-argument-alignment"] ->
         ("stack-argument-alignment", stack_argument_alignment ~indirect:false)
     | [_; "indirect-stack-arguments"] ->
