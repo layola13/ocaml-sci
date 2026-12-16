@@ -54,23 +54,47 @@ let callable_label name = function
 let native_hypot_label = ".Lsa_math_hypot_direct"
 let native_atan2_label = ".Lsa_math_atan2_direct"
 
-let uses_direct_binary_f64 name = function
+let uses_plain_binary_extern name ty = function
   | Some { fname; fkind = External;
-           params = [{ pty = F64; pcap = By_value; pnominal = None; _ };
-                     { pty = F64; pcap = By_value; pnominal = None; _ }];
-           return_ty = F64; return_cap = None; return_nominal = None;
-           return_fallible = false; is_variadic = false; _ } -> fname = name
+           params = [{ pty = left; pcap = By_value; pnominal = None; _ };
+                     { pty = right; pcap = By_value; pnominal = None; _ }];
+           return_ty; return_cap = None; return_nominal = None;
+           return_fallible = false; is_variadic = false; _ } ->
+      fname = name && left = ty && right = ty && return_ty = ty
   | _ -> false
 
-let uses_native_hypot = uses_direct_binary_f64 "sa_math_hypot"
-let uses_native_atan2 = uses_direct_binary_f64 "sa_math_atan2"
+let uses_native_hypot = uses_plain_binary_extern "sa_math_hypot" F64
+let uses_native_atan2 = uses_plain_binary_extern "sa_math_atan2" F64
+
+let checked_i64_operations = [
+  "sa_num_add_checked", "add";
+  "sa_num_sub_checked", "sub";
+  "sa_num_mul_checked", "imul";
+]
+
+let native_checked_i64 name callee =
+  if uses_plain_binary_extern name I64 callee then List.assoc_opt name checked_i64_operations
+  else None
+
+let checked_i64_label mnemonic = ".Lsa_checked_i64_" ^ mnemonic
+let checked_overflow_label = ".Lsa_checked_i64_overflow"
 
 let direct_callable_label name callee =
   (* Indirect calls do not yet consume a verified float return convention.
      Keep the address of the original unsupported extern separate. *)
   if uses_native_hypot callee then native_hypot_label
   else if uses_native_atan2 callee then native_atan2_label
-  else callable_label name callee
+  else
+    match native_checked_i64 name callee with
+    | Some mnemonic -> checked_i64_label mnemonic
+    | None -> callable_label name callee
+
+let emit_native_panic_rax write =
+  write "    add rax, 128";
+  write "    mov edi, eax";
+  write "    mov eax, 60";
+  write "    syscall";
+  write "    ud2"
 
 let escape_ascii s =
   let b = Buffer.create (String.length s * 2) in
@@ -1226,11 +1250,7 @@ let emit_function m fsig texts =
      | Early_return -> emit ctx (Printf.sprintf "    jmp %s" (ret_label ctx))
      | Panic code ->
          load_op ctx "rax" code;
-         emit ctx "    add rax, 128";
-         emit ctx "    mov edi, eax";
-         emit ctx "    mov eax, 60";
-         emit ctx "    syscall";
-         emit ctx "    ud2"
+         emit_native_panic_rax (emit ctx)
      | Panic_msg { code; msg; len } ->
          load_op ctx "r8" code;
          emit ctx "    add r8, 128";
@@ -2030,6 +2050,24 @@ let emit_builtins m buf =
     e "    movsd xmm0, qword ptr [rsp]";
     e "    add rsp, 16";
     e "    ret"
+  end;
+  let checked_direct =
+    List.filter_map (fun (name, _) ->
+      if called name then native_checked_i64 name (find_sig m name) else None)
+      checked_i64_operations
+  in
+  if checked_direct <> [] then begin
+    List.iter (fun mnemonic ->
+      e (checked_i64_label mnemonic ^ ":");
+      e "    mov rax, rdi";
+      e (Printf.sprintf "    %s rax, rsi" mnemonic);
+      (* Do not clobber OF between the signed operation and its guard. *)
+      e ("    jo " ^ checked_overflow_label);
+      e "    ret") checked_direct;
+    e (checked_overflow_label ^ ":");
+    (* sa_std/num.sal: PANIC_ARITH_OVERFLOW *)
+    e "    mov rax, 9001";
+    emit_native_panic_rax e
   end;
   if declared "malloc" && not (defined "malloc") then begin
     e "malloc:";

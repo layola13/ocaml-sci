@@ -1,0 +1,21 @@
+// The three calls use the signed i64 declarations of sa_std/num.sai.
+@extern sa_num_add_checked(left: i64, right: i64) -> i64
+@extern sa_num_sub_checked(left: i64, right: i64) -> i64
+@extern sa_num_mul_checked(left: i64, right: i64) -> i64
+
+@invoice_total(items: i64, unit_price: i64, rebate: i64, adjustment: i64) -> i64:
+entry:
+    gross = call @sa_num_mul_checked(items, unit_price)
+    net = call @sa_num_sub_checked(gross, rebate)
+    total = call @sa_num_add_checked(net, adjustment)
+    return total
+
+@main() -> i32:
+entry:
+    total = call @invoice_total(3, 12, 7, -4)
+    correct = eq total, 25
+    br correct -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1

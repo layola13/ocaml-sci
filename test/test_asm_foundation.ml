@@ -1072,6 +1072,35 @@ entry:
   if not (rounded lines) then
     failwith "unsigned f64 conversion must preserve the sticky bit and round only once"
 
+let native_checked_i64 () =
+  let m = Flattener.parse_file "test/fixtures/native_checked_i64/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec begins prefix all =
+    match prefix, all with
+    | [], _ -> true
+    | x :: xs, y :: ys when x = y -> begins xs ys
+    | _ -> false
+  in
+  let rec has prefix all =
+    begins prefix all ||
+    match all with [] -> false | _ :: rest -> has prefix rest
+  in
+  let trap = ".Lsa_checked_i64_overflow" in
+  List.iter (fun (name, op) ->
+    let public = "sa_num_" ^ name ^ "_checked" in
+    let sig_ = Syntax.find_sig m public in
+    let direct = Emit_asm.direct_callable_label public sig_ in
+    if direct = public || Emit_asm.callable_label public sig_ <> public ||
+       not (List.mem ("call " ^ direct) lines) ||
+       not (has [direct ^ ":"; "mov rax, rdi"; op ^ " rax, rsi"; "jo " ^ trap; "ret"] lines)
+    then failwith "the typed direct signed operation must check OF before returning")
+    ["add", "add"; "sub", "sub"; "mul", "imul"];
+  (* Static proof only: the fixture contains no operands that overflow. *)
+  if not (has [trap ^ ":"; "mov rax, 9001"; "add rax, 128"; "mov edi, eax";
+               "mov eax, 60"; "syscall"; "ud2"] lines)
+  then failwith "checked arithmetic must use the published panic code"
+
 let native_math_hypot () =
   let m = Flattener.parse_file "test/fixtures/native_math_hypot/main.sa" in
   ignore (Compile.verify m);
@@ -1860,6 +1889,7 @@ let () =
         ("local-call-definition-argument", local_call_definition_argument)
     | [_; "native-math-hypot"] -> ("native-math-hypot", native_math_hypot)
     | [_; "native-math-atan2"] -> ("native-math-atan2", native_math_atan2)
+    | [_; "native-checked-i64"] -> ("native-checked-i64", native_checked_i64)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "unsigned-to-f64-rounds-once"] ->
