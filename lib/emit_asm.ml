@@ -670,6 +670,17 @@ let emit_function m fsig texts =
      cannot change another slot in its caller. A signature by itself, an
      indirect target, or an unclassified body supplies no such fact. *)
   let scalar_operand = function Reg _ | Imm _ | Imm_u _ -> true | _ -> false in
+  let is_local_integer_result callee args =
+    (callee.fkind = Normal || callee.fkind = Exported) &&
+    callee.return_cap = None && not callee.is_variadic &&
+    is_integer callee.return_ty && callee.return_ty <> I1 &&
+    List.length args = List.length callee.params &&
+    List.for_all2
+      (fun arg prm ->
+         arg.acap = By_value && scalar_operand arg.aval &&
+         prm.pcap = By_value && is_integer prm.pty)
+      args callee.params
+  in
   let leaf_arities = Hashtbl.create 4 in
   let word_leaf_arity name =
     match Hashtbl.find_opt leaf_arities name with
@@ -844,15 +855,7 @@ let emit_function m fsig texts =
              set_ty d cs.return_ty;
              if cs.return_fallible then
                Hashtbl.replace fallible_payload d cs.return_ty
-             else if (cs.fkind = Normal || cs.fkind = Exported) &&
-                     cs.return_cap = None && not cs.is_variadic &&
-                     is_integer cs.return_ty && cs.return_ty <> I1 &&
-                     List.length args = List.length cs.params &&
-                     List.for_all2
-                       (fun arg prm ->
-                          arg.acap = By_value && scalar_operand arg.aval &&
-                          prm.pcap = By_value && is_integer prm.pty)
-                       args cs.params then
+             else if is_local_integer_result cs args then
                (* A direct local integer result has the callee's declared
                   type at this write, even if a later call reuses the slot.
                   This says nothing about other slots or successor edges. *)
@@ -863,7 +866,18 @@ let emit_function m fsig texts =
         set_ty dst
           (match Hashtbl.find_opt fallible_payload src with
            | Some t -> t
-           | None -> I64)
+           | None -> I64);
+        (* The payload is written only on success. A directly preceding
+           local call proves its type at this write, independently of
+           another block's use of the same slot. *)
+        if i > lo then
+          (match m.insts.(i - 1).body with
+           | Call { dst = Some wrapped; func; args } when wrapped = src ->
+               (match find_sig m func with
+                | Some cs when cs.return_fallible && is_local_integer_result cs args ->
+                    Hashtbl.replace block_widths dst (`Local cs.return_ty)
+                | _ -> ())
+           | _ -> ())
     | Raw_cast { dst; _ } | Assume_safe { dst; _ } | Assume_borrow { dst; _ } ->
         set_ty dst Ptr
     | _ -> ()

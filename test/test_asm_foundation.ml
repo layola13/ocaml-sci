@@ -858,6 +858,49 @@ entry:
      ["call sa_f_line_adjustment"; "setl al"; "call sa_f_line_count"; "seta al"] then
     failwith "a local comparison must use the declared type of the call that wrote its operand"
 
+let fallible_local_scalar_payload () =
+  let m = parse {|@discount_delta() -> i8!:
+entry:
+    delta = trunc -17 as i8
+    return delta
+@shipping_weight() -> u16!:
+entry:
+    grams = trunc 900 as u16
+    return grams
+@local_quote(mode: i64) -> i64!:
+entry:
+    discount = eq mode, 1
+    br discount -> discounted, shipped
+discounted:
+    !discount
+    response = call @discount_delta()
+    payload = ? response
+    !response
+    reduces_price = lt payload, 0
+    !payload
+    br reduces_price -> credit, ordinary
+credit:
+    return 31
+ordinary:
+    return 48
+shipped:
+    !discount
+    response = call @shipping_weight()
+    payload = ? response
+    !response
+    plus_box = add payload, 20
+    !payload
+    return plus_box
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  if not (List.mem "call sa_f_discount_delta" lines &&
+          List.mem "call sa_f_shipping_weight" lines &&
+          List.mem "setl al" lines) || List.mem "setb al" lines then
+    failwith "the successful signed payload must retain its own local comparison type"
+
 let local_f64_call_result () =
   let m = parse {|@portion(price: f64, count: i64) -> f64:
 entry:
@@ -1374,6 +1417,8 @@ let () =
         ("decimal-exponent-in-mixed-call", decimal_exponent_in_mixed_call)
     | [_; "branch-call-result-width"] ->
         ("branch-call-result-width", branch_call_result_width)
+    | [_; "fallible-local-scalar-payload"] ->
+        ("fallible-local-scalar-payload", fallible_local_scalar_payload)
     | [_; "local-f64-call-result"] -> ("local-f64-call-result", local_f64_call_result)
     | [_; "integer-width-across-scalar-leaves"] ->
         ("integer-width-across-scalar-leaves", integer_width_across_scalar_leaves)
