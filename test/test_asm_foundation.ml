@@ -114,6 +114,18 @@ let nested_byte_constant () =
      || frame.Syntax.cbytes <> "ID!new." || frame.Syntax.vtable_slots <> [] then
     failwith "nested byte fields must compose in order without padding or relocation"
 
+let nested_repeat_constant () =
+  let m = Compile.load_path ~asm_text:true "test/fixtures/nested_repeat_constant/main.sa" in
+  ignore (Compile.verify m);
+  let frame = List.find (fun c -> c.Syntax.cname = "FRAME") m.Syntax.consts in
+  (match frame.Syntax.ckind, frame.Syntax.cbytes with
+   | Syntax.Struct_segments [Syntax.Const_bytes "A"; Syntax.Const_fill (3, 46);
+                             Syntax.Const_bytes "!?"] , "" -> ()
+   | _ -> failwith "the nested repeat was not kept as a compact ordered fill");
+  if not (Util.contains (Emit_asm.emit_asm m)
+            "sa_const_FRAME:\n    .ascii \"A\"\n    .fill 3, 1, 46\n    .ascii \"!?\"\n") then
+    failwith "the assembler did not emit the packed fields in declaration order"
+
 let explicit_macro_rest () =
   let m = Flattener.parse_file "test/fixtures/explicit_macro_rest/main.sa" in
   ignore (Compile.verify m);
@@ -1973,6 +1985,7 @@ let () =
     | [_; "private-macro-temporary"] -> ("private-macro-temporary", private_macro_temporary)
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "nested-byte-constant"] -> ("nested-byte-constant", nested_byte_constant)
+    | [_; "nested-repeat-constant"] -> ("nested-repeat-constant", nested_repeat_constant)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)
     | [_; "explicit-macro-rest"] -> ("explicit-macro-rest", explicit_macro_rest)
     | [_; "macro-delimiter-comments"] -> ("macro-delimiter-comments", macro_delimiter_comments)

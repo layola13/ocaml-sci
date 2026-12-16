@@ -309,7 +309,9 @@ type instruction = {
   from_macro : bool;
 }
 
-type const_kind = Utf8 | Hex | Repeat | VTable | Struct_
+type const_segment = Const_bytes of string | Const_fill of int * int
+
+type const_kind = Utf8 | Hex | Repeat | VTable | Struct_ | Struct_segments of const_segment list
 
 type const_decl = {
   cname : string;

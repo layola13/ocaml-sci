@@ -153,13 +153,17 @@ type instruction = {
   from_macro : bool;
 }
 
-type const_kind = Utf8 | Hex | Repeat | VTable | Struct_
+type const_segment =
+  | Const_bytes of string
+  | Const_fill of int * int  (** byte count, then byte value *)
+
+type const_kind = Utf8 | Hex | Repeat | VTable | Struct_ | Struct_segments of const_segment list
 
 type const_decl = {
   cname : string;
   literal_text : string;
   ckind : const_kind;
-  cbytes : string;              (* raw bytes, escapes decoded *)
+  cbytes : string;              (* raw bytes; empty for Struct_segments *)
   crepeat_count : int option;
   crepeat_byte : int option;
   vtable_slots : (string * string) list;  (* (slot name, function name) *)

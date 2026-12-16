@@ -70,8 +70,8 @@ let read_file path =
   close_in ic;
   s
 
-let load_and_verify path =
-  let m = Compile.load_path path in
+let load_and_verify ?(asm_text = false) path =
+  let m = Compile.load_path ~asm_text path in
   let gas = Compile.verify m in
   (m, gas)
 
@@ -130,14 +130,15 @@ let file_arg pos cmd =
 
 let do_check opts flags pos =
   let path = file_arg pos "check" in
-  let m = Compile.load_path path in
+  let emit_sab = opt_value opts "emit-sab" in
+  let m = Compile.load_path ~asm_text:(emit_sab = None) path in
   if List.mem "dump-ir" flags then
     Array.iteri
       (fun i inst ->
          Printf.printf "%d: %s [%s]\n%!" i inst.Syntax.raw_text inst.Syntax.origin_file)
       m.Syntax.insts;
   let gas = Compile.verify m in
-  (match opt_value opts "emit-sab" with
+  (match emit_sab with
    | Some out -> ignore (Sab.encode m); ignore out
    | None -> ());
   if !json_mode then
@@ -166,7 +167,7 @@ let do_run opts pos =
 
 let do_build_asm opts pos =
   let path = file_arg pos "build-asm" in
-  let (m, _gas) = load_and_verify path in
+  let (m, _gas) = load_and_verify ~asm_text:true path in
   let out =
     match opt_value opts "o" with
     | Some o -> o

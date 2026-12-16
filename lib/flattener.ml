@@ -35,6 +35,7 @@ type ctx = {
   macros : (string, macro) Hashtbl.t;
   consts : (string, const_decl) Hashtbl.t;
   extra_paths : string list;
+  asm_text : bool;
   mutable sigs : func_sig list;
   local_exports : (string * string, local_export_pair) Hashtbl.t;
   mutable consts_rev : const_decl list;
@@ -1830,16 +1831,10 @@ let rec classify_line ctx ln =
           else
             decode_escape_bytes ~file:ln.file ~lineno:ln.lineno inner
         in
-        let repeat_info = ref None in
-        let (ckind, bytes, vtable_slots) =
-          if Util.starts_with lit "utf8:" then begin
-            (Utf8, decode_string_literal ~file:ln.file ~lineno:ln.lineno
-              (String.trim (String.sub lit 5 (String.length lit - 5))), [])
-          end
-          else if Util.starts_with lit "hex:" then begin
-            (Hex, decode_hex_literal lit, [])
-          end
-          else if Util.starts_with lit "repeat:" then begin
+        let decode_repeat_literal ~checked lit =
+            let parse_number text =
+              if checked then Int64.of_string_opt text else parse_int_token text
+            in
             let body = String.trim (String.sub lit 7 (String.length lit - 7)) in
             match Util.split_once_outside_quotes body ' ' with
             | _, None ->
@@ -1854,10 +1849,10 @@ let rec classify_line ctx ln =
                   String.trim (String.sub rest 3 (String.length rest - 3))
                 in
                 let count =
-                  match parse_int_token (String.trim count_text) with
+                  match parse_number (String.trim count_text) with
                   | Some v ->
                       let count = Int64.to_int v in
-                      if Int64.of_int count <> v then
+                      if Int64.of_int count <> v || (checked && count < 0) then
                         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                           ~msg:"repeat count is out of range" ();
                       count
@@ -1865,31 +1860,39 @@ let rec classify_line ctx ln =
                       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                         ~msg:"bad repeat count" ()
                 in
-                let byte =
-                  if Util.starts_with byte_text "0x" then begin
-                    (try int_of_string byte_text
-                     with _ ->
-                       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                         ~msg:"bad repeat byte" ())
-                  end
-                  else if Util.starts_with byte_text "\\x" then begin
-                    let hex = String.sub byte_text 2 (String.length byte_text - 2) in
-                    (try int_of_string ("0x" ^ hex)
-                     with _ ->
-                       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                         ~msg:"bad repeat byte" ())
+                let bad_byte () =
+                  trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                    ~msg:"bad repeat byte" ()
+                in
+                let byte_value =
+                  if Util.starts_with byte_text "0x" || Util.starts_with byte_text "\\x" then begin
+                    let token = "0x" ^ String.sub byte_text 2 (String.length byte_text - 2) in
+                    let value =
+                      if checked then Int64.of_string_opt token
+                      else Option.map Int64.of_int (int_of_string_opt token)
+                    in
+                    match value with Some v -> v | None -> bad_byte ()
                   end
                   else if String.length byte_text = 3 && byte_text.[0] = '\'' && byte_text.[2] = '\'' then
-                    Char.code byte_text.[1]
+                    Int64.of_int (Char.code byte_text.[1])
                   else
-                    (match parse_int_token byte_text with
-                     | Some v -> Int64.to_int v
-                     | None ->
-                         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                           ~msg:"bad repeat byte" ())
+                    (match parse_number byte_text with Some v -> v | None -> bad_byte ())
                 in
-                repeat_info := Some (count, byte);
-                (Repeat, "", [])
+                if checked && (byte_value < 0L || byte_value > 255L) then bad_byte ();
+                (count, Int64.to_int byte_value)
+        in
+        let repeat_info = ref None in
+        let (ckind, bytes, vtable_slots) =
+          if Util.starts_with lit "utf8:" then begin
+            (Utf8, decode_string_literal ~file:ln.file ~lineno:ln.lineno
+              (String.trim (String.sub lit 5 (String.length lit - 5))), [])
+          end
+          else if Util.starts_with lit "hex:" then begin
+            (Hex, decode_hex_literal lit, [])
+          end
+          else if Util.starts_with lit "repeat:" then begin
+            repeat_info := Some (decode_repeat_literal ~checked:false lit);
+            (Repeat, "", [])
           end
           else if Util.starts_with lit "vtable" then begin
             let open_brace =
@@ -1934,6 +1937,19 @@ let rec classify_line ctx ln =
           end
           else if Util.starts_with lit "struct" then begin
             let ob = Buffer.create 64 in
+            let segments_rev = ref [] in
+            let saw_repeat = ref false in
+            let exact_sizes = ref true in
+            let flush_bytes () =
+              if Buffer.length ob > 0 then begin
+                segments_rev := Const_bytes (Buffer.contents ob) :: !segments_rev;
+                Buffer.clear ob
+              end
+            in
+            let append_bytes bytes =
+              Buffer.add_string ob bytes;
+              Int64.of_int (String.length bytes)
+            in
             let rec append_struct depth literal =
               if depth > 256 then
                 trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
@@ -1955,6 +1971,7 @@ let rec classify_line ctx ln =
               let inner =
                 String.sub literal (open_brace + 1) (close_brace - open_brace - 1)
               in
+              let total = ref 0L in
               List.iter
                 (fun part ->
                    let part = String.trim part in
@@ -1966,38 +1983,67 @@ let rec classify_line ctx ln =
                            trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                              ~msg:"struct field requires name: size = literal" ()
                      in
-                     let size =
+                     let size_text =
                        match Util.split_once_outside_quotes lhs ':' with
-                       | (_, Some sz) ->
-                           (match parse_int_token (String.trim sz) with
-                            | Some v -> v
-                            | None ->
-                                trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                                  ~msg:"bad struct field size" ())
+                       | (_, Some sz) -> String.trim sz
                        | _ ->
                            trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                              ~msg:"struct field requires name: size" ()
                      in
-                     let before = Buffer.length ob in
-                     if Util.starts_with value "hex:" then
-                       Buffer.add_string ob (decode_hex_literal value)
-                     else if Util.starts_with value "utf8:" then
-                       Buffer.add_string ob
-                         (decode_string_literal ~file:ln.file ~lineno:ln.lineno
-                            (String.trim (String.sub value 5 (String.length value - 5))))
-                     else if starts_word value "struct" || Util.starts_with value "struct{" then
-                       append_struct (depth + 1) value
-                     else
-                       trap_at Trap.Unsupported_type ~file:ln.file ~lineno:ln.lineno
-                         ~msg:(Printf.sprintf "unsupported struct field literal '%s'" value) ();
-                     if Int64.of_int (Buffer.length ob - before) <> size then
+                     let size =
+                       match parse_int_token size_text with
+                       | Some v -> v
+                       | None ->
+                           trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                             ~msg:"bad struct field size" ()
+                     in
+                     let actual =
+                       if Util.starts_with value "hex:" then
+                         append_bytes (decode_hex_literal value)
+                       else if Util.starts_with value "utf8:" then
+                         append_bytes
+                           (decode_string_literal ~file:ln.file ~lineno:ln.lineno
+                              (String.trim (String.sub value 5 (String.length value - 5))))
+                       else if starts_word value "struct" || Util.starts_with value "struct{" then
+                         append_struct (depth + 1) value
+                       else if Util.starts_with value "repeat:" then begin
+                         if not ctx.asm_text then
+                           trap_at Trap.Unsupported_type ~file:ln.file ~lineno:ln.lineno
+                             ~msg:"struct repeat fields require the native ASM text path" ();
+                         let count, byte = decode_repeat_literal ~checked:true value in
+                         saw_repeat := true;
+                         if count > 0 then begin
+                           flush_bytes ();
+                           segments_rev := Const_fill (count, byte) :: !segments_rev
+                         end;
+                         Int64.of_int count
+                       end
+                       else
+                         trap_at Trap.Unsupported_type ~file:ln.file ~lineno:ln.lineno
+                           ~msg:(Printf.sprintf "unsupported struct field literal '%s'" value) ()
+                     in
+                     if actual <> size then
                        trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                         ~msg:"struct field value length does not match declared size" ()
+                         ~msg:"struct field value length does not match declared size" ();
+                     if !exact_sizes && Int64.of_string_opt size_text <> Some actual then
+                       exact_sizes := false;
+                     if !total > Int64.sub Int64.max_int actual then
+                       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                         ~msg:"struct literal byte length is out of range" ();
+                     total := Int64.add !total actual
                    end)
-                (Util.split_top_level ~braces:true inner ',')
+                (Util.split_top_level ~braces:true inner ',');
+              !total
             in
-            append_struct 0 lit;
-            (Struct_, Buffer.contents ob, [])
+            ignore (append_struct 0 lit);
+            if !saw_repeat && not !exact_sizes then
+              trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                ~msg:"struct repeat fields require exact declared byte lengths" ();
+            match !segments_rev with
+            | [] -> (Struct_, Buffer.contents ob, [])
+            | _ ->
+                flush_bytes ();
+                (Struct_segments (List.rev !segments_rev), "", [])
           end
           else
             trap_at Trap.Unsupported_type ~file:ln.file ~lineno:ln.lineno
@@ -2880,7 +2926,7 @@ let rec emit_lines ctx ~depth lines =
 
 let profile_enabled () = Sys.getenv_opt "SA_PROFILE" <> None
 
-let flatten_selected_lines ~extra_paths root_lines =
+let flatten_selected_lines ?(asm_text = false) ~extra_paths root_lines =
   let t0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   let ctx =
     { seen = Hashtbl.create 32;
@@ -2888,7 +2934,7 @@ let flatten_selected_lines ~extra_paths root_lines =
       defs = Hashtbl.create 64;
       macros = Hashtbl.create 32;
       consts = Hashtbl.create 32;
-      extra_paths;
+      extra_paths; asm_text;
       sigs = []; local_exports = Hashtbl.create 8;
       consts_rev = [];
       insts_rev = [];
@@ -2915,16 +2961,16 @@ let flatten_selected_lines ~extra_paths root_lines =
 let flatten_lines ~extra_paths root_lines =
   flatten_selected_lines ~extra_paths (materialize_target_native root_lines)
 
-let parse_file ?(extra_paths = []) path =
+let parse_file ?(extra_paths = []) ?(asm_text = false) path =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
-      consts = Hashtbl.create 8; extra_paths; sigs = []; local_exports = Hashtbl.create 8; consts_rev = [];
+      consts = Hashtbl.create 8; extra_paths; asm_text; sigs = []; local_exports = Hashtbl.create 8; consts_rev = [];
       insts_rev = []; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0 }
   in
   let lines = collect_file ctx0 ~sidecar:false path in
-  flatten_selected_lines ~extra_paths lines
+  flatten_selected_lines ~asm_text ~extra_paths lines
 
 let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
   let raw_lines = Util.split_on_char '\n' source in
@@ -2943,7 +2989,7 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
-      consts = Hashtbl.create 8; extra_paths; sigs = []; local_exports = Hashtbl.create 8; consts_rev = [];
+      consts = Hashtbl.create 8; extra_paths; asm_text = false; sigs = []; local_exports = Hashtbl.create 8; consts_rev = [];
       insts_rev = []; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0 }
   in
@@ -2955,7 +3001,7 @@ let parse_call_args_text args_text =
   let ctx =
     { seen = Hashtbl.create 4; visiting = Hashtbl.create 4;
       defs = Hashtbl.create 4; macros = Hashtbl.create 4;
-      consts = Hashtbl.create 4; extra_paths = []; sigs = []; local_exports = Hashtbl.create 8;
+      consts = Hashtbl.create 4; extra_paths = []; asm_text = false; sigs = []; local_exports = Hashtbl.create 8;
       consts_rev = []; insts_rev = []; expanded_counter = 0;
       pending_upstream = None; macro_serial = 0; sig_counter = 0;
       include_stack = []; macro_depth = 0 }

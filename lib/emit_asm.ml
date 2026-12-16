@@ -24007,24 +24007,26 @@ let emit_asm m =
        e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii s));
        e "    .byte 0")
     texts;
+  let emit_bytes bytes = e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii bytes)) in
+  let emit_fill n byte = e (Printf.sprintf "    .fill %d, 1, %d" n byte) in
   List.iter
     (fun c ->
        e (Printf.sprintf "sa_const_%s:" (sanitize c.cname));
-       (match c.ckind with
+       match c.ckind with
         | VTable ->
             List.iter
               (fun (_slot, fname) ->
                  let lbl = callable_label fname (find_sig m fname) in
                  e (Printf.sprintf "    .quad %s" lbl))
               c.vtable_slots
+        | Struct_segments segments ->
+            List.iter (function
+              | Const_bytes bytes -> emit_bytes bytes
+              | Const_fill (n, byte) -> emit_fill n byte) segments
         | _ ->
-       (match c.crepeat_count with
-        | Some n ->
-            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes));
-            e (Printf.sprintf "    .fill %d, 1, %d" n
-                 (match c.crepeat_byte with Some b -> b | None -> 0))
-        | None ->
-            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes)))))
+            emit_bytes c.cbytes;
+            Option.iter (fun n -> emit_fill n (Option.value ~default:0 c.crepeat_byte))
+              c.crepeat_count)
     m.consts;
   e "    .section .data";
   e "    .globl sa_argc";
