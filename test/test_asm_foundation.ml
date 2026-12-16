@@ -1101,6 +1101,25 @@ let native_checked_i64 () =
                "mov eax, 60"; "syscall"; "ud2"] lines)
   then failwith "checked arithmetic must use the published panic code"
 
+let native_fmt_uppercase_hex () =
+  let m = Flattener.parse_file "test/fixtures/native_fmt_uppercase_hex/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec divides_in_hex = function
+    | "mov rcx, rsi" :: "cmp rcx, 17" :: "jne .Lfmt_core_base_default" ::
+      "mov ecx, 16" :: ".Lfmt_core_base_default:" :: _ -> true
+    | _ :: rest -> divides_in_hex rest
+    | [] -> false
+  in
+  let rec chooses_case = function
+    | "cmp rsi, 17" :: "jne .Lfmt_core_lower" :: "add dl, 55" ::
+      "jmp .Lfmt_core_store" :: ".Lfmt_core_lower:" :: "add dl, 87" :: _ -> true
+    | _ :: rest -> chooses_case rest
+    | [] -> false
+  in
+  if not (divides_in_hex lines && chooses_case lines) then
+    failwith "the documented selector must select both radix 16 and upper-case letters"
+
 let native_math_hypot () =
   let m = Flattener.parse_file "test/fixtures/native_math_hypot/main.sa" in
   ignore (Compile.verify m);
@@ -1866,6 +1885,7 @@ let () =
     | [_; "native-format-module-dependencies"] ->
         ("native-format-module-dependencies", native_format_module_dependencies)
     | [_; "native-fmt-bool-into"] -> ("native-fmt-bool-into", native_fmt_bool_into)
+    | [_; "native-fmt-uppercase-hex"] -> ("native-fmt-uppercase-hex", native_fmt_uppercase_hex)
     | [_; "native-record-copy"] -> ("native-record-copy", native_record_copy)
     | [_; "native-container-module"] -> ("native-container-module", native_container_module)
     | [_; "native-owned-growvec"] -> ("native-owned-growvec", native_owned_growvec)

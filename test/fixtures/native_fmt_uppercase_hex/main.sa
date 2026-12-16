@@ -1,0 +1,41 @@
+// Existing fmt contract: 17 selects upper-case hex, 16 lower-case.
+@const UPPER = utf8:"BEEF"
+@const LOWER = utf8:"beef"
+
+@extern sa_fmt_u64(value: u64, base: u32) -> u64
+@extern sa_fmt_buffer_data(buffer: u64) -> &ptr
+@extern sa_fmt_buffer_len(buffer: u64) -> u64
+@extern sa_fmt_buffer_free(^buffer: u64) -> i32
+@extern memcmp(&left: ptr, &right: ptr, size: u64) -> i32
+
+@main() -> i32:
+entry:
+    upper = call @sa_fmt_u64(48879, 17)
+    lower = call @sa_fmt_u64(48879, 16)
+    upper_len = call @sa_fmt_buffer_len(upper)
+    lower_len = call @sa_fmt_buffer_len(lower)
+    upper_size = eq upper_len, 4
+    lower_size = eq lower_len, 4
+    sizes_ok = and upper_size, lower_size
+    br sizes_ok -> compare_text, wrong_size
+compare_text:
+    upper_bytes = call @sa_fmt_buffer_data(upper)
+    lower_bytes = call @sa_fmt_buffer_data(lower)
+    upper_diff = call @memcmp(&upper_bytes, &UPPER, 4)
+    lower_diff = call @memcmp(&lower_bytes, &LOWER, 4)
+    !upper_bytes
+    !lower_bytes
+    upper_free = call @sa_fmt_buffer_free(^upper)
+    lower_free = call @sa_fmt_buffer_free(^lower)
+    upper_ok = eq upper_diff, 0
+    lower_ok = eq lower_diff, 0
+    text_ok = and upper_ok, lower_ok
+    br text_ok -> success, mismatch
+wrong_size:
+    upper_free = call @sa_fmt_buffer_free(^upper)
+    lower_free = call @sa_fmt_buffer_free(^lower)
+    return 1
+success:
+    return 0
+mismatch:
+    return 1

@@ -2275,10 +2275,17 @@ let emit_builtins m buf =
     e ".Lsa_fmt_fail:";
     e "    xor eax, eax";
     e "    ret";
+    (* sa_std/fmt.sal reserves 17 as a selector, not a radix.
+       Keep RSI unchanged so it also identifies the digit alphabet. *)
+    let uppercase_hex = 17 in
     e ".Lsa_fmt_core:";
     e "    push r12";
     e "    mov r12, r10";
     e "    mov rcx, rsi";
+    e (Printf.sprintf "    cmp rcx, %d" uppercase_hex);
+    e "    jne .Lfmt_core_base_default";
+    e "    mov ecx, 16";
+    e ".Lfmt_core_base_default:";
     e "    test rcx, rcx";
     e "    jnz .Lfmt_core_base_ok";
     e "    mov ecx, 10";
@@ -2295,6 +2302,11 @@ let emit_builtins m buf =
     e "    mov r8, rax";
     e "    cmp dl, 10";
     e "    jb .Lfmt_core_dig";
+    e (Printf.sprintf "    cmp rsi, %d" uppercase_hex);
+    e "    jne .Lfmt_core_lower";
+    e "    add dl, 55";
+    e "    jmp .Lfmt_core_store";
+    e ".Lfmt_core_lower:";
     e "    add dl, 87";
     e "    jmp .Lfmt_core_store";
     e ".Lfmt_core_dig:";
