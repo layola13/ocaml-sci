@@ -53,6 +53,7 @@ let callable_label name = function
 
 let native_hypot_label = ".Lsa_math_hypot_direct"
 let native_atan2_label = ".Lsa_math_atan2_direct"
+let native_log2_label = ".Lsa_math_log2_direct"
 
 let uses_plain_binary_extern name ty = function
   | Some { fname; fkind = External;
@@ -65,6 +66,13 @@ let uses_plain_binary_extern name ty = function
 
 let uses_native_hypot = uses_plain_binary_extern "sa_math_hypot" F64
 let uses_native_atan2 = uses_plain_binary_extern "sa_math_atan2" F64
+
+let uses_native_log2 = function
+  | Some { fname = "sa_math_log2"; fkind = External;
+           params = [{ pty = F64; pcap = By_value; pnominal = None; _ }];
+           return_ty = F64; return_cap = None; return_nominal = None;
+           return_fallible = false; is_variadic = false; _ } -> true
+  | _ -> false
 
 let unicode_normalization_name = "sa_unicode_normalize"
 
@@ -124,6 +132,7 @@ let direct_callable_label name callee =
      Keep the address of the original unsupported extern separate. *)
   if uses_native_hypot callee then native_hypot_label
   else if uses_native_atan2 callee then native_atan2_label
+  else if uses_native_log2 callee then native_log2_label
   else
     match native_checked_i64 name callee with
     | Some mnemonic -> checked_i64_label mnemonic
@@ -2250,6 +2259,20 @@ let emit_builtins m buf =
     e "sa_math_sqrt:";
     e "    movq xmm0, rdi";
     e "    sqrtsd xmm0, xmm0";
+    e "    ret"
+  end;
+  if called "sa_math_log2" && uses_native_log2 (find_sig m "sa_math_log2") then begin
+    (* FYL2X uses ST(1) * log2(ST(0)), popping its input. Keep the
+       direct SA calling convention: binary64 bits in RDI, XMM0 result. *)
+    e (native_log2_label ^ ":");
+    e "    sub rsp, 16";
+    e "    mov [rsp], rdi";
+    e "    fld1";
+    e "    fld qword ptr [rsp]";
+    e "    fyl2x";
+    e "    fstp qword ptr [rsp]";
+    e "    movsd xmm0, qword ptr [rsp]";
+    e "    add rsp, 16";
     e "    ret"
   end;
   if called "sa_math_hypot" && uses_native_hypot (find_sig m "sa_math_hypot") then begin

@@ -1315,6 +1315,18 @@ let native_math_hypot () =
     failwith "the native hypot must execute the same two squares, sum and square root"
 
 
+let native_math_log2 () =
+  let m = Flattener.parse_file "test/fixtures/native_math_log2/main.sa" in
+  ignore (Compile.verify m);
+  let symbol = "sa_math_log2" in
+  let sig_ = Syntax.find_sig m symbol in
+  let direct = Emit_asm.direct_callable_label symbol sig_ in
+  let asm = Emit_asm.emit_asm m in
+  if direct = symbol || Emit_asm.callable_label symbol sig_ <> symbol ||
+     not (Util.contains asm ("call " ^ direct ^ "\n    movq rax, xmm0\n")) ||
+     not (Util.contains asm "    fld1\n    fld qword ptr [rsp]\n    fyl2x\n    fstp qword ptr [rsp]\n") then
+    failwith "base-two log must consume its actual direct argument and return binary64"
+
 let native_math_atan2 () =
   let m = Flattener.parse_file "test/fixtures/native_math_atan2/main.sa" in
   ignore (Compile.verify m);
@@ -2158,6 +2170,7 @@ let () =
         ("local-call-definition-argument", local_call_definition_argument)
     | [_; "native-math-hypot"] -> ("native-math-hypot", native_math_hypot)
     | [_; "native-math-atan2"] -> ("native-math-atan2", native_math_atan2)
+    | [_; "native-math-log2"] -> ("native-math-log2", native_math_log2)
     | [_; "native-checked-i64"] -> ("native-checked-i64", native_checked_i64)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)

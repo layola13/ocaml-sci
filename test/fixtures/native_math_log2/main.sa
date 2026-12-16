@@ -1,0 +1,26 @@
+// The declared binary64 log2 call has no pointer or ownership operands.
+@extern sa_math_log2(x: f64) -> f64
+
+@main() -> i32:
+entry:
+    power = call @sa_math_log2(32.0)
+    reciprocal = call @sa_math_log2(0.125)
+    one = call @sa_math_log2(1.0)
+    fraction = call @sa_math_log2(1.5)
+    power_bits = bitcast power as u64
+    reciprocal_bits = bitcast reciprocal as u64
+    one_bits = bitcast one as u64
+    fraction_scaled = fmul fraction, 1000000.0
+    fraction_millionths = fptosi fraction_scaled as i64
+    power_ok = eq power_bits, 0x4014000000000000
+    reciprocal_ok = eq reciprocal_bits, 0xc008000000000000
+    one_ok = eq one_bits, 0
+    fraction_ok = eq fraction_millionths, 584962
+    powers_ok = and power_ok, reciprocal_ok
+    others_ok = and one_ok, fraction_ok
+    ok = and powers_ok, others_ok
+    br ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1
