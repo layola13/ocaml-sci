@@ -1,0 +1,26 @@
+// The fixed count is halfway between two f32 values but is exact in f64.
+@rounded_count(count: i32) -> i64:
+entry:
+    count32 = sitofp count as f32
+    count64 = fpext count32 as f64
+    whole = fptosi count64 as i64
+    return whole
+
+@precise_count(count: i32) -> i64:
+entry:
+    count64 = sitofp count as f64
+    whole = fptosi count64 as i64
+    return whole
+
+@main() -> i32:
+entry:
+    rounded = call @rounded_count(16777217)
+    precise = call @precise_count(16777217)
+    rounded_ok = eq rounded, 16777216
+    precise_ok = eq precise, 16777217
+    valid = and rounded_ok, precise_ok
+    br valid -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

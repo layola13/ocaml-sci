@@ -1072,6 +1072,19 @@ entry:
   if not (rounded lines) then
     failwith "unsigned f64 conversion must preserve the sticky bit and round only once"
 
+let signed_to_f32_rounds_at_conversion () =
+  let m = Flattener.parse_file "test/fixtures/signed_to_f32_rounds_at_conversion/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec single_then_widen = function
+    | "cvtsi2ss xmm0, rax" :: "cvtss2sd xmm0, xmm0" :: "movq rax, xmm0" :: _ -> true
+    | _ :: rest -> single_then_widen rest
+    | [] -> false
+  in
+  let double_conversions = List.filter (String.equal "cvtsi2sd xmm0, rax") lines in
+  if not (single_then_widen lines) || List.length double_conversions <> 1 then
+    failwith "signed f32 must round directly, while f64 keeps the direct double conversion"
+
 let native_checked_i64 () =
   let m = Flattener.parse_file "test/fixtures/native_checked_i64/main.sa" in
   ignore (Compile.verify m);
@@ -1912,6 +1925,8 @@ let () =
     | [_; "native-checked-i64"] -> ("native-checked-i64", native_checked_i64)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
+    | [_; "signed-to-f32-rounds-at-conversion"] ->
+        ("signed-to-f32-rounds-at-conversion", signed_to_f32_rounds_at_conversion)
     | [_; "unsigned-to-f64-rounds-once"] ->
         ("unsigned-to-f64-rounds-once", unsigned_to_f64_rounds_once)
     | [_; "decimal-exponent-in-mixed-call"] ->

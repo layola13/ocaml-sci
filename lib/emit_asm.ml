@@ -455,7 +455,13 @@ let emit_op ctx ?lhs_at_use dst op a b c target_ty =
        store_op ctx "rax" dst
    | Op_sitofp ->
        load_op ctx "rax" a;
-       emit ctx "    cvtsi2sd xmm0, rax";
+       (match target_ty with
+        | Some F32 ->
+            (* Round the integer directly to binary32, then widen exactly
+               for the emitter's binary64 slot representation. *)
+            emit ctx "    cvtsi2ss xmm0, rax";
+            emit ctx "    cvtss2sd xmm0, xmm0"
+        | _ -> emit ctx "    cvtsi2sd xmm0, rax");
        emit ctx "    movq rax, xmm0";
        store_op ctx "rax" dst
    | Op_uitofp ->
