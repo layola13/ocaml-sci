@@ -1063,6 +1063,25 @@ entry:
   check expanded;
   expect_same_asm direct expanded
 
+let iso_minute_preserves_seconds () =
+  let m = Flattener.parse_file "test/fixtures/iso_minute_update/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec after_minute = function
+    | ".Ltime_sf_min:" :: rest -> divisors rest
+    | _ :: rest -> after_minute rest
+    | [] -> failwith "the standalone minute update is missing"
+  and divisors = function
+    | ".Ltime_sf_sec:" :: _ -> []
+    | line :: rest when String.starts_with ~prefix:"mov rsi, " line ->
+        line :: divisors rest
+    | _ :: rest -> divisors rest
+    | [] -> failwith "the standalone second update is missing"
+  in
+  if after_minute lines <> ["mov rsi, 3600000"; "mov rsi, 60000"] then
+    failwith "updating minutes must keep the full remainder of the original minute"
+
+
 let native_program_arguments () =
   let m = Flattener.parse_file "test/fixtures/native_program_arguments/main.sa" in
   ignore (Compile.verify m);
@@ -1431,6 +1450,7 @@ let () =
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "quoted-store-operand"] -> ("quoted-store-operand", quoted_store_operand)
+    | [_; "iso-minute-preserves-seconds"] -> ("iso-minute-preserves-seconds", iso_minute_preserves_seconds)
     | [_; "native-program-arguments"] -> ("native-program-arguments", native_program_arguments)
     | [_; "native-exact-byte-key"] -> ("native-exact-byte-key", native_exact_byte_key)
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)

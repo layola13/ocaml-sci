@@ -4195,9 +4195,7 @@ let emit_builtins m buf =
       e "    call .Ltime_div_floor";
       e "    imul r14, r14, 60000";
       e "    add r8, r14";
-      e "    mov rdi, [rsp+64]";
-      e "    mov rsi, 1000";
-      e "    call .Ltime_div_floor";
+      (* Keep the milliseconds within the original minute, including whole seconds. *)
       e "    add r8, rdx";
       e "    mov [rsp+64], r8";
       e "    jmp .Ltime_sf_norm";

@@ -1,0 +1,26 @@
+// A fixed literal; both built-ins use no clock, environment or service.
+@const INPUT = utf8:"2024-03-01T12:34:56.789+02:30"
+@extern sa_time_parse_iso(&text: ptr, size: u64, &result: ptr) -> i32
+@extern sa_time_set_field(timestamp: i64, field: u64, value: i64) -> i64
+
+@main() -> i32:
+entry:
+    parsed = stack_alloc 8
+    store parsed+0, 0 as i64
+    status = call @sa_time_parse_iso(&INPUT, 29, &parsed)
+    before = load parsed+0 as i64
+    !parsed
+    with_minute = call @sa_time_set_field(before, 4, 17)
+    with_second = call @sa_time_set_field(before, 5, 11)
+    status_ok = eq status, 0
+    before_ok = eq before, 1709287496789
+    minute_ok = eq with_minute, 1709288276789
+    second_ok = eq with_second, 1709287451789
+    parsed_ok = and status_ok, before_ok
+    edits_ok = and minute_ok, second_ok
+    ok = and parsed_ok, edits_ok
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
