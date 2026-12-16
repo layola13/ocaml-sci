@@ -1,0 +1,37 @@
+@quote(primary: i1, secondary: i1) -> u64:
+entry:
+    br primary -> first, choose_other
+choose_other:
+    br secondary -> second, third
+first:
+    component = trunc -17 as i8
+    jmp shared
+second:
+    component = trunc -9 as i8
+    jmp shared
+third:
+    component = trunc -25 as i8
+    jmp shared
+shared:
+    selected = zext component as u64
+    !component
+    component = trunc 300 as u16
+    base = zext component as u64
+    total = add selected, base
+    return total
+
+@main() -> i32:
+entry:
+    first_quote = call @quote(1, 0)
+    second_quote = call @quote(0, 1)
+    third_quote = call @quote(0, 0)
+    first_ok = eq first_quote, 539
+    second_ok = eq second_quote, 547
+    third_ok = eq third_quote, 531
+    pair = and first_ok, second_ok
+    exact = and pair, third_ok
+    br exact -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

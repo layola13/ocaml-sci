@@ -531,6 +531,23 @@ entry:
     failwith "the common integer width must come from the two actual predecessors"
 
 
+let three_forward_predecessors () =
+  let m = Flattener.parse_file "test/fixtures/three_forward_predecessors/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec first_mask = function
+    | [] -> None
+    | line :: _ when String.starts_with ~prefix:"and rax, " line -> Some line
+    | _ :: rest -> first_mask rest
+  in
+  let rec shared_block = function
+    | [] -> None
+    | label :: rest when String.ends_with ~suffix:".shared:" label -> first_mask rest
+    | _ :: rest -> shared_block rest
+  in
+  if shared_block lines <> Some "and rax, 255" then
+    failwith "the common value must keep its actual type on all three incoming jumps"
+
 let copied_width_after_nested_join () =
   let m = parse {|@adjusted_total(units: i64, offer: i64) -> u64:
 entry:
@@ -2046,6 +2063,7 @@ let () =
         ("comparison-after-integer-extension", comparison_after_integer_extension)
     | [_; "block-local-integer-width"] -> ("block-local-integer-width", block_local_integer_width)
     | [_; "forward-join-integer-width"] -> ("forward-join-integer-width", forward_join_integer_width)
+    | [_; "three-forward-predecessors"] -> ("three-forward-predecessors", three_forward_predecessors)
     | [_; "copied-width-after-nested-join"] ->
         ("copied-width-after-nested-join", copied_width_after_nested_join)
     | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)

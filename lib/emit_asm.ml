@@ -716,9 +716,9 @@ let emit_function m fsig texts =
     | Imm _ | Imm_u _ -> I64
   in
   List.iter (fun prm -> set_ty prm.pname prm.pty) fsig.params;
-  (* Recognize only joins whose complete incoming set is two forward
-     explicit jumps. A conditional edge, fallthrough, or backedge must
-     not be dropped merely because two other edges supplied facts. *)
+  (* Recognize only joins whose complete incoming set consists of
+     forward explicit jumps. A conditional edge, fallthrough, or
+     backedge must not be dropped because other edges supplied facts. *)
   let labels = Hashtbl.create 4 in
   let jump_sources = Hashtbl.create 4 in
   let other_incoming = Hashtbl.create 4 in
@@ -756,12 +756,13 @@ let emit_function m fsig texts =
   if not !opaque_flow then
     Hashtbl.iter (fun label entry ->
       match Hashtbl.find_opt jump_sources label with
-      | Some [ right; left ]
-        when left < entry && right < entry && not (Hashtbl.mem other_incoming label) ->
-          Hashtbl.add known_joins label (left, right)
+      | Some (_ :: _ :: _ as predecessors)
+        when not (Hashtbl.mem other_incoming label) &&
+             List.for_all (fun source -> source < entry) predecessors ->
+          Hashtbl.add known_joins label predecessors
       | _ -> ()) labels;
   (* Prefer the type at the use in a straight-line body. Elsewhere use
-     only an explicit truncation in the block or agreement from both
+     only an explicit truncation in the block or agreement from all
      actual jump sites. Join facts cannot supply another join. *)
   let ordered_lhs_types = Hashtbl.create 4 in
   (* Only a direct truncation supplies the pre-approved edge/call
@@ -850,15 +851,16 @@ let emit_function m fsig texts =
      | Label label ->
          Hashtbl.clear block_widths;
          (match Hashtbl.find_opt known_joins label with
-          | Some (left, right) ->
-              (match Hashtbl.find_opt jump_widths left, Hashtbl.find_opt jump_widths right with
-               | Some a, Some b ->
+          | Some predecessors ->
+              (match List.map (Hashtbl.find_opt jump_widths) predecessors with
+               | Some first :: rest ->
                    Hashtbl.iter (fun reg ty ->
-                     if Hashtbl.find_opt b reg = Some ty then
-                       Hashtbl.replace block_widths reg (`Local ty)) a
+                     if List.for_all (function
+                          | Some widths -> Hashtbl.find_opt widths reg = Some ty
+                          | None -> false) rest then
+                       Hashtbl.replace block_widths reg (`Local ty)) first
                | _ -> ());
-              Hashtbl.remove jump_widths left;
-              Hashtbl.remove jump_widths right
+              List.iter (Hashtbl.remove jump_widths) predecessors
           | None -> ())
      | _ -> Hashtbl.clear block_widths);
     (* The prologue just installed these by-value formals. This
