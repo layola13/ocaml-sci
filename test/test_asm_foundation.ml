@@ -325,6 +325,58 @@ entry:
   if find_join lines <> ["and rax, 255"; "and rax, 255"; "and rax, 65535"; "and rax, 65535"] then
     failwith "the common integer width must come from the two actual predecessors"
 
+
+let copied_width_after_nested_join () =
+  let m = parse {|@adjusted_total(units: i64, offer: i64) -> u64:
+entry:
+    present = sgt units, 0
+    br present -> choose, empty
+choose:
+    !present
+    preferred = eq offer, 1
+    br preferred -> premium, standard
+premium:
+    !preferred
+    adjustment = trunc -17 as i8
+    jmp summarize
+standard:
+    !preferred
+    adjustment = trunc -9 as i8
+    jmp summarize
+summarize:
+    component = adjustment
+    normalized = zext component as u64
+    half = lshr component, 1
+    !component
+    component = trunc 900 as u16
+    base = zext component as u64
+    adjusted = add normalized, half
+    total = add adjusted, base
+    return total
+empty:
+    !present
+    return 0
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let has_label name line =
+    String.starts_with ~prefix:".L" line && String.ends_with ~suffix:("." ^ name ^ ":") line
+  in
+  let rec after_join = function
+    | line :: rest when has_label "summarize" line -> masks rest
+    | _ :: rest -> after_join rest
+    | [] -> failwith "missing nested join"
+  and masks = function
+    | line :: _ when has_label "empty" line -> []
+    | line :: rest when String.starts_with ~prefix:"and rax, " line -> line :: masks rest
+    | _ :: rest -> masks rest
+    | [] -> failwith "missing the independent empty path"
+  in
+  if after_join lines <> ["and rax, 255"; "and rax, 255"; "and rax, 65535"; "and rax, 65535"] then
+    failwith "ordinary scalar assignment must retain the joined width until its redefinition"
+
 let ordinary_counted_loop () =
   let m = parse {|@accumulate(limit: i64) -> i64:
 entry:
@@ -920,6 +972,8 @@ let () =
     | [_; "ordered-explicit-width"] -> ("ordered-explicit-width", ordered_explicit_width)
     | [_; "block-local-integer-width"] -> ("block-local-integer-width", block_local_integer_width)
     | [_; "forward-join-integer-width"] -> ("forward-join-integer-width", forward_join_integer_width)
+    | [_; "copied-width-after-nested-join"] ->
+        ("copied-width-after-nested-join", copied_width_after_nested_join)
     | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)
     | [_; "word-arithmetic-width"] -> ("word-arithmetic-width", word_arithmetic_width)
     | [_; "in-range-local-fields"] -> ("in-range-local-fields", in_range_local_fields)

@@ -649,8 +649,9 @@ let emit_function m fsig texts =
      only an explicit truncation in the block or agreement from both
      actual jump sites. Join facts cannot supply another join. *)
   let ordered_lhs_types = Hashtbl.create 4 in
-  let block_widths :
-      (string, [ `Direct of prim_type | `Common of prim_type | `Loaded of prim_type ]) Hashtbl.t =
+  (* Only a direct truncation supplies the pre-approved edge/call
+     facts below. Joins, normal loads and copies prove width locally. *)
+  let block_widths : (string, [ `Direct of prim_type | `Local of prim_type ]) Hashtbl.t =
     Hashtbl.create 4
   in
   let jump_widths = Hashtbl.create 4 in
@@ -702,8 +703,8 @@ let emit_function m fsig texts =
      | Return _ when i = hi - 1 -> ()
      | _ -> ordered_scalar_body := false);
     (match body with
-     | Op _ -> ()
-     | Assign { dst; _ } | Release dst -> Hashtbl.remove block_widths dst
+     | Op _ | Assign _ -> ()
+     | Release dst -> Hashtbl.remove block_widths dst
      | Call { dst; func; args }
        when Hashtbl.length block_widths > 0 &&
             List.for_all (fun arg -> arg.acap = By_value && scalar_operand arg.aval) args &&
@@ -716,7 +717,7 @@ let emit_function m fsig texts =
            let local = Hashtbl.create 4 in
            Hashtbl.iter (fun reg -> function
              | `Direct ty -> Hashtbl.replace local reg ty
-             | `Common _ | `Loaded _ -> ()) block_widths;
+             | `Local _ -> ()) block_widths;
            Hashtbl.replace jump_widths i local
          end;
          Hashtbl.clear block_widths
@@ -728,7 +729,7 @@ let emit_function m fsig texts =
                | Some a, Some b ->
                    Hashtbl.iter (fun reg ty ->
                      if Hashtbl.find_opt b reg = Some ty then
-                       Hashtbl.replace block_widths reg (`Common ty)) a
+                       Hashtbl.replace block_widths reg (`Local ty)) a
                | _ -> ());
               Hashtbl.remove jump_widths left;
               Hashtbl.remove jump_widths right
@@ -744,7 +745,7 @@ let emit_function m fsig texts =
         if not is_take && not (Hashtbl.mem fallible_payload base) then
           (match ty with
            | I8 | U8 | I16 | U16 | I32 | U32 | I64 | U64 ->
-               Hashtbl.replace block_widths dst (`Loaded ty)
+               Hashtbl.replace block_widths dst (`Local ty)
            | _ -> ())
     | Atomic_load { dst; ty; _ } -> set_ty dst ty
     | Cmpxchg { dst; ok; ty; _ } ->
@@ -754,12 +755,22 @@ let emit_function m fsig texts =
         set_ty dst (match ty with Some t -> t | None -> U64)
     | Borrow { dst; src; _ } ->
         set_ty dst (if find_const m src <> None then Ptr else ty_of_reg src)
-    | Assign { dst; src } -> set_ty dst (value_ty_of src)
+    | Assign { dst; src } ->
+        set_ty dst (value_ty_of src);
+        (* A register assignment copies its bytes. Carry only width
+           already proved at this use, not a type guessed from reg_ty. *)
+        let source_width = match src with
+          | Reg r -> Hashtbl.find_opt block_widths r
+          | _ -> None
+        in
+        (match source_width with
+         | Some (`Direct ty | `Local ty) -> Hashtbl.replace block_widths dst (`Local ty)
+         | None -> Hashtbl.remove block_widths dst)
     | Op { dst; op; a; target_ty; _ } ->
         (match a with
          | Reg r when integer_op_uses_lhs_type op ->
              (match Hashtbl.find_opt block_widths r with
-              | Some (`Direct ty | `Common ty | `Loaded ty) ->
+              | Some (`Direct ty | `Local ty) ->
                   Hashtbl.replace ordered_lhs_types i (ty, true)
               | None when !ordered_scalar_body ->
                   (match Hashtbl.find_opt reg_ty r with
