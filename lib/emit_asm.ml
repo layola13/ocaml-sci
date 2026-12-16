@@ -118,7 +118,9 @@ let needs_truncation ty bits = prim_type_bits ty < bits
 let local_label ctx name =
   Printf.sprintf ".L%s_%s" (sanitize ctx.fsig.fname) (sanitize name)
 
-let ret_label ctx = local_label ctx "ret"
+(* Source labels always have an underscore between their function and
+   name. A private, declaration-scoped return label must not use them. *)
+let ret_label ctx = Printf.sprintf ".L.sa.ret.%d" ctx.fsig.fid
 
 let width_suffix = function
   | I1 | I8 | U8 -> "byte ptr"

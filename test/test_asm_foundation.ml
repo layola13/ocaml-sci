@@ -53,13 +53,34 @@ let duplicate_repeat () =
   refuse "3 of 65";
   refuse "2 of 66"
 
+
+let branch_return_label () =
+  let m = parse {|@main() -> i32:
+L_ENTRY:
+    condition = eq 2, 2
+    br condition -> ret, other
+ret:
+    !condition
+    return 0
+other:
+    !condition
+    return 1
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let definition = ".Lmain_ret:" in
+  if List.length (List.filter (String.equal definition) lines) <> 1 then
+    failwith "a source return label collided with the function epilogue";
+  if not (List.mem "jne .Lmain_ret" lines) then
+    failwith "the branch no longer targets the source label"
+
 let () =
   let name, run =
     match Array.to_list Sys.argv with
     | [_; "inline-comment"] -> ("inline-comment", inline_comment)
     | [_; "numeric-boundary"] -> ("numeric-boundary", numeric_boundary)
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
-    | _ -> invalid_arg "choose inline-comment, numeric-boundary or duplicate-repeat"
+    | [_; "branch-ret-label"] -> ("branch-ret-label", branch_return_label)
+    | _ -> invalid_arg "choose inline-comment, numeric-boundary, duplicate-repeat or branch-ret-label"
   in
   run ();
   Printf.printf "PASS %s\n%!" name
