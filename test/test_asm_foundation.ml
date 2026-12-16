@@ -72,6 +72,20 @@ let signed_fptosi_i32 () =
   if not (List.mem "mov rcx, 4294967295" (after_conversion lines)) then
     failwith "the in-block widening must use the actual i32 source width"
 
+let private_macro_temporary () =
+  let m = Flattener.parse_file "test/fixtures/private_macro_temporary/main.sa" in
+  ignore (Compile.verify m);
+  let initializers = Array.to_list m.Syntax.insts |> List.filter_map (fun i ->
+    match i.Syntax.body with
+    | Syntax.Op { op = Syntax.Op_add; dst; a = Syntax.Reg src;
+                  b = Some (Syntax.Imm 2L); _ } -> Some (dst, src)
+    | _ -> None)
+  in
+  match initializers with
+  | [(first, "_subtotal"); (second, "quote")]
+      when first <> "_subtotal" && second <> "_subtotal" && first <> second -> ()
+  | _ -> failwith "private temporary renaming captured a caller argument"
+
 let duplicate_repeat () =
   let line repeat = "@const FILL = repeat:" ^ repeat ^ "\n" in
   let main = "@main() -> i32:\nL_ENTRY:\n    return 0\n" in
@@ -1956,6 +1970,7 @@ let () =
     | [_; "qualified-numeric-defs"] -> ("qualified-numeric-defs", qualified_numeric_defs)
     | [_; "operator-spelled-register"] -> ("operator-spelled-register", operator_spelled_register)
     | [_; "signed-fptosi-i32"] -> ("signed-fptosi-i32", signed_fptosi_i32)
+    | [_; "private-macro-temporary"] -> ("private-macro-temporary", private_macro_temporary)
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "nested-byte-constant"] -> ("nested-byte-constant", nested_byte_constant)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)

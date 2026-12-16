@@ -2143,15 +2143,18 @@ let raw_lhs_names t =
           (Util.split_on_char ',' (String.sub t 0 i))
     | None -> []
 
-let hygiene_rename ctx ?(exclude = []) body_lines =
+let fresh_hygiene_suffix ctx =
   ctx.macro_serial <- ctx.macro_serial + 1;
-  let suffix = Printf.sprintf "__m%d" ctx.macro_serial in
+  Printf.sprintf "__m%d" ctx.macro_serial
+
+let hygiene_rename ~suffix ?(exclude = []) ?only ?(template = false) body_lines =
   let rename_map : (string, string) Hashtbl.t = Hashtbl.create 32 in
   let defined = Hashtbl.create 32 in
   (* names arriving via %parameter substitution are caller-visible
      registers/labels by design and must not be renamed *)
   let add_def nm =
-    if not (Hashtbl.mem defined nm) && not (List.mem nm exclude) then begin
+    let selected = match only with None -> true | Some names -> List.mem nm names in
+    if selected && not (Hashtbl.mem defined nm) && not (List.mem nm exclude) then begin
       Hashtbl.replace defined nm true;
       Hashtbl.replace rename_map nm (nm ^ suffix)
     end
@@ -2192,7 +2195,11 @@ let hygiene_rename ctx ?(exclude = []) body_lines =
              (* An explicit @name denotes a module symbol, not a
                 same-spelled local register or label. *)
              let replacement =
-               if !i > 0 && raw.[!i - 1] = '@' then None
+               let previous c = !i > 0 && raw.[!i - 1] = c in
+               let next c = !j < n && raw.[!j] = c in
+               if previous '@' ||
+                  (template && (previous '%' || next '%' || previous '.' || next '.'))
+               then None
                else Hashtbl.find_opt rename_map word
              in
              (match replacement with
@@ -2204,6 +2211,29 @@ let hygiene_rename ctx ?(exclude = []) body_lines =
          done;
          Buffer.contents b)
       body_lines
+
+let straight_line_macro_body body =
+  List.for_all
+    (fun line ->
+       let t = String.trim (Util.strip_comment line) in
+       t = "" || Option.is_some (find_assignment t) ||
+       (Util.starts_with t "!" &&
+        Util.is_ident (String.trim (String.sub t 1 (String.length t - 1)))))
+    body
+
+let private_locals_matching caller_names body =
+  List.concat_map
+    (fun line ->
+       match find_assignment (String.trim (Util.strip_comment line)) with
+       | Some (lhs, _) ->
+           List.filter_map
+             (fun name ->
+                let name = String.trim name in
+                if Util.starts_with name "_" && List.mem name caller_names
+                then Some name else None)
+             (Util.split_on_char ',' lhs)
+       | None -> [])
+    body
 
 let find_block_end arr start opener closer =
   let depth = ref 1 in
@@ -2413,7 +2443,8 @@ let rec emit_lines ctx ~depth lines =
                 expansion and binding behavior unchanged. *)
              let names_from = if nested then expanded_text else raw_body in
              let renamed_texts =
-               hygiene_rename ctx ~exclude:(constructed_names bindings names_from) expanded_text
+               hygiene_rename ~suffix:(fresh_hygiene_suffix ctx)
+                 ~exclude:(constructed_names bindings names_from) expanded_text
              in
              let renamed_lines =
                List.map2 (fun bl tx -> { bl with text = tx }) subst_lines renamed_texts
@@ -2742,22 +2773,45 @@ let rec emit_lines ctx ~depth lines =
                      | Some p -> mac.mparams @ [p]
                      | None -> mac.mparams)
                 in
-                let subst_texts =
-                  List.map (fun b -> subst_params_sorted b bindings sorted_names) mac.mbody
-                in
-                let exclude =
+                let subst = List.map (fun b -> subst_params_sorted b bindings sorted_names) in
+                let subst_texts = subst mac.mbody in
+                let caller_names =
                   List.filter_map
                     (fun (_p, v) ->
                        let v = String.trim v in
                        if Util.is_ident v then Some v else None)
                     bindings
-                  @
-                  (* names constructed from %parameters (e.g.
-                     [async_result_%id_%field]) are caller-visible
-                     exports by design and must not be renamed *)
-                  constructed_names bindings mac.mbody
                 in
-                let renamed = hygiene_rename ctx ~exclude subst_texts in
+                (* Names constructed from %parameters are still caller-visible. *)
+                let caller_visible = caller_names @ constructed_names bindings mac.mbody in
+                let suffix = fresh_hygiene_suffix ctx in
+                let subst_texts, private_names =
+                  let collisions =
+                    if mac.mrest = None && caller_names <> []
+                    then private_locals_matching caller_names mac.mbody
+                    else []
+                  in
+                  match collisions with
+                  | [] -> (subst_texts, [])
+                  | _ when straight_line_macro_body subst_texts ->
+                      let renamed = List.map (fun n -> n ^ suffix) collisions in
+                      let destinations =
+                        List.concat_map
+                          (fun line -> raw_lhs_names (String.trim (Util.strip_comment line)))
+                          subst_texts
+                      in
+                      if List.exists (fun n -> List.mem n (caller_visible @ destinations)) renamed
+                      then (subst_texts, [])
+                      else begin
+                        (* A literal private register and a same-spelled caller
+                           argument are distinct. Rewrite only the template. *)
+                        let body = hygiene_rename ~suffix ~only:collisions ~template:true mac.mbody in
+                        (subst body, renamed)
+                      end
+                  | _ -> (subst_texts, [])
+                in
+                let exclude = caller_visible @ private_names in
+                let renamed = hygiene_rename ~suffix ~exclude subst_texts in
                 let new_lines =
                   List.map (fun tx -> { ln with text = tx }) renamed
                 in

@@ -1,0 +1,24 @@
+[MACRO] WITH_FEE %out, %amount
+    _subtotal = add %amount, 2
+    %out = mul _subtotal, 3
+    !_subtotal
+[END_MACRO]
+
+@main() -> i32:
+entry:
+    _subtotal = 4
+    EXPAND WITH_FEE quote, _subtotal
+    EXPAND WITH_FEE bill, quote
+    result = add _subtotal, bill
+    ok = eq result, 64
+    !_subtotal
+    !quote
+    !bill
+    !result
+    br ok -> EXPECTED, UNEXPECTED
+EXPECTED:
+    !ok
+    return 0
+UNEXPECTED:
+    !ok
+    return 1
