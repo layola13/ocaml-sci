@@ -133,8 +133,28 @@ entry:
     failwith "a later scalar definition changed the earlier alias operation"
 
 
-let stack_argument_alignment () =
-  let m = parse {|@pick7(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) -> i64:
+let stack_argument_alignment ~indirect () =
+  let tables, addresses, calls, cleanup, first_fn, second_fn =
+    if indirect then
+      ({|@const VT7 = vtable { call = @pick7 }
+@const VT8 = vtable { call = @pick8 }
+|}, {|    base7 = &VT7
+    base8 = &VT8
+    target7 = load base7+0 as ptr
+    target8 = load base8+0 as ptr
+|}, {|    a = call_indirect target7(1, 2, 3, 4, 5, 6, 7) : (i64, i64, i64, i64, i64, i64, i64) -> i64
+    b = call_indirect target8(1, 2, 3, 4, 5, 6, 7, 8) : (i64, i64, i64, i64, i64, i64, i64, i64) -> i64
+|}, {|    !base7
+    !base8
+    !target7
+    !target8
+|}, "rax", "rax")
+    else
+      ("", "", {|    a = call @pick7(1, 2, 3, 4, 5, 6, 7)
+    b = call @pick8(1, 2, 3, 4, 5, 6, 7, 8)
+|}, "", "sa_f_pick7", "sa_f_pick8")
+  in
+  let m = parse (tables ^ {|@pick7(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) -> i64:
 entry:
     return g
 @pick8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64:
@@ -142,12 +162,10 @@ entry:
     return h
 @main() -> i32:
 entry:
-    a = call @pick7(1, 2, 3, 4, 5, 6, 7)
-    b = call @pick8(1, 2, 3, 4, 5, 6, 7, 8)
-    !a
+|} ^ addresses ^ calls ^ cleanup ^ {|    !a
     !b
     return 0
-|} in
+|}) in
   let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
   let rec after_main = function
     | "sa_f_main:" :: body -> body
@@ -162,15 +180,20 @@ entry:
   let check_frame label expected lines =
     let before, after = before_call label [] lines in
     let actions = List.filter
-      (fun line -> line = "push rax" || line = "sub rsp, 8") before
+      (function "push rax" | "sub rsp, 8" | "mov rax, 7" | "mov rax, 8" -> true
+              | _ -> false)
+      before
     in
-    if actions <> expected then failwith ("misaligned argument area for " ^ label);
+    if actions <> expected then failwith ("wrong stack argument order or padding for " ^ label);
     match after with
     | "add rsp, 16" :: rest -> rest
     | _ -> failwith ("wrong argument cleanup for " ^ label)
   in
-  let after_seven = check_frame "sa_f_pick7" ["sub rsp, 8"; "push rax"] (after_main lines) in
-  ignore (check_frame "sa_f_pick8" ["push rax"; "push rax"] after_seven)
+  if indirect &&
+     not (List.mem ".quad sa_f_pick7" lines && List.mem ".quad sa_f_pick8" lines) then
+    failwith "the immutable vtables are not bound to the known targets";
+  let after_seven = check_frame first_fn ["sub rsp, 8"; "mov rax, 7"; "push rax"] (after_main lines) in
+  ignore (check_frame second_fn ["mov rax, 8"; "push rax"; "mov rax, 7"; "push rax"] after_seven)
 
 let () =
   let name, run =
@@ -181,7 +204,10 @@ let () =
     | [_; "branch-ret-label"] -> ("branch-ret-label", branch_return_label)
     | [_; "scoped-source-labels"] -> ("scoped-source-labels", scoped_source_labels)
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
-    | [_; "stack-argument-alignment"] -> ("stack-argument-alignment", stack_argument_alignment)
+    | [_; "stack-argument-alignment"] ->
+        ("stack-argument-alignment", stack_argument_alignment ~indirect:false)
+    | [_; "indirect-stack-arguments"] ->
+        ("indirect-stack-arguments", stack_argument_alignment ~indirect:true)
     | _ -> invalid_arg "choose a named ASM foundation test"
   in
   run ();
