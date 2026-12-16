@@ -3236,25 +3236,31 @@ let emit_builtins m buf =
       e "    syscall";
       e "    ud2";
   end;
-  if (declared "sa_growvec_len" || declared "sa_growvec_reserved" || declared "sa_growvec_capacity" || declared "sa_growvec_is_empty" || declared "sa_growvec_data_ptr" || declared "sa_growvec_free") && not (defined "sa_growvec_len") && not (defined "sa_growvec_reserved") && not (defined "sa_growvec_capacity") && not (defined "sa_growvec_is_empty") && not (defined "sa_growvec_data_ptr") && not (defined "sa_growvec_free") then begin
-      e "sa_growvec_len:";
-      e "    mov rax, [rdi+8]";
-      e "    ret";
-      e "sa_growvec_reserved:";
-      e "    mov rax, [rdi+24]";
-      e "    ret";
-      e "sa_growvec_capacity:";
-      e "    mov rax, [rdi+16]";
-      e "    ret";
-      e "sa_growvec_is_empty:";
+  let vector_companions =
+    [ "sa_growvec_len"; "sa_growvec_reserved"; "sa_growvec_capacity";
+      "sa_growvec_is_empty"; "sa_growvec_data_ptr"; "sa_growvec_free" ]
+  in
+  if List.exists (fun name -> declared name && not (defined name)) vector_companions
+  then begin
+    let emit_companion name body =
+      (* A project can implement one helper without replacing the vector ABI. *)
+      if not (defined name) then begin e (name ^ ":"); body () end
+    in
+    let emit_field name addr =
+      emit_companion name (fun () ->
+        e ("    mov rax, " ^ addr);
+        e "    ret")
+    in
+    emit_field "sa_growvec_len" "[rdi+8]";
+    emit_field "sa_growvec_reserved" "[rdi+24]";
+    emit_field "sa_growvec_capacity" "[rdi+16]";
+    emit_companion "sa_growvec_is_empty" (fun () ->
       e "    xor eax, eax";
       e "    cmp qword ptr [rdi+8], 0";
       e "    sete al";
-      e "    ret";
-      e "sa_growvec_data_ptr:";
-      e "    mov rax, [rdi]";
-      e "    ret";
-      e "sa_growvec_free:";
+      e "    ret");
+    emit_field "sa_growvec_data_ptr" "[rdi]";
+    emit_companion "sa_growvec_free" (fun () ->
       e "    push rbx";
       e "    mov rbx, rdi";
       e "    mov rdi, [rbx]";
@@ -3263,7 +3269,7 @@ let emit_builtins m buf =
       e "    syscall";
       e "    pop rbx";
       e "    xor eax, eax";
-      e "    ret";
+      e "    ret")
   end;
   if declared "sa_growvec_push" && not (defined "sa_growvec_push") then begin
       e "sa_growvec_push:";

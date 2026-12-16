@@ -1184,6 +1184,21 @@ let native_record_copy () =
     failwith "the declared overlap-safe and nonoverlapping helpers need distinct entries"
 
 
+let native_container_module () =
+  let m = Flattener.parse_file "test/fixtures/native_container_module/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let one symbol =
+    List.length (List.filter (String.equal (symbol ^ ":")) lines) = 1 &&
+    List.mem ("call " ^ symbol) lines
+  in
+  if not (List.for_all one
+            ["sa_f_sa_growvec_len"; "sa_growvec_capacity";
+             "sa_growvec_is_empty"; "sa_growvec_free"]) ||
+     List.mem "sa_growvec_len:" lines then
+    failwith "a local vector method must not suppress the native companions"
+
+
 let native_owned_growvec () =
   let m = Flattener.parse_file "test/fixtures/owned_growvec/main.sa" in
   ignore (Compile.verify m);
@@ -1702,6 +1717,7 @@ let () =
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
     | [_; "native-fmt-bool-into"] -> ("native-fmt-bool-into", native_fmt_bool_into)
     | [_; "native-record-copy"] -> ("native-record-copy", native_record_copy)
+    | [_; "native-container-module"] -> ("native-container-module", native_container_module)
     | [_; "native-owned-growvec"] -> ("native-owned-growvec", native_owned_growvec)
     | [_; "native-module-borrow-source"] ->
         ("native-module-borrow-source", native_module_borrow_source)

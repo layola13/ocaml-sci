@@ -1,0 +1,5 @@
+// Access the length field of a live vector supplied by the normal runtime.
+@sa_growvec_len(&vector: ptr) -> u64:
+entry:
+    length = load vector+8 as u64
+    return length

@@ -1,0 +1,26 @@
+@import "local_len"
+
+@extern sa_growvec_new(element_bytes: u64, capacity: u64) -> ^ptr
+@extern sa_growvec_capacity(&vector: ptr) -> u64
+@extern sa_growvec_is_empty(&vector: ptr) -> i32
+@extern sa_growvec_free(^vector: ptr) -> i32
+
+@main() -> i32:
+entry:
+    vector = call @sa_growvec_new(4, 8)
+    view = &vector
+    length = call @sa_growvec_len(&view)
+    capacity = call @sa_growvec_capacity(&view)
+    empty = call @sa_growvec_is_empty(&view)
+    !view
+    call @sa_growvec_free(^vector)
+    length_ok = eq length, 0
+    capacity_ok = eq capacity, 8
+    empty_ok = eq empty, 1
+    extent_ok = and length_ok, capacity_ok
+    good = and extent_ok, empty_ok
+    br good -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
