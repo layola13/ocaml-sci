@@ -20,26 +20,29 @@ let size_of ty = prim_type_bytes ty
 
 let align_up n a = ((n + a - 1) / a) * a
 
-(** Returns (fields with offsets, total size, struct alignment).
-    Each field entry is (name, offset, size, align). *)
-let layout ~target_bits fields =
+let layout_fields ~target_bits fields =
   let offset = ref 0 in
   let max_align = ref 1 in
   let laid =
     List.map
       (fun (name, ty) ->
-         let input_align = size_of ty in
-         ignore input_align;
          let al = align_of ~target_bits ty in
+         let sz = size_of ty in
          max_align := max !max_align al;
          offset := align_up !offset al;
          let off = !offset in
-         offset := off + size_of ty;
-         (name, off, size_of ty, al))
+         offset := off + sz;
+         (name, ty, off, sz, al))
       fields
   in
   let total = align_up !offset !max_align in
   (laid, total, !max_align)
+
+(** Returns (fields with offsets, total size, struct alignment).
+    Each field entry is (name, offset, size, align). *)
+let layout ~target_bits fields =
+  let (laid, total, align) = layout_fields ~target_bits fields in
+  (List.map (fun (name, _ty, off, size, al) -> (name, off, size, al)) laid, total, align)
 
 let parse_fields s =
   let s = String.trim s in
@@ -75,15 +78,15 @@ let render_text ~name ~target_bits fields =
   Buffer.contents b
 
 let render_json ~name ~target_bits fields =
-  let (laid, total, align) = layout ~target_bits fields in
+  let (laid, total, align) = layout_fields ~target_bits fields in
   let esc = Trap.json_escape in
   let fields_json =
     String.concat ", "
       (List.map
-         (fun (fname, off, sz, al) ->
+         (fun (fname, ty, off, sz, al) ->
             Printf.sprintf
-              "{\"name\":\"%s\",\"offset\":%d,\"size\":%d,\"align\":%d}"
-              (esc fname) off sz al)
+              "{\"name\":\"%s\",\"offset\":%d,\"size\":%d,\"align\":%d,\"ty\":\"%s\"}"
+              (esc fname) off sz al (prim_type_name ty))
          laid)
   in
   Printf.sprintf

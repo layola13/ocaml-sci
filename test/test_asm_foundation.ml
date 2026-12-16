@@ -1847,6 +1847,13 @@ entry:
     failwith "the native array address and word store must use the generated layout"
 
 
+let layout_json_field_types () =
+  let fields = Layout.parse_fields "debit:i32,credit:u32" in
+  let json = Layout.render_json ~name:"Totals" ~target_bits:64 fields in
+  let expected = {|{"name":"Totals","size":8,"align":4,"target_bits":64,"fields":[{"name":"debit","offset":0,"size":4,"align":4,"ty":"i32"}, {"name":"credit","offset":4,"size":4,"align":4,"ty":"u32"}]}|} in
+  if json <> expected then
+    failwith "same-width fields need their own declared SA types in the layout JSON"
+
 let normal_integer_division_and_remainder () =
   let m = parse {|@signed_digits(n: i64) -> i64:
 entry:
@@ -1986,6 +1993,7 @@ let () =
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "nested-byte-constant"] -> ("nested-byte-constant", nested_byte_constant)
     | [_; "nested-repeat-constant"] -> ("nested-repeat-constant", nested_repeat_constant)
+    | [_; "layout-json-field-types"] -> ("layout-json-field-types", layout_json_field_types)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)
     | [_; "explicit-macro-rest"] -> ("explicit-macro-rest", explicit_macro_rest)
     | [_; "macro-delimiter-comments"] -> ("macro-delimiter-comments", macro_delimiter_comments)
