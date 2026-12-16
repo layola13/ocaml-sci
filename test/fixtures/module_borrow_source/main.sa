@@ -1,0 +1,39 @@
+@import "rows"
+
+@read_invoice(&record: ptr) -> i32:
+entry:
+    amount = load record+0 as i32
+    adjustment = load record+4 as i32
+    combined = add amount, adjustment
+    return combined
+
+@default_invoice() -> i32:
+entry:
+    default_view = &invoice_row
+    result = call @read_invoice(&default_view)
+    !default_view
+    return result
+
+@local_invoice() -> i32:
+entry:
+    invoice_row = stack_alloc 8
+    store invoice_row+0, 37 as i32
+    store invoice_row+4, 5 as i32
+    local_view = &invoice_row
+    result = call @read_invoice(&local_view)
+    !local_view
+    !invoice_row
+    return result
+
+@main() -> i32:
+entry:
+    defaults = call @default_invoice()
+    local = call @local_invoice()
+    default_ok = eq defaults, 59
+    local_ok = eq local, 42
+    both = and default_ok, local_ok
+    br both -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

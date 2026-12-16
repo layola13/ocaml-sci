@@ -1158,6 +1158,26 @@ let native_owned_growvec () =
     failwith "the fixture must read exactly the three initialized u32 elements"
 
 
+let native_module_borrow_source () =
+  let m = Flattener.parse_file "test/fixtures/module_borrow_source/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec body name = function
+    | label :: rest when label = name ^ ":" -> take_body rest
+    | _ :: rest -> body name rest
+    | [] -> failwith ("missing function " ^ name)
+  and take_body = function
+    | [] -> []
+    | s :: _ when String.starts_with ~prefix:".globl " s -> []
+    | s :: rest -> s :: take_body rest
+  in
+  let default_body = body "sa_f_default_invoice" lines in
+  let local_body = body "sa_f_local_invoice" lines in
+  let constant = "lea rax, [rip + sa_const_invoice_row]" in
+  if not (List.mem constant default_body) || List.mem constant local_body then
+    failwith "an explicit local borrow must use the same source as the verifier"
+
+
 let native_calendar_module_getters () =
   let m = Flattener.parse_file "test/fixtures/calendar_module_getters/main.sa" in
   ignore (Compile.verify m);
@@ -1640,6 +1660,8 @@ let () =
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
     | [_; "native-fmt-bool-into"] -> ("native-fmt-bool-into", native_fmt_bool_into)
     | [_; "native-owned-growvec"] -> ("native-owned-growvec", native_owned_growvec)
+    | [_; "native-module-borrow-source"] ->
+        ("native-module-borrow-source", native_module_borrow_source)
     | [_; "native-calendar-module-getters"] ->
         ("native-calendar-module-getters", native_calendar_module_getters)
     | [_; "iso-minute-preserves-seconds"] -> ("iso-minute-preserves-seconds", iso_minute_preserves_seconds)

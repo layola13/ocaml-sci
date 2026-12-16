@@ -621,6 +621,9 @@ let collect_regs_in_inst regs inst =
 
 let emit_function m fsig texts =
   let (lo, hi) = func_range m fsig in
+  (* Reuse the verifier's function-local name classification, not frame
+     slots collected by the emitter (which include constant uses). *)
+  let verified_local_names = lazy (snd (Referee.collect_reg_names m fsig lo hi)) in
   let regs = ref [] in
   List.iter (fun p -> if not (List.mem p.pname !regs) then regs := p.pname :: !regs) fsig.params;
   for i = lo to hi - 1 do
@@ -1083,14 +1086,14 @@ let emit_function m fsig texts =
          store_op ctx "rax" dst
      | Fence _ -> emit ctx "    mfence"
      | Borrow { dst; src; _ } ->
-         if find_const m src <> None then begin
-           emit ctx (Printf.sprintf "    lea rax, [rip + sa_const_%s]" (sanitize src));
-           store_op ctx "rax" dst
-         end
-         else begin
-           load_op ctx "rax" (Reg src);
-           store_op ctx "rax" dst
-         end
+         let source =
+           if find_const m src <> None &&
+              not (Hashtbl.mem (Lazy.force verified_local_names) src)
+           then Const_ref src
+           else Reg src
+         in
+         load_op ctx "rax" source;
+         store_op ctx "rax" dst
      | Move_inst _ | Release _ -> ()
      | Assign { dst; src } ->
          load_op ctx "rax" src;
