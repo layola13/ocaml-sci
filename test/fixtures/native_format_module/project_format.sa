@@ -1,0 +1,8 @@
+// This fixture supplies its own renderer for one fixed display amount.
+@sa_fmt_f64_shortest_into(value: f64, &output: ptr, capacity: u64, &length: ptr) -> i32:
+entry:
+    store output+0, 0x352e3432 as u32
+    store length+0, 4 as u64
+    !output
+    !length
+    return 0

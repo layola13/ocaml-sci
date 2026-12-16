@@ -1723,6 +1723,7 @@ let emit_builtins m buf =
   let declared name =
     List.exists (fun s -> s.fname = name) m.sigs
   in
+  let needs_native_helper name = declared name && not (defined name) in
   let called name =
     let found = ref false in
     Array.iter
@@ -2121,8 +2122,8 @@ let emit_builtins m buf =
     e "    xor eax, eax";
     e "    ret"
   end;
-  (* shared core needs at least one fmt entry declared *)
-  if List.exists (fun n -> declared n && not (defined n))
+  (* Emit the shared core only for the actual native consumers. *)
+  if List.exists needs_native_helper
        [ "sa_fmt_i64"; "sa_fmt_u64"; "sa_fmt_bool"; "sa_fmt_bytes";
          "sa_fmt_i64_into"; "sa_fmt_u64_into"; "sa_fmt_bool_into"; "sa_fmt_bytes_into";
     "sa_fmt_f64"; "sa_fmt_f64_into";
@@ -11675,8 +11676,13 @@ let emit_builtins m buf =
   if declared "sa_std_compress_buffer_data" && not (defined "sa_std_compress_buffer_data") then begin e "sa_std_compress_buffer_data:"; e "    lea rax, [rdi+16]"; e "    ret" end;
   if declared "sa_std_compress_buffer_len" && not (defined "sa_std_compress_buffer_len") then begin e "sa_std_compress_buffer_len:"; e "    test rdi, rdi"; e "    jz .Lcomp_blen_zero"; e "    mov rax, [rdi]"; e "    ret"; e ".Lcomp_blen_zero:"; e "    xor eax, eax"; e "    ret" end;
   if declared "sa_std_compress_buffer_free" && not (defined "sa_std_compress_buffer_free") then begin e "sa_std_compress_buffer_free:"; e "    xor eax, eax"; e "    ret" end;
-  if declared "sa_fmt_f64" || declared "sa_fmt_f64_into" ||
-     declared "sa_fmt_f64_shortest" || declared "sa_fmt_f64_shortest_into" then begin
+  let native_f64 = needs_native_helper "sa_fmt_f64" in
+  let native_f64_into = needs_native_helper "sa_fmt_f64_into" in
+  let native_f64_shortest = needs_native_helper "sa_fmt_f64_shortest" in
+  let native_f64_shortest_into = needs_native_helper "sa_fmt_f64_shortest_into" in
+  let needs_shortest_core = native_f64_shortest || native_f64_shortest_into in
+  (* A declared project body does not need the native formatter's cores. *)
+  if native_f64 || native_f64_into || needs_shortest_core then begin
     e ".Lsa_fmt_f64_core:";
     e "    sub rsp, 64";
     e "    movq xmm0, rdi";
@@ -11733,7 +11739,7 @@ let emit_builtins m buf =
     e "    add rsp, 64";
     e "    ret"
   end;
-  if declared "sa_fmt_f64" && not (defined "sa_fmt_f64") then begin
+  if native_f64 then begin
     e "sa_fmt_f64:";
     e "    sub rsp, 128";
     e "    lea r10, [rsp+120]";
@@ -11742,7 +11748,7 @@ let emit_builtins m buf =
     e "    add rsp, 128";
     e "    ret"
   end;
-  if declared "sa_fmt_f64_into" && not (defined "sa_fmt_f64_into") then begin
+  if native_f64_into then begin
     e "sa_fmt_f64_into:";
     e "    sub rsp, 128";
     e "    push rdx";
@@ -11764,7 +11770,7 @@ let emit_builtins m buf =
     e "    add rsp, 128";
     e "    ret"
   end;
-  if declared "sa_fmt_f64_shortest" || declared "sa_fmt_f64_shortest_into" then begin
+  if needs_shortest_core then begin
     e ".Lsa_f64_shortest_core:";
     e "    sub rsp, 64";
     e "    mov [rsp], rdi";
@@ -11915,7 +11921,7 @@ let emit_builtins m buf =
     e "    add rsp, 64";
     e "    ret"
   end;
-  if declared "sa_fmt_f64_shortest" && not (defined "sa_fmt_f64_shortest") then begin
+  if native_f64_shortest then begin
     e "sa_fmt_f64_shortest:";
     e "    sub rsp, 176";
     e "    lea r10, [rsp+120]";
@@ -11924,7 +11930,7 @@ let emit_builtins m buf =
     e "    add rsp, 176";
     e "    ret"
   end;
-  if declared "sa_fmt_f64_shortest_into" && not (defined "sa_fmt_f64_shortest_into") then begin
+  if native_f64_shortest_into then begin
     e "sa_fmt_f64_shortest_into:";
     e "    sub rsp, 176";
     e "    push rsi";

@@ -1148,6 +1148,17 @@ let signed_local_cmpxchg () =
     failwith "the local i16 exchange must return a signed old value and compare/write a word"
 
 
+let native_format_module_dependencies () =
+  let m = Flattener.parse_file "test/fixtures/native_format_module/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  if not (List.mem "call sa_f_sa_fmt_f64_shortest_into" lines) ||
+     List.exists
+       (fun marker -> List.mem marker lines)
+       [".Lsa_fmt_f64_core:"; ".Lsa_f64_shortest_core:"; "call .Lsa_fmt_core"] then
+    failwith "a local formatter must not emit the unused native dependency chain"
+
+
 let native_fmt_bool_into () =
   let m = Flattener.parse_file "test/fixtures/native_fmt_bool_into/main.sa" in
   ignore (Compile.verify m);
@@ -1715,6 +1726,8 @@ let () =
     | [_; "quoted-store-operand"] -> ("quoted-store-operand", quoted_store_operand)
     | [_; "atomic-rmw-declared-width"] -> ("atomic-rmw-declared-width", atomic_rmw_declared_width)
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
+    | [_; "native-format-module-dependencies"] ->
+        ("native-format-module-dependencies", native_format_module_dependencies)
     | [_; "native-fmt-bool-into"] -> ("native-fmt-bool-into", native_fmt_bool_into)
     | [_; "native-record-copy"] -> ("native-record-copy", native_record_copy)
     | [_; "native-container-module"] -> ("native-container-module", native_container_module)

@@ -1,0 +1,26 @@
+@import "project_format"
+
+@const EXPECTED = utf8:"24.5"
+@extern memcmp(&left: ptr, &right: ptr, size: u64) -> i32
+
+@main() -> i32:
+entry:
+    output = stack_alloc 8
+    length = stack_alloc 8
+    store output+0, 0 as u64
+    store length+0, 0 as u64
+    status = call @sa_fmt_f64_shortest_into(24.5, &output, 8, &length)
+    written = load length+0 as u64
+    difference = call @memcmp(&output, &EXPECTED, 4)
+    !output
+    !length
+    status_ok = eq status, 0
+    length_ok = eq written, 4
+    bytes_ok = eq difference, 0
+    result_ok = and status_ok, length_ok
+    good = and result_ok, bytes_ok
+    br good -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
