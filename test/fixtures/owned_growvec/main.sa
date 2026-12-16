@@ -1,0 +1,43 @@
+// One process-owned vector: three initialized u32 elements in capacity eight.
+@extern sa_growvec_new(element_bytes: u64, capacity: u64) -> ^ptr
+@extern sa_growvec_len(&vector: ptr) -> u64
+@extern sa_growvec_capacity(&vector: ptr) -> u64
+@extern sa_growvec_push(&vector: ptr, value: u64, element_bytes: u64) -> ptr
+@extern sa_growvec_data_ptr(&vector: ptr) -> &ptr
+@extern sa_growvec_free(^vector: ptr) -> i32
+
+@main() -> i32:
+entry:
+    vector = call @sa_growvec_new(4, 8)
+    view = &mut vector
+    starting = call @sa_growvec_len(&view)
+    capacity = call @sa_growvec_capacity(&view)
+    call @sa_growvec_push(&view, 125, 4)
+    call @sa_growvec_push(&view, 4096, 4)
+    call @sa_growvec_push(&view, 900001, 4)
+    ending = call @sa_growvec_len(&view)
+    data = call @sa_growvec_data_ptr(&view)
+    first = load data+0 as u32
+    middle = load data+4 as u32
+    last = load data+8 as u32
+    !data
+    !view
+    dropped = call @sa_growvec_free(^vector)
+    start_ok = eq starting, 0
+    cap_ok = eq capacity, 8
+    end_ok = eq ending, 3
+    first_ok = eq first, 125
+    middle_ok = eq middle, 4096
+    last_ok = eq last, 900001
+    drop_ok = eq dropped, 0
+    bounds_ok = and start_ok, cap_ok
+    count_ok = and bounds_ok, end_ok
+    pair_ok = and first_ok, middle_ok
+    data_ok = and pair_ok, last_ok
+    path_ok = and count_ok, data_ok
+    ok = and path_ok, drop_ok
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

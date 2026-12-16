@@ -1063,6 +1063,21 @@ entry:
   check expanded;
   expect_same_asm direct expanded
 
+let native_owned_growvec () =
+  let m = Flattener.parse_file "test/fixtures/owned_growvec/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let helpers = ["sa_growvec_new"; "sa_growvec_push"; "sa_growvec_data_ptr"; "sa_growvec_free"] in
+  if not (List.for_all (fun sym -> List.mem (sym ^ ":") lines &&
+    List.mem ("call " ^ sym) lines) helpers) ||
+    List.length (List.filter (String.equal "call sa_growvec_push") lines) <> 3 then
+    failwith "the owned vector must initialize, write and release through native helpers";
+  let loads = ["mov eax, dword ptr [rax]"; "mov eax, dword ptr [rax + 4]";
+               "mov eax, dword ptr [rax + 8]"] in
+  if List.filter (fun line -> List.mem line loads) lines <> loads then
+    failwith "the fixture must read exactly the three initialized u32 elements"
+
+
 let iso_minute_preserves_seconds () =
   let m = Flattener.parse_file "test/fixtures/iso_minute_update/main.sa" in
   ignore (Compile.verify m);
@@ -1450,6 +1465,7 @@ let () =
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "quoted-store-operand"] -> ("quoted-store-operand", quoted_store_operand)
+    | [_; "native-owned-growvec"] -> ("native-owned-growvec", native_owned_growvec)
     | [_; "iso-minute-preserves-seconds"] -> ("iso-minute-preserves-seconds", iso_minute_preserves_seconds)
     | [_; "native-program-arguments"] -> ("native-program-arguments", native_program_arguments)
     | [_; "native-exact-byte-key"] -> ("native-exact-byte-key", native_exact_byte_key)
