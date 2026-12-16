@@ -115,11 +115,12 @@ let mask_imm_of_bits bits =
 
 let needs_truncation ty bits = prim_type_bits ty < bits
 
+(* A declaration ID separates source labels from those in other
+   functions, even when their names contain underscores. The source
+   and epilogue prefixes also stay separate from emitter temporaries. *)
 let local_label ctx name =
-  Printf.sprintf ".L%s_%s" (sanitize ctx.fsig.fname) (sanitize name)
+  Printf.sprintf ".L.sa.label.%d.%s" ctx.fsig.fid (sanitize name)
 
-(* Source labels always have an underscore between their function and
-   name. A private, declaration-scoped return label must not use them. *)
 let ret_label ctx = Printf.sprintf ".L.sa.ret.%d" ctx.fsig.fid
 
 let width_suffix = function

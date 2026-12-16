@@ -67,11 +67,38 @@ other:
     return 1
 |} in
   let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
-  let definition = ".Lmain_ret:" in
-  if List.length (List.filter (String.equal definition) lines) <> 1 then
-    failwith "a source return label collided with the function epilogue";
-  if not (List.mem "jne .Lmain_ret" lines) then
-    failwith "the branch no longer targets the source label"
+  let target =
+    match List.find_opt (String.starts_with ~prefix:"jne ") lines with
+    | Some line -> String.sub line 4 (String.length line - 4)
+    | None -> failwith "the branch did not emit a conditional jump"
+  in
+  let definition = target ^ ":" in
+  if not (String.ends_with ~suffix:"ret" target) ||
+     List.length (List.filter (String.equal definition) lines) <> 1 then
+    failwith "the branch must target one source label, not the function epilogue"
+
+let scoped_source_labels () =
+  let m = parse {|@rate_by_day() -> i64:
+entry:
+    jmp ready
+ready:
+    return 4
+@rate_by() -> i64:
+entry:
+    jmp day_ready
+day_ready:
+    return 7
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let definitions = List.filter
+    (fun line -> String.starts_with ~prefix:".L" line && String.ends_with ~suffix:":" line)
+    lines
+  in
+  if List.length definitions <> List.length (List.sort_uniq String.compare definitions) then
+    failwith "separate functions emitted the same assembler label"
 
 let () =
   let name, run =
@@ -80,7 +107,8 @@ let () =
     | [_; "numeric-boundary"] -> ("numeric-boundary", numeric_boundary)
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "branch-ret-label"] -> ("branch-ret-label", branch_return_label)
-    | _ -> invalid_arg "choose inline-comment, numeric-boundary, duplicate-repeat or branch-ret-label"
+    | [_; "scoped-source-labels"] -> ("scoped-source-labels", scoped_source_labels)
+    | _ -> invalid_arg "choose a named ASM foundation test"
   in
   run ();
   Printf.printf "PASS %s\n%!" name
