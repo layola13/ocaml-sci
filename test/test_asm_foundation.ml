@@ -518,6 +518,30 @@ entry:
      List.length (List.filter (String.equal "add rax, rcx") updates) <> 2 then
     failwith "counted loop must retain its two updates and explicit backedge"
 
+let loop_local_word_total () =
+  let m = Flattener.parse_file "test/fixtures/loop_local_word_total/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let has_label name line =
+    String.starts_with ~prefix:".L" line && String.ends_with ~suffix:("." ^ name ^ ":") line
+  in
+  let rec section name = function
+    | line :: rest when has_label name line -> rest
+    | _ :: rest -> section name rest
+    | [] -> failwith ("missing total block " ^ name)
+  in
+  let rec masks_until stop = function
+    | [] -> []
+    | line :: _ when stop line -> []
+    | line :: rest when String.starts_with ~prefix:"and rax, " line ->
+        line :: masks_until stop rest
+    | _ :: rest -> masks_until stop rest
+  in
+  if masks_until (has_label "done") (section "row" lines) <> ["and rax, 65535"] ||
+     masks_until (String.equal "sa_f_main:") (section "done" lines) <>
+       ["and rax, 255"; "and rax, 255"] then
+    failwith "the loop result is a word, while the reused exit binding is a byte"
+
 let selected_scalar_width () =
   let m = parse {|@selected(flag: i64) -> i64:
 entry:
@@ -1715,6 +1739,7 @@ let () =
     | [_; "native-quoted-labels"] -> ("native-quoted-labels", native_quoted_labels)
     | [_; "ordinary-fallthrough"] -> ("ordinary-fallthrough", ordinary_fallthrough)
     | [_; "ordinary-counted-loop"] -> ("ordinary-counted-loop", ordinary_counted_loop)
+    | [_; "loop-local-word-total"] -> ("loop-local-word-total", loop_local_word_total)
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
     | [_; "ordered-explicit-width"] -> ("ordered-explicit-width", ordered_explicit_width)
     | [_; "comparison-after-integer-extension"] ->

@@ -228,6 +228,10 @@ let emit_store ctx base offset value ty =
        emit ctx (Printf.sprintf "    mov %s, ecx" (mem_ref "rax" offset))
    | _ -> emit ctx (Printf.sprintf "    mov %s, rcx" (mem_ref "rax" offset)))
 
+let integer_word_type = function
+  | U8 | U16 | U32 | U64 -> U64
+  | _ -> I64
+
 let integer_op_uses_lhs_type = function
   | Op_div | Op_rem | Op_gt | Op_lt | Op_shr | Op_lshr | Op_zext -> true
   | _ -> false
@@ -837,7 +841,29 @@ let emit_function m fsig texts =
         (match source_width with
          | Some (`Direct ty | `Local ty) -> Hashtbl.replace block_widths dst (`Local ty)
          | None -> Hashtbl.remove block_widths dst)
-    | Op { dst; op; a; target_ty; _ } ->
+    | Op { dst; op; a; b; target_ty; _ } ->
+        let unqualified_word_op =
+          match op with
+          | Op_add | Op_sub | Op_mul | Op_and | Op_or | Op_xor | Op_not ->
+              target_ty = None
+          | _ -> false
+        in
+        let known_integer = function
+          | Imm _ | Imm_u _ -> Some I64
+          | Reg r ->
+              (match Hashtbl.find_opt block_widths r with
+               | Some (`Direct t | `Local t) when is_integer t -> Some t
+               | _ -> None)
+          | Const_ref _ | Text_lit _ | Float_lit _ -> None
+        in
+        let local_word =
+          if not unqualified_word_op then None
+          else match known_integer a, b with
+            | Some t, Some rhs when Option.is_some (known_integer rhs) ->
+                Some (integer_word_type t)
+            | Some t, None when op = Op_not -> Some (integer_word_type t)
+            | _ -> None
+        in
         (match a with
          | Reg r when integer_op_uses_lhs_type op ->
              (match Hashtbl.find_opt block_widths r with
@@ -856,11 +882,8 @@ let emit_function m fsig texts =
          | _ -> ());
         let lhs = value_ty_of a in
         let word_result =
-          match op with
-          | Op_ctsel | Op_ctsel_mask -> true
-          | Op_add | Op_sub | Op_mul | Op_and | Op_or | Op_xor | Op_not ->
-              target_ty = None && is_integer lhs
-          | _ -> false
+          (unqualified_word_op && is_integer lhs) ||
+          (match op with Op_ctsel | Op_ctsel_mask -> true | _ -> false)
         in
         let rt =
           if op_is_float op && not (op_is_compare op) then
@@ -876,7 +899,7 @@ let emit_function m fsig texts =
           else if word_result then
             (* These instructions produce a word, not the width of
                the left operand. Match the interpreter's word kind. *)
-            (match lhs with U8 | U16 | U32 | U64 -> U64 | _ -> I64)
+            integer_word_type lhs
           else if op_is_conversion op then
             (match target_ty with Some t -> t | None -> value_ty_of a)
           else value_ty_of a
@@ -908,7 +931,13 @@ let emit_function m fsig texts =
                       | _ -> false) ->
                   Hashtbl.replace block_widths dst (`Local ty)
               | _ -> Hashtbl.remove block_widths dst)
-         | _ -> Hashtbl.remove block_widths dst)
+         | _ ->
+             (* Use the word result where it was produced, not the
+                width of a later slot binding. It is a local fact only:
+                it supplies neither a backedge nor a join input. *)
+             (match local_word with
+              | Some t -> Hashtbl.replace block_widths dst (`Local t)
+              | None -> Hashtbl.remove block_widths dst))
     | Ptr_add { dst; _ } -> set_ty dst Ptr
     | Call { dst = Some d; func; args } ->
         (match find_sig m func with

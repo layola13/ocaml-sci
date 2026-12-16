@@ -1,0 +1,36 @@
+// Two ordinary word-sized rows of 330, then a byte-sized trailer of 12.
+@batch_total(count: i64, base: i64) -> u64:
+entry:
+    index = 0
+    total = 0
+    jmp head
+head:
+    more = slt index, count
+    br more -> row, done
+row:
+    !more
+    units = trunc base as u16
+    component = add units, 300
+    line_total = zext component as u64
+    total = add total, line_total
+    index = add index, 1
+    !units
+    !component
+    !line_total
+    jmp head
+done:
+    !more
+    component = trunc 12 as u8
+    trailer = zext component as u64
+    result = add total, trailer
+    return result
+
+@main() -> i32:
+entry:
+    total = call @batch_total(2, 30)
+    exact = eq total, 672
+    br exact -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1
