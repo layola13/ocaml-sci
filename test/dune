@@ -1,3 +1,9 @@
 (executable
  (name test_sci)
+ (modules test_sci)
  (libraries sci unix))
+
+(executable
+ (name test_asm_foundation)
+ (modules test_asm_foundation)
+ (libraries sci))
