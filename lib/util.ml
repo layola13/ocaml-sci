@@ -79,9 +79,9 @@ let split_once_outside_quotes s sep =
   in
   go 0
 
-(* Split on [sep] at paren depth 0 and outside quotes (for call args
-   and parameter lists; nominal types contain parens). *)
-let split_top_level s sep =
+(* Split on [sep] outside quotes and parens. Constant struct fields
+   also opt in to treating nested brace bodies as one part. *)
+let split_top_level ?(braces = false) s sep =
   let n = String.length s in
   let parts = ref [] in
   let depth = ref 0 and in_q = ref false and esc = ref false in
@@ -95,6 +95,8 @@ let split_top_level s sep =
       (match c with
        | '(' -> incr depth
        | ')' -> decr depth
+       | '{' when braces -> incr depth
+       | '}' when braces -> decr depth
        | _ when c = sep && !depth = 0 ->
            parts := String.sub s !start (i - !start) :: !parts;
            start := i + 1

@@ -1850,74 +1850,70 @@ let rec classify_line ctx ln =
             (VTable, "", slots)
           end
           else if Util.starts_with lit "struct" then begin
-            let open_brace =
-              match String.index_opt lit '{' with
-              | Some i -> i
-              | None ->
-                  trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                    ~msg:"struct literal requires { name: size = literal, ... }" ()
-            in
-            let close_brace =
-              match String.rindex_opt lit '}' with
-              | Some i -> i
-              | None ->
-                  trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                    ~msg:"unterminated struct literal" ()
-            in
-            let inner =
-              String.sub lit (open_brace + 1) (close_brace - open_brace - 1)
-            in
             let ob = Buffer.create 64 in
-            List.iter
-              (fun part ->
-                 let part = String.trim part in
-                 if part <> "" then begin
-                   (* name: size = literal *)
-                   let (lhs, lit_text) =
-                     match Util.split_once_outside_quotes part '=' with
-                     | (l, Some rhs) -> (String.trim l, String.trim rhs)
-                     | _ ->
-                         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                           ~msg:"struct field requires name: size = literal" ()
-                   in
-                   let size =
-                     match Util.split_once_outside_quotes lhs ':' with
-                     | (_, Some sz) ->
-                         (match parse_int_token (String.trim sz) with
-                          | Some v -> Int64.to_int v
-                          | None ->
-                              trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                                ~msg:"bad struct field size" ())
-                     | _ ->
-                         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                           ~msg:"struct field requires name: size" ()
-                   in
-                   let field_bytes =
-                     if Util.starts_with lit_text "hex:" then
-                       decode_hex_literal lit_text
-                     else if Util.starts_with lit_text "utf8:" then
-                       decode_string_literal ~file:ln.file ~lineno:ln.lineno
-                         (String.trim (String.sub lit_text 5 (String.length lit_text - 5)))
+            let rec append_struct depth literal =
+              if depth > 256 then
+                trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                  ~msg:"struct literal nesting limit exceeded" ();
+              let open_brace =
+                match String.index_opt literal '{' with
+                | Some i -> i
+                | None ->
+                    trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                      ~msg:"struct literal requires { name: size = literal, ... }" ()
+              in
+              let close_brace =
+                match String.rindex_opt literal '}' with
+                | Some i when i > open_brace && (depth = 0 || i = String.length literal - 1) -> i
+                | _ ->
+                    trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                      ~msg:"unterminated struct literal" ()
+              in
+              let inner =
+                String.sub literal (open_brace + 1) (close_brace - open_brace - 1)
+              in
+              List.iter
+                (fun part ->
+                   let part = String.trim part in
+                   if part <> "" then begin
+                     let (lhs, value) =
+                       match Util.split_once_outside_quotes part '=' with
+                       | (l, Some rhs) -> (String.trim l, String.trim rhs)
+                       | _ ->
+                           trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                             ~msg:"struct field requires name: size = literal" ()
+                     in
+                     let size =
+                       match Util.split_once_outside_quotes lhs ':' with
+                       | (_, Some sz) ->
+                           (match parse_int_token (String.trim sz) with
+                            | Some v -> v
+                            | None ->
+                                trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                                  ~msg:"bad struct field size" ())
+                       | _ ->
+                           trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                             ~msg:"struct field requires name: size" ()
+                     in
+                     let before = Buffer.length ob in
+                     if Util.starts_with value "hex:" then
+                       Buffer.add_string ob (decode_hex_literal value)
+                     else if Util.starts_with value "utf8:" then
+                       Buffer.add_string ob
+                         (decode_string_literal ~file:ln.file ~lineno:ln.lineno
+                            (String.trim (String.sub value 5 (String.length value - 5))))
+                     else if starts_word value "struct" || Util.starts_with value "struct{" then
+                       append_struct (depth + 1) value
                      else
                        trap_at Trap.Unsupported_type ~file:ln.file ~lineno:ln.lineno
-                         ~msg:(Printf.sprintf "unsupported struct field literal '%s'" lit_text) ()
-                   in
-                   if String.length field_bytes <> size then
-                     trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                       ~msg:"struct field value length does not match declared size" ();
-                   let cur = Buffer.length ob in
-                   Buffer.add_string ob field_bytes;
-                   for _ = Buffer.length ob to cur + size - 1 do
-                     Buffer.add_char ob '\000'
-                   done;
-                   if Buffer.length ob > cur + size then begin
-                     (* truncate overshoot: rebuild *)
-                     let contents = Buffer.contents ob in
-                     Buffer.clear ob;
-                     Buffer.add_substring ob contents 0 (cur + size)
-                   end
-                 end)
-              (Util.split_top_level inner ',');
+                         ~msg:(Printf.sprintf "unsupported struct field literal '%s'" value) ();
+                     if Int64.of_int (Buffer.length ob - before) <> size then
+                       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                         ~msg:"struct field value length does not match declared size" ()
+                   end)
+                (Util.split_top_level ~braces:true inner ',')
+            in
+            append_struct 0 lit;
             (Struct_, Buffer.contents ob, [])
           end
           else

@@ -1,0 +1,13 @@
+@extern memcmp(&left: ptr, &right: ptr, length: u64) -> i32
+@const FRAME = struct { head: 2 = utf8:"ID", body: 4 = struct { flag: 1 = hex:\x21, text: 3 = utf8:"new" }, tail: 1 = utf8:"." }
+@const EXPECTED = utf8:"ID!new."
+
+@main() -> i32:
+entry:
+    comparison = call @memcmp(&FRAME, &EXPECTED, 7)
+    exact = eq comparison, 0
+    br exact -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

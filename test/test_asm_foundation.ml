@@ -56,6 +56,14 @@ let duplicate_repeat () =
 
 
 
+let nested_byte_constant () =
+  let m = Flattener.parse_file "test/fixtures/nested_byte_constant/main.sa" in
+  ignore (Compile.verify m);
+  let frame = List.find (fun c -> c.Syntax.cname = "FRAME") m.Syntax.consts in
+  if frame.Syntax.ckind <> Syntax.Struct_
+     || frame.Syntax.cbytes <> "ID!new." || frame.Syntax.vtable_slots <> [] then
+    failwith "nested byte fields must compose in order without padding or relocation"
+
 let macro_delimiter_comments () =
   let source header_note end_note =
     "[MACRO] TOTAL %out, %input" ^ header_note ^ {|
@@ -1896,6 +1904,7 @@ let () =
     | [_; "inline-comment"] -> ("inline-comment", inline_comment)
     | [_; "numeric-boundary"] -> ("numeric-boundary", numeric_boundary)
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
+    | [_; "nested-byte-constant"] -> ("nested-byte-constant", nested_byte_constant)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)
     | [_; "macro-delimiter-comments"] -> ("macro-delimiter-comments", macro_delimiter_comments)
     | [_; "repeat-constructed-scalar-names"] ->
