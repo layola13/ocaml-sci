@@ -643,6 +643,42 @@ let local_module_sidecars () =
     failwith "the ordinary sidecar-backed function must be called in the same ASM module"
 
 
+let native_target_local_import () =
+  let source imports =
+    let main = {|@main() -> i32:
+entry:
+    price = call @shared_quote(QUOTE_ITEMS)
+    ok = eq price, 43
+    !price
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
+|} in
+    let m = Flattener.parse_string ~filename:"examples/shared-quote/target_selection.sa"
+        (imports ^ main) in
+    ignore (Compile.verify m);
+    m
+  in
+  let selected = source {|// @target-begin
+// @target wasm32
+@import "parts/quote"
+#def QUOTE_ITEMS = 2
+// @target native
+@import "./parts/quote.sa"
+@import "parts/quote"
+#def QUOTE_ITEMS = 4
+// @target-end
+|} in
+  let plain = source {|@import "parts/quote"
+#def QUOTE_ITEMS = 4
+|} in
+  if List.length (List.filter (fun fn -> fn.Syntax.fname = "shared_quote") selected.Syntax.sigs) <> 1 then
+    failwith "only the active native imports should participate in local deduplication";
+  expect_same_asm selected plain
+
+
 let module_header_comments () =
   let source interface_comment body_comment =
     "@export invoice_price(units: i64, factor: i64) -> i64" ^ interface_comment ^
@@ -1313,6 +1349,8 @@ let () =
     | [_; "word-bitwise-result"] -> ("word-bitwise-result", word_bitwise_result)
     | [_; "in-range-local-fields"] -> ("in-range-local-fields", in_range_local_fields)
     | [_; "local-module-sidecars"] -> ("local-module-sidecars", local_module_sidecars)
+    | [_; "native-target-local-import"] ->
+        ("native-target-local-import", native_target_local_import)
     | [_; "module-header-comments"] -> ("module-header-comments", module_header_comments)
     | [_; "caller-owned-result-buffer"] ->
         ("caller-owned-result-buffer", caller_owned_result_buffer)

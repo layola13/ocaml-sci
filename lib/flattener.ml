@@ -1,7 +1,7 @@
 (* Flattener: SA text -> flat IR.
 
    Mirrors sci/src/flattener.zig pipeline (simplified to v0.1 scope):
-     1. @import expansion (depth-first, seen-set dedup, .sai/.sal
+     1. native target selection, then @import expansion (depth-first, seen-set dedup, .sai/.sal
         sidecars for every .sa file);
      2. forbidden-syntax scan ({ } if else while for a.b.c);
      3. [MACRO] collection, then per-line emission with EXPAND /
@@ -225,43 +225,6 @@ let stem_of path =
   let n = String.length path in
   if n > 3 && String.sub path (n - 3) 3 = ".sa" then String.sub path 0 (n - 3)
   else path
-
-let rec collect_file ctx ~sidecar path =
-  let canon = normalize_path path in
-  if Hashtbl.mem ctx.seen canon then []
-  else if Hashtbl.mem ctx.visiting canon then
-    Trap.raise_report
-      (Trap.make Trap.Forbidden_syntax
-         ~message:(Printf.sprintf "import cycle involving '%s'" path)
-         ~file:path ~hint:"remove the cyclic @import" ())
-  else begin
-    Hashtbl.replace ctx.visiting canon true;
-    let sidecar_lines =
-      if not sidecar && Util.ends_with path ".sa" then
-        List.concat_map
-          (fun ext ->
-             let sib = stem_of canon ^ ext in
-             if Sys.file_exists sib then collect_file ctx ~sidecar:true sib
-             else [])
-          [ ".sai"; ".sal" ]
-      else []
-    in
-    let raw = read_file_lines canon in
-    let lines =
-      List.concat_map
-        (fun ln ->
-           if is_import_line ln.text then begin
-             let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
-             let resolved = resolve_import ~from_file:canon ~extra_paths:ctx.extra_paths p in
-             collect_file ctx ~sidecar:false resolved
-           end
-           else [ ln ])
-        raw
-    in
-    Hashtbl.remove ctx.visiting canon;
-    Hashtbl.replace ctx.seen canon true;
-    sidecar_lines @ lines
-  end
 
 (* ---------------- forbidden syntax ---------------- *)
 
@@ -2247,6 +2210,44 @@ let materialize_target_native lines =
      | None -> ());
   List.rev !out
 
+let rec collect_file ctx ~sidecar path =
+  let canon = normalize_path path in
+  if Hashtbl.mem ctx.seen canon then []
+  else if Hashtbl.mem ctx.visiting canon then
+    Trap.raise_report
+      (Trap.make Trap.Forbidden_syntax
+         ~message:(Printf.sprintf "import cycle involving '%s'" path)
+         ~file:path ~hint:"remove the cyclic @import" ())
+  else begin
+    Hashtbl.replace ctx.visiting canon true;
+    let sidecar_lines =
+      if not sidecar && Util.ends_with path ".sa" then
+        List.concat_map
+          (fun ext ->
+             let sib = stem_of canon ^ ext in
+             if Sys.file_exists sib then collect_file ctx ~sidecar:true sib
+             else [])
+          [ ".sai"; ".sal" ]
+      else []
+    in
+    let lines = collect_source_imports ctx (read_file_lines canon) in
+    Hashtbl.remove ctx.visiting canon;
+    Hashtbl.replace ctx.seen canon true;
+    sidecar_lines @ lines
+  end
+
+and collect_source_imports ctx lines =
+  (* Select within this source before inactive imports can enter [seen]. *)
+  List.concat_map
+    (fun ln ->
+       if is_import_line ln.text then begin
+         let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
+         let resolved = resolve_import ~from_file:ln.file ~extra_paths:ctx.extra_paths p in
+         collect_file ctx ~sidecar:false resolved
+       end
+       else [ ln ])
+    (materialize_target_native lines)
+
 let rec emit_lines ctx ~depth lines =
   let prev_depth = ctx.macro_depth in
   ctx.macro_depth <- depth;
@@ -2548,7 +2549,6 @@ let rec emit_lines ctx ~depth lines =
                       ctx.include_stack <- canon :: ctx.include_stack;
                       (try
                          let inc_lines = collect_file ctx ~sidecar:false canon in
-                         let inc_lines = materialize_target_native inc_lines in
                          let inc_lines = collect_macros ctx inc_lines in
                          let inc_lines = collect_defs ctx inc_lines in
                          emit_lines ctx ~depth:(depth + 1) inc_lines
@@ -2663,7 +2663,7 @@ let rec emit_lines ctx ~depth lines =
 
 let profile_enabled () = Sys.getenv_opt "SA_PROFILE" <> None
 
-let flatten_lines ~extra_paths root_lines =
+let flatten_selected_lines ~extra_paths root_lines =
   let t0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   let ctx =
     { seen = Hashtbl.create 32;
@@ -2680,7 +2680,6 @@ let flatten_lines ~extra_paths root_lines =
       macro_serial = 0;
       sig_counter = 0; include_stack = []; macro_depth = 0 }
   in
-  let root_lines = materialize_target_native root_lines in
   List.iter (check_forbidden) root_lines;
   let after_macros = collect_macros ctx root_lines in
   if profile_enabled () then
@@ -2696,6 +2695,9 @@ let flatten_lines ~extra_paths root_lines =
     consts = List.rev ctx.consts_rev;
     insts = Array.of_list (List.rev ctx.insts_rev) }
 
+let flatten_lines ~extra_paths root_lines =
+  flatten_selected_lines ~extra_paths (materialize_target_native root_lines)
+
 let parse_file ?(extra_paths = []) path =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
@@ -2705,7 +2707,7 @@ let parse_file ?(extra_paths = []) path =
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0 }
   in
   let lines = collect_file ctx0 ~sidecar:false path in
-  flatten_lines ~extra_paths lines
+  flatten_selected_lines ~extra_paths lines
 
 let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
   let raw_lines = Util.split_on_char '\n' source in
@@ -2728,20 +2730,8 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
       insts_rev = []; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0 }
   in
-  let expanded =
-    List.concat_map
-      (fun ln ->
-         if is_import_line ln.text then begin
-           let p = parse_import_path ln.text ~file:ln.file ~lineno:ln.lineno in
-           let resolved =
-             resolve_import ~from_file:filename ~extra_paths p
-           in
-           collect_file ctx0 ~sidecar:false resolved
-         end
-         else [ ln ])
-      lines
-  in
-  flatten_lines ~extra_paths expanded
+  let expanded = collect_source_imports ctx0 lines in
+  flatten_selected_lines ~extra_paths expanded
 
 (* Shared with the SAB decoder: parse a rendered call argument list. *)
 let parse_call_args_text args_text =
