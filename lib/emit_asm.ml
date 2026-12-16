@@ -779,6 +779,13 @@ let emit_function m fsig texts =
               | None -> ())
          | _ -> ());
         let lhs = value_ty_of a in
+        let word_result =
+          match op with
+          | Op_ctsel | Op_ctsel_mask -> true
+          | Op_add | Op_sub | Op_mul | Op_and | Op_or | Op_xor | Op_not ->
+              target_ty = None && is_integer lhs
+          | _ -> false
+        in
         let rt =
           if op_is_float op && not (op_is_compare op) then
             (match op with
@@ -790,12 +797,9 @@ let emit_function m fsig texts =
              | Op_bitcast -> (match target_ty with Some t -> t | None -> value_ty_of a)
              | _ -> F64)
           else if op_is_compare op then I1
-          else if op = Op_ctsel || op = Op_ctsel_mask ||
-                  (target_ty = None && is_integer lhs &&
-                   (op = Op_add || op = Op_sub || op = Op_mul)) then
-            (* A select returns a word, not its condition's width.
-               Unqualified integer arithmetic likewise operates on words.
-               Match the interpreter's scalar result kind in both cases. *)
+          else if word_result then
+            (* These instructions produce a word, not the width of
+               the left operand. Match the interpreter's word kind. *)
             (match lhs with U8 | U16 | U32 | U64 -> U64 | _ -> I64)
           else if op_is_conversion op then
             (match target_ty with Some t -> t | None -> value_ty_of a)

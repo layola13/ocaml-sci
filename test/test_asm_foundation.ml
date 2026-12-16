@@ -523,6 +523,39 @@ entry:
     failwith "only the explicit input truncation may mask the word result"
 
 
+let word_bitwise_result () =
+  let m = parse {|@shipping_flags() -> u64:
+entry:
+    low = trunc 6 as u8
+    flags = or low, 256
+    widened = zext flags as u64
+    return widened
+@byte_flags() -> u64:
+entry:
+    low = trunc 6 as u8
+    flags = or low, 256 as u8
+    widened = zext flags as u64
+    return widened
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec after symbol = function
+    | line :: rest when line = symbol -> rest
+    | _ :: rest -> after symbol rest
+    | [] -> failwith ("missing flag function " ^ symbol)
+  in
+  let rec masks until acc = function
+    | line :: _ when line = until -> List.rev acc
+    | "and rax, 255" :: rest -> masks until (255 :: acc) rest
+    | _ :: rest -> masks until acc rest
+    | [] -> failwith ("missing following function " ^ until)
+  in
+  if masks "sa_f_byte_flags:" [] (after "sa_f_shipping_flags:" lines) <> [255] ||
+     masks "sa_f_main:" [] (after "sa_f_byte_flags:" lines) <> [255; 255; 255] then
+    failwith "word flags must keep the added high bit; byte-qualified flags must stay narrow"
+
 let in_range_local_fields () =
   let m = parse {|@main() -> i32:
 entry:
@@ -1201,6 +1234,7 @@ let () =
         ("copied-width-after-nested-join", copied_width_after_nested_join)
     | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)
     | [_; "word-arithmetic-width"] -> ("word-arithmetic-width", word_arithmetic_width)
+    | [_; "word-bitwise-result"] -> ("word-bitwise-result", word_bitwise_result)
     | [_; "in-range-local-fields"] -> ("in-range-local-fields", in_range_local_fields)
     | [_; "local-module-sidecars"] -> ("local-module-sidecars", local_module_sidecars)
     | [_; "module-header-comments"] -> ("module-header-comments", module_header_comments)
