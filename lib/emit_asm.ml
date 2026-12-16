@@ -54,6 +54,8 @@ let callable_label name = function
 let native_hypot_label = ".Lsa_math_hypot_direct"
 let native_atan2_label = ".Lsa_math_atan2_direct"
 let native_atan_label = ".Lsa_math_atan_direct"
+let native_expm1_name = "sa_math_expm1"
+let native_expm1_label = ".Lsa_math_expm1_direct"
 type native_log_operand =
   | Log_argument of string
   | Log_one_plus_argument
@@ -85,6 +87,9 @@ let native_f64_unary specs name = function
   | _ -> None
 
 let native_logarithm = native_f64_unary native_logarithms
+
+let uses_native_expm1 callee =
+  Option.is_some (native_f64_unary [native_expm1_name, ()] native_expm1_name callee)
 
 let uses_native_atan callee =
   Option.is_some (native_f64_unary ["sa_math_atan", ()] "sa_math_atan" callee)
@@ -154,6 +159,7 @@ let direct_callable_label name callee =
   if uses_native_hypot callee then native_hypot_label
   else if uses_native_atan2 callee then native_atan2_label
   else if uses_native_atan callee then native_atan_label
+  else if uses_native_expm1 callee then native_expm1_label
   else
     match native_logarithm name callee with
     | Some (label, _) -> label
@@ -2325,6 +2331,80 @@ let emit_builtins m buf =
          e "    ret"
        end)
     native_logarithms;
+  if called native_expm1_name && uses_native_expm1 (find_sig m native_expm1_name) then begin
+    e (native_expm1_label ^ ":");
+    (* At |x| <= 2^-54 the nearest binary64 result is x, including
+       signed zero and subnormals. Keep nonfinite and saturated inputs
+       out of the integer range reduction as well. *)
+    e "    mov rax, rdi";
+    e "    btr rax, 63";
+    e "    mov rcx, 0x3c90000000000000";
+    e "    cmp rax, rcx";
+    e "    jbe .Lsa_expm1_bits";
+    e "    mov rcx, 0x4090000000000000";
+    e "    cmp rax, rcx";
+    e "    jb .Lsa_expm1_reduce";
+    e "    mov rcx, 0x7ff0000000000000";
+    e "    cmp rax, rcx";
+    e "    ja .Lsa_expm1_nan";
+    e "    test rdi, rdi";
+    e "    js .Lsa_expm1_negative_limit";
+    e "    mov rdi, rcx";
+    e "    jmp .Lsa_expm1_bits";
+    e ".Lsa_expm1_negative_limit:";
+    e "    mov rdi, 0xbff0000000000000";
+    e "    jmp .Lsa_expm1_bits";
+    e ".Lsa_expm1_nan:";
+    e "    bts rdi, 51";
+    e ".Lsa_expm1_bits:";
+    e "    movq xmm0, rdi";
+    e "    ret";
+    e ".Lsa_expm1_reduce:";
+    (* In the standalone round-to-nearest mode, n = round(x*log2(e))
+       fits in i32 (|x| < 1024) and bounds r = x - n*ln2 to about ln2/2.
+       Subtract a split ln2 in extended precision so large |x| does
+       not amplify a rounded log2(e) into the small remainder. *)
+    e "    sub rsp, 16";
+    e "    mov [rsp], rdi";
+    e "    fldl2e";
+    e "    fmul qword ptr [rsp]";
+    e "    fistp dword ptr [rsp+8]";
+    e "    fld qword ptr [rsp]";
+    e "    fild dword ptr [rsp+8]";
+    e "    fmul qword ptr [rip + .Lsa_expm1_ln2_hi]";
+    e "    fsubp st(1), st(0)";
+    e "    fild dword ptr [rsp+8]";
+    e "    fmul qword ptr [rip + .Lsa_expm1_ln2_lo]";
+    e "    fsubp st(1), st(0)";
+    e "    fldl2e";
+    e "    fmulp st(1), st(0)";
+    e "    f2xm1";
+    (* delta = expm1(r). When n=0, return it without cancellation.
+       Otherwise reconstruct expm1(x) as 2^n * delta + (2^n - 1). *)
+    e "    cmp dword ptr [rsp+8], 0";
+    e "    je .Lsa_expm1_store";
+    e "    fild dword ptr [rsp+8]";
+    e "    fld1";
+    e "    fscale";
+    e "    fstp st(1)";
+    e "    fmul st(1), st(0)";
+    e "    fld1";
+    e "    fsubp st(1), st(0)";
+    e "    faddp st(1), st(0)";
+    e ".Lsa_expm1_store:";
+    e "    fstp qword ptr [rsp]";
+    e "    movsd xmm0, qword ptr [rsp]";
+    e "    add rsp, 16";
+    e "    ret";
+    e "    .pushsection .rodata";
+    e "    .p2align 3";
+    (* Rounded high with 21 zero fraction bits, and the rounded residual. *)
+    e ".Lsa_expm1_ln2_hi:";
+    e "    .quad 0x3fe62e42fee00000";
+    e ".Lsa_expm1_ln2_lo:";
+    e "    .quad 0x3dea39ef35793c76";
+    e "    .popsection"
+  end;
   let circular_calls =
     List.filter
       (fun (name, _) ->

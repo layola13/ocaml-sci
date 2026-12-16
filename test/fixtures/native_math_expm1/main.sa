@@ -1,0 +1,45 @@
+// Finite values for the direct binary64 expm1 ABI.
+// 1e-16 needs the reduction path but exp(1e-16) would round to 1 in f64.
+@extern sa_math_expm1(x: f64) -> f64
+
+@main() -> i32:
+entry:
+    zero = call @sa_math_expm1(-0.0)
+    tiny = call @sa_math_expm1(2.7755575615628914e-17)
+    small_pos = call @sa_math_expm1(1.0e-16)
+    small_neg = call @sa_math_expm1(-1.0e-16)
+    positive = call @sa_math_expm1(1.0)
+    negative = call @sa_math_expm1(-0.5)
+    large = call @sa_math_expm1(700.0)
+    limiting = call @sa_math_expm1(-40.0)
+    zero_bits = bitcast zero as u64
+    tiny_bits = bitcast tiny as u64
+    small_pos_bits = bitcast small_pos as u64
+    small_neg_bits = bitcast small_neg as u64
+    limiting_bits = bitcast limiting as u64
+    pos_scaled = fmul positive, 1000000.0
+    neg_scaled = fmul negative, 1000000.0
+    pos_millionths = fptosi pos_scaled as i64
+    neg_millionths = fptosi neg_scaled as i64
+    zero_ok = eq zero_bits, 0x8000000000000000
+    tiny_ok = eq tiny_bits, 0x3c80000000000000
+    small_pos_ok = eq small_pos_bits, 0x3c9cd2b297d889bc
+    small_neg_ok = eq small_neg_bits, 0xbc9cd2b297d889bc
+    pos_ok = eq pos_millionths, 1718281
+    neg_ok = eq neg_millionths, -393469
+    large_low = fcmp_gt large, 1.01423205473499e304
+    large_high = fcmp_lt large, 1.01423205473502e304
+    limiting_ok = eq limiting_bits, 0xbff0000000000000
+    tiny_all = and zero_ok, tiny_ok
+    small_all = and small_pos_ok, small_neg_ok
+    ordinary_ok = and pos_ok, neg_ok
+    large_ok = and large_low, large_high
+    a = and tiny_all, small_all
+    b = and ordinary_ok, large_ok
+    combined = and a, b
+    ok = and combined, limiting_ok
+    br ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1
