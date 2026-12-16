@@ -52,19 +52,24 @@ let callable_label name = function
   | _ -> sanitize name
 
 let native_hypot_label = ".Lsa_math_hypot_direct"
+let native_atan2_label = ".Lsa_math_atan2_direct"
 
-let uses_native_hypot = function
-  | Some { fname = "sa_math_hypot"; fkind = External;
+let uses_direct_binary_f64 name = function
+  | Some { fname; fkind = External;
            params = [{ pty = F64; pcap = By_value; pnominal = None; _ };
                      { pty = F64; pcap = By_value; pnominal = None; _ }];
            return_ty = F64; return_cap = None; return_nominal = None;
-           return_fallible = false; is_variadic = false; _ } -> true
+           return_fallible = false; is_variadic = false; _ } -> fname = name
   | _ -> false
+
+let uses_native_hypot = uses_direct_binary_f64 "sa_math_hypot"
+let uses_native_atan2 = uses_direct_binary_f64 "sa_math_atan2"
 
 let direct_callable_label name callee =
   (* Indirect calls do not yet consume a verified float return convention.
      Keep the address of the original unsupported extern separate. *)
   if uses_native_hypot callee then native_hypot_label
+  else if uses_native_atan2 callee then native_atan2_label
   else callable_label name callee
 
 let escape_ascii s =
@@ -1985,6 +1990,21 @@ let emit_builtins m buf =
     e "    mulsd xmm1, xmm1";
     e "    addsd xmm0, xmm1";
     e "    sqrtsd xmm0, xmm0";
+    e "    ret"
+  end;
+  if called "sa_math_atan2" && uses_native_atan2 (find_sig m "sa_math_atan2") then begin
+    (* FPATAN takes (ST(1), ST(0)) as (y, x), with quadrant handling.
+       Consume both temporary x87 slots and return one binary64 in XMM0. *)
+    e (native_atan2_label ^ ":");
+    e "    sub rsp, 16";
+    e "    mov [rsp], rdi";
+    e "    mov [rsp+8], rsi";
+    e "    fld qword ptr [rsp]";
+    e "    fld qword ptr [rsp+8]";
+    e "    fpatan";
+    e "    fstp qword ptr [rsp]";
+    e "    movsd xmm0, qword ptr [rsp]";
+    e "    add rsp, 16";
     e "    ret"
   end;
   if declared "malloc" && not (defined "malloc") then begin

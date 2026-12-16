@@ -1,0 +1,22 @@
+// Signed milliradians for two ordinary vectors, deliberately with y != x.
+@extern sa_math_atan2(y: f64, x: f64) -> f64
+
+@heading_milliradians(y: f64, x: f64) -> i64:
+entry:
+    angle = call @sa_math_atan2(y, x)
+    milli = fmul angle, 1000.0
+    result = fptosi milli as i64
+    return result
+
+@main() -> i32:
+entry:
+    northwest = call @heading_milliradians(3.0, -4.0)
+    southeast = call @heading_milliradians(-3.0, 4.0)
+    northwest_ok = eq northwest, 2498
+    southeast_ok = eq southeast, -643
+    exact = and northwest_ok, southeast_ok
+    br exact -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1

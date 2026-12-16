@@ -1058,6 +1058,31 @@ let native_math_hypot () =
     failwith "the native hypot must execute the same two squares, sum and square root"
 
 
+let native_math_atan2 () =
+  let m = Flattener.parse_file "test/fixtures/native_math_atan2/main.sa" in
+  ignore (Compile.verify m);
+  let symbol = "sa_math_atan2" in
+  let sig_ = Syntax.find_sig m symbol in
+  let direct = Emit_asm.direct_callable_label symbol sig_ in
+  if direct = symbol || Emit_asm.callable_label symbol sig_ <> symbol then
+    failwith "native atan2 is a direct call only, not a new function-address ABI";
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec direct_call = function
+    | call :: "movq rax, xmm0" :: _ when call = "call " ^ direct -> true
+    | _ :: rest -> direct_call rest
+    | [] -> false
+  in
+  let rec ordered_xy = function
+    | label :: "sub rsp, 16" :: "mov [rsp], rdi" :: "mov [rsp+8], rsi" ::
+      "fld qword ptr [rsp]" :: "fld qword ptr [rsp+8]" :: "fpatan" ::
+      "fstp qword ptr [rsp]" :: "movsd xmm0, qword ptr [rsp]" ::
+      "add rsp, 16" :: "ret" :: _ when label = direct ^ ":" -> true
+    | _ :: rest -> ordered_xy rest
+    | [] -> false
+  in
+  if not (direct_call lines && ordered_xy lines) then
+    failwith "atan2 must keep y/x order and use the existing binary64 return"
+
 let native_positive_power_fraction () =
   let m = parse {|@extern sa_math_pow(base: f64, exponent: f64) -> f64
 @main() -> i32:
@@ -1793,6 +1818,7 @@ let () =
     | [_; "local-call-definition-argument"] ->
         ("local-call-definition-argument", local_call_definition_argument)
     | [_; "native-math-hypot"] -> ("native-math-hypot", native_math_hypot)
+    | [_; "native-math-atan2"] -> ("native-math-atan2", native_math_atan2)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "unsigned-to-f64-rounds-once"] ->
