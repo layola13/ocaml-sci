@@ -105,6 +105,12 @@ let native_circular_inverses =
 
 let native_circular_inverse = native_f64_unary native_circular_inverses
 
+let native_hyperbolics =
+  [ "sa_math_sinh", (".Lsa_math_sinh_direct", true);
+    "sa_math_cosh", (".Lsa_math_cosh_direct", false) ]
+
+let native_hyperbolic = native_f64_unary native_hyperbolics
+
 let unicode_normalization_name = "sa_unicode_normalize"
 
 let uses_native_unicode = function
@@ -173,9 +179,10 @@ let direct_callable_label name callee =
         (match native_circular_inverse name callee with
          | Some (label, _) -> label
          | None ->
-             (match native_checked_i64 name callee with
-              | Some mnemonic -> checked_i64_label mnemonic
-              | None -> callable_label name callee))
+             (match native_hyperbolic name callee, native_checked_i64 name callee with
+              | Some (label, _), _ -> label
+              | None, Some mnemonic -> checked_i64_label mnemonic
+              | None, None -> callable_label name callee))
 
 let emit_native_panic_rax write =
   write "    add rax, 128";
@@ -2337,11 +2344,56 @@ let emit_builtins m buf =
          e "    ret"
        end)
     native_logarithms;
+  let emit_expm1_extended ready =
+    (* Input at [rsp], a scratch i32 at [rsp+8], and one x87 result.
+       The caller checks that |x| < 1024 before entering. *)
+    (* In the standalone round-to-nearest mode, n = round(x*log2(e))
+       fits in i32 (|x| < 1024) and bounds r = x - n*ln2 to about ln2/2.
+       Subtract a split ln2 in extended precision so large |x| does
+       not amplify a rounded log2(e) into the small remainder. *)
+    e "    fldl2e";
+    e "    fmul qword ptr [rsp]";
+    e "    fistp dword ptr [rsp+8]";
+    e "    fld qword ptr [rsp]";
+    e "    fild dword ptr [rsp+8]";
+    e "    fmul qword ptr [rip + .Lsa_expm1_ln2_hi]";
+    e "    fsubp st(1), st(0)";
+    e "    fild dword ptr [rsp+8]";
+    e "    fmul qword ptr [rip + .Lsa_expm1_ln2_lo]";
+    e "    fsubp st(1), st(0)";
+    e "    fldl2e";
+    e "    fmulp st(1), st(0)";
+    e "    f2xm1";
+    (* delta = expm1(r). When n=0, return it without cancellation.
+       Otherwise reconstruct expm1(x) as 2^n * delta + (2^n - 1). *)
+    e "    cmp dword ptr [rsp+8], 0";
+    e ("    je " ^ ready);
+    e "    fild dword ptr [rsp+8]";
+    e "    fld1";
+    e "    fscale";
+    e "    fstp st(1)";
+    e "    fmul st(1), st(0)";
+    e "    fld1";
+    e "    fsubp st(1), st(0)";
+    e "    faddp st(1), st(0)"
+  in
+  let emit_expm1_constants () =
+    e "    .pushsection .rodata";
+    e "    .p2align 3";
+    (* Rounded high with 21 zero fraction bits, and the rounded residual. *)
+    e ".Lsa_expm1_ln2_hi:";
+    e "    .quad 0x3fe62e42fee00000";
+    e ".Lsa_expm1_ln2_lo:";
+    e "    .quad 0x3dea39ef35793c76";
+    e "    .popsection"
+  in
   let emit_tanh =
     called native_tanh_name && uses_native_tanh (find_sig m native_tanh_name)
   in
-  if emit_tanh ||
-     (called native_expm1_name && uses_native_expm1 (find_sig m native_expm1_name)) then begin
+  let emit_expm1 =
+    emit_tanh || (called native_expm1_name && uses_native_expm1 (find_sig m native_expm1_name))
+  in
+  if emit_expm1 then begin
     e (native_expm1_label ^ ":");
     (* At |x| <= 2^-54 the nearest binary64 result is x, including
        signed zero and subnormals. Keep nonfinite and saturated inputs
@@ -2370,50 +2422,15 @@ let emit_builtins m buf =
     e "    movq xmm0, rdi";
     e "    ret";
     e ".Lsa_expm1_reduce:";
-    (* In the standalone round-to-nearest mode, n = round(x*log2(e))
-       fits in i32 (|x| < 1024) and bounds r = x - n*ln2 to about ln2/2.
-       Subtract a split ln2 in extended precision so large |x| does
-       not amplify a rounded log2(e) into the small remainder. *)
     e "    sub rsp, 16";
     e "    mov [rsp], rdi";
-    e "    fldl2e";
-    e "    fmul qword ptr [rsp]";
-    e "    fistp dword ptr [rsp+8]";
-    e "    fld qword ptr [rsp]";
-    e "    fild dword ptr [rsp+8]";
-    e "    fmul qword ptr [rip + .Lsa_expm1_ln2_hi]";
-    e "    fsubp st(1), st(0)";
-    e "    fild dword ptr [rsp+8]";
-    e "    fmul qword ptr [rip + .Lsa_expm1_ln2_lo]";
-    e "    fsubp st(1), st(0)";
-    e "    fldl2e";
-    e "    fmulp st(1), st(0)";
-    e "    f2xm1";
-    (* delta = expm1(r). When n=0, return it without cancellation.
-       Otherwise reconstruct expm1(x) as 2^n * delta + (2^n - 1). *)
-    e "    cmp dword ptr [rsp+8], 0";
-    e "    je .Lsa_expm1_store";
-    e "    fild dword ptr [rsp+8]";
-    e "    fld1";
-    e "    fscale";
-    e "    fstp st(1)";
-    e "    fmul st(1), st(0)";
-    e "    fld1";
-    e "    fsubp st(1), st(0)";
-    e "    faddp st(1), st(0)";
+    emit_expm1_extended ".Lsa_expm1_store";
     e ".Lsa_expm1_store:";
     e "    fstp qword ptr [rsp]";
     e "    movsd xmm0, qword ptr [rsp]";
     e "    add rsp, 16";
     e "    ret";
-    e "    .pushsection .rodata";
-    e "    .p2align 3";
-    (* Rounded high with 21 zero fraction bits, and the rounded residual. *)
-    e ".Lsa_expm1_ln2_hi:";
-    e "    .quad 0x3fe62e42fee00000";
-    e ".Lsa_expm1_ln2_lo:";
-    e "    .quad 0x3dea39ef35793c76";
-    e "    .popsection"
+    emit_expm1_constants ()
   end;
   if emit_tanh then begin
     e (native_tanh_label ^ ":");
@@ -2463,6 +2480,85 @@ let emit_builtins m buf =
     e ".Lsa_tanh_bits:";
     e "    movq xmm0, rdi";
     e "    ret"
+  end;
+  let hyperbolic_calls =
+    List.filter
+      (fun (name, _) -> called name && Option.is_some (native_hyperbolic name (find_sig m name)))
+      native_hyperbolics
+  in
+  if hyperbolic_calls <> [] then begin
+    List.iter
+      (fun (_, (label, is_sinh)) ->
+         e (label ^ ":");
+         e (if is_sinh then "    mov esi, 1" else "    xor esi, esi");
+         e "    jmp .Lsa_hyperbolic_value")
+      hyperbolic_calls;
+    e ".Lsa_hyperbolic_value:";
+    e "    mov rdx, rdi";
+    e "    mov rax, rdi";
+    e "    btr rax, 63";
+    e "    mov rcx, 0x7ff0000000000000";
+    e "    cmp rax, rcx";
+    e "    ja .Lsa_hyperbolic_nan";
+    (* In the tiny range f64 rounds sinh to x and cosh to 1. *)
+    e "    mov rcx, 0x3e30000000000000";
+    e "    cmp rax, rcx";
+    e "    jbe .Lsa_hyperbolic_tiny";
+    e "    mov rcx, 0x4090000000000000";
+    e "    cmp rax, rcx";
+    e "    jae .Lsa_hyperbolic_limit";
+    e "    sub rsp, 16";
+    e "    mov [rsp], rax";
+    emit_expm1_extended ".Lsa_hyperbolic_ratio";
+    e ".Lsa_hyperbolic_ratio:";
+    (* With z = expm1(|x|), q = z/(1+z), the magnitudes are
+       (z+q)/2 and 1+(z*q)/2. The formulas avoid subtracting nearby
+       values at zero; keeping z in x87 also avoids overflowing an
+       intermediate binary64 exponential before the factor of 1/2. *)
+    e "    fld st(0)";
+    e "    fld1";
+    e "    fadd st(0), st(1)";
+    e "    fdivp st(1), st(0)";
+    e "    test esi, esi";
+    e "    jnz .Lsa_hyperbolic_sinh";
+    e "    fmulp st(1), st(0)";
+    e "    fmul qword ptr [rip + .Lsa_hyperbolic_half]";
+    e "    fld1";
+    e "    faddp st(1), st(0)";
+    e "    jmp .Lsa_hyperbolic_store";
+    e ".Lsa_hyperbolic_sinh:";
+    e "    faddp st(1), st(0)";
+    e "    fmul qword ptr [rip + .Lsa_hyperbolic_half]";
+    e ".Lsa_hyperbolic_store:";
+    e "    fstp qword ptr [rsp]";
+    e "    mov rdi, [rsp]";
+    e "    add rsp, 16";
+    e "    jmp .Lsa_hyperbolic_sign";
+    e ".Lsa_hyperbolic_limit:";
+    e "    mov rdi, 0x7ff0000000000000";
+    e ".Lsa_hyperbolic_sign:";
+    e "    test esi, esi";
+    e "    jz .Lsa_hyperbolic_bits";
+    e "    shr rdx, 63";
+    e "    shl rdx, 63";
+    e "    or rdi, rdx";
+    e "    jmp .Lsa_hyperbolic_bits";
+    e ".Lsa_hyperbolic_tiny:";
+    e "    test esi, esi";
+    e "    jnz .Lsa_hyperbolic_bits";
+    e "    mov rdi, 0x3ff0000000000000";
+    e "    jmp .Lsa_hyperbolic_bits";
+    e ".Lsa_hyperbolic_nan:";
+    e "    bts rdi, 51";
+    e ".Lsa_hyperbolic_bits:";
+    e "    movq xmm0, rdi";
+    e "    ret";
+    if not emit_expm1 then emit_expm1_constants ();
+    e "    .pushsection .rodata";
+    e "    .p2align 3";
+    e ".Lsa_hyperbolic_half:";
+    e "    .quad 0x3fe0000000000000";
+    e "    .popsection"
   end;
   let circular_calls =
     List.filter

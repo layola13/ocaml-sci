@@ -1349,6 +1349,27 @@ let native_math_log () =
      not (Util.contains asm "    fldln2\n    fld qword ptr [rsp]\n    fyl2x\n    fstp qword ptr [rsp]\n") then
     failwith "natural log must use the shared direct binary64 ABI and ln(2) scale"
 
+let native_math_hyperbolic_pair () =
+  let m = Flattener.parse_file "test/fixtures/native_math_hyperbolic_pair/main.sa" in
+  ignore (Compile.verify m);
+  let asm = Emit_asm.emit_asm m in
+  let direct name =
+    let sig_ = Syntax.find_sig m name in
+    let target = Emit_asm.direct_callable_label name sig_ in
+    if target = name || Emit_asm.callable_label name sig_ <> name ||
+       not (Util.contains asm ("call " ^ target ^ "\n    movq rax, xmm0\n")) then
+      failwith "hyperbolic helpers must use the checked direct binary64 ABI";
+    target
+  in
+  let sinh = direct "sa_math_sinh" in
+  let cosh = direct "sa_math_cosh" in
+  if sinh = cosh || Syntax.find_sig m "sa_math_expm1" <> None ||
+     Util.contains asm ("call " ^ Emit_asm.native_expm1_label) ||
+     not (Util.contains asm "    f2xm1\n    cmp dword ptr [rsp+8], 0\n    je .Lsa_hyperbolic_ratio\n") ||
+     not (Util.contains asm ".Lsa_hyperbolic_ratio:\n    fld st(0)\n    fld1\n    fadd st(0), st(1)\n    fdivp st(1), st(0)\n") ||
+     not (Util.contains asm ".Lsa_expm1_ln2_hi:\n    .quad 0x3fe62e42fee00000\n") then
+    failwith "sinh/cosh must share an extended result, without calling a binary64 expm1"
+
 let native_math_tanh () =
   let m = Flattener.parse_file "test/fixtures/native_math_tanh/main.sa" in
   ignore (Compile.verify m);
@@ -2287,6 +2308,8 @@ let () =
     | [_; "native-math-log1p"] -> ("native-math-log1p", native_math_log1p)
     | [_; "native-math-expm1"] -> ("native-math-expm1", native_math_expm1)
     | [_; "native-math-tanh"] -> ("native-math-tanh", native_math_tanh)
+    | [_; "native-math-hyperbolic-pair"] ->
+        ("native-math-hyperbolic-pair", native_math_hyperbolic_pair)
     | [_; "native-math-circular-inverse"] -> ("native-math-circular-inverse", native_math_circular_inverse)
     | [_; "native-checked-i64"] -> ("native-checked-i64", native_checked_i64)
     | [_; "native-positive-power-fraction"] ->

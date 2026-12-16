@@ -1,0 +1,46 @@
+// Both large results are finite even though exp(710.47) is not binary64 finite.
+@extern sa_math_sinh(x: f64) -> f64
+@extern sa_math_cosh(x: f64) -> f64
+
+@main() -> i32:
+entry:
+    zero = call @sa_math_sinh(-0.0)
+    cosh_zero = call @sa_math_cosh(-0.0)
+    tiny = call @sa_math_sinh(1.0e-16)
+    small = call @sa_math_sinh(-1.0e-8)
+    one = call @sa_math_sinh(1.0)
+    even = call @sa_math_cosh(-1.0)
+    large_odd = call @sa_math_sinh(-710.47)
+    large_even = call @sa_math_cosh(-710.47)
+    zero_bits = bitcast zero as u64
+    cosh_zero_bits = bitcast cosh_zero as u64
+    tiny_bits = bitcast tiny as u64
+    small_bits = bitcast small as u64
+    one_scaled = fmul one, 1000000.0
+    even_scaled = fmul even, 1000000.0
+    one_millionths = fptosi one_scaled as i64
+    even_millionths = fptosi even_scaled as i64
+    zero_ok = eq zero_bits, 0x8000000000000000
+    cosh_zero_ok = eq cosh_zero_bits, 0x3ff0000000000000
+    tiny_ok = eq tiny_bits, 0x3c9cd2b297d889bc
+    small_ok = eq small_bits, 0xbe45798ee2308c3a
+    one_ok = eq one_millionths, 1175201
+    even_ok = eq even_millionths, 1543080
+    odd_lower = fcmp_gt large_odd, -1.78718932676843e308
+    odd_upper = fcmp_lt large_odd, -1.78718932676838e308
+    even_lower = fcmp_gt large_even, 1.78718932676838e308
+    even_upper = fcmp_lt large_even, 1.78718932676843e308
+    near_ok = and zero_ok, cosh_zero_ok
+    tiny_small_ok = and tiny_ok, small_ok
+    middle_ok = and one_ok, even_ok
+    large_odd_ok = and odd_lower, odd_upper
+    large_even_ok = and even_lower, even_upper
+    large_ok = and large_odd_ok, large_even_ok
+    left = and near_ok, tiny_small_ok
+    right = and middle_ok, large_ok
+    ok = and left, right
+    br ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1
