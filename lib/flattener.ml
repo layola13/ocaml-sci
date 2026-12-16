@@ -23,6 +23,11 @@ type line = { text : string; file : string; lineno : int }
 
 type macro = { mparams : string list; mrest : string option; mbody : string list }
 
+type local_export_pair = {
+  interfaces : func_sig list;
+  implementation : func_sig option;
+}
+
 type ctx = {
   seen : (string, bool) Hashtbl.t;
   visiting : (string, bool) Hashtbl.t;
@@ -31,6 +36,7 @@ type ctx = {
   consts : (string, const_decl) Hashtbl.t;
   extra_paths : string list;
   mutable sigs : func_sig list;
+  local_exports : (string * string, local_export_pair) Hashtbl.t;
   mutable consts_rev : const_decl list;
   mutable insts_rev : instruction list;
   mutable expanded_counter : int;
@@ -1072,6 +1078,44 @@ let header_kind_of_prefix t =
     Some (Normal, "@")
   else None
 
+let matching_sidecar_signature declared defined =
+  let parameter p = (p.pty, p.pcap, p.pnominal) in
+  declared.return_ty = defined.return_ty &&
+  declared.return_cap = defined.return_cap &&
+  declared.return_nominal = defined.return_nominal &&
+  declared.return_fallible = defined.return_fallible &&
+  declared.is_variadic = defined.is_variadic &&
+  List.equal (fun a b -> parameter a = parameter b) declared.params defined.params
+
+let note_local_export ctx ln header fsig =
+  let sidecar =
+    fsig.fkind = External && starts_word header "@export" &&
+    Util.ends_with ln.file ".sai"
+  in
+  let implementation = fsig.fkind = Exported && Util.ends_with ln.file ".sa" in
+  if ctx.macro_depth = 0 && (sidecar || implementation) then begin
+    (* Pair only a real local export with its same-stem interface.
+       The merged signature list would otherwise discard a declaration. *)
+    let key = (Filename.chop_extension ln.file, fsig.fname) in
+    let pair = Option.value (Hashtbl.find_opt ctx.local_exports key)
+      ~default:{ interfaces = []; implementation = None } in
+    let check declared defined =
+      if not (matching_sidecar_signature declared defined) then
+        trap_at Trap.Capability_mismatch ~file:ln.file ~lineno:ln.lineno
+          ~msg:(Printf.sprintf "export '%s' does not match its local .sai signature" fsig.fname)
+          ~hint:"match the parameter and return types, capabilities and fallibility" ()
+    in
+    if sidecar then begin
+      Option.iter (check fsig) pair.implementation;
+      Hashtbl.replace ctx.local_exports key
+        { pair with interfaces = fsig :: pair.interfaces }
+    end
+    else begin
+      List.iter (fun declared -> check declared fsig) pair.interfaces;
+      Hashtbl.replace ctx.local_exports key { pair with implementation = Some fsig }
+    end
+  end
+
 let parse_header ctx ln ~entry =
   let t = String.trim ln.text in
   let (kind, prefix) =
@@ -2003,6 +2047,7 @@ let rec classify_line ctx ln =
     (* Use the same comment-free text as header classification, for
        both interface declarations and function bodies. *)
     let fsig = parse_header ctx { ln with text = t } ~entry:next_idx in
+    note_local_export ctx ln t fsig;
     (* duplicate declarations: @externs may be redeclared (including
        target-conditional variants) and an @extern may later be
        satisfied by a definition; two bodies for one name trap *)
@@ -2844,7 +2889,7 @@ let flatten_selected_lines ~extra_paths root_lines =
       macros = Hashtbl.create 32;
       consts = Hashtbl.create 32;
       extra_paths;
-      sigs = [];
+      sigs = []; local_exports = Hashtbl.create 8;
       consts_rev = [];
       insts_rev = [];
       expanded_counter = 0;
@@ -2874,7 +2919,7 @@ let parse_file ?(extra_paths = []) path =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
-      consts = Hashtbl.create 8; extra_paths; sigs = []; consts_rev = [];
+      consts = Hashtbl.create 8; extra_paths; sigs = []; local_exports = Hashtbl.create 8; consts_rev = [];
       insts_rev = []; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0 }
   in
@@ -2898,7 +2943,7 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
-      consts = Hashtbl.create 8; extra_paths; sigs = []; consts_rev = [];
+      consts = Hashtbl.create 8; extra_paths; sigs = []; local_exports = Hashtbl.create 8; consts_rev = [];
       insts_rev = []; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0 }
   in
@@ -2910,7 +2955,7 @@ let parse_call_args_text args_text =
   let ctx =
     { seen = Hashtbl.create 4; visiting = Hashtbl.create 4;
       defs = Hashtbl.create 4; macros = Hashtbl.create 4;
-      consts = Hashtbl.create 4; extra_paths = []; sigs = [];
+      consts = Hashtbl.create 4; extra_paths = []; sigs = []; local_exports = Hashtbl.create 8;
       consts_rev = []; insts_rev = []; expanded_counter = 0;
       pending_upstream = None; macro_serial = 0; sig_counter = 0;
       include_stack = []; macro_depth = 0 }

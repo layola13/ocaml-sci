@@ -1,1 +1,1 @@
-@export price(units: i64) -> i64
+@export price(quantity: i64) -> i64
