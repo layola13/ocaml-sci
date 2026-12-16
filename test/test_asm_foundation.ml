@@ -54,6 +54,36 @@ let duplicate_repeat () =
   refuse "2 of 66"
 
 
+
+let macro_module_call () =
+  let m = parse {|[MACRO] ADJUST %out, %input
+    base = add %input, 2
+    %out = call @base(base)
+    !base
+[END_MACRO]
+@base(value: i64) -> i64:
+entry:
+    return value
+@main() -> i32:
+entry:
+    base = 5
+    EXPAND ADJUST first, 4
+    EXPAND ADJUST second, 9
+    !first
+    !second
+    return 0
+|} in
+  let calls = Array.to_list m.Syntax.insts |> List.filter_map (fun i ->
+    match i.Syntax.body with
+    | Syntax.Call { dst = Some d; func; args = [{ aval = Syntax.Reg r; _ }] } ->
+        Some (d, func, r)
+    | _ -> None)
+  in
+  match calls with
+  | [("first", "base", a); ("second", "base", b)]
+      when a <> "base" && b <> "base" && a <> b -> ()
+  | _ -> failwith "module calls must preserve the callee and use independent macro locals"
+
 let branch_return_label () =
   let m = parse {|@main() -> i32:
 L_ENTRY:
@@ -267,6 +297,7 @@ let () =
     | [_; "inline-comment"] -> ("inline-comment", inline_comment)
     | [_; "numeric-boundary"] -> ("numeric-boundary", numeric_boundary)
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
+    | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)
     | [_; "branch-ret-label"] -> ("branch-ret-label", branch_return_label)
     | [_; "scoped-source-labels"] -> ("scoped-source-labels", scoped_source_labels)
     | [_; "ordinary-fallthrough"] -> ("ordinary-fallthrough", ordinary_fallthrough)

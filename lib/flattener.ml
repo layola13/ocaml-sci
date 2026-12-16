@@ -2092,7 +2092,13 @@ let hygiene_rename ctx ?(exclude = []) body_lines =
              let j = ref !i in
              while !j < n && Util.is_ident_char raw.[!j] do incr j done;
              let word = String.sub raw !i (!j - !i) in
-             (match Hashtbl.find_opt rename_map word with
+             (* An explicit @name denotes a module symbol, not a
+                same-spelled local register or label. *)
+             let replacement =
+               if !i > 0 && raw.[!i - 1] = '@' then None
+               else Hashtbl.find_opt rename_map word
+             in
+             (match replacement with
               | Some rep -> Buffer.add_string b rep
               | None -> Buffer.add_string b word);
              i := !j
