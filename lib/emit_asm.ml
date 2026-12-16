@@ -56,6 +56,8 @@ let native_atan2_label = ".Lsa_math_atan2_direct"
 let native_atan_label = ".Lsa_math_atan_direct"
 let native_expm1_name = "sa_math_expm1"
 let native_expm1_label = ".Lsa_math_expm1_direct"
+let native_exp_name = "sa_math_exp"
+let native_exp_label = ".Lsa_math_exp_direct"
 let native_tanh_name = "sa_math_tanh"
 let native_tanh_label = ".Lsa_math_tanh_direct"
 type native_log_operand =
@@ -92,6 +94,9 @@ let native_logarithm = native_f64_unary native_logarithms
 
 let uses_native_expm1 callee =
   Option.is_some (native_f64_unary [native_expm1_name, ()] native_expm1_name callee)
+
+let uses_native_exp callee =
+  Option.is_some (native_f64_unary [native_exp_name, ()] native_exp_name callee)
 
 let uses_native_tanh callee =
   Option.is_some (native_f64_unary [native_tanh_name, ()] native_tanh_name callee)
@@ -171,6 +176,7 @@ let direct_callable_label name callee =
   else if uses_native_atan2 callee then native_atan2_label
   else if uses_native_atan callee then native_atan_label
   else if uses_native_expm1 callee then native_expm1_label
+  else if uses_native_exp callee then native_exp_label
   else if uses_native_tanh callee then native_tanh_label
   else
     match native_logarithm name callee with
@@ -2344,9 +2350,9 @@ let emit_builtins m buf =
          e "    ret"
        end)
     native_logarithms;
-  let emit_expm1_extended ready =
-    (* Input at [rsp], a scratch i32 at [rsp+8], and one x87 result.
-       The caller checks that |x| < 1024 before entering. *)
+  let emit_exp_reduction () =
+    (* Input at [rsp], n stored as i32 at [rsp+8], and expm1(r) left
+       on the x87 stack. The caller checks that |x| < 1024. *)
     (* In the standalone round-to-nearest mode, n = round(x*log2(e))
        fits in i32 (|x| < 1024) and bounds r = x - n*ln2 to about ln2/2.
        Subtract a split ln2 in extended precision so large |x| does
@@ -2363,7 +2369,10 @@ let emit_builtins m buf =
     e "    fsubp st(1), st(0)";
     e "    fldl2e";
     e "    fmulp st(1), st(0)";
-    e "    f2xm1";
+    e "    f2xm1"
+  in
+  let emit_expm1_extended ready =
+    emit_exp_reduction ();
     (* delta = expm1(r). When n=0, return it without cancellation.
        Otherwise reconstruct expm1(x) as 2^n * delta + (2^n - 1). *)
     e "    cmp dword ptr [rsp+8], 0";
@@ -2559,6 +2568,47 @@ let emit_builtins m buf =
     e ".Lsa_hyperbolic_half:";
     e "    .quad 0x3fe0000000000000";
     e "    .popsection"
+  end;
+  if called native_exp_name && uses_native_exp (find_sig m native_exp_name) then begin
+    e (native_exp_label ^ ":");
+    e "    mov rax, rdi";
+    e "    btr rax, 63";
+    e "    mov rcx, 0x7ff0000000000000";
+    e "    cmp rax, rcx";
+    e "    ja .Lsa_exp_nan";
+    e "    mov rcx, 0x4090000000000000";
+    e "    cmp rax, rcx";
+    e "    jae .Lsa_exp_limit";
+    e "    sub rsp, 16";
+    e "    mov [rsp], rdi";
+    emit_exp_reduction ();
+    (* First make exp(r), whose magnitude is near one, then scale by
+       2^n. Adding one to expm1(x) would erase small positive exp(x). *)
+    e "    fld1";
+    e "    faddp st(1), st(0)";
+    e "    fild dword ptr [rsp+8]";
+    e "    fxch st(1)";
+    e "    fscale";
+    e "    fstp st(1)";
+    e "    fstp qword ptr [rsp]";
+    e "    movsd xmm0, qword ptr [rsp]";
+    e "    add rsp, 16";
+    e "    ret";
+    e ".Lsa_exp_limit:";
+    (* For |x| >= 1024, no finite nonzero binary64 result is possible. *)
+    e "    test rdi, rdi";
+    e "    js .Lsa_exp_zero";
+    e "    mov rdi, 0x7ff0000000000000";
+    e "    jmp .Lsa_exp_bits";
+    e ".Lsa_exp_zero:";
+    e "    xor edi, edi";
+    e "    jmp .Lsa_exp_bits";
+    e ".Lsa_exp_nan:";
+    e "    bts rdi, 51";
+    e ".Lsa_exp_bits:";
+    e "    movq xmm0, rdi";
+    e "    ret";
+    if not emit_expm1 && hyperbolic_calls = [] then emit_expm1_constants ()
   end;
   let circular_calls =
     List.filter

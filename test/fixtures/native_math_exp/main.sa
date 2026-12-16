@@ -1,0 +1,37 @@
+// The two large-magnitude inputs both have normal, finite binary64 results.
+@extern sa_math_exp(x: f64) -> f64
+
+@main() -> i32:
+entry:
+    pos_zero = call @sa_math_exp(0.0)
+    neg_zero = call @sa_math_exp(-0.0)
+    one = call @sa_math_exp(1.0)
+    neg_two = call @sa_math_exp(-2.0)
+    large = call @sa_math_exp(700.0)
+    small = call @sa_math_exp(-700.0)
+    pos_bits = bitcast pos_zero as u64
+    neg_bits = bitcast neg_zero as u64
+    one_scaled = fmul one, 1000000.0
+    neg_two_scaled = fmul neg_two, 1000000.0
+    one_millionths = fptosi one_scaled as i64
+    neg_two_millionths = fptosi neg_two_scaled as i64
+    pos_ok = eq pos_bits, 0x3ff0000000000000
+    neg_ok = eq neg_bits, 0x3ff0000000000000
+    one_ok = eq one_millionths, 2718281
+    neg_two_ok = eq neg_two_millionths, 135335
+    large_lower = fcmp_gt large, 1.01423205473499e304
+    large_upper = fcmp_lt large, 1.01423205473502e304
+    small_lower = fcmp_gt small, 9.85967654375964e-305
+    small_upper = fcmp_lt small, 9.85967654375990e-305
+    zeros_ok = and pos_ok, neg_ok
+    ordinary_ok = and one_ok, neg_two_ok
+    large_ok = and large_lower, large_upper
+    small_ok = and small_lower, small_upper
+    a = and zeros_ok, ordinary_ok
+    b = and large_ok, small_ok
+    ok = and a, b
+    br ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1

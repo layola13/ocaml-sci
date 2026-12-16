@@ -1387,6 +1387,21 @@ let native_math_tanh () =
      not (Util.contains asm "    fadd st(0), st(1)\n    fdivp st(1), st(0)\n    fstp qword ptr [rsp+8]\n") then
     failwith "tanh must use the private expm1 and form the ratio before rounding"
 
+let native_math_exp () =
+  let m = Flattener.parse_file "test/fixtures/native_math_exp/main.sa" in
+  ignore (Compile.verify m);
+  let name = "sa_math_exp" in
+  let sig_ = Syntax.find_sig m name in
+  let target = Emit_asm.direct_callable_label name sig_ in
+  let asm = Emit_asm.emit_asm m in
+  if target = name || Emit_asm.callable_label name sig_ <> name ||
+     Syntax.find_sig m "sa_math_expm1" <> None ||
+     Util.contains asm ("call " ^ Emit_asm.native_expm1_label) ||
+     not (Util.contains asm ("call " ^ target ^ "\n    movq rax, xmm0\n")) ||
+     not (Util.contains asm
+            "    f2xm1\n    fld1\n    faddp st(1), st(0)\n    fild dword ptr [rsp+8]\n    fxch st(1)\n    fscale\n    fstp st(1)\n") then
+    failwith "exp must form the reduced exponential before scaling and narrowing"
+
 let native_math_expm1 () =
   let m = Flattener.parse_file "test/fixtures/native_math_expm1/main.sa" in
   ignore (Compile.verify m);
@@ -2306,6 +2321,7 @@ let () =
     | [_; "native-math-log10"] -> ("native-math-log10", native_math_log10)
     | [_; "native-math-log"] -> ("native-math-log", native_math_log)
     | [_; "native-math-log1p"] -> ("native-math-log1p", native_math_log1p)
+    | [_; "native-math-exp"] -> ("native-math-exp", native_math_exp)
     | [_; "native-math-expm1"] -> ("native-math-expm1", native_math_expm1)
     | [_; "native-math-tanh"] -> ("native-math-tanh", native_math_tanh)
     | [_; "native-math-hyperbolic-pair"] ->
