@@ -568,7 +568,10 @@ let collect_defs ctx lines =
   List.iter
     (fun ln ->
        let t = String.trim ln.text in
-       if starts_word t "#def" then register_def ctx ln t
+       if starts_word t "#def" then
+         (* The prepass consumes these lines before the normal line parser
+            can remove comments. Use the same quote-aware comment rule. *)
+         register_def ctx ln (String.trim (Util.strip_comment t))
        else out := ln :: !out)
     lines;
   List.rev !out
