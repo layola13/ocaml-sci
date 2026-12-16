@@ -1,0 +1,43 @@
+// The canonical borrowed-input, caller-buffer Base64url encoding interface.
+@const INPUT = hex:\xfb\xff\xef\x01\x02
+@const TAIL_TWO = utf8:"-__vAQI"
+@const TAIL_ONE = utf8:"-__vAQ"
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern memcmp(&left: ptr, &right: ptr, size: u64) -> i32
+
+@main() -> i32:
+entry:
+    output = stack_alloc 16
+    length = stack_alloc 8
+    store length+0, 0 as u64
+    store output+7, 92 as u8
+    status_two = call @sa_base64url_encode(&INPUT, 5, &output, 7, &length)
+    actual_two = load length+0 as u64
+    diff_two = call @memcmp(&output, &TAIL_TWO, 7)
+    sentinel_two = load output+7 as u8
+    ok_status_two = eq status_two, 0
+    ok_length_two = eq actual_two, 7
+    ok_text_two = eq diff_two, 0
+    ok_end_two = eq sentinel_two, 92
+    check_pair_two = and ok_status_two, ok_length_two
+    check_bytes_two = and ok_text_two, ok_end_two
+    check_two = and check_pair_two, check_bytes_two
+    br check_two -> single_tail, wrong
+single_tail:
+    store output+6, 92 as u8
+    status_one = call @sa_base64url_encode(&INPUT, 4, &output, 16, &length)
+    actual_one = load length+0 as u64
+    diff_one = call @memcmp(&output, &TAIL_ONE, 6)
+    sentinel_one = load output+6 as u8
+    ok_status_one = eq status_one, 0
+    ok_length_one = eq actual_one, 6
+    ok_text_one = eq diff_one, 0
+    ok_end_one = eq sentinel_one, 92
+    check_pair_one = and ok_status_one, ok_length_one
+    check_bytes_one = and ok_text_one, ok_end_one
+    check_one = and check_pair_one, check_bytes_one
+    br check_one -> done, wrong
+done:
+    return 0
+wrong:
+    return 1

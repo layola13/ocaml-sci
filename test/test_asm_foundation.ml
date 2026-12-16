@@ -402,6 +402,15 @@ entry:
     failwith "explicit zext and lshr must read the operand type at their own use"
 
 
+let base64url_caller_buffer () =
+  let m = Flattener.parse_file "test/fixtures/base64url_caller_buffer/main.sa" in
+  ignore (Compile.verify m);
+  let asm = Emit_asm.emit_asm m in
+  if not (Util.contains asm "sa_base64url_encode:\n" &&
+          Util.contains asm "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" &&
+          not (Util.contains asm "stub for extern sa_base64url_encode")) then
+    failwith "the caller-buffer URL-safe encoder must not be stubbed"
+
 let unicode_normalization () =
   let m = Flattener.parse_file "test/fixtures/unicode_normalization/main.sa" in
   ignore (Compile.verify m);
@@ -2084,6 +2093,7 @@ let () =
     | [_; "forward-join-integer-width"] -> ("forward-join-integer-width", forward_join_integer_width)
     | [_; "three-forward-predecessors"] -> ("three-forward-predecessors", three_forward_predecessors)
     | [_; "unicode-normalization"] -> ("unicode-normalization", unicode_normalization)
+    | [_; "base64url-caller-buffer"] -> ("base64url-caller-buffer", base64url_caller_buffer)
     | [_; "sign-extension-of-unsigned-input"] ->
         ("sign-extension-of-unsigned-input", sign_extension_of_unsigned_input)
     | [_; "copied-width-after-nested-join"] ->

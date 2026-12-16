@@ -80,6 +80,20 @@ let uses_native_unicode = function
       fname = unicode_normalization_name
   | _ -> false
 
+let base64url_encode_name = "sa_base64url_encode"
+
+let uses_native_base64url_encode = function
+  | Some { fname; fkind = External;
+           params = [{ pty = Ptr; pcap = Borrow; pnominal = None; _ };
+                     { pty = U64; pcap = By_value; pnominal = None; _ };
+                     { pty = Ptr; pcap = Borrow; pnominal = None; _ };
+                     { pty = U64; pcap = By_value; pnominal = None; _ };
+                     { pty = Ptr; pcap = Borrow; pnominal = None; _ }];
+           return_ty = I32; return_cap = None; return_nominal = None;
+           return_fallible = false; is_variadic = false; _ } ->
+      fname = base64url_encode_name
+  | _ -> false
+
 let checked_i64_operations = [
   "sa_num_add_checked", "add";
   "sa_num_sub_checked", "sub";
@@ -1973,6 +1987,10 @@ let emit_builtins m buf =
   let native_unicode =
     needs_native_helper unicode_normalization_name &&
     uses_native_unicode (find_sig m unicode_normalization_name)
+  in
+  let native_base64url_encode =
+    needs_native_helper base64url_encode_name &&
+    uses_native_base64url_encode (find_sig m base64url_encode_name)
   in
   let called name =
     let found = ref false in
@@ -12447,6 +12465,7 @@ let emit_builtins m buf =
     if not needs_string_helpers then emit_str_decode e;
     Emit_unicode_normalization.emit e ~panic:emit_native_panic_rax
   end;
+  if native_base64url_encode then Emit_base64url.emit e;
   if declared "sa_str_is_ascii" && not (defined "sa_str_is_ascii") then begin
     e "sa_str_is_ascii:";
     e "    xor ecx, ecx";
@@ -24013,6 +24032,7 @@ let emit_builtins m buf =
     (fun fsig ->
        if is_extern fsig && not (List.mem fsig.fname builtin_externs) &&
           not (native_unicode && uses_native_unicode (Some fsig)) &&
+          not (native_base64url_encode && uses_native_base64url_encode (Some fsig)) &&
           not (defined fsig.fname)
        then begin
          e (Printf.sprintf "# ocaml-sci stub for extern %s: exits 99 (link a real runtime to replace)" fsig.fname);
