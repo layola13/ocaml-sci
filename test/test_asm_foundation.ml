@@ -244,6 +244,53 @@ entry:
     failwith "explicit zext and lshr must read the operand type at their own use"
 
 
+let comparison_after_integer_extension () =
+  let m = parse {|@dispatch_delta(units: i64, mode: i64) -> i64:
+entry:
+    is_credit = eq mode, 1
+    br is_credit -> signed_items, unsigned_items
+signed_items:
+    !is_credit
+    signed_byte = trunc units as i8
+    amount = sext signed_byte as i16
+    below_zero = lt amount, 0
+    br below_zero -> credit, regular
+credit:
+    !below_zero
+    return -5
+regular:
+    !below_zero
+    return 7
+unsigned_items:
+    !is_credit
+    quantity_byte = trunc units as u8
+    amount = zext quantity_byte as u16
+    above_bulk = gt amount, 32
+    br above_bulk -> bulk, single
+bulk:
+    !above_bulk
+    return 22
+single:
+    !above_bulk
+    return 11
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec find_function = function
+    | "sa_f_dispatch_delta:" :: body -> collect [] body
+    | _ :: rest -> find_function rest
+    | [] -> failwith "missing adjustment function"
+  and collect conditions = function
+    | [] | "sa_f_main:" :: _ -> List.rev conditions
+    | line :: rest when String.starts_with ~prefix:"set" line ->
+        collect (line :: conditions) rest
+    | _ :: rest -> collect conditions rest
+  in
+  if find_function lines <> ["sete al"; "setl al"; "seta al"] then
+    failwith "each ordinary comparison must use the signedness of its own explicit widening"
+
 let block_local_integer_width () =
   let m = parse {|@encode(flag: i64) -> u64:
 entry:
@@ -970,6 +1017,8 @@ let () =
     | [_; "ordinary-counted-loop"] -> ("ordinary-counted-loop", ordinary_counted_loop)
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
     | [_; "ordered-explicit-width"] -> ("ordered-explicit-width", ordered_explicit_width)
+    | [_; "comparison-after-integer-extension"] ->
+        ("comparison-after-integer-extension", comparison_after_integer_extension)
     | [_; "block-local-integer-width"] -> ("block-local-integer-width", block_local_integer_width)
     | [_; "forward-join-integer-width"] -> ("forward-join-integer-width", forward_join_integer_width)
     | [_; "copied-width-after-nested-join"] ->

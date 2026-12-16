@@ -804,6 +804,23 @@ let emit_function m fsig texts =
         set_ty dst rt;
         (match (op, target_ty) with
          | Op_trunc, Some ty when is_integer ty -> Hashtbl.replace block_widths dst (`Direct ty)
+         | (Op_sext | Op_zext), Some ty when is_integer ty ->
+             let source = match a with
+               | Reg r -> Hashtbl.find_opt block_widths r
+               | _ -> None
+             in
+             (* An explicit widening with a proved source has its declared
+                type here, not the type of a later use of the same slot.
+                It is not evidence for an edge or preservation across a call. *)
+             (match source with
+              | Some (`Direct src | `Local src)
+                when prim_type_bits src < prim_type_bits ty &&
+                     (op = Op_zext ||
+                      match src, ty with
+                      | (I8 | I16 | I32), (I16 | I32 | I64) -> true
+                      | _ -> false) ->
+                  Hashtbl.replace block_widths dst (`Local ty)
+              | _ -> Hashtbl.remove block_widths dst)
          | _ -> Hashtbl.remove block_widths dst)
     | Ptr_add { dst; _ } -> set_ty dst Ptr
     | Call { dst = Some d; func; _ } ->
