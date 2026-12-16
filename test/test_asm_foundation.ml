@@ -202,6 +202,29 @@ entry:
 
 
 
+
+let ordered_explicit_width () =
+  let m = parse {|@values() -> i64:
+entry:
+    quantity = trunc -17 as i8
+    first = zext quantity as u64
+    first_half = lshr quantity, 1
+    !quantity
+    quantity = trunc 900 as u16
+    second = zext quantity as u64
+    second_half = lshr quantity, 1
+    result = add first, second
+    return result
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let masks = List.filter (String.starts_with ~prefix:"and rax, ") lines in
+  if masks <> ["and rax, 255"; "and rax, 255"; "and rax, 255";
+               "and rax, 65535"; "and rax, 65535"; "and rax, 65535"] then
+    failwith "explicit zext and lshr must read the operand type at their own use"
+
 let ordinary_counted_loop () =
   let m = parse {|@accumulate(limit: i64) -> i64:
 entry:
@@ -411,6 +434,7 @@ let () =
     | [_; "ordinary-fallthrough"] -> ("ordinary-fallthrough", ordinary_fallthrough)
     | [_; "ordinary-counted-loop"] -> ("ordinary-counted-loop", ordinary_counted_loop)
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
+    | [_; "ordered-explicit-width"] -> ("ordered-explicit-width", ordered_explicit_width)
     | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)
     | [_; "word-arithmetic-width"] -> ("word-arithmetic-width", word_arithmetic_width)
     | [_; "in-range-local-fields"] -> ("in-range-local-fields", in_range_local_fields)

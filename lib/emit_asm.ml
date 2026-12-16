@@ -182,8 +182,8 @@ let emit_store ctx base offset value ty =
        emit ctx (Printf.sprintf "    mov %s, ecx" (mem_ref "rax" offset))
    | _ -> emit ctx (Printf.sprintf "    mov %s, rcx" (mem_ref "rax" offset)))
 
-let integer_alias_uses_lhs = function
-  | Op_div | Op_rem | Op_gt | Op_lt | Op_shr -> true
+let integer_op_uses_lhs_type = function
+  | Op_div | Op_rem | Op_gt | Op_lt | Op_shr | Op_lshr | Op_zext -> true
   | _ -> false
 
 let emit_op ctx ?lhs_at_use dst op a b c target_ty =
@@ -614,9 +614,9 @@ let emit_function m fsig texts =
   in
   List.iter (fun prm -> set_ty prm.pname prm.pty) fsig.params;
   (* In an ordinary straight-line scalar body, a later reuse of a
-     register cannot change the type at an earlier alias operation.
+     register cannot change the signedness or width at an earlier use.
      Keep the existing whole-body lookup for other bodies and operations. *)
-  let ordered_alias_types = Hashtbl.create 4 in
+  let ordered_lhs_types = Hashtbl.create 4 in
   let ordered_scalar_body = ref
     (lo < hi && (match m.insts.(hi - 1).body with Return _ -> true | _ -> false))
   in
@@ -641,9 +641,9 @@ let emit_function m fsig texts =
     | Assign { dst; src } -> set_ty dst (value_ty_of src)
     | Op { dst; op; a; target_ty; _ } ->
         (match a with
-         | Reg r when !ordered_scalar_body && integer_alias_uses_lhs op ->
+         | Reg r when !ordered_scalar_body && integer_op_uses_lhs_type op ->
              (match Hashtbl.find_opt reg_ty r with
-              | Some ty when is_integer ty -> Hashtbl.replace ordered_alias_types i ty
+              | Some ty when is_integer ty -> Hashtbl.replace ordered_lhs_types i ty
               | _ -> ())
          | _ -> ());
         let lhs = value_ty_of a in
@@ -843,7 +843,7 @@ let emit_function m fsig texts =
          store_op ctx "rax" dst
      | Op { dst; op; a; b; c; target_ty } ->
          let lhs_at_use =
-           if !ordered_scalar_body then Hashtbl.find_opt ordered_alias_types i else None
+           if !ordered_scalar_body then Hashtbl.find_opt ordered_lhs_types i else None
          in
          emit_op ctx ?lhs_at_use dst op a b c target_ty
      | Ptr_add { dst; base; off } ->
