@@ -300,6 +300,43 @@ entry:
      List.filter (String.starts_with ~prefix:"and rax, ") body <> ["and rax, 255"] then
     failwith "only the explicit input truncation may mask the word result"
 
+
+let in_range_local_fields () =
+  let m = parse {|@main() -> i32:
+entry:
+    row = stack_alloc 8
+    store row+0, -17 as i8
+    store row+1, 201 as u8
+    store row+2, 1200 as u16
+    store row+4, -600 as i32
+    r0 = load row+0 as i8
+    r1 = load row+1 as u8
+    r2 = load row+2 as u16
+    r4 = load row+4 as i32
+    !row
+    good0 = eq r0, -17
+    good1 = eq r1, 201
+    good2 = eq r2, 1200
+    good4 = eq r4, -600
+    first = and good0, good1
+    last = and good2, good4
+    ok = and first, last
+    br ok -> yes, no
+yes:
+    return 0
+no:
+    return 1
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let ordered = [
+    "mov [rax], cl"; "mov [rax + 1], cl";
+    "mov [rax + 2], cx"; "mov [rax + 4], ecx";
+    "movsx rax, byte ptr [rax]"; "movzx rax, byte ptr [rax + 1]";
+    "movzx rax, word ptr [rax + 2]"; "movsx rax, dword ptr [rax + 4]";
+  ] in
+  if List.filter (fun line -> List.mem line ordered) lines <> ordered then
+    failwith "fixed-width local fields used the wrong offset, width, or extension"
+
 let stack_argument_alignment ~indirect () =
   let tables, addresses, calls, cleanup, first_fn, second_fn =
     if indirect then
@@ -376,6 +413,7 @@ let () =
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
     | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)
     | [_; "word-arithmetic-width"] -> ("word-arithmetic-width", word_arithmetic_width)
+    | [_; "in-range-local-fields"] -> ("in-range-local-fields", in_range_local_fields)
     | [_; "stack-argument-alignment"] ->
         ("stack-argument-alignment", stack_argument_alignment ~indirect:false)
     | [_; "indirect-stack-arguments"] ->
