@@ -817,13 +817,18 @@ let emit_function m fsig texts =
         (match a with
          | Reg r when integer_op_uses_lhs_type op ->
              (match Hashtbl.find_opt block_widths r with
-              | Some (`Direct ty | `Local ty) ->
+              | Some (`Direct ty | `Local ty) when is_integer ty ->
                   Hashtbl.replace ordered_lhs_types i (ty, true)
-              | None when !ordered_scalar_body ->
+              | _ when !ordered_scalar_body ->
                   (match Hashtbl.find_opt reg_ty r with
                    | Some ty when is_integer ty -> Hashtbl.replace ordered_lhs_types i (ty, false)
                    | _ -> ())
-              | None -> ())
+              | _ -> ())
+         | Reg r when op = Op_bitcast ->
+             (match target_ty, Hashtbl.find_opt block_widths r with
+              | Some target, Some (`Local (F32 | F64 as source)) when is_integer target ->
+                  Hashtbl.replace ordered_lhs_types i (source, true)
+              | _ -> ())
          | _ -> ());
         let lhs = value_ty_of a in
         let word_result =
@@ -855,6 +860,13 @@ let emit_function m fsig texts =
         set_ty dst rt;
         (match (op, target_ty) with
          | Op_trunc, Some ty when is_integer ty -> Hashtbl.replace block_widths dst (`Direct ty)
+         (* The explicitly converted layout is known in this block only. *)
+         | Op_fptrunc, Some F32 -> Hashtbl.replace block_widths dst (`Local F32)
+         | Op_fpext, Some F64 ->
+             (match a with
+              | Reg r when Hashtbl.find_opt block_widths r = Some (`Local F32) ->
+                  Hashtbl.replace block_widths dst (`Local F64)
+              | _ -> Hashtbl.remove block_widths dst)
          | (Op_sext | Op_zext), Some ty when is_integer ty ->
              let source = match a with
                | Reg r -> Hashtbl.find_opt block_widths r
@@ -865,7 +877,7 @@ let emit_function m fsig texts =
                 It is not evidence for an edge or preservation across a call. *)
              (match source with
               | Some (`Direct src | `Local src)
-                when prim_type_bits src < prim_type_bits ty &&
+                when is_integer src && prim_type_bits src < prim_type_bits ty &&
                      (op = Op_zext ||
                       match src, ty with
                       | (I8 | I16 | I32), (I16 | I32 | I64) -> true

@@ -1136,6 +1136,20 @@ let iso_minute_preserves_seconds () =
     failwith "updating minutes must keep the full remainder of the original minute"
 
 
+let local_float_bitcast_source () =
+  let m = Flattener.parse_file "test/fixtures/local_float_bitcast/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec before_wide = function
+    | ".L.sa.label.0.wide:" :: _ -> false
+    | "cvtsd2ss xmm0, xmm0" :: "movd eax, xmm0" :: _ -> true
+    | _ :: rest -> before_wide rest
+    | [] -> false
+  in
+  if not (before_wide lines) then
+    failwith "the converted f32 source must use its actual single-precision field"
+
+
 let vtable_callable_symbols () =
   let m = Flattener.parse_file "test/fixtures/vtable_callable_symbols/main.sa" in
   ignore (Compile.verify m);
@@ -1533,6 +1547,7 @@ let () =
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
     | [_; "native-owned-growvec"] -> ("native-owned-growvec", native_owned_growvec)
     | [_; "iso-minute-preserves-seconds"] -> ("iso-minute-preserves-seconds", iso_minute_preserves_seconds)
+    | [_; "local-float-bitcast-source"] -> ("local-float-bitcast-source", local_float_bitcast_source)
     | [_; "vtable-callable-symbols"] -> ("vtable-callable-symbols", vtable_callable_symbols)
     | [_; "combined-stdout-helpers"] -> ("combined-stdout-helpers", combined_stdout_helpers)
     | [_; "native-program-arguments"] -> ("native-program-arguments", native_program_arguments)

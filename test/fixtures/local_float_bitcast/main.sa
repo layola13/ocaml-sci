@@ -1,0 +1,29 @@
+// Two pure, finite, exactly representable floating values.
+@encoded_field(mode: i64) -> u64:
+entry:
+    as_single = eq mode, 0
+    br as_single -> single, wide
+single:
+    sample = fptrunc 9.5 as f32
+    bits = bitcast sample as u32
+    return bits
+wide:
+    start = fptrunc 4.25 as f32
+    sample = fpext start as f64
+    bits = bitcast sample as u64
+    return bits
+
+@main() -> i32:
+entry:
+    single = call @encoded_field(0)
+    double = call @encoded_field(1)
+    single_ok = eq single, 0x41180000
+    double_ok = eq double, 0x4011000000000000
+    ok = and single_ok, double_ok
+    !single
+    !double
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
