@@ -678,6 +678,56 @@ entry:
                   "movzx rax, word ptr [rax + 2]"; "and rax, 65535"] then
     failwith "a subsequent local use must read the actual fixed-width load type"
 
+
+let caller_owned_result_buffer () =
+  let m = parse {|@write_result(&out: ptr, amount: i32, count: u16) -> void:
+entry:
+    store out+0, amount as i32
+    store out+4, count as u16
+    !out
+    return
+@main() -> i32:
+entry:
+    buffer = stack_alloc 8
+    store buffer+0, 19 as i32
+    store buffer+4, 2 as u16
+    store buffer+6, 4242 as u16
+    call @write_result(&mut buffer, -305, 257)
+    amount = load buffer+0 as i32
+    count = load buffer+4 as u16
+    marker = load buffer+6 as u16
+    !buffer
+    amount_ok = eq amount, -305
+    count_ok = eq count, 257
+    marker_ok = eq marker, 4242
+    fields_ok = and amount_ok, count_ok
+    ok = and fields_ok, marker_ok
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec after mark = function
+    | line :: rest when line = mark -> rest
+    | _ :: rest -> after mark rest
+    | [] -> failwith ("missing result-buffer instruction " ^ mark)
+  in
+  let rec before_main = function
+    | "sa_f_main:" :: _ | [] -> []
+    | line :: rest -> line :: before_main rest
+  in
+  let callee = before_main (after "sa_f_write_result:" lines) in
+  let writes = List.filter (String.starts_with ~prefix:"mov [rax") callee in
+  if writes <> ["mov [rax], ecx"; "mov [rax + 4], cx"] then
+    failwith "the callee must write exactly the caller's two fixed-width fields";
+  let caller = after "call sa_f_write_result" (after "sa_f_main:" lines) in
+  let reads = ["movsx rax, dword ptr [rax]";
+               "movzx rax, word ptr [rax + 4]"; "movzx rax, word ptr [rax + 6]"] in
+  if not (List.for_all (fun read -> List.mem read caller) reads) then
+    failwith "the caller must read the two results and the untouched neighbor"
+
 let stack_argument_alignment ~indirect () =
   let tables, addresses, calls, cleanup, first_fn, second_fn =
     if indirect then
@@ -760,6 +810,8 @@ let () =
     | [_; "word-arithmetic-width"] -> ("word-arithmetic-width", word_arithmetic_width)
     | [_; "in-range-local-fields"] -> ("in-range-local-fields", in_range_local_fields)
     | [_; "local-module-sidecars"] -> ("local-module-sidecars", local_module_sidecars)
+    | [_; "caller-owned-result-buffer"] ->
+        ("caller-owned-result-buffer", caller_owned_result_buffer)
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)
