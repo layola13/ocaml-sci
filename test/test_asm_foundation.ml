@@ -776,6 +776,72 @@ entry:
   if not (List.mem "mov rcx, 24" lines && List.mem "mov [rax + 8], rcx" lines) then
     failwith "the native array address and word store must use the generated layout"
 
+
+let normal_integer_division_and_remainder () =
+  let m = parse {|@signed_digits(n: i64) -> i64:
+entry:
+    q = sdiv n, 10
+    r = srem n, 10
+    alias_q = div n, 10
+    alias_r = rem n, 10
+    exact_q = eq q, -73
+    exact_r = eq r, -1
+    same_q = eq q, alias_q
+    same_r = eq r, alias_r
+    exact = and exact_q, exact_r
+    aliases = and same_q, same_r
+    ok = and exact, aliases
+    return ok
+@unsigned_digits(n: u64) -> i64:
+entry:
+    q = udiv n, 10
+    r = urem n, 10
+    alias_q = div n, 10
+    alias_r = rem n, 10
+    exact_q = eq q, 1000000000000000000
+    exact_r = eq r, 3
+    same_q = eq q, alias_q
+    same_r = eq r, alias_r
+    exact = and exact_q, exact_r
+    aliases = and same_q, same_r
+    ok = and exact, aliases
+    return ok
+@main() -> i32:
+entry:
+    signed_ok = call @signed_digits(-731)
+    unsigned_ok = call @unsigned_digits(10000000000000000003)
+    ok = and signed_ok, unsigned_ok
+    !signed_ok
+    !unsigned_ok
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec after name = function
+    | line :: rest when line = name -> rest
+    | _ :: rest -> after name rest
+    | [] -> failwith ("missing ordinary division function " ^ name)
+  in
+  let rec divide_steps stop = function
+    | line :: _ when line = stop -> []
+    | ("cqo" | "xor edx, edx" | "idiv rcx" | "div rcx" | "mov rax, rdx" as line) :: rest ->
+        line :: divide_steps stop rest
+    | _ :: rest -> divide_steps stop rest
+    | [] -> failwith ("missing end of ordinary division function " ^ stop)
+  in
+  let steps prepare op =
+    [prepare; op; prepare; op; "mov rax, rdx";
+     prepare; op; prepare; op; "mov rax, rdx"]
+  in
+  if divide_steps "sa_f_unsigned_digits:" (after "sa_f_signed_digits:" lines)
+       <> steps "cqo" "idiv rcx" ||
+     divide_steps "sa_f_main:" (after "sa_f_unsigned_digits:" lines)
+       <> steps "xor edx, edx" "div rcx" then
+    failwith "normal explicit and alias division must use the correct sign and return the remainder"
+
 let stack_argument_alignment ~indirect () =
   let tables, addresses, calls, cleanup, first_fn, second_fn =
     if indirect then
@@ -862,6 +928,8 @@ let () =
         ("caller-owned-result-buffer", caller_owned_result_buffer)
     | [_; "mixed-padded-layout-stride"] ->
         ("mixed-padded-layout-stride", mixed_padded_layout_stride)
+    | [_; "normal-integer-division-and-remainder"] ->
+        ("normal-integer-division-and-remainder", normal_integer_division_and_remainder)
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)
