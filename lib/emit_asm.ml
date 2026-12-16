@@ -1848,12 +1848,34 @@ let emit_builtins m buf =
     e "    mov eax, 60";
     e "    syscall");
   if declared "sa_print_bytes" && not (defined "sa_print_bytes") then begin
+    (* The public helper writes all bytes, unlike the raw sys_print call.
+       Keep the unconsumed range in rsi/rdx across Linux write syscalls. *)
     e "sa_print_bytes:";
     e "    mov rdx, rsi";
     e "    mov rsi, rdi";
     e "    mov edi, 1";
-    e "    mov eax, 1";
-    e "    syscall";
+    (match find_sig m "sa_print_bytes" with
+     | Some { fkind = External;
+              params = [{ pty = Ptr; pcap = Borrow; pnominal = None; _ };
+                        { pty = U64; pcap = By_value; pnominal = None; _ }];
+              return_ty = Void; return_cap = None; return_nominal = None;
+              return_fallible = false; is_variadic = false; _ } ->
+         e ".Lsa_print_bytes_write:";
+         e "    test rdx, rdx";
+         e "    je .Lsa_print_bytes_done";
+         e "    mov eax, 1";
+         e "    syscall";
+         e "    cmp rax, -4"; (* -EINTR: no bytes consumed. *)
+         e "    je .Lsa_print_bytes_write";
+         e "    test rax, rax";
+         e "    jle .Lsa_print_bytes_done";
+         e "    add rsi, rax";
+         e "    sub rdx, rax";
+         e "    jmp .Lsa_print_bytes_write";
+         e ".Lsa_print_bytes_done:"
+     | _ ->
+         e "    mov eax, 1";
+         e "    syscall");
     e "    ret"
   end;
   (* Both stdout helpers can be referenced by one standalone module. *)

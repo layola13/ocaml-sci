@@ -1480,7 +1480,30 @@ let combined_stdout_helpers () =
     if not (List.mem ("call " ^ name) lines) ||
        List.length (List.filter (String.equal (name ^ ":")) lines) <> 1 then
       failwith ("the combined stdout program needs its own " ^ name ^ " symbol")
-  ) ["sa_print_bytes"; "sys_print"]
+  ) ["sa_print_bytes"; "sys_print"];
+  let rec begins expected actual =
+    match expected, actual with
+    | [], _ -> true
+    | e :: et, a :: at when e = a -> begins et at
+    | _ -> false
+  in
+  let rec contains expected actual =
+    begins expected actual ||
+    match actual with [] -> false | _ :: rest -> contains expected rest
+  in
+  (* Check the progress transitions in emitted code, without forcing a short
+     write, a write error or a signal in the native program. *)
+  if not (contains
+    ["sa_print_bytes:"; "mov rdx, rsi"; "mov rsi, rdi"; "mov edi, 1";
+     ".Lsa_print_bytes_write:"; "test rdx, rdx"; "je .Lsa_print_bytes_done";
+     "mov eax, 1"; "syscall"; "cmp rax, -4"; "je .Lsa_print_bytes_write";
+     "test rax, rax"; "jle .Lsa_print_bytes_done"; "add rsi, rax"; "sub rdx, rax";
+     "jmp .Lsa_print_bytes_write"; ".Lsa_print_bytes_done:"; "ret"] lines)
+  then failwith "native sa_print_bytes must continue with the unconsumed stdout bytes";
+  if not (contains
+    ["sys_print:"; "mov rdx, rsi"; "mov rsi, rdi"; "mov edi, 1";
+     "mov eax, 1"; "syscall"; "ret"] lines)
+  then failwith "sys_print must keep its raw single-write behavior"
 
 
 let native_main_exit_status () =
