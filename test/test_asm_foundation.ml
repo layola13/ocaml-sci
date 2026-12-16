@@ -1216,6 +1216,30 @@ let combined_stdout_helpers () =
   ) ["sa_print_bytes"; "sys_print"]
 
 
+let native_main_exit_status () =
+  let void = Flattener.parse_file "test/fixtures/void_main_status/main.sa" in
+  ignore (Compile.verify void);
+  let value = parse {|@main() -> i32:
+entry:
+    return 7
+|} in
+  let check m expected =
+    let lines =
+      List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m))
+    in
+    let rec start = function
+      | "call sa_f_main" :: operation :: "mov eax, 60" :: "syscall" :: _ ->
+          operation = expected
+      | _ :: rest -> start rest
+      | [] -> false
+    in
+    if not (start lines) then
+      failwith "native entry must choose the process status from the declared return"
+  in
+  check void "xor edi, edi";
+  check value "mov edi, eax"
+
+
 let native_program_arguments () =
   let m = Flattener.parse_file "test/fixtures/native_program_arguments/main.sa" in
   ignore (Compile.verify m);
@@ -1592,6 +1616,7 @@ let () =
     | [_; "local-float-bitcast-source"] -> ("local-float-bitcast-source", local_float_bitcast_source)
     | [_; "vtable-callable-symbols"] -> ("vtable-callable-symbols", vtable_callable_symbols)
     | [_; "combined-stdout-helpers"] -> ("combined-stdout-helpers", combined_stdout_helpers)
+    | [_; "native-main-exit-status"] -> ("native-main-exit-status", native_main_exit_status)
     | [_; "native-program-arguments"] -> ("native-program-arguments", native_program_arguments)
     | [_; "native-exact-byte-key"] -> ("native-exact-byte-key", native_exact_byte_key)
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)

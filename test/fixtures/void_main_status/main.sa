@@ -1,0 +1,5 @@
+@main() -> void:
+entry:
+    total = add 17, 6
+    !total
+    return

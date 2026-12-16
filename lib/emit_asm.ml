@@ -1725,10 +1725,11 @@ let emit_builtins m buf =
       m.insts;
     !found
   in
-  let has_main = List.exists (fun s -> s.fname = "main" && has_body s) m.sigs in
   let b = buf in
   let e s = Buffer.add_string b s; Buffer.add_char b '\n' in
-  if has_main then begin
+  (match List.find_opt (fun s -> s.fname = "main" && has_body s) m.sigs with
+   | None -> ()
+   | Some main ->
     e "    .globl _start";
     e "_start:";
     e "    mov rax, [rsp]";
@@ -1738,16 +1739,14 @@ let emit_builtins m buf =
     e "    mov rcx, [rip + sa_argc]";
     e "    lea rax, [rax+rcx*8+8]";
     e "    mov [rip + sa_envp], rax";
-    let main_label =
-      match List.find_opt (fun s -> s.fname = "main" && has_body s) m.sigs with
-      | Some fs -> fn_label fs
-      | None -> "main"
-    in
-    e (Printf.sprintf "    call %s" main_label);
-    e "    mov edi, eax";
+    e (Printf.sprintf "    call %s" (fn_label main));
+    (* A plain void main has no exit value in EAX. *)
+    if main.return_ty = Void && not main.return_fallible then
+      e "    xor edi, edi"
+    else
+      e "    mov edi, eax";
     e "    mov eax, 60";
-    e "    syscall"
-  end;
+    e "    syscall");
   if declared "sa_print_bytes" && not (defined "sa_print_bytes") then begin
     e "sa_print_bytes:";
     e "    mov rdx, rsi";
