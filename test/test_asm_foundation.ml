@@ -47,6 +47,19 @@ let qualified_numeric_defs () =
   if adds <> [(Syntax.Imm 3L, Syntax.Imm 4L); (Syntax.Reg "items", Syntax.Imm 14L)] then
     failwith "qualified names must resolve declared values independently before lowering"
 
+let operator_spelled_register () =
+  let m = Flattener.parse_file "test/fixtures/operator_spelled_register/main.sa" in
+  ignore (Compile.verify m);
+  let uses = Array.to_list m.Syntax.insts |> List.filter_map (fun i ->
+    match i.Syntax.body with
+    | Syntax.Op { op = Syntax.Op_rem; dst = "rem"; a = Syntax.Reg "source";
+                  b = Some (Syntax.Imm 5L); _ } -> Some `Remainder
+    | Syntax.Assign { dst = "saved"; src = Syntax.Reg "rem" } -> Some `Assign
+    | _ -> None)
+  in
+  if uses <> [`Remainder; `Assign] then
+    failwith "the opcode and the same-spelled register must remain distinct"
+
 let duplicate_repeat () =
   let line repeat = "@const FILL = repeat:" ^ repeat ^ "\n" in
   let main = "@main() -> i32:\nL_ENTRY:\n    return 0\n" in
@@ -1929,6 +1942,7 @@ let () =
     | [_; "inline-comment"] -> ("inline-comment", inline_comment)
     | [_; "numeric-boundary"] -> ("numeric-boundary", numeric_boundary)
     | [_; "qualified-numeric-defs"] -> ("qualified-numeric-defs", qualified_numeric_defs)
+    | [_; "operator-spelled-register"] -> ("operator-spelled-register", operator_spelled_register)
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "nested-byte-constant"] -> ("nested-byte-constant", nested_byte_constant)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)

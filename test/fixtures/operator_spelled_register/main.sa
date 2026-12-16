@@ -1,0 +1,17 @@
+@main() -> i32:
+entry:
+    source = 14
+    rem = rem source, 5
+    saved = rem
+    answer = add source, saved
+    ok = eq answer, 18
+    !source
+    !saved
+    !answer
+    br ok -> EXPECTED, UNEXPECTED
+EXPECTED:
+    !ok
+    return 0
+UNEXPECTED:
+    !ok
+    return 1

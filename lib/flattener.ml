@@ -1446,9 +1446,10 @@ let classify_assignment ctx ln lhs rhs =
     append_inst ctx ln (Va_op { what = "va_arg"; operands }) ln.text
   end
   else
+    (* An opcode spelling without operands can be a register name.
+       The ordinary assignment path resolves and verifies that value. *)
     (match parse_op_kind first_word with
-     | Some _ when List.length lhs_names = 1 && first_word <> "alloc" ->
-         let op = Option.get (parse_op_kind first_word) in
+     | Some op when rhs <> first_word && List.length lhs_names = 1 && first_word <> "alloc" ->
          let rest = rest_of first_word in
          let toks0 = Util.split_ws rest in
          let (toks1, ty_opt) = split_as_type toks0 in
