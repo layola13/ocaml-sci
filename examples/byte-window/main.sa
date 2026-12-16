@@ -1,0 +1,29 @@
+@const ORIGINAL = utf8:"ABCDEFGH"
+
+@main() -> i32:
+entry:
+    source = &ORIGINAL
+    buffer = stack_alloc 8
+    memcpy buffer, source, 8
+    !source
+    first = load buffer+0 as u64
+
+    window = ptr_add buffer, 2
+    memmove window, buffer, 5
+    shifted = load buffer+0 as u64
+
+    memmove buffer, window, 5
+    compacted = load buffer+0 as u64
+    !window
+    !buffer
+
+    copied_ok = eq first, 0x4847464544434241
+    shifted_ok = eq shifted, 0x4845444342414241
+    compacted_ok = eq compacted, 0x4845444544434241
+    first_two_ok = and copied_ok, shifted_ok
+    ok = and first_two_ok, compacted_ok
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
