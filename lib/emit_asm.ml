@@ -823,12 +823,25 @@ let emit_function m fsig texts =
               | _ -> Hashtbl.remove block_widths dst)
          | _ -> Hashtbl.remove block_widths dst)
     | Ptr_add { dst; _ } -> set_ty dst Ptr
-    | Call { dst = Some d; func; _ } ->
+    | Call { dst = Some d; func; args } ->
         (match find_sig m func with
          | Some cs ->
              set_ty d cs.return_ty;
              if cs.return_fallible then
                Hashtbl.replace fallible_payload d cs.return_ty
+             else if (cs.fkind = Normal || cs.fkind = Exported) &&
+                     cs.return_cap = None && not cs.is_variadic &&
+                     is_integer cs.return_ty && cs.return_ty <> I1 &&
+                     List.length args = List.length cs.params &&
+                     List.for_all2
+                       (fun arg prm ->
+                          arg.acap = By_value && scalar_operand arg.aval &&
+                          prm.pcap = By_value && is_integer prm.pty)
+                       args cs.params then
+               (* A direct local integer result has the callee's declared
+                  type at this write, even if a later call reuses the slot.
+                  This says nothing about other slots or successor edges. *)
+               Hashtbl.replace block_widths d (`Local cs.return_ty)
          | None -> set_ty d I64)
     | Call_indirect { dst = Some d; _ } -> set_ty d I64
     | Try_op { dst; src; _ } ->

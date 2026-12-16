@@ -696,6 +696,63 @@ entry:
     failwith "leaf calls must keep the untouched width, but clear the overwritten destination"
 
 
+let branch_call_result_width () =
+  let m = parse {|@line_adjustment(mode: i64) -> i8:
+entry:
+    credit = eq mode, 1
+    br credit -> refund, regular
+refund:
+    !credit
+    adjustment = trunc -17 as i8
+    return adjustment
+regular:
+    !credit
+    adjustment = trunc 25 as i8
+    return adjustment
+@line_count(input: i64) -> u16:
+entry:
+    quantity = trunc input as u16
+    return quantity
+@classify_line(mode: i64, boxes: i64) -> i64:
+entry:
+    value = call @line_adjustment(mode)
+    below = lt value, 0
+    br below -> refund, charge
+refund:
+    !below
+    return -50
+charge:
+    !below
+    !value
+    value = call @line_count(boxes)
+    above = gt value, 40
+    br above -> bulk, single
+bulk:
+    !above
+    return 12
+single:
+    !above
+    return 7
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec find_function = function
+    | "sa_f_classify_line:" :: body -> collect [] body
+    | _ :: rest -> find_function rest
+    | [] -> failwith "missing settlement classifier"
+  and collect seen = function
+    | [] | "sa_f_main:" :: _ -> List.rev seen
+    | line :: rest when String.starts_with ~prefix:"call " line ||
+                        String.starts_with ~prefix:"set" line ->
+        collect (line :: seen) rest
+    | _ :: rest -> collect seen rest
+  in
+  if find_function lines <>
+     ["call sa_f_line_adjustment"; "setl al"; "call sa_f_line_count"; "seta al"] then
+    failwith "a local comparison must use the declared type of the call that wrote its operand"
+
 let local_f64_call_result () =
   let m = parse {|@portion(price: f64, count: i64) -> f64:
 entry:
@@ -1163,6 +1220,8 @@ let () =
         ("local-call-definition-argument", local_call_definition_argument)
     | [_; "decimal-exponent-in-mixed-call"] ->
         ("decimal-exponent-in-mixed-call", decimal_exponent_in_mixed_call)
+    | [_; "branch-call-result-width"] ->
+        ("branch-call-result-width", branch_call_result_width)
     | [_; "local-f64-call-result"] -> ("local-f64-call-result", local_f64_call_result)
     | [_; "integer-width-across-scalar-leaves"] ->
         ("integer-width-across-scalar-leaves", integer_width_across_scalar_leaves)
