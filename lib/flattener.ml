@@ -1712,7 +1712,12 @@ let rec classify_line ctx ln =
                 in
                 let count =
                   match parse_int_token (String.trim count_text) with
-                  | Some v -> Int64.to_int v
+                  | Some v ->
+                      let count = Int64.to_int v in
+                      if Int64.of_int count <> v then
+                        trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                          ~msg:"repeat count is out of range" ();
+                      count
                   | None ->
                       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                         ~msg:"bad repeat count" ()
