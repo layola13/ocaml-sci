@@ -960,6 +960,31 @@ entry:
           List.mem "setl al" lines) || List.mem "setb al" lines then
     failwith "the successful signed payload must retain its own local comparison type"
 
+let mixed_stack_formal_width () =
+  let m = Flattener.parse_file "test/fixtures/mixed_stack_formal_width/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let label name line =
+    String.starts_with ~prefix:".L" line && String.ends_with ~suffix:("." ^ name ^ ":") line
+  in
+  let rec formals = function
+    | "mov rax, [rbp + 16]" :: "mov [rbp-56], rax" ::
+      "mov rax, [rbp + 24]" :: "mov [rbp-64], rax" :: entry ::
+      "mov rax, [rbp-56]" :: "and rax, 255" :: _
+      when label "entry" entry -> true
+    | _ :: rest -> formals rest
+    | [] -> false
+  in
+  let rec local = function
+    | start :: "mov rax, 900" :: "and rax, 65535" :: "mov [rbp-56], rax" ::
+      "mov rax, [rbp-56]" :: "and rax, 65535" :: _
+      when label "shipment" start -> true
+    | _ :: rest -> local rest
+    | [] -> false
+  in
+  if not (formals lines && local lines) then
+    failwith "the incoming byte and the later word in that slot must stay distinct"
+
 let local_f64_call_result () =
   let m = parse {|@portion(price: f64, count: i64) -> f64:
 entry:
@@ -1846,6 +1871,7 @@ let () =
     | [_; "fallible-local-scalar-payload"] ->
         ("fallible-local-scalar-payload", fallible_local_scalar_payload)
     | [_; "local-f64-call-result"] -> ("local-f64-call-result", local_f64_call_result)
+    | [_; "mixed-stack-formal-width"] -> ("mixed-stack-formal-width", mixed_stack_formal_width)
     | [_; "integer-width-across-scalar-leaves"] ->
         ("integer-width-across-scalar-leaves", integer_width_across_scalar_leaves)
     | [_; "stack-argument-alignment"] ->

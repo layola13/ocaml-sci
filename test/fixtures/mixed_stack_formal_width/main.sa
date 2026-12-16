@@ -1,0 +1,35 @@
+@shipment_total(base: i64, sample: f64, units: i64, lower: f64, handling: i64, upper: f64, code: i8, tail: f64) -> i64:
+entry:
+    decoded = zext code as u64
+    have_items = sgt units, 0
+    br have_items -> shipment, no_shipment
+shipment:
+    !have_items
+    !code
+    code = trunc 900 as u16
+    reserve = zext code as u64
+    scaled = fmul sample, 4.0
+    raised = fadd scaled, lower
+    difference = fsub upper, tail
+    weighted = fadd raised, difference
+    fee = fptosi weighted as i64
+    items = mul base, units
+    fees = add fee, handling
+    subtotal = add items, fees
+    coded_total = add subtotal, decoded
+    total = add coded_total, reserve
+    return total
+no_shipment:
+    !have_items
+    return 0
+
+@main() -> i32:
+entry:
+    shipment_code = trunc -17 as i8
+    total = call @shipment_total(10, 1.25, 3, 2.5, 7, 3.75, shipment_code, 4.5)
+    correct = eq total, 1182
+    br correct -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1

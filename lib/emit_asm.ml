@@ -689,6 +689,15 @@ let emit_function m fsig texts =
   let jump_sources = Hashtbl.create 4 in
   let other_incoming = Hashtbl.create 4 in
   let opaque_flow = ref false in
+  let entry_label =
+    if lo < hi then
+      match m.insts.(lo).body with Label l -> Some l | _ -> None
+    else None
+  in
+  let entry_targeted = ref false in
+  let note_target label =
+    if entry_label = Some label then entry_targeted := true
+  in
   let add_other label = Hashtbl.replace other_incoming label () in
   for i = lo to hi - 1 do
     match m.insts.(i).body with
@@ -697,11 +706,14 @@ let emit_function m fsig texts =
         if i = lo || not (is_terminator m.insts.(i - 1).body) then
           add_other label
     | Jmp label ->
+        note_target label;
         let prev = Option.value ~default:[] (Hashtbl.find_opt jump_sources label) in
         Hashtbl.replace jump_sources label (i :: prev)
     | Br { then_label; else_label; _ } ->
+        note_target then_label; note_target else_label;
         add_other then_label; add_other else_label
     | Br_null { null_label; notnull_label; _ } ->
+        note_target null_label; note_target notnull_label;
         add_other null_label; add_other notnull_label
     | Native _ -> opaque_flow := true
     | _ -> ()
@@ -815,6 +827,18 @@ let emit_function m fsig texts =
               Hashtbl.remove jump_widths right
           | None -> ())
      | _ -> Hashtbl.clear block_widths);
+    (* The prologue just installed these by-value formals. This
+       evidence ends with the entry block and must not be used if a
+       jump could revisit its label after a new slot binding. *)
+    if i = lo && fsig.fkind = Normal && not fsig.is_variadic &&
+       fsig.return_cap = None && not fsig.return_fallible &&
+       not !opaque_flow && not !entry_targeted
+    then
+      List.iter (fun p ->
+        match p.pcap, p.pnominal, p.pty with
+        | By_value, None, (I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 as t) ->
+            Hashtbl.replace block_widths p.pname (`Local t)
+        | _ -> ()) fsig.params;
     match body with
     | Alloc { dst; _ } -> set_ty dst Ptr
     | Load { dst; base; ty; is_take; _ } ->
