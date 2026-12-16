@@ -627,8 +627,12 @@ let fold_defs ctx text =
       let endpos = ref !j in
       while !endpos > start && text.[!endpos - 1] = '.' do decr endpos done;
       let tok = String.sub text start (!endpos - start) in
+      (* An explicit @name is a module symbol, even when a numeric
+         definition has the same spelling as the name. *)
+      let module_symbol = start > 0 && text.[start - 1] = '@' in
       (match Hashtbl.find_opt ctx.defs tok with
-       | Some v when not (decimal_exponent start) -> Buffer.add_string b (Int64.to_string v)
+       | Some v when not module_symbol && not (decimal_exponent start) ->
+           Buffer.add_string b (Int64.to_string v)
        | _ -> Buffer.add_string b tok);
       Buffer.add_char b (if !endpos < n then text.[!endpos] else ' ');
       i := !endpos + 1;

@@ -701,6 +701,35 @@ mismatch:
   | "movq rax, xmm0" :: _ -> ()
   | _ -> failwith "the local caller must take the f64 result from xmm0"
 
+let local_call_definition_argument () =
+  let source name =
+    "#def " ^ name ^ {| = (2 + 3) * 4
+#def adjustment = -(3 + (2 * 2))
+@quote(unit_price: i64, delta: i64) -> i64:
+entry:
+    subtotal = mul unit_price, 3
+    total = add subtotal, delta
+    return total
+@main() -> i32:
+entry:
+    amount = call @quote(|} ^ name ^ {|, adjustment as i64)
+    !amount
+    return 0
+|}
+  in
+  let same_name = parse (source "quote") in
+  let calls = Array.to_list same_name.Syntax.insts |> List.filter_map (fun inst ->
+    match inst.Syntax.body with
+    | Syntax.Call { func; args; _ } ->
+        Some (func, List.map (fun a -> a.Syntax.acap, a.Syntax.aval) args)
+    | _ -> None)
+  in
+  (match calls with
+   | [("quote", [(Sa_types.By_value, Syntax.Imm 20L);
+                 (Sa_types.By_value, Syntax.Imm n)])] when n = -7L -> ()
+   | _ -> failwith "the explicit callee must retain its name, and both arguments their values");
+  expect_same_asm same_name (parse (source "base_price"))
+
 let decimal_exponent_in_mixed_call () =
   let source price = {|#def e1 = 2
 @remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
@@ -1095,6 +1124,8 @@ let () =
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)
     | [_; "readonly-integer-load-width"] ->
         ("readonly-integer-load-width", readonly_integer_load_width)
+    | [_; "local-call-definition-argument"] ->
+        ("local-call-definition-argument", local_call_definition_argument)
     | [_; "decimal-exponent-in-mixed-call"] ->
         ("decimal-exponent-in-mixed-call", decimal_exponent_in_mixed_call)
     | [_; "local-f64-call-result"] -> ("local-f64-call-result", local_f64_call_result)
