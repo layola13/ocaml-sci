@@ -384,7 +384,7 @@ let collect_macros ctx lines =
   let n = Array.length arr in
   while !i < n do
     let ln = arr.(!i) in
-    let t = String.trim ln.text in
+    let t = String.trim (Util.strip_comment ln.text) in
     if starts_word t "[MACRO]" then begin
       let rest = String.trim (String.sub t 7 (String.length t - 7)) in
       let rest =
@@ -404,7 +404,7 @@ let collect_macros ctx lines =
            incr i;
            while !i < n && not !closed do
              let bl = arr.(!i) in
-             let bt = String.trim bl.text in
+             let bt = String.trim (Util.strip_comment bl.text) in
              if bt = "[END_MACRO]" then closed := true
              else if starts_word bt "[MACRO]" then
                trap_at Trap.Forbidden_syntax ~file:bl.file ~lineno:bl.lineno

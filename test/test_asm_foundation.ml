@@ -55,6 +55,24 @@ let duplicate_repeat () =
 
 
 
+
+let macro_delimiter_comments () =
+  let source header_note end_note =
+    "[MACRO] TOTAL %out, %input" ^ header_note ^ {|
+    subtotal = add %input, 2
+    %out = mul subtotal, 3
+    !subtotal
+[END_MACRO]|} ^ end_note ^ {|
+@main() -> i32:
+entry:
+    EXPAND TOTAL amount, 4
+    return amount
+|}
+  in
+  expect_same_asm
+    (parse (source " // add fee, then scale" " // end of the subtotal recipe"))
+    (parse (source "" ""))
+
 let macro_module_call () =
   let m = parse {|[MACRO] ADJUST %out, %input
     base = add %input, 2
@@ -429,6 +447,7 @@ let () =
     | [_; "numeric-boundary"] -> ("numeric-boundary", numeric_boundary)
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)
+    | [_; "macro-delimiter-comments"] -> ("macro-delimiter-comments", macro_delimiter_comments)
     | [_; "branch-ret-label"] -> ("branch-ret-label", branch_return_label)
     | [_; "scoped-source-labels"] -> ("scoped-source-labels", scoped_source_labels)
     | [_; "ordinary-fallthrough"] -> ("ordinary-fallthrough", ordinary_fallthrough)
