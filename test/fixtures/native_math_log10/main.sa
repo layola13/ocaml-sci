@@ -1,0 +1,26 @@
+// Base-ten logarithms using only the declared pure direct f64 interface.
+@extern sa_math_log10(x: f64) -> f64
+
+@main() -> i32:
+entry:
+    power = call @sa_math_log10(10000.0)
+    reciprocal = call @sa_math_log10(0.01)
+    one = call @sa_math_log10(1.0)
+    fraction = call @sa_math_log10(3.0)
+    power_bits = bitcast power as u64
+    reciprocal_bits = bitcast reciprocal as u64
+    one_bits = bitcast one as u64
+    fraction_scaled = fmul fraction, 1000000.0
+    fraction_millionths = fptosi fraction_scaled as i64
+    power_ok = eq power_bits, 0x4010000000000000
+    reciprocal_ok = eq reciprocal_bits, 0xc000000000000000
+    one_ok = eq one_bits, 0
+    fraction_ok = eq fraction_millionths, 477121
+    powers_ok = and power_ok, reciprocal_ok
+    others_ok = and one_ok, fraction_ok
+    ok = and powers_ok, others_ok
+    br ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1
