@@ -1063,6 +1063,16 @@ entry:
   check expanded;
   expect_same_asm direct expanded
 
+let native_program_arguments () =
+  let m = Flattener.parse_file "test/fixtures/native_program_arguments/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  if not (List.for_all (fun line -> List.mem line lines)
+    ["_start:"; "sys_argc:"; "sys_argv:"; "call sys_argc"]) ||
+    List.length (List.filter (String.equal "call sys_argv") lines) <> 2 then
+    failwith "the fixture must use the standalone startup's argument helpers"
+
+
 let native_exact_byte_key () =
   let m = Flattener.parse_file "test/fixtures/exact_byte_key/main.sa" in
   ignore (Compile.verify m);
@@ -1421,6 +1431,7 @@ let () =
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "quoted-store-operand"] -> ("quoted-store-operand", quoted_store_operand)
+    | [_; "native-program-arguments"] -> ("native-program-arguments", native_program_arguments)
     | [_; "native-exact-byte-key"] -> ("native-exact-byte-key", native_exact_byte_key)
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)
     | [_; "readonly-integer-load-width"] ->

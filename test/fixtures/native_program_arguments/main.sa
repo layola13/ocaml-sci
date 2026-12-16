@@ -1,0 +1,24 @@
+// Run with the two fixed arguments: p 4 (preview mode, four items).
+@extern sys_argv(index: u64) -> ptr
+
+@main() -> i32:
+entry:
+    count = call @sys_argc()
+    right_count = eq count, 3
+    !count
+    br right_count -> read_arguments, mismatch
+read_arguments:
+    mode_text = call @sys_argv(1)
+    items_text = call @sys_argv(2)
+    mode = load mode_text+0 as u8
+    items = load items_text+0 as u8
+    !mode_text
+    !items_text
+    preview = eq mode, 112
+    four_items = eq items, 52
+    ok = and preview, four_items
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
