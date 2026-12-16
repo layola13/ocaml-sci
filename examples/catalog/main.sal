@@ -1,0 +1,3 @@
+#def PriceRow_SIZE = 8
+#def PriceRow_item_id = +0
+#def PriceRow_unit_price = +4

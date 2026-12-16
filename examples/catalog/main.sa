@@ -1,0 +1,68 @@
+// Three eight-byte rows: (101, 125), (204, 399), (430, 875).
+@const PRICE_BOOK = struct { paper: 8 = hex:\x65\x00\x00\x00\x7d\x00\x00\x00, tape: 8 = hex:\xcc\x00\x00\x00\x8f\x01\x00\x00, marker: 8 = hex:\xae\x01\x00\x00\x6b\x03\x00\x00 }
+
+@price_for(item_id: u32) -> i64:
+entry:
+    prices = &PRICE_BOOK
+    low = 0
+    high = 3
+    jmp lookup
+lookup:
+    more = slt low, high
+    br more -> compare, missing
+compare:
+    !more
+    span = sub high, low
+    half = lshr span, 1
+    mid = add low, half
+    byte_offset = mul mid, PriceRow_SIZE
+    row = ptr_add prices, byte_offset
+    key = load row+PriceRow_item_id as u32
+    hit = eq key, item_id
+    br hit -> found, narrow
+found:
+    !hit
+    price = load row+PriceRow_unit_price as i32
+    !row
+    !prices
+    return price
+narrow:
+    !hit
+    below = ult key, item_id
+    !row
+    br below -> search_upper, search_lower
+search_upper:
+    !below
+    low = add mid, 1
+    jmp lookup
+search_lower:
+    !below
+    high = mid
+    jmp lookup
+missing:
+    !more
+    !prices
+    return -1
+
+@main() -> i32:
+entry:
+    first = call @price_for(101)
+    middle = call @price_for(204)
+    last = call @price_for(430)
+    missing = call @price_for(300)
+    first_ok = eq first, 125
+    middle_ok = eq middle, 399
+    last_ok = eq last, 875
+    missing_ok = eq missing, -1
+    early_ok = and first_ok, middle_ok
+    late_ok = and last_ok, missing_ok
+    ok = and early_ok, late_ok
+    !first
+    !middle
+    !last
+    !missing
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
