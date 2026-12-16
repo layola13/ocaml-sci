@@ -132,6 +132,46 @@ entry:
   if find_function lines <> ["sar rax, cl"; "shr rax, cl"] then
     failwith "a later scalar definition changed the earlier alias operation"
 
+
+let stack_argument_alignment () =
+  let m = parse {|@pick7(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) -> i64:
+entry:
+    return g
+@pick8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64:
+entry:
+    return h
+@main() -> i32:
+entry:
+    a = call @pick7(1, 2, 3, 4, 5, 6, 7)
+    b = call @pick8(1, 2, 3, 4, 5, 6, 7, 8)
+    !a
+    !b
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec after_main = function
+    | "sa_f_main:" :: body -> body
+    | _ :: lines -> after_main lines
+    | [] -> failwith "missing caller assembly"
+  in
+  let rec before_call label seen = function
+    | line :: rest when line = "call " ^ label -> (List.rev seen, rest)
+    | line :: rest -> before_call label (line :: seen) rest
+    | [] -> failwith ("missing call to " ^ label)
+  in
+  let check_frame label expected lines =
+    let before, after = before_call label [] lines in
+    let actions = List.filter
+      (fun line -> line = "push rax" || line = "sub rsp, 8") before
+    in
+    if actions <> expected then failwith ("misaligned argument area for " ^ label);
+    match after with
+    | "add rsp, 16" :: rest -> rest
+    | _ -> failwith ("wrong argument cleanup for " ^ label)
+  in
+  let after_seven = check_frame "sa_f_pick7" ["sub rsp, 8"; "push rax"] (after_main lines) in
+  ignore (check_frame "sa_f_pick8" ["push rax"; "push rax"] after_seven)
+
 let () =
   let name, run =
     match Array.to_list Sys.argv with
@@ -141,6 +181,7 @@ let () =
     | [_; "branch-ret-label"] -> ("branch-ret-label", branch_return_label)
     | [_; "scoped-source-labels"] -> ("scoped-source-labels", scoped_source_labels)
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
+    | [_; "stack-argument-alignment"] -> ("stack-argument-alignment", stack_argument_alignment)
     | _ -> invalid_arg "choose a named ASM foundation test"
   in
   run ();

@@ -475,28 +475,32 @@ let arg_regs = [| "rdi"; "rsi"; "rdx"; "rcx"; "r8"; "r9" |]
 
 let emit_push_stack_args ctx args =
   let n = List.length args in
-  (* push stack arguments right-to-left so arg 7 lands at [rsp] *)
+  let register_count = Array.length arg_regs in
+  let extra = max 0 (n - register_count) in
+  let pad = if extra mod 2 = 0 then 0 else 8 in
+  (* SysV requires a 16-byte aligned stack before the call. Reserve
+     padding before the right-to-left pushes, so arg 7 is still at [rsp]. *)
+  if pad <> 0 then emit ctx "    sub rsp, 8";
   let rec go i =
-    if i >= 6 then begin
+    if i >= register_count then begin
       let a = List.nth args i in
       load_op ctx "rax" a.aval;
       emit ctx "    push rax";
       go (i - 1)
     end
   in
-  go (n - 1)
+  go (n - 1);
+  8 * extra + pad
 
 let emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty =
-  let n = List.length args in
-  let extra = max 0 (n - 6) in
-  emit_push_stack_args ctx args;
+  let stack_bytes = emit_push_stack_args ctx args in
   List.iteri
     (fun i a ->
        if i < 6 then load_op ctx arg_regs.(i) a.aval)
     args;
   emit ctx (Printf.sprintf "    call %s" target_label);
-  if extra > 0 then
-    emit ctx (Printf.sprintf "    add rsp, %d" (8 * extra));
+  if stack_bytes > 0 then
+    emit ctx (Printf.sprintf "    add rsp, %d" stack_bytes);
   (match dst with
    | None -> ()
    | Some d ->
@@ -727,7 +731,9 @@ let emit_function m fsig texts =
          (match size with
           | Imm n | Imm_u n ->
               let sz = ((Int64.to_int n + 15) / 16) * 16 in
-              emit ctx (Printf.sprintf "    sub rsp, %d" (max 8 sz));
+              (* Match the dynamic case: a minimum reservation must
+                 also preserve the alignment for subsequent calls. *)
+              emit ctx (Printf.sprintf "    sub rsp, %d" (max 16 sz));
               emit ctx "    mov rax, rsp";
               store_op ctx "rax" dst
           | _ ->
@@ -862,15 +868,13 @@ let emit_function m fsig texts =
          in
          emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty
      | Call_indirect { dst; fn; args; _ } ->
-         let n = List.length args in
-         let extra = max 0 (n - 6) in
-         emit_push_stack_args ctx args;
+         let stack_bytes = emit_push_stack_args ctx args in
          List.iteri
            (fun i a -> if i < 6 then load_op ctx arg_regs.(i) a.aval)
            args;
          load_op ctx "rax" fn;
          emit ctx "    call rax";
-         if extra > 0 then emit ctx (Printf.sprintf "    add rsp, %d" (8 * extra));
+         if stack_bytes > 0 then emit ctx (Printf.sprintf "    add rsp, %d" stack_bytes);
          (match dst with Some d -> store_op ctx "rax" d | None -> ())
      | Try_bare src ->
          (* status slot of a bare-? register: reuse the Try_op shape
