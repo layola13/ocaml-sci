@@ -646,6 +646,7 @@ let emit_function m fsig texts =
               | Some ty when is_integer ty -> Hashtbl.replace ordered_alias_types i ty
               | _ -> ())
          | _ -> ());
+        let lhs = value_ty_of a in
         let rt =
           if op_is_float op && not (op_is_compare op) then
             (match op with
@@ -657,10 +658,13 @@ let emit_function m fsig texts =
              | Op_bitcast -> (match target_ty with Some t -> t | None -> value_ty_of a)
              | _ -> F64)
           else if op_is_compare op then I1
-          else if op = Op_ctsel || op = Op_ctsel_mask then
-            (* A select returns an integer value, not the width of its
-               condition (often i1). Match the interpreter's scalar kind. *)
-            (match value_ty_of a with U8 | U16 | U32 | U64 -> U64 | _ -> I64)
+          else if op = Op_ctsel || op = Op_ctsel_mask ||
+                  (target_ty = None && is_integer lhs &&
+                   (op = Op_add || op = Op_sub || op = Op_mul)) then
+            (* A select returns a word, not its condition's width.
+               Unqualified integer arithmetic likewise operates on words.
+               Match the interpreter's scalar result kind in both cases. *)
+            (match lhs with U8 | U16 | U32 | U64 -> U64 | _ -> I64)
           else if op_is_conversion op then
             (match target_ty with Some t -> t | None -> value_ty_of a)
           else value_ty_of a

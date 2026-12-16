@@ -268,6 +268,38 @@ entry:
      || List.mem "and rax, 1" body then
     failwith "a full-width selected scalar was reduced to the condition width"
 
+
+let word_arithmetic_width () =
+  let m = parse {|@scaled() -> i64:
+entry:
+    units = trunc 20 as u8
+    added = add units, 400
+    reduced = sub units, -400
+    multiplied = mul units, 21
+    a = lshr added, 1
+    b = lshr reduced, 1
+    c = lshr multiplied, 1
+    ab = add a, b
+    total = add ab, c
+    return total
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec inside = function
+    | "sa_f_scaled:" :: rest -> before_main rest
+    | _ :: rest -> inside rest
+    | [] -> failwith "missing word arithmetic assembly"
+  and before_main = function
+    | "sa_f_main:" :: _ | [] -> []
+    | line :: rest -> line :: before_main rest
+  in
+  let body = inside lines in
+  if List.length (List.filter (String.equal "shr rax, cl") body) <> 3 ||
+     List.filter (String.starts_with ~prefix:"and rax, ") body <> ["and rax, 255"] then
+    failwith "only the explicit input truncation may mask the word result"
+
 let stack_argument_alignment ~indirect () =
   let tables, addresses, calls, cleanup, first_fn, second_fn =
     if indirect then
@@ -343,6 +375,7 @@ let () =
     | [_; "ordinary-counted-loop"] -> ("ordinary-counted-loop", ordinary_counted_loop)
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
     | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)
+    | [_; "word-arithmetic-width"] -> ("word-arithmetic-width", word_arithmetic_width)
     | [_; "stack-argument-alignment"] ->
         ("stack-argument-alignment", stack_argument_alignment ~indirect:false)
     | [_; "indirect-stack-arguments"] ->
