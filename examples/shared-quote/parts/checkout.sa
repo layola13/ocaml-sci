@@ -1,0 +1,8 @@
+@import "quote"
+
+@checkout_total(items: i64) -> i64:
+entry:
+    base = call @shared_quote(items)
+    total = add base, 2
+    !base
+    return total

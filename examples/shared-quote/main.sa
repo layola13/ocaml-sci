@@ -1,0 +1,17 @@
+@import "parts/checkout.sa"
+@import "parts/credit.sa"
+
+@main() -> i32:
+entry:
+    order_price = call @checkout_total(4)
+    returned = call @credit_total(4)
+    order_ok = eq order_price, 45
+    credit_ok = eq returned, 38
+    ok = and order_ok, credit_ok
+    !order_price
+    !returned
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

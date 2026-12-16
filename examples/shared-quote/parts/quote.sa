@@ -1,0 +1,5 @@
+@shared_quote(items: i64) -> i64:
+entry:
+    value = mul items, 10
+    total = add value, 3
+    return total

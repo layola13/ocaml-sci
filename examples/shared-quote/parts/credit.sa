@@ -1,0 +1,8 @@
+@import "./quote.sa"
+
+@credit_total(items: i64) -> i64:
+entry:
+    base = call @shared_quote(items)
+    total = sub base, 5
+    !base
+    return total
