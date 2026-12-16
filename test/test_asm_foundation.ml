@@ -1158,6 +1158,20 @@ let native_owned_growvec () =
     failwith "the fixture must read exactly the three initialized u32 elements"
 
 
+let native_calendar_module_getters () =
+  let m = Flattener.parse_file "test/fixtures/calendar_module_getters/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let one symbol =
+    List.length (List.filter (String.equal (symbol ^ ":")) lines) = 1 &&
+    List.mem ("call " ^ symbol) lines
+  in
+  if not (List.for_all one
+            ["sa_f_sa_time_get_seconds"; "sa_time_get_date"; "sa_time_get_day"]) ||
+     List.mem "sa_time_get_seconds:" lines then
+    failwith "a local calendar getter must not suppress independent runtime symbols"
+
+
 let iso_minute_preserves_seconds () =
   let m = Flattener.parse_file "test/fixtures/iso_minute_update/main.sa" in
   ignore (Compile.verify m);
@@ -1612,6 +1626,8 @@ let () =
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
     | [_; "native-fmt-bool-into"] -> ("native-fmt-bool-into", native_fmt_bool_into)
     | [_; "native-owned-growvec"] -> ("native-owned-growvec", native_owned_growvec)
+    | [_; "native-calendar-module-getters"] ->
+        ("native-calendar-module-getters", native_calendar_module_getters)
     | [_; "iso-minute-preserves-seconds"] -> ("iso-minute-preserves-seconds", iso_minute_preserves_seconds)
     | [_; "local-float-bitcast-source"] -> ("local-float-bitcast-source", local_float_bitcast_source)
     | [_; "vtable-callable-symbols"] -> ("vtable-callable-symbols", vtable_callable_symbols)

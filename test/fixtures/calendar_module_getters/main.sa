@@ -1,0 +1,21 @@
+@import "seconds"
+
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_day(ms: i64) -> i64
+
+@main() -> i32:
+entry:
+    instant = 1709296496789
+    second = call @sa_time_get_seconds(instant)
+    date = call @sa_time_get_date(instant)
+    weekday = call @sa_time_get_day(instant)
+    second_ok = eq second, 56
+    date_ok = eq date, 1
+    weekday_ok = eq weekday, 5
+    day_ok = and date_ok, weekday_ok
+    valid = and day_ok, second_ok
+    br valid -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

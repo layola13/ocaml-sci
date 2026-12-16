@@ -1,0 +1,9 @@
+// Local integer implementation of UTC seconds from milliseconds.
+@sa_time_get_seconds(ms: i64) -> i64:
+entry:
+    remainder = srem ms, 60000
+    negative = slt remainder, 0
+    wrapped = add remainder, 60000
+    millis = ctsel negative, remainder, wrapped
+    second = sdiv millis, 1000
+    return second
