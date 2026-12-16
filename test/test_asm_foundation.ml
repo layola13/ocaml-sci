@@ -243,6 +243,47 @@ entry:
                "and rax, 65535"; "and rax, 65535"; "and rax, 65535"] then
     failwith "explicit zext and lshr must read the operand type at their own use"
 
+
+let block_local_integer_width () =
+  let m = parse {|@encode(flag: i64) -> u64:
+entry:
+    signed = eq flag, 1
+    br signed -> credit, standard
+credit:
+    !signed
+    quantity = trunc -17 as i8
+    widened = zext quantity as u64
+    half = lshr quantity, 1
+    result = add widened, half
+    return result
+standard:
+    !signed
+    quantity = trunc 900 as u16
+    widened = zext quantity as u64
+    half = lshr quantity, 1
+    result = add widened, half
+    return result
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let is_local_label name line =
+    String.starts_with ~prefix:".L" line && String.ends_with ~suffix:("." ^ name ^ ":") line
+  in
+  let rec masks_until name counts = function
+    | line :: rest when is_local_label name line -> (List.rev counts, rest)
+    | line :: rest when String.starts_with ~prefix:"and rax, " line ->
+        masks_until name (line :: counts) rest
+    | _ :: rest -> masks_until name counts rest
+    | [] -> failwith ("missing basic block " ^ name)
+  in
+  let _, after_credit = masks_until "credit" [] lines in
+  let credit, _ = masks_until "standard" [] after_credit in
+  if credit <> ["and rax, 255"; "and rax, 255"; "and rax, 255"] ||
+     List.length (List.filter (String.equal "and rax, 65535") lines) <> 3 then
+    failwith "an explicit truncation in the other branch must not set this block's operand width"
+
 let ordinary_counted_loop () =
   let m = parse {|@accumulate(limit: i64) -> i64:
 entry:
@@ -468,6 +509,7 @@ let () =
     | [_; "ordinary-counted-loop"] -> ("ordinary-counted-loop", ordinary_counted_loop)
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
     | [_; "ordered-explicit-width"] -> ("ordered-explicit-width", ordered_explicit_width)
+    | [_; "block-local-integer-width"] -> ("block-local-integer-width", block_local_integer_width)
     | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)
     | [_; "word-arithmetic-width"] -> ("word-arithmetic-width", word_arithmetic_width)
     | [_; "in-range-local-fields"] -> ("in-range-local-fields", in_range_local_fields)

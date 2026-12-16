@@ -613,10 +613,11 @@ let emit_function m fsig texts =
     | Imm _ | Imm_u _ -> I64
   in
   List.iter (fun prm -> set_ty prm.pname prm.pty) fsig.params;
-  (* In an ordinary straight-line scalar body, a later reuse of a
-     register cannot change the signedness or width at an earlier use.
-     Keep the existing whole-body lookup for other bodies and operations. *)
+  (* Prefer the type at the use in an ordinary straight-line scalar
+     body. In a body with branches, only a preceding explicit integer
+     truncation in the very same block can supply that type independently. *)
   let ordered_lhs_types = Hashtbl.create 4 in
+  let block_truncated = Hashtbl.create 4 in
   let ordered_scalar_body = ref
     (lo < hi && (match m.insts.(hi - 1).body with Return _ -> true | _ -> false))
   in
@@ -627,6 +628,10 @@ let emit_function m fsig texts =
      | Assign _ | Op _ | Release _ -> ()
      | Return _ when i = hi - 1 -> ()
      | _ -> ordered_scalar_body := false);
+    (match body with
+     | Op _ -> ()
+     | Assign { dst; _ } | Release dst -> Hashtbl.remove block_truncated dst
+     | _ -> Hashtbl.clear block_truncated);
     match body with
     | Alloc { dst; _ } -> set_ty dst Ptr
     | Load { dst; ty; _ } -> set_ty dst ty
@@ -641,10 +646,13 @@ let emit_function m fsig texts =
     | Assign { dst; src } -> set_ty dst (value_ty_of src)
     | Op { dst; op; a; target_ty; _ } ->
         (match a with
-         | Reg r when !ordered_scalar_body && integer_op_uses_lhs_type op ->
-             (match Hashtbl.find_opt reg_ty r with
-              | Some ty when is_integer ty -> Hashtbl.replace ordered_lhs_types i ty
-              | _ -> ())
+         | Reg r when integer_op_uses_lhs_type op ->
+             let in_block = Hashtbl.mem block_truncated r in
+             if in_block || !ordered_scalar_body then
+               (match Hashtbl.find_opt reg_ty r with
+                | Some ty when is_integer ty ->
+                    Hashtbl.replace ordered_lhs_types i (ty, in_block)
+                | _ -> ())
          | _ -> ());
         let lhs = value_ty_of a in
         let rt =
@@ -669,7 +677,10 @@ let emit_function m fsig texts =
             (match target_ty with Some t -> t | None -> value_ty_of a)
           else value_ty_of a
         in
-        set_ty dst rt
+        set_ty dst rt;
+        (match (op, target_ty) with
+         | Op_trunc, Some ty when is_integer ty -> Hashtbl.replace block_truncated dst ()
+         | _ -> Hashtbl.remove block_truncated dst)
     | Ptr_add { dst; _ } -> set_ty dst Ptr
     | Call { dst = Some d; func; _ } ->
         (match find_sig m func with
@@ -843,7 +854,9 @@ let emit_function m fsig texts =
          store_op ctx "rax" dst
      | Op { dst; op; a; b; c; target_ty } ->
          let lhs_at_use =
-           if !ordered_scalar_body then Hashtbl.find_opt ordered_lhs_types i else None
+           match Hashtbl.find_opt ordered_lhs_types i with
+           | Some (ty, in_block) when in_block || !ordered_scalar_body -> Some ty
+           | _ -> None
          in
          emit_op ctx ?lhs_at_use dst op a b c target_ty
      | Ptr_add { dst; base; off } ->
