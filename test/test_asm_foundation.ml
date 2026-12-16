@@ -284,6 +284,47 @@ entry:
      List.length (List.filter (String.equal "and rax, 65535") lines) <> 3 then
     failwith "an explicit truncation in the other branch must not set this block's operand width"
 
+
+let forward_join_integer_width () =
+  let m = parse {|@subtotal(flag: i64) -> u64:
+entry:
+    credit = eq flag, 1
+    br credit -> first, second
+first:
+    !credit
+    amount = trunc -17 as i8
+    jmp shared
+second:
+    !credit
+    amount = trunc -9 as i8
+    jmp shared
+shared:
+    zero_extended = zext amount as u64
+    half = lshr amount, 1
+    !amount
+    amount = trunc 900 as u16
+    normal = zext amount as u64
+    adjusted = add zero_extended, half
+    total = add adjusted, normal
+    return total
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec find_join = function
+    | label :: rest when String.starts_with ~prefix:".L" label &&
+                         String.ends_with ~suffix:".shared:" label -> masks rest
+    | _ :: rest -> find_join rest
+    | [] -> failwith "missing explicit join"
+  and masks = function
+    | "sa_f_main:" :: _ | [] -> []
+    | line :: rest when String.starts_with ~prefix:"and rax, " line -> line :: masks rest
+    | _ :: rest -> masks rest
+  in
+  if find_join lines <> ["and rax, 255"; "and rax, 255"; "and rax, 65535"; "and rax, 65535"] then
+    failwith "the common integer width must come from the two actual predecessors"
+
 let ordinary_counted_loop () =
   let m = parse {|@accumulate(limit: i64) -> i64:
 entry:
@@ -510,6 +551,7 @@ let () =
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
     | [_; "ordered-explicit-width"] -> ("ordered-explicit-width", ordered_explicit_width)
     | [_; "block-local-integer-width"] -> ("block-local-integer-width", block_local_integer_width)
+    | [_; "forward-join-integer-width"] -> ("forward-join-integer-width", forward_join_integer_width)
     | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)
     | [_; "word-arithmetic-width"] -> ("word-arithmetic-width", word_arithmetic_width)
     | [_; "in-range-local-fields"] -> ("in-range-local-fields", in_range_local_fields)

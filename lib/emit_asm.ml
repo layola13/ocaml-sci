@@ -613,11 +613,46 @@ let emit_function m fsig texts =
     | Imm _ | Imm_u _ -> I64
   in
   List.iter (fun prm -> set_ty prm.pname prm.pty) fsig.params;
-  (* Prefer the type at the use in an ordinary straight-line scalar
-     body. In a body with branches, only a preceding explicit integer
-     truncation in the very same block can supply that type independently. *)
+  (* Recognize only joins whose complete incoming set is two forward
+     explicit jumps. A conditional edge, fallthrough, or backedge must
+     not be dropped merely because two other edges supplied facts. *)
+  let labels = Hashtbl.create 4 in
+  let jump_sources = Hashtbl.create 4 in
+  let other_incoming = Hashtbl.create 4 in
+  let opaque_flow = ref false in
+  let add_other label = Hashtbl.replace other_incoming label () in
+  for i = lo to hi - 1 do
+    match m.insts.(i).body with
+    | Label label ->
+        Hashtbl.replace labels label i;
+        if i = lo || not (is_terminator m.insts.(i - 1).body) then
+          add_other label
+    | Jmp label ->
+        let prev = Option.value ~default:[] (Hashtbl.find_opt jump_sources label) in
+        Hashtbl.replace jump_sources label (i :: prev)
+    | Br { then_label; else_label; _ } ->
+        add_other then_label; add_other else_label
+    | Br_null { null_label; notnull_label; _ } ->
+        add_other null_label; add_other notnull_label
+    | Native _ -> opaque_flow := true
+    | _ -> ()
+  done;
+  let known_joins = Hashtbl.create 4 in
+  if not !opaque_flow then
+    Hashtbl.iter (fun label entry ->
+      match Hashtbl.find_opt jump_sources label with
+      | Some [ right; left ]
+        when left < entry && right < entry && not (Hashtbl.mem other_incoming label) ->
+          Hashtbl.add known_joins label (left, right)
+      | _ -> ()) labels;
+  (* Prefer the type at the use in a straight-line body. Elsewhere use
+     only an explicit truncation in the block or agreement from both
+     actual jump sites. Join facts cannot supply another join. *)
   let ordered_lhs_types = Hashtbl.create 4 in
-  let block_truncated = Hashtbl.create 4 in
+  let block_widths : (string, [ `Direct of prim_type | `Common of prim_type ]) Hashtbl.t =
+    Hashtbl.create 4
+  in
+  let jump_widths = Hashtbl.create 4 in
   let ordered_scalar_body = ref
     (lo < hi && (match m.insts.(hi - 1).body with Return _ -> true | _ -> false))
   in
@@ -630,8 +665,30 @@ let emit_function m fsig texts =
      | _ -> ordered_scalar_body := false);
     (match body with
      | Op _ -> ()
-     | Assign { dst; _ } | Release dst -> Hashtbl.remove block_truncated dst
-     | _ -> Hashtbl.clear block_truncated);
+     | Assign { dst; _ } | Release dst -> Hashtbl.remove block_widths dst
+     | Jmp label ->
+         if Hashtbl.mem known_joins label then begin
+           let local = Hashtbl.create 4 in
+           Hashtbl.iter (fun reg -> function
+             | `Direct ty -> Hashtbl.replace local reg ty
+             | `Common _ -> ()) block_widths;
+           Hashtbl.replace jump_widths i local
+         end;
+         Hashtbl.clear block_widths
+     | Label label ->
+         Hashtbl.clear block_widths;
+         (match Hashtbl.find_opt known_joins label with
+          | Some (left, right) ->
+              (match Hashtbl.find_opt jump_widths left, Hashtbl.find_opt jump_widths right with
+               | Some a, Some b ->
+                   Hashtbl.iter (fun reg ty ->
+                     if Hashtbl.find_opt b reg = Some ty then
+                       Hashtbl.replace block_widths reg (`Common ty)) a
+               | _ -> ());
+              Hashtbl.remove jump_widths left;
+              Hashtbl.remove jump_widths right
+          | None -> ())
+     | _ -> Hashtbl.clear block_widths);
     match body with
     | Alloc { dst; _ } -> set_ty dst Ptr
     | Load { dst; ty; _ } -> set_ty dst ty
@@ -647,12 +704,14 @@ let emit_function m fsig texts =
     | Op { dst; op; a; target_ty; _ } ->
         (match a with
          | Reg r when integer_op_uses_lhs_type op ->
-             let in_block = Hashtbl.mem block_truncated r in
-             if in_block || !ordered_scalar_body then
-               (match Hashtbl.find_opt reg_ty r with
-                | Some ty when is_integer ty ->
-                    Hashtbl.replace ordered_lhs_types i (ty, in_block)
-                | _ -> ())
+             (match Hashtbl.find_opt block_widths r with
+              | Some (`Direct ty | `Common ty) ->
+                  Hashtbl.replace ordered_lhs_types i (ty, true)
+              | None when !ordered_scalar_body ->
+                  (match Hashtbl.find_opt reg_ty r with
+                   | Some ty when is_integer ty -> Hashtbl.replace ordered_lhs_types i (ty, false)
+                   | _ -> ())
+              | None -> ())
          | _ -> ());
         let lhs = value_ty_of a in
         let rt =
@@ -679,8 +738,8 @@ let emit_function m fsig texts =
         in
         set_ty dst rt;
         (match (op, target_ty) with
-         | Op_trunc, Some ty when is_integer ty -> Hashtbl.replace block_truncated dst ()
-         | _ -> Hashtbl.remove block_truncated dst)
+         | Op_trunc, Some ty when is_integer ty -> Hashtbl.replace block_widths dst (`Direct ty)
+         | _ -> Hashtbl.remove block_widths dst)
     | Ptr_add { dst; _ } -> set_ty dst Ptr
     | Call { dst = Some d; func; _ } ->
         (match find_sig m func with
@@ -855,7 +914,7 @@ let emit_function m fsig texts =
      | Op { dst; op; a; b; c; target_ty } ->
          let lhs_at_use =
            match Hashtbl.find_opt ordered_lhs_types i with
-           | Some (ty, in_block) when in_block || !ordered_scalar_body -> Some ty
+           | Some (ty, proved) when proved || !ordered_scalar_body -> Some ty
            | _ -> None
          in
          emit_op ctx ?lhs_at_use dst op a b c target_ty
