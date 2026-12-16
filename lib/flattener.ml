@@ -1160,7 +1160,9 @@ let parse_store_like ctx rhs ~kind ~file ~lineno =
   let rest =
     String.concat ", " (Util.drop 1 parts)
   in
-  let toks = Util.split_ws rest in
+  (* Split the type suffix outside literals; rejoining words must not
+     normalize bytes inside a quoted value, whether direct or expanded. *)
+  let toks = Util.split_ws ~quoted:true rest in
   let (vtoks, ty_opt) = split_as_type toks in
   let vtext = String.concat " " vtoks in
   let value = value_of_text ctx vtext ~file ~lineno in

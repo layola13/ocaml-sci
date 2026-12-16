@@ -20,11 +20,13 @@ let split_on_char sep s =
   done;
   List.rev (String.sub s !start (n - !start) :: !parts)
 
-(* Split on runs of space/tab, dropping empty fields. *)
-let split_ws s =
+(* Split on runs of whitespace, dropping empty fields. With [quoted],
+   keep the contents and spelling of double-quoted fields intact. *)
+let split_ws ?(quoted = false) s =
   let n = String.length s in
   let parts = ref [] in
   let i = ref 0 in
+  let in_q = ref false and esc = ref false in
   let cur = ref [] in
   let flush () =
     if !cur <> [] then begin
@@ -38,7 +40,13 @@ let split_ws s =
   in
   while !i < n do
     let c = s.[!i] in
-    if c = ' ' || c = '\t' || c = '\r' then flush () else cur := c :: !cur;
+    if quoted then begin
+      if !esc then esc := false
+      else if c = '\\' && !in_q then esc := true
+      else if c = '"' then in_q := not !in_q
+    end;
+    if not !in_q && (c = ' ' || c = '\t' || c = '\r') then flush ()
+    else cur := c :: !cur;
     incr i
   done;
   flush ();

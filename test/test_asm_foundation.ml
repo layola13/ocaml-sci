@@ -727,6 +727,36 @@ entry:
    | _ -> failwith "a decimal exponent is part of its f64 literal, not a #def name");
   expect_same_asm scientific (parse (source "20.0"))
 
+let quoted_store_operand () =
+  let caption = {|"A  \"//\" @item 2.e1 as data"|} in
+  let source instruction = {|#def item = 4
+#def e1 = 2
+[MACRO] SAVE_LABEL %field, %body
+    store %field+0, %body as ptr
+[END_MACRO]
+@main() -> i32:
+entry:
+    box = stack_alloc 8
+|} ^ instruction ^ {|
+    !box
+    return 0
+|} in
+  let direct = parse (source ("    store box+0, " ^ caption ^ " as ptr // direct comment")) in
+  let expanded = parse (source ("    EXPAND SAVE_LABEL box, " ^ caption ^ " // macro comment")) in
+  let check m =
+    let stores = Array.to_list m.Syntax.insts |> List.filter_map (fun inst ->
+      match inst.Syntax.body with
+      | Syntax.Store { base = "box"; offset = 0L; value = Syntax.Text_lit text;
+                       ty = Some Sa_types.Ptr } -> Some text
+      | _ -> None)
+    in
+    if stores <> [{|A  "//" @item 2.e1 as data|}] then
+      failwith "the typed store parser must preserve all bytes inside its quoted operand"
+  in
+  check direct;
+  check expanded;
+  expect_same_asm direct expanded
+
 let readonly_utf8_bytes () =
   let m = parse {|@const LABEL = utf8:"猫//A"
 @main() -> i32:
@@ -1061,6 +1091,7 @@ let () =
         ("normal-integer-division-and-remainder", normal_integer_division_and_remainder)
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
+    | [_; "quoted-store-operand"] -> ("quoted-store-operand", quoted_store_operand)
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)
     | [_; "readonly-integer-load-width"] ->
         ("readonly-integer-load-width", readonly_integer_load_width)
