@@ -526,6 +526,42 @@ mismatch:
     failwith "the caller must retain and read three independent integer frame slots"
 
 
+
+let integer_width_across_scalar_leaves () =
+  let m = parse {|@service_fee(units: i64) -> i64:
+entry:
+    result = add units, 5
+    return result
+@packing_cost(boxes: i64) -> i64:
+entry:
+    result = mul boxes, 3
+    return result
+@main() -> i32:
+entry:
+    kept = trunc -17 as i8
+    result = trunc -6 as i8
+    result = call @service_fee(895)
+    packing = call @packing_cost(3)
+    widened = zext kept as u64
+    half = lshr kept, 1
+    returned = zext result as u64
+    !kept
+    kept = trunc 900 as u16
+    later = zext kept as u64
+    !result
+    !packing
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec after_calls = function
+    | "call sa_f_packing_cost" :: rest -> rest
+    | _ :: rest -> after_calls rest
+    | [] -> failwith "missing the second scalar leaf call"
+  in
+  let masks = List.filter (String.starts_with ~prefix:"and rax, ") (after_calls lines) in
+  if masks <> ["and rax, 255"; "and rax, 255"; "and rax, 65535"; "and rax, 65535"] then
+    failwith "leaf calls must keep the untouched width, but clear the overwritten destination"
+
 let readonly_utf8_bytes () =
   let m = parse {|@const LABEL = utf8:"猫//A"
 @main() -> i32:
@@ -658,6 +694,8 @@ let () =
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)
+    | [_; "integer-width-across-scalar-leaves"] ->
+        ("integer-width-across-scalar-leaves", integer_width_across_scalar_leaves)
     | [_; "stack-argument-alignment"] ->
         ("stack-argument-alignment", stack_argument_alignment ~indirect:false)
     | [_; "indirect-stack-arguments"] ->

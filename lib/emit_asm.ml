@@ -653,6 +653,43 @@ let emit_function m fsig texts =
     Hashtbl.create 4
   in
   let jump_widths = Hashtbl.create 4 in
+  (* A direct, ordinary i64 leaf whose body only uses scalar frame slots
+     cannot change another slot in its caller. A signature by itself, an
+     indirect target, or an unclassified body supplies no such fact. *)
+  let scalar_operand = function Reg _ | Imm _ | Imm_u _ -> true | _ -> false in
+  let leaf_arities = Hashtbl.create 4 in
+  let word_leaf_arity name =
+    match Hashtbl.find_opt leaf_arities name with
+    | Some known -> known
+    | None ->
+        let known = match find_sig m name with
+          | Some callee when callee.fkind = Normal && callee.return_ty = I64 &&
+                             callee.return_cap = None && not callee.return_fallible &&
+                             not callee.is_variadic &&
+                             List.for_all (fun p -> p.pty = I64 && p.pcap = By_value) callee.params ->
+              let first, last = func_range m callee in
+              let rec body i =
+                if i >= last then false
+                else if i = last - 1 then
+                  match m.insts.(i).body with
+                  | Return (Some value) -> scalar_operand value
+                  | _ -> false
+                else
+                  match m.insts.(i).body with
+                  | Label _ when i = first -> body (i + 1)
+                  | Release _ -> body (i + 1)
+                  | Assign { src; _ } when scalar_operand src -> body (i + 1)
+                  | Op { op = (Op_add | Op_sub | Op_mul); a; b = Some b; c = None;
+                         target_ty = None; _ }
+                    when scalar_operand a && scalar_operand b -> body (i + 1)
+                  | _ -> false
+              in
+              if body first then Some (List.length callee.params) else None
+          | _ -> None
+        in
+        Hashtbl.replace leaf_arities name known;
+        known
+  in
   let ordered_scalar_body = ref
     (lo < hi && (match m.insts.(hi - 1).body with Return _ -> true | _ -> false))
   in
@@ -666,6 +703,13 @@ let emit_function m fsig texts =
     (match body with
      | Op _ -> ()
      | Assign { dst; _ } | Release dst -> Hashtbl.remove block_widths dst
+     | Call { dst; func; args }
+       when Hashtbl.length block_widths > 0 &&
+            List.for_all (fun arg -> arg.acap = By_value && scalar_operand arg.aval) args &&
+            word_leaf_arity func = Some (List.length args) ->
+         Hashtbl.filter_map_inplace (fun reg -> function
+           | `Direct _ as fact when Some reg <> dst -> Some fact
+           | _ -> None) block_widths
      | Jmp label ->
          if Hashtbl.mem known_joins label then begin
            let local = Hashtbl.create 4 in
