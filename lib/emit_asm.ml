@@ -66,6 +66,20 @@ let uses_plain_binary_extern name ty = function
 let uses_native_hypot = uses_plain_binary_extern "sa_math_hypot" F64
 let uses_native_atan2 = uses_plain_binary_extern "sa_math_atan2" F64
 
+let unicode_normalization_name = "sa_unicode_normalize"
+
+let uses_native_unicode = function
+  | Some { fname; fkind = External;
+           params = [{ pty = Ptr; pcap = Borrow; pnominal = None; _ };
+                     { pty = U64; pcap = By_value; pnominal = None; _ };
+                     { pty = I32; pcap = By_value; pnominal = None; _ };
+                     { pty = Ptr; pcap = Borrow; pnominal = None; _ };
+                     { pty = U64; pcap = By_value; pnominal = None; _ }];
+           return_ty = I64; return_cap = None; return_nominal = None;
+           return_fallible = false; is_variadic = false; _ } ->
+      fname = unicode_normalization_name
+  | _ -> false
+
 let checked_i64_operations = [
   "sa_num_add_checked", "add";
   "sa_num_sub_checked", "sub";
@@ -1826,6 +1840,128 @@ let builtin_externs =
     "sa_test_debug_i64";
     "sa_test_fallible_i32_value" ]
 
+let emit_str_decode e =
+  (* .Lsa_str_decode: in rdi=ptr rsi=len rdx=idx -> rax=1/0, r8=cp, r9=width *)
+  e ".Lsa_str_decode:";
+  e "    cmp rdx, rsi";
+  e "    jae .Lsd_fail";
+  e "    movzx r10d, byte ptr [rdi+rdx]";
+  e "    cmp r10d, 128";
+  e "    jb .Lsd_ascii";
+  e "    xor r11d, r11d";
+  e "    cmp r10d, 194";
+  e "    jb .Lsd_fail";
+  e "    cmp r10d, 223";
+  e "    jbe .Lsd_w2sel";
+  e "    cmp r10d, 224";
+  e "    jb .Lsd_fail";
+  e "    cmp r10d, 239";
+  e "    jbe .Lsd_w3sel";
+  e "    cmp r10d, 240";
+  e "    jb .Lsd_fail";
+  e "    cmp r10d, 244";
+  e "    ja .Lsd_fail";
+  e "    mov r11d, 4";
+  e "    jmp .Lsd_havew";
+  e ".Lsd_w2sel:";
+  e "    mov r11d, 2";
+  e "    jmp .Lsd_havew";
+  e ".Lsd_w3sel:";
+  e "    mov r11d, 3";
+  e ".Lsd_havew:";
+  e "    mov rax, rdx";
+  e "    add rax, r11";
+  e "    cmp rax, rsi";
+  e "    ja .Lsd_fail";
+  e "    movzx esi, byte ptr [rdi+rdx+1]";
+  e "    cmp esi, 128";
+  e "    jb .Lsd_fail";
+  e "    cmp esi, 191";
+  e "    ja .Lsd_fail";
+  e "    cmp r11d, 2";
+  e "    je .Lsd_w2";
+  e "    movzx ecx, byte ptr [rdi+rdx+2]";
+  e "    cmp ecx, 128";
+  e "    jb .Lsd_fail";
+  e "    cmp ecx, 191";
+  e "    ja .Lsd_fail";
+  e "    cmp r11d, 3";
+  e "    je .Lsd_w3";
+  e "    movzx r9d, byte ptr [rdi+rdx+3]";
+  e "    cmp r9d, 128";
+  e "    jb .Lsd_fail";
+  e "    cmp r9d, 191";
+  e "    ja .Lsd_fail";
+  e "    cmp r10d, 240";
+  e "    jne .Lsd_w4_n1";
+  e "    cmp esi, 144";
+  e "    jb .Lsd_fail";
+  e ".Lsd_w4_n1:";
+  e "    cmp r10d, 244";
+  e "    jne .Lsd_w4_cp";
+  e "    cmp esi, 144";
+  e "    jae .Lsd_fail";
+  e ".Lsd_w4_cp:";
+  e "    mov r8d, r10d";
+  e "    and r8d, 7";
+  e "    shl r8d, 18";
+  e "    mov eax, esi";
+  e "    and eax, 63";
+  e "    shl eax, 12";
+  e "    or r8d, eax";
+  e "    mov eax, ecx";
+  e "    and eax, 63";
+  e "    shl eax, 6";
+  e "    or r8d, eax";
+  e "    mov eax, r9d";
+  e "    and eax, 63";
+  e "    or r8d, eax";
+  e "    mov r9, r11";
+  e "    mov eax, 1";
+  e "    ret";
+  e ".Lsd_w3:";
+  e "    cmp r10d, 224";
+  e "    jne .Lsd_w3_n1";
+  e "    cmp esi, 160";
+  e "    jb .Lsd_fail";
+  e ".Lsd_w3_n1:";
+  e "    cmp r10d, 237";
+  e "    jne .Lsd_w3_cp";
+  e "    cmp esi, 160";
+  e "    jae .Lsd_fail";
+  e ".Lsd_w3_cp:";
+  e "    mov r8d, r10d";
+  e "    and r8d, 15";
+  e "    shl r8d, 12";
+  e "    mov eax, esi";
+  e "    and eax, 63";
+  e "    shl eax, 6";
+  e "    or r8d, eax";
+  e "    mov eax, ecx";
+  e "    and eax, 63";
+  e "    or r8d, eax";
+  e "    mov r9, r11";
+  e "    mov eax, 1";
+  e "    ret";
+  e ".Lsd_w2:";
+  e "    mov r8d, r10d";
+  e "    and r8d, 31";
+  e "    shl r8d, 6";
+  e "    mov eax, esi";
+  e "    and eax, 63";
+  e "    or r8d, eax";
+  e "    mov r9, r11";
+  e "    mov eax, 1";
+  e "    ret";
+  e ".Lsd_ascii:";
+  e "    mov r8d, r10d";
+  e "    mov r9d, 1";
+  e "    mov eax, 1";
+  e "    ret";
+  e ".Lsd_fail:";
+  e "    xor eax, eax";
+  e "    ret"
+
 let emit_builtins m buf =
   let defined name =
     List.exists (fun s -> s.fname = name && has_body s) m.sigs
@@ -1834,6 +1970,10 @@ let emit_builtins m buf =
     List.exists (fun s -> s.fname = name) m.sigs
   in
   let needs_native_helper name = declared name && not (defined name) in
+  let native_unicode =
+    needs_native_helper unicode_normalization_name &&
+    uses_native_unicode (find_sig m unicode_normalization_name)
+  in
   let called name =
     let found = ref false in
     Array.iter
@@ -12131,7 +12271,8 @@ let emit_builtins m buf =
     e "    ret"
   end;
   (* ---- sa_str_* / sa_string_* family (mirrors interp semantics) ---- *)
-  if List.exists (fun n -> declared n && not (defined n))
+  let needs_string_helpers =
+    List.exists needs_native_helper
        [ "sa_str_is_ascii"; "sa_str_eq_ignore_ascii_case";
          "sa_str_utf8_validate"; "sa_str_utf8_char_count";
          "sa_str_utf8_char_at"; "sa_str_utf8_char_at_byte";
@@ -12147,7 +12288,8 @@ let emit_builtins m buf =
          "sa_string_to_upper_ascii"; "sa_string_repeat";
          "sa_string_pad_start"; "sa_string_pad_end";
          "sa_string_replace"; "sa_string_code_point_at" ]
-  then begin
+  in
+  if needs_string_helpers then begin
     (* .Lsa_str_alloc: in r11=len -> rax=handle (fmt descriptor), clobbers rax,rcx,rdx,r8 *)
     e ".Lsa_str_alloc:";
     e "    mov r8, r11";
@@ -12181,126 +12323,7 @@ let emit_builtins m buf =
     e "    rep movsb";
     e ".Lsf_ret:";
     e "    ret";
-    (* .Lsa_str_decode: in rdi=ptr rsi=len rdx=idx -> rax=1/0, r8=cp, r9=width *)
-    e ".Lsa_str_decode:";
-    e "    cmp rdx, rsi";
-    e "    jae .Lsd_fail";
-    e "    movzx r10d, byte ptr [rdi+rdx]";
-    e "    cmp r10d, 128";
-    e "    jb .Lsd_ascii";
-    e "    xor r11d, r11d";
-    e "    cmp r10d, 194";
-    e "    jb .Lsd_fail";
-    e "    cmp r10d, 223";
-    e "    jbe .Lsd_w2sel";
-    e "    cmp r10d, 224";
-    e "    jb .Lsd_fail";
-    e "    cmp r10d, 239";
-    e "    jbe .Lsd_w3sel";
-    e "    cmp r10d, 240";
-    e "    jb .Lsd_fail";
-    e "    cmp r10d, 244";
-    e "    ja .Lsd_fail";
-    e "    mov r11d, 4";
-    e "    jmp .Lsd_havew";
-    e ".Lsd_w2sel:";
-    e "    mov r11d, 2";
-    e "    jmp .Lsd_havew";
-    e ".Lsd_w3sel:";
-    e "    mov r11d, 3";
-    e ".Lsd_havew:";
-    e "    mov rax, rdx";
-    e "    add rax, r11";
-    e "    cmp rax, rsi";
-    e "    ja .Lsd_fail";
-    e "    movzx esi, byte ptr [rdi+rdx+1]";
-    e "    cmp esi, 128";
-    e "    jb .Lsd_fail";
-    e "    cmp esi, 191";
-    e "    ja .Lsd_fail";
-    e "    cmp r11d, 2";
-    e "    je .Lsd_w2";
-    e "    movzx ecx, byte ptr [rdi+rdx+2]";
-    e "    cmp ecx, 128";
-    e "    jb .Lsd_fail";
-    e "    cmp ecx, 191";
-    e "    ja .Lsd_fail";
-    e "    cmp r11d, 3";
-    e "    je .Lsd_w3";
-    e "    movzx r9d, byte ptr [rdi+rdx+3]";
-    e "    cmp r9d, 128";
-    e "    jb .Lsd_fail";
-    e "    cmp r9d, 191";
-    e "    ja .Lsd_fail";
-    e "    cmp r10d, 240";
-    e "    jne .Lsd_w4_n1";
-    e "    cmp esi, 144";
-    e "    jb .Lsd_fail";
-    e ".Lsd_w4_n1:";
-    e "    cmp r10d, 244";
-    e "    jne .Lsd_w4_cp";
-    e "    cmp esi, 144";
-    e "    jae .Lsd_fail";
-    e ".Lsd_w4_cp:";
-    e "    mov r8d, r10d";
-    e "    and r8d, 7";
-    e "    shl r8d, 18";
-    e "    mov eax, esi";
-    e "    and eax, 63";
-    e "    shl eax, 12";
-    e "    or r8d, eax";
-    e "    mov eax, ecx";
-    e "    and eax, 63";
-    e "    shl eax, 6";
-    e "    or r8d, eax";
-    e "    mov eax, r9d";
-    e "    and eax, 63";
-    e "    or r8d, eax";
-    e "    mov r9, r11";
-    e "    mov eax, 1";
-    e "    ret";
-    e ".Lsd_w3:";
-    e "    cmp r10d, 224";
-    e "    jne .Lsd_w3_n1";
-    e "    cmp esi, 160";
-    e "    jb .Lsd_fail";
-    e ".Lsd_w3_n1:";
-    e "    cmp r10d, 237";
-    e "    jne .Lsd_w3_cp";
-    e "    cmp esi, 160";
-    e "    jae .Lsd_fail";
-    e ".Lsd_w3_cp:";
-    e "    mov r8d, r10d";
-    e "    and r8d, 15";
-    e "    shl r8d, 12";
-    e "    mov eax, esi";
-    e "    and eax, 63";
-    e "    shl eax, 6";
-    e "    or r8d, eax";
-    e "    mov eax, ecx";
-    e "    and eax, 63";
-    e "    or r8d, eax";
-    e "    mov r9, r11";
-    e "    mov eax, 1";
-    e "    ret";
-    e ".Lsd_w2:";
-    e "    mov r8d, r10d";
-    e "    and r8d, 31";
-    e "    shl r8d, 6";
-    e "    mov eax, esi";
-    e "    and eax, 63";
-    e "    or r8d, eax";
-    e "    mov r9, r11";
-    e "    mov eax, 1";
-    e "    ret";
-    e ".Lsd_ascii:";
-    e "    mov r8d, r10d";
-    e "    mov r9d, 1";
-    e "    mov eax, 1";
-    e "    ret";
-    e ".Lsd_fail:";
-    e "    xor eax, eax";
-    e "    ret";
+    emit_str_decode e;
     (* .Lsa_str_lossyw: in rdi=ptr rsi=len rdx=idx (idx<len) -> rax=lossy width *)
     e ".Lsa_str_lossyw:";
     e "    movzx r10d, byte ptr [rdi+rdx]";
@@ -12419,6 +12442,10 @@ let emit_builtins m buf =
     e "    add rsp, 64";
     e "    ret";
     e "    ret"
+  end;
+  if native_unicode then begin
+    if not needs_string_helpers then emit_str_decode e;
+    Emit_unicode_normalization.emit e ~panic:emit_native_panic_rax
   end;
   if declared "sa_str_is_ascii" && not (defined "sa_str_is_ascii") then begin
     e "sa_str_is_ascii:";
@@ -23985,6 +24012,7 @@ let emit_builtins m buf =
   List.iter
     (fun fsig ->
        if is_extern fsig && not (List.mem fsig.fname builtin_externs) &&
+          not (native_unicode && uses_native_unicode (Some fsig)) &&
           not (defined fsig.fname)
        then begin
          e (Printf.sprintf "# ocaml-sci stub for extern %s: exits 99 (link a real runtime to replace)" fsig.fname);

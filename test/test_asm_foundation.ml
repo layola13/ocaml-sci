@@ -402,6 +402,18 @@ entry:
     failwith "explicit zext and lshr must read the operand type at their own use"
 
 
+let unicode_normalization () =
+  let m = Flattener.parse_file "test/fixtures/unicode_normalization/main.sa" in
+  ignore (Compile.verify m);
+  let asm = Emit_asm.emit_asm m in
+  if not (Util.contains asm "sa_unicode_normalize:\n" &&
+          Util.contains asm ".Lsa_unorm_pairs:" &&
+          not (Util.contains asm "stub for extern sa_unicode_normalize")) then
+    failwith "the real normalizer and its tables must be emitted together";
+  let ordinary = parse "@main() -> i32:\nentry:\n    return 0\n" in
+  if Util.contains (Emit_asm.emit_asm ordinary) ".Lsa_unorm_entries:" then
+    failwith "the normalization tables should be opt-in by the existing declaration"
+
 let sign_extension_of_unsigned_input () =
   let m = Flattener.parse_file "test/fixtures/sign_extension_of_unsigned_input/main.sa" in
   ignore (Compile.verify m);
@@ -2071,6 +2083,7 @@ let () =
     | [_; "block-local-integer-width"] -> ("block-local-integer-width", block_local_integer_width)
     | [_; "forward-join-integer-width"] -> ("forward-join-integer-width", forward_join_integer_width)
     | [_; "three-forward-predecessors"] -> ("three-forward-predecessors", three_forward_predecessors)
+    | [_; "unicode-normalization"] -> ("unicode-normalization", unicode_normalization)
     | [_; "sign-extension-of-unsigned-input"] ->
         ("sign-extension-of-unsigned-input", sign_extension_of_unsigned_input)
     | [_; "copied-width-after-nested-join"] ->

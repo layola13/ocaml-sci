@@ -1,0 +1,77 @@
+// Borrowed input, caller-owned result buffer. All operands are ordinary text.
+@const INPUT = hex:\xef\xac\x81\x6f\xcc\x82
+@const NFC = hex:\xef\xac\x81\xc3\xb4
+@const NFD = hex:\xef\xac\x81\x6f\xcc\x82
+@const NFKC = hex:\x66\x69\xc3\xb4
+@const NFKD = hex:\x66\x69\x6f\xcc\x82
+@const HANGUL = hex:\xe1\x84\x80\xe1\x85\xa1\xe1\x86\xa8
+@const HANGUL_NFC = hex:\xea\xb0\x81
+@const MARKS = hex:\x78\xcc\x95\xcc\x80
+@const ORDERED = hex:\x78\xcc\x80\xcc\x95
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@extern memcmp(&left: ptr, &right: ptr, size: u64) -> i32
+
+@main() -> i32:
+entry:
+    result = stack_alloc 16
+    store result+0, 92 as u8
+    nfc_size = call @sa_unicode_normalize(&INPUT, 6, 0, &result, 0)
+    measured = eq nfc_size, 5
+    probe_byte = load result+0 as u8
+    untouched = eq probe_byte, 92
+    probe_ok = and measured, untouched
+    br probe_ok -> canonical, wrong
+canonical:
+    store result+5, 92 as u8
+    nfc_len = call @sa_unicode_normalize(&INPUT, 6, 0, &result, 16)
+    nfc_diff = call @memcmp(&result, &NFC, 5)
+    nfc_len_ok = eq nfc_len, 5
+    nfc_value_ok = eq nfc_diff, 0
+    end_byte = load result+5 as u8
+    end_ok = eq end_byte, 0
+    nfc_both = and nfc_len_ok, nfc_value_ok
+    nfc_ok = and nfc_both, end_ok
+    br nfc_ok -> decomposed, wrong
+decomposed:
+    nfd_len = call @sa_unicode_normalize(&INPUT, 6, 1, &result, 16)
+    nfd_diff = call @memcmp(&result, &NFD, 6)
+    nfd_len_ok = eq nfd_len, 6
+    nfd_value_ok = eq nfd_diff, 0
+    nfd_ok = and nfd_len_ok, nfd_value_ok
+    br nfd_ok -> compatible, wrong
+compatible:
+    store result+4, 92 as u8
+    nfkc_len = call @sa_unicode_normalize(&INPUT, 6, 2, &result, 4)
+    nfkc_diff = call @memcmp(&result, &NFKC, 4)
+    nfkc_len_ok = eq nfkc_len, 4
+    nfkc_value_ok = eq nfkc_diff, 0
+    exact_byte = load result+4 as u8
+    exact_ok = eq exact_byte, 92
+    nfkc_both = and nfkc_len_ok, nfkc_value_ok
+    nfkc_ok = and nfkc_both, exact_ok
+    br nfkc_ok -> compatible_decomposed, wrong
+compatible_decomposed:
+    nfkd_len = call @sa_unicode_normalize(&INPUT, 6, 3, &result, 16)
+    nfkd_diff = call @memcmp(&result, &NFKD, 5)
+    nfkd_len_ok = eq nfkd_len, 5
+    nfkd_value_ok = eq nfkd_diff, 0
+    nfkd_ok = and nfkd_len_ok, nfkd_value_ok
+    br nfkd_ok -> syllable, wrong
+syllable:
+    hangul_len = call @sa_unicode_normalize(&HANGUL, 9, 0, &result, 16)
+    hangul_diff = call @memcmp(&result, &HANGUL_NFC, 3)
+    hangul_len_ok = eq hangul_len, 3
+    hangul_value_ok = eq hangul_diff, 0
+    hangul_ok = and hangul_len_ok, hangul_value_ok
+    br hangul_ok -> combining_order, wrong
+combining_order:
+    order_len = call @sa_unicode_normalize(&MARKS, 5, 1, &result, 16)
+    order_diff = call @memcmp(&result, &ORDERED, 5)
+    order_len_ok = eq order_len, 5
+    order_value_ok = eq order_diff, 0
+    order_ok = and order_len_ok, order_value_ok
+    br order_ok -> done, wrong
+done:
+    return 0
+wrong:
+    return 1
