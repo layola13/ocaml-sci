@@ -465,6 +465,15 @@ let parse_int_token s =
     end
   end
 
+(* A two-part name may denote a compile-time number, not a field
+   expression. Leave the existing multi-part property-chain guard alone. *)
+let is_numeric_def_name name =
+  if Util.is_ident name then true
+  else
+    match Util.split_on_char '.' name with
+    | [scope; atom] -> Util.is_ident scope && Util.is_ident atom
+    | _ -> false
+
 let eval_def_expr ~file ~lineno defs s =
   let n = String.length s in
   let pos = ref 0 in
@@ -508,8 +517,12 @@ let eval_def_expr ~file ~lineno defs s =
          | _ -> fail "missing ) in #def expression");
     | Some c when Util.is_ident_start c ->
         let start = !pos in
-        while !pos < n && Util.is_ident_char s.[!pos] do incr pos done;
+        while !pos < n && (Util.is_ident_char s.[!pos] || s.[!pos] = '.') do
+          incr pos
+        done;
         let name = String.sub s start (!pos - start) in
+        if not (is_numeric_def_name name) then
+          fail (Printf.sprintf "invalid constant reference '%s'" name);
         (match Hashtbl.find_opt defs name with
          | Some v -> v
          | None -> fail (Printf.sprintf "undefined name '%s'" name));
@@ -532,7 +545,7 @@ let register_def ctx ln t =
   match Util.split_once_outside_quotes rest '=' with
   | name, Some expr ->
       let name = String.trim name in
-      if not (Util.is_ident name) then
+      if not (is_numeric_def_name name) then
         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
           ~msg:(Printf.sprintf "invalid #def name '%s'" name) ();
       let v = eval_def_expr ~file:ln.file ~lineno:ln.lineno ctx.defs (String.trim expr) in
@@ -665,8 +678,14 @@ let fold_defs ctx text =
       (* An explicit @name is a module symbol, even when a numeric
          definition has the same spelling as the name. *)
       let module_symbol = start > 0 && text.[start - 1] = '@' in
+      (* Resolve a qualified constant only on a complete match. Keep
+         the old handling of a trailing point for unqualified names. *)
+      let complete_name =
+        not (String.contains tok '.') ||
+        (!endpos = !j && (start = 0 || text.[start - 1] <> '.'))
+      in
       (match Hashtbl.find_opt ctx.defs tok with
-       | Some v when not module_symbol && not (decimal_exponent start) ->
+       | Some v when complete_name && not module_symbol && not (decimal_exponent start) ->
            Buffer.add_string b (Int64.to_string v)
        | _ -> Buffer.add_string b tok);
       Buffer.add_char b (if !endpos < n then text.[!endpos] else ' ');

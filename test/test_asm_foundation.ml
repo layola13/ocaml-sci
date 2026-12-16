@@ -36,6 +36,17 @@ let numeric_boundary () =
   expect_same_asm parsed (parse (source "16, 42"))
 
 
+let qualified_numeric_defs () =
+  let m = Flattener.parse_file "test/fixtures/qualified_numeric_defs/main.sa" in
+  ignore (Compile.verify m);
+  let adds = Array.to_list m.Syntax.insts |> List.filter_map (fun i ->
+    match i.Syntax.body with
+    | Syntax.Op { op = Syntax.Op_add; a; b = Some b; _ } -> Some (a, b)
+    | _ -> None)
+  in
+  if adds <> [(Syntax.Imm 3L, Syntax.Imm 4L); (Syntax.Reg "items", Syntax.Imm 14L)] then
+    failwith "qualified names must resolve declared values independently before lowering"
+
 let duplicate_repeat () =
   let line repeat = "@const FILL = repeat:" ^ repeat ^ "\n" in
   let main = "@main() -> i32:\nL_ENTRY:\n    return 0\n" in
@@ -1917,6 +1928,7 @@ let () =
     match Array.to_list Sys.argv with
     | [_; "inline-comment"] -> ("inline-comment", inline_comment)
     | [_; "numeric-boundary"] -> ("numeric-boundary", numeric_boundary)
+    | [_; "qualified-numeric-defs"] -> ("qualified-numeric-defs", qualified_numeric_defs)
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "nested-byte-constant"] -> ("nested-byte-constant", nested_byte_constant)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)

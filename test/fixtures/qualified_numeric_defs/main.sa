@@ -1,0 +1,19 @@
+// Equal leaf names belong to different compile-time namespaces.
+#def Invoice.Items = 3
+#def Packing.Items = 4
+#def Invoice.Total = Invoice.Items * Packing.Items + 2
+
+@main() -> i32:
+entry:
+    items = add Invoice.Items, Packing.Items
+    combined = add items, Invoice.Total
+    ok = eq combined, 21
+    !items
+    !combined
+    br ok -> EXPECTED, UNEXPECTED
+EXPECTED:
+    !ok
+    return 0
+UNEXPECTED:
+    !ok
+    return 1
