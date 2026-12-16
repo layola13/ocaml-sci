@@ -1,0 +1,16 @@
+@extern sa_math_hypot(x: f64, y: f64) -> f64
+
+@main() -> i32:
+entry:
+    integer_lengths = call @sa_math_hypot(3.0, 4.0)
+    fractional_lengths = call @sa_math_hypot(-1.25, 3.0)
+    integer_ok = fcmp_eq integer_lengths, 5.0
+    fractional_ok = fcmp_eq fractional_lengths, 3.25
+    ok = and integer_ok, fractional_ok
+    !integer_lengths
+    !fractional_lengths
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

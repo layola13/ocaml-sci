@@ -988,6 +988,32 @@ entry:
   if not (rounded lines) then
     failwith "unsigned f64 conversion must preserve the sticky bit and round only once"
 
+let native_math_hypot () =
+  let m = Flattener.parse_file "test/fixtures/native_math_hypot/main.sa" in
+  ignore (Compile.verify m);
+  let symbol = "sa_math_hypot" in
+  let sig_ = Syntax.find_sig m symbol in
+  let direct = Emit_asm.direct_callable_label symbol sig_ in
+  if direct = symbol || Emit_asm.callable_label symbol sig_ <> symbol then
+    failwith "the float-returning helper is available only to checked direct calls";
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec checked_calls = function
+    | label :: "movq rax, xmm0" :: rest when label = "call " ^ direct ->
+        1 + checked_calls rest
+    | _ :: rest -> checked_calls rest
+    | [] -> 0
+  in
+  let rec body = function
+    | label :: "movq xmm0, rdi" :: "movq xmm1, rsi" ::
+      "mulsd xmm0, xmm0" :: "mulsd xmm1, xmm1" :: "addsd xmm0, xmm1" ::
+      "sqrtsd xmm0, xmm0" :: "ret" :: _ when label = direct ^ ":" -> true
+    | _ :: rest -> body rest
+    | [] -> false
+  in
+  if checked_calls lines <> 2 || not (body lines) then
+    failwith "the native hypot must execute the same two squares, sum and square root"
+
+
 let native_positive_power_fraction () =
   let m = parse {|@extern sa_math_pow(base: f64, exponent: f64) -> f64
 @main() -> i32:
@@ -1573,6 +1599,7 @@ let () =
         ("readonly-integer-load-width", readonly_integer_load_width)
     | [_; "local-call-definition-argument"] ->
         ("local-call-definition-argument", local_call_definition_argument)
+    | [_; "native-math-hypot"] -> ("native-math-hypot", native_math_hypot)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "unsigned-to-f64-rounds-once"] ->

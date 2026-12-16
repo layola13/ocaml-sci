@@ -51,6 +51,22 @@ let callable_label name = function
   | Some fsig when has_body fsig -> fn_label fsig
   | _ -> sanitize name
 
+let native_hypot_label = ".Lsa_math_hypot_direct"
+
+let uses_native_hypot = function
+  | Some { fname = "sa_math_hypot"; fkind = External;
+           params = [{ pty = F64; pcap = By_value; pnominal = None; _ };
+                     { pty = F64; pcap = By_value; pnominal = None; _ }];
+           return_ty = F64; return_cap = None; return_nominal = None;
+           return_fallible = false; is_variadic = false; _ } -> true
+  | _ -> false
+
+let direct_callable_label name callee =
+  (* Indirect calls do not yet consume a verified float return convention.
+     Keep the address of the original unsupported extern separate. *)
+  if uses_native_hypot callee then native_hypot_label
+  else callable_label name callee
+
 let escape_ascii s =
   let b = Buffer.create (String.length s * 2) in
   String.iter
@@ -1109,7 +1125,7 @@ let emit_function m fsig texts =
            | Some cs -> (cs.return_fallible, cs.return_ty)
            | None -> (false, I64)
          in
-         let target_label = callable_label func callee in
+         let target_label = direct_callable_label func callee in
          emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty
      | Call_indirect { dst; fn; args; _ } ->
          let stack_bytes = emit_push_stack_args ctx args in
@@ -1909,6 +1925,18 @@ let emit_builtins m buf =
   if declared "sa_math_sqrt" && not (defined "sa_math_sqrt") then begin
     e "sa_math_sqrt:";
     e "    movq xmm0, rdi";
+    e "    sqrtsd xmm0, xmm0";
+    e "    ret"
+  end;
+  if called "sa_math_hypot" && uses_native_hypot (find_sig m "sa_math_hypot") then begin
+    (* Match the interpreter's expression, including the order of the
+       separately rounded operations. This is not a scaled libc hypot. *)
+    e (native_hypot_label ^ ":");
+    e "    movq xmm0, rdi";
+    e "    movq xmm1, rsi";
+    e "    mulsd xmm0, xmm0";
+    e "    mulsd xmm1, xmm1";
+    e "    addsd xmm0, xmm1";
     e "    sqrtsd xmm0, xmm0";
     e "    ret"
   end;
