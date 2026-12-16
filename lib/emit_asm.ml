@@ -2265,6 +2265,20 @@ let emit_builtins m buf =
   end;
   if declared "sa_fmt_bool_into" && not (defined "sa_fmt_bool_into") then begin
     e "sa_fmt_bool_into:";
+    (* The boolean form has no base/precision argument. Normalize its
+       declared four-argument buffer positions to the copy body below.
+       Other declarations keep their existing native layout. *)
+    (match find_sig m "sa_fmt_bool_into" with
+     | Some { params = [{ pty = flag; pcap = By_value; _ };
+                        { pty = Ptr; pcap = Borrow; _ };
+                        { pty = U64; pcap = By_value; _ };
+                        { pty = Ptr; pcap = Borrow; _ }];
+              return_ty = I32; return_fallible = false; is_variadic = false; _ }
+         when is_integer flag ->
+         e "    mov r8, rcx";
+         e "    mov rcx, rdx";
+         e "    mov rdx, rsi"
+     | _ -> ());
     e "    test rdi, rdi";
     e "    jnz .Lfmt_bool_into_true";
     e "    lea r10, [rip + sa_fmt_false_str]";

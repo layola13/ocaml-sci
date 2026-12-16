@@ -1,0 +1,42 @@
+@const TRUE_BYTES = utf8:"true"
+@const FALSE_BYTES = utf8:"false"
+
+@extern sa_fmt_bool_into(value: bool, &output: ptr, capacity: u64, &length: ptr) -> i32
+@extern memcmp(&left: ptr, &right: ptr, bytes: u64) -> i32
+
+@main() -> i32:
+entry:
+    output_true = stack_alloc 8
+    output_false = stack_alloc 8
+    length_true = stack_alloc 8
+    length_false = stack_alloc 8
+    store output_true+0, 0 as u64
+    store output_false+0, 0 as u64
+    store length_true+0, 0 as u64
+    store length_false+0, 0 as u64
+    true_status = call @sa_fmt_bool_into(1, &output_true, 8, &length_true)
+    false_status = call @sa_fmt_bool_into(0, &output_false, 8, &length_false)
+    true_length = load length_true+0 as u64
+    false_length = load length_false+0 as u64
+    true_diff = call @memcmp(&output_true, &TRUE_BYTES, 4)
+    false_diff = call @memcmp(&output_false, &FALSE_BYTES, 5)
+    !length_true
+    !length_false
+    !output_true
+    !output_false
+    true_wrote = eq true_status, 0
+    false_wrote = eq false_status, 0
+    true_size = eq true_length, 4
+    false_size = eq false_length, 5
+    true_text = eq true_diff, 0
+    false_text = eq false_diff, 0
+    true_match = and true_size, true_text
+    false_match = and false_size, false_text
+    success = and true_wrote, false_wrote
+    both_match = and true_match, false_match
+    correct = and success, both_match
+    br correct -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

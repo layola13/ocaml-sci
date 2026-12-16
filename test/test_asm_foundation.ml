@@ -1102,6 +1102,21 @@ let signed_local_cmpxchg () =
     failwith "the local i16 exchange must return a signed old value and compare/write a word"
 
 
+let native_fmt_bool_into () =
+  let m = Flattener.parse_file "test/fixtures/native_fmt_bool_into/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec check = function
+    | "sa_fmt_bool_into:" :: "mov r8, rcx" :: "mov rcx, rdx" ::
+      "mov rdx, rsi" :: "test rdi, rdi" :: _ -> true
+    | _ :: rest -> check rest
+    | [] -> false
+  in
+  if not (check lines) ||
+     List.length (List.filter (String.equal "call sa_fmt_bool_into") lines) <> 2 then
+    failwith "the four-argument boolean formatter must use its declared output slots"
+
+
 let native_owned_growvec () =
   let m = Flattener.parse_file "test/fixtures/owned_growvec/main.sa" in
   ignore (Compile.verify m);
@@ -1545,6 +1560,7 @@ let () =
     | [_; "quoted-store-operand"] -> ("quoted-store-operand", quoted_store_operand)
     | [_; "atomic-rmw-declared-width"] -> ("atomic-rmw-declared-width", atomic_rmw_declared_width)
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
+    | [_; "native-fmt-bool-into"] -> ("native-fmt-bool-into", native_fmt_bool_into)
     | [_; "native-owned-growvec"] -> ("native-owned-growvec", native_owned_growvec)
     | [_; "iso-minute-preserves-seconds"] -> ("iso-minute-preserves-seconds", iso_minute_preserves_seconds)
     | [_; "local-float-bitcast-source"] -> ("local-float-bitcast-source", local_float_bitcast_source)
