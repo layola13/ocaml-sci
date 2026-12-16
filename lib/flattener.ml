@@ -1872,10 +1872,15 @@ let rec classify_line ctx ln =
             const_expanded_line = ctx.expanded_counter + 1 }
         in
         if duplicate_const then begin
+          (* Repeat values are stored lazily: cbytes cannot distinguish
+             them. A zero-length value does not use the fill byte. *)
           match Hashtbl.find_opt ctx.consts nm with
           | Some old
             when old.ckind = decl.ckind && old.cbytes = decl.cbytes &&
-                 old.vtable_slots = decl.vtable_slots -> ()
+                 old.vtable_slots = decl.vtable_slots &&
+                 old.crepeat_count = decl.crepeat_count &&
+                 (old.crepeat_count = Some 0 ||
+                  old.crepeat_byte = decl.crepeat_byte) -> ()
           | _ ->
               trap_at Trap.Duplicate_def ~file:ln.file ~lineno:ln.lineno
                 ~msg:(Printf.sprintf "duplicate @const '%s'" nm) ()

@@ -35,12 +35,31 @@ let numeric_boundary () =
    | _ -> failwith "the hex literal and the standalone name were not distinct");
   expect_same_asm parsed (parse (source "16, 42"))
 
+
+let duplicate_repeat () =
+  let line repeat = "@const FILL = repeat:" ^ repeat ^ "\n" in
+  let main = "@main() -> i32:\nL_ENTRY:\n    return 0\n" in
+  let source a b = line a ^ line b ^ main in
+  let same = parse (source "2 of 65" "2 of 0x41") in
+  if List.length same.Syntax.consts <> 1 then failwith "duplicate was not merged";
+  expect_same_asm same (parse (line "2 of 65" ^ main));
+  expect_same_asm (parse (source "0 of 65" "0 of 66"))
+    (parse (line "0 of 65" ^ main));
+  let refuse b =
+    match Flattener.parse_string (source "2 of 65" b) with
+    | _ -> failwith "different repeat data was accepted as a duplicate"
+    | exception Trap.Trap_exn r when r.Trap.trap = Trap.Duplicate_def -> ()
+  in
+  refuse "3 of 65";
+  refuse "2 of 66"
+
 let () =
   let name, run =
     match Array.to_list Sys.argv with
     | [_; "inline-comment"] -> ("inline-comment", inline_comment)
     | [_; "numeric-boundary"] -> ("numeric-boundary", numeric_boundary)
-    | _ -> invalid_arg "choose inline-comment or numeric-boundary"
+    | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
+    | _ -> invalid_arg "choose inline-comment, numeric-boundary or duplicate-repeat"
   in
   run ();
   Printf.printf "PASS %s\n%!" name
