@@ -657,6 +657,10 @@ let emit_function m fsig texts =
              | Op_bitcast -> (match target_ty with Some t -> t | None -> value_ty_of a)
              | _ -> F64)
           else if op_is_compare op then I1
+          else if op = Op_ctsel || op = Op_ctsel_mask then
+            (* A select returns an integer value, not the width of its
+               condition (often i1). Match the interpreter's scalar kind. *)
+            (match value_ty_of a with U8 | U16 | U32 | U64 -> U64 | _ -> I64)
           else if op_is_conversion op then
             (match target_ty with Some t -> t | None -> value_ty_of a)
           else value_ty_of a

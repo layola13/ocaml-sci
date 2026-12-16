@@ -133,6 +133,35 @@ entry:
     failwith "a later scalar definition changed the earlier alias operation"
 
 
+
+let selected_scalar_width () =
+  let m = parse {|@selected(flag: i64) -> i64:
+entry:
+    choose = eq flag, 1
+    first = ctsel choose, 4, 7
+    second = ctsel_mask choose, 8, 13
+    half_first = lshr first, 1
+    half_second = lshr second, 1
+    result = add half_first, half_second
+    return result
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec after_selected = function
+    | "sa_f_selected:" :: rest -> before_main rest
+    | _ :: rest -> after_selected rest
+    | [] -> failwith "missing scalar selection assembly"
+  and before_main = function
+    | "sa_f_main:" :: _ | [] -> []
+    | line :: rest -> line :: before_main rest
+  in
+  let body = after_selected lines in
+  if List.length (List.filter (String.equal "shr rax, cl") body) <> 2
+     || List.mem "and rax, 1" body then
+    failwith "a full-width selected scalar was reduced to the condition width"
+
 let stack_argument_alignment ~indirect () =
   let tables, addresses, calls, cleanup, first_fn, second_fn =
     if indirect then
@@ -204,6 +233,7 @@ let () =
     | [_; "branch-ret-label"] -> ("branch-ret-label", branch_return_label)
     | [_; "scoped-source-labels"] -> ("scoped-source-labels", scoped_source_labels)
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
+    | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)
     | [_; "stack-argument-alignment"] ->
         ("stack-argument-alignment", stack_argument_alignment ~indirect:false)
     | [_; "indirect-stack-arguments"] ->
