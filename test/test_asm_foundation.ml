@@ -1136,6 +1136,20 @@ let iso_minute_preserves_seconds () =
     failwith "updating minutes must keep the full remainder of the original minute"
 
 
+let vtable_callable_symbols () =
+  let m = Flattener.parse_file "test/fixtures/vtable_callable_symbols/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec table = function
+    | "sa_const_HANDLERS:" :: ".quad strlen" :: ".quad sa_f_length_with_markers" :: _ -> true
+    | _ :: rest -> table rest
+    | [] -> false
+  in
+  if not (table lines && List.mem "strlen:" lines &&
+          List.mem "call strlen" lines && List.mem "sa_f_length_with_markers:" lines) then
+    failwith "the function table must use the native runtime and local body symbols"
+
+
 let combined_stdout_helpers () =
   let m = Flattener.parse_file "test/fixtures/combined_stdout_helpers/main.sa" in
   ignore (Compile.verify m);
@@ -1519,6 +1533,7 @@ let () =
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
     | [_; "native-owned-growvec"] -> ("native-owned-growvec", native_owned_growvec)
     | [_; "iso-minute-preserves-seconds"] -> ("iso-minute-preserves-seconds", iso_minute_preserves_seconds)
+    | [_; "vtable-callable-symbols"] -> ("vtable-callable-symbols", vtable_callable_symbols)
     | [_; "combined-stdout-helpers"] -> ("combined-stdout-helpers", combined_stdout_helpers)
     | [_; "native-program-arguments"] -> ("native-program-arguments", native_program_arguments)
     | [_; "native-exact-byte-key"] -> ("native-exact-byte-key", native_exact_byte_key)

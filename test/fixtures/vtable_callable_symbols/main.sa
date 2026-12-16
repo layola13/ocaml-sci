@@ -1,0 +1,34 @@
+// Both slots reference same-signature functions available in this native module.
+@extern strlen(&text: ptr) -> u64
+@const TEXT = utf8:"orchard\x00"
+@const HANDLERS = vtable { measured = @strlen, adjusted = @length_with_markers }
+
+@length_with_markers(&text: ptr) -> u64:
+entry:
+    length = call @strlen(&text)
+    adjusted = add length, 2
+    return adjusted
+
+@main() -> i32:
+entry:
+    direct = call @strlen(&TEXT)
+    table = &HANDLERS
+    measure = load table+0 as ptr
+    decorate = load table+8 as ptr
+    measured = call_indirect measure(&TEXT)
+    adjusted = call_indirect decorate(&TEXT)
+    !measure
+    !decorate
+    !table
+    direct_ok = eq direct, 7
+    measured_ok = eq measured, 7
+    adjusted_ok = eq adjusted, 9
+    measured_both_ok = and direct_ok, measured_ok
+    ok = and measured_both_ok, adjusted_ok
+    !measured
+    !adjusted
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

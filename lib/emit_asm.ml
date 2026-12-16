@@ -46,6 +46,11 @@ let fn_label fsig =
   if fsig.fkind = Test_func then Printf.sprintf "_sa_test_%d" fsig.fid
   else Printf.sprintf "sa_f_%s" (sanitize fsig.fname)
 
+(* Direct calls and function-address constants must agree on the symbol. *)
+let callable_label name = function
+  | Some fsig when has_body fsig -> fn_label fsig
+  | _ -> sanitize name
+
 let escape_ascii s =
   let b = Buffer.create (String.length s * 2) in
   String.iter
@@ -1092,11 +1097,7 @@ let emit_function m fsig texts =
            | Some cs -> (cs.return_fallible, cs.return_ty)
            | None -> (false, I64)
          in
-         let target_label =
-           match find_sig m func with
-           | Some cs when has_body cs -> fn_label cs
-           | _ -> sanitize func
-         in
+         let target_label = callable_label func callee in
          emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty
      | Call_indirect { dst; fn; args; _ } ->
          let stack_bytes = emit_push_stack_args ctx args in
@@ -23871,11 +23872,7 @@ let emit_asm m =
         | VTable ->
             List.iter
               (fun (_slot, fname) ->
-                 let lbl =
-                   match find_sig m fname with
-                   | Some fs -> fn_label fs
-                   | None -> sanitize fname
-                 in
+                 let lbl = callable_label fname (find_sig m fname) in
                  e (Printf.sprintf "    .quad %s" lbl))
               c.vtable_slots
         | _ ->
