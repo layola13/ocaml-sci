@@ -574,6 +574,40 @@ let local_module_sidecars () =
     failwith "the ordinary sidecar-backed function must be called in the same ASM module"
 
 
+let module_header_comments () =
+  let source interface_comment body_comment =
+    "@export invoice_price(units: i64, factor: i64) -> i64" ^ interface_comment ^
+    "\n@export local_fee(units: i64) -> i64\n" ^
+    "@export invoice_price(count: i64, multiplier: i64) -> i64:" ^ body_comment ^ {|
+entry:
+    subtotal = call @local_fee(count)
+    total = mul subtotal, multiplier
+    return total
+@export local_fee(quantity: i64) -> i64:
+entry:
+    subtotal = add quantity, 3
+    return subtotal
+@main() -> i32:
+entry:
+    order = call @invoice_price(8, 5)
+    fee = call @local_fee(4)
+    !order
+    !fee
+    return 0
+|}
+  in
+  let noted = parse (source " // public order: units, factor" " // compute a normal order") in
+  let params name =
+    List.filter_map (fun fn ->
+      if fn.Syntax.fname = name then
+        Some (fn.Syntax.fkind, List.map (fun p -> p.Syntax.pname) fn.Syntax.params)
+      else None) noted.Syntax.sigs
+  in
+  if params "invoice_price" <> [(Sa_types.Exported, ["count"; "multiplier"])] ||
+     params "local_fee" <> [(Sa_types.Exported, ["quantity"])] then
+    failwith "commented declarations must pair with the real bodies and their formals";
+  expect_same_asm noted (parse (source "" ""))
+
 let caller_integer_across_two_calls () =
   let m = parse {|@service_fee(units: i64) -> i64:
 entry:
@@ -1112,6 +1146,7 @@ let () =
     | [_; "word-arithmetic-width"] -> ("word-arithmetic-width", word_arithmetic_width)
     | [_; "in-range-local-fields"] -> ("in-range-local-fields", in_range_local_fields)
     | [_; "local-module-sidecars"] -> ("local-module-sidecars", local_module_sidecars)
+    | [_; "module-header-comments"] -> ("module-header-comments", module_header_comments)
     | [_; "caller-owned-result-buffer"] ->
         ("caller-owned-result-buffer", caller_owned_result_buffer)
     | [_; "mixed-padded-layout-stride"] ->

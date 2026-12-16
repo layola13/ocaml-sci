@@ -1939,7 +1939,9 @@ let rec classify_line ctx ln =
        we track via expanded count of emitted instructions instead *)
     ignore entry;
     let next_idx = Array.length (Array.of_list (List.rev ctx.insts_rev)) in
-    let fsig = parse_header ctx ln ~entry:next_idx in
+    (* Use the same comment-free text as header classification, for
+       both interface declarations and function bodies. *)
+    let fsig = parse_header ctx { ln with text = t } ~entry:next_idx in
     (* duplicate declarations: @externs may be redeclared (including
        target-conditional variants) and an @extern may later be
        satisfied by a definition; two bodies for one name trap *)
