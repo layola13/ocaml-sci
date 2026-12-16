@@ -1,0 +1,43 @@
+// The inputs are complete local strings, including their terminators.
+@const WANTED = utf8:"render-mode\x00"
+@const EXACT = utf8:"render-mode\x00"
+@const OTHER = utf8:"render-mood\x00"
+@const LONGER = utf8:"render-mode-extra\x00"
+
+@extern strlen(&text: ptr) -> u64
+@extern memcmp(&left: ptr, &right: ptr, bytes: u64) -> i32
+
+@is_mode_key(&key: ptr) -> i32:
+entry:
+    length = call @strlen(&key)
+    same_length = eq length, 11
+    !length
+    br same_length -> compare_bytes, different_length
+compare_bytes:
+    !same_length
+    ordering = call @memcmp(&key, &WANTED, 11)
+    equal = eq ordering, 0
+    !ordering
+    return equal
+different_length:
+    !same_length
+    return 0
+
+@main() -> i32:
+entry:
+    exact = call @is_mode_key(&EXACT)
+    other = call @is_mode_key(&OTHER)
+    longer = call @is_mode_key(&LONGER)
+    exact_ok = eq exact, 1
+    other_ok = eq other, 0
+    longer_ok = eq longer, 0
+    !exact
+    !other
+    !longer
+    nonmatches_ok = and other_ok, longer_ok
+    ok = and exact_ok, nonmatches_ok
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

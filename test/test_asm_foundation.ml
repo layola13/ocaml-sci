@@ -1063,6 +1063,23 @@ entry:
   check expanded;
   expect_same_asm direct expanded
 
+let native_exact_byte_key () =
+  let m = Flattener.parse_file "test/fixtures/exact_byte_key/main.sa" in
+  ignore (Compile.verify m);
+  let input_sizes = List.map (fun c ->
+    let size = String.length c.Syntax.cbytes in
+    if size = 0 || c.Syntax.cbytes.[size - 1] <> '\000' then
+      failwith "each initialized input must contain its own terminator";
+    (c.Syntax.cname, size)) m.Syntax.consts in
+  if input_sizes <> ["WANTED", 12; "EXACT", 12; "OTHER", 12; "LONGER", 18] then
+    failwith "the exact-key controls must have the expected local lengths";
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  if not (List.for_all
+    (fun helper -> List.mem (helper ^ ":") lines && List.mem ("call " ^ helper) lines)
+    ["strlen"; "memcmp"]) then
+    failwith "the exact-key fixture must call the two standalone ASM helpers"
+
+
 let readonly_utf8_bytes () =
   let m = parse {|@const LABEL = utf8:"猫//A"
 @main() -> i32:
@@ -1404,6 +1421,7 @@ let () =
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "quoted-store-operand"] -> ("quoted-store-operand", quoted_store_operand)
+    | [_; "native-exact-byte-key"] -> ("native-exact-byte-key", native_exact_byte_key)
     | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)
     | [_; "readonly-integer-load-width"] ->
         ("readonly-integer-load-width", readonly_integer_load_width)
