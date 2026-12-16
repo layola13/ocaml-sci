@@ -1,0 +1,23 @@
+@title_parts(text: ptr) -> i64:
+entry:
+    gap = load text+6 as u8
+    quoted = load text+7 as u8
+    divider = load text+11 as u8
+    gap_ok = eq gap, 32
+    quote_ok = eq quoted, 34
+    divider_ok = eq divider, 44
+    punctuation_ok = and quote_ok, divider_ok
+    result = and gap_ok, punctuation_ok
+    return result
+
+@main() -> i32:
+entry:
+    title = "phase  \"ok\", v2" as ptr
+    via_local = call @title_parts(title)
+    via_literal = call @title_parts("phase  \"ok\", v2" as ptr)
+    ok = and via_local, via_literal
+    br ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1

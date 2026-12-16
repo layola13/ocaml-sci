@@ -1109,6 +1109,22 @@ entry:
   check expanded;
   expect_same_asm direct expanded
 
+let annotated_text_pointer () =
+  let m = Flattener.parse_file "test/fixtures/annotated_text_pointer/main.sa" in
+  ignore (Compile.verify m);
+  let operands =
+    Array.to_list m.Syntax.insts |> List.filter_map (fun inst ->
+      match inst.Syntax.body with
+      | Syntax.Assign { dst = "title"; src = Syntax.Text_lit bytes } -> Some bytes
+      | Syntax.Call { func = "title_parts";
+                      args = [{ acap = Sa_types.By_value; aval = Syntax.Text_lit bytes }]; _ } ->
+          Some bytes
+      | _ -> None)
+  in
+  let expected = {|phase  "ok", v2|} in
+  if operands <> [expected; expected] then
+    failwith "assignments and direct arguments must see the same literal bytes"
+
 let atomic_rmw_declared_width () =
   (* Classify a symbolic operand only: no program or memory access is emitted. *)
   let cases = [
@@ -1724,6 +1740,7 @@ let () =
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "quoted-store-operand"] -> ("quoted-store-operand", quoted_store_operand)
+    | [_; "annotated-text-pointer"] -> ("annotated-text-pointer", annotated_text_pointer)
     | [_; "atomic-rmw-declared-width"] -> ("atomic-rmw-declared-width", atomic_rmw_declared_width)
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
     | [_; "native-format-module-dependencies"] ->

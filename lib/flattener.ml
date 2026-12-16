@@ -700,7 +700,17 @@ let rec parse_value ctx tok ~file ~lineno =
   let tok = String.trim tok in
   if tok = "" then
     trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"empty operand" ();
-  if tok.[0] = '"' then Text_lit (decode_string_literal ~file ~lineno tok)
+  if tok.[0] = '"' then begin
+    (* A text literal already denotes a pointer. Strip its explicit
+       pointer annotation outside the quotes, without rejoining any
+       of the bytes in the literal or applying a new conversion. *)
+    let literal =
+      match Util.split_ws ~quoted:true tok with
+      | [ literal; "as"; "ptr" ] -> literal
+      | _ -> tok
+    in
+    Text_lit (decode_string_literal ~file ~lineno literal)
+  end
   else if (Util.starts_with tok "&" || Util.starts_with tok "*")
           && Util.is_ident (String.trim (String.sub tok 1 (String.length tok - 1))) then begin
     let nm = String.trim (String.sub tok 1 (String.length tok - 1)) in
