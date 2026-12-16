@@ -101,6 +101,43 @@ entry:
     failwith "separate functions emitted the same assembler label"
 
 
+
+let ordinary_fallthrough () =
+  let m = parse {|@price(units: i64) -> i64:
+entry:
+    premium = sgt units, 0
+    br premium -> add_premium, add_standard
+add_premium:
+    !premium
+    subtotal = add units, 8
+    jmp total
+add_standard:
+    !premium
+    subtotal = add units, 4
+total:
+    amount = add subtotal, 1
+    return amount
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec until_label name seen = function
+    | label :: rest when String.starts_with ~prefix:".L" label &&
+                         String.ends_with ~suffix:("." ^ name ^ ":") label ->
+        (List.rev seen, String.sub label 0 (String.length label - 1), rest)
+    | line :: rest -> until_label name (line :: seen) rest
+    | [] -> failwith ("missing source label " ^ name)
+  in
+  let transfers = List.filter (fun line -> String.starts_with ~prefix:"j" line) in
+  let _, _, after_entry = until_label "entry" [] lines in
+  let entry, premium, after_premium = until_label "add_premium" [] after_entry in
+  let first, standard, after_standard = until_label "add_standard" [] after_premium in
+  let second, total, _ = until_label "total" [] after_standard in
+  if transfers entry <> ["jne " ^ premium; "jmp " ^ standard] ||
+     transfers first <> ["jmp " ^ total] || transfers second <> [] then
+    failwith "explicit and fallthrough paths must reach the same scalar continuation"
+
 let ordered_alias_signedness () =
   let m = parse {|@shift_values() -> i64:
 entry:
@@ -232,6 +269,7 @@ let () =
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "branch-ret-label"] -> ("branch-ret-label", branch_return_label)
     | [_; "scoped-source-labels"] -> ("scoped-source-labels", scoped_source_labels)
+    | [_; "ordinary-fallthrough"] -> ("ordinary-fallthrough", ordinary_fallthrough)
     | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
     | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)
     | [_; "stack-argument-alignment"] ->
