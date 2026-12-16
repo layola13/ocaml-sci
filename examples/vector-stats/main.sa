@@ -1,0 +1,107 @@
+@const SUM = utf8:"sum"
+@const MAX = utf8:"max"
+@const NEWLINE = utf8:"\n"
+
+@extern sys_argv(index: u64) -> ptr
+@extern strlen(&text: ptr) -> u64
+@extern memcmp(&left: ptr, &right: ptr, bytes: u64) -> i32
+@extern sa_growvec_new(element_bytes: u64, capacity: u64) -> ^ptr
+@extern sa_growvec_len(&vector: ptr) -> u64
+@extern sa_growvec_push(&vector: ptr, value: u64, element_bytes: u64) -> ptr
+@extern sa_growvec_data_ptr(&vector: ptr) -> &ptr
+@extern sa_growvec_free(^vector: ptr) -> i32
+@extern sa_fmt_i64_into(value: i64, base: u64, &output: ptr, capacity: u64, &length: ptr) -> i32
+@extern sa_print_bytes(&text: ptr, length: u64) -> void
+
+@parse_mode(&option: ptr) -> i64:
+entry:
+    length = call @strlen(&option)
+    same_length = eq length, 3
+    !length
+    br same_length -> compare, unsupported
+compare:
+    sum_difference = call @memcmp(&option, &SUM, 3)
+    max_difference = call @memcmp(&option, &MAX, 3)
+    is_sum = eq sum_difference, 0
+    is_max = eq max_difference, 0
+    sum_or_unsupported = ctsel is_sum, -1, 0
+    mode = ctsel is_max, sum_or_unsupported, 1
+    return mode
+unsupported:
+    return -1
+
+@summarize(&items: ptr, count: u64, use_max: i64) -> i64:
+entry:
+    index = 0
+    total = 0
+    peak = 0
+    jmp head
+head:
+    more = ult index, count
+    br more -> step, done
+step:
+    offset = mul index, 4
+    slot = ptr_add items, offset
+    item = load slot+0 as u32
+    !slot
+    total = add total, item
+    higher = ugt item, peak
+    peak = ctsel higher, peak, item
+    index = add index, 1
+    jmp head
+done:
+    result = ctsel use_max, total, peak
+    return result
+
+@write_number(value: i64) -> i32:
+entry:
+    digits = stack_alloc 16
+    length_slot = stack_alloc 8
+    store digits+0, 0 as u64
+    store digits+8, 0 as u64
+    store length_slot+0, 0 as u64
+    status = call @sa_fmt_i64_into(value, 10, &digits, 16, &length_slot)
+    length = load length_slot+0 as u64
+    !length_slot
+    formatted = eq status, 0
+    has_digits = ugt length, 0
+    fits = ule length, 16
+    count_ok = and has_digits, fits
+    ready = and formatted, count_ok
+    br ready -> print, output_error
+print:
+    call @sa_print_bytes(&digits, length)
+    call @sa_print_bytes(&NEWLINE, 1)
+    !digits
+    return 0
+output_error:
+    !digits
+    return 1
+
+@main() -> i32:
+entry:
+    argc = call @sys_argc()
+    one_option = eq argc, 2
+    br one_option -> select, usage
+select:
+    option = call @sys_argv(1)
+    mode = call @parse_mode(&option)
+    !option
+    valid = sge mode, 0
+    br valid -> calculate, usage
+calculate:
+    vector = call @sa_growvec_new(4, 8)
+    view = &mut vector
+    call @sa_growvec_push(&view, 12, 4)
+    call @sa_growvec_push(&view, 7, 4)
+    call @sa_growvec_push(&view, 23, 4)
+    count = call @sa_growvec_len(&view)
+    items = call @sa_growvec_data_ptr(&view)
+    value = call @summarize(&items, count, mode)
+    !items
+    !view
+    call @sa_growvec_free(^vector)
+    result = call @write_number(value)
+    return result
+usage:
+    return 2
