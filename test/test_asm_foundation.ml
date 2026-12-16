@@ -525,6 +525,54 @@ mismatch:
      not (List.for_all (fun slot -> List.mem ("mov rax, " ^ slot) rest) slots) then
     failwith "the caller must retain and read three independent integer frame slots"
 
+
+let readonly_utf8_bytes () =
+  let m = parse {|@const LABEL = utf8:"猫//A"
+@main() -> i32:
+entry:
+    base = &LABEL
+    index = 0
+    length = 6
+    total = 0
+    slashes = 0
+    jmp head
+head:
+    more = slt index, length
+    br more -> scan, done
+scan:
+    !more
+    current = ptr_add base, index
+    byte = load current+0 as u8
+    !current
+    is_slash = eq byte, 47
+    slashes = add slashes, is_slash
+    total = add total, byte
+    index = add index, 1
+    jmp head
+done:
+    !more
+    !base
+    total_ok = eq total, 701
+    slashes_ok = eq slashes, 2
+    ok = and total_ok, slashes_ok
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
+|} in
+  (match m.Syntax.consts with
+   | [{ Syntax.cname = "LABEL"; ckind = Syntax.Utf8; cbytes = "\231\140\171//A"; _ }] -> ()
+   | _ -> failwith "UTF-8 bytes and literal slashes must survive parsing");
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec has_constant = function
+    | "sa_const_LABEL:" :: {|.ascii "\347\214\253//A"|} :: _ -> true
+    | _ :: rest -> has_constant rest
+    | [] -> false
+  in
+  if not (has_constant lines && List.mem "movzx rax, byte ptr [rax]" lines) then
+    failwith "the read-only constant must retain its bytes and use an unsigned byte load"
+
 let stack_argument_alignment ~indirect () =
   let tables, addresses, calls, cleanup, first_fn, second_fn =
     if indirect then
@@ -609,6 +657,7 @@ let () =
     | [_; "local-module-sidecars"] -> ("local-module-sidecars", local_module_sidecars)
     | [_; "caller-integer-across-two-calls"] ->
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
+    | [_; "readonly-utf8-bytes"] -> ("readonly-utf8-bytes", readonly_utf8_bytes)
     | [_; "stack-argument-alignment"] ->
         ("stack-argument-alignment", stack_argument_alignment ~indirect:false)
     | [_; "indirect-stack-arguments"] ->
