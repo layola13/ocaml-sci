@@ -1,0 +1,50 @@
+@const POLICIES = vtable { double = @double_total, packaging = @add_packaging }
+
+@double_total(&row: ptr) -> i64:
+entry:
+    value = load row+0 as i64
+    !row
+    total = add value, value
+    return total
+
+@add_packaging(&row: ptr) -> i64:
+entry:
+    value = load row+0 as i64
+    !row
+    total = add value, 5
+    return total
+
+@apply_policy(&row: ptr, policy: i64) -> i64:
+entry:
+    use_double = eq policy, 0
+    offset = ctsel use_double, 8, 0
+    table = &POLICIES
+    slot = ptr_add table, offset
+    handler = load slot+0 as ptr
+    total = call_indirect handler(&row)
+    !handler
+    !slot
+    !table
+    !row
+    return total
+
+@main() -> i32:
+entry:
+    row = stack_alloc 8
+    store row+0, 21 as i64
+    first = call @apply_policy(&row, 0)
+    second = call @apply_policy(&row, 1)
+    unchanged = load row+0 as i64
+    !row
+    first_ok = eq first, 42
+    second_ok = eq second, 26
+    row_ok = eq unchanged, 21
+    results_ok = and first_ok, second_ok
+    ok = and results_ok, row_ok
+    !first
+    !second
+    br ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
