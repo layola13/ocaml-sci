@@ -1259,6 +1259,23 @@ entry:
   check expanded;
   expect_same_asm direct expanded
 
+let stringify_literal_bytes () =
+  let m = Flattener.parse_file "test/fixtures/stringify_literal_bytes/main.sa" in
+  ignore (Compile.verify m);
+  let literal = List.find (fun c ->
+    String.starts_with ~prefix:"__STRINGIFY_LIT_" c.Syntax.cname) m.Syntax.consts in
+  let expected = {|invoice("paid",  RATE)|} in
+  if literal.Syntax.cbytes <> expected then
+    failwith "STRINGIFY! must keep the source bytes, not the evaluated or rejoined expression";
+  let layout = Array.to_list m.Syntax.insts |> List.filter_map (fun i ->
+    match i.Syntax.body with
+    | Syntax.Store { base = "summary"; offset; value; ty } -> Some (offset, value, ty)
+    | _ -> None
+  ) in
+  if layout <> [ (0L, Syntax.Const_ref literal.Syntax.cname, Some Sa_types.Ptr);
+                 (8L, Syntax.Imm (Int64.of_int (String.length expected)), Some Sa_types.U64) ] then
+    failwith "STRINGIFY! must store the readonly pointer and byte length through the Slice layout"
+
 let annotated_text_pointer () =
   let m = Flattener.parse_file "test/fixtures/annotated_text_pointer/main.sa" in
   ignore (Compile.verify m);
@@ -1916,6 +1933,7 @@ let () =
         ("caller-integer-across-two-calls", caller_integer_across_two_calls)
     | [_; "quoted-store-operand"] -> ("quoted-store-operand", quoted_store_operand)
     | [_; "annotated-text-pointer"] -> ("annotated-text-pointer", annotated_text_pointer)
+    | [_; "stringify-literal-bytes"] -> ("stringify-literal-bytes", stringify_literal_bytes)
     | [_; "atomic-rmw-declared-width"] -> ("atomic-rmw-declared-width", atomic_rmw_declared_width)
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
     | [_; "native-format-module-dependencies"] ->

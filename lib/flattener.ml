@@ -2485,6 +2485,27 @@ let rec emit_lines ctx ~depth lines =
            in
            let handled =
              match name with
+             | "STRINGIFY!" when not (Hashtbl.mem ctx.macros name) ->
+                 (* Existing user-defined macros keep their ordinary path.
+                    Preserve the source text after the output register's
+                    comma; splitting the expression would lose its spelling. *)
+                 let (out_reg, raw_text) = Util.split_once_outside_quotes arg_text ',' in
+                 (match String.trim out_reg, Option.map String.trim raw_text with
+                  | dst, Some source when Util.is_ident dst && source <> "" ->
+                      let label =
+                        Printf.sprintf "__STRINGIFY_LIT_%d_%d"
+                          ln.lineno (List.length ctx.consts_rev)
+                      in
+                      emit_synth
+                        (Printf.sprintf "@const %s = hex:%s" label (hex_escape_bytes source));
+                      emit_synth
+                        (Printf.sprintf "store %s+Slice_ptr, &%s as ptr" dst label);
+                      emit_synth
+                        (Printf.sprintf "store %s+Slice_len, %d as u64" dst (String.length source));
+                      true
+                  | _ ->
+                      trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                        ~msg:"STRINGIFY! requires a destination register and source text" ())
              | "LINE!" | "COLUMN!" ->
                  (match args with
                   | [ out_reg ] ->

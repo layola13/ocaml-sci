@@ -1,0 +1,24 @@
+#def Slice_ptr = +0
+#def Slice_len = +8
+#def RATE = 99
+@extern memcmp(&left: ptr, &right: ptr, len: u64) -> i32
+@const EXPECTED = utf8:"invoice(\"paid\",  RATE)"
+
+@main() -> i32:
+entry:
+    summary = stack_alloc 16
+    EXPAND STRINGIFY! summary, invoice("paid",  RATE)
+    length = load summary+Slice_len as u64
+    len_ok = eq length, 22
+    br len_ok -> compare_label, mismatch
+compare_label:
+    text = load summary+Slice_ptr as ptr
+    same = call @memcmp(&text, &EXPECTED, 22)
+    exact = eq same, 0
+    br exact -> pass, mismatch
+pass:
+    !summary
+    return 0
+mismatch:
+    !summary
+    return 1
