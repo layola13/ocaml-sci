@@ -100,6 +100,38 @@ entry:
   if List.length definitions <> List.length (List.sort_uniq String.compare definitions) then
     failwith "separate functions emitted the same assembler label"
 
+
+let ordered_alias_signedness () =
+  let m = parse {|@shift_values() -> i64:
+entry:
+    value = -8
+    first = shr value, 1
+    !value
+    value = trunc 12 as u8
+    second = shr value, 1
+    !value
+    combined = add first, second
+    !first
+    !second
+    return combined
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec find_function = function
+    | "sa_f_shift_values:" :: body -> collect [] body
+    | _ :: rest -> find_function rest
+    | [] -> failwith "missing shift function in assembly"
+  and collect shifts = function
+    | [] | "sa_f_main:" :: _ -> List.rev shifts
+    | ("sar rax, cl" | "shr rax, cl" as shift) :: rest ->
+        collect (shift :: shifts) rest
+    | _ :: rest -> collect shifts rest
+  in
+  if find_function lines <> ["sar rax, cl"; "shr rax, cl"] then
+    failwith "a later scalar definition changed the earlier alias operation"
+
 let () =
   let name, run =
     match Array.to_list Sys.argv with
@@ -108,6 +140,7 @@ let () =
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "branch-ret-label"] -> ("branch-ret-label", branch_return_label)
     | [_; "scoped-source-labels"] -> ("scoped-source-labels", scoped_source_labels)
+    | [_; "ordered-alias-signedness"] -> ("ordered-alias-signedness", ordered_alias_signedness)
     | _ -> invalid_arg "choose a named ASM foundation test"
   in
   run ();

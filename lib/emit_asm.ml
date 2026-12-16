@@ -182,14 +182,19 @@ let emit_store ctx base offset value ty =
        emit ctx (Printf.sprintf "    mov %s, ecx" (mem_ref "rax" offset))
    | _ -> emit ctx (Printf.sprintf "    mov %s, rcx" (mem_ref "rax" offset)))
 
-let emit_op ctx dst op a b c target_ty =
+let integer_alias_uses_lhs = function
+  | Op_div | Op_rem | Op_gt | Op_lt | Op_shr -> true
+  | _ -> false
+
+let emit_op ctx ?lhs_at_use dst op a b c target_ty =
   let lhs_ty =
-    match a with
-    | Reg r ->
+    match lhs_at_use, a with
+    | Some ty, _ -> ty
+    | None, Reg r ->
         (match Hashtbl.find_opt ctx.reg_ty r with Some t -> t | None -> I64)
-    | Float_lit _ -> F64
-    | Const_ref _ | Text_lit _ -> Ptr
-    | Imm _ | Imm_u _ -> I64
+    | None, Float_lit _ -> F64
+    | None, (Const_ref _ | Text_lit _) -> Ptr
+    | None, (Imm _ | Imm_u _) -> I64
   in
   let unsigned_lhs =
     match lhs_ty with U8 | U16 | U32 | U64 -> true | _ -> false
@@ -604,8 +609,21 @@ let emit_function m fsig texts =
     | Imm _ | Imm_u _ -> I64
   in
   List.iter (fun prm -> set_ty prm.pname prm.pty) fsig.params;
+  (* In an ordinary straight-line scalar body, a later reuse of a
+     register cannot change the type at an earlier alias operation.
+     Keep the existing whole-body lookup for other bodies and operations. *)
+  let ordered_alias_types = Hashtbl.create 4 in
+  let ordered_scalar_body = ref
+    (lo < hi && (match m.insts.(hi - 1).body with Return _ -> true | _ -> false))
+  in
   for i = lo to hi - 1 do
-    match m.insts.(i).body with
+    let body = m.insts.(i).body in
+    (match body with
+     | Label _ when i = lo -> ()
+     | Assign _ | Op _ | Release _ -> ()
+     | Return _ when i = hi - 1 -> ()
+     | _ -> ordered_scalar_body := false);
+    match body with
     | Alloc { dst; _ } -> set_ty dst Ptr
     | Load { dst; ty; _ } -> set_ty dst ty
     | Atomic_load { dst; ty; _ } -> set_ty dst ty
@@ -618,6 +636,12 @@ let emit_function m fsig texts =
         set_ty dst (if find_const m src <> None then Ptr else ty_of_reg src)
     | Assign { dst; src } -> set_ty dst (value_ty_of src)
     | Op { dst; op; a; target_ty; _ } ->
+        (match a with
+         | Reg r when !ordered_scalar_body && integer_alias_uses_lhs op ->
+             (match Hashtbl.find_opt reg_ty r with
+              | Some ty when is_integer ty -> Hashtbl.replace ordered_alias_types i ty
+              | _ -> ())
+         | _ -> ());
         let rt =
           if op_is_float op && not (op_is_compare op) then
             (match op with
@@ -804,7 +828,10 @@ let emit_function m fsig texts =
          load_op ctx "rax" src;
          store_op ctx "rax" dst
      | Op { dst; op; a; b; c; target_ty } ->
-         emit_op ctx dst op a b c target_ty
+         let lhs_at_use =
+           if !ordered_scalar_body then Hashtbl.find_opt ordered_alias_types i else None
+         in
+         emit_op ctx ?lhs_at_use dst op a b c target_ty
      | Ptr_add { dst; base; off } ->
          load_op ctx "rax" (Reg base);
          load_op ctx "rcx" off;
