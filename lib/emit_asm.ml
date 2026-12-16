@@ -1863,8 +1863,11 @@ let emit_builtins m buf =
     e "    rep movsb";
     e "    ret"
   end;
-  if declared "memmove" && not (defined "memmove") then begin
-    e "memmove:";
+  let native_memmove = declared "memmove" && not (defined "memmove") in
+  let native_sa_mem_copy = declared "sa_mem_copy" && not (defined "sa_mem_copy") in
+  if native_memmove || native_sa_mem_copy then begin
+    if native_memmove then e "memmove:";
+    if native_sa_mem_copy then e "sa_mem_copy:";
     e "    mov rax, rdi";
     e "    mov rcx, rdx";
     e "    cmp rdi, rsi";
@@ -3144,7 +3147,9 @@ let emit_builtins m buf =
       e ".Lgv_alloc_raw_fail:";
       e "    xor eax, eax";
       e "    ret";
-      e "sa_mem_copy:";
+      (* Only the explicitly used overlap-safe helper shares memmove.
+         Keep the existing forward implementation for nonoverlapping calls. *)
+      if not native_sa_mem_copy then e "sa_mem_copy:";
       e "sa_mem_copy_nonoverlapping:";
       e "    mov rax, rdi";
       e "    test rdx, rdx";

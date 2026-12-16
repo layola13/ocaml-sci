@@ -1163,6 +1163,27 @@ let native_fmt_bool_into () =
     failwith "the four-argument boolean formatter must use its declared output slots"
 
 
+let native_record_copy () =
+  let m = Flattener.parse_file "test/fixtures/native_record_copy/main.sa" in
+  ignore (Compile.verify m);
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec move = function
+    | "sa_mem_copy:" :: "mov rax, rdi" :: "mov rcx, rdx" ::
+      "cmp rdi, rsi" :: "jbe .Lmemmove_fwd" :: _ -> true
+    | _ :: rest -> move rest
+    | [] -> false
+  in
+  let rec forward = function
+    | "sa_mem_copy_nonoverlapping:" :: "mov rax, rdi" :: "test rdx, rdx" :: _ -> true
+    | _ :: rest -> forward rest
+    | [] -> false
+  in
+  if not (move lines && forward lines &&
+          List.mem "call sa_mem_copy" lines &&
+          List.mem "call sa_mem_copy_nonoverlapping" lines) then
+    failwith "the declared overlap-safe and nonoverlapping helpers need distinct entries"
+
+
 let native_owned_growvec () =
   let m = Flattener.parse_file "test/fixtures/owned_growvec/main.sa" in
   ignore (Compile.verify m);
@@ -1680,6 +1701,7 @@ let () =
     | [_; "atomic-rmw-declared-width"] -> ("atomic-rmw-declared-width", atomic_rmw_declared_width)
     | [_; "signed-local-cmpxchg"] -> ("signed-local-cmpxchg", signed_local_cmpxchg)
     | [_; "native-fmt-bool-into"] -> ("native-fmt-bool-into", native_fmt_bool_into)
+    | [_; "native-record-copy"] -> ("native-record-copy", native_record_copy)
     | [_; "native-owned-growvec"] -> ("native-owned-growvec", native_owned_growvec)
     | [_; "native-module-borrow-source"] ->
         ("native-module-borrow-source", native_module_borrow_source)

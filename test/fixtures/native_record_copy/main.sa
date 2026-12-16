@@ -1,0 +1,32 @@
+@extern sa_mem_copy(&dest: ptr, &source: ptr, count: u64) -> void
+@extern sa_mem_copy_nonoverlapping(&dest: ptr, &source: ptr, count: u64) -> void
+
+@main() -> i32:
+entry:
+    records = stack_alloc 12
+    snapshot = stack_alloc 12
+    store records+0, 11 as u32
+    store records+4, 22 as u32
+    store records+8, 33 as u32
+    store snapshot+0, 0 as u32
+    store snapshot+4, 0 as u32
+    store snapshot+8, 0 as u32
+    second = ptr_add records, 4
+    call @sa_mem_copy(&second, &records, 8)
+    !second
+    call @sa_mem_copy_nonoverlapping(&snapshot, &records, 12)
+    first_record = load snapshot+0 as u32
+    second_record = load snapshot+4 as u32
+    third_record = load snapshot+8 as u32
+    !records
+    !snapshot
+    first_ok = eq first_record, 11
+    second_ok = eq second_record, 11
+    third_ok = eq third_record, 22
+    first_two_ok = and first_ok, second_ok
+    all_ok = and first_two_ok, third_ok
+    br all_ok -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1
