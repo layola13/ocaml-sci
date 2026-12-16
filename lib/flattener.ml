@@ -2255,6 +2255,16 @@ let rec emit_lines ctx ~depth lines =
     Trap.raise_report
       (Trap.make Trap.Macro_recursion_limit
          ~message:"macro expansion depth exceeded 256" ());
+  let constructed_names bindings body =
+    List.concat_map
+      (fun raw ->
+         let t = String.trim (Util.strip_comment raw) in
+         List.filter_map
+           (fun nm ->
+              if Util.contains nm "%" then Some (subst_params_map nm bindings) else None)
+           (raw_lhs_names t))
+      body
+  in
   let arr = Array.of_list lines in
   let n = Array.length arr in
   let i = ref 0 in
@@ -2284,34 +2294,27 @@ let rec emit_lines ctx ~depth lines =
              ~msg:"unterminated [REP] (missing [END_REP])" ();
        | Some stop ->
            let body = Array.sub arr (!i + 1) (stop - !i - 1) |> Array.to_list in
+           let raw_body = List.map (fun bl -> bl.text) body in
+           let nested =
+             depth > 0 ||
+             List.exists
+               (fun raw ->
+                  let t = Util.strip_comment raw in
+                  List.exists (starts_word t) ["[REP"; "[IF"; "EXPAND"])
+               raw_body
+           in
            for iter = 0 to count - 1 do
+             let bindings = [ ("i", string_of_int iter) ] in
              let subst_lines =
-               List.map
-                 (fun bl ->
-                    { bl with text = subst_params_map bl.text [ ("i", string_of_int iter) ] })
-                 body
+               List.map (fun bl -> { bl with text = subst_params_map bl.text bindings }) body
              in
-             let renamed =
-               List.map
-                 (fun bl -> { bl with text = bl.text })
-                 subst_lines
-             in
+             let expanded_text = List.map (fun bl -> bl.text) subst_lines in
+             (* The index placeholder identifies names intended to be visible
+                after expansion. Find it before it disappears; leave nested
+                expansion and binding behavior unchanged. *)
+             let names_from = if nested then expanded_text else raw_body in
              let renamed_texts =
-               hygiene_rename ctx
-                 ~exclude:
-                   (List.concat_map
-                      (fun bl ->
-                         let t = String.trim (Util.strip_comment bl.text) in
-                         let lhs_list = raw_lhs_names t
-                         in
-                         List.filter_map
-                           (fun nm ->
-                              if Util.contains nm "%" then
-                                Some (subst_params_map nm [ ("i", string_of_int iter) ])
-                              else None)
-                           lhs_list)
-                      renamed)
-                 (List.map (fun bl -> bl.text) renamed)
+               hygiene_rename ctx ~exclude:(constructed_names bindings names_from) expanded_text
              in
              let renamed_lines =
                List.map2 (fun bl tx -> { bl with text = tx }) subst_lines renamed_texts
@@ -2634,18 +2637,7 @@ let rec emit_lines ctx ~depth lines =
                   (* names constructed from %parameters (e.g.
                      [async_result_%id_%field]) are caller-visible
                      exports by design and must not be renamed *)
-                  List.concat_map
-                    (fun raw ->
-                       let t = String.trim (Util.strip_comment raw) in
-                       let lhs_list = raw_lhs_names t
-                       in
-                       List.filter_map
-                         (fun nm ->
-                            if Util.contains nm "%" then
-                              Some (subst_params_map nm bindings)
-                            else None)
-                         lhs_list)
-                    mac.mbody
+                  constructed_names bindings mac.mbody
                 in
                 let renamed = hygiene_rename ctx ~exclude subst_texts in
                 let new_lines =

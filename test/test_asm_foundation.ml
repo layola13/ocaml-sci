@@ -102,6 +102,42 @@ entry:
       when a <> "base" && b <> "base" && a <> b -> ()
   | _ -> failwith "module calls must preserve the callee and use independent macro locals"
 
+let repeat_constructed_scalar_names () =
+  let source body = {|@quote_components() -> i64:
+entry:
+    scratch = add 2, 7
+|} ^ body ^ {|    subtotal = add part0, part1
+    components = add subtotal, part2
+    total = add components, scratch
+    return total
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let repeated = parse (source {|    [REP 3]
+    scratch = add %i, 4
+    part%i = add scratch, 1
+    !scratch
+    [END_REP]
+|}) in
+  let expanded =
+    List.init 3 (fun i ->
+      Printf.sprintf "    tmp%d = add %d, 4\n    part%d = add tmp%d, 1\n    !tmp%d\n" i i i i i)
+    |> String.concat "" |> source |> parse
+  in
+  let parts = Array.to_list repeated.Syntax.insts |> List.filter_map (fun inst ->
+    match inst.Syntax.body with
+    | Syntax.Op { dst; a = Syntax.Reg local; _ } when String.starts_with ~prefix:"part" dst ->
+        Some (dst, local)
+    | _ -> None)
+  in
+  (match parts with
+   | [("part0", a); ("part1", b); ("part2", c)]
+     when List.for_all (fun n -> n <> "scratch") [a; b; c] &&
+          List.length (List.sort_uniq String.compare [a; b; c]) = 3 -> ()
+   | _ -> failwith "repetition must export constructed names but keep each scratch private");
+  expect_same_asm repeated expanded
+
 let branch_return_label () =
   let m = parse {|@main() -> i32:
 L_ENTRY:
@@ -1220,6 +1256,8 @@ let () =
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)
     | [_; "macro-delimiter-comments"] -> ("macro-delimiter-comments", macro_delimiter_comments)
+    | [_; "repeat-constructed-scalar-names"] ->
+        ("repeat-constructed-scalar-names", repeat_constructed_scalar_names)
     | [_; "branch-ret-label"] -> ("branch-ret-label", branch_return_label)
     | [_; "scoped-source-labels"] -> ("scoped-source-labels", scoped_source_labels)
     | [_; "ordinary-fallthrough"] -> ("ordinary-fallthrough", ordinary_fallthrough)
