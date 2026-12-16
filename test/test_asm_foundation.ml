@@ -402,6 +402,13 @@ entry:
     failwith "explicit zext and lshr must read the operand type at their own use"
 
 
+let sign_extension_of_unsigned_input () =
+  let m = Flattener.parse_file "test/fixtures/sign_extension_of_unsigned_input/main.sa" in
+  ignore (Compile.verify m);
+  if not (Util.contains (Emit_asm.emit_asm m)
+          "    mov rcx, 56\n    shl rax, cl\n    sar rax, cl\n") then
+    failwith "sext of a proved u8 must extend the source sign bit"
+
 let comparison_after_integer_extension () =
   let m = parse {|@dispatch_delta(units: i64, mode: i64) -> i64:
 entry:
@@ -2064,6 +2071,8 @@ let () =
     | [_; "block-local-integer-width"] -> ("block-local-integer-width", block_local_integer_width)
     | [_; "forward-join-integer-width"] -> ("forward-join-integer-width", forward_join_integer_width)
     | [_; "three-forward-predecessors"] -> ("three-forward-predecessors", three_forward_predecessors)
+    | [_; "sign-extension-of-unsigned-input"] ->
+        ("sign-extension-of-unsigned-input", sign_extension_of_unsigned_input)
     | [_; "copied-width-after-nested-join"] ->
         ("copied-width-after-nested-join", copied_width_after_nested_join)
     | [_; "selected-scalar-width"] -> ("selected-scalar-width", selected_scalar_width)

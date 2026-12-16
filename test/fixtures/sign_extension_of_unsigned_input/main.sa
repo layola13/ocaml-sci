@@ -1,0 +1,17 @@
+@decode_adjustment(raw: u8) -> i64:
+entry:
+    adjustment = sext raw as i64
+    return adjustment
+
+@main() -> i32:
+entry:
+    debit = call @decode_adjustment(200)
+    credit = call @decode_adjustment(35)
+    debit_ok = eq debit, -56
+    credit_ok = eq credit, 35
+    exact = and debit_ok, credit_ok
+    br exact -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

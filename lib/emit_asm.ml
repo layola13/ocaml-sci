@@ -262,8 +262,14 @@ let integer_word_type = function
   | _ -> I64
 
 let integer_op_uses_lhs_type = function
-  | Op_div | Op_rem | Op_gt | Op_lt | Op_shr | Op_lshr | Op_zext -> true
+  | Op_div | Op_rem | Op_gt | Op_lt | Op_shr | Op_lshr | Op_zext | Op_sext -> true
   | _ -> false
+
+let sign_extension_source_bits source target =
+  match source, target with
+  | (I8 | U8 | I16 | U16 | I32 | U32), (I16 | I32 | I64)
+    when prim_type_bits source < prim_type_bits target -> Some (prim_type_bits source)
+  | _ -> None
 
 let emit_op ctx ?lhs_at_use dst op a b c target_ty =
   let lhs_ty =
@@ -439,13 +445,22 @@ let emit_op ctx ?lhs_at_use dst op a b c target_ty =
        store_op ctx "rax" dst
    | Op_sext ->
        load_op ctx "rax" a;
-       (match target_ty with
-        | Some t when prim_type_bits t < 64 ->
-            let shift = 64 - prim_type_bits t in
-            emit ctx (Printf.sprintf "    mov rcx, %d" shift);
-            emit ctx "    shl rax, cl";
-            emit ctx "    sar rax, cl"
-        | _ -> ());
+       let proved_bits =
+         match lhs_at_use, target_ty with
+         | Some source, Some target -> sign_extension_source_bits source target
+         | _ -> None
+       in
+       (* A widening uses the source sign bit even for an unsigned local.
+          The legacy path is unchanged when that source was not proved. *)
+       let bits = match proved_bits, target_ty with
+         | Some bits, _ -> Some bits
+         | None, Some target when prim_type_bits target < 64 -> Some (prim_type_bits target)
+         | _ -> None
+       in
+       Option.iter (fun bits ->
+         emit ctx (Printf.sprintf "    mov rcx, %d" (64 - bits));
+         emit ctx "    shl rax, cl";
+         emit ctx "    sar rax, cl") bits;
        store_op ctx "rax" dst
    | Op_fptosi ->
        load_op ctx "rax" a;
@@ -934,7 +949,7 @@ let emit_function m fsig texts =
              (match Hashtbl.find_opt block_widths r with
               | Some (`Direct ty | `Local ty) when is_integer ty ->
                   Hashtbl.replace ordered_lhs_types i (ty, true)
-              | _ when !ordered_scalar_body ->
+              | _ when op <> Op_sext && !ordered_scalar_body ->
                   (match Hashtbl.find_opt reg_ty r with
                    | Some ty when is_integer ty -> Hashtbl.replace ordered_lhs_types i (ty, false)
                    | _ -> ())
@@ -990,11 +1005,8 @@ let emit_function m fsig texts =
                 It is not evidence for an edge or preservation across a call. *)
              (match source with
               | Some (`Direct src | `Local src)
-                when is_integer src && prim_type_bits src < prim_type_bits ty &&
-                     (op = Op_zext ||
-                      match src, ty with
-                      | (I8 | I16 | I32), (I16 | I32 | I64) -> true
-                      | _ -> false) ->
+                when (if op = Op_sext then Option.is_some (sign_extension_source_bits src ty)
+                      else is_integer src && prim_type_bits src < prim_type_bits ty) ->
                   Hashtbl.replace block_widths dst (`Local ty)
               | _ -> Hashtbl.remove block_widths dst)
          | _ ->
