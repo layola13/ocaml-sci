@@ -64,6 +64,20 @@ let nested_byte_constant () =
      || frame.Syntax.cbytes <> "ID!new." || frame.Syntax.vtable_slots <> [] then
     failwith "nested byte fields must compose in order without padding or relocation"
 
+let explicit_macro_rest () =
+  let m = Flattener.parse_file "test/fixtures/explicit_macro_rest/main.sa" in
+  ignore (Compile.verify m);
+  let calls = Array.to_list m.Syntax.insts |> List.filter_map (fun i ->
+    match i.Syntax.body with
+    | Syntax.Call { dst; func; args } ->
+        Some (dst, func, List.map (fun a -> a.Syntax.aval) args)
+    | _ -> None)
+  in
+  match calls with
+  | [(Some "pair_value", "decimal_pair", [Syntax.Imm 4L; Syntax.Imm 2L]);
+     (Some "marker_value", "marker", [])] -> ()
+  | _ -> failwith "the textual rest list did not preserve argument order or emptiness"
+
 let macro_delimiter_comments () =
   let source header_note end_note =
     "[MACRO] TOTAL %out, %input" ^ header_note ^ {|
@@ -1906,6 +1920,7 @@ let () =
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "nested-byte-constant"] -> ("nested-byte-constant", nested_byte_constant)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)
+    | [_; "explicit-macro-rest"] -> ("explicit-macro-rest", explicit_macro_rest)
     | [_; "macro-delimiter-comments"] -> ("macro-delimiter-comments", macro_delimiter_comments)
     | [_; "repeat-constructed-scalar-names"] ->
         ("repeat-constructed-scalar-names", repeat_constructed_scalar_names)

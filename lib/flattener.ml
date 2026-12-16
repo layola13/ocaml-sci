@@ -21,7 +21,7 @@ open Sa_types
 
 type line = { text : string; file : string; lineno : int }
 
-type macro = { mparams : string list; mbody : string list }
+type macro = { mparams : string list; mrest : string option; mbody : string list }
 
 type ctx = {
   seen : (string, bool) Hashtbl.t;
@@ -340,6 +340,24 @@ let strip_macro_param tok =
   done;
   String.sub tok 0 !n
 
+(* An explicit %name... binds the suffix of a macro invocation, not a
+   runtime varargs parameter. Keep the fixed parameter names ahead of it. *)
+let macro_params ln params =
+  let rec collect fixed = function
+    | [] -> (List.rev fixed, None)
+    | p :: rest ->
+        let name = strip_macro_param p in
+        if Util.starts_with p "%" && Util.ends_with name "..." then begin
+          let tail = String.sub name 0 (String.length name - 3) in
+          if rest <> [] || not (Util.is_ident tail) || List.mem tail fixed then
+            trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+              ~msg:"a macro rest parameter must be a unique final %name..." ();
+          (List.rev fixed, Some tail)
+        end
+        else collect (name :: fixed) rest
+  in
+  collect [] params
+
 let collect_macros ctx lines =
   let out = ref [] in
   let i = ref 0 in
@@ -361,7 +379,7 @@ let collect_macros ctx lines =
            trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
              ~msg:"[MACRO] requires a name" ();
        | name :: params ->
-           let params = List.map strip_macro_param params in
+           let params, mrest = macro_params ln params in
            let body = ref [] in
            let closed = ref false in
            incr i;
@@ -378,10 +396,11 @@ let collect_macros ctx lines =
            if not !closed then
              trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                ~msg:"unterminated [MACRO] (missing [END_MACRO])" ();
-           let new_mac = { mparams = params; mbody = List.rev !body } in
+           let new_mac = { mparams = params; mrest; mbody = List.rev !body } in
            (match Hashtbl.find_opt ctx.macros name with
             | Some old_mac
               when old_mac.mparams = new_mac.mparams &&
+                   old_mac.mrest = new_mac.mrest &&
                    old_mac.mbody = new_mac.mbody -> ()
             | Some _ ->
                 trap_at Trap.Duplicate_def ~file:ln.file ~lineno:ln.lineno
@@ -2683,8 +2702,11 @@ let rec emit_lines ctx ~depth lines =
                 let bindings =
                   let rec bind params args acc =
                     match (params, args) with
-                    | [], _ -> acc
-                    | [ p ], _ when List.length args > 1 ->
+                    | [], rest ->
+                        (match mac.mrest with
+                         | Some p -> (p, String.concat ", " rest) :: acc
+                         | None -> acc)
+                    | [ p ], _ when mac.mrest = None && List.length args > 1 ->
                         (p, String.concat ", " args) :: acc
                     | p :: ps, a :: ars -> bind ps ars ((p, a) :: acc)
                     | _ :: _, [] ->
@@ -2696,7 +2718,9 @@ let rec emit_lines ctx ~depth lines =
                 let sorted_names =
                   List.sort
                     (fun a b -> compare (String.length b) (String.length a))
-                    mac.mparams
+                    (match mac.mrest with
+                     | Some p -> mac.mparams @ [p]
+                     | None -> mac.mparams)
                 in
                 let subst_texts =
                   List.map (fun b -> subst_params_sorted b bindings sorted_names) mac.mbody

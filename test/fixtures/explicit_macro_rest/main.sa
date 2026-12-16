@@ -1,0 +1,32 @@
+// Text expansion only: both eventual calls have ordinary fixed signatures.
+[MACRO] APPLY %out, %fn, %args...
+    %out = call %fn(%args)
+[END_MACRO]
+
+@decimal_pair(tens: i64, ones: i64) -> i64:
+entry:
+    high = mul tens, 10
+    value = add high, ones
+    !high
+    return value
+
+@marker() -> i64:
+entry:
+    return 7
+
+@main() -> i32:
+entry:
+    EXPAND APPLY pair_value, @decimal_pair, 4, 2
+    EXPAND APPLY marker_value, @marker
+    diff = sub pair_value, marker_value
+    ok = eq diff, 35
+    !pair_value
+    !marker_value
+    !diff
+    br ok -> EXPECTED, UNEXPECTED
+EXPECTED:
+    !ok
+    return 0
+UNEXPECTED:
+    !ok
+    return 1
