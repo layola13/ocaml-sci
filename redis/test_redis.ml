@@ -14,4 +14,7 @@ let () =
  check "llen" (Store.exec ["LLEN";"l"] = Resp.Int 2L);
  check "sadd" (Store.exec ["SADD";"s";"x";"x"] = Resp.Int 1L);
  check "type" (Store.exec ["TYPE";"h"] = Resp.Simple "hash");
+ check "zadd" (Store.exec ["ZADD";"z";"1.5";"m"] = Resp.Int 1L);
+ check "zscore" (Store.exec ["ZSCORE";"z";"m"] = Resp.Bulk (Some "1.5"));
+ check "decr" (Store.exec ["DECR";"n"] = Resp.Int 1L);
  print_endline "redis tests OK"
