@@ -160,8 +160,9 @@ MIN(col)/MAX(col)/AVG(col) 写全形、不引别名，value 为
 其 int SUM 溢出 query/exec 均报错 1。聚合值为 NULL/NaN
 或比较值为 NULL/NaN 时该组永不通过（任何算子，含 !=）；
 无 GROUP BY 且无聚合项的 HAVING、SELECT * 带 HAVING、
-别名引用、第二条件、HAVING 在 GROUP BY 前、未知列均
-prepare/query 报错 1。ORDER BY/LIMIT 可组合，
+别名引用、HAVING 在 GROUP BY 前、未知列均
+prepare/query 报错 1（当时第二条件报错，单元 26 起
+两条件）。ORDER BY/LIMIT 可组合，
 query_json/step_json 产过滤后的组行）、
 sqlite DISTINCT 最小形（单元 15，interp 与 ASM 同语义：
 SELECT DISTINCT col[, ...] 与 SELECT DISTINCT * 整行去重，
@@ -284,6 +285,19 @@ SELECT（ORDER BY/LIMIT/GROUP BY 组合）、UPDATE、DELETE
 条件/三条件、括号无外侧条件、未闭合括号、未知列
 （任一条件）均 prepare/query/exec 报错 1 且 out 槽
 清零）、
+sqlite HAVING 两条件（单元 26，interp 与 ASM 同语义：
+HAVING agg op value 可再以 AND/OR 连接第二条件
+agg op value，两侧聚合均写全形、不引别名、可为不同
+聚合/列，value 为字面量或 ? 参数按书写顺序绑定
+（WHERE 参数在前）；GROUP BY 后与纯聚合（WHERE 后）
+均支持，与 WHERE/ORDER BY/LIMIT 可组合。NULL/NaN
+聚合或比较值使该条件为未知，三值逻辑：AND 两侧皆
+真才通过、OR 任一侧真即通过（未知与假组合均不
+通过）；两侧聚合恒求值，任一 int SUM 溢出即使另一
+侧已决定仍 query/exec 报错 1。第三条件、任一侧别名
+引用/未知列/坏形、无聚合查询的 HAVING 均
+prepare/query/exec 报错 1 且 out 槽清零，
+query_json/step_json 产过滤后的组行）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

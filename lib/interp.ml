@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-25),
+(* Bounded in-memory sqlite engine (db segment units 5-26),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 4 columns, <= 16 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -484,11 +484,17 @@ type my_result = {
    a real (or text/blob, counted as 0.0) input makes it real,
    integer SUM overflow is SQLITE_ERROR; MIN/MAX skip
    NULL/NaN and compare in SQLite type order.  An aggregate
-   query may add HAVING agg op value (single condition, the
-   aggregate written out, never an alias; value a literal or
-   ? parameter) after GROUP BY, or after WHERE for a pure
-   aggregate; groups whose aggregate is NULL/NaN (or whose
-   comparison value is) never pass, any operator.  HAVING
+   query may add HAVING agg op value, optionally joined by
+   AND/OR to a second such condition (aggregates written
+   out, never aliases, and may differ; values literals or
+   ? parameters in written order) after GROUP BY, or after
+   WHERE for a pure aggregate; a condition whose aggregate
+   is NULL/NaN (or whose comparison value is) is unknown
+   (three-valued: AND passes only when both are true, OR
+   when either is true, so a single condition never passes
+   on NULL/NaN, any operator).  Both aggregates are always
+   evaluated, so an integer SUM overflow errors even when
+   the other condition already decides.  HAVING
    without GROUP BY and without an aggregate item, or on
    SELECT *, is SQLITE_ERROR.  SELECT DISTINCT cols (or
    DISTINCT-star) dedups whole result rows, first occurrence
@@ -567,10 +573,12 @@ type sqlite_item =
   | Sq_item_col of string * string option
   | Sq_item_agg of sqlite_agg * string option
 
-(* HAVING: one aggregate comparison; the aggregate is written
-   out (alias references are not accepted). *)
+(* HAVING: one aggregate comparison, optionally AND/OR
+   (bool true = OR) a second; aggregates are written out
+   (alias references are not accepted). *)
+type sqlite_having_cond = sqlite_agg * sqlite_op * sqlite_value
 type sqlite_having =
-  (sqlite_agg * sqlite_op * sqlite_value) option
+  (sqlite_having_cond * (bool * sqlite_having_cond) option) option
 
 type sqlite_parsed =
   | Sq_create of bool * string * string list
@@ -1035,12 +1043,21 @@ let sq_parse (sql : string) : sqlite_parsed =
       in
       let having =
         if accept_kw "HAVING" then begin
-          let w = name () in
-          expect_char '(';
-          let agg = agg_call w in
-          let op = where_op () in
-          let v = value () in
-          Some (agg, op, v)
+          let cond () =
+            let w = name () in
+            expect_char '(';
+            let agg = agg_call w in
+            let op = where_op () in
+            let v = value () in
+            (agg, op, v)
+          in
+          let first = cond () in
+          let second =
+            if accept_kw "AND" then Some (false, cond ())
+            else if accept_kw "OR" then Some (true, cond ())
+            else None
+          in
+          Some (first, second)
         end else None
       in
       let (order, limit, offset) = opt_order_limit () in
@@ -1424,14 +1441,18 @@ let sq_validate db = function
            if distinct && agg_query then raise (Sq_error 1);
            (match having with
             | None -> ()
-            | Some (agg, _, _) ->
+            | Some (first, second) ->
                 if not agg_query then raise (Sq_error 1);
-                (match agg with
-                 | Sq_count_star -> ()
-                 | Sq_count c | Sq_sum c | Sq_min c
-                 | Sq_max c | Sq_avg c ->
-                     if sq_col_index t c = None then
-                       raise (Sq_error 1)));
+                let check_agg (agg, _, _) =
+                  match agg with
+                  | Sq_count_star -> ()
+                  | Sq_count c | Sq_sum c | Sq_min c
+                  | Sq_max c | Sq_avg c ->
+                      if sq_col_index t c = None then
+                        raise (Sq_error 1)
+                in
+                check_agg first;
+                Option.iter (fun (_, c) -> check_agg c) second);
            (match group with
             | Some g ->
                 if sq_col_index t g = None then
@@ -1758,19 +1779,33 @@ let sq_select db binds = function
                      place acc)
                   [] filtered
           in
-          (* HAVING: NULL/NaN aggregate or value never passes *)
+          (* HAVING: a NULL/NaN aggregate or value makes its
+             condition unknown; AND passes only when both
+             conditions are true, OR when either is true
+             (unknown counts as not true in both, which is
+             exactly the three-valued pass set).  Both
+             aggregates are evaluated unconditionally, so a
+             SUM overflow errors even if one side decides. *)
           let groups =
             match having with
             | None -> groups
-            | Some (agg, op, v) ->
+            | Some (first, second) ->
+                let cond_true rows (agg, op, v) =
+                  match
+                    sq_cell_cmp (agg_cell agg rows)
+                      (sq_resolve binds v)
+                  with
+                  | None -> false
+                  | Some cmp -> sq_op_matches op cmp
+                in
                 List.filter
                   (fun (_, rows) ->
-                     match
-                       sq_cell_cmp (agg_cell agg rows)
-                         (sq_resolve binds v)
-                     with
-                     | None -> false
-                     | Some cmp -> sq_op_matches op cmp)
+                     let a = cond_true rows first in
+                     match second with
+                     | None -> a
+                     | Some (is_or, c) ->
+                         let b = cond_true rows c in
+                         if is_or then a || b else a && b)
                   groups
           in
           let order_item =
