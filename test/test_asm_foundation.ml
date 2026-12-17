@@ -1850,6 +1850,18 @@ let native_decimal_prefix_rounding () =
   then failwith "the public decimal parser must produce its rounded binary64 result"
 
 
+let native_fixed_f64_output () =
+  let m = Flattener.parse_file "test/fixtures/native_fixed_f64_output/main.sa" in
+  ignore (Compile.verify m);
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  let has = fun line -> List.mem line lines in
+  if not (has "call .Locf_shortest" && has "call .Lfmt_checked_into" &&
+          has ".Locf_placeholder:" && has "cmp rax, 347" && has "cmp rdx, 256") ||
+     List.length (List.filter (String.equal "call sa_fmt_f64_into") lines) <> 6 ||
+     has ".Lsa_fmt_f64_core:" then
+    failwith "public fixed f64 output must use the shortest decimal and both capacity checks"
+
+
 let native_integer_checked_output () =
   let m = Flattener.parse_file "test/fixtures/native_integer_checked_output/main.sa" in
   ignore (Compile.verify m);
@@ -2563,6 +2575,7 @@ let () =
         ("native-std-fmt-bool-contract", native_std_fmt_bool_contract)
     | [_; "native-fmt-bytes-sizing"] ->
         ("native-fmt-bytes-sizing", native_fmt_bytes_sizing)
+    | [_; "native-fixed-f64-output"] -> ("native-fixed-f64-output", native_fixed_f64_output)
     | [_; "native-integer-checked-output"] ->
         ("native-integer-checked-output", native_integer_checked_output)
     | [_; "native-decimal-prefix-rounding"] ->

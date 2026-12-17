@@ -11550,6 +11550,19 @@ let emit_builtins m buf =
               return_fallible = false; is_variadic = false; _ } -> pty = value_ty
      | _ -> false)
   in
+  let checked_f64_into =
+    needs_native_helper "sa_fmt_f64_into" &&
+    (match find_sig m "sa_fmt_f64_into" with
+     | Some { fkind = External;
+              params = [{ pty = F64; pcap = By_value; pnominal = None; _ };
+                        { pty = U32; pcap = By_value; pnominal = None; _ };
+                        { pty = Ptr; pcap = By_value; pnominal = None; _ };
+                        { pty = U64; pcap = By_value; pnominal = None; _ };
+                        { pty = Ptr; pcap = Borrow; pnominal = None; _ }];
+              return_ty = I32; return_cap = None; return_nominal = None;
+              return_fallible = false; is_variadic = false; _ } -> true
+     | _ -> false)
+  in
   let checked_i64 = checked_int_into "sa_fmt_i64_into" I64 in
   let checked_u64 = checked_int_into "sa_fmt_u64_into" U64 in
   if checked_i64 then begin
@@ -11715,7 +11728,8 @@ let emit_builtins m buf =
     e "    test rdi, rdi";
     e "    jz .Lfmt_checked_into_invalid"
   end;
-  if bytes_into || checked_i64 || checked_u64 || bool_into_layout = Some `Canonical then begin
+  if bytes_into || checked_i64 || checked_u64 || checked_f64_into ||
+     bool_into_layout = Some `Canonical then begin
     (* RDI/RSI hold the completed bytes, RDX/RCX describe the output,
        and R8 is the optional size result. Like writeFormattedInto,
        this returns the required size even when no payload is copied. *)
@@ -30172,7 +30186,7 @@ e ".Lmp_fin_fail1:";
   if declared "sa_std_compress_buffer_len" && not (defined "sa_std_compress_buffer_len") then begin e "sa_std_compress_buffer_len:"; e "    test rdi, rdi"; e "    jz .Lcomp_blen_zero"; e "    mov rax, [rdi]"; e "    ret"; e ".Lcomp_blen_zero:"; e "    xor eax, eax"; e "    ret" end;
   if declared "sa_std_compress_buffer_free" && not (defined "sa_std_compress_buffer_free") then begin e "sa_std_compress_buffer_free:"; e "    xor eax, eax"; e "    ret" end;
   let native_f64 = needs_native_helper "sa_fmt_f64" in
-  let native_f64_into = needs_native_helper "sa_fmt_f64_into" in
+  let native_f64_into = needs_native_helper "sa_fmt_f64_into" && not checked_f64_into in
   let native_f64_shortest = needs_native_helper "sa_fmt_f64_shortest" in
   let native_f64_shortest_into = needs_native_helper "sa_fmt_f64_shortest_into" in
   (* Bear's native data/HTTP paths also use the private shortest core;
@@ -30248,6 +30262,7 @@ e ".Lmp_fin_fail1:";
     e "    add rsp, 128";
     e "    ret"
   end;
+  if checked_f64_into then Emit_fmt_f64_into.emit e;
   if native_f64_into then begin
     e "sa_fmt_f64_into:";
     e "    sub rsp, 128";

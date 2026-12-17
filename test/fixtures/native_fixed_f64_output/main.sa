@@ -1,0 +1,63 @@
+// Exact finite decimal outputs of the public caller-buffer API.
+@const ROUND_UP = utf8:"2.68"
+@const NEGATIVE = utf8:"-1.3"
+@const PADDED = utf8:"0.10000000000000000000"
+@const CARRY = utf8:"1000"
+@const WIDE = utf8:"100000000000000000000.0"
+
+@extern sa_fmt_f64_into(value: f64, precision: u32, out: ptr, out_cap: u64, &out_len: ptr) -> i32
+@extern memcmp(&left: ptr, &right: ptr, bytes: u64) -> i32
+
+@main() -> i32:
+entry:
+    scratch = stack_alloc 32
+    size = stack_alloc 8
+    store scratch+0, 117 as u64
+    store size+0, 0 as u64
+    query = call @sa_fmt_f64_into(2.675, 2, &scratch, 0, &size)
+    query_len = load size+0 as u64
+    original = load scratch+0 as u64
+    up = call @sa_fmt_f64_into(2.675, 2, &scratch, 32, &size)
+    up_len = load size+0 as u64
+    up_diff = call @memcmp(&scratch, &ROUND_UP, 4)
+    negative = call @sa_fmt_f64_into(-1.25, 1, &scratch, 32, &size)
+    neg_len = load size+0 as u64
+    neg_diff = call @memcmp(&scratch, &NEGATIVE, 4)
+    padded = call @sa_fmt_f64_into(0.1, 20, &scratch, 32, &size)
+    pad_len = load size+0 as u64
+    pad_diff = call @memcmp(&scratch, &PADDED, 22)
+    carry = call @sa_fmt_f64_into(999.5, 0, &scratch, 32, &size)
+    carry_len = load size+0 as u64
+    carry_diff = call @memcmp(&scratch, &CARRY, 4)
+    wide = call @sa_fmt_f64_into(1e20, 1, &scratch, 32, &size)
+    wide_len = load size+0 as u64
+    wide_diff = call @memcmp(&scratch, &WIDE, 23)
+    !size
+    !scratch
+    query_ok = eq query_len, 4
+    untouched = eq original, 117
+    lens_a = eq up_len, 4
+    lens_b = eq neg_len, 4
+    lens_c = eq pad_len, 22
+    lens_d = eq carry_len, 4
+    lens_e = eq wide_len, 23
+    lens_ab = and lens_a, lens_b
+    lens_cd = and lens_c, lens_d
+    lens_de = and lens_cd, lens_e
+    lens = and lens_ab, lens_de
+    bytes_a = or up_diff, neg_diff
+    bytes_b = or pad_diff, carry_diff
+    bytes_c = or bytes_a, bytes_b
+    bytes = or bytes_c, wide_diff
+    statuses_a = or query, up
+    statuses_b = or negative, padded
+    statuses_c = or carry, wide
+    statuses_d = or statuses_a, statuses_b
+    statuses = or statuses_c, statuses_d
+    combined = or statuses, bytes
+    matching = eq combined, 0
+    q = and query_ok, untouched
+    writes = and matching, lens
+    all = and q, writes
+    status = sub 1, all
+    return status
