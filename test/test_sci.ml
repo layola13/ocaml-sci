@@ -84260,6 +84260,2691 @@ L_E:
     !slot
     return fv2
 |}) 2 "";
+  (* http_server whole-family expansion (IO backbone):
+     54 names core-mirrored over the shared next_handle
+     counter (base 100000) with server/req/resp/ws tables;
+     synchronous serve_threaded handler inline.  Differential
+     vs interpreter on loopback: core_http_server (283
+     checks), core_http_server_ws (222), core_http_server_err
+     (50). *)
+  run_case "core_http_server" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HOST = utf8:"127.0.0.1"
+@const REQ1 = utf8:"POST /p?q=1 HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nX-Test:  hello \r\n\r\nhello"
+@const REQ2 = utf8:"GET /s HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
+@const REQ3 = utf8:"GET /h HTTP/1.1\r\nHost: x\r\n\r\n"
+@const REQ4 = utf8:"GET /n HTTP/1.1\r\nHost: x\r\n\r\n"
+@const XT = utf8:"X-Test"
+@const XMISS = utf8:"X-Miss"
+@const XA = utf8:"X-A"
+@const BV = utf8:"b"
+@const CT = utf8:"Content-Type"
+@const CL = utf8:"Content-Length"
+@const BADN = utf8:"Bad Name"
+@const TP = utf8:"text/plain"
+@const HI = utf8:"hi"
+@const AB = utf8:"ab"
+@const CDE = utf8:"cde"
+@const BODY4 = utf8:"body4"
+@extern sa_http_server_new(out: ptr) -> i32
+@extern sa_http_server_new_v2(out: ptr) -> i32
+@extern sa_http_server_start(h: u64, host: ptr, hlen: u64, port: u64) -> i32
+@extern sa_http_server_start_v2(h: u64, host: ptr, hlen: u64, port: u64) -> i32
+@extern sa_http_server_accept(h: u64, out: ptr) -> i32
+@extern sa_http_server_accept_v2(h: u64, timeout: i64, out: ptr) -> i32
+@extern sa_http_server_try_ready_v2(h: u64, timeout: i64, out: ptr) -> i32
+@extern sa_http_server_req_get_method(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_path(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_target_v2(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_query_v2(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_header(h: u64, k: ptr, klen: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_body(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_peer_addr_v2(h: u64, buf: ptr, cap: i64, outl: ptr, outp: ptr) -> i32
+@extern sa_http_server_req_free(h: u64) -> i32
+@extern sa_http_server_req_free_v2(h: u64) -> i32
+@extern sa_http_server_resp_stream_new(h: u64, status: i64, out: ptr) -> i32
+@extern sa_http_server_resp_stream_new_v2(h: u64, status: i64, out: ptr) -> i32
+@extern sa_http_server_resp_new(h: u64, status: i64, out: ptr) -> i32
+@extern sa_http_server_resp_new_v2(h: u64, status: i64, out: ptr) -> i32
+@extern sa_http_server_resp_add_header_v2(h: u64, n: ptr, nlen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_server_resp_stream_add_header_v2(h: u64, n: ptr, nlen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_server_resp_send_head_v2(h: u64, clen: i64) -> i32
+@extern sa_http_server_resp_set_content_type(h: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_server_resp_stream_write(h: u64, b: ptr, blen: i64) -> i32
+@extern sa_http_server_resp_stream_write_v2(h: u64, b: ptr, blen: i64) -> i32
+@extern sa_http_server_resp_stream_flush(h: u64) -> i32
+@extern sa_http_server_resp_stream_flush_v2(h: u64) -> i32
+@extern sa_http_server_resp_stream_end(h: u64) -> i32
+@extern sa_http_server_resp_stream_end_v2(h: u64) -> i32
+@extern sa_http_server_resp_send(h: u64, b: ptr, blen: i64) -> i32
+@extern sa_http_server_resp_send_v2(h: u64, b: ptr, blen: i64) -> i32
+@extern sa_http_server_resp_send_file_v2(h: u64, fd: i64, off: i64, count: i64, flags: i64, out: ptr) -> i32
+@extern sa_http_server_resp_stream_free(h: u64) -> i32
+@extern sa_http_server_resp_stream_free_v2(h: u64) -> i32
+@extern sa_http_server_resp_free(h: u64) -> i32
+@extern sa_http_server_resp_free_v2(h: u64) -> i32
+@extern sa_http_server_hist_v2(h: u64, seg: u64, bucket: u64) -> i64
+@extern sa_http_server_hist_reset_v2(h: u64) -> i32
+@extern sa_http_server_free(h: u64) -> i32
+@extern sa_http_server_free_v2(h: u64) -> i32
+@extern sa_http_server_set_max_body_bytes(h: u64, maxb: i64) -> i32
+@extern sa_http_server_stop_serving(h: u64) -> i32
+@extern sa_http_server_serve_threaded(h: u64, nt: u64, *handler: ptr, ctx: ptr, maxr: i64) -> i32
+@extern sa_http_server_websocket_upgrade(h: u64, out: ptr) -> i32
+@extern sa_http_server_websocket_upgrade_v2(h: u64, out: ptr) -> i32
+@extern sa_http_server_websocket_read(h: u64, maxlen: i64, outop: ptr, outp: ptr, outl: ptr) -> i32
+@extern sa_http_server_websocket_read_v2(h: u64, maxlen: i64, outop: ptr, outp: ptr, outl: ptr) -> i32
+@extern sa_http_server_websocket_write(h: u64, op: i64, b: ptr, blen: i64, out: ptr) -> i32
+@extern sa_http_server_websocket_write_v2(h: u64, op: i64, b: ptr, blen: i64, out: ptr) -> i32
+@extern sa_http_server_websocket_poll_v2(h: u64, interests: i64, timeout: i64, out: ptr) -> i32
+@extern sa_http_server_websocket_close_v2(h: u64, code: i64, reason: ptr, rlen: i64) -> i32
+@extern sa_http_server_websocket_free(h: u64) -> i32
+@extern sa_http_server_websocket_free_v2(h: u64) -> i32
+@extern sa_std_net_tcp_connect(h: ptr, hlen: u64, port: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i32
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    buf = alloc 1024
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_http_server_new_v2(zp)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_new_v2(slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100000)
+    cnt = add cnt, c
+    !c
+    !v
+    srv = load slot+0 as u64
+    r = call @sa_http_server_new(slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100001)
+    cnt = add cnt, c
+    !c
+    !v
+    srv2 = load slot+0 as u64
+    r = call @sa_http_server_hist_v2(srv, 0, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_hist_reset_v2(srv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_hist_reset_v2(424242)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_set_max_body_bytes(srv, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_set_max_body_bytes(srv, 1024)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_set_max_body_bytes(srv, 1073741825)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_set_max_body_bytes(424242, 10)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_start_v2(424242, &HOST, 9, 39411)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_start_v2(srv, &HOST, 0, 39411)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_start_v2(srv, &HOST, 9, 39411)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_start_v2(srv2, &HOST, 9, 39411)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_start(srv2, &HOST, 9, 39411)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_http_server_try_ready_v2(srv, 100, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_try_ready_v2(srv, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_accept_v2(srv, 50, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_accept_v2(srv, 0, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect(&HOST, 9, 39411, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    cl = load slot+0 as u64
+    r = call @sa_std_net_tcp_stream_write(cl, &REQ1, 74, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 74)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_accept_v2(srv, 1000, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100002)
+    cnt = add cnt, c
+    !c
+    !v
+    req = load slot+0 as u64
+    r = call @sa_http_server_req_get_method(req, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 84)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_server_req_get_path(req, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 112)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_server_req_get_target_v2(req, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 63)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 113)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 61)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 49)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_server_req_get_query_v2(req, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 113)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 61)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 49)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_server_req_get_header(req, &XT, 6, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 111)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_server_req_get_header(req, &XMISS, 6, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_get_body(req, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 111)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_server_req_peer_addr_v2(req, buf, 64, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 5, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 6, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 7, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 8, 49)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u32
+    c = call @chkge(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_req_peer_addr_v2(req, buf, 4, slot, slot2)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    r = call @sa_http_server_req_peer_addr_v2(424242, buf, 64, slot, slot2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_http_server_resp_new_v2(req, 99, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_resp_new_v2(req, 200, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100003)
+    cnt = add cnt, c
+    !c
+    !v
+    resp = load slot+0 as u64
+    r = call @sa_http_server_resp_add_header_v2(resp, &XA, 3, &BV, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_add_header_v2(resp, &CL, 14, &BV, 1)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_add_header_v2(resp, &BADN, 8, &BV, 1)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_add_header_v2(resp, &CT, 12, &TP, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_send_v2(resp, &HI, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_send_v2(resp, &HI, 2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_add_header_v2(resp, &XA, 3, &BV, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_write_v2(resp, &HI, 2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read(cl, buf, 1024, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 93)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 5, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 6, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 7, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 8, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 9, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 10, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 11, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 12, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 13, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 14, 75)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 15, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 16, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 17, 67)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 18, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 19, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 83, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 84, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 85, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 86, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 87, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 88, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 89, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 90, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 91, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 92, 105)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_close(cl)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_free_v2(req)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_free_v2(req)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_free(req)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_free_v2(resp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_free_v2(resp)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect(&HOST, 9, 39411, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    cl = load slot+0 as u64
+    r = call @sa_std_net_tcp_stream_write(cl, &REQ2, 60, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_accept(srv, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100004)
+    cnt = add cnt, c
+    !c
+    !v
+    req = load slot+0 as u64
+    r = call @sa_http_server_req_get_body(req, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 99)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_server_req_get_query_v2(req, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_resp_stream_new_v2(req, 201, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100005)
+    cnt = add cnt, c
+    !c
+    !v
+    resp = load slot+0 as u64
+    r = call @sa_http_server_resp_stream_add_header_v2(resp, &XA, 3, &BV, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_write(resp, &AB, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_flush_v2(resp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_write_v2(resp, &CDE, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_end_v2(resp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_end_v2(resp)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_flush(resp)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read(cl, buf, 1024, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 99)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 5, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 6, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 7, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 8, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 9, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 10, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 11, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 12, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 13, 67)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 14, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 15, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 16, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 17, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 18, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 19, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 89, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 90, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 91, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 92, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 93, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 94, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 95, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 96, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 97, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 98, 10)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_close(cl)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_free(req)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_free(resp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_free_v2(resp)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect(&HOST, 9, 39411, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    cl = load slot+0 as u64
+    r = call @sa_std_net_tcp_stream_write(cl, &REQ3, 28, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_accept_v2(srv, 1000, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    req = load slot+0 as u64
+    r = call @sa_http_server_resp_new_v2(req, 404, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    resp = load slot+0 as u64
+    r = call @sa_http_server_resp_send_head_v2(resp, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_send_head_v2(resp, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read(cl, buf, 1024, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 5, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 6, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 7, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 8, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 9, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 10, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 11, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 12, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 13, 78)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 14, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 15, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 16, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 17, 70)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 18, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 19, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 54, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 55, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 56, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 57, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 58, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 59, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 60, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 61, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 62, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 63, 10)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_close(cl)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_free_v2(req)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_free(resp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect(&HOST, 9, 39411, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    cl = load slot+0 as u64
+    r = call @sa_std_net_tcp_stream_write(cl, &REQ4, 28, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_accept_v2(srv, 1000, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    req = load slot+0 as u64
+    r = call @sa_http_server_resp_new(req, 200, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    resp = load slot+0 as u64
+    r = call @sa_http_server_resp_set_content_type(resp, &TP, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_write(resp, &BODY4, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_flush(resp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_end(resp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read(cl, buf, 1024, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 69)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 5, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 6, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 7, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 8, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 9, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 10, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 11, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 12, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 13, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 14, 75)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 15, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 16, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 17, 67)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 18, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 19, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 59, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 60, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 61, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 62, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 63, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 64, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 65, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 66, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 67, 121)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 68, 52)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_close(cl)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_free_v2(req)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_free_v2(resp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_stop_serving(srv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_stop_serving(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_free_v2(srv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_free_v2(srv)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_free(srv)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_hist_reset_v2(srv)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_free(srv2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !slot
+    !slot2
+    !slot3
+    !buf
+    done = eq cnt, 283
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_http_server_ws" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HOST = utf8:"127.0.0.1"
+@const WSREQ = utf8:"GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+@const PLAINREQ = utf8:"GET / HTTP/1.1\r\nHost: x\r\n\r\n"
+@const SERVEREQ = utf8:"GET /t HTTP/1.1\r\nHost: x\r\n\r\n"
+@const FILEREQ = utf8:"GET /f HTTP/1.1\r\nHost: x\r\n\r\n"
+@const WSFRAMES = utf8:"\x89\x80\x01\x02\x03\x04\x81\x82\x01\x02\x03\x04Ik"
+@const WSFRAG = utf8:"\x01\x81\x05\x06\x07\x08d\x80\x81\x05\x06\x07\x08g"
+@const YO = utf8:"yo"
+@const BYE = utf8:"bye"
+@const NO = utf8:"no"
+@const SFNAME = utf8:"sa_c_http_sf.txt"
+@const SFDATA = utf8:"filedata"
+@extern sa_http_server_new(out: ptr) -> i32
+@extern sa_http_server_new_v2(out: ptr) -> i32
+@extern sa_http_server_start(h: u64, host: ptr, hlen: u64, port: u64) -> i32
+@extern sa_http_server_start_v2(h: u64, host: ptr, hlen: u64, port: u64) -> i32
+@extern sa_http_server_accept(h: u64, out: ptr) -> i32
+@extern sa_http_server_accept_v2(h: u64, timeout: i64, out: ptr) -> i32
+@extern sa_http_server_try_ready_v2(h: u64, timeout: i64, out: ptr) -> i32
+@extern sa_http_server_req_get_method(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_path(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_target_v2(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_query_v2(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_header(h: u64, k: ptr, klen: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_body(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_peer_addr_v2(h: u64, buf: ptr, cap: i64, outl: ptr, outp: ptr) -> i32
+@extern sa_http_server_req_free(h: u64) -> i32
+@extern sa_http_server_req_free_v2(h: u64) -> i32
+@extern sa_http_server_resp_stream_new(h: u64, status: i64, out: ptr) -> i32
+@extern sa_http_server_resp_stream_new_v2(h: u64, status: i64, out: ptr) -> i32
+@extern sa_http_server_resp_new(h: u64, status: i64, out: ptr) -> i32
+@extern sa_http_server_resp_new_v2(h: u64, status: i64, out: ptr) -> i32
+@extern sa_http_server_resp_add_header_v2(h: u64, n: ptr, nlen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_server_resp_stream_add_header_v2(h: u64, n: ptr, nlen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_server_resp_send_head_v2(h: u64, clen: i64) -> i32
+@extern sa_http_server_resp_set_content_type(h: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_server_resp_stream_write(h: u64, b: ptr, blen: i64) -> i32
+@extern sa_http_server_resp_stream_write_v2(h: u64, b: ptr, blen: i64) -> i32
+@extern sa_http_server_resp_stream_flush(h: u64) -> i32
+@extern sa_http_server_resp_stream_flush_v2(h: u64) -> i32
+@extern sa_http_server_resp_stream_end(h: u64) -> i32
+@extern sa_http_server_resp_stream_end_v2(h: u64) -> i32
+@extern sa_http_server_resp_send(h: u64, b: ptr, blen: i64) -> i32
+@extern sa_http_server_resp_send_v2(h: u64, b: ptr, blen: i64) -> i32
+@extern sa_http_server_resp_send_file_v2(h: u64, fd: i64, off: i64, count: i64, flags: i64, out: ptr) -> i32
+@extern sa_http_server_resp_stream_free(h: u64) -> i32
+@extern sa_http_server_resp_stream_free_v2(h: u64) -> i32
+@extern sa_http_server_resp_free(h: u64) -> i32
+@extern sa_http_server_resp_free_v2(h: u64) -> i32
+@extern sa_http_server_hist_v2(h: u64, seg: u64, bucket: u64) -> i64
+@extern sa_http_server_hist_reset_v2(h: u64) -> i32
+@extern sa_http_server_free(h: u64) -> i32
+@extern sa_http_server_free_v2(h: u64) -> i32
+@extern sa_http_server_set_max_body_bytes(h: u64, maxb: i64) -> i32
+@extern sa_http_server_stop_serving(h: u64) -> i32
+@extern sa_http_server_serve_threaded(h: u64, nt: u64, *handler: ptr, ctx: ptr, maxr: i64) -> i32
+@extern sa_http_server_websocket_upgrade(h: u64, out: ptr) -> i32
+@extern sa_http_server_websocket_upgrade_v2(h: u64, out: ptr) -> i32
+@extern sa_http_server_websocket_read(h: u64, maxlen: i64, outop: ptr, outp: ptr, outl: ptr) -> i32
+@extern sa_http_server_websocket_read_v2(h: u64, maxlen: i64, outop: ptr, outp: ptr, outl: ptr) -> i32
+@extern sa_http_server_websocket_write(h: u64, op: i64, b: ptr, blen: i64, out: ptr) -> i32
+@extern sa_http_server_websocket_write_v2(h: u64, op: i64, b: ptr, blen: i64, out: ptr) -> i32
+@extern sa_http_server_websocket_poll_v2(h: u64, interests: i64, timeout: i64, out: ptr) -> i32
+@extern sa_http_server_websocket_close_v2(h: u64, code: i64, reason: ptr, rlen: i64) -> i32
+@extern sa_http_server_websocket_free(h: u64) -> i32
+@extern sa_http_server_websocket_free_v2(h: u64) -> i32
+@extern sa_std_net_tcp_connect(h: ptr, hlen: u64, port: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i32
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+
+@const H_VT = vtable { call = @handler }
+@handler(req: u64, ctx: ptr) -> i64:
+L_E:
+    v = load ctx+0 as i64
+    v2 = add v, 1
+    store ctx+0, v2 as i64
+    !v
+    !v2
+    slot = alloc 8
+    r = call @sa_http_server_resp_new_v2(req, 200, slot)
+    !r
+    resp = load slot+0 as u64
+    r = call @sa_http_server_resp_send(resp, &YO, 2)
+    !r
+    !resp
+    !slot
+    !req
+    !ctx
+    return 0
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    buf = alloc 1024
+    cell = alloc 8
+    zp = 0
+    store cell+0, 0 as i64
+    r = call @sa_http_server_new_v2(slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    srv = load slot+0 as u64
+    r = call @sa_http_server_start_v2(srv, &HOST, 9, 39412)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect(&HOST, 9, 39412, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    cl = load slot+0 as u64
+    r = call @sa_std_net_tcp_stream_write(cl, &WSREQ, 154, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 154)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_accept_v2(srv, 1000, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100001)
+    cnt = add cnt, c
+    !c
+    !v
+    req = load slot+0 as u64
+    r = call @sa_http_server_websocket_upgrade_v2(req, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100002)
+    cnt = add cnt, c
+    !c
+    !v
+    ws = load slot+0 as u64
+    r = call @sa_std_net_tcp_stream_read(cl, buf, 1024, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 129)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 5, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 6, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 7, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 8, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 9, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 10, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 11, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 12, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 13, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 14, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 15, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 16, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 17, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 18, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 19, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 119, 75)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 120, 43)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 121, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 122, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 123, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 124, 61)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 125, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 126, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 127, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 128, 10)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_server_req_free_v2(req)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_write(cl, &WSFRAMES, 14, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_read_v2(ws, 1024, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot2+0 as ptr
+    c = call @chkp(tp, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 105)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_net_tcp_stream_read(cl, buf, 1024, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 138)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_http_server_websocket_write_v2(ws, 1, &YO, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_read(cl, buf, 1024, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 129)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 121)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 111)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_http_server_websocket_poll_v2(ws, 1, 0, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_websocket_poll_v2(ws, 0, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_poll_v2(424242, 1, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_poll_v2(ws, 2, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_write(cl, &WSFRAG, 14, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_read(ws, 1024, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot2+0 as ptr
+    c = call @chkp(tp, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 98)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_server_websocket_close_v2(ws, 1005, &BYE, 3)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_close_v2(ws, 1000, &BYE, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read(cl, buf, 1024, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 136)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 232)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 5, 121)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 6, 101)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_server_websocket_write_v2(ws, 1, &YO, 2, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_http_server_websocket_poll_v2(ws, 1, 0, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_websocket_read_v2(ws, 1024, slot, slot2, slot3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(cl)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_free_v2(ws)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_free_v2(ws)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_free(ws)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect(&HOST, 9, 39412, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    cl = load slot+0 as u64
+    r = call @sa_std_net_tcp_stream_write(cl, &PLAINREQ, 27, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_accept_v2(srv, 1000, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    req = load slot+0 as u64
+    r = call @sa_http_server_websocket_upgrade(req, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_upgrade_v2(req, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_resp_new_v2(req, 400, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    resp = load slot+0 as u64
+    r = call @sa_http_server_resp_send(resp, &NO, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read(cl, buf, 1024, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 68)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 5, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 6, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 7, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 8, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 9, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 10, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 11, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 12, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 13, 66)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 14, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 15, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 16, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 17, 82)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 18, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 19, 113)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 58, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 59, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 60, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 61, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 62, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 63, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 64, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 65, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 66, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 67, 111)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_close(cl)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_free_v2(req)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_free_v2(resp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_write_file(&SFNAME, 15, &SFDATA, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_open_read(&SFNAME, 15, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot+0 as u64
+    r = call @sa_std_fd_as_raw(fh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    rawfd = load slot+0 as i64
+    r = call @sa_std_net_tcp_connect(&HOST, 9, 39412, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    cl = load slot+0 as u64
+    r = call @sa_std_net_tcp_stream_write(cl, &FILEREQ, 28, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_accept_v2(srv, 1000, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    req = load slot+0 as u64
+    r = call @sa_http_server_resp_new_v2(req, 200, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    resp = load slot+0 as u64
+    r = call @sa_http_server_resp_send_file_v2(resp, rawfd, 2, 4, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_read(cl, buf, 1024, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 61)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 5, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 6, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 7, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 8, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 9, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 10, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 11, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 12, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 13, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 14, 75)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 15, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 16, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 17, 67)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 18, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 19, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 51, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 52, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 53, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 54, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 55, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 56, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 57, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 58, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 59, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 60, 97)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_close(cl)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_free_v2(req)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_free_v2(resp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_file_close(fh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    vt = &H_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    r = call @sa_std_net_tcp_connect(&HOST, 9, 39412, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    cl = load slot+0 as u64
+    r = call @sa_std_net_tcp_stream_write(cl, &SERVEREQ, 28, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_serve_threaded(srv, 2, *safe, cell, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load cell+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_read(cl, buf, 1024, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 59)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 5, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 6, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 7, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 8, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 9, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 10, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 11, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 12, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 13, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 14, 75)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 15, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 16, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 17, 67)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 18, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 19, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 49, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 50, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 51, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 52, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 53, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 54, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 55, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 56, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 57, 121)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 58, 111)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_close(cl)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_serve_threaded(424242, 2, *safe, cell, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_serve_threaded(srv, 2, *zp, cell, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_free_v2(srv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !safe
+    !raw
+    !fncell
+    !vt
+    !slot
+    !slot2
+    !slot3
+    !buf
+    !cell
+    done = eq cnt, 222
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_http_server_err" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HOST = utf8:"127.0.0.1"
+@const XA = utf8:"X-A"
+@const BV = utf8:"b"
+@const YO = utf8:"yo"
+@extern sa_http_server_new(out: ptr) -> i32
+@extern sa_http_server_new_v2(out: ptr) -> i32
+@extern sa_http_server_start(h: u64, host: ptr, hlen: u64, port: u64) -> i32
+@extern sa_http_server_start_v2(h: u64, host: ptr, hlen: u64, port: u64) -> i32
+@extern sa_http_server_accept(h: u64, out: ptr) -> i32
+@extern sa_http_server_accept_v2(h: u64, timeout: i64, out: ptr) -> i32
+@extern sa_http_server_try_ready_v2(h: u64, timeout: i64, out: ptr) -> i32
+@extern sa_http_server_req_get_method(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_path(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_target_v2(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_query_v2(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_header(h: u64, k: ptr, klen: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_get_body(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_server_req_peer_addr_v2(h: u64, buf: ptr, cap: i64, outl: ptr, outp: ptr) -> i32
+@extern sa_http_server_req_free(h: u64) -> i32
+@extern sa_http_server_req_free_v2(h: u64) -> i32
+@extern sa_http_server_resp_stream_new(h: u64, status: i64, out: ptr) -> i32
+@extern sa_http_server_resp_stream_new_v2(h: u64, status: i64, out: ptr) -> i32
+@extern sa_http_server_resp_new(h: u64, status: i64, out: ptr) -> i32
+@extern sa_http_server_resp_new_v2(h: u64, status: i64, out: ptr) -> i32
+@extern sa_http_server_resp_add_header_v2(h: u64, n: ptr, nlen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_server_resp_stream_add_header_v2(h: u64, n: ptr, nlen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_server_resp_send_head_v2(h: u64, clen: i64) -> i32
+@extern sa_http_server_resp_set_content_type(h: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_server_resp_stream_write(h: u64, b: ptr, blen: i64) -> i32
+@extern sa_http_server_resp_stream_write_v2(h: u64, b: ptr, blen: i64) -> i32
+@extern sa_http_server_resp_stream_flush(h: u64) -> i32
+@extern sa_http_server_resp_stream_flush_v2(h: u64) -> i32
+@extern sa_http_server_resp_stream_end(h: u64) -> i32
+@extern sa_http_server_resp_stream_end_v2(h: u64) -> i32
+@extern sa_http_server_resp_send(h: u64, b: ptr, blen: i64) -> i32
+@extern sa_http_server_resp_send_v2(h: u64, b: ptr, blen: i64) -> i32
+@extern sa_http_server_resp_send_file_v2(h: u64, fd: i64, off: i64, count: i64, flags: i64, out: ptr) -> i32
+@extern sa_http_server_resp_stream_free(h: u64) -> i32
+@extern sa_http_server_resp_stream_free_v2(h: u64) -> i32
+@extern sa_http_server_resp_free(h: u64) -> i32
+@extern sa_http_server_resp_free_v2(h: u64) -> i32
+@extern sa_http_server_hist_v2(h: u64, seg: u64, bucket: u64) -> i64
+@extern sa_http_server_hist_reset_v2(h: u64) -> i32
+@extern sa_http_server_free(h: u64) -> i32
+@extern sa_http_server_free_v2(h: u64) -> i32
+@extern sa_http_server_set_max_body_bytes(h: u64, maxb: i64) -> i32
+@extern sa_http_server_stop_serving(h: u64) -> i32
+@extern sa_http_server_serve_threaded(h: u64, nt: u64, *handler: ptr, ctx: ptr, maxr: i64) -> i32
+@extern sa_http_server_websocket_upgrade(h: u64, out: ptr) -> i32
+@extern sa_http_server_websocket_upgrade_v2(h: u64, out: ptr) -> i32
+@extern sa_http_server_websocket_read(h: u64, maxlen: i64, outop: ptr, outp: ptr, outl: ptr) -> i32
+@extern sa_http_server_websocket_read_v2(h: u64, maxlen: i64, outop: ptr, outp: ptr, outl: ptr) -> i32
+@extern sa_http_server_websocket_write(h: u64, op: i64, b: ptr, blen: i64, out: ptr) -> i32
+@extern sa_http_server_websocket_write_v2(h: u64, op: i64, b: ptr, blen: i64, out: ptr) -> i32
+@extern sa_http_server_websocket_poll_v2(h: u64, interests: i64, timeout: i64, out: ptr) -> i32
+@extern sa_http_server_websocket_close_v2(h: u64, code: i64, reason: ptr, rlen: i64) -> i32
+@extern sa_http_server_websocket_free(h: u64) -> i32
+@extern sa_http_server_websocket_free_v2(h: u64) -> i32
+@extern sa_std_net_tcp_connect(h: ptr, hlen: u64, port: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i32
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    buf = alloc 64
+    zp = 0
+    neg = sub 0, 1
+    r = call @sa_http_server_new(slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    srv = load slot+0 as u64
+    r = call @sa_http_server_accept(srv, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_accept_v2(srv, 10, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_accept(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_serve_threaded(srv, 1, *zp, zp, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_get_method(424242, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_get_path(424242, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_get_body(424242, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_get_header(424242, &XA, 3, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    r = call @sa_http_server_req_get_target_v2(424242, slot, slot2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_req_get_query_v2(424242, zp, slot2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_peer_addr_v2(424242, buf, 64, slot, slot2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_req_free(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_new(424242, 200, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_new(424242, 200, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_new_v2(424242, 600, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_new_v2(424242, 99, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_add_header_v2(424242, &XA, 3, &BV, 1)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_add_header_v2(424242, &XA, 0, &BV, 1)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_send_head_v2(424242, 0)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_set_content_type(424242, &BV, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_write(424242, &YO, 2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_write_v2(424242, &YO, 16777217)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_write_v2(424242, zp, 2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_flush(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_flush_v2(424242)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_end(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_end_v2(424242)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_send(424242, &YO, 2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_send_v2(424242, &YO, 2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_http_server_resp_send_file_v2(424242, neg, 0, 1, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_resp_send_file_v2(424242, 1, 0, 1, 0, zp)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_send_file_v2(424242, 1, 0, 1, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_stream_free(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_resp_free(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_upgrade(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_upgrade_v2(424242, zp)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_read(424242, 10, slot, slot2, slot3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_read_v2(424242, 10, zp, slot2, slot3)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_http_server_websocket_write_v2(424242, 1, &YO, 16777217, slot)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_server_websocket_write(424242, 1, &YO, 2, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_poll_v2(424242, 1, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_close_v2(424242, 1000, &YO, 124)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_close_v2(424242, 1000, &YO, 2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_websocket_free(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_server_free_v2(srv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !slot
+    !slot2
+    !slot3
+    !buf
+    done = eq cnt, 50
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
