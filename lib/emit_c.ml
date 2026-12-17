@@ -1077,7 +1077,84 @@ let core_externs =
     "sa_std_net_tcp_stream_ttl";
     "sa_std_net_tcp_stream_write";
     "sa_std_net_tcp_stream_write_timeout";
-    "sa_std_net_tcp_stream_write_vectored" ]
+    "sa_std_net_tcp_stream_write_vectored";
+    (* std_net+net_plain segment two expansion (IO
+       backbone cut 2/4, udp both generations): 72
+       names mirrored from lib/interp.ml over the
+       shared fs_next counter with the net udp table
+       (kind 3); no new link dependency beyond libc *)
+    "sa_net_udp_bind";
+    "sa_net_udp_close";
+    "sa_net_udp_connect";
+    "sa_net_udp_join_multicast_v4";
+    "sa_net_udp_join_multicast_v6";
+    "sa_net_udp_leave_multicast_v4";
+    "sa_net_udp_leave_multicast_v6";
+    "sa_net_udp_local_addr";
+    "sa_net_udp_peek";
+    "sa_net_udp_peek_from";
+    "sa_net_udp_recv";
+    "sa_net_udp_recv_from";
+    "sa_net_udp_send";
+    "sa_net_udp_send_to";
+    "sa_net_udp_set_broadcast";
+    "sa_net_udp_set_multicast_loop_v4";
+    "sa_net_udp_set_multicast_ttl_v4";
+    "sa_net_udp_set_nonblocking";
+    "sa_net_udp_set_read_timeout";
+    "sa_net_udp_set_ttl";
+    "sa_net_udp_set_write_timeout";
+    "sa_std_net_udp_bind";
+    "sa_std_net_udp_broadcast";
+    "sa_std_net_udp_connect";
+    "sa_std_net_udp_connect_addr";
+    "sa_std_net_udp_from_raw_fd";
+    "sa_std_net_udp_join_multicast_v4";
+    "sa_std_net_udp_join_multicast_v6";
+    "sa_std_net_udp_leave_multicast_v4";
+    "sa_std_net_udp_leave_multicast_v6";
+    "sa_std_net_udp_local_addr";
+    "sa_std_net_udp_multicast_hops_v6";
+    "sa_std_net_udp_multicast_if_v4";
+    "sa_std_net_udp_multicast_if_v6";
+    "sa_std_net_udp_multicast_loop_v4";
+    "sa_std_net_udp_multicast_loop_v6";
+    "sa_std_net_udp_multicast_ttl_v4";
+    "sa_std_net_udp_only_v6";
+    "sa_std_net_udp_peek";
+    "sa_std_net_udp_peek_from";
+    "sa_std_net_udp_peer_addr";
+    "sa_std_net_udp_read_timeout";
+    "sa_std_net_udp_recv";
+    "sa_std_net_udp_recv_buffer_size";
+    "sa_std_net_udp_recv_from";
+    "sa_std_net_udp_recv_from_vectored";
+    "sa_std_net_udp_recv_msg";
+    "sa_std_net_udp_recv_multi";
+    "sa_std_net_udp_send";
+    "sa_std_net_udp_send_buffer_size";
+    "sa_std_net_udp_send_to";
+    "sa_std_net_udp_send_to_addr";
+    "sa_std_net_udp_send_to_vectored";
+    "sa_std_net_udp_send_vectored";
+    "sa_std_net_udp_set_broadcast";
+    "sa_std_net_udp_set_multicast_hops_v6";
+    "sa_std_net_udp_set_multicast_if_v4";
+    "sa_std_net_udp_set_multicast_if_v6";
+    "sa_std_net_udp_set_multicast_loop_v4";
+    "sa_std_net_udp_set_multicast_loop_v6";
+    "sa_std_net_udp_set_multicast_ttl_v4";
+    "sa_std_net_udp_set_nonblocking";
+    "sa_std_net_udp_set_only_v6";
+    "sa_std_net_udp_set_read_timeout";
+    "sa_std_net_udp_set_recv_buffer_size";
+    "sa_std_net_udp_set_send_buffer_size";
+    "sa_std_net_udp_set_ttl";
+    "sa_std_net_udp_set_write_timeout";
+    "sa_std_net_udp_take_error";
+    "sa_std_net_udp_try_clone";
+    "sa_std_net_udp_ttl";
+    "sa_std_net_udp_write_timeout" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -1835,9 +1912,9 @@ let proc_externs =
     "sa_std_process_wait";
     "sa_std_process_wait_raw" ]
 
-(* std_net+net_plain segment-one names whose core
+(* std_net+net_plain segment one+two names whose core
    definition needs the sa_cx_net_* helper block
-   (net listener/stream/addr/opt tables over the
+   (net listener/stream/udp/addr/opt tables over the
    shared sa_fs_alloc counter) *)
 let net_externs =
   [
@@ -1910,7 +1987,79 @@ let net_externs =
     "sa_std_net_tcp_stream_ttl";
     "sa_std_net_tcp_stream_write";
     "sa_std_net_tcp_stream_write_timeout";
-    "sa_std_net_tcp_stream_write_vectored" ]
+    "sa_std_net_tcp_stream_write_vectored";
+    "sa_net_udp_bind";
+    "sa_net_udp_close";
+    "sa_net_udp_connect";
+    "sa_net_udp_join_multicast_v4";
+    "sa_net_udp_join_multicast_v6";
+    "sa_net_udp_leave_multicast_v4";
+    "sa_net_udp_leave_multicast_v6";
+    "sa_net_udp_local_addr";
+    "sa_net_udp_peek";
+    "sa_net_udp_peek_from";
+    "sa_net_udp_recv";
+    "sa_net_udp_recv_from";
+    "sa_net_udp_send";
+    "sa_net_udp_send_to";
+    "sa_net_udp_set_broadcast";
+    "sa_net_udp_set_multicast_loop_v4";
+    "sa_net_udp_set_multicast_ttl_v4";
+    "sa_net_udp_set_nonblocking";
+    "sa_net_udp_set_read_timeout";
+    "sa_net_udp_set_ttl";
+    "sa_net_udp_set_write_timeout";
+    "sa_std_net_udp_bind";
+    "sa_std_net_udp_broadcast";
+    "sa_std_net_udp_connect";
+    "sa_std_net_udp_connect_addr";
+    "sa_std_net_udp_from_raw_fd";
+    "sa_std_net_udp_join_multicast_v4";
+    "sa_std_net_udp_join_multicast_v6";
+    "sa_std_net_udp_leave_multicast_v4";
+    "sa_std_net_udp_leave_multicast_v6";
+    "sa_std_net_udp_local_addr";
+    "sa_std_net_udp_multicast_hops_v6";
+    "sa_std_net_udp_multicast_if_v4";
+    "sa_std_net_udp_multicast_if_v6";
+    "sa_std_net_udp_multicast_loop_v4";
+    "sa_std_net_udp_multicast_loop_v6";
+    "sa_std_net_udp_multicast_ttl_v4";
+    "sa_std_net_udp_only_v6";
+    "sa_std_net_udp_peek";
+    "sa_std_net_udp_peek_from";
+    "sa_std_net_udp_peer_addr";
+    "sa_std_net_udp_read_timeout";
+    "sa_std_net_udp_recv";
+    "sa_std_net_udp_recv_buffer_size";
+    "sa_std_net_udp_recv_from";
+    "sa_std_net_udp_recv_from_vectored";
+    "sa_std_net_udp_recv_msg";
+    "sa_std_net_udp_recv_multi";
+    "sa_std_net_udp_send";
+    "sa_std_net_udp_send_buffer_size";
+    "sa_std_net_udp_send_to";
+    "sa_std_net_udp_send_to_addr";
+    "sa_std_net_udp_send_to_vectored";
+    "sa_std_net_udp_send_vectored";
+    "sa_std_net_udp_set_broadcast";
+    "sa_std_net_udp_set_multicast_hops_v6";
+    "sa_std_net_udp_set_multicast_if_v4";
+    "sa_std_net_udp_set_multicast_if_v6";
+    "sa_std_net_udp_set_multicast_loop_v4";
+    "sa_std_net_udp_set_multicast_loop_v6";
+    "sa_std_net_udp_set_multicast_ttl_v4";
+    "sa_std_net_udp_set_nonblocking";
+    "sa_std_net_udp_set_only_v6";
+    "sa_std_net_udp_set_read_timeout";
+    "sa_std_net_udp_set_recv_buffer_size";
+    "sa_std_net_udp_set_send_buffer_size";
+    "sa_std_net_udp_set_ttl";
+    "sa_std_net_udp_set_write_timeout";
+    "sa_std_net_udp_take_error";
+    "sa_std_net_udp_try_clone";
+    "sa_std_net_udp_ttl";
+    "sa_std_net_udp_write_timeout" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -2002,6 +2151,9 @@ let libc_externs =
     "socket"; "bind"; "listen"; "accept"; "connect";
     "getsockname"; "getpeername"; "setsockopt";
     "getsockopt"; "recv"; "shutdown"; "select";
+    (* net segment-two helper calls: POSIX send/sendto/
+       recvfrom (guarded includes); same hijack class *)
+    "send"; "sendto"; "recvfrom";
     "gethostbyname"; "htons"; "ntohs"; "inet_ntop";
     (* F-class mem/dl/signal direct names: mmap/munmap/
        mprotect/signal/dlopen/dlsym/dlclose resolve against
@@ -24591,7 +24743,7 @@ static SA_UNUSED int32_t sa_cx_fs_read_exact_fd(int fd, void *buf,
 typedef struct sa_cx_net_fd_ent {
   uint64_t h;
   int fd;
-  int kind; /* 1 listener, 2 stream; udp/unix cuts add kinds */
+  int kind; /* 1 listener, 2 stream, 3 udp; unix cut adds kinds */
 } sa_cx_net_fd_ent;
 static sa_cx_net_fd_ent *sa_cx_net_fds SA_UNUSED;
 static uint64_t sa_cx_net_fds_n SA_UNUSED;
@@ -24994,10 +25146,11 @@ static SA_UNUSED int32_t sa_cx_net_local_addr(int64_t h, int kind,
   }
 #endif
 }
-static SA_UNUSED int32_t sa_cx_net_peer_addr(int64_t h, void *out) {
+static SA_UNUSED int32_t sa_cx_net_peer_addr(int64_t h, int kind,
+                                             void *out) {
   sa_cx_net_fd_ent *e;
   if (out) *(uint64_t *)out = 0;
-  e = sa_cx_net_fd_find(h, 2);
+  e = sa_cx_net_fd_find(h, kind);
   if (!e) return 2;
 #if defined(_WIN32)
   return 6;
@@ -25275,8 +25428,9 @@ static SA_UNUSED int32_t sa_cx_net_set_nonblocking(int64_t h,
 static SA_UNUSED int32_t sa_cx_net_opt_set_arm(int64_t h,
                                                const char *key,
                                                int64_t v,
-                                               int check_stream) {
-  if (check_stream && !sa_cx_net_fd_find(h, 2)) return 2;
+                                               int check_kind) {
+  if (check_kind != 0 && !sa_cx_net_fd_find(h, check_kind))
+    return 2;
   sa_cx_net_opt_set(h, key, v);
   return 0;
 }
@@ -25397,7 +25551,7 @@ static SA_UNUSED struct sa_fallible sa_cx_net_close_fallible(
 }
 static SA_UNUSED int64_t sa_cx_net_peer_addr_plain(int64_t h) {
   uint64_t ah = 0;
-  int32_t rc = sa_cx_net_peer_addr(h, &ah);
+  int32_t rc = sa_cx_net_peer_addr(h, 2, &ah);
   return rc == 0 ? (int64_t)ah : rc;
 }
 static SA_UNUSED int32_t sa_cx_net_shutdown(int64_t h, int64_t how) {
@@ -25411,6 +25565,502 @@ static SA_UNUSED int32_t sa_cx_net_shutdown(int64_t h, int64_t how) {
   sd = how == 0 ? SHUT_RD : how == 1 ? SHUT_WR : SHUT_RDWR;
   return shutdown(e->fd, sd) == 0 ? 0 : 6;
 #endif
+}
+/* std_net+net_plain segment two core helpers (IO backbone
+   cut 2/4, udp both generations): the 51 sa_std_net_udp_*
+   and 21 sa_net_udp_* names mirrored from lib/interp.ml.
+   Udp handles are kind 3 in the shared net fd table over
+   the sa_fs_alloc counter, so the fs close/fd arms and
+   interleaved fs/process/net handles keep the interpreter
+   numbering (the unix datagram cut shares this table).
+   Opt set/get arms are pure table ops with no handle
+   check on the std names and on the plain multicast
+   loop/ttl names (shared interpreter arm); the other
+   plain set arms and plain join/leave check the handle,
+   std join/leave always succeed.  Data arms: std recv
+   is the fs_read_into shape (cap <= 0 reads nothing and
+   keeps the datagram), peek/recv_from with cap 0 consume
+   or peek an empty datagram exactly as the interpreter
+   Bytes.create/recvfrom shape.  No dependency beyond
+   libc; Windows keeps the tables but every socket arm
+   fails 6/2 (unverified). */
+#ifndef SOCK_DGRAM
+#define SOCK_DGRAM 2
+#endif
+static SA_UNUSED int32_t sa_cx_net_udp_bind(void *hp, int64_t hlen,
+                                            int64_t port,
+                                            void *out) {
+  int32_t err;
+  char *host;
+  sa_cx_net_addr na;
+  if (out) *(uint64_t *)out = 0;
+  host = sa_cx_net_host(hp, hlen, &err);
+  if (!host) return err;
+  if (host[0] == 0 || strcmp(host, "0.0.0.0") == 0) {
+    memset(&na, 0, sizeof na);
+    na.port = sa_cx_fs_i63(port);
+    na.v6 = 0;
+  } else if (!sa_cx_net_resolve(host, sa_cx_fs_i63(port), &na)) {
+    free(host);
+    return 3;
+  }
+  free(host);
+#if defined(_WIN32)
+  (void)na;
+  return 6;
+#else
+  {
+    struct sockaddr_storage ss;
+    socklen_t slen;
+    int fd = socket(na.v6 ? AF_INET6 : AF_INET, SOCK_DGRAM, 0);
+    uint64_t h;
+    if (fd < 0) return sa_cx_fs_err();
+    sa_cx_net_sockaddr(&na, &ss, &slen);
+    if (bind(fd, (struct sockaddr *)&ss, slen) != 0) {
+      err = sa_cx_fs_err();
+      close(fd);
+      return err;
+    }
+    h = sa_cx_net_fd_add(fd, 3);
+    if (out) *(uint64_t *)out = h;
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int64_t sa_cx_net_udp_bind_plain(void *hp,
+                                                  int64_t hlen,
+                                                  int64_t port) {
+  uint64_t h = 0;
+  int32_t rc = sa_cx_net_udp_bind(hp, hlen, port, &h);
+  return rc == 0 ? (int64_t)h : rc;
+}
+static SA_UNUSED int32_t sa_cx_net_udp_connect_na(
+    sa_cx_net_fd_ent *e, const sa_cx_net_addr *na) {
+#if defined(_WIN32)
+  (void)e; (void)na;
+  return 6;
+#else
+  struct sockaddr_storage ss;
+  socklen_t slen;
+  sa_cx_net_sockaddr(na, &ss, &slen);
+  return connect(e->fd, (struct sockaddr *)&ss, slen) == 0 ? 0 : 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_udp_connect(int64_t h, void *hp,
+                                               int64_t hlen,
+                                               int64_t port) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int32_t err;
+  char *host;
+  sa_cx_net_addr na;
+  if (!e) return 2;
+  host = sa_cx_net_host(hp, hlen, &err);
+  if (!host) return 6;
+  if (!sa_cx_net_resolve(host, sa_cx_fs_i63(port), &na)) {
+    free(host);
+    return 6;
+  }
+  free(host);
+  return sa_cx_net_udp_connect_na(e, &na);
+}
+static SA_UNUSED int32_t sa_cx_net_udp_connect_addr(int64_t h,
+                                                    int64_t ah) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  sa_cx_net_addr_ent *ae = sa_cx_net_addr_find(ah);
+  sa_cx_net_addr na;
+  if (!e || !ae) return 2;
+  memset(&na, 0, sizeof na);
+  memcpy(na.ip, ae->ip, 16);
+  na.port = ae->port;
+  na.v6 = ae->v6;
+  na.scope = ae->scope;
+  return sa_cx_net_udp_connect_na(e, &na);
+}
+/* std send (out set) and plain send (out null): plain
+   miss/failure are -2/-6, std 2/6 with the count out */
+static SA_UNUSED int64_t sa_cx_net_udp_send(int64_t h, void *buf,
+                                            int64_t len, void *out) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int64_t l = sa_cx_fs_i63(len);
+  long n;
+  if (!e) return out ? 2 : -2;
+  if (l < 0 || (l > 0 && !buf)) return out ? 6 : -6;
+#if defined(_WIN32)
+  return out ? 6 : -6;
+#else
+  n = (long)send(e->fd, buf ? buf : (void *)"", (size_t)l, 0);
+  if (n < 0) return out ? 6 : -6;
+  if (out) {
+    *(uint64_t *)out = (uint64_t)n;
+    return 0;
+  }
+  return n;
+#endif
+}
+static SA_UNUSED int64_t sa_cx_net_udp_send_to_na(
+    sa_cx_net_fd_ent *e, void *buf, int64_t len,
+    const sa_cx_net_addr *na, void *out) {
+  int64_t l = sa_cx_fs_i63(len);
+  long n;
+  if (l < 0 || (l > 0 && !buf)) return out ? 6 : -6;
+#if defined(_WIN32)
+  (void)e; (void)na;
+  return out ? 6 : -6;
+#else
+  {
+    struct sockaddr_storage ss;
+    socklen_t slen;
+    sa_cx_net_sockaddr(na, &ss, &slen);
+    n = (long)sendto(e->fd, buf ? buf : (void *)"", (size_t)l, 0,
+                     (struct sockaddr *)&ss, slen);
+  }
+  if (n < 0) return out ? 6 : -6;
+  if (out) {
+    *(uint64_t *)out = (uint64_t)n;
+    return 0;
+  }
+  return n;
+#endif
+}
+static SA_UNUSED int64_t sa_cx_net_udp_send_to(int64_t h, void *buf,
+                                               int64_t len, void *hp,
+                                               int64_t hlen,
+                                               int64_t port,
+                                               void *out) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int32_t err;
+  char *host;
+  sa_cx_net_addr na;
+  if (!e) return out ? 2 : -2;
+  host = sa_cx_net_host(hp, hlen, &err);
+  if (!host) return out ? 6 : -6;
+  if (!sa_cx_net_resolve(host, sa_cx_fs_i63(port), &na)) {
+    free(host);
+    return out ? 6 : -6;
+  }
+  free(host);
+  return sa_cx_net_udp_send_to_na(e, buf, len, &na, out);
+}
+static SA_UNUSED int64_t sa_cx_net_udp_send_to_addr(int64_t h,
+                                                    void *buf,
+                                                    int64_t len,
+                                                    int64_t ah,
+                                                    void *out) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  sa_cx_net_addr_ent *ae = sa_cx_net_addr_find(ah);
+  sa_cx_net_addr na;
+  if (!e || !ae) return out ? 2 : -2;
+  memset(&na, 0, sizeof na);
+  memcpy(na.ip, ae->ip, 16);
+  na.port = ae->port;
+  na.v6 = ae->v6;
+  na.scope = ae->scope;
+  return sa_cx_net_udp_send_to_na(e, buf, len, &na, out);
+}
+/* std recv/peek (out set) and plain recv/peek (out null).
+   Std recv keeps the datagram at cap <= 0 (fs_read_into);
+   every other shape recv()s at cap 0 and fails at cap < 0 */
+static SA_UNUSED int64_t sa_cx_net_udp_recv(int64_t h, void *buf,
+                                            int64_t cap, void *out,
+                                            int peek) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int64_t c = sa_cx_fs_i63(cap);
+  long n;
+  if (!e) return out ? 2 : -2;
+  if (out && !peek && c <= 0) {
+    *(uint64_t *)out = 0;
+    return 0;
+  }
+  if (c < 0 || (c > 0 && !buf)) return out ? 6 : -6;
+#if defined(_WIN32)
+  return out ? 6 : -6;
+#else
+  n = (long)recv(e->fd, buf ? buf : (void *)"",
+                 (size_t)(c > 1073741824LL ? 1073741824LL : c),
+                 peek ? MSG_PEEK : 0);
+  if (n < 0) return out ? 6 : -6;
+  if (out) {
+    *(uint64_t *)out = (uint64_t)n;
+    return 0;
+  }
+  return n;
+#endif
+}
+/* std recv_from/peek_from (out set, addr out always
+   written) and plain forms (out null, addr out optional) */
+static SA_UNUSED int64_t sa_cx_net_udp_recv_from(int64_t h, void *buf,
+                                                 int64_t cap,
+                                                 void *out,
+                                                 void *outa,
+                                                 int peek) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int64_t c = sa_cx_fs_i63(cap);
+  long n;
+  if (!e) return out ? 2 : -2;
+  if (c < 0 || (c > 0 && !buf)) return out ? 6 : -6;
+#if defined(_WIN32)
+  return out ? 6 : -6;
+#else
+  {
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof ss;
+    n = (long)recvfrom(e->fd, buf ? buf : (void *)"",
+                       (size_t)(c > 1073741824LL ? 1073741824LL : c),
+                       peek ? MSG_PEEK : 0,
+                       (struct sockaddr *)&ss, &slen);
+    if (n < 0) return out ? 6 : -6;
+    if (outa) *(uint64_t *)outa = sa_cx_net_addr_of_sockaddr(&ss);
+  }
+  if (out) {
+    *(uint64_t *)out = (uint64_t)n;
+    return 0;
+  }
+  return n;
+#endif
+}
+static SA_UNUSED int64_t sa_cx_net_udp_local_plain(int64_t h) {
+  uint64_t ah = 0;
+  int32_t rc = sa_cx_net_local_addr(h, 3, &ah);
+  return rc == 0 ? (int64_t)ah : rc;
+}
+static SA_UNUSED int32_t sa_cx_net_udp_close(int64_t h) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  if (!e) return 2;
+  SA_CX_FS_CLOSE(e->fd);
+  sa_cx_net_fd_remove(e);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_udp_join(int64_t h) {
+  return sa_cx_net_fd_find(h, 3) ? 0 : 2;
+}
+/* vectored: mode 0 send (write_all per segment, each a
+   datagram), 1 send_to (sendto per segment), 2 recv_from
+   (recvfrom per segment, stop at the first short one).
+   Count 0 clears the out and fails 1 before the handle
+   check, exactly as the interpreter */
+static SA_UNUSED int32_t sa_cx_net_udp_vectored(
+    int64_t h, void *iovs, int64_t count, void *hp, int64_t hlen,
+    int64_t port, void *out, void *outa, int mode) {
+  sa_cx_net_fd_ent *e;
+  int64_t cnt = sa_cx_fs_i63(count);
+  int64_t total = 0;
+  int64_t i;
+  sa_cx_net_addr na;
+#if !defined(_WIN32)
+  struct sockaddr_storage last_ss;
+  int have_peer = 0;
+#endif
+  if (cnt == 0) {
+    if (out) *(uint64_t *)out = 0;
+    return 1;
+  }
+  e = sa_cx_net_fd_find(h, 3);
+  if (!e) return 2;
+  if (mode == 1) {
+    int32_t err;
+    char *host = sa_cx_net_host(hp, hlen, &err);
+    if (!host) return 6;
+    if (!sa_cx_net_resolve(host, sa_cx_fs_i63(port), &na)) {
+      free(host);
+      return 6;
+    }
+    free(host);
+  }
+  if (!iovs) return 6;
+  for (i = 0; i < cnt; i++) {
+    const unsigned char *base =
+        (const unsigned char *)iovs + i * 16;
+    void *buf;
+    uint64_t blen64;
+    int64_t blen;
+    memcpy(&buf, base, sizeof buf);
+    memcpy(&blen64, base + 8, sizeof blen64);
+    blen = sa_cx_fs_i63((int64_t)blen64);
+    if (mode == 2) {
+      int64_t n;
+      if (blen < 0 || (blen > 0 && !buf)) return 6;
+#if defined(_WIN32)
+      return 6;
+#else
+      {
+        struct sockaddr_storage ss;
+        socklen_t slen = sizeof ss;
+        long rn = (long)recvfrom(
+            e->fd, buf ? buf : (void *)"",
+            (size_t)(blen > 1073741824LL ? 1073741824LL : blen), 0,
+            (struct sockaddr *)&ss, &slen);
+        if (rn < 0) return 6;
+        n = rn;
+        last_ss = ss;
+        have_peer = 1;
+      }
+#endif
+      total += n;
+      if (n < blen) break;
+    } else if (mode == 1) {
+      int64_t n;
+      uint64_t sent = 0;
+      int64_t rc = sa_cx_net_udp_send_to_na(e, buf, blen, &na,
+                                            &sent);
+      if (rc != 0) return 6;
+      n = (int64_t)sent;
+      total += n;
+    } else {
+      if (!sa_cx_fs_write_all(e->fd, buf, blen)) return 6;
+      total += blen > 0 ? blen : 0;
+    }
+  }
+  if (out) *(uint64_t *)out = (uint64_t)total;
+#if !defined(_WIN32)
+  if (mode == 2 && outa && have_peer)
+    *(uint64_t *)outa = sa_cx_net_addr_of_sockaddr(&last_ss);
+#endif
+  return 0;
+}
+/* recv_msg: peek 70000 for the truncation flag, then
+   recvfrom at cap (cap 0 peeks only); out6/out7 are
+   cleared and never written, out8 takes the flag */
+static SA_UNUSED int32_t sa_cx_net_udp_recv_msg(
+    int64_t h, void *buf, int64_t cap, void *out, void *outa,
+    void *outl, void *o6, void *o7, void *o8) {
+  sa_cx_net_fd_ent *e;
+  int64_t c = sa_cx_fs_i63(cap);
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  if (o6) *(uint32_t *)o6 = 0;
+  if (o7) *(uint64_t *)o7 = 0;
+  if (o8) *(uint32_t *)o8 = 0;
+  e = sa_cx_net_fd_find(h, 3);
+  if (!e) return 2;
+#if defined(_WIN32)
+  return 6;
+#else
+  {
+    char *big = malloc(70000);
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof ss;
+    long pn;
+    long n = 0;
+    uint32_t flags;
+    if (!big) return 6;
+    pn = (long)recvfrom(e->fd, big, 70000, MSG_PEEK,
+                        (struct sockaddr *)&ss, &slen);
+    free(big);
+    if (pn < 0) return 6;
+    flags = pn > c ? 8 : 0;
+    if (c < 0) return 6;
+    if (c > 0) {
+      struct sockaddr_storage ss2;
+      socklen_t slen2 = sizeof ss2;
+      if (!buf) return 6;
+      n = (long)recvfrom(e->fd, buf,
+                         (size_t)(c > 1073741824LL ? 1073741824LL : c),
+                         0, (struct sockaddr *)&ss2, &slen2);
+      if (n < 0) return 6;
+    }
+    *(uint64_t *)out = (uint64_t)n;
+    if (outa) *(uint64_t *)outa = sa_cx_net_addr_of_sockaddr(&ss);
+    if (outl) {
+      struct sockaddr_storage ss3;
+      socklen_t slen3 = sizeof ss3;
+      if (getsockname(e->fd, (struct sockaddr *)&ss3, &slen3) != 0)
+        return 6;
+      *(uint64_t *)outl = sa_cx_net_addr_of_sockaddr(&ss3);
+    }
+    if (o8) *(uint32_t *)o8 = flags;
+    return 0;
+  }
+#endif
+}
+/* recv_multi: first datagram blocks, the rest are
+   select-polled; addr handles allocate per message only
+   when the addrs out is present */
+static SA_UNUSED int32_t sa_cx_net_udp_recv_multi(
+    int64_t h, void *buf, int64_t buf_cap, int64_t slot,
+    int64_t max_msgs, void *out, void *lens, void *addrs) {
+  sa_cx_net_fd_ent *e;
+  int64_t bc = sa_cx_fs_i63(buf_cap);
+  int64_t sl = sa_cx_fs_i63(slot);
+  int64_t mm = sa_cx_fs_i63(max_msgs);
+  int64_t count = 0;
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  if (!lens) return 1;
+  if (mm <= 0 || mm > 64) return 1;
+  if (sl <= 0) return 1;
+  if (bc < 0 || sl > bc / mm) return 1;
+  e = sa_cx_net_fd_find(h, 3);
+  if (!e) return 2;
+#if defined(_WIN32)
+  return 6;
+#else
+  while (count < mm) {
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof ss;
+    long n;
+    if (count > 0) {
+      fd_set rf;
+      struct timeval tv;
+      FD_ZERO(&rf);
+      FD_SET(e->fd, &rf);
+      tv.tv_sec = 0;
+      tv.tv_usec = 0;
+      if (select(e->fd + 1, &rf, 0, 0, &tv) <= 0) break;
+    }
+    {
+      char *tmp = malloc((size_t)sl);
+      if (!tmp) return 6;
+      n = (long)recvfrom(e->fd, tmp, (size_t)sl, 0,
+                         (struct sockaddr *)&ss, &slen);
+      if (n < 0) {
+        free(tmp);
+        return 6;
+      }
+      if (n > 0) {
+        if (!buf) {
+          free(tmp);
+          return 6;
+        }
+        memcpy((unsigned char *)buf + count * sl, tmp, (size_t)n);
+      }
+      free(tmp);
+    }
+    *(uint64_t *)((unsigned char *)lens + count * 8) =
+        (uint64_t)n;
+    if (addrs)
+      *(uint64_t *)((unsigned char *)addrs + count * 8) =
+          sa_cx_net_addr_of_sockaddr(&ss);
+    count++;
+  }
+  *(uint64_t *)out = (uint64_t)count;
+  return 0;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_udp_set_mif4(int64_t h, void *p) {
+  const unsigned char *b = (const unsigned char *)p;
+  uint64_t packed = 0;
+  int i;
+  if (!p) return 6;
+  for (i = 0; i < 4; i++)
+    packed |= (uint64_t)b[i] << (8 * i);
+  sa_cx_net_opt_set(h, "mif4", (int64_t)packed);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_udp_get_mif4(int64_t h, void *p) {
+  uint64_t packed = (uint64_t)sa_cx_net_opt_get(h, "mif4");
+  unsigned char *b = (unsigned char *)p;
+  int i;
+  if (p)
+    for (i = 0; i < 4; i++)
+      b[i] = (unsigned char)(packed >> (8 * i));
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_opt_get_u32_arm(int64_t h,
+                                                   const char *key,
+                                                   void *out) {
+  if (out)
+    *(uint32_t *)out = (uint32_t)sa_cx_net_opt_get(h, key);
+  return 0;
 }
 static SA_UNUSED int sa_cx_fs_utf8_ok(const unsigned char *s,
                                       uint64_t n) {
@@ -25637,6 +26287,7 @@ static SA_UNUSED int32_t sa_cx_fs_std_close(int64_t h) {
   sa_cx_fs_ent *e;
   int64_t hi = sa_cx_fs_i63(h);
   if (!ne) ne = sa_cx_net_fd_find(h, 1);
+  if (!ne) ne = sa_cx_net_fd_find(h, 3);
   if (ne) {
     SA_CX_FS_CLOSE(ne->fd);
     sa_cx_net_fd_remove(ne);
@@ -27158,9 +27809,19 @@ static SA_UNUSED int32_t sa_cx_fd_into_raw(int64_t h, void *out) {
     return 0;
   }
   e = sa_cx_fs_find(h);
-  if (!e) return 2;
-  fd = e->fd;
-  sa_cx_fs_remove(e);
+  if (e) {
+    fd = e->fd;
+    sa_cx_fs_remove(e);
+  } else {
+    /* interpreter net_fd_of_handle: stream, listener, udp */
+    sa_cx_net_fd_ent *ne = sa_cx_net_fd_find(h, 2);
+    if (!ne) ne = sa_cx_net_fd_find(h, 1);
+    if (!ne) ne = sa_cx_net_fd_find(h, 3);
+    if (!ne) return 2;
+    fd = ne->fd;
+    while ((ne = sa_cx_net_fd_find(h, 0)) != 0)
+      sa_cx_net_fd_remove(ne);
+  }
   if (out) *(int32_t *)out = fd;
   return 0;
 }
@@ -27174,9 +27835,18 @@ static SA_UNUSED int32_t sa_cx_fd_as_raw(int64_t h, void *out) {
     return 0;
   }
   e = sa_cx_fs_find(h);
-  if (!e) return 2;
-  if (out) *(int32_t *)out = e->fd;
-  return 0;
+  if (e) {
+    if (out) *(int32_t *)out = e->fd;
+    return 0;
+  }
+  {
+    sa_cx_net_fd_ent *ne = sa_cx_net_fd_find(h, 2);
+    if (!ne) ne = sa_cx_net_fd_find(h, 1);
+    if (!ne) ne = sa_cx_net_fd_find(h, 3);
+    if (!ne) return 2;
+    if (out) *(int32_t *)out = ne->fd;
+    return 0;
+  }
 }
 static SA_UNUSED int32_t sa_cx_fd_close_raw(int64_t fdnum) {
   int64_t fd = sa_cx_fs_i63(fdnum);
@@ -27186,11 +27856,15 @@ static SA_UNUSED int32_t sa_cx_fd_close_raw(int64_t fdnum) {
 }
 static SA_UNUSED int32_t sa_cx_fd_dup(int64_t h, void *out) {
   sa_cx_fs_ent *e;
+  sa_cx_net_fd_ent *ne;
   int fd2;
   if (out) *(uint64_t *)out = 0;
   e = sa_cx_fs_find(h);
-  if (!e) return 2;
-  fd2 = SA_CX_FS_DUP(e->fd);
+  ne = e ? 0 : sa_cx_net_fd_find(h, 2);
+  if (!e && !ne) ne = sa_cx_net_fd_find(h, 1);
+  if (!e && !ne) ne = sa_cx_net_fd_find(h, 3);
+  if (!e && !ne) return 2;
+  fd2 = SA_CX_FS_DUP(e ? e->fd : ne->fd);
   if (fd2 < 0) return 6;
   if (out) *(uint64_t *)out = sa_cx_fs_add(fd2, "");
   return 0;
@@ -31160,7 +31834,7 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
           Some ([], Printf.sprintf "sa_cx_net_local_addr(%s, 2, %s)"
                 (int_p 0) (ptr_p 1) )
       | "sa_std_net_tcp_stream_peer_addr" when n >= 2 ->
-          Some ([], Printf.sprintf "sa_cx_net_peer_addr(%s, %s)"
+          Some ([], Printf.sprintf "sa_cx_net_peer_addr(%s, 2, %s)"
                 (int_p 0) (ptr_p 1) )
       | "sa_std_net_tcp_connect" when n >= 4 ->
           Some ([], Printf.sprintf "sa_cx_net_connect(%s, %s, %s, %s)"
@@ -31250,16 +31924,16 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
           Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"ttl\", %s, 0)"
                 (int_p 0) (int_p 1) )
       | "sa_net_tcp_stream_set_read_timeout" when n >= 2 ->
-          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"rtime\", %s, 1)"
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"rtime\", %s, 2)"
                 (int_p 0) (int_p 1) )
       | "sa_net_tcp_stream_set_write_timeout" when n >= 2 ->
-          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"wtime\", %s, 1)"
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"wtime\", %s, 2)"
                 (int_p 0) (int_p 1) )
       | "sa_net_tcp_stream_set_nodelay" when n >= 2 ->
-          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"nodelay\", %s, 1)"
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"nodelay\", %s, 2)"
                 (int_p 0) (int_p 1) )
       | "sa_net_tcp_stream_set_ttl" when n >= 2 ->
-          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"ttl\", %s, 1)"
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"ttl\", %s, 2)"
                 (int_p 0) (int_p 1) )
       | "sa_std_net_tcp_stream_read_timeout" when n >= 2 ->
           Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"rtime\", %s)"
@@ -31379,6 +32053,218 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
                   "struct sa_fallible sa_fr = sa_cx_net_close_fallible(%s, 1);"
                   (int_p 0) ],
               "sa_fr.value" )
+      (* std_net+net_plain segment two (IO backbone
+         cut 2/4, udp both generations) *)
+      | "sa_std_net_udp_bind" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_bind(%s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_std_net_udp_send_to" when n >= 7 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_send_to(%s, %s, %s, %s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (int_p 4) (int_p 5) (ptr_p 6) )
+      | "sa_std_net_udp_send_to_addr" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_send_to_addr(%s, %s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (int_p 3) (ptr_p 4) )
+      | "sa_std_net_udp_recv_from" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv_from(%s, %s, %s, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (ptr_p 4) )
+      | "sa_std_net_udp_peek_from" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv_from(%s, %s, %s, %s, %s, 1)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (ptr_p 4) )
+      | "sa_std_net_udp_peek" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv(%s, %s, %s, %s, 1)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_std_net_udp_recv" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv(%s, %s, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_std_net_udp_connect" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_connect(%s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (int_p 3) )
+      | "sa_std_net_udp_connect_addr" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_connect_addr(%s, %s)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_send" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_send(%s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_std_net_udp_local_addr" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_local_addr(%s, 3, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_peer_addr" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_peer_addr(%s, 3, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_try_clone" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_try_clone(%s, 3, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_from_raw_fd" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_from_raw_fd(%s, 3, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_nonblocking" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_set_nonblocking(%s, 3, %s)"
+                (int_p 0) (int_p 1) )
+      | "sa_net_udp_set_nonblocking" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_set_nonblocking(%s, 3, %s)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_take_error" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_take_error(%s, 3, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_send_vectored" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_vectored(%s, %s, %s, 0, 0, 0, %s, 0, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_std_net_udp_send_to_vectored" when n >= 7 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_vectored(%s, %s, %s, %s, %s, %s, %s, 0, 1)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (int_p 4) (int_p 5) (ptr_p 6) )
+      | "sa_std_net_udp_recv_from_vectored" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_vectored(%s, %s, %s, 0, 0, 0, %s, %s, 2)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (ptr_p 4) )
+      | "sa_std_net_udp_recv_msg" when n >= 9 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv_msg(%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (ptr_p 4) (ptr_p 5) (ptr_p 6) (ptr_p 7) (ptr_p 8) )
+      | "sa_std_net_udp_recv_multi" when n >= 8 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv_multi(%s, %s, %s, %s, %s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (int_p 3) (int_p 4) (ptr_p 5) (ptr_p 6) (ptr_p 7) )
+      | "sa_std_net_udp_join_multicast_v4" -> Some ([], "0")
+      | "sa_net_udp_join_multicast_v4" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_join(%s)"
+                (int_p 0) )
+      | "sa_std_net_udp_leave_multicast_v4" -> Some ([], "0")
+      | "sa_net_udp_leave_multicast_v4" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_join(%s)"
+                (int_p 0) )
+      | "sa_std_net_udp_join_multicast_v6" -> Some ([], "0")
+      | "sa_net_udp_join_multicast_v6" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_join(%s)"
+                (int_p 0) )
+      | "sa_std_net_udp_leave_multicast_v6" -> Some ([], "0")
+      | "sa_net_udp_leave_multicast_v6" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_join(%s)"
+                (int_p 0) )
+      | "sa_std_net_udp_set_multicast_if_v4" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_set_mif4(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_multicast_if_v4" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_get_mif4(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_multicast_if_v6" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"mif6\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_multicast_if_v6" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_u32_arm(%s, \"mif6\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_read_timeout" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"rtime\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_read_timeout" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"rtime\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_write_timeout" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"wtime\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_write_timeout" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"wtime\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_broadcast" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"bcast\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_broadcast" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"bcast\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_ttl" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"ttl\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_ttl" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"ttl\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_recv_buffer_size" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"rcvbuf\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_recv_buffer_size" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"rcvbuf\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_send_buffer_size" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"sndbuf\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_send_buffer_size" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"sndbuf\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_multicast_loop_v4" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"mloop4\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_multicast_loop_v4" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"mloop4\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_multicast_ttl_v4" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"mttl4\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_multicast_ttl_v4" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"mttl4\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_multicast_loop_v6" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"mloop6\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_multicast_loop_v6" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"mloop6\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_multicast_hops_v6" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"mhops6\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_multicast_hops_v6" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"mhops6\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_udp_set_only_v6" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"onlyv6\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_udp_only_v6" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"onlyv6\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_net_udp_bind" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_bind_plain(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) )
+      | "sa_net_udp_connect" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_connect(%s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (int_p 3) )
+      | "sa_net_udp_local_addr" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_local_plain(%s)"
+                (int_p 0) )
+      | "sa_net_udp_send" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_send(%s, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_net_udp_recv" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv(%s, %s, %s, 0, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_net_udp_peek" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv(%s, %s, %s, 0, 1)"
+                (int_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_net_udp_send_to" when n >= 6 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_send_to(%s, %s, %s, %s, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (int_p 4) (int_p 5) )
+      | "sa_net_udp_recv_from" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv_from(%s, %s, %s, 0, %s, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2)
+                (if n >= 4 then ptr_p 3 else "0") )
+      | "sa_net_udp_peek_from" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv_from(%s, %s, %s, 0, %s, 1)"
+                (int_p 0) (ptr_p 1) (int_p 2)
+                (if n >= 4 then ptr_p 3 else "0") )
+      | "sa_net_udp_set_read_timeout" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"rtime\", %s, 3)"
+                (int_p 0) (int_p 1) )
+      | "sa_net_udp_set_write_timeout" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"wtime\", %s, 3)"
+                (int_p 0) (int_p 1) )
+      | "sa_net_udp_set_broadcast" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"bcast\", %s, 3)"
+                (int_p 0) (int_p 1) )
+      | "sa_net_udp_set_ttl" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"ttl\", %s, 3)"
+                (int_p 0) (int_p 1) )
+      | "sa_net_udp_set_multicast_loop_v4" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"mloop4\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_net_udp_set_multicast_ttl_v4" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"mttl4\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_net_udp_close" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_net_udp_close(%s)"
+                (int_p 0) )
       | _ when proc_ext_call <> None ->
           (match proc_ext_call with
            | Some call -> Some ([], call)
@@ -31773,7 +32659,8 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
            "sa_cx_net_send_file"; "sa_cx_net_fallible"; "sa_cx_net_bind_fallible";
            "sa_cx_net_connect_fallible"; "sa_cx_net_accept_fallible"; "sa_cx_net_local_fallible";
            "sa_cx_net_read_fallible"; "sa_cx_net_write_all_fallible"; "sa_cx_net_read_exact_fallible";
-           "sa_cx_net_close_fallible"; "sa_cx_net_peer_addr_plain"; "sa_cx_net_shutdown" ]
+           "sa_cx_net_close_fallible"; "sa_cx_net_peer_addr_plain"; "sa_cx_net_shutdown";
+           "SOCK_DGRAM"; "sa_cx_net_udp_bind"; "sa_cx_net_udp_bind_plain"; "sa_cx_net_udp_connect_na"; "sa_cx_net_udp_connect"; "sa_cx_net_udp_connect_addr"; "sa_cx_net_udp_send"; "sa_cx_net_udp_send_to_na"; "sa_cx_net_udp_send_to"; "sa_cx_net_udp_send_to_addr"; "sa_cx_net_udp_recv"; "sa_cx_net_udp_recv_from"; "sa_cx_net_udp_local_plain"; "sa_cx_net_udp_close"; "sa_cx_net_udp_join"; "sa_cx_net_udp_vectored"; "sa_cx_net_udp_recv_msg"; "sa_cx_net_udp_recv_multi"; "sa_cx_net_udp_set_mif4"; "sa_cx_net_udp_get_mif4"; "sa_cx_net_opt_get_u32_arm" ]
        else [])
     @ (if proc_present then
          [ "ESRCH"; "WNOHANG"; "EINTR"; "ENOTDIR"; "EISDIR";
