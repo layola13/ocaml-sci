@@ -239,7 +239,17 @@
      write-out cap overflow as 9 with the needed length stored,
      builder boundary ----sa-std-multipart-<pid>-<n> with
      quoted-string escaping, finished builder as 1, handles
-     from the shared 1000000 counter),
+     from the shared 1000000 counter), the
+     [sa_std_compress_*] surface (supported/encode/decode/
+     buffer_data/buffer_len/buffer_free; fmt 1 gzip, 2 zlib,
+     3 raw deflate via node zlib, fmt 4 returns 8 and any
+     other fmt 1 exactly as the interpreter, corrupt input
+     decode returns 1 with the out slot untouched; encoded
+     bytes are real deflate and need not match the
+     interpreter's stored-block encoding, while decode is a
+     superset that also eats those stored streams -- but it
+     verifies CRC/Adler/NLEN and rejects gzip trailing junk
+     where the interpreter ignores them),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -8432,6 +8442,60 @@ function __mp_builder_finish(h, out) {
   __store(out, "u64", bh);
   return 0;
 }
+let __zlib = undefined;
+function __node_zlib() {
+  if (__zlib !== undefined) return __zlib;
+  __zlib = null;
+  try {
+    if (typeof process !== "undefined" && process.getBuiltinModule)
+      __zlib = process.getBuiltinModule("node:zlib");
+    else if (typeof require !== "undefined") __zlib = require("node:zlib");
+  } catch (e) { __zlib = null; }
+  return __zlib;
+}
+const __comp_buffers = new Map();
+function __comp_supported(out) {
+  __store(Math.trunc(out), "u32", 1);
+  return 0;
+}
+function __comp_encode(fmt, ptr, len, out) {
+  fmt = Math.trunc(fmt);
+  if (fmt === 4) return 8;
+  if (fmt < 1 || fmt > 3) return 1;
+  const data = __bytes(ptr, len);
+  const zlib = __node_zlib();
+  if (!zlib)
+    throw new Error("sa-js: sa_std_compress_encode needs node zlib");
+  let enc;
+  try {
+    enc = fmt === 1 ? zlib.gzipSync(data)
+      : fmt === 2 ? zlib.deflateSync(data)
+      : zlib.deflateRawSync(data);
+  } catch (e) { return 1; }
+  const h = __fs_next++;
+  __comp_buffers.set(h, new Uint8Array(enc));
+  __store(Math.trunc(out), "u64", h);
+  return 0;
+}
+function __comp_decode(fmt, ptr, len, out) {
+  fmt = Math.trunc(fmt);
+  if (fmt === 4) return 8;
+  if (fmt < 1 || fmt > 3) return 1;
+  const data = __bytes(ptr, len);
+  const zlib = __node_zlib();
+  if (!zlib)
+    throw new Error("sa-js: sa_std_compress_decode needs node zlib");
+  let dec;
+  try {
+    dec = fmt === 1 ? zlib.gunzipSync(data)
+      : fmt === 2 ? zlib.inflateSync(data)
+      : zlib.inflateRawSync(data);
+  } catch (e) { return 1; }
+  const h = __fs_next++;
+  __comp_buffers.set(h, new Uint8Array(dec));
+  __store(Math.trunc(out), "u64", h);
+  return 0;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -10111,6 +10175,33 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf
                 "(__mp_buffers.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+       | "sa_std_compress_supported" ->
+           assign (Printf.sprintf "__comp_supported(%s)" (arg 0))
+       | "sa_std_compress_encode" ->
+           assign
+             (Printf.sprintf "__comp_encode(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_compress_decode" ->
+           assign
+             (Printf.sprintf "__comp_decode(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_compress_buffer_data" ->
+           assign
+             (Printf.sprintf
+                "(__comp_buffers.has(Math.trunc(%s)) \
+                 ? __intern(__comp_buffers.get(Math.trunc(%s))) \
+                 : 0)"
+                (arg 0) (arg 0))
+       | "sa_std_compress_buffer_len" ->
+           assign
+             (Printf.sprintf
+                "(__comp_buffers.has(Math.trunc(%s)) \
+                 ? __comp_buffers.get(Math.trunc(%s)).length : 0)"
+                (arg 0) (arg 0))
+       | "sa_std_compress_buffer_free" ->
+           assign
+             (Printf.sprintf
+                "(__comp_buffers.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -10133,7 +10224,7 @@ let call_js ctx dst func args =
                     sa_idmap_*, sa_idset_*, sa_global_*, \
                     sa_json_stream_*, sa_regex_*, sa_toml_*, \
                     sa_yaml_*, sa_cookie_* value+jar layers, \
-                    sa_std_multipart_*, \
+                    sa_std_multipart_*, sa_std_compress_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
