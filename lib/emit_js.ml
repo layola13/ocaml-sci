@@ -748,14 +748,49 @@
      bare authority with a nonempty host, v1 failures 2 with
      the out slot untouched and empty url/body/header names
      accepted, joined urls following the interpreter's
-     origin/base-path join (the /v1 dedup included; the
-     joined text itself is only observable once sending
-     lands), openai auth prepending x-api-key before
+     origin/base-path join (the /v1 dedup included),
+     openai auth prepending x-api-key before
      authorization and skipping an empty key, v2 failures
      5 (6 for a missing CA bundle file) with the out slot
      zeroed first, header names nonempty printable ASCII
      without colon and values without CR/LF, none touching
      [sa_std_last_error]),
+     the http send/response core
+     ([sa_http_client_req_send]/[sa_http_client_req_send_v2]/
+     [sa_http_client_resp_status]/[sa_http_client_resp_body_ptr]/
+     [sa_http_client_resp_body_len]/
+     [sa_http_client_resp_body_slice]/
+     [sa_http_client_resp_get_header]/
+     [sa_http_client_resp_header_count]/
+     [sa_http_client_resp_header_at]/
+     [sa_http_client_resp_free]/
+     [sa_http_client_resp_body_reader]/
+     [sa_http_client_resp_read_chunk]/
+     [sa_http_client_body_reader_free]/[sa_http_fetch_bytes]):
+     only http:// urls parse (first-colon authority split,
+     unparseable port 80, empty host failing), the proxy
+     form sending the full url as target with a trailing
+     Proxy-Authorization Basic header for userinfo, headers
+     on the wire in insertion order after Host and before
+     Content-Length/Connection: close, the response header
+     list every colon line of the header block with trimmed
+     names/values, chunked a transfer-encoding value
+     containing the letter c and winning over
+     content-length, zero/unparseable content-length
+     reading to connection close, v1 send retrying
+     transport errors and 429/5xx five times with
+     1/2/4/8/16s backoff (Retry-After capped 300s) but
+     never an unparseable url and failing 2 with the out
+     slot untouched, v2 send once with the out slot zeroed
+     first (unknown 5, transport 6, body over max 4),
+     unknown-response accessors 0/null except
+     get_header/header_at/body_slice/free at 2, readers
+     holding their own copy and position, fetch_bytes
+     one-shot GET through the retry wrapper (1 invalid,
+     6 io, 9 truncated storing the full length), none
+     touching [sa_std_last_error]; sockets in the net
+     supervisor, without python3 sends failing where the
+     interpreter would succeed),
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -15635,6 +15670,473 @@ function __http_req_set_max_v2(h, maxBytes) {
   req.max = Math.trunc(maxBytes);
   return 0;
 }
+
+/* Http send/response core (sa_http_client_req_send,
+   req_send_v2, resp_status/body_ptr/body_len/body_slice/
+   get_header/header_count/header_at/free, resp_body_reader,
+   resp_read_chunk, body_reader_free, sa_http_fetch_bytes),
+   mirroring the interpreter: only http:// urls parse (the
+   authority splits at the first colon, an unparseable port
+   is 80, an empty host fails, a query without a slash lands
+   in the authority), the proxy form sends the full url as
+   target with a trailing Proxy-Authorization Basic header
+   for userinfo and an empty proxy host falling back to a
+   direct request, headers go on the wire in insertion order
+   (the prepended list reversed) after the Host line and
+   before Content-Length/Connection: close, the response
+   header list is every colon line of the header block
+   (status line included when it carries a colon) with
+   space/tab-trimmed names and values, chunked is a
+   transfer-encoding value containing the letter c and wins
+   over content-length, an unparseable or zero content
+   length reads to connection close, v1 send retries
+   transport errors and 429/5xx up to 5 times with
+   1/2/4/8/16s backoff (Retry-After honoured, capped 300s)
+   but never an unparseable url, v1 failures 2 with the out
+   slot untouched (a null out still consuming the response
+   handle), v2 send once with the out slot zeroed first,
+   unknown request 5, transport failure 6 and a body over
+   the max response bytes 4 consuming no handle, response
+   accessors reporting 0/null for unknown handles except
+   get_header/header_at/body_slice/free at 2 (get_header
+   reading the key before the handle lookup, header_at and
+   body_slice checking null slots first), readers holding
+   their own copy and position (a negative read_chunk cap
+   storing the negative count, a null buffer dropping the
+   data while advancing), fetch_bytes one-shot GET through
+   the retry wrapper with 1 invalid / 6 io / 9 truncated
+   storing the full length.  Sockets live in the net
+   supervisor; without python3 sends fail (v1 after the
+   retry backoff, v2 at once) where the interpreter would
+   succeed. */
+const __http_resps = new Map();
+const __http_readers = new Map();
+function __http_parse_int(s) {
+  let i = 0;
+  let neg = false;
+  if (s[i] === "+" || s[i] === "-") { neg = s[i] === "-"; i++; }
+  let base = 10;
+  if (s[i] === "0" && (s[i + 1] === "x" || s[i + 1] === "X")) {
+    base = 16; i += 2;
+  } else if (s[i] === "0" && (s[i + 1] === "o" || s[i + 1] === "O")) {
+    base = 8; i += 2;
+  } else if (s[i] === "0" && (s[i + 1] === "b" || s[i + 1] === "B")) {
+    base = 2; i += 2;
+  }
+  let v = 0;
+  let any = false;
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (c === "_") {
+      if (!any && base === 10) return null;
+      continue;
+    }
+    const d = parseInt(c, 16);
+    if (isNaN(d) || d >= base) return null;
+    v = v * base + d;
+    any = true;
+    if (v > 4611686018427387903) return null;
+  }
+  if (!any) return null;
+  return neg ? -v : v;
+}
+function __http_trim(s) {
+  let lo = 0;
+  let hi = s.length;
+  while (lo < hi && (s[lo] === " " || s[lo] === "\t")) lo++;
+  while (hi > lo && (s[hi - 1] === " " || s[hi - 1] === "\t")) hi--;
+  return s.substring(lo, hi);
+}
+function __http_latin1_bytes(s) {
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 255;
+  return out;
+}
+function __http_parse_url(url) {
+  const se = url.indexOf("://");
+  if (se < 0) return null;
+  if (url.substring(0, se) !== "http") return null;
+  const rest = url.substring(se + 3);
+  let slash = rest.indexOf("/");
+  if (slash < 0) slash = rest.length;
+  const authority = rest.substring(0, slash);
+  const path = slash < rest.length ? rest.substring(slash) : "/";
+  let host;
+  let port;
+  const ci = authority.indexOf(":");
+  if (ci >= 0) {
+    host = authority.substring(0, ci);
+    const p = __http_parse_int(authority.substring(ci + 1));
+    port = p === null ? 80 : p;
+  } else {
+    host = authority;
+    port = 80;
+  }
+  if (host === "") return null;
+  return { host: host, port: port, path: path };
+}
+function __http_header_list(hdrText) {
+  const out = [];
+  for (const l0 of hdrText.split("\n")) {
+    const line = l0.length > 0 && l0[l0.length - 1] === "\r"
+      ? l0.substring(0, l0.length - 1) : l0;
+    const ci = line.indexOf(":");
+    if (ci < 0) continue;
+    out.push([__http_trim(line.substring(0, ci)),
+              __http_trim(line.substring(ci + 1))]);
+  }
+  return out;
+}
+function __http_lookup(headers, name) {
+  const lname = name.toLowerCase();
+  for (const pair of headers)
+    if (pair[0].toLowerCase() === lname) return pair[1];
+  return null;
+}
+function __http_chunked_decode(s, start) {
+  const parts = [];
+  let pos = start;
+  for (;;) {
+    const lineEnd = s.indexOf("\r\n", pos);
+    if (lineEnd < 0) throw new Error("sa-js: http chunked eof");
+    let sizeTxt = __http_trim(s.substring(pos, lineEnd));
+    const semi = sizeTxt.indexOf(";");
+    if (semi >= 0) sizeTxt = sizeTxt.substring(0, semi);
+    const size = __http_parse_int("0x" + sizeTxt);
+    if (size === null) throw new Error("sa-js: http chunked size");
+    pos = lineEnd + 2;
+    if (size === 0) break;
+    if (pos + size + 2 > s.length)
+      throw new Error("sa-js: http chunked eof");
+    parts.push(s.substring(pos, pos + size));
+    pos += size + 2;
+  }
+  return parts.join("");
+}
+const __HTTP_METHODS = ["GET", "GET", "POST", "PUT", "DELETE", "HEAD",
+                        "PATCH", "OPTIONS", "TRACE", "CONNECT"];
+function __http_do_once(req) {
+  const url = __http_latin1(req.url);
+  const parsed = __http_parse_url(url);
+  if (!parsed) throw new Error("sa-js: http bad url");
+  let proxy = null;
+  if (req.proxy) {
+    const purl = __http_latin1(req.proxy);
+    const se = purl.indexOf("://");
+    const rest = se >= 0 ? purl.substring(se + 3) : purl;
+    let slash = rest.indexOf("/");
+    if (slash < 0) slash = rest.length;
+    const authority = rest.substring(0, slash);
+    let userinfo = null;
+    let hostport = authority;
+    const at = authority.lastIndexOf("@");
+    if (at >= 0) {
+      userinfo = authority.substring(0, at);
+      hostport = authority.substring(at + 1);
+    }
+    let phost;
+    let pport;
+    const ci = hostport.indexOf(":");
+    if (ci >= 0) {
+      phost = hostport.substring(0, ci);
+      const p = __http_parse_int(hostport.substring(ci + 1));
+      pport = p === null ? 80 : p;
+    } else {
+      phost = hostport;
+      pport = 80;
+    }
+    if (phost !== "")
+      proxy = { host: phost, port: pport, userinfo: userinfo };
+  }
+  const connectHost = proxy ? proxy.host : parsed.host;
+  const connectPort = proxy ? proxy.port : parsed.port;
+  const target = proxy ? url : parsed.path;
+  let ip = null;
+  const lit = __parse_ipv4(connectHost);
+  if (lit) ip = lit.join(".");
+  else {
+    const out = __net_dns(1, __http_latin1_bytes(connectHost), 0);
+    if (out) ip = out.split(" ")[0];
+  }
+  if (!ip) throw new Error("sa-js: http resolve");
+  const cresp = __net_cmd("connect 4 "
+    + __pty_b64(__encoder.encode(ip)) + " " + connectPort + " 0");
+  if (!cresp || !cresp.startsWith("ok "))
+    throw new Error("sa-js: http connect");
+  const id = parseInt(cresp.split(" ")[1], 10);
+  try {
+    const headers = req.headers.slice().reverse();
+    if (proxy && proxy.userinfo !== null) {
+      const ui = __http_latin1_bytes(proxy.userinfo);
+      let b64 = "";
+      const CH =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+      for (let i = 0; i < ui.length; i += 3) {
+        const a = ui[i];
+        const b = i + 1 < ui.length ? ui[i + 1] : 0;
+        const c = i + 2 < ui.length ? ui[i + 2] : 0;
+        b64 += CH[a >> 2] + CH[((a & 3) << 4) | (b >> 4)]
+          + (i + 1 < ui.length ? CH[((b & 15) << 2) | (c >> 6)] : "=")
+          + (i + 2 < ui.length ? CH[c & 63] : "=");
+      }
+      headers.push([__encoder.encode("Proxy-Authorization"),
+                    __encoder.encode("Basic " + b64)]);
+    }
+    const hostHdr = parsed.port === 80
+      ? parsed.host : parsed.host + ":" + parsed.port;
+    const pieces = [];
+    let total = 0;
+    const push = function (bytes) { pieces.push(bytes); total += bytes.length; };
+    push(__encoder.encode(__HTTP_METHODS[req.method] + " "));
+    push(__http_latin1_bytes(target));
+    push(__encoder.encode(" HTTP/1.1\r\nHost: "));
+    push(__http_latin1_bytes(hostHdr));
+    push(__encoder.encode("\r\n"));
+    for (const pair of headers) {
+      push(pair[0]);
+      push(__encoder.encode(": "));
+      push(pair[1]);
+      push(__encoder.encode("\r\n"));
+    }
+    push(__encoder.encode("Content-Length: " + req.body.length
+                          + "\r\nConnection: close\r\n\r\n"));
+    push(req.body);
+    const wire = new Uint8Array(total);
+    let off = 0;
+    for (const piece of pieces) { wire.set(piece, off); off += piece.length; }
+    if (__net_entry_write_all(id, wire) === null)
+      throw new Error("sa-js: http send");
+    let acc = "";
+    let hdrEnd = -1;
+    while (hdrEnd < 0) {
+      const chunk = __net_entry_read(id, 8192);
+      if (chunk === null || chunk.length === 0)
+        throw new Error("sa-js: http eof");
+      acc += __http_latin1(chunk);
+      hdrEnd = acc.indexOf("\r\n\r\n");
+    }
+    const bodyOff = hdrEnd + 4;
+    const hdrText = acc.substring(0, bodyOff - 4);
+    const statusLine = hdrText.split("\n")[0] || "";
+    const sparts = statusLine.split(" ");
+    let status = 0;
+    if (sparts.length >= 2) {
+      const p = __http_parse_int(sparts[1]);
+      status = p === null ? 0 : p;
+    }
+    const hdrs = __http_header_list(hdrText);
+    const te = __http_lookup(hdrs, "transfer-encoding");
+    const chunked = te !== null && te.toLowerCase().indexOf("c") >= 0;
+    let clen = 0;
+    if (!chunked) {
+      const v = __http_lookup(hdrs, "content-length");
+      if (v !== null) {
+        const p = __http_parse_int(__http_trim(v));
+        clen = p === null ? 0 : p;
+      }
+    }
+    let body;
+    if (chunked || clen > 0) {
+      for (;;) {
+        let complete;
+        if (chunked) {
+          try {
+            __http_chunked_decode(acc, bodyOff);
+            complete = true;
+          } catch (e) { complete = false; }
+        } else {
+          complete = acc.length - bodyOff >= clen;
+        }
+        if (complete) break;
+        const chunk = __net_entry_read(id, 8192);
+        if (chunk === null || chunk.length === 0)
+          throw new Error("sa-js: http eof");
+        acc += __http_latin1(chunk);
+      }
+      body = chunked
+        ? __http_chunked_decode(acc, bodyOff)
+        : acc.substring(bodyOff, bodyOff + clen);
+    } else {
+      for (;;) {
+        const chunk = __net_entry_read(id, 8192);
+        if (chunk === null) throw new Error("sa-js: http recv");
+        if (chunk.length === 0) break;
+        acc += __http_latin1(chunk);
+      }
+      body = acc.substring(bodyOff);
+    }
+    return { status: status, body: __http_latin1_bytes(body),
+             headers: hdrs };
+  } finally {
+    __net_cmd("close " + id);
+  }
+}
+function __http_do(req) {
+  if (!__http_parse_url(__http_latin1(req.url)))
+    return __http_do_once(req);
+  for (let n = 0; ; n++) {
+    let resp;
+    try {
+      resp = __http_do_once(req);
+    } catch (e) {
+      if (n < 5) {
+        __sleep_ms_total(1000 * (1 << Math.min(n, 4)));
+        continue;
+      }
+      throw e;
+    }
+    const retryable = resp.status === 429
+      || (resp.status >= 500 && resp.status < 600);
+    if (retryable && n < 5) {
+      let ra = 0;
+      const v = __http_lookup(resp.headers, "retry-after");
+      if (v !== null) {
+        const p = __http_parse_int(__http_trim(v));
+        if (p !== null) ra = Math.min(300, Math.max(0, p));
+      }
+      __sleep_ms_total(1000 * Math.max(1 << Math.min(n, 4), ra));
+      continue;
+    }
+    return resp;
+  }
+}
+function __http_req_send(h, out) {
+  const req = __http_reqs.get(Math.trunc(h));
+  if (!req) return 2;
+  try {
+    const resp = __http_do(req);
+    const rh = __next_handle++;
+    __http_resps.set(rh, resp);
+    __http_store_out(out, rh);
+    return 0;
+  } catch (e) {
+    return 2;
+  }
+}
+function __http_req_send_v2(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u64", 0);
+  const req = __http_reqs.get(Math.trunc(h));
+  if (!req) return 5;
+  try {
+    const resp = __http_do_once(req);
+    if (resp.body.length > req.max) return 4;
+    const rh = __next_handle++;
+    __http_resps.set(rh, resp);
+    __store(out, "u64", rh);
+    return 0;
+  } catch (e) {
+    return 6;
+  }
+}
+function __http_resp_status(h) {
+  const r = __http_resps.get(Math.trunc(h));
+  return r ? r.status : 0;
+}
+function __http_resp_body_ptr(h) {
+  const r = __http_resps.get(Math.trunc(h));
+  return r ? __intern(r.body) : 0;
+}
+function __http_resp_body_len(h) {
+  const r = __http_resps.get(Math.trunc(h));
+  return r ? r.body.length : 0;
+}
+function __http_resp_body_slice(h, outPtr, outLen) {
+  if (Math.trunc(outPtr) === 0 || Math.trunc(outLen) === 0) return 2;
+  const r = __http_resps.get(Math.trunc(h));
+  if (!r) return 2;
+  __store(Math.trunc(outPtr), "ptr", __intern(r.body));
+  __store(Math.trunc(outLen), "u64", r.body.length);
+  return 0;
+}
+function __http_resp_get_header(h, kPtr, kLen, outPtr, outLen) {
+  const key = __http_latin1(__http_bytes(kPtr, kLen));
+  const r = __http_resps.get(Math.trunc(h));
+  if (!r) return 2;
+  const v = __http_lookup(r.headers, key);
+  if (v === null) return 2;
+  __http_store_out(outPtr, __intern(__http_latin1_bytes(v)));
+  __http_store_out(outLen, v.length);
+  return 0;
+}
+function __http_resp_header_count(h) {
+  const r = __http_resps.get(Math.trunc(h));
+  return r ? r.headers.length : 0;
+}
+function __http_resp_header_at(h, index, namePtr, nameLen, valPtr, valLen) {
+  if (Math.trunc(namePtr) === 0 || Math.trunc(nameLen) === 0
+      || Math.trunc(valPtr) === 0 || Math.trunc(valLen) === 0)
+    return 2;
+  const r = __http_resps.get(Math.trunc(h));
+  index = Math.trunc(index);
+  if (!r || index < 0 || index >= r.headers.length) return 2;
+  const pair = r.headers[index];
+  __store(Math.trunc(namePtr), "ptr",
+          __intern(__http_latin1_bytes(pair[0])));
+  __store(Math.trunc(nameLen), "u64", pair[0].length);
+  __store(Math.trunc(valPtr), "ptr",
+          __intern(__http_latin1_bytes(pair[1])));
+  __store(Math.trunc(valLen), "u64", pair[1].length);
+  return 0;
+}
+function __http_resp_free(h) {
+  return __http_resps.delete(Math.trunc(h)) ? 0 : 2;
+}
+function __http_resp_body_reader(h, out) {
+  const r = __http_resps.get(Math.trunc(h));
+  if (!r) return 2;
+  const rh = __next_handle++;
+  __http_readers.set(rh, { resp: r, pos: 0 });
+  __http_store_out(out, rh);
+  return 0;
+}
+function __http_resp_read_chunk(h, buf, cap, outLen) {
+  const reader = __http_readers.get(Math.trunc(h));
+  if (!reader) return 2;
+  cap = Math.trunc(cap);
+  const body = reader.resp.body;
+  const avail = Math.max(0, body.length - reader.pos);
+  const n = Math.min(cap, avail);
+  if (n > 0) {
+    buf = Math.trunc(buf);
+    if (buf !== 0) __mem.set(body.subarray(reader.pos, reader.pos + n), buf);
+    reader.pos += n;
+  }
+  __http_store_out(outLen, n);
+  return 0;
+}
+function __http_body_reader_free(h) {
+  return __http_readers.delete(Math.trunc(h)) ? 0 : 2;
+}
+function __http_fetch_bytes(urlPtr, urlLen, buf, cap, outLen) {
+  outLen = Math.trunc(outLen);
+  if (outLen === 0) return 1;
+  __store(outLen, "u64", 0);
+  urlLen = Math.trunc(urlLen);
+  cap = Math.trunc(cap);
+  if (Math.trunc(urlPtr) === 0 || urlLen <= 0 || urlLen > 8192)
+    return 1;
+  const urlBytes = __http_bytes(urlPtr, urlLen);
+  const url = __http_latin1(urlBytes);
+  if (!url.startsWith("http://") && !url.startsWith("https://"))
+    return 1;
+  try {
+    const resp = __http_do({
+      method: 1, url: urlBytes, headers: [],
+      body: new Uint8Array(0), proxy: null, max: 16 * 1024 * 1024,
+      timeout: 0
+    });
+    __store(outLen, "u64", resp.body.length);
+    if (resp.body.length > cap) return 9;
+    if (resp.body.length > 0 && Math.trunc(buf) === 0) return 1;
+    if (resp.body.length > 0)
+      __mem.set(resp.body, Math.trunc(buf));
+    return 0;
+  } catch (e) {
+    return 6;
+  }
+}
 |js}
 
 type ctx = {
@@ -18737,6 +19239,55 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__http_req_set_max_v2(%s, %s)"
                 (arg 0) (arg 1))
+       | "sa_http_client_req_send" ->
+           assign
+             (Printf.sprintf "__http_req_send(%s, %s)" (arg 0) (arg 1))
+       | "sa_http_client_req_send_v2" ->
+           assign
+             (Printf.sprintf "__http_req_send_v2(%s, %s)" (arg 0) (arg 1))
+       | "sa_http_client_resp_status" ->
+           assign
+             (Printf.sprintf "__http_resp_status(%s)" (arg 0))
+       | "sa_http_client_resp_body_ptr" ->
+           assign
+             (Printf.sprintf "__http_resp_body_ptr(%s)" (arg 0))
+       | "sa_http_client_resp_body_len" ->
+           assign
+             (Printf.sprintf "__http_resp_body_len(%s)" (arg 0))
+       | "sa_http_client_resp_body_slice" ->
+           assign
+             (Printf.sprintf "__http_resp_body_slice(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_client_resp_get_header" ->
+           assign
+             (Printf.sprintf "__http_resp_get_header(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_client_resp_header_count" ->
+           assign
+             (Printf.sprintf "__http_resp_header_count(%s)" (arg 0))
+       | "sa_http_client_resp_header_at" ->
+           assign
+             (Printf.sprintf
+                "__http_resp_header_at(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_http_client_resp_free" ->
+           assign
+             (Printf.sprintf "__http_resp_free(%s)" (arg 0))
+       | "sa_http_client_resp_body_reader" ->
+           assign
+             (Printf.sprintf "__http_resp_body_reader(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_http_client_resp_read_chunk" ->
+           assign
+             (Printf.sprintf "__http_resp_read_chunk(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_http_client_body_reader_free" ->
+           assign
+             (Printf.sprintf "__http_body_reader_free(%s)" (arg 0))
+       | "sa_http_fetch_bytes" ->
+           assign
+             (Printf.sprintf "__http_fetch_bytes(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -18782,6 +19333,8 @@ let call_js ctx dst func args =
                     sa_std_net_udp_*, \
                     sa_http_client_new*/sa_http_client_req_new*/\
                     sa_http_client_req_add_*/sa_http_client_req_set_*/\
+                    sa_http_client_req_send*/sa_http_client_resp_*/\
+                    sa_http_client_body_reader_free/sa_http_fetch_bytes/\
                     sa_http_client_free/sa_http_client_req_free, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
