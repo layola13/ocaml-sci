@@ -834,15 +834,32 @@ let process_inst st fctx idx =
            ignore
              (bind st fctx inst did Cap.mask_active ~ephemeral:true ~replace_alloc:true ()))
   | Op { dst; a; b; c; _ } ->
-      check_value_read st fctx inst a;
-      Option.iter (check_value_read st fctx inst) b;
-      Option.iter (check_value_read st fctx inst) c;
+      (* GT: an @const ref is not a register operand of an op;
+         add &B, x traps UnknownRegister (const refs are valid
+         only as assignment RHS, call arguments, memcpy source
+         and return values) *)
+      let no_const_operand v =
+        match v with
+        | Const_ref cname ->
+            fail fctx inst Trap.Unknown_register
+              (Printf.sprintf "unknown register '&%s'" cname)
+              ~reg:("&" ^ cname) ()
+        | _ -> check_value_read st fctx inst v
+      in
+      no_const_operand a;
+      Option.iter no_const_operand b;
+      Option.iter no_const_operand c;
       ignore
         (bind st fctx inst (rid fctx inst dst) Cap.mask_active ~ephemeral:true ~replace_alloc:true ())
   | Ptr_add { dst; base; off } ->
       let bid = rid fctx inst base in
       read_check st fctx inst bid;
-      check_value_read st fctx inst off;
+      (match off with
+       | Const_ref cname ->
+           fail fctx inst Trap.Unknown_register
+             (Printf.sprintf "unknown register '&%s'" cname)
+             ~reg:("&" ^ cname) ()
+       | _ -> check_value_read st fctx inst off);
       let parent =
         if mask_of st bid land Cap.mask_borrow_view <> 0 then bid
         else iparent_of st bid

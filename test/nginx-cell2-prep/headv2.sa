@@ -20,6 +20,9 @@
 @const DIGITS = utf8:"0123456789"
 @const NL = utf8:"\n"
 @const AHN = utf8:"X-Ahcl"
+@const H1N2 = utf8:"X-Head1"
+@const H2N2 = utf8:"X-Head2"
+@const XS = utf8:"xxxxxxxxxx"
 
 #def HOST_LEN = 9
 
@@ -39,17 +42,21 @@ L_ENTRY:
     ah2 = call @sa_http_server_resp_add_header_v2(resp, &H2N, 7, &H2V, 2)
     ahcl = call @sa_http_server_resp_add_header_v2(resp, &CTN, 14, &CTV, 1)
     head1 = call @sa_http_server_resp_send_head_v2(resp, 5, 5000)
-    head2 = call @sa_http_server_resp_send_head_v2(resp, 5, 5000)
+    head2 = call @sa_http_server_resp_send_head_v2(resp, 5, 0)
+    ahcl = and ahcl, 255
+    head1 = and head1, 255
+    head2 = and head2, 255
     dslot = stack_alloc 8
-    d_ahcl = add &DIGITS, ahcl
+    dptr = &DIGITS
+    d_ahcl = add dptr, ahcl
     b_ahcl = load d_ahcl+0 as u8
     store dslot+0, b_ahcl as u8
     call @sa_print_bytes(&dslot, 1)
-    d_head1 = add &DIGITS, head1
+    d_head1 = add dptr, head1
     b_head1 = load d_head1+0 as u8
     store dslot+0, b_head1 as u8
     call @sa_print_bytes(&dslot, 1)
-    d_head2 = add &DIGITS, head2
+    d_head2 = add dptr, head2
     b_head2 = load d_head2+0 as u8
     store dslot+0, b_head2 as u8
     call @sa_print_bytes(&dslot, 1)
@@ -60,10 +67,18 @@ L_ENTRY:
     req2 = load req_slot+0 as ptr
     resp2_status = call @sa_http_server_resp_new_v2(req2, 204, &resp_slot)
     resp2 = load resp_slot+0 as ptr
-    d_ahcl2 = add &DIGITS, ahcl
-    ahx = call @sa_http_server_resp_add_header_v2(resp2, &AHN, 6, d_ahcl2, 1)
-    head3 = call @sa_http_server_resp_send_head_v2(resp2, 0, 5000)
-    d_head3 = add &DIGITS, head3
+    la = add ahcl, 1
+    ahx = call @sa_http_server_resp_add_header_v2(resp2, &AHN, 6, &XS, la)
+    lh1 = add head1, 1
+    ahx1 = call @sa_http_server_resp_add_header_v2(resp2, &H1N2, 7, &XS, lh1)
+    lh2 = add head2, 1
+    ahx2 = call @sa_http_server_resp_add_header_v2(resp2, &H2N2, 7, &XS, lh2)
+    !la
+    !lh1
+    !lh2
+    head3 = call @sa_http_server_resp_send_head_v2(resp2, 0, 0)
+    head3 = and head3, 255
+    d_head3 = add dptr, head3
     b_head3 = load d_head3+0 as u8
     store dslot+0, b_head3 as u8
     call @sa_print_bytes(&dslot, 1)
@@ -77,6 +92,9 @@ L_ENTRY:
     !resp_status
     !ah1
     !ah2
+    !ahx
+    !ahx1
+    !ahx2
     e1 = mul head1, 16
     exitc = add e1, head2
     !ahcl
