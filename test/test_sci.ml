@@ -65273,6 +65273,758 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* F-class js/deno/ee/misc whole-family expansion (muse
+     61117 order 7): 15 names mirrored from lib/interp.ml
+     (sa_std_last_error already landed with io+time_rest).
+     deno btoa/atob/uuid handles come from the shared sa_fmt
+     table (next_fmt base 1); ee/js callback handles from the
+     shared next_handle counter (base 100000).  sa_math_random
+     mirrors the interpreter OCaml Random.State LXM stream
+     seeded [|42; 2048|] bit for bit.  Differential vs
+     interpreter: core_js_deno (53 checks) base64 shapes and
+     decode quirks, uuid format, random sequence bits;
+     core_js_ee (45 checks) listener order, callback queue,
+     release shapes; core_js_misc (5 checks) assert/test
+     arms; core_js_assert_panic exit 172 = 128 + (300 & 127).
+     uuid values pin format only. *)
+  run_case "core_js_deno" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const MAN = utf8:"Man"
+@const MA = utf8:"Ma"
+@const M1 = utf8:"M"
+@const BIN = hex:\x00\xff\xfe
+@const B_MAN = utf8:"TWFu"
+@const B_MA = utf8:"TWE="
+@const B_M = utf8:"TQ=="
+@const B_BAD1 = utf8:"TWF"
+@const B_BAD2 = utf8:"TW=u"
+@const B_BAD3 = utf8:"===="
+@const B_BAD4 = utf8:"TWFu\n"
+@const B_BAD5 = utf8:"TW F"
+@extern sa_deno_btoa(&p: ptr, len: i64) -> u64
+@extern sa_deno_atob(&p: ptr, len: i64) -> u64
+@extern sa_deno_random_uuid() -> u64
+@extern sa_math_random() -> f64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkuuid(&p: ptr) -> i64:
+L_ENTRY:
+    cnt = 0
+    c = call @chkp(&p, 8, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&p, 13, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&p, 18, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&p, 23, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&p, 14, 52)
+    cnt = add cnt, c
+    !c
+    q = add p, 19
+    v = load q+0 as u8
+    !q
+    a = eq v, 56
+    b = eq v, 57
+    d = eq v, 97
+    e = eq v, 98
+    f = or a, b
+    !a
+    !b
+    g = or f, d
+    !f
+    !d
+    h = or g, e
+    !g
+    !e
+    !v
+    c = zext h as i64
+    !h
+    cnt = add cnt, c
+    !c
+    return cnt
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    neg = sub 0, 1
+    h = call @sa_deno_btoa(&MAN, 3)
+    c = call @chk(h, 1)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    !c
+    !n
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkp(&d, 0, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 1, 87)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 2, 70)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 3, 117)
+    cnt = add cnt, c
+    !c
+    !d
+    !h
+    h = call @sa_deno_btoa(&MA, 2)
+    c = call @chk(h, 2)
+    cnt = add cnt, c
+    !c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkp(&d, 0, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 1, 87)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 2, 69)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 3, 61)
+    cnt = add cnt, c
+    !c
+    !d
+    !h
+    h = call @sa_deno_btoa(&M1, 1)
+    c = call @chk(h, 3)
+    cnt = add cnt, c
+    !c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkp(&d, 0, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 1, 81)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 2, 61)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 3, 61)
+    cnt = add cnt, c
+    !c
+    !d
+    !h
+    h = call @sa_deno_btoa(&MAN, 0)
+    c = call @chk(h, 4)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    !c
+    !n
+    !h
+    h = call @sa_deno_btoa(&MAN, neg)
+    c = call @chk(h, 5)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    !c
+    !n
+    !h
+    h = call @sa_deno_btoa(&BIN, 3)
+    c = call @chk(h, 6)
+    cnt = add cnt, c
+    !c
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkp(&d, 0, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 1, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 2, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 3, 43)
+    cnt = add cnt, c
+    !c
+    !d
+    !h
+    h = call @sa_deno_atob(&B_MAN, 4)
+    c = call @chk(h, 7)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 3)
+    cnt = add cnt, c
+    !c
+    !n
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkp(&d, 0, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 1, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 2, 110)
+    cnt = add cnt, c
+    !c
+    !d
+    !h
+    h = call @sa_deno_atob(&B_MA, 4)
+    c = call @chk(h, 8)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    !c
+    !n
+    !h
+    h = call @sa_deno_atob(&B_M, 4)
+    c = call @chk(h, 9)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    !c
+    !n
+    !h
+    h = call @sa_deno_atob(&B_MAN, 0)
+    c = call @chk(h, 10)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    !c
+    !n
+    !h
+    h = call @sa_deno_atob(&B_BAD2, 4)
+    c = call @chk(h, 11)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    !c
+    !n
+    d = call @sa_fmt_buffer_data(h)
+    c = call @chkp(&d, 0, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(&d, 1, 46)
+    cnt = add cnt, c
+    !c
+    !d
+    !h
+    h = call @sa_deno_atob(&B_BAD1, 3)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    h = call @sa_deno_atob(&B_BAD3, 4)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    h = call @sa_deno_atob(&B_BAD4, 5)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    h = call @sa_deno_atob(&B_BAD5, 4)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    h = call @sa_deno_random_uuid()
+    c = call @chk(h, 12)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 36)
+    cnt = add cnt, c
+    !c
+    !n
+    d = call @sa_fmt_buffer_data(h)
+    u = call @chkuuid(&d)
+    c = call @chk(u, 6)
+    cnt = add cnt, c
+    !c
+    !u
+    !d
+    !h
+    h = call @sa_deno_random_uuid()
+    c = call @chk(h, 13)
+    cnt = add cnt, c
+    !c
+    d = call @sa_fmt_buffer_data(h)
+    u = call @chkuuid(&d)
+    c = call @chk(u, 6)
+    cnt = add cnt, c
+    !c
+    !u
+    !d
+    !h
+    fv = call @sa_math_random()
+    store slot+0, fv as f64
+    !fv
+    b = load slot+0 as u64
+    c = call @chk(b, 0x3fdb93f137dfd790)
+    cnt = add cnt, c
+    !c
+    !b
+    fv = call @sa_math_random()
+    store slot+0, fv as f64
+    !fv
+    b = load slot+0 as u64
+    c = call @chk(b, 0x3fe52b9972305825)
+    cnt = add cnt, c
+    !c
+    !b
+    fv = call @sa_math_random()
+    store slot+0, fv as f64
+    !fv
+    b = load slot+0 as u64
+    c = call @chk(b, 0x3fdeb2941f9d1c6c)
+    cnt = add cnt, c
+    !c
+    !b
+    fv = call @sa_math_random()
+    store slot+0, fv as f64
+    !fv
+    b = load slot+0 as u64
+    c = call @chk(b, 0x3fc245cc4bbb1590)
+    cnt = add cnt, c
+    !c
+    !b
+    !neg
+    !slot
+    done = eq cnt, 53
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_js_ee" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const EV = utf8:"ev"
+@const OTHER = utf8:"other"
+@const NOPE = utf8:"nope"
+@extern ee_new() -> u64
+@extern ee_max_listeners() -> i64
+@extern ee_on(self: u64, &ev: ptr, ev_len: i64, cb: u64) -> u64
+@extern ee_emit(self: u64, &ev: ptr, ev_len: i64, arg: f64) -> i64
+@extern sa_js_make_callback(v: u64) -> u64
+@extern sa_js_callback_poll(&fnv: ptr, &flag: ptr, &arg: ptr) -> i64
+@extern sa_js_value_release(h: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    sfn = alloc 8
+    sflag = alloc 8
+    sarg = alloc 8
+    r = call @ee_max_listeners()
+    c = call @chk(r, 10)
+    cnt = add cnt, c
+    !c
+    !r
+    h1 = call @ee_new()
+    c = call @chk(h1, 100000)
+    cnt = add cnt, c
+    !c
+    h2 = call @ee_new()
+    c = call @chk(h2, 100001)
+    cnt = add cnt, c
+    !c
+    cb1 = call @sa_js_make_callback(111)
+    c = call @chk(cb1, 100002)
+    cnt = add cnt, c
+    !c
+    cb2 = call @sa_js_make_callback(222)
+    c = call @chk(cb2, 100003)
+    cnt = add cnt, c
+    !c
+    store sfn+0, 777 as u64
+    store sflag+0, 888 as u64
+    store sarg+0, 999 as u64
+    r = call @sa_js_callback_poll(&sfn, &sflag, &sarg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load sfn+0 as u64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load sflag+0 as u64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load sarg+0 as u64
+    c = call @chk(v, 999)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @ee_on(h1, &EV, 2, cb1)
+    c = call @chk(r, 100000)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @ee_on(h1, &EV, 2, cb2)
+    c = call @chk(r, 100000)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @ee_on(h1, &OTHER, 5, cb1)
+    c = call @chk(r, 100000)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @ee_emit(h1, &EV, 2, 1.5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_js_callback_poll(&sfn, &sflag, &sarg)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load sfn+0 as u64
+    c = call @chk(v, 222)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load sflag+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load sarg+0 as u64
+    c = call @chk(v, 0x3ff8000000000000)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_js_callback_poll(&sfn, &sflag, &sarg)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load sfn+0 as u64
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_js_callback_poll(&sfn, &sflag, &sarg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @ee_emit(h1, &OTHER, 5, 2.5)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_js_callback_poll(&sfn, &sflag, &sarg)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load sfn+0 as u64
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load sarg+0 as u64
+    c = call @chk(v, 0x4004000000000000)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @ee_emit(h1, &NOPE, 4, 0.0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @ee_emit(999999, &EV, 2, 0.0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @ee_on(424242, &EV, 2, cb1)
+    c = call @chk(r, 424242)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @ee_emit(424242, &EV, 2, 0.5)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_js_callback_poll(&sfn, &sflag, &sarg)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load sfn+0 as u64
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @ee_on(h2, &EV, 2, 999999)
+    c = call @chk(r, 100001)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @ee_emit(h2, &EV, 2, 0.0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @ee_on(h2, &EV, 0, cb2)
+    c = call @chk(r, 100001)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @ee_emit(h2, &EV, 0, 4.5)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_js_callback_poll(&sfn, &sflag, &sarg)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load sfn+0 as u64
+    c = call @chk(v, 222)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_js_value_release(cb1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @ee_emit(h1, &EV, 2, 3.5)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_js_callback_poll(&sfn, &sflag, &sarg)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load sfn+0 as u64
+    c = call @chk(v, 222)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_js_value_release(h1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @ee_emit(h1, &EV, 2, 0.0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_js_value_release(123456)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_js_value_release(h1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h3 = call @ee_new()
+    c = call @chk(h3, 100004)
+    cnt = add cnt, c
+    !c
+    !h3
+    !cb2
+    !cb1
+    !h2
+    !h1
+    !sarg
+    !sflag
+    !sfn
+    done = eq cnt, 45
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_js_misc" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const NAME = utf8:"name"
+@extern sa_assert_eq_i64(a: i64, b: i64, code: i64) -> void
+@extern sa_assert_eq_i64_at(a: i64, b: i64, code: i64) -> void
+@extern sa_test_debug_i64(&name: ptr, nlen: i64, v: i64) -> void
+@extern sa_test_fallible_i32_value(v: i64) -> i32!
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    neg = sub 0, 3
+    zp = 0
+    call @sa_assert_eq_i64(5, 5, 777)
+    call @sa_assert_eq_i64_at(neg, neg, 888)
+    call @sa_assert_eq_i64(0, 0, 0)
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    call @sa_test_debug_i64(&NAME, 4, 123)
+    call @sa_test_debug_i64(&NAME, 0, neg)
+    call @sa_test_debug_i64(&zp, 4, 7)
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_test_fallible_i32_value(42)
+    v = ? r
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    !r
+    r = call @sa_test_fallible_i32_value(neg)
+    v = ? r
+    c = call @chk(v, -3)
+    cnt = add cnt, c
+    !c
+    !v
+    !r
+    r = call @sa_test_fallible_i32_value(0)
+    v = ? r
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !r
+    !zp
+    !neg
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_js_assert_panic" (prelude ^ {|@extern sa_assert_eq_i64(a: i64, b: i64, code: i64) -> void
+@main() -> i32:
+L_E:
+    call @sa_assert_eq_i64(1, 2, 300)
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 172 "";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
