@@ -322,13 +322,14 @@ INSERT INTO t [(col, ...)] SELECT col, ...|* FROM s
 query_json 对其报错 1 且 out 槽清零；未知源/目标表列、
 arity 不符 prepare/query/exec 报错 1 且 out 槽清零）、
 sqlite 两列 GROUP BY（单元 29，interp 与 ASM 同语义：
-GROUP BY col[, col2] 至多两列，同列重复合法且第二键
+GROUP BY col[, col2] 至多两列（当时第三分组列报错，
+单元 33 起三列），同列重复合法且第二键
 不拆组；两行须两键均分组等值才同组（NULL/NaN 每键位
 同值、int/real 数值等值、text/blob 同类字节等值），
 分组按首次出现序；普通项只能是任一分组列，ORDER BY
 指别名或任一分组列，与 WHERE/HAVING 两条件/ORDER BY
 两键/LIMIT 可组合，query_json/step_json 产分组真行。
-第三分组列、任一侧未知分组列、非分组普通项、SELECT *、
+第三分组列（当时）、任一侧未知分组列、非分组普通项、SELECT *、
 尾逗号、DISTINCT、ORDER BY 非分组列均 prepare/query/
 exec 报错 1 且 out 槽清零）、
 sqlite CREATE 扩容（单元 30，interp 与 ASM 同语义：每表
@@ -369,6 +370,20 @@ DISTINCT 三键均须指结果列。第四键、任一键未知列/
 清零，query_json/step_json 按三键字典序产行；
 ASM 第三键区落 scratch 9496（col/name/desc/item），
 既有布局不动）、
+sqlite 三列 GROUP BY（单元 33，interp 与 ASM 同语义：
+GROUP BY col[, col2[, col3]] 至多三列，同列重复合法
+且重复键不拆组；两行须三键均分组等值才同组
+（NULL/NaN 每键位同值、int/real 数值等值、text/blob
+同类字节等值），分组按首次出现序；普通项只能是任一
+分组列，ORDER BY 三键指别名或任一分组列（含未选出
+的分组列），与 WHERE/HAVING 三条件/LIMIT 可组合，
+query_json/step_json 产分组真行、exec 真校验。
+第四分组列、任一位置未知分组列、非分组普通项、
+SELECT *、尾逗号、DISTINCT、ORDER BY 非分组列均
+prepare/query/exec 报错 1 且 out 槽清零；
+ASM 第三分组列区落 scratch 13464（col）/13472
+（name[16]），ORDER BY 分组键编码扩 -4，既有布局
+不动）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

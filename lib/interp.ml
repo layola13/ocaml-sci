@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-32),
+(* Bounded in-memory sqlite engine (db segment units 5-33),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -487,16 +487,16 @@ type my_result = {
    each with an optional AS alias (the JSON key; without an
    alias a plain column keys by its table name and an
    aggregate by canonical text like count-star / sum(col) with
-   the argument as written).  [GROUP BY col[, col2]] (at
-   most two columns; the same column twice is legal and
-   the second key then never splits a group) may follow
+   the argument as written).  [GROUP BY col[, col2[, col3]]] (at
+   most three columns; the same column repeated is legal
+   and a repeated key then never splits a group) may follow
    WHERE; an aggregate query (any aggregate item
    or GROUP BY) allows plain items only for a group column
    (none without GROUP BY, and SELECT * never groups), and
    ORDER BY then names an alias or a group column.  Groups
    come out in first-appearance order, NULL/NaN keys in one
    group per key position (two rows group together only
-   when both keys are group-equal: NULL/NaN one value,
+   when all keys are group-equal: NULL/NaN one value,
    int/real numerically equal, text/blob bytewise within
    their class); a pure aggregate yields one row even
    over no rows,
@@ -1095,7 +1095,11 @@ let sq_parse (sql : string) : sqlite_parsed =
         if accept_kw "GROUP" then begin
           expect_kw "BY";
           let g1 = name () in
-          if accept_char ',' then [ g1; name () ] else [ g1 ]
+          if accept_char ',' then begin
+            let g2 = name () in
+            if accept_char ',' then [ g1; g2; name () ]
+            else [ g1; g2 ]
+          end else [ g1 ]
         end else []
       in
       let having =
