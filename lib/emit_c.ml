@@ -813,11 +813,13 @@ let emit_c (m : module_) : string =
     | Imm_u n -> Printf.sprintf "((uint64_t)(%LdLL))" n
     | Float_lit f ->
         (* %.17g spells non-finite values inf/-inf/nan, which C99
-           does not declare; emit the exact bit pattern instead *)
+           does not declare, and zero as the integer literal 0/-0,
+           whose sign C drops on conversion to double; emit the
+           exact bit pattern for both instead *)
         (match classify_float f with
-         | FP_infinite | FP_nan ->
+         | FP_infinite | FP_nan | FP_zero ->
              Printf.sprintf "((uint64_t)0x%LxULL)" (Int64.bits_of_float f)
-         | FP_normal | FP_subnormal | FP_zero ->
+         | FP_normal | FP_subnormal ->
              Printf.sprintf "sa_bits(%.17g)" f)
     | Text_lit t ->
         Printf.sprintf "((uint64_t)(uintptr_t)\"%s\")" (escape_c_string t)
