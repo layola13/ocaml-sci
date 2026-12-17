@@ -11570,16 +11570,19 @@ let emit_builtins m buf =
      bad row / unknown or duplicate listed column / arity
      mismatch is SQLITE_ERROR (1) with nothing inserted, a
      batch passing 16 rows SQLITE_FULL (13) likewise),
-     SELECT *|cols FROM t [WHERE col op v [AND col op v]],
+     SELECT *|cols FROM t [WHERE col op v [AND|OR col op v]],
      UPDATE t SET col = v[, ...] [WHERE ...], DELETE FROM t
      [WHERE ...], DROP TABLE [IF EXISTS]; values integer,
      real, 'text', NULL, TRUE, FALSE, ? parameters.  WHERE
-     is one or two comparison conditions joined by AND,
-     op one of = != <> < <= > >=, SQLite type order
+     is one or two comparison conditions joined by AND or
+     OR (never mixed, no parentheses), op one of
+     = != <> < <= > >=, SQLite type order
      numeric (int/real numerically) < text < blob, text/blob
      bytewise within their own class; NULL or NaN on either
-     side never matches any operator, including !=.  A third
-     table, a third AND condition, bad SQL / unknown table
+     side makes that condition not true (never matches any
+     operator, including !=), so an OR still hits when the
+     other side is true.  A third
+     table, a third WHERE condition, bad SQL / unknown table
      or column / arity is SQLITE_ERROR (1), a full table
      SQLITE_FULL (13),
      lifecycle misuse SQLITE_MISUSE (21), slot exhaustion
@@ -11643,7 +11646,8 @@ let emit_builtins m buf =
     "# 728 limit_is_param, 736 limit_cell, 784 offset_flag,"; 
     "# 792 offset_is_param, 800 offset_cell, 848 sort_n,"; 
     "# 856 sort_idx[16], 984 win_start, 992 win_end/limit_tmp,"; 
-    "# 1000 sort_j, 1024 ins_vals[8][4] cells.  For INSERT,";
+    "# 1000 sort_j, 1024 ins_vals[8][4] cells, 2560 where_or.";
+    "# For INSERT,";
     "# count(80) = listed columns (0 = no list, names in tmp_cols).";
     "# scratch+16 = selected table slot after select.";
     ".Lsq_skip:";
@@ -12571,8 +12575,8 @@ let emit_builtins m buf =
     "    mov rax, -1";
     "    pop rbx";
     "    ret";
-    "# optional WHERE col op v [AND col op v] -> eax status";
-    "# sets scratch+408/424/448/608 and +528/544/560/616 for AND";
+    "# optional WHERE col op v [AND|OR col op v] -> eax status";
+    "# sets scratch+408/424/448/608, +528/544/560/616, +2560 or";
     ".Lsq_opt_where:";
     "    lea rdi, [rip + .Lsq_kw_where]";
     "    call .Lsq_accept_kw";
@@ -12596,7 +12600,14 @@ let emit_builtins m buf =
     "    lea rdi, [rip + .Lsq_kw_and]";
     "    call .Lsq_accept_kw";
     "    test eax, eax";
+    "    jnz .Lsq_ow_second";
+    "    lea rdi, [rip + .Lsq_kw_or]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
     "    jz .Lsq_ow_ok";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+2560], 1";
+    ".Lsq_ow_second:";
     "    lea rdi, [rip + sa_sqlite_scratch+544]";
     "    call .Lsq_name";
     "    test eax, eax";
@@ -12809,10 +12820,20 @@ let emit_builtins m buf =
     "    mov rdx, [rcx+608]";
     "    call .Lsq_op_apply";
     "    test eax, eax";
-    "    jz .Lsq_rm_no";
+    "    jnz .Lsq_rm_first_yes";
     "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rcx+2560], 0";
+    "    je .Lsq_rm_no";
+    "    cmp qword ptr [rcx+528], 0";
+    "    je .Lsq_rm_no";
+    "    jmp .Lsq_rm_second";
+    ".Lsq_rm_first_yes:";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rcx+2560], 0";
+    "    jne .Lsq_rm_yes";
     "    cmp qword ptr [rcx+528], 0";
     "    je .Lsq_rm_yes";
+    ".Lsq_rm_second:";
     "    mov rax, [rsp]";
     "    imul rax, rax, 192";
     "    lea rdi, [rbx+128]";
@@ -13104,6 +13125,7 @@ let emit_builtins m buf =
     "    mov qword ptr [rax+784], 0";
     "    mov qword ptr [rax+792], 0";
     "    mov qword ptr [rax+848], 0";
+    "    mov qword ptr [rax+2560], 0";
     "    mov rbx, rdi";
     "    call .Lsq_ident";
     "    test rax, rax";
@@ -14034,6 +14056,7 @@ let emit_builtins m buf =
     ".Lsq_kw_delete: .asciz \"DELETE\"";
     ".Lsq_kw_where: .asciz \"WHERE\"";
     ".Lsq_kw_and: .asciz \"AND\"";
+    ".Lsq_kw_or: .asciz \"OR\"";
     ".Lsq_kw_set: .asciz \"SET\"";
     ".Lsq_kw_order: .asciz \"ORDER\"";
     ".Lsq_kw_by: .asciz \"BY\"";

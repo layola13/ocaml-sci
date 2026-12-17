@@ -88,7 +88,7 @@ sqlite WHERE 等值 + UPDATE/DELETE（单元 6，interp 与 ASM
 UPDATE t SET col = v[, ...] 至多 4 个赋值、DELETE [FROM] t；
 等值口径 int/real 数值比、text/blob 同类字节比、NULL 永不
 相等，WHERE/SET 未知列 prepare 即报错 1，OR/JOIN
-等不支持形明确报错 1（AND 见单元 8、比较算子见单元 9）；
+等不支持形明确报错 1（AND 见单元 8、比较算子见单元 9、OR 见单元 12）；
 exec 真执行、query_json 带 WHERE 产
 过滤真行、prepare+bind+step 执行一次 ready=0）、
 pg/mysql 边界加固（单元 7，interp 与 ASM 同语义：连接串
@@ -111,7 +111,7 @@ WHERE 条件算子 =/!=/<>/<、<=、>、>=，单条件与 AND
 两条件均可、字面量或 ? 参数；比较按 SQLite 类型序
 数值（int/real 数值比）< text < blob，text/blob 同类
 字节序比，异类按类型序；NULL 或 NaN 任一侧永不命中
-任何算子（含 !=）；OR/BETWEEN/IN/LIKE 等不支持形
+任何算子（含 !=，OR 时另一侧可命中，见单元 12）；BETWEEN/IN/LIKE 等不支持形
 报错 1，WHERE 未知列 prepare 即报错 1）、
 sqlite INSERT 列清单 + 多行 VALUES（单元 10，interp 与 ASM
 同语义：INSERT INTO t [(col, ...)] VALUES (v, ...)[, (v, ...)]，
@@ -127,6 +127,13 @@ sqlite SELECT ORDER BY + LIMIT/OFFSET（单元 11，interp 与 ASM
 文本/未绑参数报错 1，LIMIT 0 空结果，OFFSET 无 LIMIT
 报错 1；WHERE+ORDER BY+LIMIT 组合，query_json/step_json
 均按序产行；UPDATE/DELETE 带 ORDER BY/LIMIT 报错 1）、
+sqlite WHERE OR（单元 12，interp 与 ASM 同语义：
+SELECT/UPDATE/DELETE 的 WHERE 可带 col op v OR col op v
+两条件（同列或异列、字面量或 ? 参数顺序绑定，与
+ORDER BY/LIMIT 可组合）；AND 与 OR 不混写、无括号、
+第三条件均报错 1；NULL/NaN 使该侧不真，另一侧真
+仍命中，两侧皆不真不命中；第二条件未知列 prepare
+即报错 1）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

@@ -394,24 +394,27 @@ type my_result = {
    bad row / unknown or duplicate listed column / arity
    mismatch is SQLITE_ERROR (1) with nothing inserted, and
    a batch that would pass 16 rows is SQLITE_FULL (13)
-   with nothing inserted), SELECT *|col,... FROM t [WHERE col op v [AND
+   with nothing inserted), SELECT *|col,... FROM t [WHERE col op v [AND|OR
    col op v]], UPDATE t SET col = v[, ...] [WHERE ...],
    DELETE FROM t [WHERE ...], DROP TABLE [IF EXISTS] t,
    optional trailing semicolon.  Values: integer, real,
    'text' ('' escape), NULL, TRUE, FALSE, ? parameters
    (unbound = NULL).  WHERE is one or two comparison
-   conditions joined by AND (same or different columns),
-   op one of = != <> < <= > >=.  Comparison follows the
+   conditions joined by AND or OR (same or different
+   columns; AND and OR never mix, no parentheses), op one
+   of = != <> < <= > >=.  Comparison follows the
    SQLite type order numeric (int/real, compared
    numerically) < text < blob, text/blob bytewise within
-   their own class; NULL or NaN on either side never
-   matches any operator, including !=.  SELECT may add
+   their own class; NULL or NaN on either side makes that
+   condition not true (never matches any operator,
+   including !=), so an OR still hits when the other side
+   is true and an AND never hits.  SELECT may add
    ORDER BY col [ASC|DESC] (single column; NULL/NaN smallest,
    so ASC puts NULLs first, DESC last; stable for equal keys)
    and LIMIT n [OFFSET m] (non-negative integer literal or ?
    parameter; a parameter must bind a non-negative integer).
    A third table, a
-   third AND condition, and anything else (OR, BETWEEN,
+   third WHERE condition, and anything else (BETWEEN,
    IN, LIKE, JOIN, ...) is SQLITE_ERROR (1);
    a full table is SQLITE_FULL (13); lifecycle misuse stays
    SQLITE_MISUSE (21).  No joins, indexes, transactions,
@@ -435,8 +438,10 @@ type sqlite_value = Sq_lit of sqlite_cell | Sq_param of int
 
 type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
 
-(* 0, 1, or 2 comparison conditions joined by AND. *)
-type sqlite_where = (string * sqlite_op * sqlite_value) list
+(* 0, 1, or 2 comparison conditions; the bool is true when
+   two conditions are joined by OR instead of AND. *)
+type sqlite_where =
+  bool * (string * sqlite_op * sqlite_value) list
 
 (* ORDER BY: (column, descending).  LIMIT/OFFSET values are
    non-negative integer literals or ? parameters. *)
@@ -589,8 +594,10 @@ let sq_parse (sql : string) : sqlite_parsed =
     in
     if accept_kw "WHERE" then begin
       let first = cond () in
-      if accept_kw "AND" then [ first; cond () ] else [ first ]
-    end else []
+      if accept_kw "AND" then (false, [ first; cond () ])
+      else if accept_kw "OR" then (true, [ first; cond () ])
+      else (false, [ first ])
+    end else (false, [])
   in
   let limit_value () =
     skip ();
@@ -812,20 +819,20 @@ let sq_op_matches op cmp =
   | Sq_ge, c -> c >= 0
   | _ -> false
 
-let sq_where_matches t binds where row =
-  List.for_all
-    (fun (col, op, v) ->
-       let i = Option.get (sq_col_index t col) in
-       match sq_cell_cmp (List.nth row i) (sq_resolve binds v) with
-       | None -> false
-       | Some cmp -> sq_op_matches op cmp)
-    where
+let sq_where_matches t binds (is_or, conds) row =
+  let one (col, op, v) =
+    let i = Option.get (sq_col_index t col) in
+    match sq_cell_cmp (List.nth row i) (sq_resolve binds v) with
+    | None -> false
+    | Some cmp -> sq_op_matches op cmp
+  in
+  if is_or then List.exists one conds else List.for_all one conds
 
-let sq_validate_where t where =
+let sq_validate_where t (_, conds) =
   List.iter
     (fun (c, _, _) ->
        if sq_col_index t c = None then raise (Sq_error 1))
-    where
+    conds
 
 (* Reference validation shared by prepare/exec/query/step:
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
