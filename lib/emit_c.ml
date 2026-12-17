@@ -940,7 +940,68 @@ let core_externs =
     "sa_std_fs_exists";
     "sa_std_fs_try_exists";
     "sa_std_fs_canonicalize";
-    "sa_std_fs_read_link" ]
+    "sa_std_fs_read_link";
+    (* process whole-family expansion (IO backbone): 56
+       sa_std_process and sa_std_pidfd names mirrored from
+       lib/interp.ml over the shared fs_next counter with
+       proc/pidfd tables; fork/execvpe spawn, no new link
+       dependency beyond libc *)
+    "sa_std_pidfd_kill";
+    "sa_std_pidfd_send_signal";
+    "sa_std_pidfd_try_wait";
+    "sa_std_pidfd_try_wait_raw";
+    "sa_std_pidfd_wait";
+    "sa_std_pidfd_wait_raw";
+    "sa_std_process_abort";
+    "sa_std_process_child_id";
+    "sa_std_process_close";
+    "sa_std_process_exec_capture";
+    "sa_std_process_exec_capture_cwd";
+    "sa_std_process_exec_command_ext";
+    "sa_std_process_exit_status_code";
+    "sa_std_process_exit_status_continued";
+    "sa_std_process_exit_status_core_dumped";
+    "sa_std_process_exit_status_signal";
+    "sa_std_process_exit_status_stopped_signal";
+    "sa_std_process_group_id";
+    "sa_std_process_id";
+    "sa_std_process_into_pidfd";
+    "sa_std_process_kill";
+    "sa_std_process_kill_process_group";
+    "sa_std_process_parent_id";
+    "sa_std_process_pidfd";
+    "sa_std_process_read_stderr";
+    "sa_std_process_read_stdout";
+    "sa_std_process_run";
+    "sa_std_process_run_command_ext";
+    "sa_std_process_run_command_ext_chroot";
+    "sa_std_process_run_command_ext_groups";
+    "sa_std_process_run_command_ext_pidfd";
+    "sa_std_process_run_command_ext_uid_gid";
+    "sa_std_process_run_cwd";
+    "sa_std_process_send_process_group_signal";
+    "sa_std_process_send_signal";
+    "sa_std_process_spawn";
+    "sa_std_process_spawn_bidi";
+    "sa_std_process_spawn_bidi_cwd";
+    "sa_std_process_spawn_command_ext";
+    "sa_std_process_spawn_command_ext_chroot";
+    "sa_std_process_spawn_command_ext_groups";
+    "sa_std_process_spawn_command_ext_pidfd";
+    "sa_std_process_spawn_command_ext_uid_gid";
+    "sa_std_process_spawn_cwd";
+    "sa_std_process_spawn_stream";
+    "sa_std_process_spawn_stream_command_ext";
+    "sa_std_process_spawn_stream_command_ext_chroot";
+    "sa_std_process_spawn_stream_command_ext_groups";
+    "sa_std_process_spawn_stream_command_ext_pidfd";
+    "sa_std_process_spawn_stream_command_ext_uid_gid";
+    "sa_std_process_spawn_stream_cwd";
+    "sa_std_process_try_wait";
+    "sa_std_process_try_wait_raw";
+    "sa_std_process_user_id";
+    "sa_std_process_wait";
+    "sa_std_process_wait_raw" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -1636,6 +1697,68 @@ let fs_externs =
     "sa_std_fs_canonicalize";
     "sa_std_fs_read_link" ]
 
+(* process whole-family names whose core definition needs
+   the sa_cx_proc_* helper block (proc/pidfd tables over
+   the shared sa_fs_alloc counter) *)
+let proc_externs =
+  [
+    "sa_std_pidfd_kill";
+    "sa_std_pidfd_send_signal";
+    "sa_std_pidfd_try_wait";
+    "sa_std_pidfd_try_wait_raw";
+    "sa_std_pidfd_wait";
+    "sa_std_pidfd_wait_raw";
+    "sa_std_process_abort";
+    "sa_std_process_child_id";
+    "sa_std_process_close";
+    "sa_std_process_exec_capture";
+    "sa_std_process_exec_capture_cwd";
+    "sa_std_process_exec_command_ext";
+    "sa_std_process_exit_status_code";
+    "sa_std_process_exit_status_continued";
+    "sa_std_process_exit_status_core_dumped";
+    "sa_std_process_exit_status_signal";
+    "sa_std_process_exit_status_stopped_signal";
+    "sa_std_process_group_id";
+    "sa_std_process_id";
+    "sa_std_process_into_pidfd";
+    "sa_std_process_kill";
+    "sa_std_process_kill_process_group";
+    "sa_std_process_parent_id";
+    "sa_std_process_pidfd";
+    "sa_std_process_read_stderr";
+    "sa_std_process_read_stdout";
+    "sa_std_process_run";
+    "sa_std_process_run_command_ext";
+    "sa_std_process_run_command_ext_chroot";
+    "sa_std_process_run_command_ext_groups";
+    "sa_std_process_run_command_ext_pidfd";
+    "sa_std_process_run_command_ext_uid_gid";
+    "sa_std_process_run_cwd";
+    "sa_std_process_send_process_group_signal";
+    "sa_std_process_send_signal";
+    "sa_std_process_spawn";
+    "sa_std_process_spawn_bidi";
+    "sa_std_process_spawn_bidi_cwd";
+    "sa_std_process_spawn_command_ext";
+    "sa_std_process_spawn_command_ext_chroot";
+    "sa_std_process_spawn_command_ext_groups";
+    "sa_std_process_spawn_command_ext_pidfd";
+    "sa_std_process_spawn_command_ext_uid_gid";
+    "sa_std_process_spawn_cwd";
+    "sa_std_process_spawn_stream";
+    "sa_std_process_spawn_stream_command_ext";
+    "sa_std_process_spawn_stream_command_ext_chroot";
+    "sa_std_process_spawn_stream_command_ext_groups";
+    "sa_std_process_spawn_stream_command_ext_pidfd";
+    "sa_std_process_spawn_stream_command_ext_uid_gid";
+    "sa_std_process_spawn_stream_cwd";
+    "sa_std_process_try_wait";
+    "sa_std_process_try_wait_raw";
+    "sa_std_process_user_id";
+    "sa_std_process_wait";
+    "sa_std_process_wait_raw" ]
+
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
    libm calls).  The generated C carries a link-with--lm comment;
@@ -1711,6 +1834,13 @@ let libc_externs =
     "unlink"; "rmdir"; "rename"; "mkdir"; "chmod"; "link";
     "symlink"; "chown"; "fchown"; "chroot"; "mkfifo";
     "access"; "realpath"; "dup"; "isatty"; "utimes";
+    (* process helper calls: POSIX fork/pipe/dup2/execvpe/
+       waitpid/kill/setsid/setgroups/setgid/setuid/
+       getppid/getuid/getgid/fcntl (self-declared); same
+       hijack class as above *)
+    "fork"; "pipe"; "dup2"; "execvpe"; "waitpid"; "kill";
+    "setsid"; "setgroups"; "setgid"; "setuid"; "getppid";
+    "getuid"; "getgid"; "fcntl";
     (* F-class mem/dl/signal direct names: mmap/munmap/
        mprotect/signal/dlopen/dlsym/dlclose resolve against
        libc/libdl directly (guarded includes + -ldl link
@@ -7807,8 +7937,11 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
   let fs_present =
     List.exists (fun s -> List.mem s.fname fs_externs) externs
   in
+  let proc_present =
+    List.exists (fun s -> List.mem s.fname proc_externs) externs
+  in
   if probe_present || regex_present || json_present || string_present
-     || fs_present then
+     || fs_present || proc_present then
     emit {|/* Shared fs_next handle counter (base 1000000, append-only,
    never reused): the D-class probe family, the E-class
    regex/json families and the fs file family allocate from
@@ -23837,7 +23970,7 @@ static SA_UNUSED void sa_cx_mem_copy(void *dst, void *src,
   memmove(dst, src, (size_t)n);
 }
 |};
-  if fs_present then emit {|
+  if fs_present || proc_present then emit {|
 /* fs whole-family segment one core helpers (IO backbone,
    inventory cut 1/3 file+read+write): the 39 sa_fs_file_* /
    sa_fs_read_* / sa_fs_write_* / sa_std_fs_* file names plus
@@ -23858,7 +23991,9 @@ static SA_UNUSED void sa_cx_mem_copy(void *dst, void *src,
    are self-declared for strict C99.  The interpreter
    net_streams/listeners/udps tables do not exist yet in
    generated C, so sa_fs_file_close/sa_std_close miss on
-   net handles until the net segment shares this table. */
+   net handles until the net segment shares this table.
+   The process segment shares this block: proc/pidfd
+   tables live here so the fd arms consult them. */
 #if defined(_WIN32)
 #include <io.h>
 #include <fcntl.h>
@@ -24002,6 +24137,94 @@ static SA_UNUSED void sa_cx_fs_remove(sa_cx_fs_ent *e) {
   free(e->path);
   sa_cx_fs_n--;
   if (i < sa_cx_fs_n) sa_cx_fs_tab[i] = sa_cx_fs_tab[sa_cx_fs_n];
+}
+/* process whole-family core helpers (IO backbone): the 56
+   sa_std_process and sa_std_pidfd names mirrored from
+   lib/interp.ml.  Process and pidfd handles come from the
+   shared sa_fs_alloc counter (base 1000000) with proc and
+   pidfd tables like the interpreter proc_procs/proc_pidfds,
+   so interleaved fs/process handles keep the interpreter
+   numbering and the sa_std_fd_* arms see pidfd handles.
+   Spawn is fork/execvpe with an error pipe exactly as the
+   interpreter: child setup failures (setsid/groups/gid/uid/
+   chroot/cwd/exec, in that order) report an errno code byte
+   and the parent maps it through fs_err_code; no handle is
+   consumed on failure.  Quirks kept verbatim: run forms use
+   stream pipes and wait without draining; bidi dup2s the
+   pipe write end onto child stdin and the parent closes
+   its write end, so the stdin file handle is a closed fd
+   and cat exits 1; a nonzero pgid is only recorded, never
+   setpgid'd (pgid 0 means setsid); exec_capture reads
+   stdout to EOF before stderr and leaks the pipe fds;
+   kill swallows ESRCH and waits, pidfd_kill does neither;
+   raw status drops the core-dump bit.  Embedded NUL in any
+   argv/cwd/arg0/chroot string fails ENOENT (3) at the
+   child step that uses it, like the OCaml Unix stubs.
+   No dependency beyond libc; POSIX names are self-declared
+   for strict C99.  The Windows form has no fork: spawn
+   shapes fail 6, table arms miss, all untested. */
+typedef struct sa_cx_proc_ent {
+  uint64_t h;
+  int pid;
+  int pgid;
+  int64_t pidfd;
+  int in_fd;
+  int out_fd;
+  int err_fd;
+  int status;
+} sa_cx_proc_ent;
+static sa_cx_proc_ent *sa_cx_procs SA_UNUSED;
+static uint64_t sa_cx_procs_n SA_UNUSED;
+typedef struct sa_cx_pidfd_ent {
+  uint64_t h;
+  uint64_t proc_h;
+} sa_cx_pidfd_ent;
+static sa_cx_pidfd_ent *sa_cx_pidfds SA_UNUSED;
+static uint64_t sa_cx_pidfds_n SA_UNUSED;
+static SA_UNUSED sa_cx_proc_ent *sa_cx_proc_find(int64_t h) {
+  uint64_t i;
+  int64_t hi = sa_cx_fs_i63(h);
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_procs_n; i++)
+    if (sa_cx_procs[i].h == (uint64_t)hi) return &sa_cx_procs[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_pidfd_ent *sa_cx_pidfd_find(int64_t h) {
+  uint64_t i;
+  int64_t hi = sa_cx_fs_i63(h);
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_pidfds_n; i++)
+    if (sa_cx_pidfds[i].h == (uint64_t)hi) return &sa_cx_pidfds[i];
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_pidfd_add(uint64_t proc_h) {
+  uint64_t h = sa_fs_alloc();
+  sa_cx_pidfds = realloc(sa_cx_pidfds,
+                         (sa_cx_pidfds_n + 1)
+                             * sizeof(sa_cx_pidfd_ent));
+  sa_cx_pidfds[sa_cx_pidfds_n].h = h;
+  sa_cx_pidfds[sa_cx_pidfds_n].proc_h = proc_h;
+  sa_cx_pidfds_n++;
+  return h;
+}
+static SA_UNUSED void sa_cx_pidfd_add_at(uint64_t h,
+                                        uint64_t proc_h) {
+  sa_cx_pidfds = realloc(sa_cx_pidfds,
+                         (sa_cx_pidfds_n + 1)
+                             * sizeof(sa_cx_pidfd_ent));
+  sa_cx_pidfds[sa_cx_pidfds_n].h = h;
+  sa_cx_pidfds[sa_cx_pidfds_n].proc_h = proc_h;
+  sa_cx_pidfds_n++;
+}
+static SA_UNUSED void sa_cx_pidfd_remove(sa_cx_pidfd_ent *e) {
+  uint64_t i = (uint64_t)(e - sa_cx_pidfds);
+  sa_cx_pidfds_n--;
+  if (i < sa_cx_pidfds_n) sa_cx_pidfds[i] = sa_cx_pidfds[sa_cx_pidfds_n];
+}
+static SA_UNUSED void sa_cx_proc_remove(sa_cx_proc_ent *e) {
+  uint64_t i = (uint64_t)(e - sa_cx_procs);
+  sa_cx_procs_n--;
+  if (i < sa_cx_procs_n) sa_cx_procs[i] = sa_cx_procs[sa_cx_procs_n];
 }
 /* interpreter bytes_of_ptr for a path: len <= 0 is the empty
    path; a null pointer with len > 0 fails 6 (interpreter
@@ -25388,9 +25611,9 @@ static SA_UNUSED int64_t sa_cx_fs_dir_bulk(int64_t h, void *out,
    realpath fails unless SA_FS_ROOT is configured (then
    failure is the fs error and escaping every root is 4),
    set_times_ms goes through float seconds and utimes so
-   the microsecond truncation matches.  The interpreter
-   proc pidfd table does not exist in generated C yet, so
-   the fd arms see plain fds until the process segment.
+   the microsecond truncation matches.  The fd arms
+   consult the proc/pidfd tables from the process
+   segment (dup_raw/from_raw/into_raw/as_raw).
    No dependency beyond libc; POSIX names are self-declared
    for strict C99.  The Windows form maps what it can
    (unlink/rmdir/mkdir/chmod/access/dup/isatty) and fails
@@ -25805,8 +26028,19 @@ static SA_UNUSED int32_t sa_cx_fd_dup_raw(int64_t fdnum,
                                           void *out) {
   int64_t fd = sa_cx_fs_i63(fdnum);
   int fd2;
+  sa_cx_pidfd_ent *pf;
+  sa_cx_proc_ent *pe;
   if (out) *(uint64_t *)out = 0;
   if (fd < 0) return 2;
+  /* interpreter: a pidfd/process handle dups to a fresh
+     pidfd handle for the same process */
+  pf = sa_cx_pidfd_find(fd);
+  pe = sa_cx_proc_find(fd);
+  if (pf || pe) {
+    uint64_t nh = sa_cx_pidfd_add(pf ? pf->proc_h : pe->h);
+    if (out) *(uint64_t *)out = nh;
+    return 0;
+  }
   fd2 = SA_CX_FS_DUP((int)fd);
   if (fd2 < 0) return 6;
   if (out) *(uint64_t *)out = sa_cx_fs_add(fd2, "");
@@ -25815,15 +26049,33 @@ static SA_UNUSED int32_t sa_cx_fd_dup_raw(int64_t fdnum,
 static SA_UNUSED int32_t sa_cx_fd_from_raw(int64_t fdnum,
                                            void *out) {
   int64_t fd = sa_cx_fs_i63(fdnum);
+  uint64_t h;
+  sa_cx_pidfd_ent *pf;
+  sa_cx_proc_ent *pe;
   if (out) *(uint64_t *)out = 0;
   if (fd < 0) return 2;
-  if (out) *(uint64_t *)out = sa_cx_fs_add((int)fd, "");
+  h = sa_cx_fs_add((int)fd, "");
+  /* interpreter: from_raw of a pidfd/process handle also
+     registers the file handle as a pidfd for it */
+  pf = sa_cx_pidfd_find(fd);
+  pe = sa_cx_proc_find(fd);
+  if (pf) sa_cx_pidfd_add_at(h, pf->proc_h);
+  else if (pe) sa_cx_pidfd_add_at(h, pe->h);
+  if (out) *(uint64_t *)out = h;
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_fd_into_raw(int64_t h, void *out) {
   sa_cx_fs_ent *e;
+  sa_cx_pidfd_ent *pf;
   int fd;
   if (out) *(int32_t *)out = -1;
+  /* interpreter: into_raw of a pidfd yields the process
+     handle and keeps the pidfd entry */
+  pf = sa_cx_pidfd_find(h);
+  if (pf) {
+    if (out) *(int32_t *)out = (int32_t)pf->proc_h;
+    return 0;
+  }
   e = sa_cx_fs_find(h);
   if (!e) return 2;
   fd = e->fd;
@@ -25833,7 +26085,13 @@ static SA_UNUSED int32_t sa_cx_fd_into_raw(int64_t h, void *out) {
 }
 static SA_UNUSED int32_t sa_cx_fd_as_raw(int64_t h, void *out) {
   sa_cx_fs_ent *e;
+  sa_cx_pidfd_ent *pf;
   if (out) *(int32_t *)out = -1;
+  pf = sa_cx_pidfd_find(h);
+  if (pf) {
+    if (out) *(int32_t *)out = (int32_t)pf->proc_h;
+    return 0;
+  }
   e = sa_cx_fs_find(h);
   if (!e) return 2;
   if (out) *(int32_t *)out = e->fd;
@@ -25861,6 +26119,681 @@ static SA_UNUSED int32_t sa_cx_fd_is_terminal(int64_t h,
   sa_cx_fs_ent *e = sa_cx_fs_find(h);
   if (!e) return 2;
   if (out) *(uint64_t *)out = SA_CX_FS_ISATTY(e->fd) ? 1 : 0;
+  return 0;
+}
+|};
+  if proc_present then emit {|#if defined(_WIN32)
+#include <process.h>
+#else
+extern int fork(void);
+extern int pipe(int [2]);
+extern int dup2(int, int);
+extern int execvpe(const char *, char *const *, char *const *);
+extern int waitpid(int, int *, int);
+extern int kill(int, int);
+extern int setsid(void);
+extern int setgroups(size_t, const unsigned int *);
+extern int setgid(unsigned int);
+extern int setuid(unsigned int);
+extern int getpid(void);
+extern int getppid(void);
+extern unsigned int getuid(void);
+extern unsigned int getgid(void);
+extern char **environ;
+extern int chdir(const char *);
+extern int fcntl(int, int, ...);
+#endif
+#ifndef ESRCH
+#define ESRCH 3
+#endif
+#ifndef WNOHANG
+#define WNOHANG 1
+#endif
+#ifndef EINTR
+#define EINTR 4
+#endif
+#ifndef ENOTDIR
+#define ENOTDIR 20
+#endif
+#ifndef EISDIR
+#define EISDIR 21
+#endif
+#ifndef ELOOP
+#define ELOOP 40
+#endif
+#ifndef ENAMETOOLONG
+#define ENAMETOOLONG 36
+#endif
+#ifndef ECHILD
+#define ECHILD 10
+#endif
+static SA_UNUSED int32_t sa_cx_proc_exit_code(int64_t raw) {
+  int64_t lo = raw & 0x7F;
+  if (lo == 0) return (int32_t)((raw >> 8) & 0xFF);
+  if (lo == 0x7F) return (raw & 0xFF) == 0x7F ? 130 : 127;
+  return (int32_t)(128 + lo);
+}
+static SA_UNUSED int32_t sa_cx_proc_status_field(int64_t raw_v,
+                                                 int field) {
+  int64_t raw = sa_cx_fs_i63(raw_v);
+  int64_t lo = raw & 0x7F;
+  switch (field) {
+    case 0: return sa_cx_proc_exit_code(raw);
+    case 1:
+      return lo != 0 && lo != 0x7F ? (int32_t)lo : -1;
+    case 2:
+      return lo != 0 && lo != 0x7F && (raw & 0x80) != 0 ? 1 : 0;
+    case 3:
+      return (raw & 0xFF) == 0x7F
+                 ? (int32_t)((raw >> 8) & 0xFF)
+                 : -1;
+    default: return raw == 0xFFFF ? 1 : 0;
+  }
+}
+static SA_UNUSED int64_t sa_cx_proc_id_field(int field) {
+#if defined(_WIN32)
+  return field == 0 ? (int64_t)_getpid() : 0;
+#else
+  switch (field) {
+    case 0: return getpid();
+    case 1: return getppid();
+    case 2: return (int64_t)getuid();
+    default: return (int64_t)getgid();
+  }
+#endif
+}
+#if !defined(_WIN32)
+static SA_UNUSED int sa_cx_proc_raw_of_status(int status) {
+  /* interpreter proc_raw_of_status: core-dump bit dropped */
+  if ((status & 0x7F) == 0) return ((status >> 8) & 0xFF) << 8;
+  if ((status & 0xFF) == 0x7F)
+    return 0x7F | (((status >> 8) & 0xFF) << 8);
+  return status & 0x7F;
+}
+static SA_UNUSED int sa_cx_proc_do_wait(sa_cx_proc_ent *e) {
+  int status = 0;
+  int r;
+  if (e->status >= 0) return e->status;
+  do {
+    r = waitpid(e->pid, &status, 0);
+  } while (r < 0 && errno == EINTR);
+  if (r < 0) return -1;
+  e->status = sa_cx_proc_raw_of_status(status);
+  return e->status;
+}
+static SA_UNUSED int sa_cx_proc_try_wait(sa_cx_proc_ent *e,
+                                         int *raw) {
+  int status = 0;
+  int r;
+  if (e->status >= 0) { *raw = e->status; return 1; }
+  do {
+    r = waitpid(e->pid, &status, WNOHANG);
+  } while (r < 0 && errno == EINTR);
+  if (r == 0) return 0;
+  if (r < 0) return -1;
+  e->status = sa_cx_proc_raw_of_status(status);
+  *raw = e->status;
+  return 1;
+}
+#endif
+static SA_UNUSED int32_t sa_cx_proc_wait_common(sa_cx_proc_ent *e,
+                                                int raw_mode,
+                                                void *out) {
+#if defined(_WIN32)
+  (void)e; (void)raw_mode; (void)out;
+  return 6;
+#else
+  int raw = sa_cx_proc_do_wait(e);
+  if (raw < 0) return sa_cx_fs_err();
+  if (out)
+    *(int32_t *)out = raw_mode ? raw : sa_cx_proc_exit_code(raw);
+  return 0;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_proc_try_wait_common(
+    sa_cx_proc_ent *e, int raw_mode, void *ready, void *out) {
+#if defined(_WIN32)
+  (void)e; (void)raw_mode; (void)ready; (void)out;
+  return 6;
+#else
+  int raw = 0;
+  int r = sa_cx_proc_try_wait(e, &raw);
+  if (r < 0) return sa_cx_fs_err();
+  if (ready) *(uint32_t *)ready = r ? 1 : 0;
+  if (r && out)
+    *(int32_t *)out = raw_mode ? raw : sa_cx_proc_exit_code(raw);
+  return 0;
+#endif
+}
+static SA_UNUSED sa_cx_proc_ent *sa_cx_proc_of_pidfd(int64_t h) {
+  sa_cx_pidfd_ent *pf = sa_cx_pidfd_find(h);
+  if (!pf) return 0;
+  return sa_cx_proc_find((int64_t)pf->proc_h);
+}
+static SA_UNUSED int32_t sa_cx_proc_wait(int64_t h, int raw_mode,
+                                         void *out, int pidfd_arm) {
+  sa_cx_proc_ent *e =
+      pidfd_arm ? sa_cx_proc_of_pidfd(h) : sa_cx_proc_find(h);
+  if (!e) return 2;
+  return sa_cx_proc_wait_common(e, raw_mode, out);
+}
+static SA_UNUSED int32_t sa_cx_proc_try_wait_arm(
+    int64_t h, int raw_mode, void *ready, void *out, int pidfd_arm) {
+  sa_cx_proc_ent *e =
+      pidfd_arm ? sa_cx_proc_of_pidfd(h) : sa_cx_proc_find(h);
+  if (!e) return 2;
+  return sa_cx_proc_try_wait_common(e, raw_mode, ready, out);
+}
+static SA_UNUSED int32_t sa_cx_proc_child_id(int64_t h, void *out) {
+  sa_cx_proc_ent *e;
+  if (out) *(uint32_t *)out = 0;
+  e = sa_cx_proc_find(h);
+  if (!e) return 2;
+  if (out) *(uint32_t *)out = (uint32_t)e->pid;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_proc_signal(int64_t h, int64_t sig,
+                                           int kind) {
+  /* kind 0 kill+wait, 1 send, 2 send group, 3 kill group,
+     4 pidfd kill (no ESRCH swallow, no wait),
+     5 pidfd send */
+  sa_cx_proc_ent *e = kind >= 4 ? sa_cx_proc_of_pidfd(h)
+                                : sa_cx_proc_find(h);
+  int target;
+  if (!e) return 2;
+#if defined(_WIN32)
+  (void)sig;
+  return 6;
+#else
+  if (kind == 2 || kind == 3) {
+    if (e->pgid < 0) return 2;
+    target = -e->pgid;
+  } else {
+    target = e->pid;
+  }
+  if (kind == 0 || kind == 3) {
+    if (kill(target, 9) != 0 && errno != ESRCH)
+      return sa_cx_fs_err();
+    (void)sa_cx_proc_do_wait(e);
+    return 0;
+  }
+  if (kind == 4) {
+    if (kill(target, 9) != 0) return sa_cx_fs_err();
+    return 0;
+  }
+  if (kill(target, (int)sa_cx_fs_i63(sig)) != 0)
+    return sa_cx_fs_err();
+  return 0;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_proc_pidfd(int64_t h, void *out,
+                                          int into) {
+  sa_cx_proc_ent *e;
+  uint64_t pf;
+  if (out) *(uint64_t *)out = 0;
+  e = sa_cx_proc_find(h);
+  if (!e) return 2;
+  if (e->pidfd >= 0) {
+    pf = (uint64_t)e->pidfd;
+  } else {
+    pf = sa_cx_pidfd_add(e->h);
+    e = sa_cx_proc_find(h);
+    e->pidfd = (int64_t)pf;
+  }
+  if (into) e->pidfd = -1;
+  if (out) *(uint64_t *)out = pf;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_proc_read_pipe(int64_t h, void *buf,
+                                              int64_t cap, void *out,
+                                              int which) {
+  sa_cx_proc_ent *e = sa_cx_proc_find(h);
+  int fd;
+  int64_t n;
+  int32_t rc;
+  if (!e) return 2;
+  fd = which == 0 ? e->out_fd : e->err_fd;
+  if (fd < 0) return 2;
+  rc = sa_cx_fs_read_into(fd, buf, cap, &n);
+  if (rc != 0) return 6;
+  if (out) *(uint64_t *)out = (uint64_t)n;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_proc_close(int64_t h) {
+  sa_cx_pidfd_ent *pf = sa_cx_pidfd_find(h);
+  sa_cx_proc_ent *e;
+  if (pf) {
+    sa_cx_pidfd_remove(pf);
+    return 0;
+  }
+  e = sa_cx_proc_find(h);
+  if (!e) return 2;
+  if (e->in_fd >= 0) SA_CX_FS_CLOSE(e->in_fd);
+  if (e->out_fd >= 0) SA_CX_FS_CLOSE(e->out_fd);
+  if (e->err_fd >= 0) SA_CX_FS_CLOSE(e->err_fd);
+  if (e->pidfd >= 0) {
+    sa_cx_pidfd_ent *p2 = sa_cx_pidfd_find(e->pidfd);
+    if (p2) sa_cx_pidfd_remove(p2);
+  }
+  sa_cx_proc_remove(e);
+  return 0;
+}
+typedef struct sa_cx_proc_opts {
+  const char *cwd;
+  int cwd_nul;
+  const char *arg0;
+  int arg0_nul;
+  int has_pgid;
+  int64_t pgid;
+  int setsid;
+  int has_uid;
+  int64_t uid;
+  int has_gid;
+  int64_t gid;
+  const unsigned int *groups;
+  uint64_t ngroups;
+  int has_groups;
+  const char *chroot;
+  int chroot_nul;
+  int create_pidfd;
+  int mode;
+  int argv_nul;
+} sa_cx_proc_opts;
+#if !defined(_WIN32)
+static SA_UNUSED void sa_cx_proc_child_fail(int xerr_w) {
+  unsigned char buf[4] = { 0, 0, 0, 0 };
+  int code;
+  switch (errno) {
+    case ENOENT: code = 2; break;
+    case EACCES: code = 13; break;
+    case EPERM: code = 1; break;
+    case EINVAL: code = 22; break;
+    case ENOTDIR: code = 20; break;
+    case EISDIR: code = 21; break;
+    case ELOOP: code = 40; break;
+    case ENAMETOOLONG: code = 36; break;
+    case ECHILD: code = 10; break;
+    default: code = 5; break;
+  }
+  buf[0] = (unsigned char)(code & 0xFF);
+  (void)write(xerr_w, buf, 4);
+  _exit(127);
+}
+static SA_UNUSED int32_t sa_cx_proc_spawn_common(
+    char **argv, uint64_t argc, const sa_cx_proc_opts *o,
+    uint64_t *out_h) {
+  int in_p[2] = { -1, -1 };
+  int out_p[2] = { -1, -1 };
+  int err_p[2] = { -1, -1 };
+  int xerr_p[2] = { -1, -1 };
+  int pid;
+  if (o->mode == 2 && pipe(in_p) != 0) return sa_cx_fs_err();
+  if (o->mode >= 1 && pipe(out_p) != 0) return sa_cx_fs_err();
+  if (o->mode >= 1 && pipe(err_p) != 0) return sa_cx_fs_err();
+  if (pipe(xerr_p) != 0) return sa_cx_fs_err();
+  {
+    int fl;
+    /* FD_CLOEXEC on the error pipe write end */
+    fl = fcntl(xerr_p[1], 1);
+    if (fl >= 0) (void)fcntl(xerr_p[1], 2, fl | 1);
+  }
+  pid = fork();
+  if (pid < 0) return sa_cx_fs_err();
+  if (pid == 0) {
+    uint64_t i;
+    char **child_argv;
+    if (in_p[0] >= 0) close(in_p[0]);
+    if (out_p[0] >= 0) close(out_p[0]);
+    if (err_p[0] >= 0) close(err_p[0]);
+    if (in_p[1] >= 0) dup2(in_p[1], 0);
+    if (out_p[1] >= 0) dup2(out_p[1], 1);
+    if (err_p[1] >= 0) dup2(err_p[1], 2);
+    if (in_p[1] > 2) close(in_p[1]);
+    if (out_p[1] > 2) close(out_p[1]);
+    if (err_p[1] > 2) close(err_p[1]);
+    if (o->setsid) {
+      (void)setsid();
+    } else if (o->has_pgid && o->pgid == 0) {
+      (void)setsid();
+    }
+    if (o->has_groups
+        && setgroups((size_t)o->ngroups, o->groups) != 0)
+      sa_cx_proc_child_fail(xerr_p[1]);
+    if (o->has_gid && setgid((unsigned int)o->gid) != 0)
+      sa_cx_proc_child_fail(xerr_p[1]);
+    if (o->has_uid && setuid((unsigned int)o->uid) != 0)
+      sa_cx_proc_child_fail(xerr_p[1]);
+    if (o->chroot) {
+      if (o->chroot_nul) { errno = ENOENT; sa_cx_proc_child_fail(xerr_p[1]); }
+      if (chroot(o->chroot) != 0) sa_cx_proc_child_fail(xerr_p[1]);
+      if (chdir("/") != 0) sa_cx_proc_child_fail(xerr_p[1]);
+    }
+    if (o->cwd) {
+      if (o->cwd_nul) { errno = ENOENT; sa_cx_proc_child_fail(xerr_p[1]); }
+      if (chdir(o->cwd) != 0) sa_cx_proc_child_fail(xerr_p[1]);
+    }
+    if (o->argv_nul || o->arg0_nul) {
+      errno = ENOENT;
+      sa_cx_proc_child_fail(xerr_p[1]);
+    }
+    child_argv = argv;
+    if (o->arg0) {
+      child_argv = malloc((argc + 1) * sizeof(char *));
+      child_argv[0] = (char *)o->arg0;
+      for (i = 1; i < argc; i++) child_argv[i] = argv[i];
+      child_argv[argc] = 0;
+    }
+    execvpe(argv[0], child_argv, environ);
+    sa_cx_proc_child_fail(xerr_p[1]);
+    _exit(127);
+  }
+  if (in_p[1] >= 0) close(in_p[1]);
+  if (out_p[1] >= 0) close(out_p[1]);
+  if (err_p[1] >= 0) close(err_p[1]);
+  if (in_p[0] >= 0) close(in_p[0]);
+  close(xerr_p[1]);
+  {
+    unsigned char xerr[4] = { 0, 0, 0, 0 };
+    long nx;
+    do {
+      nx = (long)read(xerr_p[0], xerr, 4);
+    } while (nx < 0 && errno == EINTR);
+    close(xerr_p[0]);
+    if (nx > 0) {
+      int32_t rc;
+      int status;
+      switch (xerr[0]) {
+        case 2: rc = 3; break;
+        case 13: case 1: rc = 4; break;
+        case 22: rc = 1; break;
+        default: rc = 6; break;
+      }
+      while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+      }
+      if (out_p[0] >= 0) close(out_p[0]);
+      if (err_p[0] >= 0) close(err_p[0]);
+      return rc;
+    }
+  }
+  {
+    uint64_t h = sa_fs_alloc();
+    sa_cx_proc_ent *e;
+    sa_cx_procs = realloc(sa_cx_procs,
+                          (sa_cx_procs_n + 1)
+                              * sizeof(sa_cx_proc_ent));
+    e = &sa_cx_procs[sa_cx_procs_n++];
+    e->h = h;
+    e->pid = pid;
+    e->pgid = o->has_pgid
+                  ? (o->pgid == 0 ? pid : (int)o->pgid)
+                  : -1;
+    e->pidfd = -1;
+    e->in_fd = in_p[1];
+    e->out_fd = out_p[0];
+    e->err_fd = err_p[0];
+    e->status = -1;
+    if (o->create_pidfd) {
+      uint64_t pf = sa_cx_pidfd_add(h);
+      e = sa_cx_proc_find((int64_t)h);
+      e->pidfd = (int64_t)pf;
+    }
+    *out_h = h;
+    return 0;
+  }
+}
+#endif
+static SA_UNUSED int32_t sa_cx_proc_parse_argv(void *argv_v,
+                                               int64_t alen,
+                                               char ***out_argv,
+                                               uint64_t *out_argc,
+                                               int *out_nul) {
+  int64_t count = sa_cx_fs_i63(alen);
+  char **argv;
+  int64_t i;
+  *out_argv = 0;
+  *out_argc = 0;
+  *out_nul = 0;
+  if (count <= 0) return 1;
+  if (!argv_v) return 6;
+  argv = malloc(((uint64_t)count + 1) * sizeof(char *));
+  for (i = 0; i < count; i++) {
+    const unsigned char *ent =
+        (const unsigned char *)argv_v + (uint64_t)i * 16;
+    uint64_t sp;
+    int64_t slen;
+    char *s;
+    memcpy(&sp, ent, 8);
+    memcpy(&slen, ent + 8, 8);
+    slen = sa_cx_fs_i63(slen);
+    if (slen <= 0) {
+      s = malloc(1);
+      s[0] = 0;
+    } else {
+      if (!sp) {
+        int64_t j;
+        for (j = 0; j < i; j++) free(argv[j]);
+        free(argv);
+        return 6;
+      }
+      if (memchr((const void *)(uintptr_t)sp, 0, (size_t)slen))
+        *out_nul = 1;
+      s = malloc((size_t)slen + 1);
+      memcpy(s, (const void *)(uintptr_t)sp, (size_t)slen);
+      s[slen] = 0;
+    }
+    argv[i] = s;
+  }
+  argv[count] = 0;
+  *out_argv = argv;
+  *out_argc = (uint64_t)count;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_proc_str(void *p, int64_t len_v,
+                                        char **out, int *out_nul) {
+  int64_t len = sa_cx_fs_i63(len_v);
+  char *s;
+  *out = 0;
+  *out_nul = 0;
+  if (len <= 0) {
+    s = malloc(1);
+    s[0] = 0;
+    *out = s;
+    return 0;
+  }
+  if (!p) return 6;
+  if (memchr(p, 0, (size_t)len)) *out_nul = 1;
+  s = malloc((size_t)len + 1);
+  memcpy(s, p, (size_t)len);
+  s[len] = 0;
+  *out = s;
+  return 0;
+}
+static SA_UNUSED void sa_cx_proc_free_argv(char **argv,
+                                           uint64_t argc) {
+  uint64_t i;
+  if (!argv) return;
+  for (i = 0; i < argc; i++) free(argv[i]);
+  free(argv);
+}
+static SA_UNUSED uint64_t sa_cx_proc_capture_fd(int fd) {
+  char *buf = 0;
+  uint64_t len = 0, alloc = 0, h;
+  if (fd >= 0) {
+    for (;;) {
+      long n;
+      if (len + 4096 > alloc) {
+        alloc = alloc ? alloc * 2 : 4096;
+        if (alloc < len + 4096) alloc = len + 4096;
+        buf = realloc(buf, (size_t)alloc);
+      }
+      n = (long)SA_CX_FS_READ(fd, buf + len, 4096);
+      if (n <= 0) break;
+      len += (uint64_t)n;
+    }
+  }
+  h = sa_fmt_new(buf ? buf : "", len);
+  free(buf);
+  return h;
+}
+/* finish: 0 spawn, 1 run (wait), 2 stream, 3 bidi,
+   4 exec_capture, 5 exec_command_ext (return exit code) */
+static SA_UNUSED int32_t sa_cx_proc_arm(
+    void *argv_v, int64_t alen,
+    void *cwd_p, int64_t cwd_len, int has_cwd,
+    void *arg0_p, int64_t arg0_len, int has_arg0,
+    int64_t pgid, int has_pgid, int setsid,
+    int64_t uid, int has_uid, int64_t gid, int has_gid,
+    void *groups_p, int64_t gcount, int has_groups,
+    void *chr_p, int64_t chr_len, int has_chr,
+    int create_pidfd, int mode, int finish,
+    void *out0, void *out1, void *out2, void *out3) {
+  char **argv = 0;
+  uint64_t argc = 0, h = 0;
+  int argv_nul = 0;
+  char *cwd = 0, *arg0 = 0, *chr = 0;
+  int cwd_nul = 0, arg0_nul = 0, chr_nul = 0;
+  unsigned int *groups = 0;
+  uint64_t ngroups = 0;
+  int32_t rc;
+  sa_cx_proc_opts o;
+  sa_cx_proc_ent *e;
+  if (finish == 4) {
+    if (out0) *(int32_t *)out0 = 0;
+    if (out1) *(uint64_t *)out1 = 0;
+    if (out2) *(uint64_t *)out2 = 0;
+  } else if (finish != 5) {
+    if (out0) *(uint64_t *)out0 = 0;
+    if (finish >= 2 && out1) *(uint64_t *)out1 = 0;
+    if (finish >= 2 && out2) *(uint64_t *)out2 = 0;
+    if (finish == 3 && out3) *(uint64_t *)out3 = 0;
+  }
+  rc = sa_cx_proc_parse_argv(argv_v, alen, &argv, &argc, &argv_nul);
+  if (rc != 0) return rc;
+  if (has_cwd) {
+    rc = sa_cx_proc_str(cwd_p, cwd_len, &cwd, &cwd_nul);
+    if (rc != 0) goto done;
+  }
+  if (has_arg0) {
+    rc = sa_cx_proc_str(arg0_p, arg0_len, &arg0, &arg0_nul);
+    if (rc != 0) goto done;
+  }
+  if (has_chr) {
+    rc = sa_cx_proc_str(chr_p, chr_len, &chr, &chr_nul);
+    if (rc != 0) goto done;
+  }
+  if (has_groups) {
+    int64_t gc = sa_cx_fs_i63(gcount);
+    int64_t i;
+    if (gc > 0 && !groups_p) { rc = 6; goto done; }
+    if (gc > 0) {
+      groups = malloc((uint64_t)gc * sizeof(unsigned int));
+      for (i = 0; i < gc; i++) {
+        uint32_t v;
+        memcpy(&v, (const unsigned char *)groups_p
+                       + (uint64_t)i * 4,
+               4);
+        groups[i] = v;
+      }
+      ngroups = (uint64_t)gc;
+    }
+  }
+#if defined(_WIN32)
+  rc = 6;
+  goto done;
+#else
+  memset(&o, 0, sizeof(o));
+  o.cwd = cwd;
+  o.cwd_nul = cwd_nul;
+  o.arg0 = arg0;
+  o.arg0_nul = arg0_nul;
+  o.has_pgid = has_pgid;
+  o.pgid = sa_cx_fs_i63(pgid);
+  o.setsid = setsid;
+  o.has_uid = has_uid;
+  o.uid = sa_cx_fs_i63(uid);
+  o.has_gid = has_gid;
+  o.gid = sa_cx_fs_i63(gid);
+  o.groups = groups;
+  o.ngroups = ngroups;
+  o.has_groups = has_groups;
+  o.chroot = chr;
+  o.chroot_nul = chr_nul;
+  o.create_pidfd = create_pidfd;
+  o.mode = mode;
+  o.argv_nul = argv_nul;
+  rc = sa_cx_proc_spawn_common(argv, argc, &o, &h);
+  if (rc != 0) goto done;
+  e = sa_cx_proc_find((int64_t)h);
+  if (finish == 1) {
+    if (sa_cx_proc_do_wait(e) < 0) {
+      rc = sa_cx_fs_err();
+      goto done;
+    }
+    if (out0) *(uint64_t *)out0 = h;
+    rc = 0;
+  } else if (finish == 0) {
+    if (out0) *(uint64_t *)out0 = h;
+    rc = 0;
+  } else if (finish == 2) {
+    uint64_t outh = sa_cx_fs_add(e->out_fd, "");
+    uint64_t errh;
+    e = sa_cx_proc_find((int64_t)h);
+    errh = sa_cx_fs_add(e->err_fd, "");
+    if (out0) *(uint64_t *)out0 = h;
+    if (out1) *(uint64_t *)out1 = outh;
+    if (out2) *(uint64_t *)out2 = errh;
+    rc = 0;
+  } else if (finish == 3) {
+    uint64_t inh = sa_cx_fs_add(e->in_fd, "");
+    uint64_t outh, errh;
+    e = sa_cx_proc_find((int64_t)h);
+    outh = sa_cx_fs_add(e->out_fd, "");
+    e = sa_cx_proc_find((int64_t)h);
+    errh = sa_cx_fs_add(e->err_fd, "");
+    if (out0) *(uint64_t *)out0 = h;
+    if (out1) *(uint64_t *)out1 = inh;
+    if (out2) *(uint64_t *)out2 = outh;
+    if (out3) *(uint64_t *)out3 = errh;
+    rc = 0;
+  } else if (finish == 4) {
+    uint64_t outh = sa_cx_proc_capture_fd(e->out_fd);
+    uint64_t errh;
+    int raw;
+    e = sa_cx_proc_find((int64_t)h);
+    errh = sa_cx_proc_capture_fd(e->err_fd);
+    e = sa_cx_proc_find((int64_t)h);
+    raw = sa_cx_proc_do_wait(e);
+    if (raw < 0) {
+      rc = sa_cx_fs_err();
+      goto done;
+    }
+    if (out0) *(int32_t *)out0 = raw;
+    if (out1) *(uint64_t *)out1 = outh;
+    if (out2) *(uint64_t *)out2 = errh;
+    e = sa_cx_proc_find((int64_t)h);
+    if (e) sa_cx_proc_remove(e);
+    rc = 0;
+  } else {
+    int raw = sa_cx_proc_do_wait(e);
+    if (raw < 0) {
+      rc = sa_cx_fs_err();
+      goto done;
+    }
+    e = sa_cx_proc_find((int64_t)h);
+    if (e) sa_cx_proc_remove(e);
+    rc = sa_cx_proc_exit_code(raw);
+  }
+#endif
+done:
+  sa_cx_proc_free_argv(argv, argc);
+  free(cwd);
+  free(arg0);
+  free(chr);
+  free(groups);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_proc_abort(void) {
+  sa_panic(134);
   return 0;
 }
 |};
@@ -25919,6 +26852,134 @@ static SA_UNUSED int32_t sa_cx_fd_is_terminal(int64_t h,
            Printf.sprintf "((int64_t)%s > 0 ? (uint64_t)%s : 0)"
              (p 1) (p 1))
       | _ -> ([], "0", "0")
+    in
+    (* process whole-family: one generic spawn arm; the
+       ext families differ only in which option tail and
+       outs they carry *)
+    let proc_arm_call ~cwd ~arg0 ~pgid ~setsid ~uid ~gid ~groups
+        ~chr ~cpfd ~mode ~finish ~outs =
+      let has = function
+        | Some (_, flag) -> flag
+        | None -> "0"
+      in
+      let cwd_p, cwd_len =
+        match cwd with
+        | Some (a, b, _) -> (ptr_p a, int_p b)
+        | None -> ("(void *)0", "0")
+      in
+      let arg0_p, arg0_len =
+        match arg0 with
+        | Some (a, b, _) -> (ptr_p a, int_p b)
+        | None -> ("(void *)0", "0")
+      in
+      let chr_p, chr_len =
+        match chr with
+        | Some (a, b, _) -> (ptr_p a, int_p b)
+        | None -> ("(void *)0", "0")
+      in
+      let groups_p, groups_n =
+        match groups with
+        | Some (a, b, _) -> (ptr_p a, int_p b)
+        | None -> ("(void *)0", "0")
+      in
+      let out i =
+        match List.nth_opt outs i with
+        | Some j -> ptr_p j
+        | None -> "(void *)0"
+      in
+      Printf.sprintf
+        "sa_cx_proc_arm(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d, %s, %s, %s, %s)"
+        (ptr_p 0) (int_p 1) cwd_p cwd_len
+        (match cwd with
+         | Some (_, _, flag) -> flag
+         | None -> "0")
+        arg0_p arg0_len
+        (match arg0 with
+         | Some (_, _, flag) -> flag
+         | None -> "0")
+        (match pgid with
+         | Some (i, _) -> int_p i
+         | None -> "0")
+        (has pgid) setsid
+        (match uid with
+         | Some (i, _) -> int_p i
+         | None -> "0")
+        (has uid)
+        (match gid with
+         | Some (i, _) -> int_p i
+         | None -> "0")
+        (has gid)
+        groups_p groups_n
+        (match groups with
+         | Some (_, _, flag) -> flag
+         | None -> "0")
+        chr_p chr_len
+        (match chr with
+         | Some (_, _, flag) -> flag
+         | None -> "0")
+        cpfd mode finish (out 0) (out 1) (out 2) (out 3)
+    in
+    let proc_simple ~cwd ~mode ~finish ~outs =
+      proc_arm_call ~cwd ~arg0:None ~pgid:None ~setsid:"0"
+        ~uid:None ~gid:None ~groups:None ~chr:None ~cpfd:"0"
+        ~mode ~finish ~outs
+    in
+    let proc_ext_call =
+      let ext_families =
+        [ ("", 11); ("_pidfd", 12); ("_uid_gid", 15);
+          ("_groups", 14); ("_chroot", 14) ]
+      in
+      let kinds =
+        [ ("run", 1, 1); ("spawn", 0, 0); ("spawn_stream", 1, 2) ]
+      in
+      let found = ref None in
+      List.iter
+        (fun (suffix, out_i) ->
+           List.iter
+             (fun (kind, mode, finish) ->
+                if s.fname
+                   = "sa_std_process_" ^ kind ^ "_command_ext"
+                     ^ suffix
+                   && n >= out_i + 1
+                then
+                  let outs =
+                    if finish = 2 then [ out_i; out_i + 1; out_i + 2 ]
+                    else [ out_i ]
+                  in
+                  let has_flag i =
+                    Printf.sprintf "(%s != 0)" (int_p i)
+                  in
+                  found :=
+                    Some
+                      (proc_arm_call
+                         ~cwd:(Some (2, 3, has_flag 4))
+                         ~arg0:(Some (5, 6, has_flag 7))
+                         ~pgid:(Some (8, has_flag 9))
+                         ~setsid:
+                           (if n > 10 then has_flag 10 else "0")
+                         ~uid:
+                           (if suffix = "_uid_gid"
+                            then Some (11, has_flag 12)
+                            else None)
+                         ~gid:
+                           (if suffix = "_uid_gid"
+                            then Some (13, has_flag 14)
+                            else None)
+                         ~groups:
+                           (if suffix = "_groups"
+                            then Some (11, 12, has_flag 13)
+                            else None)
+                         ~chr:
+                           (if suffix = "_chroot"
+                            then Some (11, 12, has_flag 13)
+                            else None)
+                         ~cpfd:
+                           (if suffix = "_pidfd" then has_flag 11
+                            else "0")
+                         ~mode ~finish ~outs))
+             kinds)
+        ext_families;
+      !found
     in
     let body =
       match s.fname with
@@ -28796,6 +29857,214 @@ static SA_UNUSED int32_t sa_cx_fd_is_terminal(int64_t h,
             ( [],
               Printf.sprintf "sa_cx_fs_read_link(%s, %s, %s)"
                 (ptr_p 0) (int_p 1) (ptr_p 2) )
+      (* process whole-family expansion (IO backbone):
+         helper calls mirror lib/interp.ml argument order
+         and failure codes *)
+      | "sa_std_process_run" when n >= 3 ->
+          Some
+            ( [],
+              proc_simple ~cwd:None ~mode:1 ~finish:1 ~outs:[ 2 ] )
+      | "sa_std_process_spawn" when n >= 3 ->
+          Some
+            ( [],
+              proc_simple ~cwd:None ~mode:0 ~finish:0 ~outs:[ 2 ] )
+      | "sa_std_process_run_cwd" when n >= 5 ->
+          Some
+            ( [],
+              proc_simple ~cwd:(Some (2, 3, "1")) ~mode:1
+                ~finish:1 ~outs:[ 4 ] )
+      | "sa_std_process_spawn_cwd" when n >= 5 ->
+          Some
+            ( [],
+              proc_simple ~cwd:(Some (2, 3, "1")) ~mode:0
+                ~finish:0 ~outs:[ 4 ] )
+      | "sa_std_process_spawn_stream" when n >= 5 ->
+          Some
+            ( [],
+              proc_simple ~cwd:None ~mode:1 ~finish:2
+                ~outs:[ 2; 3; 4 ] )
+      | "sa_std_process_spawn_stream_cwd" when n >= 7 ->
+          Some
+            ( [],
+              proc_simple ~cwd:(Some (2, 3, "1")) ~mode:1
+                ~finish:2 ~outs:[ 4; 5; 6 ] )
+      | "sa_std_process_spawn_bidi" when n >= 6 ->
+          Some
+            ( [],
+              proc_simple ~cwd:None ~mode:2 ~finish:3
+                ~outs:[ 2; 3; 4; 5 ] )
+      | "sa_std_process_spawn_bidi_cwd" when n >= 8 ->
+          Some
+            ( [],
+              proc_simple ~cwd:(Some (2, 3, "1")) ~mode:2
+                ~finish:3 ~outs:[ 4; 5; 6; 7 ] )
+      | "sa_std_process_child_id" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_child_id(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_process_wait" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_wait(%s, 0, %s, 0)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_process_wait_raw" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_wait(%s, 1, %s, 0)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_process_try_wait" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_proc_try_wait_arm(%s, 0, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_std_process_try_wait_raw" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_proc_try_wait_arm(%s, 1, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_std_process_kill" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_signal(%s, 9, 0)"
+                (int_p 0) )
+      | "sa_std_process_send_signal" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_signal(%s, %s, 1)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_process_send_process_group_signal" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_signal(%s, %s, 2)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_process_kill_process_group" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_signal(%s, 9, 3)"
+                (int_p 0) )
+      | "sa_std_process_pidfd" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_pidfd(%s, %s, 0)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_process_into_pidfd" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_pidfd(%s, %s, 1)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_pidfd_kill" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_signal(%s, 9, 4)"
+                (int_p 0) )
+      | "sa_std_pidfd_send_signal" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_signal(%s, %s, 5)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_pidfd_wait" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_wait(%s, 0, %s, 1)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_pidfd_wait_raw" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_wait(%s, 1, %s, 1)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_pidfd_try_wait" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_proc_try_wait_arm(%s, 0, %s, %s, 1)"
+                (int_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_std_pidfd_try_wait_raw" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_proc_try_wait_arm(%s, 1, %s, %s, 1)"
+                (int_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_std_process_exit_status_code" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_status_field(%s, 0)"
+                (int_p 0) )
+      | "sa_std_process_exit_status_signal" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_status_field(%s, 1)"
+                (int_p 0) )
+      | "sa_std_process_exit_status_core_dumped" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_status_field(%s, 2)"
+                (int_p 0) )
+      | "sa_std_process_exit_status_stopped_signal" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_status_field(%s, 3)"
+                (int_p 0) )
+      | "sa_std_process_exit_status_continued" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_status_field(%s, 4)"
+                (int_p 0) )
+      | "sa_std_process_read_stdout" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_proc_read_pipe(%s, %s, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_std_process_read_stderr" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_proc_read_pipe(%s, %s, %s, %s, 1)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_std_process_exec_capture" when n >= 5 ->
+          Some
+            ( [],
+              proc_simple ~cwd:None ~mode:1 ~finish:4
+                ~outs:[ 2; 3; 4 ] )
+      | "sa_std_process_exec_capture_cwd" when n >= 7 ->
+          Some
+            ( [],
+              proc_simple ~cwd:(Some (2, 3, "1")) ~mode:1
+                ~finish:4 ~outs:[ 4; 5; 6 ] )
+      | "sa_std_process_exec_command_ext" when n >= 21 ->
+          let has_flag i =
+            Printf.sprintf "(%s != 0)" (int_p i)
+          in
+          Some
+            ( [],
+              proc_arm_call ~cwd:(Some (2, 3, has_flag 4))
+                ~arg0:(Some (5, 6, has_flag 7))
+                ~pgid:(Some (8, has_flag 9))
+                ~setsid:(has_flag 10)
+                ~uid:(Some (11, has_flag 12))
+                ~gid:(Some (13, has_flag 14))
+                ~groups:(Some (15, 16, has_flag 17))
+                ~chr:(Some (18, 19, has_flag 20)) ~cpfd:"0"
+                ~mode:0 ~finish:5 ~outs:[] )
+      | "sa_std_process_close" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_proc_close(%s)" (int_p 0) )
+      | "sa_std_process_abort" -> Some ([], "sa_cx_proc_abort()")
+      | "sa_std_process_id" -> Some ([], "sa_cx_proc_id_field(0)")
+      | "sa_std_process_parent_id" ->
+          Some ([], "sa_cx_proc_id_field(1)")
+      | "sa_std_process_user_id" ->
+          Some ([], "sa_cx_proc_id_field(2)")
+      | "sa_std_process_group_id" ->
+          Some ([], "sa_cx_proc_id_field(3)")
+      | _ when proc_ext_call <> None ->
+          (match proc_ext_call with
+           | Some call -> Some ([], call)
+           | None -> None)
       | _ -> None
     in
     match body with
@@ -28913,7 +30182,7 @@ static SA_UNUSED int32_t sa_cx_fd_is_terminal(int64_t h,
            "sa_cx_uni_encode"; "sa_cx_unicode_normalize" ]
        else [])
     @ (if probe_present || regex_present || json_present || string_present
-          || fs_present then
+          || fs_present || proc_present then
          [ "sa_fs_next"; "sa_fs_alloc" ]
        else [])
     @ (if probe_present then
@@ -29107,7 +30376,7 @@ static SA_UNUSED int32_t sa_cx_fd_is_terminal(int64_t h,
            "sa_cx_mem_release"; "sa_cx_mem_realloc";
            "sa_cx_mem_copy" ]
        else [])
-    @ (if fs_present then
+    @ (if fs_present || proc_present then
          [ "SA_CX_FS_OPEN"; "SA_CX_FS_CLOSE"; "SA_CX_FS_READ";
            "SA_CX_FS_WRITE"; "SA_CX_FS_LSEEK"; "SA_CX_FS_FSYNC";
            "SA_CX_FS_STAT"; "SA_CX_FS_LSTAT"; "sa_cx_fs_stat_t";
@@ -29151,7 +30420,30 @@ static SA_UNUSED int32_t sa_cx_fd_is_terminal(int64_t h,
            "sa_cx_fs_dir_get"; "sa_cx_fs_dir_entries_len"; "sa_cx_fs_dir_entries_entry";
            "sa_cx_fs_dir_entry_name_ptr"; "sa_cx_fs_dir_entry_field"; "sa_cx_fs_dir_bulk";
            "sa_cx_fs_stat_nsec"; "sa_cx_fs_floor_d";
-           "SA_CX_FS_HAVE_DIRENT" ]
+           "SA_CX_FS_HAVE_DIRENT";
+           "sa_cx_proc_ent"; "sa_cx_procs"; "sa_cx_procs_n";
+           "sa_cx_pidfd_ent"; "sa_cx_pidfds"; "sa_cx_pidfds_n";
+           "sa_cx_proc_find"; "sa_cx_pidfd_find";
+           "sa_cx_pidfd_add"; "sa_cx_pidfd_add_at";
+           "sa_cx_pidfd_remove"; "sa_cx_proc_remove" ]
+       else [])
+    @ (if proc_present then
+         [ "ESRCH"; "WNOHANG"; "EINTR"; "ENOTDIR"; "EISDIR";
+           "ELOOP"; "ENAMETOOLONG"; "ECHILD";
+           "sa_cx_proc_exit_code"; "sa_cx_proc_status_field";
+           "sa_cx_proc_id_field"; "sa_cx_proc_raw_of_status";
+           "sa_cx_proc_do_wait"; "sa_cx_proc_try_wait";
+           "sa_cx_proc_wait_common";
+           "sa_cx_proc_try_wait_common"; "sa_cx_proc_of_pidfd";
+           "sa_cx_proc_wait"; "sa_cx_proc_try_wait_arm";
+           "sa_cx_proc_child_id"; "sa_cx_proc_signal";
+           "sa_cx_proc_pidfd"; "sa_cx_proc_read_pipe";
+           "sa_cx_proc_close"; "sa_cx_proc_opts";
+           "sa_cx_proc_child_fail"; "sa_cx_proc_spawn_common";
+           "sa_cx_proc_parse_argv"; "sa_cx_proc_str";
+           "sa_cx_proc_free_argv"; "sa_cx_proc_capture_fd";
+           "sa_cx_proc_arm"; "sa_cx_proc_abort" ]
+         @ (if env_present then [] else [ "environ" ])
        else [])
     @ (if env_present then
          [ "SA_CX_ENV_GETCWD"; "SA_CX_ENV_CHDIR"; "sa_cx_env_slice";
