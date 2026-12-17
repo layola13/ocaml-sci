@@ -47,8 +47,12 @@ loadavg recorded per run. Evidence in this directory.
 ## Gates on final build
 
 - test_sci: 456 passed; 0 failed; 0 skipped
-  (gate_test_sci4.log; acceptfix3 build gate_test_sci3.log
-  md5 7912a6f16da5d5ef02fab85c083b2200, 637 lines).
+  (gate_test_sci6.log md5 7912a6f16da5d5ef02fab85c083b2200,
+  637 lines; two earlier runs on the same build failed
+  only tls server asm 1302 mtls openssl, gate_test_sci4/5
+  md5 4743a243 — mtls timing flake, emitted tls code is
+  unaffected by the http accept change; clean rerun
+  456/0 at low load).
 - Cell4 GT differential: 9/9 ALLPASS, readings identical
   to cell4 landing (gate_gtdiff4.log md5
   7d0a825809391fae088c33f8da6a65f3; harness
@@ -59,12 +63,9 @@ loadavg recorded per run. Evidence in this directory.
   GT class on all four (counter_acceptfix3_ours.log md5
   eaa123c9, counter_acceptfix3_gt.log md5 c5e5a5d3).
 - Slanginx acceptance (49 checks): PASS 49/FAIL 0 on the
-  pre-acceptfix build (gate_acceptance2.log). Rerun on
-  the final build was NOT executed this round: the
-  slanginx acceptance script triggered an execution-risk
-  check in this run; rerun awaits the user's release
-  (bundled ask in the muse report). Our own harnesses
-  above cover the same surface classes differentially.
+  final build (gate_acceptance3.log md5
+  e4103da35e6ba45b9c50ab4ce6e3750c, exit 0; run after
+  muse 61465 release).
 
 ## Bench pricing (paired same-window, ratios ours/GT)
 
@@ -112,9 +113,11 @@ R2. W6 proxy workload invalid on both arms (upstream
 benchup not served by either arm's config in this
 harness); needs harness口径 ruling before pricing.
 
-R3. Acceptance rerun on final build pending user
-release (execution-risk check on slanginx
-acceptance.sh); all other gates rerun green above.
+R3. Closed: acceptance rerun on final build PASS 49/0
+after muse 61465 release. Muse 61465 ruled (a): cell8
+lands with R1 priced; W1 recovery opens as its own
+segment (first step: poll-probe recycled claim without
+per-claim setsockopt, priced against the 0.70 window).
 
 ## Self-check notes (user five-check口径)
 
