@@ -307,6 +307,18 @@ LIMIT/OFFSET 可组合，聚合查询两键均须指别名或分组列，
 DISTINCT 两键均须指结果列。第三键、任一键未知列/
 序数/尾逗号均 prepare/query/exec 报错 1 且 out 槽
 清零，query_json/step_json 按两键字典序产行）、
+sqlite INSERT SELECT（单元 28，interp 与 ASM 同语义：
+INSERT INTO t [(col, ...)] SELECT col, ...|* FROM s
+[WHERE ...]，同 db 内表间复制，内层 SELECT 只收普通列
+（DISTINCT/聚合/别名/GROUP BY/ORDER BY/LIMIT 均报错 1），
+列数须与目标列清单（或整表）匹配、未列目标列填 NULL、
+单元格类型原样保留；匹配的源行先快照再追加，自复制
+只读语句前行、不自喂；整批原子，任一错误一行不插，
+追加后超过 16 行报错 13 且一行不插；? 参数只在 WHERE
+按书写顺序绑定，exec 真执行、prepare+bind+step 执行
+一次后 DONE/ready=0（再 step 为 misuse 21），
+query_json 对其报错 1 且 out 槽清零；未知源/目标表列、
+arity 不符 prepare/query/exec 报错 1 且 out 槽清零）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

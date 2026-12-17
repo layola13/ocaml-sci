@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-27),
+(* Bounded in-memory sqlite engine (db segment units 5-28),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 4 columns, <= 16 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -394,7 +394,21 @@ type my_result = {
    bad row / unknown or duplicate listed column / arity
    mismatch is SQLITE_ERROR (1) with nothing inserted, and
    a batch that would pass 16 rows is SQLITE_FULL (13)
-   with nothing inserted), SELECT *|col,... FROM t [WHERE cond
+   with nothing inserted), INSERT INTO t [(col, ...)]
+   SELECT col, ...|* FROM s [WHERE ...] (unit 28: plain
+   columns only, no DISTINCT/aggregate/GROUP BY/HAVING/
+   ORDER BY/LIMIT in the inner SELECT; source and target
+   in the same db, arity must match the listed target
+   columns or the whole target table, unlisted target
+   columns NULL; the matching source rows are snapshotted
+   before appending, so INSERT INTO t SELECT ... FROM t
+   copies the pre-statement rows and never feeds itself;
+   atomic like VALUES: any error inserts nothing, and a
+   copy that would pass 16 target rows is SQLITE_FULL
+   (13) with nothing inserted; ? parameters only in the
+   WHERE, in written order; step executes it once and is
+   then DONE / ready=0, query_json on it is SQLITE_ERROR),
+   SELECT *|col,... FROM t [WHERE cond
    [(AND|OR) cond [(AND|OR) cond [(AND|OR) cond]]]],
    UPDATE t SET
    col = v[, ...] [WHERE ...],
@@ -585,6 +599,8 @@ type sqlite_having =
 type sqlite_parsed =
   | Sq_create of bool * string * string list
   | Sq_insert of string * string list option * sqlite_value list list
+  | Sq_insert_select of string * string list option * string
+                        * string list option * sqlite_where
   | Sq_select of bool * string * sqlite_item list option
                  * sqlite_where
                  * string option * sqlite_having * sqlite_order
@@ -976,6 +992,24 @@ let sq_parse (sql : string) : sqlite_parsed =
           Some cs
         end else None
       in
+      if accept_kw "SELECT" then begin
+        let src_cols =
+          if accept_char '*' then None
+          else begin
+            let rec go acc =
+              let c = name () in
+              let acc = c :: acc in
+              if List.length acc > 4 then err ();
+              if accept_char ',' then go acc else List.rev acc
+            in
+            Some (go [])
+          end
+        in
+        expect_kw "FROM";
+        let src = name () in
+        let where = opt_where () in
+        Sq_insert_select (tname, cols, src, src_cols, where)
+      end else begin
       expect_kw "VALUES";
       let row () =
         expect_char '(';
@@ -995,6 +1029,7 @@ let sq_parse (sql : string) : sqlite_parsed =
         if accept_char ',' then rows acc else List.rev acc
       in
       Sq_insert (tname, cols, rows [])
+      end
     end else if kw = "SELECT" then begin
       let distinct = accept_kw "DISTINCT" in
       (* aggregate call after its function name w; '(' consumed *)
@@ -1430,6 +1465,34 @@ let sq_validate db = function
                 if List.length vals <> arity then
                   raise (Sq_error 1))
              rows)
+  | Sq_insert_select (tname, cols, src, src_cols, where) ->
+      (match sq_table_of db tname, sq_table_of db src with
+       | Some t, Some st ->
+           let arity =
+             match cols with
+             | None -> List.length t.sq_cols
+             | Some cs ->
+                 List.iter
+                   (fun c ->
+                      if sq_col_index t c = None then
+                        raise (Sq_error 1))
+                   cs;
+                 List.length cs
+           in
+           let src_arity =
+             match src_cols with
+             | None -> List.length st.sq_cols
+             | Some cs ->
+                 List.iter
+                   (fun c ->
+                      if sq_col_index st c = None then
+                        raise (Sq_error 1))
+                   cs;
+                 List.length cs
+           in
+           if arity <> src_arity then raise (Sq_error 1);
+           sq_validate_where st where
+       | _ -> raise (Sq_error 1))
   | Sq_select (distinct, tname, cols, where, group, having,
                order, _, _) ->
       (match sq_table_of db tname with
@@ -1581,6 +1644,44 @@ let sq_execute db binds = function
                idxs vals;
              Array.to_list row)
           rows
+      in
+      t.sq_rows <- t.sq_rows @ new_rows
+  | Sq_insert_select (tname, cols, src, src_cols, where) as stmt ->
+      sq_validate db stmt;
+      let t = Option.get (sq_table_of db tname) in
+      let st = Option.get (sq_table_of db src) in
+      let idxs =
+        match cols with
+        | None -> List.mapi (fun i _ -> i) t.sq_cols
+        | Some cs ->
+            List.map (fun c -> Option.get (sq_col_index t c)) cs
+      in
+      let src_idxs =
+        match src_cols with
+        | None -> List.mapi (fun i _ -> i) st.sq_cols
+        | Some cs ->
+            List.map (fun c -> Option.get (sq_col_index st c)) cs
+      in
+      (* Snapshot the projected matching rows before
+         appending: self-copy reads pre-statement rows
+         only, and a WHERE error inserts nothing. *)
+      let copied =
+        List.filter_map
+          (fun row ->
+             if sq_where_matches st binds where row then
+               Some (List.map (fun i -> List.nth row i) src_idxs)
+             else None)
+          st.sq_rows
+      in
+      if List.length t.sq_rows + List.length copied > 16 then
+        raise (Sq_error 13);
+      let new_rows =
+        List.map
+          (fun vals ->
+             let row = Array.make (List.length t.sq_cols) Sq_null in
+             List.iter2 (fun i v -> row.(i) <- v) idxs vals;
+             Array.to_list row)
+          copied
       in
       t.sq_rows <- t.sq_rows @ new_rows
   | Sq_update (tname, sets, where) as stmt ->
