@@ -24389,6 +24389,288 @@ L_N:
     !ok
     return 1
 |}) 0 "ok\n";
+
+  (* E-class handle-tree inventory pins (2026-12-17): interpreter
+     values hand-verified via sa run (json parse handle=1000000
+     fs_next, stream=1000001, next kinds 2/9 slice_len=2, invalid
+     stream next=4294967295; toml parse=100000 next_handle,
+     kind a=2, get_i64=42, get_string len=2, new=100001, set_*
+     r=0, bad doc r=2, missing path r=3; yaml parse=100000,
+     get_string len=2, wrong kind r=1, new=100001, set_* r=0,
+     bad doc r=2; regex compile=1000000 fs_next flags bit0=ERE,
+     group_count=2, match=1000001, group1 len=2 start=2, bad
+     pattern/group/doc=0; multipart parse r=0 handle=100000
+     next_handle, count=1, part_name len=1 'f', filename len=5,
+     bad idx r=3, bad doc count=0; ts on this machine has no
+     libtree-sitter: parser/cursor/query_new r=8 unsupported with
+     out slot cleared, set_language r=8).
+     Generated C weak-stubs every E name: u64/u32 handle and count
+     returns sentinel 0 (collides with parse-failure/no-match/
+     empty), i32 status sentinel -1 (interpreter codes are
+     0/1/2/3/8/9/100, no collision) with out slots untouched
+     (preset 77).  Inventory in
+     RESULT-ruili-c-stub-e-20261217.md; no expansion here. *)
+  run_case "stub_e_json" (prelude ^ {|@extern sa_json_parse(&b: ptr, len: u64) -> u64
+@extern sa_json_stream_new(&b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@const DOC = utf8:"{\"a\":1}"
+@const ARR = utf8:"[\"hi\",2]"
+@main() -> i32:
+L_E:
+    s = 0
+    h = call @sa_json_parse(&DOC, 7)
+    s = add s, h
+    t = call @sa_json_stream_new(&ARR, 8)
+    s = add s, t
+    k = call @sa_json_stream_next(t)
+    s = add s, k
+    l = call @sa_json_stream_get_slice_len(t)
+    s = add s, l
+    ok = eq s, 0
+    !h
+    !t
+    !k
+    !l
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_e_toml" (prelude ^ {|@extern sa_toml_parse(&b: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_kind(doc: u64, &path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, &path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, &path: ptr, path_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_toml_set_i64(doc: u64, &path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, &path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, &path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_string(doc: u64, &path: ptr, path_len: u64, &value: ptr, value_len: u64) -> i32
+@const DOC = utf8:"a = 42\n"
+@const PA = utf8:"a"
+@const VHI = utf8:"yo"
+@main() -> i32:
+L_E:
+    s = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    h = call @sa_toml_parse(&DOC, 7)
+    s = add s, h
+    n = call @sa_toml_new()
+    s = add s, n
+    r = call @sa_toml_kind(h, &PA, 1, &slot)
+    s = add s, r
+    v = load slot+0 as u64
+    s = add s, v
+    r = call @sa_toml_get_i64(h, &PA, 1, &slot)
+    s = add s, r
+    r = call @sa_toml_get_string(h, &PA, 1, &slot, &slot2)
+    s = add s, r
+    v = load slot2+0 as u64
+    s = add s, v
+    r = call @sa_toml_set_i64(n, &PA, 1, 7)
+    s = add s, r
+    r = call @sa_toml_set_f64(n, &PA, 1, 1.5)
+    s = add s, r
+    r = call @sa_toml_set_bool(n, &PA, 1, 1)
+    s = add s, r
+    r = call @sa_toml_set_string(n, &PA, 1, &VHI, 2)
+    s = add s, r
+    ok = eq s, 147
+    !h
+    !n
+    !r
+    !v
+    !s
+    !slot
+    !slot2
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_e_yaml" (prelude ^ {|@extern sa_yaml_parse(&b: ptr, len: u64) -> u64
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_get_string(doc: u64, &path: ptr, path_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_yaml_set_i64(doc: u64, &path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_set_f64(doc: u64, &path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_set_bool(doc: u64, &path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_set_string(doc: u64, &path: ptr, path_len: u64, &value: ptr, value_len: u64) -> i32
+@const DOC = utf8:"s: hi\n"
+@const PS = utf8:"s"
+@const VHI = utf8:"yo"
+@main() -> i32:
+L_E:
+    s = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot2+0, 77 as u64
+    h = call @sa_yaml_parse(&DOC, 6)
+    s = add s, h
+    n = call @sa_yaml_new()
+    s = add s, n
+    r = call @sa_yaml_get_string(h, &PS, 1, &slot, &slot2)
+    s = add s, r
+    v = load slot2+0 as u64
+    s = add s, v
+    r = call @sa_yaml_set_i64(n, &PS, 1, 7)
+    s = add s, r
+    r = call @sa_yaml_set_f64(n, &PS, 1, 1.5)
+    s = add s, r
+    r = call @sa_yaml_set_bool(n, &PS, 1, 1)
+    s = add s, r
+    r = call @sa_yaml_set_string(n, &PS, 1, &VHI, 2)
+    s = add s, r
+    ok = eq s, 72
+    !h
+    !n
+    !r
+    !v
+    !s
+    !slot
+    !slot2
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_e_regex" (prelude ^ {|@extern sa_regex_compile(&pat: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, &text: ptr, len: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@const PAT = utf8:"a(b+)c"
+@const TXT = utf8:"xabbc"
+@main() -> i32:
+L_E:
+    s = 0
+    h = call @sa_regex_compile(&PAT, 6, 1)
+    s = add s, h
+    c = call @sa_regex_group_count(h)
+    s = add s, c
+    m = call @sa_regex_match(h, &TXT, 5)
+    s = add s, m
+    l = call @sa_regex_group_len(m, 1)
+    s = add s, l
+    t = call @sa_regex_group_start(m, 1)
+    s = add s, t
+    ok = eq s, 0
+    !h
+    !c
+    !m
+    !l
+    !t
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_e_multipart" (prelude ^ {|@extern sa_std_multipart_parse(&body: ptr, body_len: u64, &ct: ptr, ct_len: u64, &out: ptr) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@extern sa_std_multipart_part_name(h: u64, idx: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_multipart_part_filename(h: u64, idx: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@const BODY = utf8:"--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\nhello\r\n--B--\r\n"
+@const CT = utf8:"multipart/form-data; boundary=B"
+@main() -> i32:
+L_E:
+    s = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 64
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    r = call @sa_std_multipart_parse(&BODY, 81, &CT, 31, &slot)
+    s = add s, r
+    v = load slot+0 as u64
+    s = add s, v
+    c = call @sa_std_multipart_count(v)
+    s = add s, c
+    r = call @sa_std_multipart_part_name(v, 0, &buf, 64, &slot2)
+    s = add s, r
+    v = load slot2+0 as u64
+    s = add s, v
+    r = call @sa_std_multipart_part_filename(v, 0, &buf, 64, &slot2)
+    s = add s, r
+    ok = eq s, 151
+    !r
+    !v
+    !c
+    !s
+    !slot
+    !slot2
+    !buf
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_e_ts" (prelude ^ {|@extern sa_ts_parser_new(&out: ptr) -> i32
+@extern sa_ts_parser_set_language(h: u64, &name: ptr, n: u64) -> i32
+@extern sa_ts_query_cursor_new(&out: ptr) -> i32
+@extern sa_ts_query_new(&lang: ptr, lang_len: u64, &src: ptr, src_len: u64, &out: ptr, &eo: ptr, &ek: ptr) -> i32
+@const LANG = utf8:"c"
+@const SRC = utf8:"(identifier) @x"
+@main() -> i32:
+L_E:
+    s = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_ts_parser_new(&slot)
+    s = add s, r
+    v = load slot+0 as u64
+    s = add s, v
+    r = call @sa_ts_query_cursor_new(&slot)
+    s = add s, r
+    v = load slot+0 as u64
+    s = add s, v
+    r = call @sa_ts_parser_set_language(v, &LANG, 1)
+    s = add s, r
+    r = call @sa_ts_query_new(&LANG, 1, &SRC, 15, &slot, &slot2, &slot3)
+    s = add s, r
+    v = load slot+0 as u64
+    s = add s, v
+    ok = eq s, 227
+    !r
+    !v
+    !s
+    !slot
+    !slot2
+    !slot3
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
   (* A-class core expansion (muse 60270 ruling): the 17 pure-small
      candidates + same-family neighbours from the stub inventory
      RESULT, sa_math libm-direct (link -lm) with hypot/log2 core
