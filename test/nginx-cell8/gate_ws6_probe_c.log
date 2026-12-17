@@ -1,4 +1,5 @@
-HANDSHAKE ok=True head=b'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo='
-FRAMES [] end=eof
-STATUSES {'x-s1': 1, 'x-s2': 1, 'x-s3': 3, 'x-s4': 0, 'x-s5': 5, 'x-s6': 2, 'x-s7': 2, 'x-s8': 2, 'x-s9': 2, 'x-s10': 0, 'x-e1': 0, 'x-e2': 0, 'x-e3': 4}
-PROBE_DONE
+Traceback (most recent call last):
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell6/probe_wsv2c.py", line 10, in <module>
+    SC = sys.argv[1]
+         ~~~~~~~~^^^
+IndexError: list index out of range

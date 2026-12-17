@@ -1,0 +1,12 @@
+GATE test_sci start 20:57:52
+GATE test_sci rc=0 ok   tls shaped bun asm  456 passed; 0 failed; 0 skipped 
+GATE acceptance start 21:03:02
+GATE acceptance rc=0 pass=49 fail=0
+GATE gtdiff start 21:03:05
+GATE gtdiff rc=0 pass=10 fail=0
+GATE cell6ws start 21:03:08
+GATE cell6ws b rc=1
+GATE cell6ws c rc=1
+GATE cell7ws start 21:03:12
+GATE cell7ws rc=0 WS7 SUMMARY match=54 diff=0 fail=0 total=54
+GATES DONE 21:04:17

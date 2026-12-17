@@ -12,20 +12,14 @@ WS7 c_cumover MATCH
 WS7 c_datafrag MATCH
 WS7 c_eof MATCH
 WS7 c_fragping MATCH
-WS7 c_fragtext DIFF
-  got   S3=1 op=0 len=0 sum=0
-  want   S3=0 op=1 len=5 sum=532
+WS7 c_fragtext MATCH
 WS7 c_masked MATCH
 WS7 c_maxlen0 MATCH
 WS7 c_nonmin126 MATCH
 WS7 c_nonmin127 MATCH
 WS7 c_op3 MATCH
 WS7 c_oversize MATCH
-WS7 c_partial_eof DIFF
-  got   S3=1 op=0 len=0 sum=0
-  want   S3=2 op=0 len=0 sum=0
-  got   S4=0 ev=1
-  want   S4=2 ev=4
+WS7 c_partial_eof MATCH
 WS7 c_ping126 MATCH
 WS7 c_pingpong MATCH
 WS7 c_rsv MATCH
@@ -58,4 +52,4 @@ WS7 h MATCH
 WS7 h_badpath MATCH
 WS7 h_empty MATCH
 WS7 h_wss MATCH
-WS7 SUMMARY match=52 diff=2 fail=0 total=54
+WS7 SUMMARY match=54 diff=0 fail=0 total=54

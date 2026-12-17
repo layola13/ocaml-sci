@@ -1,0 +1,5 @@
+AB step2-binary W1 start 20:33:23
+AB step2 w1 rc=0 20:34:24
+AB A-binary W1 repeat start 20:34:24
+AB A w1 repeat rc=0 20:35:25
+AB DONE 20:35:25

@@ -29164,10 +29164,22 @@ e ".Lws2c_utf8_valid:";
       e "    syscall";
       e "    test rax, rax";
       e "    jl .Lh_acc_fresh";
-      e "    je .Lh_acc_scanpool";
+      e "    je .Lh_acc_polltimeout";
       e "    movzx eax, word ptr [rsp+326]";
       e "    test eax, eax";
       e "    jnz .Lh_acc_fresh";
+      e "    jmp .Lh_acc_scanpool";
+      (* W1 recovery option A (muse 61564): on the try path a
+         pollwait timeout returns would_block instead of
+         rescanning forever. The unbounded rescan loop has no
+         would_block exit, so a race-losing worker that entered
+         accept_try after the wrapper poll-block wakeup never
+         returns to its loop, never marks task settle, and
+         wedges the supervisor in spawn settle-wait (access
+         log never drains). Plain accept keeps looping. *)
+      e ".Lh_acc_polltimeout:";
+      e "    cmp qword ptr [rsp+848], 0";
+      e "    jne .Lh_acc_would";
       e "    jmp .Lh_acc_scanpool";
       e ".Lh_acc_carrytake:";
       (* pipelined carry-over: bytes read past the previous
@@ -29266,7 +29278,14 @@ e ".Lws2c_utf8_valid:";
       e "    mov edx, 1";
       e "    mov eax, 7";
       e "    syscall";
-      e "    jmp .Lh_acc_scanpool";
+      (* W1 recovery option A (muse 61564): a lost accept race
+         on the try path returns would_block when the 1ms
+         listener poll finds nothing queued, instead of
+         rescanning forever (see polltimeout note). Readiness
+         still rescans, preserving acceptfix3 pricing. *)
+      e "    test rax, rax";
+      e "    jg .Lh_acc_scanpool";
+      e "    jmp .Lh_acc_would";
       e ".Lh_acc_would:";
       e "    mov eax, 1";
       e "    add rsp, 1024";
@@ -30937,7 +30956,7 @@ e ".Lws2c_utf8_valid:";
       e "    push r12";
       e "    push r13";
       e "    push r14";
-      e "    sub rsp, 16";
+      e "    sub rsp, 544";
       e "    mov rbx, rdi";
       e "    mov r12, rsi";
       e "    mov r13, rdx";
@@ -31009,15 +31028,71 @@ e ".Lws2c_utf8_valid:";
       e "    inc r8";
       e "    jmp .Lsv2_acc_recscan";
       e ".Lsv2_acc_listenpoll:";
+      e "    cmp r14, 1";
+      e "    jne .Lsv2_acc_listenonly";
+      (* W1 recovery option A (muse 61564): try_ready
+         poll-blocks on listen+parked for up to
+         min(parse_ms,50) instead of returning would_block
+         into the caller's nanosleep+scan cycle. GT workers
+         block in poll(50ms) on claimed fds and wake on
+         readability (step3 sampling); the old zero-timeout
+         listen poll quantized wakeup latency by the caller
+         sleep. Readiness goes to accept_try, which rescans
+         and claims; timeout returns would_block. The poll
+         set is a snapshot, bounded by the 50ms cap, so a fd
+         parked after the snapshot is picked up next call. *)
+      e "    mov eax, dword ptr [rsp]";
+      e "    mov dword ptr [rsp+16], eax";
+      e "    mov word ptr [rsp+20], 1";
+      e "    mov word ptr [rsp+22], 0";
+      e "    mov r10, 1";
+      e "    xor r8d, r8d";
+      e ".Lsv2_acc_pb:";
+      e "    cmp r8, 64";
+      e "    jae .Lsv2_acc_pbwait";
+      e "    mov rcx, r9";
+      e "    add rcx, r8";
+      e "    lea rax, [rip + sa_hs_recycled]";
+      e "    mov rax, [rax+rcx*8]";
+      e "    test rax, rax";
+      e "    jz .Lsv2_acc_pbnext";
+      e "    dec rax";
+      e "    mov rcx, r10";
+      e "    shl rcx, 3";
+      e "    lea rdx, [rsp+16]";
+      e "    add rdx, rcx";
+      e "    mov dword ptr [rdx], eax";
+      e "    mov word ptr [rdx+4], 1";
+      e "    mov word ptr [rdx+6], 0";
+      e "    inc r10";
+      e ".Lsv2_acc_pbnext:";
+      e "    inc r8";
+      e "    jmp .Lsv2_acc_pb";
+      e ".Lsv2_acc_pbwait:";
+      (* poll-blocking is a first block for task settle: mark
+         it here, mirroring the accept body entry, so spawn
+         settle-wait returns at once instead of after the
+         worker's first sleep_ns several poll cycles later
+         (sequential spawns otherwise delay the supervisor
+         log drain by seconds) *)
+      if (declared "sa_task_spawn" || declared "sa_task_spawn_supervised") && not (defined "sa_task_spawn") then
+        e "    call .Lsa_task_settle";
+      e "    lea rdi, [rsp+16]";
+      e "    mov rsi, r10";
+      e "    mov rdx, r12";
+      e "    cmp rdx, 50";
+      e "    jbe .Lsv2_acc_pbgo";
+      e "    mov edx, 50";
+      e ".Lsv2_acc_pbgo:";
+      e "    mov eax, 7";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    jg .Lsv2_acc_go";
+      e "    jmp .Lsv2_acc_would";
+      e ".Lsv2_acc_listenonly:";
       e "    lea rdi, [rsp]";
       e "    mov esi, 1";
-      e "    cmp r14, 1";
-      e "    je .Lsv2_acc_poll0";
       e "    mov rdx, r12";
-      e "    jmp .Lsv2_acc_poll";
-      e ".Lsv2_acc_poll0:";
-      e "    xor edx, edx";
-      e ".Lsv2_acc_poll:";
       e "    mov eax, 7";
       e "    syscall";
       e "    test rax, rax";
@@ -31048,7 +31123,7 @@ e ".Lws2c_utf8_valid:";
       e ".Lsv2_acc_invalid:";
       e "    mov eax, 5";
       e ".Lsv2_acc_out:";
-      e "    add rsp, 16";
+      e "    add rsp, 544";
       e "    pop r14";
       e "    pop r13";
       e "    pop r12";

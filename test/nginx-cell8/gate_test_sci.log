@@ -536,20 +536,20 @@ ok   asm e2e overlay
 ok   asm e2e pty
 ok   asm e2e procpath
 ok   asm e2e sysfile
-FAIL pg interp trust  (trap MemoryLeak)
-FAIL pg asm trust  (Trap.Trap_exn(_))
-FAIL pg interp clear  (trap MemoryLeak)
-FAIL pg asm clear  (Trap.Trap_exn(_))
-FAIL pg interp md5  (trap MemoryLeak)
-FAIL pg asm md5  (Trap.Trap_exn(_))
-FAIL pg interp scram  (trap MemoryLeak)
-FAIL pg asm scram  (Trap.Trap_exn(_))
-FAIL mysql interp native  (trap MemoryLeak)
-FAIL mysql asm native  (Trap.Trap_exn(_))
-FAIL mysql interp caching  (trap MemoryLeak)
-FAIL mysql asm caching  (Trap.Trap_exn(_))
-FAIL mysql interp switch  (trap MemoryLeak)
-FAIL mysql asm switch  (Trap.Trap_exn(_))
+ok   pg interp trust
+ok   pg asm trust
+ok   pg interp clear
+ok   pg asm clear
+ok   pg interp md5
+ok   pg asm md5
+ok   pg interp scram
+ok   pg asm scram
+ok   mysql interp native
+ok   mysql asm native
+ok   mysql interp caching
+ok   mysql asm caching
+ok   mysql interp switch
+ok   mysql asm switch
 ok   ws frag interp
 ok   ws frag asm
 ok   http2 client interp
@@ -594,8 +594,7 @@ ok   tls server asm ec384 python client
 ok   tls server asm ed25519
 ok   tls server asm ed25519 python client
 ok   tls server asm 1302 openssl
-FAIL tls server asm 1302 mtls openssl  (server out=[err
-] client failed)
+ok   tls server asm 1302 mtls openssl
 ok   tls server interp 1303 openssl
 ok   tls server interp 1303 openssl client
 ok   tls server asm 1303 openssl
@@ -628,11 +627,11 @@ ok   tls mtls interp ca384
 ok   tls mtls ca384 python client
 ok   mlkem768 vectors + roundtrip
 ok   mlkem768 section7 checks
-FAIL tls shaped bun mlkem interp  (trap MemoryLeak)
-FAIL tls shaped bun mlkem asm  (Trap.Trap_exn(_))
+ok   tls shaped bun mlkem interp
+ok   tls shaped bun mlkem asm
 ok   tls shaped interp
 ok   tls shaped asm
 ok   tls shaped bun interp
 ok   tls shaped bun asm
 
-439 passed; 17 failed; 0 skipped
+456 passed; 0 failed; 0 skipped

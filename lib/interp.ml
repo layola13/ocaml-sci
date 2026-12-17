@@ -29555,7 +29555,12 @@ and call_builtin it name args =
                   if not v2 then true
                   else
                     let wait_s =
-                      if name = "sa_http_server_try_ready_v2" then 0.0
+                      (* W1 recovery option A (muse 61564): mirror
+                         the ASM try_ready poll-block bound,
+                         min(parse_ms,50)ms, instead of a
+                         zero-timeout probe *)
+                      if name = "sa_http_server_try_ready_v2" then
+                        float_of_int (min timeout_ms 50) /. 1000.0
                       else float_of_int timeout_ms /. 1000.0
                     in
                     (try

@@ -1,0 +1,13 @@
+A3 dune start 20:55:26
+A3 dune rc=0 20:55:58
+A3 build-asm rc=0 20:56:00
+A3 link rc=0 20:56:00
+6ee414a60a941bf8a2abcba5c10b716c  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-w1A3
+A3 acceptance start 20:56:00
+A3 acceptance rc=0 pass=49 fail=0
+A3 silent start 20:56:03
+A3 silent rc=0 20:56:04
+A3 w1 rc=0 20:57:05
+A3 w3 rc=0 20:57:16
+A3 w5 rc=0 20:57:21
+A3 DONE 20:57:21
