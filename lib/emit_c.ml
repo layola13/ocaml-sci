@@ -1289,11 +1289,28 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
                           | Some e -> e
                           | None -> "0"))
                  in
+                 (* variadic extras in C variadic form: a float slot
+                    passed as uint64 lands in a GP register while %f
+                    reads XMM (prints 0, shifts later GP args), so
+                    tracked F32/F64 convert via sa_f64 (f32 slots
+                    hold f64 bits) and ptrs cast to void*; integers
+                    keep the uint64 slot (%d reads low 32 bits, %ld
+                    the full slot, narrow slots are already
+                    sign/zero extended).  Tracked type is the linear
+                    text-order scan, same approximation as zext. *)
                  let extra =
                    if List.length arg_strs > List.length cs.params then
                      List.filteri
                        (fun i _ -> i >= List.length cs.params)
-                       arg_strs
+                       (List.map2
+                          (fun (a : call_arg) e ->
+                             match value_ty_of a.aval with
+                             | F32 | F64 ->
+                                 Printf.sprintf "sa_f64(%s)" e
+                             | Ptr | Blob_handle ->
+                                 Printf.sprintf "(void *)(uintptr_t)(%s)" e
+                             | _ -> e)
+                          args arg_strs)
                    else []
                  in
                  let call =
