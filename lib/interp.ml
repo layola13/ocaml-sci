@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-24),
+(* Bounded in-memory sqlite engine (db segment units 5-25),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 4 columns, <= 16 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -395,20 +395,25 @@ type my_result = {
    mismatch is SQLITE_ERROR (1) with nothing inserted, and
    a batch that would pass 16 rows is SQLITE_FULL (13)
    with nothing inserted), SELECT *|col,... FROM t [WHERE cond
-   [(AND|OR) cond [(AND|OR) cond]]], UPDATE t SET
+   [(AND|OR) cond [(AND|OR) cond [(AND|OR) cond]]]],
+   UPDATE t SET
    col = v[, ...] [WHERE ...],
    DELETE FROM t [WHERE ...], DROP TABLE [IF EXISTS] t,
    optional trailing semicolon.  Values: integer, real,
    'text' ('' escape), NULL, TRUE, FALSE, ? parameters
-   (unbound = NULL).  WHERE is one to three conditions
+   (unbound = NULL).  WHERE is one to four conditions
    joined by AND/OR (same or different columns; mixed
    AND/OR follows SQLite precedence, AND binding tighter
-   than OR; one parenthesis pair may group two of three
-   conditions, on either side -- (a conn b) conn c or
-   a conn (b conn c) -- and grouping overrides precedence;
-   nested parentheses, a parenthesised single condition,
-   three conditions inside the pair, a pair with no third
-   condition, and an unclosed pair are SQLITE_ERROR):
+   than OR; one parenthesis pair may group two adjacent
+   conditions of a three- or four-condition WHERE, at
+   any position -- (a conn b) conn c [conn d],
+   a conn (b conn c) [conn d], or a conn b conn (c conn d)
+   -- and grouping overrides precedence, the remaining
+   conditions then combining with the group as one atom
+   under the same precedence; nested or second pairs, a
+   parenthesised single condition, three conditions
+   inside the pair, a pair with no condition outside it,
+   and an unclosed pair are SQLITE_ERROR):
    a comparison
    col op v with op one of = != <> < <= > >=, or
    col IS [NOT] v (IS equality: like = except NULL/NaN
@@ -493,7 +498,7 @@ type my_result = {
    GROUP BY, or HAVING, COUNT(DISTINCT col), and ORDER BY
    a column outside the result are SQLITE_ERROR.
    A fifth table, a
-   fourth WHERE condition, and anything else (JOIN, ...)
+   fifth WHERE condition, and anything else (JOIN, ...)
    is SQLITE_ERROR (1);
    a full table is SQLITE_FULL (13); lifecycle misuse stays
    SQLITE_MISUSE (21).  No joins, indexes, transactions,
@@ -533,13 +538,14 @@ type sqlite_cond =
   | Sq_cond_like of string * bool * sqlite_value * char option
   | Sq_cond_glob of string * bool * sqlite_value
 
-(* 0 to 3 conditions in written order, the connectors
+(* 0 to 4 conditions in written order, the connectors
    between them (true = OR, false = AND), and the
    parenthesis position: 0 = no pair (mixed AND/OR then
    follows SQLite precedence, AND binding tighter than
    OR), 1 = the pair groups conditions 1-2, 2 = the pair
-   groups conditions 2-3.  A pair only occurs in the
-   three-condition form; no WHERE is ([], [], 0). *)
+   groups conditions 2-3, 3 = the pair groups conditions
+   3-4.  A pair only occurs in the three- or
+   four-condition form; no WHERE is ([], [], 0). *)
 type sqlite_where = sqlite_cond list * bool list * int
 
 (* ORDER BY: (column, descending).  LIMIT/OFFSET values are
@@ -822,43 +828,41 @@ let sq_parse (sql : string) : sqlite_parsed =
       match conn () with Some c -> c | None -> err ()
     in
     if accept_kw "WHERE" then begin
-      (* At most 3 conditions, with at most one
-         parenthesis pair grouping two of the three
-         (either side); a fourth connector is left
+      (* At most 4 conditions, with at most one
+         parenthesis pair grouping two adjacent
+         conditions (any position) of a three- or
+         four-condition WHERE; a fifth connector is left
          unconsumed and fails the trailing-token check.
-         A pair with no third condition, a single or
-         three conditions inside the pair, nesting, and
-         an unclosed pair all error here: cond () cannot
-         start at '(', and the required connector / ')'
-         checks reject the rest. *)
-      if accept_char '(' then begin
-        let c1 = cond () in
-        let k1 = conn_req () in
-        let c2 = cond () in
-        expect_char ')';
-        let k2 = conn_req () in
-        let c3 = cond () in
-        ([ c1; c2; c3 ], [ k1; k2 ], 1)
-      end else begin
-        let c1 = cond () in
-        match conn () with
-        | None -> ([ c1 ], [], 0)
-        | Some k1 ->
-            if accept_char '(' then begin
-              let c2 = cond () in
-              let k2 = conn_req () in
-              let c3 = cond () in
-              expect_char ')';
-              ([ c1; c2; c3 ], [ k1; k2 ], 2)
-            end else begin
-              let c2 = cond () in
-              match conn () with
-              | None -> ([ c1; c2 ], [ k1 ], 0)
-              | Some k2 ->
-                  let c3 = cond () in
-                  ([ c1; c2; c3 ], [ k1; k2 ], 0)
-            end
-      end
+         A pair with no condition outside it, a single or
+         three conditions inside the pair, a second pair,
+         nesting, and an unclosed pair all error here:
+         cond () cannot start at '(', and the required
+         connector / ')' checks reject the rest. *)
+      let conds = ref [] in
+      let conns = ref [] in
+      let paren = ref 0 in
+      let item () =
+        if accept_char '(' then begin
+          if !paren <> 0 then err ();
+          if List.length !conds > 2 then err ();
+          paren := List.length !conds + 1;
+          conds := cond () :: !conds;
+          conns := conn_req () :: !conns;
+          conds := cond () :: !conds;
+          expect_char ')'
+        end else
+          conds := cond () :: !conds
+      in
+      item ();
+      let rec more () =
+        if List.length !conds < 4 then
+          match conn () with
+          | None -> ()
+          | Some k -> conns := k :: !conns; item (); more ()
+      in
+      more ();
+      if !paren <> 0 && List.length !conds < 3 then err ();
+      (List.rev !conds, List.rev !conns, !paren)
     end else ([], [], 0)
   in
   let limit_value () =
@@ -1326,17 +1330,41 @@ let sq_where_matches t binds (conds, conns, paren) row =
      condition); each result is "is true", so AND/OR
      combination is ordinary boolean combination. *)
   let combine a is_or b = if is_or then a || b else a && b in
-  match List.map one conds, conns with
+  (* Reduce a parenthesis pair to one atom (dropping its
+     inner connector), then combine the atoms as an OR of
+     AND groups: AND binds tighter than OR. *)
+  let rec take n = function
+    | [] -> []
+    | x :: rest -> if n <= 0 then [] else x :: take (n - 1) rest
+  in
+  let rec drop n = function
+    | [] -> []
+    | _ :: rest as l -> if n <= 0 then l else drop (n - 1) rest
+  in
+  let vals = List.map one conds in
+  let atoms, atom_conns =
+    if paren = 0 then (vals, conns)
+    else begin
+      let before = take (paren - 1) vals in
+      let group =
+        match drop (paren - 1) vals, drop (paren - 1) conns with
+        | a :: b :: _, k :: _ -> combine a k b
+        | _ -> false
+      in
+      (before @ group :: drop (paren + 1) vals,
+       take (paren - 1) conns @ drop paren conns)
+    end
+  in
+  let rec groups result group = function
+    | [], [] -> result || group
+    | v :: vs, k :: ks ->
+        if k then groups (result || group) v (vs, ks)
+        else groups result (group && v) (vs, ks)
+    | _ -> false
+  in
+  match atoms, atom_conns with
   | [], _ -> true
-  | [ a ], _ -> a
-  | [ a; b ], [ k1 ] -> combine a k1 b
-  | [ a; b; c ], [ k1; k2 ] ->
-      if paren = 1 then combine (combine a k1 b) k2 c
-      else if paren = 2 then combine a k1 (combine b k2 c)
-      else if not k1 then combine (a && b) k2 c
-      else if k2 then a || b || c
-      else a || (b && c)
-  | _ -> false
+  | a :: rest, ks -> groups false a (rest, ks)
 
 let sq_validate_where t (conds, _, _) =
   List.iter
