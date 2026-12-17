@@ -1451,8 +1451,8 @@ let emit_wasm (m : module_) : string =
        uleb_int sec (Hashtbl.find type_index_of (p, r)))
     lay.defined;
   section out 3 sec;
-  (* table section *)
-  if lay.has_table then begin
+  (* table section: always, host callbacks (spawn/coop) need it *)
+  begin
     let sec = Buffer.create 32 in
     vec_len sec 1;
     byte sec 0x70 (* funcref *);
@@ -1480,7 +1480,8 @@ let emit_wasm (m : module_) : string =
   section out 6 sec;
   (* export section *)
   let sec = Buffer.create 256 in
-  let exports = ref [ ("memory", 0x02, 0); ("heap", 0x03, 0) ] in
+  let exports = ref [ ("memory", 0x02, 0); ("heap", 0x03, 0);
+                        ("table", 0x01, 0) ] in
   List.iter
     (fun s ->
        if s.fname = "main" || s.fkind = Exported then
@@ -1497,7 +1498,7 @@ let emit_wasm (m : module_) : string =
     exports;
   section out 7 sec;
   (* element section *)
-  if lay.has_table then begin
+  begin
     let sec = Buffer.create 256 in
     vec_len sec 1;
     uleb_int sec 0 (* active, table 0, offset expr *);

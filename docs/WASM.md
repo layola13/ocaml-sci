@@ -1,4 +1,4 @@
-# WASM 后端（xiaohuoche-wasm 分支，单元 1-5）
+# WASM 后端（xiaohuoche-wasm 分支，单元 1-6）
 
 `sa build-wasm prog.sa -o prog.wasm` 直接把 SA IR 发射为
 WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
@@ -66,11 +66,14 @@ memset（memory.copy/fill）。
 
 ## 验证
 
-语料普查（单元 5，tools/wasm_census.py）：rosetta+js 共 1942
-程序，interp 作 oracle 对比 stdout+rc，通过 1880（96.8%）；
-host 缺 44、响亮 build_fail 8、oracle 超时 4（http 301/302）、
-trap 4（469/472，普查后已修）、mismatch 2（oracle 自身 panic）。
-详见 RESULT-WASM-UNIT5.md。
+语料普查（tools/wasm_census.py）：rosetta+js 共 1942 程序，interp
+作 oracle 对比 stdout+rc。单元 5 通过 1880（96.8%）；单元 6 补齐
+宿主面（fmt/malloc/fd/npm/ee/hash/task/chan/sync/coop/global/
+compress/multipart，interp stub 语义；table 恒发恒导出供宿主回调
+spawn/coop 入口）后通过 1927（99.2%），host 缺 0、trap 0；
+余 build_fail 8（2 native 响亮+6 预期拒绝）、oracle 超时 4
+（http 301/302）、mismatch 3（2 oracle 自身 panic、1 random 非确定）。
+详见 RESULT-WASM-UNIT5.md / RESULT-WASM-UNIT6.md。
 
 ```bash
 dune build -j 2
