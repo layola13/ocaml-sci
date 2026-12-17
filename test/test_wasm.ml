@@ -742,5 +742,98 @@ let () =
   check "wasm structured loop block+loop, no br_table"
     (contains ft "\x02\x40\x03\x40" && not (contains ft "\x0e"));
   check "wasm structured loop emit deterministic" (emit fallthrough = ft);
+  (* unit 23 assign-copy elimination: producer-adjacent copy, dead
+     copy and self copy all vanish, byte-equal to the direct form *)
+  let copy_form =
+    {|
+@main() -> i32:
+L_ENTRY:
+    a = add 40, 2
+    b = a
+    dead = 7
+    dead2 = dead
+    b = b
+    ok = eq b, 42
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+  in
+  let direct_form =
+    {|
+@main() -> i32:
+L_ENTRY:
+    b = add 40, 2
+    ok = eq b, 42
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+  in
+  check "wasm assign copy eliminated byte-equal direct"
+    (emit copy_form = emit direct_form);
+  (* release of an unrelated register between producer and copy
+     does not block the rename (acc2 / !acc / acc = acc2) *)
+  let copy_release_between =
+    {|
+@main() -> i32:
+L_ENTRY:
+    acc = 40
+    acc2 = add acc, 2
+    !acc
+    acc = acc2
+    ok = eq acc, 42
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+  in
+  let direct_release_between =
+    {|
+@main() -> i32:
+L_ENTRY:
+    acc = 40
+    acc = add acc, 2
+    ok = eq acc, 42
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+  in
+  check "wasm assign copy behind release eliminated"
+    (emit copy_release_between = emit direct_release_between);
+  (* borrow copy is not renamed (dst must stay non-owning):
+     release of the borrow stays a no-op, magic count pins it *)
+  let borrow_copy =
+    {|
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 64
+    p = &buf
+    store p+0, 1 as i64
+    !p
+    !buf
+    return 0
+|}
+  in
+  check "wasm borrow copy kept, release no-op"
+    (contains (emit borrow_copy) "\x20\x00\x21\x01"
+     && count_occurrences (emit borrow_copy) magic_const = 3);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

@@ -189,11 +189,20 @@ continue/exit/forward join 全结构化 br。loop20m
 49.2→23.9ms（0.486x）、mem20 95.2→32.3ms（0.339x）、
 alloc500k 8.76→7.48ms（0.853x）、fib28 持平；语料抽样体积
 总 150295→144123B（-4.1%）、中位 595→574B，普查仍
-1942/1942。详见 RESULT-WASM-UNIT22.md。
+1942/1942。详见 RESULT-WASM-UNIT22.md。单元 23 assign
+拷贝消除（tools/wasm_copy_audit.py 量化：语料 assign 多为
+立即数、reg 拷贝稀少，热型为循环 acc=acc2/i=i2）：发射前
+IR 改写，生产者相邻单用拷贝（中间可隔无关 release、非
+owning dst 的 release）重命名生产者 dst 并删拷贝，自拷贝/
+死拷贝删除；borrow/assume_borrow/try 不作拷贝消费者以保
+provenance/status 语义。合成例体积 -8/-8/-12B、examples
+总 -24B、语料抽样不变；perf 进程内 ABAB 与 A/A 噪声内持平
+（V8 已合并 get/set），普查仍 1942/1942。详见
+RESULT-WASM-UNIT23.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 52 项
+./_build/default/test/test_wasm.exe          # 结构测试 55 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0

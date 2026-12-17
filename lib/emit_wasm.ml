@@ -15,6 +15,9 @@
    produce i64 0/1.  Function results follow the same mapping
    (i32/u32/... results are i64; void is no result).
 
+   Assign copies are eliminated before emission (unit 23:
+   producer-adjacent single-use assign/raw/assume_safe copies
+   rename the producer's dst, self/dead copies drop).
    Control flow: SA labels/jumps are a general CFG.  Emission
    first tries whole-function structured lowering (unit 22:
    single-entry loop headers as block/loop, forward joins as
@@ -1897,11 +1900,17 @@ let audit_copies segments uses reg_prim fallible_regs defined_regs insts =
   let dead = ref 0 and prod_adj = ref 0 and elig = ref 0 in
   let other = ref 0 and other_elig = ref 0 and status = ref 0 in
   let classify is_assign dst src prev =
-    let adjacent =
-      match prev with
-      | Some p -> producer_dst p.body = Some src
-      | None -> false
+    (* producer behind release/move of unrelated registers counts
+       as adjacent, matching rewrite_copies *)
+    let rec adjacent = function
+      | [] -> false
+      | p :: rest ->
+          (match p.body with
+           | Release x | Move_inst x when x <> dst && x <> src ->
+               adjacent rest
+           | _ -> producer_dst p.body = Some src)
     in
+    let adjacent = adjacent prev in
     let eligible =
       adjacent && uses_of src = 1 && wty dst = wty src
       && not (Hashtbl.mem released src)
@@ -1915,6 +1924,7 @@ let audit_copies segments uses reg_prim fallible_regs defined_regs insts =
   Array.iter
     (fun seg ->
        let rec go prev = function
+         (* prev: preceding instructions, latest first *)
          | [] -> ()
          | inst :: rest ->
              (match inst.body with
@@ -1945,15 +1955,141 @@ let audit_copies segments uses reg_prim fallible_regs defined_regs insts =
                   incr other;
                   classify false dst src prev
               | _ -> ());
-             go (Some inst) rest
+             go (inst :: prev) rest
        in
-       go None seg)
+       go [] seg)
     segments;
   let (a, r, s, d, p, e, o, oe, st) = !copy_audit in
   copy_audit :=
     (a + !assigns, r + !reg_src, s + !self_c, d + !dead,
      p + !prod_adj, e + !elig, o + !other, oe + !other_elig,
      st + !status)
+
+let rename_producer body new_dst =
+  match body with
+  | Alloc r -> Alloc { r with dst = new_dst }
+  | Load r -> Load { r with dst = new_dst }
+  | Atomic_load r -> Atomic_load { r with dst = new_dst }
+  | Borrow r -> Borrow { r with dst = new_dst }
+  | Assign r -> Assign { r with dst = new_dst }
+  | Op r -> Op { r with dst = new_dst }
+  | Ptr_add r -> Ptr_add { r with dst = new_dst }
+  | Try_op r -> Try_op { r with dst = new_dst }
+  | Raw_cast r -> Raw_cast { r with dst = new_dst }
+  | Assume_safe r -> Assume_safe { r with dst = new_dst }
+  | Assume_borrow r -> Assume_borrow { r with dst = new_dst }
+  | Atomic_rmw r -> Atomic_rmw { r with dst = new_dst }
+  | Call r -> Call { r with dst = Some new_dst }
+  | Call_indirect r -> Call_indirect { r with dst = Some new_dst }
+  | _ -> body
+
+(* unit 23 assign-copy elimination, as an IR rewrite before
+   segmentation and every per-function analysis, so provenance /
+   escape / fallible / prim inference all see the rewritten form:
+   - producer-adjacent copy: P defines r, next instruction is
+     dst = r (assign / raw_cast / assume_safe, the copies owning
+     and fallible status already propagate through), r's only
+     operand use is the copy, same wty, no release/move of r:
+     rename P's dst to dst and drop the copy (the loop-carried
+     acc = acc2 / i = i2 pattern; borrow / assume_borrow copies
+     are excluded because renaming would make dst owning where
+     the borrow made it not, try_op because it checks status);
+   - self copy dst = dst drops;
+   - dead copy: assign / borrow / raw / assume dst never used
+     and never released/moved drops (status uses count as uses
+     via try/return/copy sources, so a live status keeps it).
+   Adjacency in the instruction list keeps the pair in one
+   segment (a label between them breaks adjacency), so the copy
+   executes exactly when the producer does.  Passes repeat so
+   chains collapse and newly-dead copies drop. *)
+let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
+  let copy_of = function
+    | Assign { dst; src = Reg r } -> Some (dst, r)
+    | Raw_cast { dst; src } | Assume_safe { dst; src } -> Some (dst, src)
+    | _ -> None
+  in
+  let dead_copy_dst = function
+    | Assign { dst; _ } | Borrow { dst; _ } | Raw_cast { dst; _ }
+    | Assume_safe { dst; _ } | Assume_borrow { dst; _ } -> Some dst
+    | _ -> None
+  in
+  let rec pass insts =
+    let uses = use_counts insts in
+    let uses_of r =
+      match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+    in
+    let reg_prim = infer_reg_prims lay sig_ insts in
+    let wty r =
+      wty_of_prim (match Hashtbl.find_opt reg_prim r with
+                   | Some t -> t | None -> I64)
+    in
+    let released = Hashtbl.create 8 in
+    List.iter
+      (fun inst ->
+         match inst.body with
+         | Release r | Move_inst r -> Hashtbl.replace released r true
+         | _ -> ())
+      insts;
+    (* must-owning (minus escaped) for the release-of-dst rule:
+       releasing a non-owning dst emits nothing, so it may sit
+       between producer and copy; owning dst is invariant under
+       the rename for assign/raw/assume_safe consumers *)
+    let owning = owning_regs_of lay returns_owning sig_ insts in
+    Hashtbl.iter (fun r _ -> Hashtbl.remove owning r)
+      (escaped_regs_of insts);
+    let changed = ref false in
+    let out = ref [] in
+    List.iter
+      (fun inst ->
+         let dropped =
+           match copy_of inst.body with
+           | Some (dst, r) when dst = r ->
+               changed := true;
+               true
+           | Some (dst, r) ->
+               (* producer may sit behind release/move of unrelated
+                  registers (the acc2 / !acc / acc = acc2 pattern);
+                  release/move of dst itself would free the new
+                  value, so those block the rename *)
+               let rec find skipped = function
+                 | [] -> None
+                 | prev :: rest ->
+                     (match prev.body with
+                      | Release x
+                        when x <> r
+                             && (x <> dst || not (Hashtbl.mem owning dst)) ->
+                          find (prev :: skipped) rest
+                      | Move_inst x when x <> dst && x <> r ->
+                          find (prev :: skipped) rest
+                      | _ ->
+                          if producer_dst prev.body = Some r
+                          then Some (List.rev skipped, prev, rest)
+                          else None)
+               in
+               (match find [] !out with
+                | Some (skipped, prev, rest)
+                  when uses_of r = 1 && wty dst = wty r
+                       && not (Hashtbl.mem released r) ->
+                    out :=
+                      skipped
+                      @ ({ prev with body = rename_producer prev.body dst }
+                         :: rest);
+                    changed := true;
+                    true
+                | _ -> false)
+           | None -> false
+         in
+         if not dropped then
+           match dead_copy_dst inst.body with
+           | Some dst
+             when uses_of dst = 0 && not (Hashtbl.mem released dst) ->
+               changed := true
+           | _ -> out := inst :: !out)
+      insts;
+    let insts = List.rev !out in
+    if !changed then pass insts else insts
+  in
+  pass insts
 
 (* emit one segment with unit-21 peephole fusion:
    - cmp whose only use is the following br: compare straight
@@ -2133,7 +2269,10 @@ let rec emit_range ctx b uses segments targets lo hi =
 let emit_function m lay type_index_of returns_owning alloc_helper
     release_helper (sig_ : func_sig) : Buffer.t =
   let (start, stop) = func_range m sig_ in
-  let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
+  let insts =
+    rewrite_copies lay returns_owning sig_
+      (List.init (stop - start) (fun i -> m.insts.(start + i)))
+  in
   (* split into label segments *)
   let segments = ref [] in
   let current = ref [] in
