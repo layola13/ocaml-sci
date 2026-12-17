@@ -1772,6 +1772,38 @@ let native_shared_bytes_reservation () =
      count "mov [rip + sa_glob_bytes_cursor], r8" <> 2 then
     failwith "all native byte mutations must reserve checked space before publishing"
 
+let native_bounded_byte_replacement () =
+  let path = "test/fixtures/native_complete_bytes_copy_out/main.sa" in
+  let m = Flattener.parse_file path in
+  let _, proof = Compile.verify_asm m in
+  let lines = Emit_asm.emit_asm ~asm_calls:proof m |> String.split_on_char '\n' |> List.map String.trim in
+  let rec equal_length_reuse = function
+    | "cmp [r9+32], r15" :: "jne .Lsa_gbset_fresh_value" :: "mov rax, [r9+24]" ::
+      "mov rdx, r15" :: "mov rsi, r14" :: "call .Lsa_bytes_reuse_plan" ::
+      "jc .Lsa_gbset_fresh_value" :: "mov rdx, rax" ::
+      "mov r8, [rip + sa_glob_bytes_cursor]" :: rest -> 1 + equal_length_reuse rest
+    | "cmp [r10+24], r15" :: "jne .Lsa_idmap_set_store" :: "mov rax, [r10+16]" ::
+      "mov rdx, r15" :: "mov rsi, r14" :: "call .Lsa_bytes_reuse_plan" ::
+      "jc .Lsa_idmap_set_store" :: "mov rdx, rax" ::
+      "mov r8, [rip + sa_glob_bytes_cursor]" :: rest -> 1 + equal_length_reuse rest
+    | _ :: rest -> equal_length_reuse rest
+    | [] -> 0
+  in
+  let rec check_span = function
+    | ".Lsa_bytes_reuse_plan:" :: "mov rcx, [rip + sa_glob_bytes_cursor]" ::
+      _cap :: "ja .Lsa_bytes_reuse_no" :: "mov rdi, rax" ::
+      "lea r8, [rip + sa_glob_bytes_arena]" :: "sub rdi, r8" ::
+      "jc .Lsa_bytes_reuse_no" :: "cmp rdi, rcx" :: "ja .Lsa_bytes_reuse_no" ::
+      "sub rcx, rdi" :: "cmp rdx, rcx" :: "ja .Lsa_bytes_reuse_no" ::
+      "mov rdi, rsi" :: "sub rdi, rax" :: "jnc .Lsa_bytes_reuse_distance" ::
+      "neg rdi" :: ".Lsa_bytes_reuse_distance:" :: "cmp rdi, rdx" ::
+      "jb .Lsa_bytes_reuse_no" :: "clc" :: "ret" :: _ -> true
+    | _ :: rest -> check_span rest
+    | [] -> false
+  in
+  if equal_length_reuse lines <> 2 || not (check_span lines) then
+    failwith "an equal-length live replacement can reuse only a checked, nonoverlapping committed span"
+
 let decimal_exponent_in_mixed_call () =
   let source price = {|#def e1 = 2
 @remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
@@ -2890,6 +2922,7 @@ let () =
     | [_; "native-f64-to-integer-cast"] -> ("native-f64-to-integer-cast", native_f64_to_integer_cast)
     | [_; "native-complete-bytes-copy-out"] -> ("native-complete-bytes-copy-out", native_complete_bytes_copy_out)
     | [_; "native-shared-bytes-reservation"] -> ("native-shared-bytes-reservation", native_shared_bytes_reservation)
+    | [_; "native-bounded-byte-replacement"] -> ("native-bounded-byte-replacement", native_bounded_byte_replacement)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "signed-to-f32-rounds-at-conversion"] ->

@@ -10,6 +10,7 @@
 @const KEY = utf8:"color"
 @const BLUE = utf8:"blue"
 @const GREEN = utf8:"green"
+@const AZURE = utf8:"azure"
 @const ITEM = utf8:"one"
 
 @main() -> i32:
@@ -28,6 +29,10 @@ entry:
     gg2 = call @sa_global_bytes_get(&KEY, 5, &left, 8, &slot)
     gl2 = load slot+0 as u64
     gt2 = load left+0 as u64
+    gs3 = call @sa_global_bytes_set(&KEY, 5, &AZURE, 5)
+    gg3 = call @sa_global_bytes_get(&KEY, 5, &left, 8, &slot)
+    gl3 = load slot+0 as u64
+    gt3 = load left+0 as u64
     mn = call @sa_idmap_new(&slot)
     map = load slot+0 as u64
     ms = call @sa_idmap_set(map, 11, &ITEM, 3)
@@ -37,6 +42,9 @@ entry:
     ms2 = call @sa_idmap_set_u64(map, 11, 0x0102030405060778)
     mg2 = call @sa_idmap_get_u64(map, 11, &slot)
     mv2 = load slot+0 as u64
+    ms3 = call @sa_idmap_set_u64(map, 11, 0x0a0b0c0d0e0f1011)
+    mg3 = call @sa_idmap_get_u64(map, 11, &slot)
+    mv3 = load slot+0 as u64
     mc2 = call @sa_idmap_len(map, &slot)
     entries = load slot+0 as u64
     mf = call @sa_idmap_free(map)
@@ -52,7 +60,11 @@ entry:
     s7 = or ms2, mg2
     s8 = or s6, s7
     s9 = or s8, mc2
-    statuses = or s5, s9
+    s10 = or gs3, gg3
+    s11 = or ms3, mg3
+    s12 = or s10, s11
+    s13 = or s5, s9
+    statuses = or s12, s13
     s_ok = eq statuses, 0
     g_len = eq gl, 4
     g_text = eq gt, 0x1122334465756c62
@@ -69,6 +81,12 @@ entry:
     m_ok2 = and m_val2, map_count
     overwritten = and g_ok2, m_ok2
     total = and contents, overwritten
-    all_ok = and s_ok, total
+    g_len3 = eq gl3, 5
+    g_text3 = eq gt3, 0x1122336572757a61
+    m_val3 = eq mv3, 0x0a0b0c0d0e0f1011
+    g_ok3 = and g_len3, g_text3
+    same_width = and g_ok3, m_val3
+    total2 = and total, same_width
+    all_ok = and s_ok, total2
     status = sub 1, all_ok
     return status

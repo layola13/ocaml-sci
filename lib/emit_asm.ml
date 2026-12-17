@@ -13646,6 +13646,35 @@ let emit_builtins m buf =
     e "    ret";
     e ".Lsa_bytes_reserve_full:";
     e "    stc";
+    e "    ret";
+    (* For an equal-length replacement of a live entry, allow its
+       committed span only if it is bounded and disjoint from input.
+       Otherwise use a new reservation; this check writes nothing.
+       rax is the old destination, rdx the length, rsi the input. *)
+    e ".Lsa_bytes_reuse_plan:";
+    e "    mov rcx, [rip + sa_glob_bytes_cursor]";
+    e (Printf.sprintf "    cmp rcx, %d" native_bytes_arena_capacity);
+    e "    ja .Lsa_bytes_reuse_no";
+    e "    mov rdi, rax";
+    e "    lea r8, [rip + sa_glob_bytes_arena]";
+    e "    sub rdi, r8";
+    e "    jc .Lsa_bytes_reuse_no";
+    e "    cmp rdi, rcx";
+    e "    ja .Lsa_bytes_reuse_no";
+    e "    sub rcx, rdi";
+    e "    cmp rdx, rcx";
+    e "    ja .Lsa_bytes_reuse_no";
+    e "    mov rdi, rsi";
+    e "    sub rdi, rax";
+    e "    jnc .Lsa_bytes_reuse_distance";
+    e "    neg rdi";
+    e ".Lsa_bytes_reuse_distance:";
+    e "    cmp rdi, rdx";
+    e "    jb .Lsa_bytes_reuse_no";
+    e "    clc";
+    e "    ret";
+    e ".Lsa_bytes_reuse_no:";
+    e "    stc";
     e "    ret"
   end;
   if native_global_bytes_set then begin
@@ -13697,6 +13726,18 @@ let emit_builtins m buf =
     e "    inc r8";
     e "    jmp .Lsa_gbset_loop";
     e ".Lsa_gbset_found:";
+    e "    cmp [r9+32], r15";
+    e "    jne .Lsa_gbset_fresh_value";
+    e "    mov rax, [r9+24]";
+    e "    mov rdx, r15";
+    e "    mov rsi, r14";
+    e "    call .Lsa_bytes_reuse_plan";
+    e "    jc .Lsa_gbset_fresh_value";
+    e "    mov rdx, rax";
+    e "    mov r8, [rip + sa_glob_bytes_cursor]";
+    e "    xor r11d, r11d";
+    e "    jmp .Lsa_gbset_valcopy_start";
+    e ".Lsa_gbset_fresh_value:";
     e "    mov rax, [rip + sa_glob_bytes_cursor]";
     e "    mov r10, rax";
     e "    xor r11d, r11d";
@@ -13731,6 +13772,7 @@ let emit_builtins m buf =
     e "    jmp .Lsa_gbset_namecopy";
     e ".Lsa_gbset_copyval:";
     e "    lea rdx, [rbx+r10]";
+    e ".Lsa_gbset_valcopy_start:";
     e "    xor ecx, ecx";
     e ".Lsa_gbset_valcopy:";
     e "    cmp rcx, r15";
@@ -13739,9 +13781,9 @@ let emit_builtins m buf =
     e "    mov [rdx+rcx], al";
     e "    inc rcx";
     e "    jmp .Lsa_gbset_valcopy";
-    (* Both ranges are staged before any write, and a fresh name becomes
-       visible only after both copies complete. On a rejected plan the
-       existing cursor, entry and value stay unchanged. *)
+    (* Every destination is checked before copying, and a fresh name
+       becomes visible only after both copies complete. Either kind
+       of rejected plan leaves the live entry and cursor unchanged. *)
     e ".Lsa_gbset_commit:";
     e "    mov [rip + sa_glob_bytes_cursor], r8";
     e "    mov [r9+24], rdx";
@@ -14081,7 +14123,16 @@ let emit_builtins m buf =
     e "    jmp .Lsa_idmap_set_eloop";
     e ".Lsa_idmap_set_efound:";
     e "    xor r9d, r9d";
-    e "    jmp .Lsa_idmap_set_store";
+    e "    cmp [r10+24], r15";
+    e "    jne .Lsa_idmap_set_store";
+    e "    mov rax, [r10+16]";
+    e "    mov rdx, r15";
+    e "    mov rsi, r14";
+    e "    call .Lsa_bytes_reuse_plan";
+    e "    jc .Lsa_idmap_set_store";
+    e "    mov rdx, rax";
+    e "    mov r8, [rip + sa_glob_bytes_cursor]";
+    e "    jmp .Lsa_idmap_set_copystart";
     e ".Lsa_idmap_set_alloc:";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_set_floop:";
@@ -14105,6 +14156,7 @@ let emit_builtins m buf =
     e "    mov r8, rcx";
     e "    lea rdx, [rip + sa_glob_bytes_arena]";
     e "    add rdx, rax";
+    e ".Lsa_idmap_set_copystart:";
     e "    xor ecx, ecx";
     e ".Lsa_idmap_set_copy:";
     e "    cmp rcx, r15";
