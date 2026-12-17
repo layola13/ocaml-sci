@@ -799,8 +799,9 @@ let core_externs =
     (* fs whole-family segment one (IO backbone, inventory
        cut 1/3 file+read+write): 39 names mirrored from
        lib/interp.ml over the shared fs_next counter (base
-       1000000) and sa_fmt read buffers; metadata+dir and
-       the rest follow in segments two/three *)
+       1000000) and sa_fmt read buffers; segment two
+       metadata+dir 62 names follows below in the same
+       list, the rest in segment three *)
     "sa_fs_file_open";
     "sa_fs_file_create";
     "sa_fs_file_close";
@@ -839,7 +840,69 @@ let core_externs =
     "sa_std_fs_read_to_string";
     "sa_std_fs_read_file_base64";
     "sa_std_read";
-    "sa_std_close" ]
+    "sa_std_close";
+    "sa_fs_metadata";
+    "sa_fs_metadata_json";
+    "sa_fs_metadata_is_file";
+    "sa_fs_metadata_is_directory";
+    "sa_fs_metadata_is_symlink";
+    "sa_fs_metadata_is_block_device";
+    "sa_fs_metadata_is_char_device";
+    "sa_fs_metadata_is_fifo";
+    "sa_fs_metadata_is_socket";
+    "sa_fs_metadata_len";
+    "sa_fs_metadata_st_size";
+    "sa_fs_metadata_mode";
+    "sa_fs_metadata_st_mode";
+    "sa_fs_metadata_uid";
+    "sa_fs_metadata_st_uid";
+    "sa_fs_metadata_gid";
+    "sa_fs_metadata_st_gid";
+    "sa_fs_metadata_ino";
+    "sa_fs_metadata_st_ino";
+    "sa_fs_metadata_dev";
+    "sa_fs_metadata_st_dev";
+    "sa_fs_metadata_nlink";
+    "sa_fs_metadata_st_nlink";
+    "sa_fs_metadata_rdev";
+    "sa_fs_metadata_st_rdev";
+    "sa_fs_metadata_blksize";
+    "sa_fs_metadata_st_blksize";
+    "sa_fs_metadata_blocks";
+    "sa_fs_metadata_st_blocks";
+    "sa_fs_metadata_modified_ms";
+    "sa_fs_metadata_created_ms";
+    "sa_fs_metadata_accessed_ms";
+    "sa_fs_metadata_changed_ms";
+    "sa_fs_metadata_st_atime";
+    "sa_fs_metadata_st_atime_nsec";
+    "sa_fs_metadata_st_mtime";
+    "sa_fs_metadata_st_mtime_nsec";
+    "sa_fs_metadata_st_ctime";
+    "sa_fs_metadata_st_ctime_nsec";
+    "sa_fs_metadata_free";
+    "sa_std_fs_metadata";
+    "sa_std_fs_metadata_json";
+    "sa_std_fs_metadata_free";
+    "sa_fs_read_dir_json";
+    "sa_fs_dir_buffer_data";
+    "sa_fs_dir_buffer_len";
+    "sa_fs_dir_buffer_free";
+    "sa_fs_read_dir_entries";
+    "sa_fs_dir_entries_len";
+    "sa_fs_dir_entries_entry";
+    "sa_fs_dir_entries_free";
+    "sa_fs_dir_entries_bulk";
+    "sa_fs_dir_entry_name_ptr";
+    "sa_fs_dir_entry_file_name_ptr";
+    "sa_fs_dir_entry_name_len";
+    "sa_fs_dir_entry_file_name_len";
+    "sa_fs_dir_entry_kind";
+    "sa_fs_dir_entry_ino";
+    "sa_fs_dir_entry_free";
+    "sa_std_fs_read_dir_entries";
+    "sa_std_fs_read_dir_json";
+    "sa_std_fs_dir_entries_get" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -1389,10 +1452,10 @@ let mem_externs =
     "sa_mem_copy";
     "sa_mem_copy_nonoverlapping" ]
 
-(* fs segment-one names whose core definition needs the
-   sa_cx_fs_* helper block ((fd, path) table over the shared
-   sa_fs_alloc counter, whole-file read/write, interned
-   views) *)
+(* fs segment-one+two names whose core definition needs the
+   sa_cx_fs_* helper block ((fd, path) table, metadata and
+   dir-entries tables over the shared sa_fs_alloc counter,
+   whole-file read/write, interned views) *)
 let fs_externs =
   [
     "sa_fs_file_open";
@@ -1433,7 +1496,69 @@ let fs_externs =
     "sa_std_fs_read_to_string";
     "sa_std_fs_read_file_base64";
     "sa_std_read";
-    "sa_std_close" ]
+    "sa_std_close";
+    "sa_fs_metadata";
+    "sa_fs_metadata_json";
+    "sa_fs_metadata_is_file";
+    "sa_fs_metadata_is_directory";
+    "sa_fs_metadata_is_symlink";
+    "sa_fs_metadata_is_block_device";
+    "sa_fs_metadata_is_char_device";
+    "sa_fs_metadata_is_fifo";
+    "sa_fs_metadata_is_socket";
+    "sa_fs_metadata_len";
+    "sa_fs_metadata_st_size";
+    "sa_fs_metadata_mode";
+    "sa_fs_metadata_st_mode";
+    "sa_fs_metadata_uid";
+    "sa_fs_metadata_st_uid";
+    "sa_fs_metadata_gid";
+    "sa_fs_metadata_st_gid";
+    "sa_fs_metadata_ino";
+    "sa_fs_metadata_st_ino";
+    "sa_fs_metadata_dev";
+    "sa_fs_metadata_st_dev";
+    "sa_fs_metadata_nlink";
+    "sa_fs_metadata_st_nlink";
+    "sa_fs_metadata_rdev";
+    "sa_fs_metadata_st_rdev";
+    "sa_fs_metadata_blksize";
+    "sa_fs_metadata_st_blksize";
+    "sa_fs_metadata_blocks";
+    "sa_fs_metadata_st_blocks";
+    "sa_fs_metadata_modified_ms";
+    "sa_fs_metadata_created_ms";
+    "sa_fs_metadata_accessed_ms";
+    "sa_fs_metadata_changed_ms";
+    "sa_fs_metadata_st_atime";
+    "sa_fs_metadata_st_atime_nsec";
+    "sa_fs_metadata_st_mtime";
+    "sa_fs_metadata_st_mtime_nsec";
+    "sa_fs_metadata_st_ctime";
+    "sa_fs_metadata_st_ctime_nsec";
+    "sa_fs_metadata_free";
+    "sa_std_fs_metadata";
+    "sa_std_fs_metadata_json";
+    "sa_std_fs_metadata_free";
+    "sa_fs_read_dir_json";
+    "sa_fs_dir_buffer_data";
+    "sa_fs_dir_buffer_len";
+    "sa_fs_dir_buffer_free";
+    "sa_fs_read_dir_entries";
+    "sa_fs_dir_entries_len";
+    "sa_fs_dir_entries_entry";
+    "sa_fs_dir_entries_free";
+    "sa_fs_dir_entries_bulk";
+    "sa_fs_dir_entry_name_ptr";
+    "sa_fs_dir_entry_file_name_ptr";
+    "sa_fs_dir_entry_name_len";
+    "sa_fs_dir_entry_file_name_len";
+    "sa_fs_dir_entry_kind";
+    "sa_fs_dir_entry_ino";
+    "sa_fs_dir_entry_free";
+    "sa_std_fs_read_dir_entries";
+    "sa_std_fs_read_dir_json";
+    "sa_std_fs_dir_entries_get" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -1497,6 +1622,9 @@ let libc_externs =
        hijack class as above *)
     "open"; "close"; "lseek"; "fsync"; "truncate"; "stat";
     "lstat";
+    (* fs segment-two helper calls: POSIX opendir/readdir/
+       closedir (guarded include); same hijack class *)
+    "opendir"; "readdir"; "closedir";
     (* task-group helper call: POSIX getpid (guarded
        include); same hijack class as above *)
     "getpid";
@@ -24570,6 +24698,598 @@ static SA_UNUSED int32_t sa_cx_fs_write_file_b64(void *p,
   free(data);
   return rc;
 }
+/* fs whole-family segment two core helpers (IO backbone,
+   inventory cut 2/3 metadata+dir): the 62 metadata/dir
+   sa_fs_ and sa_std_fs_ names
+   names, mirrored from lib/interp.ml.  Metadata and dir
+   entries handles come from the same shared sa_fs_alloc
+   counter (base 1000000) as the file family, with
+   fs_metas/fs_entries-shaped tables; metadata_json and
+   read_dir_json buffers come from the shared sa_fmt table
+   and dir_buffer_* reads that same table.  Metadata is
+   lstat-based: mode is the permission bits only, rdev is
+   always 0, blksize/blocks follow the symlink target
+   (the interpreter shells out to stat -c) with a 4096/0
+   fallback, times are float seconds (the *_ms arms
+   truncate, the json arms floor).  Dir scans skip dot
+   entries, cap at maxe (the directory is still opened
+   first), and take kind/ino from a per-entry lstat with
+   255/0 on failure.  No dependency beyond libc; POSIX
+   opendir/readdir/closedir are self-declared for strict
+   C99 (dirent.h declares them itself).  The Windows
+   form has no dirent: metadata reads
+   _stat and dir scans fail 6, both untested. */
+#if defined(_WIN32)
+#elif defined(__has_include)
+# if __has_include(<dirent.h>)
+#  include <dirent.h>
+#  define SA_CX_FS_HAVE_DIRENT 1
+# endif
+#endif
+typedef struct sa_cx_fs_meta {
+  uint64_t h;
+  int64_t size;
+  int64_t perm;
+  int64_t uid;
+  int64_t gid;
+  uint64_t ino;
+  int64_t nlink;
+  uint64_t dev;
+  double atime;
+  double mtime;
+  double ctime;
+  int is_file;
+  int is_dir;
+  int is_symlink;
+  int is_fifo;
+  int is_socket;
+  int is_block;
+  int is_char;
+  int64_t blksize;
+  int64_t blocks;
+} sa_cx_fs_meta;
+static sa_cx_fs_meta *sa_cx_fs_metas SA_UNUSED;
+static uint64_t sa_cx_fs_metas_n SA_UNUSED;
+static SA_UNUSED sa_cx_fs_meta *sa_cx_fs_meta_find(int64_t h) {
+  uint64_t i;
+  int64_t hi = sa_cx_fs_i63(h);
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_fs_metas_n; i++)
+    if (sa_cx_fs_metas[i].h == (uint64_t)hi)
+      return &sa_cx_fs_metas[i];
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_fs_meta_add(
+    const sa_cx_fs_meta *m) {
+  uint64_t h = sa_fs_alloc();
+  sa_cx_fs_metas = realloc(
+      sa_cx_fs_metas,
+      (sa_cx_fs_metas_n + 1) * sizeof(sa_cx_fs_meta));
+  sa_cx_fs_metas[sa_cx_fs_metas_n] = *m;
+  sa_cx_fs_metas[sa_cx_fs_metas_n].h = h;
+  sa_cx_fs_metas_n++;
+  return h;
+}
+static SA_UNUSED int32_t sa_cx_fs_meta_free(int64_t h) {
+  sa_cx_fs_meta *m = sa_cx_fs_meta_find(h);
+  uint64_t i;
+  if (!m) return 0;
+  i = (uint64_t)(m - sa_cx_fs_metas);
+  sa_cx_fs_metas_n--;
+  if (i < sa_cx_fs_metas_n)
+    sa_cx_fs_metas[i] = sa_cx_fs_metas[sa_cx_fs_metas_n];
+  return 0;
+}
+static SA_UNUSED int sa_cx_fs_kind_code(unsigned mode) {
+  switch (mode & 0170000) {
+    case 0100000: return 1;
+    case 0040000: return 2;
+    case 0120000: return 3;
+    default: return 255;
+  }
+}
+static SA_UNUSED long sa_cx_fs_stat_nsec(
+    const sa_cx_fs_stat_t *st, int which) {
+#if defined(_WIN32)
+  (void)st;
+  (void)which;
+  return 0;
+#else
+  long nsec;
+  size_t off = which == 0 ? offsetof(sa_cx_fs_stat_t, st_atime)
+               : which == 1 ? offsetof(sa_cx_fs_stat_t, st_mtime)
+                            : offsetof(sa_cx_fs_stat_t, st_ctime);
+  memcpy(&nsec, (const char *)st + off + sizeof(long),
+         sizeof nsec);
+  return nsec >= 0 && nsec < 1000000000L ? nsec : 0;
+#endif
+}
+static SA_UNUSED double sa_cx_fs_floor_d(double x) {
+  /* floor without libm (math.h is only emitted for the
+     sa_math names) */
+  int64_t i = (int64_t)x;
+  return (double)i > x ? (double)(i - 1) : (double)i;
+}
+static SA_UNUSED int32_t sa_cx_fs_meta_fill(const char *path,
+                                            sa_cx_fs_meta *m) {
+  /* interpreter fs_meta_of_stat over Unix.lstat */
+  sa_cx_fs_stat_t st;
+  unsigned mode;
+  if (SA_CX_FS_LSTAT(path, &st) != 0) return sa_cx_fs_err();
+  mode = (unsigned)st.st_mode;
+  memset(m, 0, sizeof *m);
+  m->size = (int64_t)st.st_size;
+  m->perm = (int64_t)(mode & 07777);
+  m->uid = (int64_t)st.st_uid;
+  m->gid = (int64_t)st.st_gid;
+  m->ino = (uint64_t)st.st_ino;
+  m->nlink = (int64_t)st.st_nlink;
+  m->dev = (uint64_t)st.st_dev;
+#if defined(_WIN32)
+  m->atime = (double)st.st_atime;
+  m->mtime = (double)st.st_mtime;
+  m->ctime = (double)st.st_ctime;
+  m->blksize = 4096;
+  m->blocks = 0;
+#else
+  /* strict C99 hides the st_atim timespec members, but
+     st_atime/st_mtime/st_ctime are the seconds halves of
+     the POSIX timespec pairs, so the nanoseconds half
+     follows each in memory (glibc/musl/BSD layout); an
+     out-of-range read falls back to whole seconds */
+  m->atime = (double)st.st_atime
+             + (double)sa_cx_fs_stat_nsec(&st, 0)
+                   / 1000000000.0;
+  m->mtime = (double)st.st_mtime
+             + (double)sa_cx_fs_stat_nsec(&st, 1)
+                   / 1000000000.0;
+  m->ctime = (double)st.st_ctime
+             + (double)sa_cx_fs_stat_nsec(&st, 2)
+                   / 1000000000.0;
+  {
+    /* interpreter fs_blksize_blocks shells out to
+       stat -c '%o %b' (following symlinks) and falls
+       back to 4096/0 on any failure */
+    sa_cx_fs_stat_t fst;
+    if (SA_CX_FS_STAT(path, &fst) == 0) {
+      m->blksize = (int64_t)fst.st_blksize;
+      m->blocks = (int64_t)fst.st_blocks;
+    } else {
+      m->blksize = 4096;
+      m->blocks = 0;
+    }
+  }
+#endif
+  m->is_file = (mode & 0170000) == 0100000;
+  m->is_dir = (mode & 0170000) == 0040000;
+  m->is_symlink = (mode & 0170000) == 0120000;
+  m->is_fifo = (mode & 0170000) == 0010000;
+  m->is_socket = (mode & 0170000) == 0140000;
+  m->is_block = (mode & 0170000) == 0060000;
+  m->is_char = (mode & 0170000) == 0020000;
+  return 0;
+}
+static SA_UNUSED int64_t sa_cx_fs_meta_field(int64_t h, int field) {
+  sa_cx_fs_meta *m = sa_cx_fs_meta_find(h);
+  if (!m) return 0;
+  switch (field) {
+    case 0: return m->is_file;
+    case 1: return m->is_dir;
+    case 2: return m->is_symlink;
+    case 3: return m->is_block;
+    case 4: return m->is_char;
+    case 5: return m->is_fifo;
+    case 6: return m->is_socket;
+    case 7: return m->size;
+    case 8: return m->perm;
+    case 9: return m->uid;
+    case 10: return m->gid;
+    case 11: return (int64_t)m->ino;
+    case 12: return (int64_t)m->dev;
+    case 13: return m->nlink;
+    case 14: return 0; /* interpreter fm_rdev is always 0 */
+    case 15: return m->blksize;
+    case 16: return m->blocks;
+    case 17: return (int64_t)(m->mtime * 1000.0);
+    case 18: return (int64_t)(m->ctime * 1000.0);
+    case 19: return (int64_t)(m->atime * 1000.0);
+    case 20: return (int64_t)(m->ctime * 1000.0);
+    case 21: return (int64_t)sa_cx_fs_floor_d(m->atime);
+    case 22:
+      return (int64_t)((m->atime - sa_cx_fs_floor_d(m->atime))
+                       * 1000000000.0);
+    case 23: return (int64_t)sa_cx_fs_floor_d(m->mtime);
+    case 24:
+      return (int64_t)((m->mtime - sa_cx_fs_floor_d(m->mtime))
+                       * 1000000000.0);
+    case 25: return (int64_t)sa_cx_fs_floor_d(m->ctime);
+    case 26:
+      return (int64_t)((m->ctime - sa_cx_fs_floor_d(m->ctime))
+                       * 1000000000.0);
+    default: return 0;
+  }
+}
+typedef struct sa_cx_fs_sbuf {
+  char *s;
+  uint64_t len;
+  uint64_t cap;
+} sa_cx_fs_sbuf;
+static SA_UNUSED void sa_cx_fs_sbuf_put(sa_cx_fs_sbuf *b,
+                                        const char *s,
+                                        uint64_t n) {
+  if (b->len + n > b->cap) {
+    b->cap = b->cap ? b->cap * 2 : 256;
+    if (b->cap < b->len + n) b->cap = b->len + n;
+    b->s = realloc(b->s, (size_t)b->cap);
+  }
+  memcpy(b->s + b->len, s, (size_t)n);
+  b->len += n;
+}
+static SA_UNUSED void sa_cx_fs_sbuf_str(sa_cx_fs_sbuf *b,
+                                        const char *s) {
+  sa_cx_fs_sbuf_put(b, s, strlen(s));
+}
+static SA_UNUSED void sa_cx_fs_sbuf_json_str(sa_cx_fs_sbuf *b,
+                                             const char *s,
+                                             uint64_t n) {
+  /* interpreter json_escape_str */
+  static const char hexd[] = "0123456789abcdef";
+  uint64_t i;
+  sa_cx_fs_sbuf_put(b, "\"", 1);
+  for (i = 0; i < n; i++) {
+    unsigned c = (unsigned char)s[i];
+    if (c == '"') sa_cx_fs_sbuf_str(b, "\\\"");
+    else if (c == '\\') sa_cx_fs_sbuf_str(b, "\\\\");
+    else if (c == '\n') sa_cx_fs_sbuf_str(b, "\\n");
+    else if (c == '\r') sa_cx_fs_sbuf_str(b, "\\r");
+    else if (c == '\t') sa_cx_fs_sbuf_str(b, "\\t");
+    else if (c < 0x20) {
+      char esc[6];
+      esc[0] = '\\';
+      esc[1] = 'u';
+      esc[2] = '0';
+      esc[3] = '0';
+      esc[4] = hexd[(c >> 4) & 15];
+      esc[5] = hexd[c & 15];
+      sa_cx_fs_sbuf_put(b, esc, 6);
+    } else {
+      sa_cx_fs_sbuf_put(b, s + i, 1);
+    }
+  }
+  sa_cx_fs_sbuf_put(b, "\"", 1);
+}
+static SA_UNUSED uint64_t sa_cx_fs_meta_json_handle(
+    const sa_cx_fs_meta *m) {
+  /* interpreter fs_metadata_json_ext: json timestamps
+     floor where the *_ms field arms truncate */
+  char tmp[512];
+  int tl = snprintf(
+      tmp, sizeof tmp,
+      "{\"createdAtMs\":%lld,\"isDirectory\":%s,"
+      "\"isFile\":%s,\"isSymlink\":%s,\"modifiedAtMs\":%lld,"
+      "\"accessedAtMs\":%lld,\"changedAtMs\":%lld,"
+      "\"size\":%lld,\"mode\":%lld,\"uid\":%lld,\"gid\":%lld,"
+      "\"dev\":%llu,\"ino\":%llu,\"nlink\":%lld,\"rdev\":0,"
+      "\"blksize\":%lld,\"blocks\":%lld}",
+      (long long)(int64_t)sa_cx_fs_floor_d(m->ctime * 1000.0),
+      m->is_dir ? "true" : "false",
+      m->is_file ? "true" : "false",
+      m->is_symlink ? "true" : "false",
+      (long long)(int64_t)sa_cx_fs_floor_d(m->mtime * 1000.0),
+      (long long)(int64_t)sa_cx_fs_floor_d(m->atime * 1000.0),
+      (long long)(int64_t)sa_cx_fs_floor_d(m->ctime * 1000.0),
+      (long long)m->size, (long long)m->perm,
+      (long long)m->uid, (long long)m->gid,
+      (unsigned long long)m->dev,
+      (unsigned long long)m->ino, (long long)m->nlink,
+      (long long)m->blksize, (long long)m->blocks);
+  return sa_fmt_new(tmp, (uint64_t)tl);
+}
+typedef struct sa_cx_fs_dir_item {
+  char *name;
+  uint64_t len;
+  int64_t kind;
+  uint64_t ino;
+} sa_cx_fs_dir_item;
+typedef struct sa_cx_fs_dir_ent {
+  uint64_t h;
+  sa_cx_fs_dir_item *items;
+  uint64_t n;
+} sa_cx_fs_dir_ent;
+static sa_cx_fs_dir_ent *sa_cx_fs_dirs SA_UNUSED;
+static uint64_t sa_cx_fs_dirs_n SA_UNUSED;
+static SA_UNUSED sa_cx_fs_dir_ent *sa_cx_fs_dir_find(int64_t h) {
+  uint64_t i;
+  int64_t hi = sa_cx_fs_i63(h);
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_fs_dirs_n; i++)
+    if (sa_cx_fs_dirs[i].h == (uint64_t)hi)
+      return &sa_cx_fs_dirs[i];
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_fs_dir_add(
+    sa_cx_fs_dir_item *items, uint64_t n) {
+  uint64_t h = sa_fs_alloc();
+  sa_cx_fs_dirs = realloc(
+      sa_cx_fs_dirs,
+      (sa_cx_fs_dirs_n + 1) * sizeof(sa_cx_fs_dir_ent));
+  sa_cx_fs_dirs[sa_cx_fs_dirs_n].h = h;
+  sa_cx_fs_dirs[sa_cx_fs_dirs_n].items = items;
+  sa_cx_fs_dirs[sa_cx_fs_dirs_n].n = n;
+  sa_cx_fs_dirs_n++;
+  return h;
+}
+static SA_UNUSED int32_t sa_cx_fs_dir_free(int64_t h) {
+  sa_cx_fs_dir_ent *e = sa_cx_fs_dir_find(h);
+  uint64_t i;
+  if (!e) return 0;
+  for (i = 0; i < e->n; i++) free(e->items[i].name);
+  free(e->items);
+  i = (uint64_t)(e - sa_cx_fs_dirs);
+  sa_cx_fs_dirs_n--;
+  if (i < sa_cx_fs_dirs_n)
+    sa_cx_fs_dirs[i] = sa_cx_fs_dirs[sa_cx_fs_dirs_n];
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fs_dir_scan(
+    const char *path, int64_t maxe, sa_cx_fs_dir_item **out_items,
+    uint64_t *out_n) {
+  /* interpreter read_dir loop: opendir first (a missing
+     directory fails even at maxe 0), dot entries skipped
+     without counting, kind/ino from a per-entry lstat
+     with 255/0 on failure */
+  int64_t cap = sa_cx_fs_i63(maxe);
+  sa_cx_fs_dir_item *items = 0;
+  uint64_t n = 0, alloc = 0;
+  *out_items = 0;
+  *out_n = 0;
+#if defined(_WIN32) || !defined(SA_CX_FS_HAVE_DIRENT)
+  (void)path;
+  (void)cap;
+  (void)items;
+  (void)n;
+  (void)alloc;
+  return 6;
+#else
+  {
+    DIR *dh = opendir(path);
+    struct dirent *de;
+    uint64_t plen = strlen(path);
+    if (!dh) return sa_cx_fs_err();
+    while ((int64_t)n < cap && (de = readdir(dh)) != 0) {
+      const char *name = de->d_name;
+      uint64_t nlen = strlen(name);
+      char *joined;
+      sa_cx_fs_stat_t st;
+      if ((nlen == 1 && name[0] == '.')
+          || (nlen == 2 && name[0] == '.' && name[1] == '.'))
+        continue;
+      if (n == alloc) {
+        alloc = alloc ? alloc * 2 : 16;
+        items = realloc(items,
+                        (size_t)alloc * sizeof(sa_cx_fs_dir_item));
+      }
+      items[n].name = malloc((size_t)nlen + 1);
+      memcpy(items[n].name, name, (size_t)nlen + 1);
+      items[n].len = nlen;
+      /* Filename.concat path name */
+      joined = malloc((size_t)plen + (size_t)nlen + 2);
+      memcpy(joined, path, (size_t)plen);
+      if (plen > 0 && path[plen - 1] != '/') {
+        joined[plen] = '/';
+        memcpy(joined + plen + 1, name, (size_t)nlen + 1);
+      } else {
+        memcpy(joined + plen, name, (size_t)nlen + 1);
+      }
+      if (SA_CX_FS_LSTAT(joined, &st) == 0) {
+        items[n].kind = sa_cx_fs_kind_code((unsigned)st.st_mode);
+        items[n].ino = (uint64_t)st.st_ino;
+      } else {
+        items[n].kind = 255;
+        items[n].ino = 0;
+      }
+      free(joined);
+      n++;
+    }
+    closedir(dh);
+    *out_items = items;
+    *out_n = n;
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED uint64_t sa_cx_fs_dir_json_handle(
+    const sa_cx_fs_dir_item *items, uint64_t n) {
+  sa_cx_fs_sbuf b;
+  uint64_t i, h;
+  b.s = 0;
+  b.len = 0;
+  b.cap = 0;
+  sa_cx_fs_sbuf_str(&b, "{\"entries\":[");
+  for (i = 0; i < n; i++) {
+    if (i) sa_cx_fs_sbuf_str(&b, ",");
+    sa_cx_fs_sbuf_str(&b, "{\"name\":");
+    sa_cx_fs_sbuf_json_str(&b, items[i].name, items[i].len);
+    sa_cx_fs_sbuf_str(&b, ",\"isDirectory\":");
+    sa_cx_fs_sbuf_str(&b, items[i].kind == 2 ? "true" : "false");
+    sa_cx_fs_sbuf_str(&b, ",\"isFile\":");
+    sa_cx_fs_sbuf_str(&b, items[i].kind == 1 ? "true" : "false");
+    sa_cx_fs_sbuf_str(&b, "}");
+  }
+  sa_cx_fs_sbuf_str(&b, "]}");
+  h = sa_fmt_new(b.s ? b.s : "", b.len);
+  free(b.s);
+  return h;
+}
+static SA_UNUSED void sa_cx_fs_dir_items_free(
+    sa_cx_fs_dir_item *items, uint64_t n) {
+  uint64_t i;
+  for (i = 0; i < n; i++) free(items[i].name);
+  free(items);
+}
+/* kind: 0 metadata, 1 metadata_json, 2 read_dir_json,
+   3 read_dir_entries; the sa_fs_* fallible arms */
+static SA_UNUSED struct sa_fallible sa_cx_fs_meta_fallible(
+    void *p, int64_t plen, int64_t maxe, int kind) {
+  struct sa_fallible r;
+  int32_t perr;
+  char *path = sa_cx_fs_path(p, plen, &perr);
+  r.status = 0;
+  r.value = 0;
+  if (!path) {
+    r.status = (uint64_t)perr;
+    return r;
+  }
+  if (kind <= 1) {
+    sa_cx_fs_meta m;
+    int32_t rc = sa_cx_fs_meta_fill(path, &m);
+    free(path);
+    if (rc) {
+      r.status = (uint64_t)rc;
+      return r;
+    }
+    r.value = kind == 0 ? sa_cx_fs_meta_add(&m)
+                        : sa_cx_fs_meta_json_handle(&m);
+    return r;
+  }
+  {
+    sa_cx_fs_dir_item *items;
+    uint64_t n;
+    int32_t rc = sa_cx_fs_dir_scan(path, maxe, &items, &n);
+    free(path);
+    if (rc) {
+      r.status = (uint64_t)rc;
+      return r;
+    }
+    if (kind == 2) {
+      r.value = sa_cx_fs_dir_json_handle(items, n);
+      sa_cx_fs_dir_items_free(items, n);
+    } else {
+      r.value = sa_cx_fs_dir_add(items, n);
+    }
+    return r;
+  }
+}
+static SA_UNUSED int32_t sa_cx_fs_std_metadata(void *p,
+                                               int64_t plen,
+                                               int kind,
+                                               void *out) {
+  /* kind 0 metadata, 1 metadata_json; out is zeroed
+     before the path is read, as in the interpreter */
+  int32_t perr, rc;
+  char *path;
+  sa_cx_fs_meta m;
+  if (out) *(uint64_t *)out = 0;
+  path = sa_cx_fs_path(p, plen, &perr);
+  if (!path) return perr;
+  rc = sa_cx_fs_meta_fill(path, &m);
+  free(path);
+  if (rc) return rc;
+  if (out)
+    *(uint64_t *)out = kind == 0
+                           ? sa_cx_fs_meta_add(&m)
+                           : sa_cx_fs_meta_json_handle(&m);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fs_std_read_dir(void *p,
+                                               int64_t plen,
+                                               int64_t maxe,
+                                               int kind,
+                                               void *out) {
+  /* kind 0 entries, 1 json */
+  int32_t perr, rc;
+  char *path;
+  sa_cx_fs_dir_item *items;
+  uint64_t n;
+  if (out) *(uint64_t *)out = 0;
+  path = sa_cx_fs_path(p, plen, &perr);
+  if (!path) return perr;
+  rc = sa_cx_fs_dir_scan(path, maxe, &items, &n);
+  free(path);
+  if (rc) return rc;
+  if (kind == 1) {
+    if (out) *(uint64_t *)out = sa_cx_fs_dir_json_handle(items, n);
+    sa_cx_fs_dir_items_free(items, n);
+  } else if (out) {
+    *(uint64_t *)out = sa_cx_fs_dir_add(items, n);
+  } else {
+    sa_cx_fs_dir_items_free(items, n);
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fs_dir_get(int64_t h, int64_t idx,
+                                          void *out) {
+  sa_cx_fs_dir_ent *e = sa_cx_fs_dir_find(h);
+  int64_t i = sa_cx_fs_i63(idx);
+  sa_cx_fs_dir_item *one;
+  uint64_t nh;
+  if (!e) return 2;
+  if (i < 0 || (uint64_t)i >= e->n) return 3;
+  one = malloc(sizeof(sa_cx_fs_dir_item));
+  one[0] = e->items[i];
+  one[0].name = malloc((size_t)one[0].len + 1);
+  memcpy(one[0].name, e->items[i].name, (size_t)one[0].len + 1);
+  nh = sa_cx_fs_dir_add(one, 1);
+  if (out) *(uint64_t *)out = nh;
+  return 0;
+}
+static SA_UNUSED int64_t sa_cx_fs_dir_entries_len(int64_t h) {
+  sa_cx_fs_dir_ent *e = sa_cx_fs_dir_find(h);
+  return e ? (int64_t)e->n : 0;
+}
+static SA_UNUSED int32_t sa_cx_fs_dir_entries_entry(
+    int64_t h, int64_t idx, void *out_p, void *out_len,
+    void *out_kind) {
+  sa_cx_fs_dir_ent *e = sa_cx_fs_dir_find(h);
+  int64_t i = sa_cx_fs_i63(idx);
+  if (!e) return 2;
+  if (i < 0 || (uint64_t)i >= e->n) return 3;
+  if (out_p)
+    *(void **)out_p =
+        sa_cx_fs_intern(e->items[i].name, e->items[i].len);
+  if (out_len) *(uint64_t *)out_len = e->items[i].len;
+  if (out_kind) *(uint32_t *)out_kind = (uint32_t)e->items[i].kind;
+  return 0;
+}
+static SA_UNUSED void *sa_cx_fs_dir_entry_name_ptr(int64_t h) {
+  sa_cx_fs_dir_ent *e = sa_cx_fs_dir_find(h);
+  if (!e || e->n == 0) return 0;
+  return sa_cx_fs_intern(e->items[0].name, e->items[0].len);
+}
+static SA_UNUSED int64_t sa_cx_fs_dir_entry_field(int64_t h,
+                                                   int field) {
+  /* field 0 name_len, 1 kind, 2 ino (first entry) */
+  sa_cx_fs_dir_ent *e = sa_cx_fs_dir_find(h);
+  if (!e || e->n == 0) return 0;
+  if (field == 0) return (int64_t)e->items[0].len;
+  if (field == 1) return e->items[0].kind;
+  return (int64_t)e->items[0].ino;
+}
+static SA_UNUSED int64_t sa_cx_fs_dir_bulk(int64_t h, void *out,
+                                           int64_t cap) {
+  /* interpreter sa_fs_dir_entries_bulk: an array of
+     pointers to {str*, is_dir, kind} records whose str
+     is {name_ptr, name_len}; allocations leak by design */
+  sa_cx_fs_dir_ent *e;
+  int64_t c = sa_cx_fs_i63(cap);
+  uint64_t n, i;
+  if (c <= 0 || !out) return 0;
+  e = sa_cx_fs_dir_find(h);
+  if (!e) return 0;
+  n = (uint64_t)c < e->n ? (uint64_t)c : e->n;
+  for (i = 0; i < n; i++) {
+    uint64_t *str = malloc(16);
+    uint64_t *rec = malloc(24);
+    str[0] = (uint64_t)(uintptr_t)sa_cx_fs_intern(
+        e->items[i].name, e->items[i].len);
+    str[1] = e->items[i].len;
+    rec[0] = (uint64_t)(uintptr_t)str;
+    rec[1] = e->items[i].kind == 2 ? 1 : 0;
+    rec[2] = (uint64_t)e->items[i].kind;
+    ((uint64_t *)out)[i] = (uint64_t)(uintptr_t)rec;
+  }
+  return (int64_t)n;
+}
 |};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
@@ -27043,6 +27763,304 @@ static SA_UNUSED int32_t sa_cx_fs_write_file_b64(void *p,
                 (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
       | "sa_std_close" when n >= 1 ->
           Some ([], Printf.sprintf "sa_cx_fs_std_close(%s)" (int_p 0))
+      (* fs whole-family segment two (IO backbone, cut
+         2/3 metadata+dir): helper calls mirror
+         lib/interp.ml argument order and failure codes;
+         the four sa_fs_metadata/read_dir names carry a
+         real fallible status through sa_fr *)
+      | "sa_fs_metadata" when n >= 2 ->
+          Some
+            ( [ Printf.sprintf
+                  "struct sa_fallible sa_fr = sa_cx_fs_meta_fallible(%s, %s, %s, 0);"
+                  (ptr_p 0) (int_p 1) "0" ],
+              "sa_fr.value" )
+      | "sa_fs_metadata_json" when n >= 2 ->
+          Some
+            ( [ Printf.sprintf
+                  "struct sa_fallible sa_fr = sa_cx_fs_meta_fallible(%s, %s, %s, 1);"
+                  (ptr_p 0) (int_p 1) "0" ],
+              "sa_fr.value" )
+      | "sa_fs_read_dir_json" when n >= 3 ->
+          Some
+            ( [ Printf.sprintf
+                  "struct sa_fallible sa_fr = sa_cx_fs_meta_fallible(%s, %s, %s, 2);"
+                  (ptr_p 0) (int_p 1) (int_p 2) ],
+              "sa_fr.value" )
+      | "sa_fs_read_dir_entries" when n >= 3 ->
+          Some
+            ( [ Printf.sprintf
+                  "struct sa_fallible sa_fr = sa_cx_fs_meta_fallible(%s, %s, %s, 3);"
+                  (ptr_p 0) (int_p 1) (int_p 2) ],
+              "sa_fr.value" )
+      | "sa_fs_metadata_is_file" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 0)"
+                (int_p 0) )
+      | "sa_fs_metadata_is_directory" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 1)"
+                (int_p 0) )
+      | "sa_fs_metadata_is_symlink" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 2)"
+                (int_p 0) )
+      | "sa_fs_metadata_is_block_device" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 3)"
+                (int_p 0) )
+      | "sa_fs_metadata_is_char_device" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 4)"
+                (int_p 0) )
+      | "sa_fs_metadata_is_fifo" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 5)"
+                (int_p 0) )
+      | "sa_fs_metadata_is_socket" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 6)"
+                (int_p 0) )
+      | "sa_fs_metadata_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 7)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_size" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 7)"
+                (int_p 0) )
+      | "sa_fs_metadata_mode" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 8)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_mode" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 8)"
+                (int_p 0) )
+      | "sa_fs_metadata_uid" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 9)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_uid" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 9)"
+                (int_p 0) )
+      | "sa_fs_metadata_gid" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 10)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_gid" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 10)"
+                (int_p 0) )
+      | "sa_fs_metadata_ino" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 11)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_ino" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 11)"
+                (int_p 0) )
+      | "sa_fs_metadata_dev" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 12)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_dev" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 12)"
+                (int_p 0) )
+      | "sa_fs_metadata_nlink" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 13)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_nlink" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 13)"
+                (int_p 0) )
+      | "sa_fs_metadata_rdev" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 14)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_rdev" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 14)"
+                (int_p 0) )
+      | "sa_fs_metadata_blksize" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 15)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_blksize" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 15)"
+                (int_p 0) )
+      | "sa_fs_metadata_blocks" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 16)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_blocks" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 16)"
+                (int_p 0) )
+      | "sa_fs_metadata_modified_ms" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 17)"
+                (int_p 0) )
+      | "sa_fs_metadata_created_ms" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 18)"
+                (int_p 0) )
+      | "sa_fs_metadata_accessed_ms" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 19)"
+                (int_p 0) )
+      | "sa_fs_metadata_changed_ms" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 20)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_atime" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 21)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_atime_nsec" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 22)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_mtime" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 23)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_mtime_nsec" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 24)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_ctime" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 25)"
+                (int_p 0) )
+      | "sa_fs_metadata_st_ctime_nsec" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_meta_field(%s, 26)"
+                (int_p 0) )
+      | "sa_fs_metadata_free" | "sa_std_fs_metadata_free"
+        when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_fs_meta_free(%s)" (int_p 0))
+      | "sa_std_fs_metadata" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_std_metadata(%s, %s, 0, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_std_fs_metadata_json" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_std_metadata(%s, %s, 1, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_fs_dir_buffer_data" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_fs_buffer_data(%s)" (int_p 0))
+      | "sa_fs_dir_buffer_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_fmt_len((uint64_t)sa_cx_fs_i63(%s))" (int_p 0) )
+      | "sa_fs_dir_buffer_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_fmt_free((uint64_t)sa_cx_fs_i63(%s))" (int_p 0) )
+      | "sa_fs_dir_entries_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_dir_entries_len(%s)"
+                (int_p 0) )
+      | "sa_fs_dir_entries_entry" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_fs_dir_entries_entry(%s, %s, %s, %s, %s)"
+                (int_p 0) (int_p 1) (ptr_p 2) (ptr_p 3) (ptr_p 4) )
+      | "sa_fs_dir_entries_free" | "sa_fs_dir_entry_free"
+        when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_fs_dir_free(%s)" (int_p 0))
+      | "sa_fs_dir_entries_bulk" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_dir_bulk(%s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_fs_dir_entry_name_ptr"
+      | "sa_fs_dir_entry_file_name_ptr" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_dir_entry_name_ptr(%s)"
+                (int_p 0) )
+      | "sa_fs_dir_entry_name_len"
+      | "sa_fs_dir_entry_file_name_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_dir_entry_field(%s, 0)"
+                (int_p 0) )
+      | "sa_fs_dir_entry_kind" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_dir_entry_field(%s, 1)"
+                (int_p 0) )
+      | "sa_fs_dir_entry_ino" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_dir_entry_field(%s, 2)"
+                (int_p 0) )
+      | "sa_std_fs_read_dir_entries" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_std_read_dir(%s, %s, %s, 0, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_std_fs_read_dir_json" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_std_read_dir(%s, %s, %s, 1, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_std_fs_dir_entries_get" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_dir_get(%s, %s, %s)"
+                (int_p 0) (int_p 1) (ptr_p 2) )
       | _ -> None
     in
     match body with
@@ -27053,12 +28071,15 @@ static SA_UNUSED int32_t sa_cx_fs_write_file_b64(void *p,
              (sanitize s.fname) (extern_params s true));
         List.iter (fun line -> emit ("  " ^ line)) prelude;
         if s.return_fallible then
-          (* the fs read trio carries a real status in sa_fr;
-             every other core name succeeds by construction *)
+          (* the fs read trio and the fs metadata/read_dir
+             four carry a real status in sa_fr; every other
+             core name succeeds by construction *)
           let status =
             match s.fname with
             | "sa_fs_read_file" | "sa_fs_read_to_string"
-            | "sa_fs_read_file_base64" -> "sa_fr.status"
+            | "sa_fs_read_file_base64" | "sa_fs_metadata"
+            | "sa_fs_metadata_json" | "sa_fs_read_dir_json"
+            | "sa_fs_read_dir_entries" -> "sa_fr.status"
             | _ -> "0"
           in
           emit
@@ -27382,7 +28403,20 @@ static SA_UNUSED int32_t sa_cx_fs_write_file_b64(void *p,
            "sa_cx_fs_read_fallible"; "sa_cx_fs_std_read_whole";
            "sa_cx_fs_read_view"; "sa_cx_fs_buffer_data";
            "sa_cx_fs_write_whole"; "sa_cx_fs_write_file";
-           "sa_cx_fs_write_file_b64" ]
+           "sa_cx_fs_write_file_b64";
+           "sa_cx_fs_meta"; "sa_cx_fs_metas"; "sa_cx_fs_metas_n";
+           "sa_cx_fs_meta_find"; "sa_cx_fs_meta_add"; "sa_cx_fs_meta_free";
+           "sa_cx_fs_kind_code"; "sa_cx_fs_meta_fill"; "sa_cx_fs_meta_field";
+           "sa_cx_fs_sbuf"; "sa_cx_fs_sbuf_put"; "sa_cx_fs_sbuf_str";
+           "sa_cx_fs_sbuf_json_str"; "sa_cx_fs_meta_json_handle"; "sa_cx_fs_dir_item";
+           "sa_cx_fs_dir_ent"; "sa_cx_fs_dirs"; "sa_cx_fs_dirs_n";
+           "sa_cx_fs_dir_find"; "sa_cx_fs_dir_add"; "sa_cx_fs_dir_free";
+           "sa_cx_fs_dir_scan"; "sa_cx_fs_dir_json_handle"; "sa_cx_fs_dir_items_free";
+           "sa_cx_fs_meta_fallible"; "sa_cx_fs_std_metadata"; "sa_cx_fs_std_read_dir";
+           "sa_cx_fs_dir_get"; "sa_cx_fs_dir_entries_len"; "sa_cx_fs_dir_entries_entry";
+           "sa_cx_fs_dir_entry_name_ptr"; "sa_cx_fs_dir_entry_field"; "sa_cx_fs_dir_bulk";
+           "sa_cx_fs_stat_nsec"; "sa_cx_fs_floor_d";
+           "SA_CX_FS_HAVE_DIRENT" ]
        else [])
     @ (if env_present then
          [ "SA_CX_ENV_GETCWD"; "SA_CX_ENV_CHDIR"; "sa_cx_env_slice";
