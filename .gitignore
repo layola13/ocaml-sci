@@ -15,3 +15,4 @@
 !tools/wasm_host_ext.mjs
 bear_sysfile_test.txt
 !tools/wasm_perf.mjs
+!tools/wasm_host_pure.mjs

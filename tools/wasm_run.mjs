@@ -226,6 +226,35 @@ const loadExt = () => {
   Object.assign(envTarget, makeExtEnv(H));
   noteAllocSize = H.noteAllocSize;
 };
+// Probe buffers (http2/quic family-tagged byte strings behind u64
+// handles) are core-owned since unit 29: the pure surface lives in
+// wasm_host_pure.mjs, the http2 client in the net host, and handles
+// must read back across both.
+const probeBuffers = new Map();
+const probeAlloc = (fam, buf) => {
+  const h = nextHandle++;
+  probeBuffers.set(h, { fam, buf: Buffer.isBuffer(buf) ? buf
+                         : Buffer.from(buf, "utf8") });
+  return h;
+};
+const probeEntry = (fam, h) => {
+  if (h < 0n) return null;
+  const e = probeBuffers.get(Number(h));
+  return e && e.fam === fam ? e : null;
+};
+const probeDelete = (h) => probeBuffers.delete(Number(h));
+let pureLoaded = false;
+let purePackSettings = null;
+const loadPure = () => {
+  if (pureLoaded) return;
+  pureLoaded = true;
+  const { makePureEnv, packSettings } = require("./wasm_host_pure.mjs");
+  purePackSettings = packSettings;
+  Object.assign(envTarget, makePureEnv({
+    memBytes, memStr, hostAlloc, storeU32, storeU64,
+    probeAlloc, probeEntry, probeDelete,
+  }));
+};
 let netLoaded = false;
 const loadNet = () => {
   if (netLoaded) return;
@@ -238,6 +267,8 @@ const loadNet = () => {
     allocFmt: (text) => fmtHandle(text),
     callEntry,
     sleepMs,
+    probeAlloc,
+    packSettings: (json) => { loadPure(); return purePackSettings(json); },
     dataView: () => new DataView(memory.buffer),
     writeMem: (ptr, buf) =>
       new Uint8Array(memory.buffer).set(buf, Number(ptr)),
@@ -245,12 +276,17 @@ const loadNet = () => {
   }));
 };
 const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_std_(?!compress_|multipart_))/;
+// Pure names (unit 29): http2 pure + quic/http3 missing-library
+// surface; http2 client_request stays net (real h2c connection).
+const PURE_NAME = /^sa_std_(quic_|http3_|http2_(?!client_request))/;
 const env = new Proxy(envTarget, {
   get(target, name) {
     if (name in target) return target[name];
     return (...args) => {
-      if (NET_NAME.test(name)) loadNet(); else loadExt();
-      if (!(name in envTarget)) { loadExt(); loadNet(); }
+      if (PURE_NAME.test(name)) loadPure();
+      else if (NET_NAME.test(name)) loadNet();
+      else loadExt();
+      if (!(name in envTarget)) { loadPure(); loadExt(); loadNet(); }
       const fn = envTarget[name];
       if (typeof fn === "function") return fn(...args);
       throw new Error(`env.${String(name)} not provided by wasm_run host`);
