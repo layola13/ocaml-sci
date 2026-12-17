@@ -17,7 +17,12 @@
      The builtin externs sa_print_bytes/sys_print, sys_exit/sa_sys_exit,
      sys_argc and sys_argv are implemented inline when declared but
      not defined, as is the core surface with interpreter semantics
-     (sa_std_println, sa_modstate_*, sa_fmt_* buffer family).
+     (sa_std_println, sa_modstate_*, sa_fmt_* buffer family, the
+     A-class pure-small surface: net addr parse/format, base64url,
+     b64/hex decode, mfind, ws frame parse/unmask, url parse, time
+     getters/set_field/iso/format_utc; sa_math_* forward to libm
+     except hypot/log2, which mirror the interpreter algorithm --
+     link generated C using sa_math_* with -lm).
      Builtin definitions are static; core definitions are weak on
      GNU/Clang (SA_CORE_LINK, static elsewhere) so a linked sa_std
      runtime strong symbol overrides them while the standalone
@@ -219,7 +224,58 @@ let core_externs =
     "sa_fmt_bool"; "sa_fmt_bytes"; "sa_fmt_buffer_data";
     "sa_fmt_buffer_len"; "sa_fmt_buffer_free"; "sa_fmt_i64_into";
     "sa_fmt_u64_into"; "sa_fmt_f64_into"; "sa_fmt_f64_shortest_into";
-    "sa_fmt_bool_into"; "sa_fmt_bytes_into" ]
+    "sa_fmt_bool_into"; "sa_fmt_bytes_into";
+    (* A-class pure-small expansion (muse 60270): the stub-inventory
+       candidates plus same-family neighbours, mirrored from
+       lib/interp.ml; sa_math_hypot/log2 mirror the interpreter
+       algorithm (sqrt(x*x+y*y), log(x)/log(2)), not libm hypot/log2 *)
+    "sa_net_ipv4_parse_ascii"; "sa_net_ipv6_parse_ascii";
+    "sa_net_socket_addr_v4_parse_ascii";
+    "sa_net_socket_addr_v6_parse_ascii"; "sa_net_ipv4_format_ascii";
+    "sa_net_ipv6_format_ascii"; "sa_net_socket_addr_v4_format_ascii";
+    "sa_net_socket_addr_v6_format_ascii"; "sa_base64url_encode";
+    "sa_base64url_decode"; "sa_b64dec"; "sa_b64dec_simd"; "sa_hexdec";
+    "sa_hexdec_simd"; "sa_mfind_u8"; "sa_mfind_u32";
+    "sa_std_ws_frame_parse"; "sa_std_ws_unmask"; "sa_std_url_parse";
+    "sa_time_get_full_year"; "sa_time_get_month"; "sa_time_get_date";
+    "sa_time_get_hours"; "sa_time_get_minutes"; "sa_time_get_seconds";
+    "sa_time_get_milliseconds"; "sa_time_get_day"; "sa_time_set_field";
+    "sa_time_iso_from_unix_ms"; "sa_time_parse_iso";
+    "sa_time_format_utc"; "sa_math_hypot"; "sa_math_log2" ]
+
+(* sa_math_* names that resolve straight against libm (same name
+   minus the prefix, same semantics as the interpreter's OCaml
+   libm calls).  The generated C carries a link-with--lm comment;
+   sa_math_random stays a weak stub (stateful). *)
+let math_direct_externs =
+  [ ("sa_math_floor", "floor"); ("sa_math_ceil", "ceil");
+    ("sa_math_sqrt", "sqrt"); ("sa_math_sin", "sin");
+    ("sa_math_cos", "cos"); ("sa_math_tan", "tan");
+    ("sa_math_asin", "asin"); ("sa_math_acos", "acos");
+    ("sa_math_atan", "atan"); ("sa_math_atan2", "atan2");
+    ("sa_math_sinh", "sinh"); ("sa_math_cosh", "cosh");
+    ("sa_math_tanh", "tanh"); ("sa_math_exp", "exp");
+    ("sa_math_log", "log"); ("sa_math_log10", "log10");
+    ("sa_math_expm1", "expm1"); ("sa_math_log1p", "log1p");
+    ("sa_math_frexp", "frexp"); ("sa_math_pow", "pow") ]
+
+(* A-class names whose core definition needs the sa_cx_* helper
+   block (the time iso/format handles also need the sa_fmt block,
+   which core_present already emits since these are core names) *)
+let core2_externs =
+  [ "sa_net_ipv4_parse_ascii"; "sa_net_ipv6_parse_ascii";
+    "sa_net_socket_addr_v4_parse_ascii";
+    "sa_net_socket_addr_v6_parse_ascii"; "sa_net_ipv4_format_ascii";
+    "sa_net_ipv6_format_ascii"; "sa_net_socket_addr_v4_format_ascii";
+    "sa_net_socket_addr_v6_format_ascii"; "sa_base64url_encode";
+    "sa_base64url_decode"; "sa_b64dec"; "sa_b64dec_simd"; "sa_hexdec";
+    "sa_hexdec_simd"; "sa_mfind_u8"; "sa_mfind_u32";
+    "sa_std_ws_frame_parse"; "sa_std_ws_unmask"; "sa_std_url_parse";
+    "sa_time_get_full_year"; "sa_time_get_month"; "sa_time_get_date";
+    "sa_time_get_hours"; "sa_time_get_minutes"; "sa_time_get_seconds";
+    "sa_time_get_milliseconds"; "sa_time_get_day"; "sa_time_set_field";
+    "sa_time_iso_from_unix_ms"; "sa_time_parse_iso";
+    "sa_time_format_utc" ]
 
 (* Externs provided by libc itself: no declaration or stub is emitted
    (a typed redeclaration would conflict with the libc prototype, and
@@ -234,7 +290,14 @@ let libc_externs =
   [ "malloc"; "realloc"; "free"; "memcpy"; "memmove"; "memset";
     "memcmp"; "strlen"; "printf"; "exit"; "_exit"; "_Exit"; "abort";
     "calloc"; "putchar"; "fprintf"; "fwrite"; "fflush"; "snprintf";
-    "atoi"; "strtod" ]
+    "atoi"; "strtod";
+    (* libm names: the generated C calls sqrt/log for the
+       sa_math_hypot/log2 core mirrors and forwards sa_math_* to
+       the rest, so a declared extern of the same name must resolve
+       against libm, never weak-stub over it *)
+    "floor"; "ceil"; "sqrt"; "sin"; "cos"; "tan"; "asin"; "acos";
+    "atan"; "atan2"; "hypot"; "sinh"; "cosh"; "tanh"; "exp"; "log";
+    "log10"; "log2"; "expm1"; "log1p"; "frexp"; "pow" ]
 
 let emit_c (m : module_) : string =
   (* synthesize declarations for called-but-undeclared sys intrinsics *)
@@ -321,6 +384,19 @@ let emit_c (m : module_) : string =
   emit "#include <stdlib.h>";
   emit "#include <string.h>";
   emit "#include <stdio.h>";
+  let math_present =
+    List.exists
+      (fun s ->
+         List.mem_assoc s.fname math_direct_externs
+         || s.fname = "sa_math_hypot" || s.fname = "sa_math_log2")
+      externs
+  in
+  if math_present then begin
+    emit "#include <math.h>";
+    emit
+      "/* sa_math_* resolve against libm (hypot/log2 mirror the \
+       interpreter algorithm in core): link this file with -lm */"
+  end;
   (* Portability surface (GNU flavour inventory): the generated C is
      ISO C99/C11 apart from the guarded items below.
      - SA_UNUSED / SA_WEAK: __attribute__ on GNU/Clang, empty
@@ -651,6 +727,1002 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
   return 0;
 }|}
   end;
+  let core2_present =
+    List.exists (fun s -> List.mem s.fname core2_externs) externs
+  in
+  if core2_present then emit {|/* A-class core helpers (muse 60270): pure-small externs mirrored
+   from lib/interp.ml semantics byte for byte (out clearing,
+   failure codes, cap and argument order). */
+#if defined(__has_include)
+# if __has_include(<net/if.h>)
+#  include <net/if.h>
+#  define SA_CX_HAVE_IF_NAMETOINDEX 1
+# endif
+#endif
+static SA_UNUSED int sa_cx_parse_ipv4(const unsigned char *s, int64_t n,
+                                      unsigned char out[4]) {
+  int part = 0, digits = 0, v = 0;
+  for (int64_t i = 0; i <= n; i++) {
+    unsigned char ch = i < n ? s[i] : (unsigned char)'.';
+    if (ch == '.') {
+      if (digits == 0 || part > 3 || v > 255) return 0;
+      out[part++] = (unsigned char)v; v = 0; digits = 0;
+    } else if (ch >= '0' && ch <= '9') {
+      digits++;
+      v = v * 10 + (ch - '0');
+      if (v > 256) v = 256;
+    } else return 0;
+  }
+  return part == 4;
+}
+static SA_UNUSED int sa_cx_parse_port(const unsigned char *s, int64_t n,
+                                      int *out) {
+  if (n == 0) return 0;
+  int v = 0;
+  for (int64_t i = 0; i < n; i++) {
+    if (s[i] < '0' || s[i] > '9') return 0;
+    v = v * 10 + (s[i] - '0');
+    if (v > 65536) v = 65536;
+  }
+  if (v > 65535) return 0;
+  *out = v;
+  return 1;
+}
+static SA_UNUSED int sa_cx_hex_group(const unsigned char *s, int64_t n,
+                                     int *out) {
+  if (n == 0 || n > 4) return 0;
+  int v = 0;
+  for (int64_t i = 0; i < n; i++) {
+    unsigned char ch = s[i];
+    int d;
+    if (ch >= '0' && ch <= '9') d = ch - '0';
+    else if (ch >= 'a' && ch <= 'f') d = ch - 'a' + 10;
+    else if (ch >= 'A' && ch <= 'F') d = ch - 'A' + 10;
+    else return 0;
+    v = v * 16 + d;
+  }
+  *out = v;
+  return 1;
+}
+typedef struct { const unsigned char *p; int64_t n; } sa_cx_slice;
+static SA_UNUSED int sa_cx_split(const unsigned char *s, int64_t lo,
+                                 int64_t hi, sa_cx_slice *parts, int max) {
+  int cnt = 0;
+  int64_t start = lo;
+  for (int64_t i = lo; i <= hi; i++) {
+    if (i == hi || s[i] == ':') {
+      if (cnt >= max) return -1;
+      parts[cnt].p = s + start;
+      parts[cnt].n = i - start;
+      cnt++;
+      start = i + 1;
+    }
+  }
+  return cnt;
+}
+static SA_UNUSED int sa_cx_expand_side(const sa_cx_slice *parts, int cnt,
+                                       int allow_v4, int *groups) {
+  int g = 0, hex_cnt = cnt, tail[2], tail_cnt = 0;
+  if (cnt == 0) return 0;
+  const sa_cx_slice *last = &parts[cnt - 1];
+  int has_dot = 0;
+  for (int64_t i = 0; i < last->n; i++)
+    if (last->p[i] == '.') has_dot = 1;
+  if (allow_v4 && has_dot) {
+    unsigned char ip4[4];
+    if (!sa_cx_parse_ipv4(last->p, last->n, ip4)) return -1;
+    tail[0] = (ip4[0] << 8) | ip4[1];
+    tail[1] = (ip4[2] << 8) | ip4[3];
+    tail_cnt = 2;
+    hex_cnt = cnt - 1;
+  }
+  for (int i = 0; i < hex_cnt; i++) {
+    if (!sa_cx_hex_group(parts[i].p, parts[i].n, &groups[g])) return -1;
+    g++;
+  }
+  for (int i = 0; i < tail_cnt; i++) groups[g++] = tail[i];
+  return g;
+}
+static SA_UNUSED int sa_cx_parse_ipv6(const unsigned char *s, int64_t n,
+                                      unsigned char out[16]) {
+  int64_t dbl = -1;
+  for (int64_t i = 0; i + 1 < n; i++)
+    if (s[i] == ':' && s[i + 1] == ':') { dbl = i; break; }
+  int groups[16], total;
+  if (dbl >= 0) {
+    for (int64_t i = dbl + 2; i + 1 < n; i++)
+      if (s[i] == ':' && s[i + 1] == ':') return 0;
+    sa_cx_slice parts[16];
+    int lg[16], rg[16], ln = 0, rn = 0;
+    if (dbl > 0) {
+      int cnt = sa_cx_split(s, 0, dbl, parts, 16);
+      if (cnt < 0) return 0;
+      ln = sa_cx_expand_side(parts, cnt, 0, lg);
+      if (ln < 0) return 0;
+    }
+    if (dbl + 2 < n) {
+      int cnt = sa_cx_split(s, dbl + 2, n, parts, 16);
+      if (cnt < 0) return 0;
+      rn = sa_cx_expand_side(parts, cnt, 1, rg);
+      if (rn < 0) return 0;
+    }
+    total = ln + rn;
+    if (total > 7) return 0;
+    int g = 0;
+    for (int i = 0; i < ln; i++) groups[g++] = lg[i];
+    for (int i = 0; i < 8 - total; i++) groups[g++] = 0;
+    for (int i = 0; i < rn; i++) groups[g++] = rg[i];
+  } else {
+    sa_cx_slice parts[16];
+    int cnt = sa_cx_split(s, 0, n, parts, 16);
+    if (cnt < 0) return 0;
+    total = sa_cx_expand_side(parts, cnt, 1, groups);
+    if (total != 8) return 0;
+  }
+  for (int i = 0; i < 8; i++) {
+    out[2 * i] = (unsigned char)(groups[i] & 0xff);
+    out[2 * i + 1] = (unsigned char)(groups[i] >> 8);
+  }
+  return 1;
+}
+static SA_UNUSED int sa_cx_parse_scope(const unsigned char *s, int64_t n,
+                                       uint32_t *out) {
+  if (n == 0) return 0;
+  int all_digits = 1;
+  for (int64_t i = 0; i < n; i++)
+    if (s[i] < '0' || s[i] > '9') all_digits = 0;
+  if (all_digits) {
+    uint64_t v = 0;
+    int ok = 1;
+    for (int64_t i = 0; i < n; i++) {
+      v = v * 10 + (uint64_t)(s[i] - '0');
+      if (v > 4294967295ULL) { ok = 0; v = 4294967296ULL; }
+    }
+    if (!ok) return 0;
+    *out = (uint32_t)v;
+    return 1;
+  }
+  if (n >= 16) return 0;
+  char name[16];
+  for (int64_t i = 0; i < n; i++) {
+    if (s[i] == 0) return 0;
+    name[i] = (char)s[i];
+  }
+  name[n] = 0;
+#ifdef SA_CX_HAVE_IF_NAMETOINDEX
+  unsigned idx = if_nametoindex(name);
+  if (idx > 0) { *out = (uint32_t)idx; return 1; }
+#endif
+  return 0;
+}
+static SA_UNUSED int sa_cx_parse_ipv6_scoped(const unsigned char *s,
+                                             int64_t n,
+                                             unsigned char out[16],
+                                             uint32_t *scope) {
+  int64_t pct = -1;
+  for (int64_t i = 0; i < n; i++)
+    if (s[i] == '%') { pct = i; break; }
+  if (pct < 0) {
+    *scope = 0;
+    return sa_cx_parse_ipv6(s, n, out);
+  }
+  int ok_ip = sa_cx_parse_ipv6(s, pct, out);
+  int ok_scope = sa_cx_parse_scope(s + pct + 1, n - pct - 1, scope);
+  return ok_ip && ok_scope;
+}
+static SA_UNUSED int sa_cx_format_ipv6(const unsigned char *b, char *out) {
+  int segs[8];
+  for (int i = 0; i < 8; i++) segs[i] = b[2 * i] | (b[2 * i + 1] << 8);
+  int best_start = -1, best_len = 0, cur_start = -1, cur_len = 0;
+  for (int i = 0; i < 8; i++) {
+    if (segs[i] == 0) {
+      if (cur_start < 0) { cur_start = i; cur_len = 1; }
+      else cur_len++;
+      if (cur_len > best_len) { best_len = cur_len; best_start = cur_start; }
+    } else {
+      cur_start = -1;
+      cur_len = 0;
+    }
+  }
+  int m = 0;
+  if (best_len < 2) {
+    for (int i = 0; i < 8; i++) {
+      if (i) out[m++] = ':';
+      m += snprintf(out + m, 8, "%x", segs[i]);
+    }
+  } else {
+    for (int i = 0; i < best_start; i++) {
+      if (i) out[m++] = ':';
+      m += snprintf(out + m, 8, "%x", segs[i]);
+    }
+    out[m++] = ':';
+    out[m++] = ':';
+    for (int i = best_start + best_len; i < 8; i++) {
+      if (i > best_start + best_len) out[m++] = ':';
+      m += snprintf(out + m, 8, "%x", segs[i]);
+    }
+  }
+  out[m] = 0;
+  return m;
+}
+static SA_UNUSED int32_t sa_cx_format_out(const char *text, int len,
+                                          void *out, int64_t cap64,
+                                          void *out_len) {
+  uint64_t cap = cap64 < 0 ? ~(uint64_t)0 : (uint64_t)cap64;
+  if ((uint64_t)len > cap) {
+    if (cap) memcpy(out, text, (size_t)cap);
+    return 0;
+  }
+  memcpy(out, text, (size_t)len);
+  *(uint64_t *)out_len = (uint64_t)len;
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_net_ipv4_parse(void *text, int64_t tlen,
+                                              void *out) {
+  if (!out) return 0;
+  memset(out, 0, 4);
+  if (tlen > 0 && !text) return 0;
+  unsigned char b[4];
+  if (!sa_cx_parse_ipv4((const unsigned char *)text,
+                        tlen < 0 ? 0 : tlen, b)) return 0;
+  memcpy(out, b, 4);
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_net_ipv6_parse(void *text, int64_t tlen,
+                                              void *out) {
+  if (!out) return 0;
+  memset(out, 0, 16);
+  if (tlen > 0 && !text) return 0;
+  unsigned char b[16];
+  uint32_t scope;
+  if (!sa_cx_parse_ipv6_scoped((const unsigned char *)text,
+                               tlen < 0 ? 0 : tlen, b, &scope)) return 0;
+  memcpy(out, b, 16);
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_net_sock_v4_parse(void *text, int64_t tlen,
+                                                 void *out) {
+  if (!out) return 0;
+  memset(out, 0, 8);
+  if (tlen > 0 && !text) return 0;
+  const unsigned char *s = (const unsigned char *)text;
+  int64_t n = tlen < 0 ? 0 : tlen, ci = -1;
+  for (int64_t i = 0; i < n; i++)
+    if (s[i] == ':') ci = i;
+  if (ci < 0) return 0;
+  unsigned char b4[4];
+  int port;
+  if (!sa_cx_parse_ipv4(s, ci, b4)) return 0;
+  if (!sa_cx_parse_port(s + ci + 1, n - ci - 1, &port)) return 0;
+  unsigned char *o = (unsigned char *)out;
+  memcpy(o, b4, 4);
+  o[4] = (unsigned char)(port & 0xff);
+  o[5] = (unsigned char)(port >> 8);
+  o[6] = 0;
+  o[7] = 0;
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_net_sock_v6_parse(void *text, int64_t tlen,
+                                                 void *out) {
+  if (!out) return 0;
+  memset(out, 0, 32);
+  if (tlen > 0 && !text) return 0;
+  const unsigned char *s = (const unsigned char *)text;
+  int64_t n = tlen < 0 ? 0 : tlen;
+  if (n < 4 || s[0] != '[') return 0;
+  int64_t close = -1;
+  for (int64_t i = 0; i < n; i++)
+    if (s[i] == ']') close = i;
+  if (close <= 0 || close + 1 >= n || s[close + 1] != ':') return 0;
+  if (close == 1) return 0;
+  unsigned char b16[16];
+  uint32_t scope;
+  int port;
+  if (!sa_cx_parse_ipv6_scoped(s + 1, close - 1, b16, &scope)) return 0;
+  if (!sa_cx_parse_port(s + close + 2, n - close - 2, &port)) return 0;
+  unsigned char *o = (unsigned char *)out;
+  memcpy(o, b16, 16);
+  o[16] = (unsigned char)(port & 0xff);
+  o[17] = (unsigned char)(port >> 8);
+  for (int i = 18; i < 24; i++) o[i] = 0;
+  for (int i = 0; i < 4; i++)
+    o[24 + i] = (unsigned char)((scope >> (8 * i)) & 0xff);
+  for (int i = 28; i < 32; i++) o[i] = 0;
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_net_ipv4_format(void *addr, void *out,
+                                               int64_t cap, void *out_len) {
+  if (!out_len) return 0;
+  *(uint64_t *)out_len = 0;
+  if (!addr || !out) return 0;
+  const unsigned char *a = (const unsigned char *)addr;
+  char text[64];
+  int len = snprintf(text, sizeof text, "%u.%u.%u.%u",
+                     a[0], a[1], a[2], a[3]);
+  return sa_cx_format_out(text, len, out, cap, out_len);
+}
+static SA_UNUSED int32_t sa_cx_net_ipv6_format(void *addr, void *out,
+                                               int64_t cap, void *out_len) {
+  if (!out_len) return 0;
+  *(uint64_t *)out_len = 0;
+  if (!addr || !out) return 0;
+  char text[64];
+  int len = sa_cx_format_ipv6((const unsigned char *)addr, text);
+  return sa_cx_format_out(text, len, out, cap, out_len);
+}
+static SA_UNUSED int32_t sa_cx_net_sock_v4_format(void *addr, void *out,
+                                                  int64_t cap,
+                                                  void *out_len) {
+  if (!out_len) return 0;
+  *(uint64_t *)out_len = 0;
+  if (!addr || !out) return 0;
+  const unsigned char *a = (const unsigned char *)addr;
+  int port = a[4] | (a[5] << 8);
+  char text[64];
+  int len = snprintf(text, sizeof text, "%u.%u.%u.%u:%d",
+                     a[0], a[1], a[2], a[3], port);
+  return sa_cx_format_out(text, len, out, cap, out_len);
+}
+static SA_UNUSED int32_t sa_cx_net_sock_v6_format(void *addr, void *out,
+                                                  int64_t cap,
+                                                  void *out_len) {
+  if (!out_len) return 0;
+  *(uint64_t *)out_len = 0;
+  if (!addr || !out) return 0;
+  const unsigned char *a = (const unsigned char *)addr;
+  int port = a[16] | (a[17] << 8);
+  uint32_t scope = (uint32_t)a[24] | ((uint32_t)a[25] << 8)
+                 | ((uint32_t)a[26] << 16) | ((uint32_t)a[27] << 24);
+  char ip[64], text[96];
+  sa_cx_format_ipv6(a, ip);
+  int len;
+  if (scope != 0)
+    len = snprintf(text, sizeof text, "[%s%%%u]:%d", ip, scope, port);
+  else
+    len = snprintf(text, sizeof text, "[%s]:%d", ip, port);
+  return sa_cx_format_out(text, len, out, cap, out_len);
+}
+static SA_UNUSED int32_t sa_cx_base64url_encode(void *data, int64_t dlen,
+                                                void *out, uint64_t cap,
+                                                void *out_len) {
+  static const char tbl[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  if (dlen < 0 || (dlen > 0 && !data)) return 1;
+  if (!out_len) return 1;
+  int64_t rem = dlen % 3;
+  uint64_t need = (uint64_t)(dlen / 3) * 4 + (rem ? (uint64_t)rem + 1 : 0);
+  *(uint64_t *)out_len = need;
+  if (need > cap) return 9;
+  if (!out) return 1;
+  const unsigned char *s = (const unsigned char *)data;
+  char *o = (char *)out;
+  int64_t i = 0;
+  uint64_t m = 0;
+  while (i + 3 <= dlen) {
+    unsigned b0 = s[i], b1 = s[i + 1], b2 = s[i + 2];
+    o[m++] = tbl[b0 >> 2];
+    o[m++] = tbl[((b0 & 3) << 4) | (b1 >> 4)];
+    o[m++] = tbl[((b1 & 15) << 2) | (b2 >> 6)];
+    o[m++] = tbl[b2 & 63];
+    i += 3;
+  }
+  if (rem == 1) {
+    unsigned b0 = s[i];
+    o[m++] = tbl[b0 >> 2];
+    o[m++] = tbl[(b0 & 3) << 4];
+  } else if (rem == 2) {
+    unsigned b0 = s[i], b1 = s[i + 1];
+    o[m++] = tbl[b0 >> 2];
+    o[m++] = tbl[((b0 & 3) << 4) | (b1 >> 4)];
+    o[m++] = tbl[(b1 & 15) << 2];
+  }
+  return 0;
+}
+static SA_UNUSED int sa_cx_b64url_val(unsigned char ch) {
+  if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+  if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
+  if (ch >= '0' && ch <= '9') return ch - '0' + 52;
+  if (ch == '-') return 62;
+  if (ch == '_') return 63;
+  return -1;
+}
+static SA_UNUSED int32_t sa_cx_base64url_decode(void *data, int64_t dlen0,
+                                                void *out, uint64_t cap,
+                                                void *out_len) {
+  if (dlen0 < 0 || (dlen0 > 0 && !data)) return 1;
+  const unsigned char *s = (const unsigned char *)data;
+  int64_t n = dlen0;
+  while (n > 0 && s[n - 1] == '=') n--;
+  if (!out_len) return 1;
+  if (n % 4 == 1) return 1;
+  uint64_t need = (uint64_t)(n / 4) * 3
+                + (n % 4 == 2 ? 1 : n % 4 == 3 ? 2 : 0);
+  *(uint64_t *)out_len = need;
+  if (need > cap) return 9;
+  if (!out) return 1;
+  unsigned char *o = (unsigned char *)out;
+  uint64_t m = 0;
+  int64_t i = 0;
+  while (i < n) {
+    int64_t take = n - i < 4 ? n - i : 4;
+    int v[4];
+    for (int k = 0; k < take; k++) {
+      v[k] = sa_cx_b64url_val(s[i + k]);
+      if (v[k] < 0) return 1;
+    }
+    if (take >= 2) o[m++] = (unsigned char)((v[0] << 2) | (v[1] >> 4));
+    if (take >= 3) o[m++] = (unsigned char)(((v[1] & 15) << 4) | (v[2] >> 2));
+    if (take >= 4) o[m++] = (unsigned char)(((v[2] & 3) << 6) | v[3]);
+    i += take;
+  }
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_b64dec(void *in, int64_t len, void *out) {
+  if (len <= 0 || !in) return 0;
+  const unsigned char *s = (const unsigned char *)in;
+  unsigned char *o = (unsigned char *)out;
+  uint64_t m = 0;
+  int acc = 0, nch = 0;
+  for (int64_t i = 0; i < len; i++) {
+    unsigned char ch = s[i];
+    int v;
+    if (ch >= 'A' && ch <= 'Z') v = ch - 'A';
+    else if (ch >= 'a' && ch <= 'z') v = ch - 'a' + 26;
+    else if (ch >= '0' && ch <= '9') v = ch - '0' + 52;
+    else if (ch == '+') v = 62;
+    else if (ch == '/') v = 63;
+    else break;
+    acc = (acc << 6) | v;
+    nch++;
+    if (nch == 4) {
+      if (o) {
+        o[m] = (unsigned char)((acc >> 16) & 255);
+        o[m + 1] = (unsigned char)((acc >> 8) & 255);
+        o[m + 2] = (unsigned char)(acc & 255);
+      }
+      m += 3;
+      acc = 0;
+      nch = 0;
+    }
+  }
+  if (nch == 2) {
+    if (o) o[m] = (unsigned char)((acc >> 4) & 255);
+    m += 1;
+  } else if (nch == 3) {
+    if (o) {
+      o[m] = (unsigned char)((acc >> 10) & 255);
+      o[m + 1] = (unsigned char)((acc >> 2) & 255);
+    }
+    m += 2;
+  }
+  return m;
+}
+static SA_UNUSED uint64_t sa_cx_hexdec(void *in, int64_t len, void *out) {
+  if (len > 0 && (!in || !out)) return 0;
+  if (len <= 0) return 0;
+  const unsigned char *s = (const unsigned char *)in;
+  unsigned char *o = (unsigned char *)out;
+  uint64_t m = 0;
+  for (int64_t i = 0; i + 2 <= len; i += 2) {
+    int hi, lo;
+    unsigned char a = s[i], b = s[i + 1];
+    hi = a >= '0' && a <= '9' ? a - '0'
+       : a >= 'a' && a <= 'f' ? a - 'a' + 10
+       : a >= 'A' && a <= 'F' ? a - 'A' + 10 : -1;
+    lo = b >= '0' && b <= '9' ? b - '0'
+       : b >= 'a' && b <= 'f' ? b - 'a' + 10
+       : b >= 'A' && b <= 'F' ? b - 'A' + 10 : -1;
+    if (hi < 0 || lo < 0) break;
+    o[m++] = (unsigned char)((hi << 4) | lo);
+  }
+  return m;
+}
+static SA_UNUSED uint64_t sa_cx_mfind_u8(void *hay, int64_t hlen,
+                                         void *ndl, int64_t nlen) {
+  if (hlen > 0 && !hay) return (uint64_t)hlen;
+  int64_t hay_len = hlen <= 0 ? 0 : hlen;
+  if (nlen == 0) return 0;
+  if (nlen > hay_len) return (uint64_t)hay_len;
+  if (nlen > 0 && !ndl) return (uint64_t)hay_len;
+  if (nlen < 0) return 0;
+  const unsigned char *h = (const unsigned char *)hay;
+  const unsigned char *nd = (const unsigned char *)ndl;
+  for (int64_t i = 0; i + nlen <= hay_len; i++)
+    if (memcmp(h + i, nd, (size_t)nlen) == 0) return (uint64_t)i;
+  return (uint64_t)hay_len;
+}
+static SA_UNUSED uint64_t sa_cx_mfind_u32(void *hay, int64_t cnt,
+                                          uint32_t needle) {
+  if (cnt <= 0) return (uint64_t)cnt;
+  if (!hay) return (uint64_t)cnt;
+  const unsigned char *h = (const unsigned char *)hay;
+  for (int64_t i = 0; i < cnt; i++) {
+    uint32_t w = (uint32_t)h[i * 4] | ((uint32_t)h[i * 4 + 1] << 8)
+               | ((uint32_t)h[i * 4 + 2] << 16)
+               | ((uint32_t)h[i * 4 + 3] << 24);
+    if (w == needle) return (uint64_t)i;
+  }
+  return (uint64_t)cnt;
+}
+static SA_UNUSED int32_t sa_cx_ws_frame_parse(void *data, int64_t dlen,
+                                              void *fin, void *opcode,
+                                              void *masked, void *pstart,
+                                              void *plen, void *consumed,
+                                              void *mask) {
+  if (dlen > 0 && !data) return 9;
+  const unsigned char *s = (const unsigned char *)data;
+  int64_t n = dlen <= 0 ? 0 : dlen;
+  if (n < 2) return 9;
+  int b0 = s[0], b1 = s[1];
+  int is_fin = (b0 & 0x80) != 0;
+  int op = b0 & 0x0f;
+  int is_masked = (b1 & 0x80) != 0;
+  int plen0 = b1 & 0x7f;
+  int64_t payload_len, idx;
+  if (plen0 < 126) {
+    payload_len = plen0;
+    idx = 2;
+  } else if (plen0 == 126) {
+    if (n < 4) return 9;
+    payload_len = (s[2] << 8) | s[3];
+    idx = 4;
+  } else {
+    if (n < 10) return 9;
+    uint64_t raw = 0;
+    for (int i = 0; i < 8; i++) raw = (raw << 8) | s[2 + i];
+    if (raw > 100000000ULL) return 9;
+    payload_len = (int64_t)raw;
+    idx = 10;
+  }
+  unsigned char mask_bytes[4] = { 0, 0, 0, 0 };
+  if (is_masked) {
+    if (n < idx + 4) return 9;
+    memcpy(mask_bytes, s + idx, 4);
+  }
+  int64_t start = is_masked ? idx + 4 : idx;
+  if (n < start + payload_len) return 9;
+  if (!fin) return 9;
+  *(unsigned char *)fin = (unsigned char)(is_fin ? 1 : 0);
+  if (!opcode) return 9;
+  *(unsigned char *)opcode = (unsigned char)op;
+  if (!masked) return 9;
+  *(unsigned char *)masked = (unsigned char)(is_masked ? 1 : 0);
+  if (!pstart) return 9;
+  *(uint64_t *)pstart = (uint64_t)start;
+  if (!plen) return 9;
+  *(uint64_t *)plen = (uint64_t)payload_len;
+  if (!consumed) return 9;
+  *(uint64_t *)consumed = (uint64_t)(start + payload_len);
+  if (!mask) return 9;
+  memcpy(mask, mask_bytes, 4);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_ws_unmask(void *payload, int64_t plen,
+                                         void *mask) {
+  if (!mask) return 1;
+  if (plen < 0) return 1;
+  if (plen > 0 && !payload) return 1;
+  unsigned char *p = (unsigned char *)payload;
+  const unsigned char *mk = (const unsigned char *)mask;
+  for (int64_t i = 0; i < plen; i++) p[i] ^= mk[i % 4];
+  return 0;
+}
+static SA_UNUSED int sa_cx_url_copy_out(const unsigned char *src,
+                                        int64_t len, void *out,
+                                        uint64_t cap_bits, void *out_len) {
+  if (out_len) *(uint64_t *)out_len = 0;
+  if (out) {
+    int64_t cap = (int64_t)cap_bits;
+    if (cap >= 0 && len > cap) return 0;
+    memcpy(out, src, (size_t)len);
+  }
+  if (out_len) *(uint64_t *)out_len = (uint64_t)len;
+  return 1;
+}
+static SA_UNUSED int sa_cx_url_parse_port(const unsigned char *s, int64_t n,
+                                          int *out) {
+  int64_t i = n > 0 && s[0] == '+' ? 1 : 0;
+  int v = 0, digits = 0;
+  for (; i < n; i++) {
+    unsigned char ch = s[i];
+    if (ch == '_') continue;
+    if (ch < '0' || ch > '9') return 0;
+    digits++;
+    v = v * 10 + (ch - '0');
+    if (v > 65535) return 0;
+  }
+  if (digits == 0) return 0;
+  *out = v;
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_url_parse(void *url, int64_t ulen,
+                                         void *scheme_out,
+                                         uint64_t scheme_cap,
+                                         void *scheme_len,
+                                         void *host_out, uint64_t host_cap,
+                                         void *host_len,
+                                         void *path_out, uint64_t path_cap,
+                                         void *path_len, void *port_out) {
+  if (ulen > 0 && !url) return 1;
+  const unsigned char *s = (const unsigned char *)url;
+  int64_t n = ulen <= 0 ? 0 : ulen;
+  int64_t i = 0;
+  while (i + 2 < n && !(s[i] == ':' && s[i + 1] == '/' && s[i + 2] == '/'))
+    i++;
+  int64_t spi = i < n && s[i] == ':' && i + 2 < n ? i : -1;
+  if (spi <= 0 || spi + 3 > n) return 1;
+  const unsigned char *scheme = s;
+  int64_t scheme_n = spi;
+  const unsigned char *rest0 = s + spi + 3;
+  int64_t rest0_n = n - spi - 3;
+  const unsigned char *path = (const unsigned char *)"/";
+  int64_t path_n = 1, rest1_n = rest0_n;
+  for (int64_t k = 0; k < rest0_n; k++) {
+    if (rest0[k] == '/') {
+      path = rest0 + k;
+      path_n = rest0_n - k;
+      rest1_n = k;
+      break;
+    }
+  }
+  const unsigned char *rest2 = rest0;
+  int64_t rest2_n = rest1_n;
+  for (int64_t k = 0; k < rest1_n; k++) {
+    if (rest0[k] == '@') {
+      rest2 = rest0 + k + 1;
+      rest2_n = rest1_n - k - 1;
+      break;
+    }
+  }
+  int is_https = scheme_n == 5 && memcmp(scheme, "https", 5) == 0;
+  int is_wss = scheme_n == 3 && memcmp(scheme, "wss", 3) == 0;
+  int default_port = is_https || is_wss ? 443 : 80;
+  const unsigned char *host;
+  int64_t host_n;
+  int port = default_port, valid = 1;
+  if (rest2_n > 0 && rest2[0] == '[') {
+    int64_t ci = -1;
+    for (int64_t k = 0; k < rest2_n; k++)
+      if (rest2[k] == ']') { ci = k; break; }
+    if (ci < 0) {
+      host = rest2;
+      host_n = 0;
+      valid = 0;
+    } else {
+      host = rest2 + 1;
+      host_n = ci - 1;
+      const unsigned char *after = rest2 + ci + 1;
+      int64_t after_n = rest2_n - ci - 1;
+      if (after_n > 0 && after[0] == ':') {
+        if (!sa_cx_url_parse_port(after + 1, after_n - 1, &port))
+          valid = 0;
+      }
+    }
+  } else {
+    int64_t ci = -1;
+    for (int64_t k = 0; k < rest2_n; k++)
+      if (rest2[k] == ':') ci = k;
+    if (ci >= 0) {
+      host = rest2;
+      host_n = ci;
+      if (!sa_cx_url_parse_port(rest2 + ci + 1, rest2_n - ci - 1, &port))
+        valid = 0;
+    } else {
+      host = rest2;
+      host_n = rest2_n;
+    }
+  }
+  if (!valid || host_n == 0) return 1;
+  if (!sa_cx_url_copy_out(scheme, scheme_n, scheme_out, scheme_cap,
+                          scheme_len)) return 9;
+  if (!sa_cx_url_copy_out(host, host_n, host_out, host_cap, host_len))
+    return 9;
+  if (!sa_cx_url_copy_out(path, path_n, path_out, path_cap, path_len))
+    return 9;
+  if (port_out) *(uint32_t *)port_out = (uint32_t)port;
+  return 0;
+}
+static SA_UNUSED int64_t sa_cx_div_floor(int64_t a, int64_t b) {
+  int64_t q = a / b, r = a % b;
+  if (r != 0 && ((r < 0) != (b < 0))) q--;
+  return q;
+}
+static SA_UNUSED int64_t sa_cx_mod_floor(int64_t a, int64_t b) {
+  int64_t r = a % b;
+  if (r != 0 && ((r < 0) != (b < 0))) r += b;
+  return r;
+}
+typedef struct {
+  int64_t y, mo, d, h, mi, s, ms, days;
+} sa_cx_civil;
+static SA_UNUSED sa_cx_civil sa_cx_civil_parts(int64_t ms) {
+  int64_t days = sa_cx_div_floor(ms, 86400000);
+  int64_t day_ms = sa_cx_mod_floor(ms, 86400000);
+  if (day_ms < 0) {
+    day_ms += 86400000;
+    days--;
+  }
+  int64_t z = days + 719468;
+  int64_t era = sa_cx_div_floor(z, 146097);
+  int64_t doe = z - era * 146097;
+  int64_t yoe = sa_cx_div_floor(
+    doe - sa_cx_div_floor(doe, 1460) + sa_cx_div_floor(doe, 36524)
+      - sa_cx_div_floor(doe, 146096), 365);
+  int64_t y = yoe + era * 400;
+  int64_t doy = doe - (365 * yoe + sa_cx_div_floor(yoe, 4)
+                       - sa_cx_div_floor(yoe, 100));
+  int64_t mp = sa_cx_div_floor(5 * doy + 2, 153);
+  int64_t day = doy - sa_cx_div_floor(153 * mp + 2, 5) + 1;
+  int64_t month = mp < 10 ? mp + 3 : mp - 9;
+  int64_t year = month <= 2 ? y + 1 : y;
+  sa_cx_civil c;
+  c.y = year;
+  c.mo = month;
+  c.d = day;
+  c.h = sa_cx_div_floor(day_ms, 3600000);
+  c.mi = sa_cx_div_floor(sa_cx_mod_floor(day_ms, 3600000), 60000);
+  c.s = sa_cx_div_floor(sa_cx_mod_floor(day_ms, 60000), 1000);
+  c.ms = sa_cx_mod_floor(day_ms, 1000);
+  c.days = days;
+  return c;
+}
+static SA_UNUSED int64_t sa_cx_days_from_civil(int64_t y_in, int64_t m_in,
+                                               int64_t d) {
+  int64_t y = m_in <= 2 ? y_in - 1 : y_in;
+  int64_t era = sa_cx_div_floor(y, 400);
+  int64_t yoe = y - era * 400;
+  int64_t mp = sa_cx_mod_floor(m_in - 3, 12);
+  int64_t doy = sa_cx_div_floor(153 * mp + 2, 5) + d - 1;
+  int64_t doe = yoe * 365 + sa_cx_div_floor(yoe, 4)
+              - sa_cx_div_floor(yoe, 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+static SA_UNUSED int64_t sa_cx_time_get(int64_t ms, int field) {
+  sa_cx_civil c = sa_cx_civil_parts(ms);
+  switch (field) {
+    case 0: return c.y;
+    case 1: return c.mo - 1;
+    case 2: return c.d;
+    case 3: return c.h;
+    case 4: return c.mi;
+    case 5: return c.s;
+    case 6: return c.ms;
+    default: return sa_cx_mod_floor(c.days + 4, 7);
+  }
+}
+static SA_UNUSED int64_t sa_cx_time_set_field(int64_t ms, int64_t field,
+                                              int64_t value) {
+  sa_cx_civil c = sa_cx_civil_parts(ms);
+  int64_t y = c.y, mo = c.mo, d = c.d;
+  int64_t tod = c.h * 3600000 + c.mi * 60000 + c.s * 1000 + c.ms;
+  switch (field) {
+    case 0: y = value; break;
+    case 1: {
+      int64_t tm = c.y * 12 + value;
+      y = sa_cx_div_floor(tm, 12);
+      mo = sa_cx_mod_floor(tm, 12) + 1;
+      break;
+    }
+    case 2: d = value; break;
+    case 3: tod = value * 3600000 + sa_cx_mod_floor(tod, 3600000); break;
+    case 4:
+      tod = tod - sa_cx_mod_floor(tod, 3600000)
+          + value * 60000 + sa_cx_mod_floor(tod, 60000);
+      break;
+    case 5:
+      tod = tod - sa_cx_mod_floor(tod, 60000)
+          + value * 1000 + sa_cx_mod_floor(tod, 1000);
+      break;
+    case 6: tod = tod - sa_cx_mod_floor(tod, 1000) + value; break;
+    default: return ms;
+  }
+  int64_t tm = y * 12 + (mo - 1);
+  int64_t y2 = sa_cx_div_floor(tm, 12);
+  int64_t m2 = sa_cx_mod_floor(tm, 12) + 1;
+  int64_t days = sa_cx_days_from_civil(y2, m2, 1) + (d - 1);
+  int64_t total_days = days + sa_cx_div_floor(tod, 86400000);
+  int64_t tod_norm = tod - sa_cx_div_floor(tod, 86400000) * 86400000;
+  return total_days * 86400 * 1000 + tod_norm;
+}
+static SA_UNUSED int sa_cx_pad_num(char *out, int64_t v, int width) {
+  char tmp[32];
+  int n = snprintf(tmp, sizeof tmp, "%lld", (long long)v);
+  int neg = v < 0;
+  int digits = n - (neg ? 1 : 0);
+  int cur_len = digits + (neg ? 1 : 0);
+  int zeros = cur_len < width ? width - cur_len : 0;
+  int m = 0;
+  if (neg) out[m++] = '-';
+  for (int i = 0; i < zeros; i++) out[m++] = '0';
+  memcpy(out + m, tmp + (neg ? 1 : 0), (size_t)digits);
+  m += digits;
+  out[m] = 0;
+  return m;
+}
+static SA_UNUSED uint64_t sa_cx_time_iso_handle(int64_t ms) {
+  sa_cx_civil c = sa_cx_civil_parts(ms);
+  char text[128];
+  int m = 0;
+  m += sa_cx_pad_num(text + m, c.y, 4);
+  text[m++] = '-';
+  m += sa_cx_pad_num(text + m, c.mo, 2);
+  text[m++] = '-';
+  m += sa_cx_pad_num(text + m, c.d, 2);
+  text[m++] = 'T';
+  m += sa_cx_pad_num(text + m, c.h, 2);
+  text[m++] = ':';
+  m += sa_cx_pad_num(text + m, c.mi, 2);
+  text[m++] = ':';
+  m += sa_cx_pad_num(text + m, c.s, 2);
+  text[m++] = '.';
+  m += sa_cx_pad_num(text + m, c.ms, 3);
+  text[m++] = 'Z';
+  text[m] = 0;
+  return sa_fmt_new(text, (uint64_t)m);
+}
+static SA_UNUSED int sa_cx_iso_take(const unsigned char *s, int64_t n,
+                                    int64_t *pos, int k, int64_t *out) {
+  if (*pos + k > n) return 0;
+  int64_t v = 0;
+  for (int i = 0; i < k; i++) {
+    unsigned char ch = s[*pos + i];
+    if (ch < '0' || ch > '9') return 0;
+    v = v * 10 + (ch - '0');
+  }
+  *pos += k;
+  *out = v;
+  return 1;
+}
+static SA_UNUSED int sa_cx_parse_iso_ms(const unsigned char *s, int64_t n,
+                                        int64_t *out) {
+  int64_t pos = 0, year, month, day;
+  if (!sa_cx_iso_take(s, n, &pos, 4, &year)) return 0;
+  if (!(pos < n && s[pos] == '-')) return 0;
+  pos++;
+  if (!sa_cx_iso_take(s, n, &pos, 2, &month)) return 0;
+  if (!(pos < n && s[pos] == '-')) return 0;
+  pos++;
+  if (!sa_cx_iso_take(s, n, &pos, 2, &day)) return 0;
+  int64_t hour = 0, minute = 0, second = 0, milli = 0, offset_min = 0;
+  int bad = 0;
+  if (pos < n) {
+    if (s[pos] == 'Z' || s[pos] == 'z' || s[pos] == '+' || s[pos] == '-')
+      ;
+    else if (s[pos] != 'T' && s[pos] != 't' && s[pos] != ' ')
+      bad = 1;
+    else {
+      pos++;
+      if (sa_cx_iso_take(s, n, &pos, 2, &hour)
+          && pos < n && s[pos] == ':') {
+        pos++;
+        if (sa_cx_iso_take(s, n, &pos, 2, &minute)
+            && pos < n && s[pos] == ':') {
+          pos++;
+          if (sa_cx_iso_take(s, n, &pos, 2, &second)) {
+            if (pos < n && s[pos] == '.') {
+              pos++;
+              int64_t fstart = pos;
+              while (pos < n && s[pos] >= '0' && s[pos] <= '9') pos++;
+              int64_t flen = pos - fstart;
+              if (flen == 0 || flen > 3) bad = 1;
+              else {
+                int64_t f = 0;
+                for (int64_t i = fstart; i < pos; i++)
+                  f = f * 10 + (s[i] - '0');
+                milli = flen == 1 ? f * 100 : flen == 2 ? f * 10 : f;
+              }
+            }
+          } else bad = 1;
+        } else bad = 1;
+      } else bad = 1;
+    }
+  }
+  if (bad) return 0;
+  if (pos < n) {
+    if (s[pos] == 'Z' || s[pos] == 'z') pos++;
+    else if (s[pos] == '+' || s[pos] == '-') {
+      int neg = s[pos] == '-';
+      pos++;
+      int64_t oh, om;
+      if (sa_cx_iso_take(s, n, &pos, 2, &oh)
+          && pos < n && s[pos] == ':') {
+        pos++;
+        if (sa_cx_iso_take(s, n, &pos, 2, &om) && oh <= 23 && om <= 59) {
+          int64_t v = oh * 60 + om;
+          offset_min = neg ? -v : v;
+        } else bad = 1;
+      } else bad = 1;
+    } else bad = 1;
+    if (bad || pos != n) return 0;
+  }
+  if (month < 1 || month > 12) return 0;
+  int leap = sa_cx_mod_floor(year, 4) == 0
+          && (sa_cx_mod_floor(year, 100) != 0
+              || sa_cx_mod_floor(year, 400) == 0);
+  int64_t dim;
+  switch (month) {
+    case 1: case 3: case 5: case 7: case 8: case 10: case 12:
+      dim = 31; break;
+    case 4: case 6: case 9: case 11:
+      dim = 30; break;
+    default:
+      dim = leap ? 29 : 28; break;
+  }
+  if (day < 1 || day > dim || hour > 23 || minute > 59 || second > 59)
+    return 0;
+  int64_t days = sa_cx_days_from_civil(year, month, day);
+  int64_t total = ((days * 86400 + hour * 3600 + minute * 60 + second)
+                   * 1000) + milli;
+  *out = total - offset_min * 60000;
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_time_parse_iso(void *text, int64_t tlen,
+                                              void *out) {
+  if (!out) return 1;
+  *(int64_t *)out = 0;
+  if (!text && tlen != 0) return 1;
+  int64_t ms;
+  if (sa_cx_parse_iso_ms((const unsigned char *)text,
+                         tlen <= 0 ? 0 : tlen, &ms)) {
+    *(int64_t *)out = ms;
+    return 0;
+  }
+  *(int64_t *)out = 0;
+  return 1;
+}
+static SA_UNUSED uint64_t sa_cx_time_format_utc_handle(int64_t ms,
+                                                       int64_t fmt_id) {
+  static const char *weekdays[7] =
+    { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+  static const char *months[12] =
+    { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+  sa_cx_civil c = sa_cx_civil_parts(ms);
+  const char *wd = weekdays[sa_cx_mod_floor(c.days + 4, 7)];
+  const char *mon = months[c.mo - 1];
+  char day[32], hour[32], minute[32], second[32], year[32];
+  sa_cx_pad_num(day, c.d, 2);
+  sa_cx_pad_num(hour, c.h, 2);
+  sa_cx_pad_num(minute, c.mi, 2);
+  sa_cx_pad_num(second, c.s, 2);
+  {
+    char tmp[32];
+    int n = snprintf(tmp, sizeof tmp, "%lld", (long long)c.y);
+    if (n >= 4) memcpy(year, tmp, (size_t)n + 1);
+    else {
+      memset(year, '0', (size_t)(4 - n));
+      memcpy(year + (4 - n), tmp, (size_t)n + 1);
+    }
+  }
+  char text[160];
+  int m;
+  switch (fmt_id) {
+    case 0:
+      m = snprintf(text, sizeof text,
+                   "%s %s %s %s %s:%s:%s GMT+0000 "
+                   "(Coordinated Universal Time)",
+                   wd, mon, day, year, hour, minute, second);
+      break;
+    case 1:
+      m = snprintf(text, sizeof text, "%s %s %s %s", wd, mon, day, year);
+      break;
+    case 2:
+      m = snprintf(text, sizeof text,
+                   "%s:%s:%s GMT+0000 (Coordinated Universal Time)",
+                   hour, minute, second);
+      break;
+    case 3:
+      m = snprintf(text, sizeof text, "%s, %s %s %s %s:%s:%s GMT",
+                   wd, day, mon, year, hour, minute, second);
+      break;
+    default:
+      text[0] = 0;
+      m = 0;
+      break;
+  }
+  return sa_fmt_new(text, (uint64_t)m);
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -659,6 +1731,9 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
       | F64 | F32 -> Printf.sprintf "(double)%s" (p i)
       | _ -> Printf.sprintf "sa_f64((uint64_t)%s)" (p i)
     in
+    let ptr_p i = Printf.sprintf "(void *)(uintptr_t)%s" (p i) in
+    let int_p i = Printf.sprintf "(int64_t)(uintptr_t)%s" (p i) in
+    let u64_p i = Printf.sprintf "(uint64_t)(uintptr_t)%s" (p i) in
     let base = if n >= 2 then p 1 else "10" in
     let fmt_text =
       (* (prelude lines, text expr, length expr) for fmt producers *)
@@ -763,6 +1838,155 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
             ( pre,
               Printf.sprintf "sa_fmt_into(%s, %s, %s, (int64_t)%s, %s)"
                 text len (p 2) (p 3) (p 4) )
+      (* A-class expansion (muse 60270): helper calls mirror
+         lib/interp.ml argument order and failure codes *)
+      | "sa_net_ipv4_parse_ascii" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_net_ipv4_parse(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_net_ipv6_parse_ascii" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_net_ipv6_parse(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_net_socket_addr_v4_parse_ascii" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_net_sock_v4_parse(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_net_socket_addr_v6_parse_ascii" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_net_sock_v6_parse(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_net_ipv4_format_ascii" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_net_ipv4_format(%s, %s, %s, %s)"
+                (ptr_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_net_ipv6_format_ascii" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_net_ipv6_format(%s, %s, %s, %s)"
+                (ptr_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_net_socket_addr_v4_format_ascii" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_net_sock_v4_format(%s, %s, %s, %s)"
+                (ptr_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_net_socket_addr_v6_format_ascii" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_net_sock_v6_format(%s, %s, %s, %s)"
+                (ptr_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_base64url_encode" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_base64url_encode(%s, %s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (u64_p 3) (ptr_p 4) )
+      | "sa_base64url_decode" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_base64url_decode(%s, %s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (u64_p 3) (ptr_p 4) )
+      | "sa_b64dec" | "sa_b64dec_simd" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_b64dec(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_hexdec" | "sa_hexdec_simd" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_hexdec(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_mfind_u8" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_mfind_u8(%s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (int_p 3) )
+      | "sa_mfind_u32" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_mfind_u32(%s, %s, (uint32_t)%s)"
+                (ptr_p 0) (int_p 1) (u64_p 2) )
+      | "sa_std_ws_frame_parse" when n >= 9 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_ws_frame_parse(%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (ptr_p 3) (ptr_p 4)
+                (ptr_p 5) (ptr_p 6) (ptr_p 7) (ptr_p 8) )
+      | "sa_std_ws_unmask" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_ws_unmask(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_std_url_parse" when n >= 12 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_url_parse(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (u64_p 3) (ptr_p 4)
+                (ptr_p 5) (u64_p 6) (ptr_p 7) (ptr_p 8) (u64_p 9)
+                (ptr_p 10) (ptr_p 11) )
+      | "sa_time_get_full_year" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_time_get(%s, 0)" (int_p 0))
+      | "sa_time_get_month" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_time_get(%s, 1)" (int_p 0))
+      | "sa_time_get_date" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_time_get(%s, 2)" (int_p 0))
+      | "sa_time_get_hours" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_time_get(%s, 3)" (int_p 0))
+      | "sa_time_get_minutes" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_time_get(%s, 4)" (int_p 0))
+      | "sa_time_get_seconds" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_time_get(%s, 5)" (int_p 0))
+      | "sa_time_get_milliseconds" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_time_get(%s, 6)" (int_p 0))
+      | "sa_time_get_day" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_time_get(%s, 7)" (int_p 0))
+      | "sa_time_set_field" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_time_set_field(%s, %s, %s)"
+                (int_p 0) (int_p 1) (int_p 2) )
+      | "sa_time_iso_from_unix_ms" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_time_iso_handle(%s)" (int_p 0))
+      | "sa_time_parse_iso" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_time_parse_iso(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_time_format_utc" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_time_format_utc_handle(%s, %s)"
+                (int_p 0) (int_p 1) )
+      | "sa_math_hypot" when n >= 2 ->
+          (* interpreter algorithm, not libm hypot: overflow to inf *)
+          Some
+            ( [ Printf.sprintf "double sa_x = %s;" (float_p 0);
+                Printf.sprintf "double sa_y = %s;" (float_p 1) ],
+              "sqrt(sa_x * sa_x + sa_y * sa_y)" )
+      | "sa_math_log2" when n >= 1 ->
+          Some ([], Printf.sprintf "log(%s) / log(2.0)" (float_p 0))
+      | name when List.mem_assoc name math_direct_externs ->
+          let libm = List.assoc name math_direct_externs in
+          (match name with
+           | "sa_math_atan2" | "sa_math_pow" when n >= 2 ->
+               Some
+                 ( [],
+                   Printf.sprintf "%s(%s, %s)" libm (float_p 0)
+                     (float_p 1) )
+           | "sa_math_frexp" when n >= 2 ->
+               Some
+                 ( [],
+                   Printf.sprintf "frexp(%s, (int *)%s)" (float_p 0)
+                     (ptr_p 1) )
+           | _ when n >= 1 ->
+               Some ([], Printf.sprintf "%s(%s)" libm (float_p 0))
+           | _ -> None)
       | _ -> None
     in
     match body with
@@ -798,6 +2022,28 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
   let emitted_symbols =
     [ "main"; "sa_f64"; "sa_bits"; "sa_sext"; "sa_panic";
       "sa_argc_g"; "sa_argv_g" ]
+    @ (if core2_present then
+         [ "sa_cx_slice"; "sa_cx_parse_ipv4"; "sa_cx_parse_port";
+           "sa_cx_hex_group"; "sa_cx_split"; "sa_cx_expand_side";
+           "sa_cx_parse_ipv6"; "sa_cx_parse_scope";
+           "sa_cx_parse_ipv6_scoped"; "sa_cx_format_ipv6";
+           "sa_cx_format_out"; "sa_cx_net_ipv4_parse";
+           "sa_cx_net_ipv6_parse"; "sa_cx_net_sock_v4_parse";
+           "sa_cx_net_sock_v6_parse"; "sa_cx_net_ipv4_format";
+           "sa_cx_net_ipv6_format"; "sa_cx_net_sock_v4_format";
+           "sa_cx_net_sock_v6_format"; "sa_cx_base64url_encode";
+           "sa_cx_b64url_val"; "sa_cx_base64url_decode"; "sa_cx_b64dec";
+           "sa_cx_hexdec"; "sa_cx_mfind_u8"; "sa_cx_mfind_u32";
+           "sa_cx_ws_frame_parse"; "sa_cx_ws_unmask";
+           "sa_cx_url_copy_out"; "sa_cx_url_parse_port";
+           "sa_cx_url_parse"; "sa_cx_div_floor"; "sa_cx_mod_floor";
+           "sa_cx_civil"; "sa_cx_civil_parts";
+           "sa_cx_days_from_civil"; "sa_cx_time_get";
+           "sa_cx_time_set_field"; "sa_cx_pad_num";
+           "sa_cx_time_iso_handle"; "sa_cx_iso_take";
+           "sa_cx_parse_iso_ms"; "sa_cx_time_parse_iso";
+           "sa_cx_time_format_utc_handle" ]
+       else [])
     @ (if core_present then
          [ "sa_fmt_bufs"; "sa_fmt_lens"; "sa_fmt_n"; "sa_fmt_new";
            "sa_fmt_valid"; "sa_fmt_data"; "sa_fmt_len"; "sa_fmt_free";
@@ -831,7 +2077,11 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
        if List.mem s.fname builtin_externs
           || List.mem s.fname libc_externs
        then ()
-       else if List.mem s.fname core_externs && emit_core s then ()
+       else if
+         (List.mem s.fname core_externs
+          || List.mem_assoc s.fname math_direct_externs)
+         && emit_core s
+       then ()
        else emit_weak_stub s)
     externs;
   List.iter
