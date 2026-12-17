@@ -29021,6 +29021,7 @@ e ".Lws2c_utf8_valid:";
       e "    mov [rsp+8], rsi";
       e "    mov qword ptr [rsp+16], -1";
       e "    mov qword ptr [rsp+24], 0";
+      e "    mov qword ptr [rsp+1392], 0";
       e "    mov rax, rdi";
       e "    dec rax";
       e "    and eax, 31";
@@ -29047,6 +29048,29 @@ e ".Lws2c_utf8_valid:";
       e "    mov r15, rcx";
       e "    shl r15, 6";
       e ".Lh_acc_scanpool:";
+      (* W1 recovery segment C (muse 61815): anti-herd scan
+         token. One worker per server holds the token and
+         runs the scan/pollwait tenure below; other workers
+         futex-wait on the token instead of every waiter
+         rescanning the 64-slot pool after each wakeup
+         (B3 price: ctxt/1k 4060-4997 vs GT 1677-1739).
+         The token is released (flag [rsp+1392]) at claim,
+         fresh accept, would_block and fail exits, and the
+         release futex-wakes one herd waiter so it takes
+         over without a pollwait-timeout stall. Intra-tenure
+         loops jump to .Lh_acc_scanbody; serve-phase
+         re-entries (recycled EOF) jump here and retake. *)
+      e "    mov rcx, [rsp+240]";
+      e "    lea rdx, [rip + sa_hs_scan_token]";
+      e "    lea rdx, [rdx+rcx*8]";
+      e "    xor eax, eax";
+      e "    mov r10, 1";
+      e "    lock cmpxchg [rdx], r10";
+      e "    je .Lh_acc_tokgo";
+      e "    jmp .Lh_acc_herdwait";
+      e ".Lh_acc_tokgo:";
+      e "    mov qword ptr [rsp+1392], 1";
+      e ".Lh_acc_scanbody:";
       (* W1 recovery segment B step B2 (muse 61685): one
          poll array scan per pass. The build claims
          carry-pending slots inline (pipelined bytes are
@@ -29216,6 +29240,23 @@ e ".Lws2c_utf8_valid:";
       e "    jnz .Lh_acc_fresh";
       e "    jmp .Lh_acc_pollwait";
       e ".Lh_acc_claimed:";
+      (* segment C: release scan token, wake herd *)
+      e "    cmp qword ptr [rsp+1392], 0";
+      e "    je .Lh_acc_reldone1";
+      e "    mov qword ptr [rsp+1392], 0";
+      e "    mov rcx, [rsp+240]";
+      e "    lea rdx, [rip + sa_hs_scan_token]";
+      e "    mov qword ptr [rdx+rcx*8], 0";
+      e "    lea rdi, [rip + sa_hs_scan_token]";
+      e "    lea rdi, [rdi+rcx*8]";
+      e "    mov esi, 1";
+      e "    mov edx, 1";
+      e "    xor r10d, r10d";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
+      e "    mov eax, 202";
+      e "    syscall";
+      e ".Lh_acc_reldone1:";
       e "    mov rax, [rsp+296]";
       e "    mov [rsp+16], rax";
       e "    mov qword ptr [rsp+248], 1";
@@ -29246,7 +29287,7 @@ e ".Lws2c_utf8_valid:";
       e "    movzx eax, word ptr [rsp+326]";
       e "    test eax, eax";
       e "    jnz .Lh_acc_fresh";
-      e "    jmp .Lh_acc_scanpool";
+      e "    jmp .Lh_acc_scanbody";
       (* W1 recovery option A (muse 61564): on the try path a
          pollwait timeout returns would_block instead of
          rescanning forever. The unbounded rescan loop has no
@@ -29256,6 +29297,35 @@ e ".Lws2c_utf8_valid:";
          wedges the supervisor in spawn settle-wait (access
          log never drains). Plain accept keeps looping. *)
       e ".Lh_acc_polltimeout:";
+      e "    cmp qword ptr [rsp+848], 0";
+      e "    jne .Lh_acc_would";
+      e "    jmp .Lh_acc_scanbody";
+      e ".Lh_acc_herdwait:";
+      (* segment C herd wait (v2): futex-wait while the
+         token is held, 10ms bound. FUTEX_WAIT rechecks
+         token==1 in the kernel, so a release racing this
+         entry returns EAGAIN instead of sleeping through
+         the handoff. Timeout mirrors polltimeout: try
+         path returns would_block, plain path retakes.
+         Listener readiness needs no waiter wakeup: the
+         token holder pollwaits on listen+parked and
+         accepts fresh connections itself. *)
+      e "    mov rcx, [rsp+240]";
+      e "    lea rdi, [rip + sa_hs_scan_token]";
+      e "    lea rdi, [rdi+rcx*8]";
+      e "    mov qword ptr [rsp+304], 0";
+      e "    mov qword ptr [rsp+312], 10000000";
+      e "    xor esi, esi";
+      e "    mov edx, 1";
+      e "    lea r10, [rsp+304]";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
+      e "    mov eax, 202";
+      e "    syscall";
+      e "    cmp rax, -110";
+      e "    je .Lh_acc_herdtimeout";
+      e "    jmp .Lh_acc_scanpool";
+      e ".Lh_acc_herdtimeout:";
       e "    cmp qword ptr [rsp+848], 0";
       e "    jne .Lh_acc_would";
       e "    jmp .Lh_acc_scanpool";
@@ -29381,7 +29451,7 @@ e ".Lws2c_utf8_valid:";
       e "    mov edx, 10";
       e "    mov eax, 7";
       e "    syscall";
-      e "    jmp .Lh_acc_scanpool";
+      e "    jmp .Lh_acc_scanbody";
       e ".Lh_acc_tryrescan:";
       e "    mov rax, [rsp+240]";
       e "    shl rax, 4";
@@ -29402,9 +29472,26 @@ e ".Lws2c_utf8_valid:";
          rescanning forever (see polltimeout note). Readiness
          still rescans, preserving acceptfix3 pricing. *)
       e "    test rax, rax";
-      e "    jg .Lh_acc_scanpool";
+      e "    jg .Lh_acc_scanbody";
       e "    jmp .Lh_acc_would";
       e ".Lh_acc_would:";
+      (* segment C: release scan token, wake herd *)
+      e "    cmp qword ptr [rsp+1392], 0";
+      e "    je .Lh_acc_reldone3";
+      e "    mov qword ptr [rsp+1392], 0";
+      e "    mov rcx, [rsp+240]";
+      e "    lea rdx, [rip + sa_hs_scan_token]";
+      e "    mov qword ptr [rdx+rcx*8], 0";
+      e "    lea rdi, [rip + sa_hs_scan_token]";
+      e "    lea rdi, [rdi+rcx*8]";
+      e "    mov esi, 1";
+      e "    mov edx, 1";
+      e "    xor r10d, r10d";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
+      e "    mov eax, 202";
+      e "    syscall";
+      e ".Lh_acc_reldone3:";
       e "    mov eax, 1";
       e "    add rsp, 1536";
       e "    pop r15";
@@ -29415,6 +29502,23 @@ e ".Lws2c_utf8_valid:";
       e "    ret";
       e ".Lh_acc_accepted:";
       e "    mov [rsp+16], rax";
+      (* segment C: release scan token, wake herd *)
+      e "    cmp qword ptr [rsp+1392], 0";
+      e "    je .Lh_acc_reldone2";
+      e "    mov qword ptr [rsp+1392], 0";
+      e "    mov rcx, [rsp+240]";
+      e "    lea rdx, [rip + sa_hs_scan_token]";
+      e "    mov qword ptr [rdx+rcx*8], 0";
+      e "    lea rdi, [rip + sa_hs_scan_token]";
+      e "    lea rdi, [rdi+rcx*8]";
+      e "    mov esi, 1";
+      e "    mov edx, 1";
+      e "    xor r10d, r10d";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
+      e "    mov eax, 202";
+      e "    syscall";
+      e ".Lh_acc_reldone2:";
       (* GT acceptFresh bounds the head parse with a receive
          timeout (try_ready: the caller's parse_ms; plain
          accept: 30s): a silent client must not park a
@@ -30004,6 +30108,23 @@ e ".Lws2c_utf8_valid:";
       e "    mov eax, 3";
       e "    syscall";
       e ".Lh_acc_fail2:";
+      (* segment C: release scan token, wake herd *)
+      e "    cmp qword ptr [rsp+1392], 0";
+      e "    je .Lh_acc_reldone4";
+      e "    mov qword ptr [rsp+1392], 0";
+      e "    mov rcx, [rsp+240]";
+      e "    lea rdx, [rip + sa_hs_scan_token]";
+      e "    mov qword ptr [rdx+rcx*8], 0";
+      e "    lea rdi, [rip + sa_hs_scan_token]";
+      e "    lea rdi, [rdi+rcx*8]";
+      e "    mov esi, 1";
+      e "    mov edx, 1";
+      e "    xor r10d, r10d";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
+      e "    mov eax, 202";
+      e "    syscall";
+      e ".Lh_acc_reldone4:";
       e "    mov eax, 2";
       e "    add rsp, 1536";
       e "    pop r15";
@@ -132155,6 +132276,9 @@ let emit_asm m =
   e "sa_hs_carry_fd: .skip 16384";
   e "sa_hs_carry_off: .skip 512";
   e "sa_hs_carry_tot: .skip 512";
+  (* W1 recovery segment C (muse 61815): per-server scan
+     token (0 free / 1 held), futex-waited by herd workers *)
+  e "sa_hs_scan_token: .skip 256";
   e "sa_hs_bufcache: .skip 8";
   e "sa_hs_bufcache_lock: .skip 8";
   e "sa_hs_req_server: .skip 512";

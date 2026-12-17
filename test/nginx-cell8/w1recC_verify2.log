@@ -1,0 +1,33 @@
+C price already done v2 (w1recC_price2.log)
+C stallrepro1 start 22:48:08
+C stallrepro1 rc=0 END counts=[38743, 42058, 38607, 41848, 39021, 41848, 41692, 41831] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+C stallrepro2 start 22:49:38
+C stallrepro2 rc=0 END counts=[41155, 41576, 41584, 41636, 41510, 41562, 41191, 41566] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+C stallrepro3 start 22:51:09
+C stallrepro3 rc=0 END counts=[42946, 39746, 43199, 39606, 39983, 42879, 42880, 42884] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+C test_sci start 22:52:39
+C test_sci rc=0 ok   tls shaped bun asm  456 passed; 0 failed; 0 skipped 
+C acceptance start 22:57:45
+C acceptance rc=0 pass=49 fail=0
+C gtdiff start 22:57:48
+C gtdiff rc=0 pass=10 fail=0
+C silent start 22:57:51
+C silent rc=0 22:57:52
+SILENT arm=ours normal st=200 ok=True wait=0.0s
+SILENT arm=ours silent_closed=20/20 alive=True
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+C counter ours start 22:57:52
+C counter ours rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+C counter gt start 22:57:52
+C counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=0.3s alive=True
+COUNTER arm=gt conn65 class=served wall=0.0s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+C VERIFY DONE 22:57:53

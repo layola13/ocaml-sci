@@ -1,0 +1,201 @@
+{
+ "ts": "2026-12-17 22:43:45",
+ "hz": 100,
+ "ours_bin_md5": "c114609152e1f57aa01bc2e5ed77bf44",
+ "variants": [
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "wall": 7.094446897506714,
+   "arm": "ours",
+   "variant": "c8_small",
+   "cpu_s": 5.53,
+   "cpu_s_per_1k": 0.2304166666666667,
+   "ctxt_per_1k": 3091.6666666666665,
+   "rps": 3382.927569509979,
+   "nthreads": 33,
+   "sample": {
+    "samples": 29337,
+    "shares": {
+     "futex": 50.5,
+     "poll": 44.9,
+     "nanosleep": 3.3,
+     "running": 1.3
+    }
+   }
+  },
+  {
+   "ok": 23786,
+   "bad": 0,
+   "err": 4,
+   "wall": 5.582853555679321,
+   "arm": "gt",
+   "variant": "c8_small",
+   "cpu_s": 3.85,
+   "cpu_s_per_1k": 0.1618599175985874,
+   "ctxt_per_1k": 1786.6812410661732,
+   "rps": 4260.545214517224,
+   "nthreads": 6,
+   "sample": {
+    "samples": 6336,
+    "shares": {
+     "poll": 63.6,
+     "futex": 16.6,
+     "nanosleep": 16.1,
+     "running": 3.6,
+     "read": 0.0,
+     "-1": 0.0
+    }
+   }
+  },
+  {
+   "ok": 23795,
+   "bad": 0,
+   "err": 4,
+   "wall": 4.898935794830322,
+   "arm": "gt",
+   "variant": "c8_small_r2",
+   "cpu_s": 3.62,
+   "cpu_s_per_1k": 0.15213280100861526,
+   "ctxt_per_1k": 1535.0703929396932,
+   "rps": 4857.177353724464,
+   "nthreads": 6
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "wall": 5.648017644882202,
+   "arm": "ours",
+   "variant": "c8_small_r2",
+   "cpu_s": 5.06,
+   "cpu_s_per_1k": 0.21083333333333332,
+   "ctxt_per_1k": 2782.875,
+   "rps": 4249.278509557587,
+   "nthreads": 33
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "wall": 6.398681402206421,
+   "arm": "ours",
+   "variant": "c8_bighead",
+   "cpu_s": 5.86,
+   "cpu_s_per_1k": 0.24416666666666667,
+   "ctxt_per_1k": 2757.1666666666665,
+   "rps": 3750.7727751102307,
+   "nthreads": 33
+  },
+  {
+   "ok": 23915,
+   "bad": 0,
+   "err": 4,
+   "wall": 5.298547983169556,
+   "arm": "gt",
+   "variant": "c8_bighead",
+   "cpu_s": 4.06,
+   "cpu_s_per_1k": 0.16976792807861174,
+   "ctxt_per_1k": 1427.0123353543802,
+   "rps": 4513.500694145683,
+   "nthreads": 6
+  },
+  {
+   "ok": 6000,
+   "bad": 0,
+   "err": 0,
+   "wall": 1.4902255535125732,
+   "arm": "ours",
+   "variant": "c1_small",
+   "cpu_s": 1.18,
+   "cpu_s_per_1k": 0.19666666666666666,
+   "ctxt_per_1k": 1879.3333333333333,
+   "rps": 4026.236153216908,
+   "nthreads": 33
+  },
+  {
+   "ok": 6000,
+   "bad": 0,
+   "err": 0,
+   "wall": 0.9756064414978027,
+   "arm": "gt",
+   "variant": "c1_small",
+   "cpu_s": 1.05,
+   "cpu_s_per_1k": 0.17500000000000002,
+   "ctxt_per_1k": 3720.5,
+   "rps": 6150.020894479214,
+   "nthreads": 6
+  },
+  {
+   "ok": 32000,
+   "bad": 0,
+   "err": 0,
+   "wall": 10.502858638763428,
+   "arm": "ours",
+   "variant": "c32_small",
+   "cpu_s": 8.19,
+   "cpu_s_per_1k": 0.2559375,
+   "ctxt_per_1k": 3309.8125,
+   "rps": 3046.789555168913,
+   "nthreads": 33
+  },
+  {
+   "ok": 31524,
+   "bad": 0,
+   "err": 14,
+   "wall": 8.37284255027771,
+   "arm": "gt",
+   "variant": "c32_small",
+   "cpu_s": 5.48,
+   "cpu_s_per_1k": 0.17383580763862455,
+   "ctxt_per_1k": 1745.971323436112,
+   "rps": 3765.029595469273,
+   "nthreads": 6
+  }
+ ],
+ "strace": [
+  {
+   "arm": "ours",
+   "ok": 4000,
+   "bad": 0,
+   "err": 0,
+   "counts": {
+    "futex": 6184,
+    "nanosleep": 3038,
+    "accept4": 279
+   },
+   "per_1k": {
+    "futex": 1546.0,
+    "nanosleep": 759.5,
+    "accept4": 69.8
+   },
+   "file": "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/w1recB_strace_ours.txt"
+  },
+  {
+   "arm": "gt",
+   "ok": 4000,
+   "bad": 0,
+   "err": 0,
+   "counts": {
+    "futex": 336,
+    "nanosleep": 3227,
+    "read": 11068,
+    "openat": 4020,
+    "accept4": 6,
+    "newfstatat": 8,
+    "access": 1
+   },
+   "per_1k": {
+    "read": 2767.0,
+    "openat": 1005.0,
+    "nanosleep": 806.8,
+    "futex": 84.0,
+    "newfstatat": 2.0,
+    "accept4": 1.5,
+    "access": 0.2
+   },
+   "file": "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/w1recB_strace_gt.txt"
+  }
+ ]
+}
