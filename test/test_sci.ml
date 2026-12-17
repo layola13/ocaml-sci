@@ -12088,14 +12088,17 @@ L_BAD:
    a NULL statement, finalize(NULL)=OK); no SQL engine yet.  Unit 4
    unifies the db handle with the facade: prepare requires a live
    sa_node_plugin_sqlite_open handle (unknown/closed/NULL db is
-   MISUSE with the out slot cleared). *)
+   MISUSE with the out slot cleared; unit 5 engine validates
+   table references at prepare, so the test creates t first). *)
 let sqlite_src = {|
 @const DB_PATH = utf8:":memory:"
+@const SQL_DDL = utf8:"create table t (x integer)"
 @const SQL_INS = utf8:"insert into t values (1)"
 @const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
 @extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
 @extern sqlite3_prepare(db: u64, &sql: ptr, len: i32, &out_stmt: ptr) -> i32
 @extern sqlite3_step(stmt: u64) -> i32
 @extern sqlite3_finalize(stmt: u64) -> i32
@@ -12121,6 +12124,10 @@ L_ENTRY:
     !c
     db = load slot+0 as u64
     c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_DDL, 26)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     store slot+0, 77 as i64
@@ -12203,7 +12210,7 @@ L_ENTRY:
     !c
     !v
     !slot
-    done = eq cnt, 19
+    done = eq cnt, 20
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -12345,17 +12352,20 @@ L_BAD:
 (* db segment unit 3: facade prepare/bind/step_json/reset/
    clear_bindings/finalize (ref-sci plugin_sqlite.sa macro ABI),
    interp + ASM.  prepare requires a live facade db handle;
-   bind index is 1-based, values stored only; step_json yields
-   no rows (ready=0) and a second step without reset is misuse;
+   bind index is 1-based, values really bound at step (unit 5
+   engine: the test creates t first, step inserts the bound row,
+   ready=0) and a second step without reset is misuse;
    finalize(NULL)=OK, double-finalize/bind-after-finalize=21. *)
 let sqlite_facade_stmt_src = {|
 @const DB_PATH = utf8:":memory:"
+@const SQL_DDL = utf8:"create table t (a integer, b real, c text)"
 @const SQL_INS = utf8:"insert into t values (?, ?, ?)"
 @const TXT = utf8:"hi"
 @const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
 @extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
 @extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
 @extern sa_node_plugin_sqlite_bind_int(stmt: u64, index: u64, value: i64) -> i32
 @extern sa_node_plugin_sqlite_bind_double(stmt: u64, index: u64, value: f64) -> i32
@@ -12390,6 +12400,10 @@ L_ENTRY:
     !c
     db = load slot+0 as u64
     c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_DDL, 42)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     store slot+0, 77 as i64
@@ -12519,7 +12533,243 @@ L_ENTRY:
     !slot
     !slot2
     !slot3
-    done = eq cnt, 30
+    done = eq cnt, 31
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+
+(* db segment unit 5: bounded in-memory sqlite engine, interp +
+   ASM.  CREATE/INSERT really execute via exec, query_json yields
+   true row JSON, prepare+bind+step_json inserts a bound row,
+   step_json yields one row object per step until ready=0 then
+   misuse; bad SQL / unknown table / unknown column is
+   SQLITE_ERROR (1) with out slots cleared. *)
+let sqlite_engine_src = {|
+@const DB_PATH = utf8:":memory:"
+@const SQL_DDL = utf8:"create table t (id integer, name text)"
+@const SQL_INS1 = utf8:"insert into t values (1, 'bob')"
+@const SQL_INS2 = utf8:"insert into t values (2, 'amy')"
+@const SQL_SEL = utf8:"select * from t"
+@const SQL_SEL_BAD = utf8:"select nope from t"
+@const SQL_INS_BAD = utf8:"insert into nope values (1)"
+@const SQL_BAD = utf8:"bogus sql"
+@const SQL_PREP = utf8:"insert into t values (?, ?)"
+@const TXT = utf8:"cy"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_node_plugin_sqlite_bind_int(stmt: u64, index: u64, value: i64) -> i32
+@extern sa_node_plugin_sqlite_bind_text(stmt: u64, index: u64, value: ptr, value_len: u64) -> i32
+@extern sa_node_plugin_sqlite_step_json(stmt: u64, &out_ready: ptr, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_finalize(stmt: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&DB_PATH, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_DDL, 38)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_DDL, 38)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_INS1, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_INS2, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_INS_BAD, 27)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_BAD, 9)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_SEL, 15, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 45)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 44, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_SEL_BAD, 18, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &SQL_PREP, 27, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt = load slot+0 as u64
+    c = ne stmt, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_bind_int(stmt, 1, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_bind_text(stmt, 2, &TXT, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !stmt
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &SQL_SEL, 15, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt = load slot+0 as u64
+    c = ne stmt, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 21)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot2+0 as ptr
+    c = call @chkb(&op, 0, 123)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 21)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !stmt
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !db
+    !slot
+    !slot2
+    !slot3
+    done = eq cnt, 37
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -12567,7 +12817,8 @@ let test_sqlite () =
         with e -> report (name ^ " asm") false (Printexc.to_string e)))
     [ ("sqlite lifecycle", sqlite_src);
       ("sqlite facade", sqlite_facade_src);
-      ("sqlite facade stmt", sqlite_facade_stmt_src) ]
+      ("sqlite facade stmt", sqlite_facade_stmt_src);
+      ("sqlite engine", sqlite_engine_src) ]
 
 let test_pg () =
   List.iter

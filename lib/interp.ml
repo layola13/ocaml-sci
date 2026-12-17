@@ -381,6 +381,370 @@ type my_result = {
   mutable my_res_status : int;
 }
 
+
+(* Bounded in-memory sqlite engine (db segment unit 5), mirrored
+   exactly by the ASM runtime in emit_asm.ml: one table per db,
+   <= 4 columns, <= 16 rows, table/column names <= 15 bytes,
+   text/blob cells <= 31 bytes, SQL <= 255 bytes.  Statements:
+   CREATE TABLE [IF NOT EXISTS] t (col [type words], ...),
+   INSERT INTO t VALUES (v, ...), SELECT *|col,... FROM t,
+   DROP TABLE [IF EXISTS] t, optional trailing semicolon.
+   Values: integer, real, 'text' ('' escape), NULL, TRUE, FALSE,
+   ? parameters (unbound = NULL).  Anything else is SQLITE_ERROR
+   (1); a full table is SQLITE_FULL (13); lifecycle misuse stays
+   SQLITE_MISUSE (21).  No WHERE, joins, indexes, transactions,
+   persistence, or column-list INSERT in this slice. *)
+type sqlite_cell =
+  | Sq_null
+  | Sq_int of int64
+  | Sq_real of float
+  | Sq_text of string
+  | Sq_blob of string
+
+type sqlite_table = {
+  sq_name : string;
+  sq_cols : string list;
+  mutable sq_rows : sqlite_cell list list;
+}
+
+type sqlite_db = { mutable sq_table : sqlite_table option }
+
+type sqlite_value = Sq_lit of sqlite_cell | Sq_param of int
+
+type sqlite_parsed =
+  | Sq_create of bool * string * string list
+  | Sq_insert of string * sqlite_value list
+  | Sq_select of string * string list option
+  | Sq_drop of bool * string
+
+type sqlite_stmt = {
+  sq_stmt_db : int;
+  sq_parsed : sqlite_parsed;
+  sq_binds : (int, sqlite_cell) Hashtbl.t;
+  mutable sq_cursor : int;
+  mutable sq_done : bool;
+}
+
+exception Sq_error of int
+
+let sq_upper s = String.uppercase_ascii s
+
+let sq_parse (sql : string) : sqlite_parsed =
+  let n = String.length sql in
+  let pos = ref 0 in
+  let params = ref 0 in
+  let err () = raise (Sq_error 1) in
+  let skip () =
+    while !pos < n
+          && (sql.[!pos] = ' ' || sql.[!pos] = '\t'
+              || sql.[!pos] = '\n' || sql.[!pos] = '\r')
+    do incr pos done
+  in
+  let peek () = skip (); if !pos < n then Some sql.[!pos] else None in
+  let is_ident_start c =
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
+  in
+  let is_ident c = is_ident_start c || (c >= '0' && c <= '9') in
+  let ident () =
+    skip ();
+    if !pos >= n || not (is_ident_start sql.[!pos]) then err ();
+    let start = !pos in
+    while !pos < n && is_ident sql.[!pos] do incr pos done;
+    String.sub sql start (!pos - start)
+  in
+  let accept_kw kw =
+    let save = !pos in
+    skip ();
+    if !pos < n && is_ident_start sql.[!pos] then begin
+      let w = ident () in
+      if sq_upper w = kw then true else begin pos := save; false end
+    end else begin pos := save; false end
+  in
+  let expect_kw kw = if not (accept_kw kw) then err () in
+  let accept_char c =
+    skip ();
+    if !pos < n && sql.[!pos] = c then begin incr pos; true end
+    else false
+  in
+  let expect_char c = if not (accept_char c) then err () in
+  let name () =
+    let w = ident () in
+    if String.length w > 15 then err ();
+    w
+  in
+  let value () =
+    skip ();
+    if !pos >= n then err ();
+    let c = sql.[!pos] in
+    if c = '?' then begin
+      incr pos; incr params; Sq_param !params
+    end else if c = '\'' then begin
+      incr pos;
+      let buf = Buffer.create 16 in
+      let rec go () =
+        if !pos >= n then err ();
+        if sql.[!pos] = '\'' then begin
+          if !pos + 1 < n && sql.[!pos + 1] = '\'' then begin
+            Buffer.add_char buf '\''; pos := !pos + 2; go ()
+          end else incr pos
+        end else begin
+          Buffer.add_char buf sql.[!pos]; incr pos; go ()
+        end
+      in
+      go ();
+      let t = Buffer.contents buf in
+      if String.length t > 31 then err ();
+      Sq_lit (Sq_text t)
+    end else if (c >= '0' && c <= '9')
+                || (c = '-' && !pos + 1 < n
+                    && sql.[!pos + 1] >= '0' && sql.[!pos + 1] <= '9')
+    then begin
+      let start = !pos in
+      if c = '-' then incr pos;
+      while !pos < n && sql.[!pos] >= '0' && sql.[!pos] <= '9' do
+        incr pos
+      done;
+      let is_real =
+        !pos < n && sql.[!pos] = '.'
+        && !pos + 1 < n && sql.[!pos + 1] >= '0'
+        && sql.[!pos + 1] <= '9'
+      in
+      if is_real then begin
+        incr pos;
+        while !pos < n && sql.[!pos] >= '0' && sql.[!pos] <= '9' do
+          incr pos
+        done;
+        let t = String.sub sql start (!pos - start) in
+        (try Sq_lit (Sq_real (float_of_string t)) with _ -> err ())
+      end else begin
+        let t = String.sub sql start (!pos - start) in
+        (try Sq_lit (Sq_int (Int64.of_string t)) with _ -> err ())
+      end
+    end else begin
+      let w = sq_upper (ident ()) in
+      if w = "NULL" then Sq_lit Sq_null
+      else if w = "TRUE" then Sq_lit (Sq_int 1L)
+      else if w = "FALSE" then Sq_lit (Sq_int 0L)
+      else err ()
+    end
+  in
+  let stmt =
+    let kw = sq_upper (ident ()) in
+    if kw = "CREATE" then begin
+      expect_kw "TABLE";
+      let if_not_exists =
+        if accept_kw "IF" then begin
+          expect_kw "NOT"; expect_kw "EXISTS"; true
+        end else false
+      in
+      let tname = name () in
+      expect_char '(';
+      let rec cols acc =
+        let col = name () in
+        (* consume type/constraint words up to ',' or ')' *)
+        let rec type_words () =
+          match peek () with
+          | Some (',' | ')') -> ()
+          | Some c when is_ident_start c -> ignore (ident ()); type_words ()
+          | _ -> err ()
+        in
+        type_words ();
+        let acc = col :: acc in
+        if accept_char ',' then cols acc
+        else begin expect_char ')'; List.rev acc end
+      in
+      let cs = cols [] in
+      if List.length cs > 4 then err ();
+      let seen = Hashtbl.create 4 in
+      List.iter
+        (fun c ->
+           let u = sq_upper c in
+           if Hashtbl.mem seen u then err ();
+           Hashtbl.replace seen u ())
+        cs;
+      Sq_create (if_not_exists, tname, cs)
+    end else if kw = "INSERT" then begin
+      ignore (accept_kw "INTO");
+      let tname = name () in
+      expect_kw "VALUES";
+      expect_char '(';
+      let rec vals acc =
+        let v = value () in
+        let acc = v :: acc in
+        if accept_char ',' then vals acc
+        else begin expect_char ')'; List.rev acc end
+      in
+      Sq_insert (tname, vals [])
+    end else if kw = "SELECT" then begin
+      let cols =
+        if accept_char '*' then None
+        else begin
+          let rec go acc =
+            let c = name () in
+            let acc = c :: acc in
+            if accept_char ',' then go acc else List.rev acc
+          in
+          Some (go [])
+        end
+      in
+      expect_kw "FROM";
+      let tname = name () in
+      Sq_select (tname, cols)
+    end else if kw = "DROP" then begin
+      expect_kw "TABLE";
+      let if_exists =
+        if accept_kw "IF" then begin expect_kw "EXISTS"; true end
+        else false
+      in
+      Sq_drop (if_exists, name ())
+    end else err ()
+  in
+  ignore (accept_char ';');
+  skip ();
+  if !pos <> n then err ();
+  stmt
+
+let sq_table_of db tname =
+  match db.sq_table with
+  | Some t when sq_upper t.sq_name = sq_upper tname -> Some t
+  | _ -> None
+
+let sq_col_index t col =
+  let rec go i = function
+    | [] -> None
+    | c :: rest ->
+        if sq_upper c = sq_upper col then Some i else go (i + 1) rest
+  in
+  go 0 t.sq_cols
+
+(* Reference validation shared by prepare/exec/query/step:
+   INSERT/SELECT need the table (and columns/arity) to exist. *)
+let sq_validate db = function
+  | Sq_create _ | Sq_drop _ -> ()
+  | Sq_insert (tname, vals) ->
+      (match sq_table_of db tname with
+       | None -> raise (Sq_error 1)
+       | Some t ->
+           if List.length vals <> List.length t.sq_cols then
+             raise (Sq_error 1))
+  | Sq_select (tname, cols) ->
+      (match sq_table_of db tname with
+       | None -> raise (Sq_error 1)
+       | Some t ->
+           (match cols with
+            | None -> ()
+            | Some cs ->
+                List.iter
+                  (fun c ->
+                     if sq_col_index t c = None then
+                       raise (Sq_error 1))
+                  cs))
+
+(* Execute a non-SELECT statement; returns unit or raises Sq_error. *)
+let sq_execute db binds = function
+  | Sq_create (if_not_exists, tname, cols) ->
+      (match db.sq_table with
+       | Some t ->
+           if sq_upper t.sq_name = sq_upper tname && if_not_exists
+           then ()
+           else raise (Sq_error 1)
+       | None ->
+           db.sq_table <-
+             Some { sq_name = tname; sq_cols = cols; sq_rows = [] })
+  | Sq_drop (if_exists, tname) ->
+      (match sq_table_of db tname with
+       | Some _ -> db.sq_table <- None
+       | None -> if not if_exists then raise (Sq_error 1))
+  | Sq_insert (tname, vals) as stmt ->
+      sq_validate db stmt;
+      let t = Option.get (sq_table_of db tname) in
+      if List.length t.sq_rows >= 16 then raise (Sq_error 13);
+      let row =
+        List.map
+          (function
+            | Sq_lit c -> c
+            | Sq_param i ->
+                (match Hashtbl.find_opt binds i with
+                 | Some c -> c
+                 | None -> Sq_null))
+          vals
+      in
+      t.sq_rows <- t.sq_rows @ [ row ]
+  | Sq_select _ -> raise (Sq_error 1)
+
+(* SELECT result: (column names, rows of cells) in table order. *)
+let sq_select db = function
+  | Sq_select (tname, cols) as stmt ->
+      sq_validate db stmt;
+      let t = Option.get (sq_table_of db tname) in
+      let idxs =
+        match cols with
+        | None -> List.mapi (fun i _ -> i) t.sq_cols
+        | Some cs -> List.map (fun c -> Option.get (sq_col_index t c)) cs
+      in
+      let names = List.map (fun i -> List.nth t.sq_cols i) idxs in
+      let rows =
+        List.map (fun row -> List.map (fun i -> List.nth row i) idxs)
+          t.sq_rows
+      in
+      (names, rows)
+  | _ -> raise (Sq_error 1)
+
+let sq_real_json f =
+  if f <> f || f = infinity || f = neg_infinity then "null"
+  else begin
+    let sign = if f < 0.0 then "-" else "" in
+    let a = abs_float f in
+    let ip = Int64.of_float a in
+    let frac =
+      Int64.of_float ((a -. Int64.to_float ip) *. 1000000.0 +. 0.5)
+    in
+    let (ip, frac) =
+      if frac >= 1000000L then (Int64.succ ip, 0L) else (ip, frac)
+    in
+    let fs = Printf.sprintf "%06Ld" frac in
+    let rec trim i =
+      if i > 1 && fs.[i - 1] = '0' then trim (i - 1) else i
+    in
+    Printf.sprintf "%s%Ld.%s" sign ip (String.sub fs 0 (trim 6))
+  end
+
+let sq_json_string s =
+  let buf = Buffer.create (String.length s + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+       match c with
+       | '"' -> Buffer.add_string buf "\\\""
+       | '\\' -> Buffer.add_string buf "\\\\"
+       | '\n' -> Buffer.add_string buf "\\n"
+       | '\r' -> Buffer.add_string buf "\\r"
+       | '\t' -> Buffer.add_string buf "\\t"
+       | c when Char.code c < 0x20 ->
+           Buffer.add_string buf
+             (Printf.sprintf "\\u%04x" (Char.code c))
+       | c -> Buffer.add_char buf c)
+    s;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+let sq_cell_json = function
+  | Sq_null -> "null"
+  | Sq_int i -> Int64.to_string i
+  | Sq_real f -> sq_real_json f
+  | Sq_text s | Sq_blob s -> sq_json_string s
+
+let sq_row_json names row =
+  let parts =
+    List.map2
+      (fun n c -> sq_json_string n ^ ":" ^ sq_cell_json c)
+      names row
+  in
+  "{" ^ String.concat "," parts ^ "}"
+
+let sq_rows_json names rows =
+  "[" ^ String.concat "," (List.map (sq_row_json names) rows) ^ "]"
+
 type ssh_client = {
   ssh_sess : Ssh_transport.session;
   mutable ssh_sftp : Ssh_transport.sftp option;
@@ -399,9 +763,9 @@ type interp = {
   tls_cfgs : (int, tls_cfg) Hashtbl.t;
   pg_conns : (int, pg_conn) Hashtbl.t;
   pg_stmts : (int, pg_stmt) Hashtbl.t;
-  sqlite_stmts : (int, bool) Hashtbl.t;
-  sqlite_dbs : (int, unit) Hashtbl.t;
-  sqlite_fac_stmts : (int, int * (int, string) Hashtbl.t * bool ref) Hashtbl.t;
+  sqlite_stmts : (int, sqlite_stmt) Hashtbl.t;
+  sqlite_dbs : (int, sqlite_db) Hashtbl.t;
+  sqlite_fac_stmts : (int, sqlite_stmt) Hashtbl.t;
   my_conns : (int, my_conn) Hashtbl.t;
   my_stmts : (int, my_stmt) Hashtbl.t;
   my_results : (int, my_result) Hashtbl.t;
@@ -18834,78 +19198,119 @@ and call_builtin it name args =
   | "fd_read" -> VInt 3L
   | "fd_close" -> VInt 0L
   | "signal" -> VInt (to_int64 (need 0))
-  | "sqlite3_prepare" ->
-      (* Bounded sqlite3 C-API slice (db segment unit 1, db
-         validation unified with the facade in unit 4): no SQL
-         engine yet, but the handle lifecycle is honest instead of
-         canned.  Mirrors sqlite3_prepare_v2 surface semantics:
-         NULL/empty SQL on a live db -> SQLITE_OK with a NULL
-         statement; the db must be a live facade handle from
-         sa_node_plugin_sqlite_open (NULL, unknown, closed, or any
-         other value) or a NULL out slot -> SQLITE_MISUSE (21),
-         out slot cleared; otherwise a live statement handle is
-         written to the out slot. *)
+  | "sqlite3_prepare" | "sa_node_plugin_sqlite_prepare" ->
+      (* Prepare (db units 1/3/4, engine unit 5): the db must be a
+         live facade handle (NULL/unknown/closed -> MISUSE 21, out
+         slot cleared); NULL/empty SQL prepares to a NULL statement
+         with SQLITE_OK; otherwise the SQL is parsed and reference
+         validated (unknown table/column, arity, unsupported SQL
+         -> SQLITE_ERROR 1, out slot cleared) and a live statement
+         handle is written. *)
       if is_null (need 3) then VInt 21L
       else begin
         mem_store it (need 3) U64 (VInt 0L);
-        if not (Hashtbl.mem it.sqlite_dbs
-                  (Int64.to_int (to_int64 (need 0)))) then VInt 21L
-        else if is_null (need 1) || to_int64 (need 2) = 0L then VInt 0L
-        else begin
-          let first =
-            try bytes_of_ptr it (need 1) 1 with _ -> "\001"
-          in
-          if first = "\000" then VInt 0L
-          else begin
-            let h = !(it.next_handle) in
-            incr it.next_handle;
-            Hashtbl.replace it.sqlite_stmts h false;
-            mem_store it (need 3) U64 (VInt (Int64.of_int h));
-            VInt 0L
-          end
-        end
+        let dbh = Int64.to_int (to_int64 (need 0)) in
+        match Hashtbl.find_opt it.sqlite_dbs dbh with
+        | None -> VInt 21L
+        | Some db ->
+            let len = Int64.to_int (to_int64 (need 2)) in
+            if is_null (need 1) || len <= 0 then VInt 0L
+            else if len > 255 then VInt 1L
+            else begin
+              let raw =
+                try bytes_of_ptr it (need 1) len with _ -> ""
+              in
+              let sql =
+                match String.index_opt raw '\000' with
+                | Some i -> String.sub raw 0 i
+                | None -> raw
+              in
+              let trimmed =
+                String.trim sql
+              in
+              if trimmed = "" || trimmed = ";" then VInt 0L
+              else
+                try
+                  let parsed = sq_parse sql in
+                  sq_validate db parsed;
+                  let h = !(it.next_handle) in
+                  incr it.next_handle;
+                  let stmt =
+                    { sq_stmt_db = dbh; sq_parsed = parsed;
+                      sq_binds = Hashtbl.create 4;
+                      sq_cursor = 0; sq_done = false }
+                  in
+                  (if name = "sqlite3_prepare"
+                   then Hashtbl.replace it.sqlite_stmts h stmt
+                   else Hashtbl.replace it.sqlite_fac_stmts h stmt);
+                  mem_store it (need 3) U64 (VInt (Int64.of_int h));
+                  VInt 0L
+                with Sq_error code -> VInt (Int64.of_int code)
+            end
       end
   | "sqlite3_step" ->
-      (* No rows are produced by the bounded slice, so a live
-         statement steps straight to SQLITE_DONE (101); stepping
-         again without reset, or stepping a NULL/unknown/finalized
-         statement, is SQLITE_MISUSE (21). *)
+      (* SELECT steps ROW (100) per row then DONE (101); other
+         statements execute once and step DONE; stepping after
+         DONE, or a NULL/unknown/finalized statement, or a
+         statement whose db was closed, is MISUSE (21).  Engine
+         errors surface as their status (1/13). *)
       let h = Int64.to_int (to_int64 (need 0)) in
       (match Hashtbl.find_opt it.sqlite_stmts h with
-       | Some false ->
-           Hashtbl.replace it.sqlite_stmts h true;
-           VInt 101L
+       | Some stmt when not stmt.sq_done ->
+           (match Hashtbl.find_opt it.sqlite_dbs stmt.sq_stmt_db with
+            | None -> VInt 21L
+            | Some db ->
+                (try
+                   match stmt.sq_parsed with
+                   | Sq_select _ ->
+                       let (_, rows) = sq_select db stmt.sq_parsed in
+                       if stmt.sq_cursor < List.length rows then begin
+                         stmt.sq_cursor <- stmt.sq_cursor + 1;
+                         VInt 100L
+                       end else begin
+                         stmt.sq_done <- true;
+                         VInt 101L
+                       end
+                   | _ ->
+                       sq_execute db stmt.sq_binds stmt.sq_parsed;
+                       stmt.sq_done <- true;
+                       VInt 101L
+                 with Sq_error code ->
+                   stmt.sq_done <- true;
+                   VInt (Int64.of_int code)))
        | _ -> VInt 21L)
-  | "sqlite3_finalize" ->
-      (* sqlite3_finalize(NULL) is SQLITE_OK; finalizing a live
-         statement frees it; double-finalize / unknown is misuse. *)
+  | "sqlite3_finalize" | "sa_node_plugin_sqlite_finalize" ->
+      (* finalize(NULL) is SQLITE_OK; finalizing a live statement
+         frees it; double-finalize / unknown is misuse. *)
       if is_null (need 0) then VInt 0L
       else begin
         let h = Int64.to_int (to_int64 (need 0)) in
-        if Hashtbl.mem it.sqlite_stmts h then begin
-          Hashtbl.remove it.sqlite_stmts h;
+        let tbl =
+          if name = "sqlite3_finalize" then it.sqlite_stmts
+          else it.sqlite_fac_stmts
+        in
+        if Hashtbl.mem tbl h then begin
+          Hashtbl.remove tbl h;
           VInt 0L
         end
         else VInt 21L
       end
   | "sa_node_plugin_sqlite_open" ->
-      (* Bounded sa_node_plugin_sqlite_* facade slice (db segment
-         unit 2), mirroring the ref-sci plugin_sqlite.sa macro ABI:
-         open(path, path_len, &out_db) -> status.  No SQL engine and
-         no file IO yet: the path is accepted but not touched, every
-         open yields a fresh in-memory db handle (like ":memory:");
-         a NULL out slot is SQLITE_MISUSE (21). *)
+      (* open(path, path_len, &out_db) -> status (unit 2): the path
+         is accepted but not touched; every open yields a fresh
+         empty in-memory db (like ":memory:"); a NULL out slot is
+         SQLITE_MISUSE (21). *)
       if is_null (need 2) then VInt 21L
       else begin
         let h = !(it.next_handle) in
         incr it.next_handle;
-        Hashtbl.replace it.sqlite_dbs h ();
+        Hashtbl.replace it.sqlite_dbs h { sq_table = None };
         mem_store it (need 2) U64 (VInt (Int64.of_int h));
         VInt 0L
       end
   | "sa_node_plugin_sqlite_close" ->
-      (* close(NULL) is SQLITE_OK (sqlite3_close surface); closing a
-         live handle frees it; double-close / unknown is misuse. *)
+      (* close(NULL) is SQLITE_OK; closing a live handle frees it
+         and discards its table; double-close / unknown is misuse. *)
       if is_null (need 0) then VInt 0L
       else begin
         let h = Int64.to_int (to_int64 (need 0)) in
@@ -18916,107 +19321,123 @@ and call_builtin it name args =
         else VInt 21L
       end
   | "sa_node_plugin_sqlite_exec" ->
-      (* exec(db, sql, sql_len): lifecycle validation only in the
-         bounded slice -- SQL is not parsed, executed, or persisted.
-         Unknown/closed db is misuse; empty SQL on a live db is a
-         no-op SQLITE_OK. *)
+      (* exec(db, sql, sql_len) (engine unit 5): parses and really
+         executes CREATE/INSERT/DROP; SELECT is validated and its
+         rows discarded.  Unknown/closed db is misuse (21); empty
+         SQL on a live db is a no-op SQLITE_OK; bad SQL, unknown
+         table/column, or arity mismatch is SQLITE_ERROR (1). *)
       let h = Int64.to_int (to_int64 (need 0)) in
-      if Hashtbl.mem it.sqlite_dbs h then VInt 0L else VInt 21L
+      (match Hashtbl.find_opt it.sqlite_dbs h with
+       | None -> VInt 21L
+       | Some db ->
+           let len = Int64.to_int (to_int64 (need 2)) in
+           if is_null (need 1) || len <= 0 then VInt 0L
+           else if len > 255 then VInt 1L
+           else begin
+             let raw = try bytes_of_ptr it (need 1) len with _ -> "" in
+             let sql =
+               match String.index_opt raw '\000' with
+               | Some i -> String.sub raw 0 i
+               | None -> raw
+             in
+             let trimmed = String.trim sql in
+             if trimmed = "" || trimmed = ";" then VInt 0L
+             else
+               try
+                 let parsed = sq_parse sql in
+                 (match parsed with
+                  | Sq_select _ -> ignore (sq_select db parsed)
+                  | _ ->
+                      sq_execute db (Hashtbl.create 1) parsed);
+                 VInt 0L
+               with Sq_error code -> VInt (Int64.of_int code)
+           end)
   | "sa_node_plugin_sqlite_query_json" ->
-      (* query_json(db, sql, sql_len, &out_ptr, &out_len): the
-         bounded slice has no rows to return, so a live db with
-         non-empty SQL yields the empty JSON array "[]" (never
-         fabricated rows).  NULL out slots, unknown/closed db, and
-         empty SQL are misuse, with both out slots cleared. *)
+      (* query_json(db, sql, sql_len, &out_ptr, &out_len) (engine
+         unit 5): SELECT only; yields a JSON array of row objects
+         [{"col":value,...},...] in table order.  NULL out slots,
+         unknown/closed db, and empty SQL are misuse (21); non
+         SELECT or bad SQL is SQLITE_ERROR (1); out slots are
+         cleared on any error. *)
       if is_null (need 3) || is_null (need 4) then VInt 21L
       else begin
         mem_store it (need 3) U64 (VInt 0L);
         mem_store it (need 4) U64 (VInt 0L);
         let h = Int64.to_int (to_int64 (need 0)) in
-        if not (Hashtbl.mem it.sqlite_dbs h) then VInt 21L
-        else if is_null (need 1) || to_int64 (need 2) = 0L then VInt 21L
-        else begin
-          let first =
-            try bytes_of_ptr it (need 1) 1 with _ -> "\001"
-          in
-          if first = "\000" then VInt 21L
-          else begin
-            mem_store it (need 3) Ptr (intern_text it "[]");
-            mem_store it (need 4) U64 (VInt 2L);
-            VInt 0L
-          end
-        end
-      end
-  | "sa_node_plugin_sqlite_prepare" ->
-      (* Facade prepare(db, sql, sql_len, &out_stmt) (db unit 3):
-         the db handle must be a live facade handle from unit 2
-         (unknown/closed db is misuse, out slot cleared); NULL or
-         empty SQL prepares to a NULL statement with SQLITE_OK,
-         mirroring sqlite3_prepare; otherwise a live statement
-         handle is written.  SQL is not parsed or executed. *)
-      if is_null (need 3) then VInt 21L
-      else begin
-        mem_store it (need 3) U64 (VInt 0L);
-        let db = Int64.to_int (to_int64 (need 0)) in
-        if not (Hashtbl.mem it.sqlite_dbs db) then VInt 21L
-        else if is_null (need 1) || to_int64 (need 2) = 0L then VInt 0L
-        else begin
-          let first =
-            try bytes_of_ptr it (need 1) 1 with _ -> "\001"
-          in
-          if first = "\000" then VInt 0L
-          else begin
-            let h = !(it.next_handle) in
-            incr it.next_handle;
-            Hashtbl.replace it.sqlite_fac_stmts h
-              (db, Hashtbl.create 4, ref false);
-            mem_store it (need 3) U64 (VInt (Int64.of_int h));
-            VInt 0L
-          end
-        end
+        match Hashtbl.find_opt it.sqlite_dbs h with
+        | None -> VInt 21L
+        | Some db ->
+            let len = Int64.to_int (to_int64 (need 2)) in
+            if is_null (need 1) || len <= 0 then VInt 21L
+            else if len > 255 then VInt 1L
+            else begin
+              let raw =
+                try bytes_of_ptr it (need 1) len with _ -> ""
+              in
+              let sql =
+                match String.index_opt raw '\000' with
+                | Some i -> String.sub raw 0 i
+                | None -> raw
+              in
+              if String.trim sql = "" then VInt 21L
+              else
+                try
+                  let parsed = sq_parse sql in
+                  let (names, rows) = sq_select db parsed in
+                  let json = sq_rows_json names rows in
+                  mem_store it (need 3) Ptr (intern_text it json);
+                  mem_store it (need 4) U64
+                    (VInt (Int64.of_int (String.length json)));
+                  VInt 0L
+                with Sq_error code -> VInt (Int64.of_int code)
+            end
       end
   | "sa_node_plugin_sqlite_bind_int"
   | "sa_node_plugin_sqlite_bind_double"
   | "sa_node_plugin_sqlite_bind_text"
   | "sa_node_plugin_sqlite_bind_blob"
   | "sa_node_plugin_sqlite_bind_null" ->
-      (* bind_*(stmt, index, ...): index is 1-based (sqlite3
-         surface); index < 1 or a NULL/unknown/finalized statement
-         is misuse.  Values are stored only, never executed; text
-         and blob with a NULL value pointer and non-zero length are
-         misuse. *)
+      (* bind_*(stmt, index, ...): index is 1-based; index < 1 or
+         a NULL/unknown/finalized statement is misuse.  Values are
+         stored typed and really used for ? parameters at step;
+         text/blob with a NULL pointer and non-zero length are
+         misuse, over 31 bytes is SQLITE_ERROR (1). *)
       let h = Int64.to_int (to_int64 (need 0)) in
       let idx = Int64.to_int (to_int64 (need 1)) in
       (match Hashtbl.find_opt it.sqlite_fac_stmts h with
-       | Some (_, binds, _) when idx >= 1 ->
+       | Some stmt when idx >= 1 ->
            let stored =
              match name with
              | "sa_node_plugin_sqlite_bind_int" ->
-                 Some ("int:" ^ Int64.to_string (to_int64 (need 2)))
+                 Ok (Sq_int (to_int64 (need 2)))
              | "sa_node_plugin_sqlite_bind_double" ->
-                 Some ("double:" ^ string_of_float (to_float (need 2)))
-             | "sa_node_plugin_sqlite_bind_null" -> Some "null"
+                 Ok (Sq_real (to_float (need 2)))
+             | "sa_node_plugin_sqlite_bind_null" -> Ok Sq_null
              | _ ->
                  let len = Int64.to_int (to_int64 (need 3)) in
-                 if len < 0 || (len > 0 && is_null (need 2)) then None
+                 if len < 0 || (len > 0 && is_null (need 2))
+                 then Error 21L
+                 else if len > 31 then Error 1L
                  else
-                   Some
-                     ((if name = "sa_node_plugin_sqlite_bind_text"
-                       then "text:" else "blob:")
-                      ^ (try bytes_of_ptr it (need 2) len
-                         with _ -> ""))
+                   let txt =
+                     try bytes_of_ptr it (need 2) len with _ -> ""
+                   in
+                   Ok
+                     (if name = "sa_node_plugin_sqlite_bind_text"
+                      then Sq_text txt else Sq_blob txt)
            in
            (match stored with
-            | Some v -> Hashtbl.replace binds idx v; VInt 0L
-            | None -> VInt 21L)
+            | Ok v -> Hashtbl.replace stmt.sq_binds idx v; VInt 0L
+            | Error code -> VInt code)
        | _ -> VInt 21L)
   | "sa_node_plugin_sqlite_step_json" ->
-      (* step_json(stmt, &ready, &out_ptr, &out_len): the bounded
-         slice produces no rows, so a live statement steps to
-         ready=0 with empty ptr/len (never fabricated rows);
-         stepping again without reset, NULL out slots, and
-         NULL/unknown/finalized statements are misuse, with all
-         out slots cleared when writable. *)
+      (* step_json(stmt, &ready, &out_ptr, &out_len) (engine unit
+         5): SELECT yields one row object per step (ready=1) until
+         exhausted (ready=0); other statements execute once and
+         yield ready=0.  Stepping after done without reset, NULL
+         out slots, NULL/unknown/finalized statements, and closed
+         db are misuse (21), out slots cleared when writable;
+         engine errors surface as their status (1/13). *)
       if is_null (need 1) || is_null (need 2) || is_null (need 3)
       then VInt 21L
       else begin
@@ -19025,36 +19446,57 @@ and call_builtin it name args =
         mem_store it (need 3) U64 (VInt 0L);
         let h = Int64.to_int (to_int64 (need 0)) in
         match Hashtbl.find_opt it.sqlite_fac_stmts h with
-        | Some (_, _, stepped) when not !stepped ->
-            stepped := true;
-            VInt 0L
+        | Some stmt when not stmt.sq_done ->
+            (match Hashtbl.find_opt it.sqlite_dbs stmt.sq_stmt_db with
+             | None -> VInt 21L
+             | Some db ->
+                 (try
+                    match stmt.sq_parsed with
+                    | Sq_select _ ->
+                        let (names, rows) =
+                          sq_select db stmt.sq_parsed
+                        in
+                        if stmt.sq_cursor < List.length rows then begin
+                          let json =
+                            sq_row_json names
+                              (List.nth rows stmt.sq_cursor)
+                          in
+                          stmt.sq_cursor <- stmt.sq_cursor + 1;
+                          mem_store it (need 1) U64 (VInt 1L);
+                          mem_store it (need 2) Ptr
+                            (intern_text it json);
+                          mem_store it (need 3) U64
+                            (VInt
+                               (Int64.of_int (String.length json)));
+                          VInt 0L
+                        end else begin
+                          stmt.sq_done <- true;
+                          VInt 0L
+                        end
+                    | _ ->
+                        sq_execute db stmt.sq_binds stmt.sq_parsed;
+                        stmt.sq_done <- true;
+                        VInt 0L
+                  with Sq_error code ->
+                    stmt.sq_done <- true;
+                    VInt (Int64.of_int code)))
         | _ -> VInt 21L
       end
   | "sa_node_plugin_sqlite_reset" ->
-      (* reset(stmt): a live statement returns to un-stepped
-         (bindings kept, sqlite3_reset surface); NULL/unknown/
-         finalized is misuse. *)
+      (* reset(stmt): back to un-stepped, cursor rewound, bindings
+         kept; NULL/unknown/finalized is misuse. *)
       let h = Int64.to_int (to_int64 (need 0)) in
       (match Hashtbl.find_opt it.sqlite_fac_stmts h with
-       | Some (_, _, stepped) -> stepped := false; VInt 0L
+       | Some stmt ->
+           stmt.sq_cursor <- 0;
+           stmt.sq_done <- false;
+           VInt 0L
        | None -> VInt 21L)
   | "sa_node_plugin_sqlite_clear_bindings" ->
       let h = Int64.to_int (to_int64 (need 0)) in
       (match Hashtbl.find_opt it.sqlite_fac_stmts h with
-       | Some (_, binds, _) -> Hashtbl.clear binds; VInt 0L
+       | Some stmt -> Hashtbl.clear stmt.sq_binds; VInt 0L
        | None -> VInt 21L)
-  | "sa_node_plugin_sqlite_finalize" ->
-      (* finalize(NULL) is SQLITE_OK; finalizing a live statement
-         frees it; double-finalize / unknown is misuse. *)
-      if is_null (need 0) then VInt 0L
-      else begin
-        let h = Int64.to_int (to_int64 (need 0)) in
-        if Hashtbl.mem it.sqlite_fac_stmts h then begin
-          Hashtbl.remove it.sqlite_fac_stmts h;
-          VInt 0L
-        end
-        else VInt 21L
-      end
   | "dlopen" ->
       let id = !(it.next_block) in
       incr it.next_block;

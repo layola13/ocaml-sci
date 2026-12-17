@@ -60,20 +60,29 @@ sa_sync/sa_chan、sa_task 全面、net/http/tls/ssh/quic/cookie/http2-3、
 tree-sitter、regex、toml/yaml、crypto、pg wire v3 与 mysql wire v10
 （interp 与 ASM 有界实现，mock 验证）、sqlite3_prepare/step/finalize
 有状态生命周期切片（chouxiaoya-db 单元 1：句柄写入、DONE=101、
-MISUSE=21、空 SQL 空语句、finalize(NULL)=OK；无 SQL 引擎）、
+MISUSE=21、空 SQL 空语句、finalize(NULL)=OK；引擎见单元 5）、
 sa_node_plugin_sqlite_open/close/exec/query_json 门面最小切片
 （单元 2，interp 与 ASM 同语义：open 不触路径的内存句柄、exec
-只校验句柄不执行/不持久化、query_json 恒空数组 []、误用=21、
+只校验句柄不执行/不持久化、query_json 恒空数组 []（单元 5 起真执行/真行）、误用=21、
 close(NULL)=OK）、
 sa_node_plugin_sqlite_prepare/bind_int/bind_double/bind_text/
 bind_blob/bind_null/step_json/reset/clear_bindings/finalize
 门面语句切片（单元 3，interp 与 ASM 同语义：prepare 校验活
 db 句柄、空 SQL 空语句、bind 1 起索引且值只存不执行、
-step_json 无行 ready=0 不造行、二次 step 无 reset 误用=21、
-finalize(NULL)=OK；真 SQL 引擎未实现）、
+step_json 无行 ready=0 不造行（单元 5 起真行逐行）、二次 step 无 reset 误用=21、
+finalize(NULL)=OK）、
 sqlite3_prepare 与门面 db 句柄打通（单元 4，interp 与 ASM
 同语义：prepare 校验活门面 db 句柄，未知/已关/NULL db
 误用=21 且 out 槽清零，空 SQL 活 db 仍空语句 OK）、
+sqlite 真引擎最小切片（单元 5，interp 与 ASM 同语义有界：
+每 db 一表、≤4 列、≤16 行、名 ≤15B、文本/blob ≤31B、
+SQL ≤255B；CREATE TABLE [IF NOT EXISTS]、INSERT INTO t
+VALUES 单行、SELECT *|列名 FROM t、DROP TABLE [IF EXISTS]，
+值 int/real/'text'/NULL/TRUE/FALSE/? 绑定；exec 真执行、
+query_json 产真行 JSON 数组、step_json 逐行 ready=1 至
+ready=0、sqlite3_step SELECT 逐行 ROW=100 后 DONE=101；
+坏 SQL/未知表列/arity=SQLITE_ERROR 1、行满=13、误用=21；
+无 WHERE/连接/索引/事务/持久化，open 仍不落盘）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
