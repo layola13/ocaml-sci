@@ -141,7 +141,8 @@ sqlite GROUP BY 聚合最小形（单元 13，interp 与 ASM 同语义：
 SELECT 项 ≤4，为普通列或 COUNT(*)/COUNT(col)/SUM(col)/
 MIN(col)/MAX(col)/AVG(col)，可带 AS 别名作 JSON 键，无别名
 普通列用表列名、聚合用规范文本如 count(*)/sum(col)（参数
-按书写形）；WHERE 后可带单列 GROUP BY，纯聚合无 GROUP BY
+按书写形）；WHERE 后可带单列 GROUP BY（当时第二分组列
+报错，单元 29 起两列），纯聚合无 GROUP BY
 亦可。聚合查询（有聚合项或 GROUP BY）普通项只能是分组列，
 无 GROUP BY 不许普通项、SELECT * 不许分组，ORDER BY 只能
 指别名或分组列，未知列/坏形 prepare 即报错 1。分组按首次
@@ -319,6 +320,16 @@ INSERT INTO t [(col, ...)] SELECT col, ...|* FROM s
 一次后 DONE/ready=0（再 step 为 misuse 21），
 query_json 对其报错 1 且 out 槽清零；未知源/目标表列、
 arity 不符 prepare/query/exec 报错 1 且 out 槽清零）、
+sqlite 两列 GROUP BY（单元 29，interp 与 ASM 同语义：
+GROUP BY col[, col2] 至多两列，同列重复合法且第二键
+不拆组；两行须两键均分组等值才同组（NULL/NaN 每键位
+同值、int/real 数值等值、text/blob 同类字节等值），
+分组按首次出现序；普通项只能是任一分组列，ORDER BY
+指别名或任一分组列，与 WHERE/HAVING 两条件/ORDER BY
+两键/LIMIT 可组合，query_json/step_json 产分组真行。
+第三分组列、任一侧未知分组列、非分组普通项、SELECT *、
+尾逗号、DISTINCT、ORDER BY 非分组列均 prepare/query/
+exec 报错 1 且 out 槽清零）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

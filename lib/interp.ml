@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-28),
+(* Bounded in-memory sqlite engine (db segment units 5-29),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 4 columns, <= 16 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -486,13 +486,19 @@ type my_result = {
    each with an optional AS alias (the JSON key; without an
    alias a plain column keys by its table name and an
    aggregate by canonical text like count-star / sum(col) with
-   the argument as written).  [GROUP BY col] (single column)
-   may follow WHERE; an aggregate query (any aggregate item
-   or GROUP BY) allows plain items only for the group column
+   the argument as written).  [GROUP BY col[, col2]] (at
+   most two columns; the same column twice is legal and
+   the second key then never splits a group) may follow
+   WHERE; an aggregate query (any aggregate item
+   or GROUP BY) allows plain items only for a group column
    (none without GROUP BY, and SELECT * never groups), and
-   ORDER BY then names an alias or the group column.  Groups
+   ORDER BY then names an alias or a group column.  Groups
    come out in first-appearance order, NULL/NaN keys in one
-   group; a pure aggregate yields one row even over no rows,
+   group per key position (two rows group together only
+   when both keys are group-equal: NULL/NaN one value,
+   int/real numerically equal, text/blob bytewise within
+   their class); a pure aggregate yields one row even
+   over no rows,
    GROUP BY over no rows yields none.  COUNT-star counts rows,
    COUNT(col) skips NULL/NaN; SUM/AVG skip NULL/NaN, are NULL
    when nothing remains, AVG is real, SUM stays integer until
@@ -603,7 +609,7 @@ type sqlite_parsed =
                         * string list option * sqlite_where
   | Sq_select of bool * string * sqlite_item list option
                  * sqlite_where
-                 * string option * sqlite_having * sqlite_order
+                 * string list * sqlite_having * sqlite_order
                  * sqlite_limit * sqlite_limit
   | Sq_update of string * (string * sqlite_value) list * sqlite_where
   | Sq_delete of string * sqlite_where
@@ -1079,8 +1085,9 @@ let sq_parse (sql : string) : sqlite_parsed =
       let group =
         if accept_kw "GROUP" then begin
           expect_kw "BY";
-          Some (name ())
-        end else None
+          let g1 = name () in
+          if accept_char ',' then [ g1; name () ] else [ g1 ]
+        end else []
       in
       let having =
         if accept_kw "HAVING" then begin
@@ -1503,9 +1510,9 @@ let sq_validate db = function
              | Sq_item_agg _ -> true | Sq_item_col _ -> false
            in
            let agg_query =
-             group <> None || List.exists is_agg items
+             group <> [] || List.exists is_agg items
            in
-           if cols = None && group <> None then
+           if cols = None && group <> [] then
              raise (Sq_error 1);
            if distinct && agg_query then raise (Sq_error 1);
            (match having with
@@ -1522,11 +1529,11 @@ let sq_validate db = function
                 in
                 check_agg first;
                 Option.iter (fun (_, c) -> check_agg c) second);
-           (match group with
-            | Some g ->
+           List.iter
+             (fun g ->
                 if sq_col_index t g = None then
-                  raise (Sq_error 1)
-            | None -> ());
+                  raise (Sq_error 1))
+             group;
            List.iter
              (fun it ->
                 let check c =
@@ -1536,10 +1543,12 @@ let sq_validate db = function
                 match it with
                 | Sq_item_col (c, _) ->
                     check c;
-                    if agg_query then
-                      (match group with
-                       | Some g when sq_upper g = sq_upper c -> ()
-                       | _ -> raise (Sq_error 1))
+                    if agg_query
+                       && not
+                            (List.exists
+                               (fun g -> sq_upper g = sq_upper c)
+                               group)
+                    then raise (Sq_error 1)
                 | Sq_item_agg (Sq_count_star, _) -> ()
                 | Sq_item_agg
                     ((Sq_count c | Sq_sum c | Sq_min c
@@ -1563,9 +1572,8 @@ let sq_validate db = function
                       items
                   in
                   let group_hit =
-                    match group with
-                    | Some g -> sq_upper g = sq_upper c
-                    | None -> false
+                    List.exists
+                      (fun g -> sq_upper g = sq_upper c) group
                   in
                   if not (alias_hit || group_hit) then
                     raise (Sq_error 1)
@@ -1751,7 +1759,7 @@ let sq_select db binds = function
       let is_agg = function
         | Sq_item_agg _ -> true | Sq_item_col _ -> false
       in
-      let agg_query = group <> None || List.exists is_agg items in
+      let agg_query = group <> [] || List.exists is_agg items in
       let filtered =
         List.filter (sq_where_matches t binds where) t.sq_rows
       in
@@ -1868,17 +1876,21 @@ let sq_select db binds = function
              a single group even over no rows *)
           let groups =
             match group with
-            | None -> [ (Sq_null, filtered) ]
-            | Some g ->
-                let gi = col_idx g in
+            | [] -> [ ([], filtered) ]
+            | _ ->
+                let gis = List.map col_idx group in
                 List.fold_left
                   (fun acc row ->
-                     let key = List.nth row gi in
+                     let key =
+                       List.map (fun i -> List.nth row i) gis
+                     in
                      let rec place = function
                        | [] -> [ (key, [ row ]) ]
                        | (k, rows) :: rest ->
-                           if sq_sort_cmp k key = 0 then
-                             (k, rows @ [ row ]) :: rest
+                           if List.for_all2
+                                (fun a b -> sq_sort_cmp a b = 0)
+                                k key
+                           then (k, rows @ [ row ]) :: rest
                            else (k, rows) :: place rest
                      in
                      place acc)
@@ -1913,6 +1925,9 @@ let sq_select db binds = function
                          if is_or then a || b else a && b)
                   groups
           in
+          (* ORDER BY key source: >= 0 an item index (alias
+             hit, as before), < 0 a group key position
+             (-1 - pos) *)
           let order_items =
             List.map
               (fun (c, _) ->
@@ -1929,7 +1944,16 @@ let sq_select db binds = function
                             Some i
                         | _ -> find (i + 1) rest)
                  in
-                 find 0 items)
+                 match find 0 items with
+                 | Some i -> i
+                 | None ->
+                     let rec gfind i = function
+                       | [] -> -1
+                       | g :: rest ->
+                           if sq_upper g = sq_upper c then -1 - i
+                           else gfind (i + 1) rest
+                     in
+                     gfind 0 group)
               order
           in
           List.map
@@ -1937,15 +1961,23 @@ let sq_select db binds = function
                let out =
                  List.map
                    (function
-                     | Sq_item_col _ -> key
+                     | Sq_item_col (c, _) ->
+                         let rec gfind i = function
+                           | [] -> Sq_null
+                           | g :: rest ->
+                               if sq_upper g = sq_upper c then
+                                 List.nth key i
+                               else gfind (i + 1) rest
+                         in
+                         gfind 0 group
                      | Sq_item_agg (agg, _) -> agg_cell agg rows)
                    items
                in
                let okeys =
                  List.map
-                   (function
-                     | Some i -> List.nth out i
-                     | None -> key)
+                   (fun i ->
+                      if i >= 0 then List.nth out i
+                      else List.nth key (-1 - i))
                    order_items
                in
                (okeys, out))
