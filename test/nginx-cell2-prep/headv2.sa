@@ -19,6 +19,7 @@
 @const CTV = utf8:"9"
 @const DIGITS = utf8:"0123456789"
 @const NL = utf8:"\n"
+@const AHN = utf8:"X-Ahcl"
 
 #def HOST_LEN = 9
 
@@ -59,6 +60,8 @@ L_ENTRY:
     req2 = load req_slot+0 as ptr
     resp2_status = call @sa_http_server_resp_new_v2(req2, 204, &resp_slot)
     resp2 = load resp_slot+0 as ptr
+    d_ahcl2 = add &DIGITS, ahcl
+    ahx = call @sa_http_server_resp_add_header_v2(resp2, &AHN, 6, d_ahcl2, 1)
     head3 = call @sa_http_server_resp_send_head_v2(resp2, 0, 5000)
     d_head3 = add &DIGITS, head3
     b_head3 = load d_head3+0 as u8
@@ -74,6 +77,8 @@ L_ENTRY:
     !resp_status
     !ah1
     !ah2
+    e1 = mul head1, 16
+    exitc = add e1, head2
     !ahcl
     !head1
     !head2
@@ -85,4 +90,4 @@ L_ENTRY:
     !req
     !req2
     !server
-    return 0
+    return exitc

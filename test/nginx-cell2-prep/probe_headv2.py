@@ -49,3 +49,4 @@ def head(b):
 print("resp1 =>", head(out1))
 print("resp2-same-conn =>", head(out2) if out2 else "<empty>")
 print("stdout(digits ahcl,head1,head2 / head3) =>", stdout.decode("latin1").strip().replace("\n", " / "))
+print("exitcode(head1*16+head2) =>", p.returncode)
