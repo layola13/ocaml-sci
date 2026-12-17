@@ -1,0 +1,21 @@
+// Ordinary finite values: equality and both directions of ordering.
+@main() -> i32:
+entry:
+    same = fcmp_eq 1.5, 1.5
+    different = fcmp_ne 1.5, 2.0
+    below = fcmp_lt 1.5, 2.0
+    not_above = fcmp_le 1.5, 1.5
+    above = fcmp_gt 2.0, 1.5
+    not_below = fcmp_ge 2.0, 2.0
+    wrong_equal = fcmp_eq 1.5, 2.0
+    wrong_order = fcmp_lt 2.0, 1.5
+    equalities = and same, different
+    lower = and below, not_above
+    upper = and above, not_below
+    ordered = and lower, upper
+    expected = and equalities, ordered
+    unexpected = or wrong_equal, wrong_order
+    none_unexpected = xor unexpected, 1
+    correct = and expected, none_unexpected
+    status = sub 1, correct
+    return status

@@ -1652,6 +1652,32 @@ let native_f32_return_boundary () =
        (body "checked32")) || includes widened (body "wide64") then
     failwith "f32 success returns must round within their existing lanes; f64 must stay wide"
 
+let native_float_relations () =
+  let m = Flattener.parse_file "test/fixtures/native_float_relations/main.sa" in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec prefix expected actual =
+    match expected, actual with
+    | [], _ -> true
+    | x :: xs, y :: ys -> x = y && prefix xs ys
+    | _, [] -> false
+  in
+  let rec contains expected = function
+    | [] -> false
+    | _ :: rest as actual -> prefix expected actual || contains expected rest
+  in
+  (* Check the generated flag predicates, without constructing any
+     unordered floating-point input. SETcc leaves the flags intact. *)
+  let predicates =
+    [ ["sete al"; "setnp cl"; "and al, cl"];
+      ["setne al"; "setp cl"; "or al, cl"];
+      ["setb al"; "setnp cl"; "and al, cl"];
+      ["setbe al"; "setnp cl"; "and al, cl"];
+      ["seta al"]; ["setae al"] ]
+  in
+  if not (List.for_all (fun predicate ->
+    contains (["ucomisd xmm0, xmm1"] @ predicate @ ["movzx rax, al"]) lines) predicates) then
+    failwith "native floating relations must use the appropriate unordered policy"
+
 let decimal_exponent_in_mixed_call () =
   let source price = {|#def e1 = 2
 @remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
@@ -2764,6 +2790,7 @@ let () =
     | [_; "native-signed-power"] -> ("native-signed-power", native_signed_power)
     | [_; "native-f32-return-boundary"] ->
         ("native-f32-return-boundary", native_f32_return_boundary)
+    | [_; "native-float-relations"] -> ("native-float-relations", native_float_relations)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "signed-to-f32-rounds-at-conversion"] ->

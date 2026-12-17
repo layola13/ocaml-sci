@@ -526,6 +526,17 @@ let emit_op ctx ?lhs_at_use dst op a b c target_ty =
          | Op_fcmp_gt -> "a" | _ -> "ae"
        in
        emit ctx (Printf.sprintf "    set%s al" cc);
+       (* UCOMISD sets PF on an unordered relation, with CF and ZF both
+          set. Keep ordinary ordering, but only != is true on unordered.
+          The a/ae predicates already exclude that case. *)
+       (match op with
+        | Op_fcmp_eq | Op_fcmp_lt | Op_fcmp_le ->
+            emit ctx "    setnp cl";
+            emit ctx "    and al, cl"
+        | Op_fcmp_ne ->
+            emit ctx "    setp cl";
+            emit ctx "    or al, cl"
+        | _ -> ());
        emit ctx "    movzx rax, al";
        store_op ctx "rax" dst
    | Op_trunc ->
