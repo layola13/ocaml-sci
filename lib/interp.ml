@@ -382,21 +382,24 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5/6),
-   mirrored exactly by the ASM runtime in emit_asm.ml: one table
-   per db, <= 4 columns, <= 16 rows, table/column names <= 15
-   bytes, text/blob cells <= 31 bytes, SQL <= 255 bytes.
-   Statements: CREATE TABLE [IF NOT EXISTS] t (col [type words],
-   ...), INSERT INTO t VALUES (v, ...), SELECT *|col,... FROM t
-   [WHERE col = v], UPDATE t SET col = v[, ...] [WHERE col = v],
-   DELETE FROM t [WHERE col = v], DROP TABLE [IF EXISTS] t,
-   optional trailing semicolon.  Values: integer, real, 'text'
-   ('' escape), NULL, TRUE, FALSE, ? parameters (unbound = NULL).
-   WHERE is single-column equality only: int/real compare
-   numerically, text/blob bytewise within their own class (text
-   never equals blob), NULL never equals anything.  Anything
-   else (!=, <, AND/OR, JOIN, ...) is SQLITE_ERROR (1); a full
-   table is SQLITE_FULL (13); lifecycle misuse stays
+(* Bounded in-memory sqlite engine (db segment units 5/6/8),
+   mirrored exactly by the ASM runtime in emit_asm.ml: up to
+   two tables per db, each <= 4 columns, <= 16 rows, table/
+   column names <= 15 bytes, text/blob cells <= 31 bytes,
+   SQL <= 255 bytes.  Statements: CREATE TABLE [IF NOT
+   EXISTS] t (col [type words], ...), INSERT INTO t VALUES
+   (v, ...), SELECT *|col,... FROM t [WHERE col = v [AND
+   col = v]], UPDATE t SET col = v[, ...] [WHERE ...],
+   DELETE FROM t [WHERE ...], DROP TABLE [IF EXISTS] t,
+   optional trailing semicolon.  Values: integer, real,
+   'text' ('' escape), NULL, TRUE, FALSE, ? parameters
+   (unbound = NULL).  WHERE is one or two equality conditions
+   joined by AND (same or different columns): int/real
+   compare numerically, text/blob bytewise within their own
+   class (text never equals blob), NULL never equals
+   anything.  A third table, a third AND condition, and
+   anything else (!=, <, OR, JOIN, ...) is SQLITE_ERROR (1);
+   a full table is SQLITE_FULL (13); lifecycle misuse stays
    SQLITE_MISUSE (21).  No joins, indexes, transactions,
    persistence, or column-list INSERT in this slice. *)
 type sqlite_cell =
@@ -412,11 +415,12 @@ type sqlite_table = {
   mutable sq_rows : sqlite_cell list list;
 }
 
-type sqlite_db = { mutable sq_table : sqlite_table option }
+type sqlite_db = { mutable sq_tables : sqlite_table list }
 
 type sqlite_value = Sq_lit of sqlite_cell | Sq_param of int
 
-type sqlite_where = (string * sqlite_value) option
+(* 0, 1, or 2 equality conditions joined by AND. *)
+type sqlite_where = (string * sqlite_value) list
 
 type sqlite_parsed =
   | Sq_create of bool * string * string list
@@ -538,12 +542,16 @@ let sq_parse (sql : string) : sqlite_parsed =
     end
   in
   let opt_where () =
-    if accept_kw "WHERE" then begin
+    let cond () =
       let col = name () in
       expect_char '=';
       let v = value () in
-      Some (col, v)
-    end else None
+      (col, v)
+    in
+    if accept_kw "WHERE" then begin
+      let first = cond () in
+      if accept_kw "AND" then [ first; cond () ] else [ first ]
+    end else []
   in
   let stmt =
     let kw = sq_upper (ident ()) in
@@ -642,9 +650,8 @@ let sq_parse (sql : string) : sqlite_parsed =
   stmt
 
 let sq_table_of db tname =
-  match db.sq_table with
-  | Some t when sq_upper t.sq_name = sq_upper tname -> Some t
-  | _ -> None
+  List.find_opt
+    (fun t -> sq_upper t.sq_name = sq_upper tname) db.sq_tables
 
 let sq_col_index t col =
   let rec go i = function
@@ -675,11 +682,17 @@ let sq_cell_eq a b =
   | _ -> false
 
 let sq_where_matches t binds where row =
-  match where with
-  | None -> true
-  | Some (col, v) ->
-      let i = Option.get (sq_col_index t col) in
-      sq_cell_eq (List.nth row i) (sq_resolve binds v)
+  List.for_all
+    (fun (col, v) ->
+       let i = Option.get (sq_col_index t col) in
+       sq_cell_eq (List.nth row i) (sq_resolve binds v))
+    where
+
+let sq_validate_where t where =
+  List.iter
+    (fun (c, _) ->
+       if sq_col_index t c = None then raise (Sq_error 1))
+    where
 
 (* Reference validation shared by prepare/exec/query/step:
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
@@ -704,10 +717,7 @@ let sq_validate db = function
                      if sq_col_index t c = None then
                        raise (Sq_error 1))
                   cs);
-           (match where with
-            | Some (c, _) when sq_col_index t c = None ->
-                raise (Sq_error 1)
-            | _ -> ()))
+           sq_validate_where t where)
   | Sq_update (tname, sets, where) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
@@ -716,33 +726,31 @@ let sq_validate db = function
              (fun (c, _) ->
                 if sq_col_index t c = None then raise (Sq_error 1))
              sets;
-           (match where with
-            | Some (c, _) when sq_col_index t c = None ->
-                raise (Sq_error 1)
-            | _ -> ()))
+           sq_validate_where t where)
   | Sq_delete (tname, where) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
-       | Some t ->
-           (match where with
-            | Some (c, _) when sq_col_index t c = None ->
-                raise (Sq_error 1)
-            | _ -> ()))
+       | Some t -> sq_validate_where t where)
 
 (* Execute a non-SELECT statement; returns unit or raises Sq_error. *)
 let sq_execute db binds = function
   | Sq_create (if_not_exists, tname, cols) ->
-      (match db.sq_table with
-       | Some t ->
-           if sq_upper t.sq_name = sq_upper tname && if_not_exists
-           then ()
-           else raise (Sq_error 1)
+      (match sq_table_of db tname with
+       | Some _ ->
+           if not if_not_exists then raise (Sq_error 1)
        | None ->
-           db.sq_table <-
-             Some { sq_name = tname; sq_cols = cols; sq_rows = [] })
+           if List.length db.sq_tables >= 2 then
+             raise (Sq_error 1);
+           db.sq_tables <-
+             db.sq_tables
+             @ [ { sq_name = tname; sq_cols = cols; sq_rows = [] } ])
   | Sq_drop (if_exists, tname) ->
       (match sq_table_of db tname with
-       | Some _ -> db.sq_table <- None
+       | Some _ ->
+           db.sq_tables <-
+             List.filter
+               (fun t -> sq_upper t.sq_name <> sq_upper tname)
+               db.sq_tables
        | None -> if not if_exists then raise (Sq_error 1))
   | Sq_insert (tname, vals) as stmt ->
       sq_validate db stmt;
@@ -19480,7 +19488,7 @@ and call_builtin it name args =
       else begin
         let h = !(it.next_handle) in
         incr it.next_handle;
-        Hashtbl.replace it.sqlite_dbs h { sq_table = None };
+        Hashtbl.replace it.sqlite_dbs h { sq_tables = [] };
         mem_store it (need 2) U64 (VInt (Int64.of_int h));
         VInt 0L
       end

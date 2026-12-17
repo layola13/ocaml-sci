@@ -75,7 +75,7 @@ sqlite3_prepare 与门面 db 句柄打通（单元 4，interp 与 ASM
 同语义：prepare 校验活门面 db 句柄，未知/已关/NULL db
 误用=21 且 out 槽清零，空 SQL 活 db 仍空语句 OK）、
 sqlite 真引擎最小切片（单元 5，interp 与 ASM 同语义有界：
-每 db 一表、≤4 列、≤16 行、名 ≤15B、文本/blob ≤31B、
+每 db 一表（单元 8 起两表）、≤4 列、≤16 行、名 ≤15B、文本/blob ≤31B、
 SQL ≤255B；CREATE TABLE [IF NOT EXISTS]、INSERT INTO t
 VALUES 单行、SELECT *|列名 FROM t、DROP TABLE [IF EXISTS]，
 值 int/real/'text'/NULL/TRUE/FALSE/? 绑定；exec 真执行、
@@ -87,8 +87,8 @@ sqlite WHERE 等值 + UPDATE/DELETE（单元 6，interp 与 ASM
 同语义：SELECT/UPDATE/DELETE 可带单列 WHERE col = v，
 UPDATE t SET col = v[, ...] 至多 4 个赋值、DELETE [FROM] t；
 等值口径 int/real 数值比、text/blob 同类字节比、NULL 永不
-相等，WHERE/SET 未知列 prepare 即报错 1，!=/</AND/OR/JOIN
-等不支持形明确报错 1；exec 真执行、query_json 带 WHERE 产
+相等，WHERE/SET 未知列 prepare 即报错 1，!=/</OR/JOIN
+等不支持形明确报错 1（AND 见单元 8）；exec 真执行、query_json 带 WHERE 产
 过滤真行、prepare+bind+step 执行一次 ready=0）、
 pg/mysql 边界加固（单元 7，interp 与 ASM 同语义：连接串
 host/user/password/database 各 ≤4096B、SQL ≤60000B、bind
@@ -99,6 +99,12 @@ mysql=-22），不截断、不越界读；未知/已关句柄与超大
 回 0/哨兵）；pg 结果访问未知句柄=2、活连接无结果=3；
 mysql prepare SQL 含 NUL 与 query 同拒；ASM 槽满
 pg=5、mysql=-12（no memory））、
+sqlite 第二张表 + WHERE AND（单元 8，interp 与 ASM
+同语义：每 db 至多两表、各自 ≤4 列 ≤16 行，第三张
+CREATE 报错 1，DROP 一张不影响另一张且释放槽位，
+close 丢两表；SELECT/UPDATE/DELETE 的 WHERE 可带
+col = v AND col = v 两条件（同列或异列、字面量或 ?
+参数顺序绑定），第三个 AND 或第二条件未知列报错 1）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
