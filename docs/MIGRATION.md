@@ -75,7 +75,7 @@ sqlite3_prepare 与门面 db 句柄打通（单元 4，interp 与 ASM
 同语义：prepare 校验活门面 db 句柄，未知/已关/NULL db
 误用=21 且 out 槽清零，空 SQL 活 db 仍空语句 OK）、
 sqlite 真引擎最小切片（单元 5，interp 与 ASM 同语义有界：
-每 db 一表（单元 8 起两表）、≤4 列、≤16 行、名 ≤15B、文本/blob ≤31B、
+每 db 一表（单元 8 起两表、单元 20 起四表）、≤4 列、≤16 行、名 ≤15B、文本/blob ≤31B、
 SQL ≤255B；CREATE TABLE [IF NOT EXISTS]、INSERT INTO t
 VALUES 单行（单元 10 起列清单 + 多行）、SELECT *|列名 FROM t、DROP TABLE [IF EXISTS]，
 值 int/real/'text'/NULL/TRUE/FALSE/? 绑定；exec 真执行、
@@ -101,9 +101,10 @@ mysql=-22），不截断、不越界读；未知/已关句柄与超大
 mysql prepare SQL 含 NUL 与 query 同拒；ASM 槽满
 pg=5、mysql=-12（no memory））、
 sqlite 第二张表 + WHERE AND（单元 8，interp 与 ASM
-同语义：每 db 至多两表、各自 ≤4 列 ≤16 行，第三张
-CREATE 报错 1，DROP 一张不影响另一张且释放槽位，
-close 丢两表；SELECT/UPDATE/DELETE 的 WHERE 可带
+同语义：每 db 至多两表（单元 20 起四表）、各自 ≤4 列
+≤16 行，第三张 CREATE 当时报错 1（单元 20 起第五张才
+报错），DROP 一张不影响另一张且释放槽位，
+close 丢全部表；SELECT/UPDATE/DELETE 的 WHERE 可带
 col = v AND col = v 两条件（同列或异列、字面量或 ?
 参数顺序绑定），第三个 AND 或第二条件未知列报错 1）、
 sqlite WHERE 比较算子（单元 9，interp 与 ASM 同语义：
@@ -215,6 +216,15 @@ pattern 在 prepare 时、? pattern 在 step/query/exec
 本切片不转，明记偏离）。缺 pattern、ESCAPE 非单字节
 字面量（含 ESCAPE ?）、未知列、第三条件均
 prepare/query/exec 报错 1 且 out 槽清零）、
+sqlite 四张表扩容（单元 20，interp 与 ASM 同语义：
+每 db 至多四表、各自 ≤4 列 ≤16 行，第五张 CREATE
+报错 SQLITE_ERROR 1，表满时 CREATE IF NOT EXISTS 已有
+表仍为 0、同名重复 CREATE 仍报错 1；DROP 一张释放
+槽位可再建新表且不影响其余表，close 丢四表；
+CREATE/DROP/INSERT/SELECT/UPDATE/DELETE 对第三、四张
+表全功能，WHERE/聚合/prepare+bind+step 同口径；
+ASM 每 db 步长 8192→16384（四 4096 表槽）、
+sa_sqlite_dbs .bss 131072→262144，scratch 布局不变）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

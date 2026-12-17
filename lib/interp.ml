@@ -382,9 +382,9 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5/6/8/9/10/11/12/13),
+(* Bounded in-memory sqlite engine (db segment units 5-20),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
-   two tables per db, each <= 4 columns, <= 16 rows, table/
+   four tables per db, each <= 4 columns, <= 16 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
    SQL <= 255 bytes.  Statements: CREATE TABLE [IF NOT
    EXISTS] t (col [type words], ...), INSERT INTO t
@@ -473,7 +473,7 @@ type my_result = {
    before ORDER BY/LIMIT; DISTINCT with an aggregate item,
    GROUP BY, or HAVING, COUNT(DISTINCT col), and ORDER BY
    a column outside the result are SQLITE_ERROR.
-   A third table, a
+   A fifth table, a
    third WHERE condition, and anything else (JOIN, ...)
    is SQLITE_ERROR (1);
    a full table is SQLITE_FULL (13); lifecycle misuse stays
@@ -1293,7 +1293,7 @@ let sq_execute db binds = function
        | Some _ ->
            if not if_not_exists then raise (Sq_error 1)
        | None ->
-           if List.length db.sq_tables >= 2 then
+           if List.length db.sq_tables >= 4 then
              raise (Sq_error 1);
            db.sq_tables <-
              db.sq_tables
