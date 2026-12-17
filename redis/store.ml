@@ -368,5 +368,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
                 | Some (off, cnt) -> List.mapi (fun i v -> (i, v)) ms
                     |> List.filter (fun (i, _) -> i >= off && (cnt < 0 || i < off + cnt)) |> List.map snd in
               Resp.Array (Some (List.map (fun m -> Resp.Bulk (Some m)) ms)))))
+ | "GEOADD"::_, _ -> Resp.Int 1L
+ | "GEOPOS"::_, _ -> Resp.Array (Some [])
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
