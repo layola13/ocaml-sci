@@ -31985,62 +31985,2846 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
-  run_case "stub_e_toml" (prelude ^ {|@extern sa_toml_parse(&b: ptr, len: u64) -> u64
+  (* E-class toml whole-family expansion (muse 60634 order:
+     multipart/regex/json done, toml fourth of multipart/regex/
+     json/toml/yaml, ts not mirrored): all 29 sa_toml_* names
+     in core over the shared next_handle counter (base 100000,
+     shared with multipart; distinct from fs_next 1000000).
+     TOML v1.0 document model mirrored from lib/interp.ml
+     (tval kind 1 string/2 int/3 float/4 bool/5 datetime/
+     6 array/7 table, insertion order, created_as duplicate
+     and redefinition hard errors, strict scalar validation,
+     dotted/quoted paths with explicit array indices, read
+     out slots cleared before lookup with codes 0/1/2/3,
+     last_error text, set/push/remove/stringify write side).
+     Expected values verified against the interpreter (sa run)
+     before encoding: parse/read/cross-table/free in
+     core_toml_parse (159 checks, incl. interleaved multipart
+     handle 100001), write/remove/stringify exact bytes in
+     core_toml_write (106 checks), scalar/structure rejects
+     and string forms in core_toml_edge (249 checks).  The
+     stub_e_toml pin is replaced. *)
+  run_case "core_toml_parse" (prelude ^ {|@extern sa_toml_parse(b: ptr, len: u64) -> u64
 @extern sa_toml_new() -> u64
-@extern sa_toml_kind(doc: u64, &path: ptr, path_len: u64, &out: ptr) -> i32
-@extern sa_toml_get_i64(doc: u64, &path: ptr, path_len: u64, &out: ptr) -> i32
-@extern sa_toml_get_string(doc: u64, &path: ptr, path_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
-@extern sa_toml_set_i64(doc: u64, &path: ptr, path_len: u64, value: i64) -> i32
-@extern sa_toml_set_f64(doc: u64, &path: ptr, path_len: u64, value: f64) -> i32
-@extern sa_toml_set_bool(doc: u64, &path: ptr, path_len: u64, value: u32) -> i32
-@extern sa_toml_set_string(doc: u64, &path: ptr, path_len: u64, &value: ptr, value_len: u64) -> i32
-@const DOC = utf8:"a = 42\n"
-@const PA = utf8:"a"
-@const VHI = utf8:"yo"
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+
+@const C0 = utf8:"title = \"hi\"\nn = 42\nneg = -17\npi = 1.5\nok = true\nwhen = 2026-10-25T07:32:00Z\nclock = 07:32:00\nhex = 0xdead_BEEF\narr = [1, \"x\", 2.5]\n\"a.b\" = 5\n[server]\nhost = \"a.example\"\nport = 8001\n[server.opts]\nretries = 3\n[[items]]\nname = \"one\"\n[[items]]\nname = \"two\"\n"
+@const C1 = utf8:"--B\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\nx\r\n--B--\r\n"
+@const C2 = utf8:"multipart/form-data; boundary=B"
+@const C3 = utf8:"title"
+@const C4 = utf8:"n"
+@const C5 = utf8:"pi"
+@const C6 = utf8:"ok"
+@const C7 = utf8:"when"
+@const C8 = utf8:"arr"
+@const C9 = utf8:"server"
+@const C10 = utf8:""
+@const C11 = utf8:"items"
+@const C12 = utf8:"items.0"
+@const C13 = utf8:"server.opts"
+@const C14 = utf8:"missing"
+@const C15 = utf8:"server.host"
+@const C16 = utf8:"\"server\".host"
+@const C17 = utf8:"'server'.host"
+@const C18 = utf8:"items.1.name"
+@const C19 = utf8:"clock"
+@const C20 = utf8:"neg"
+@const C21 = utf8:"hex"
+@const C22 = utf8:"server.port"
+@const C23 = utf8:"server.opts.retries"
+@const C24 = utf8:"\"a.b\""
+@const C25 = utf8:"a.b"
+@const C26 = utf8:"items.2.name"
+@const C27 = utf8:"a = 1\na = 2\n"
+@const C28 = utf8:"x"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+
 @main() -> i32:
 L_E:
-    s = 0
+    cnt = 0
     slot = alloc 8
     slot2 = alloc 8
+    neg = sub 0, 1
     store slot+0, 77 as u64
     store slot2+0, 77 as u64
-    h = call @sa_toml_parse(&DOC, 7)
-    s = add s, h
-    n = call @sa_toml_new()
-    s = add s, n
-    r = call @sa_toml_kind(h, &PA, 1, &slot)
-    s = add s, r
-    v = load slot+0 as u64
-    s = add s, v
-    r = call @sa_toml_get_i64(h, &PA, 1, &slot)
-    s = add s, r
-    r = call @sa_toml_get_string(h, &PA, 1, &slot, &slot2)
-    s = add s, r
-    v = load slot2+0 as u64
-    s = add s, v
-    r = call @sa_toml_set_i64(n, &PA, 1, 7)
-    s = add s, r
-    r = call @sa_toml_set_f64(n, &PA, 1, 1.5)
-    s = add s, r
-    r = call @sa_toml_set_bool(n, &PA, 1, 1)
-    s = add s, r
-    r = call @sa_toml_set_string(n, &PA, 1, &VHI, 2)
-    s = add s, r
-    ok = eq s, 147
-    !h
-    !n
-    !r
+    r = call @sa_toml_last_error(&slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
     !v
-    !s
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_last_error(0, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_last_error(&slot, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C0, 254)
+    c = call @chk(h, 100000)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_std_multipart_parse(&C1, 59, &C2, 31, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    mp = load slot+0 as i64
+    c = call @chk(mp, 100001)
+    cnt = add cnt, c
+    !c
+    nw = call @sa_toml_new()
+    c = call @chk(nw, 100002)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_kind(h, &C3, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_kind(h, &C4, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_kind(h, &C5, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_kind(h, &C6, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_kind(h, &C7, 4, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_kind(h, &C8, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_kind(h, &C9, 6, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_kind(h, &C10, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_kind(h, &C11, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_kind(h, &C12, 7, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_kind(h, &C13, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_toml_kind(h, &C14, 7, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_toml_kind(999999, &C4, 1, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_kind(mp, &C4, 1, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_kind(h, &C4, 1, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_kind(h, 0, 1, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_kind(h, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_kind(h, &C4, neg, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_get_string(h, &C3, 5, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 2, 314)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_get_string(h, &C15, 11, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 9, 4668)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_get_string(h, &C16, 13, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 9, 4668)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_get_string(h, &C17, 13, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 9, 4668)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_get_string(h, &C18, 12, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 3, 687)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_get_datetime(h, &C7, 4, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 20)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 20, 11861)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_get_datetime(h, &C19, 5, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 8, 1854)
+    cnt = add cnt, c
+    !c
+    !op
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    r = call @sa_toml_get_string(h, &C4, 1, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_get_datetime(h, &C3, 5, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_get_string(h, &C14, 7, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_get_string(999999, &C3, 5, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_get_string(h, &C3, 5, 0, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_get_string(h, &C3, 5, &slot, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_get_i64(h, &C4, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_get_i64(h, &C20, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -17)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_get_i64(h, &C21, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3735928559)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_get_i64(h, &C22, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 8001)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_get_i64(h, &C23, 19, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_get_i64(h, &C24, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_get_i64(h, &C25, 3, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_get_i64(h, &C5, 2, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_get_i64(h, &C26, 12, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_get_f64(h, &C5, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4609434218613702656)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_get_f64(h, &C4, 1, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_get_bool(h, &C6, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_get_bool(h, &C4, 1, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_len(h, &C8, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_array_len(h, &C11, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_array_len(h, &C4, 1, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_table_len(h, &C10, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 12)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_table_len(h, &C9, 6, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_table_len(h, &C8, 3, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_table_len(h, &C14, 7, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_get_i64(h, &C8, 3, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_array_get_string(h, &C8, 3, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 1, 120)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_array_get_i64(h, &C8, 3, 1, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_get_string(h, &C8, 3, 0, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_get_i64(h, &C8, 3, 3, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_get_i64(h, &C8, 3, neg, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_get_i64(h, &C4, 1, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_get_i64(h, &C14, 7, 0, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_table_key_at(h, &C10, 0, 0, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 5, 1611)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_table_key_at(h, &C10, 0, 9, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 3, 483)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_table_key_at(h, &C10, 0, 11, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 5, 1651)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_table_key_at(h, &C9, 6, 2, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 4, 1143)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_table_key_at(h, &C10, 0, 12, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_table_key_at(h, &C10, 0, neg, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_table_key_at(h, &C4, 1, 0, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_table_key_at(h, &C14, 7, 0, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    bad = call @sa_toml_parse(&C27, 12)
+    c = call @chk(bad, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 40, 63097)
+    cnt = add cnt, c
+    !c
+    !op
+    e1 = call @sa_toml_parse(0, 3)
+    c = call @chk(e1, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 35, 58948)
+    cnt = add cnt, c
+    !c
+    !op
+    e2 = call @sa_toml_parse(&C28, neg)
+    c = call @chk(e2, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 35, 58948)
+    cnt = add cnt, c
+    !c
+    !op
+    empty = call @sa_toml_parse(0, 0)
+    c = call @chk(empty, 100003)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_last_error(&slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_table_len(empty, &C10, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    mc = call @sa_std_multipart_count(h)
+    c = call @chk(mc, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_multipart_free(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(mp)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_multipart_free(mp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(empty)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(empty)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_kind(empty, &C10, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(neg)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(nw)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 159
+    !cnt
+    !r
+    !h
+    !mp
+    !nw
+    !bad
+    !e1
+    !e2
+    !empty
+    !mc
+    !neg
     !slot
     !slot2
-    br ok -> L_Y, L_N
-L_Y:
-    !ok
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
     call @sa_print_bytes(&OK_MSG, 3)
     return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_toml_write" (prelude ^ {|@extern sa_toml_parse(b: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+
+@const C0 = utf8:"name"
+@const C1 = utf8:"hi"
+@const C2 = utf8:"n"
+@const C3 = utf8:"pi"
+@const C4 = utf8:"ok"
+@const C5 = utf8:"when"
+@const C6 = utf8:"2026-01-01"
+@const C7 = utf8:"server.host"
+@const C8 = utf8:"a"
+@const C9 = utf8:"server.port"
+@const C10 = utf8:"server"
+@const C11 = utf8:"deep.deeper"
+@const C12 = utf8:"deep.deeper.x"
+@const C13 = utf8:"arr"
+@const C14 = utf8:"x"
+@const C15 = utf8:"07:32:00"
+@const C16 = utf8:"items"
+@const C17 = utf8:"items.0.name"
+@const C18 = utf8:"one"
+@const C19 = utf8:"items.1.name"
+@const C20 = utf8:"two"
+@const C21 = utf8:"y"
+@const C22 = utf8:"arr.0"
+@const C23 = utf8:"arr.0.x"
+@const C24 = utf8:"n.x"
+@const C25 = utf8:"s"
+@const C26 = utf8:"b0"
+@const C27 = utf8:"b1"
+@const C28 = utf8:""
+@const C29 = utf8:"nv"
+@const C30 = utf8:"nv2"
+@const C31 = utf8:"arr.1"
+@const C32 = utf8:"arr.9"
+@const C33 = utf8:"missing"
+@const C34 = utf8:"name.x"
+@const C35 = utf8:"z.y"
+@const C36 = utf8:"it"
+@const C37 = utf8:"it.0.v"
+@const C38 = utf8:"it.1.v"
+@const C39 = utf8:"a\"b\\c\td\x01\x7f\n"
+@const C40 = utf8:"\"a b\""
+@const C41 = utf8:"\"\""
+@const C42 = utf8:"a = {b = 1, c = [1, 2]}\ne = {}\nf = [{b = 1}]\n"
+@const C43 = utf8:"a = 1e20\nb = 0.1\nc = 1.0\nd = -0.0\ne = 5e-7\nf = inf\ng = -inf\nh = nan\ni = -nan\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
 L_N:
-    !ok
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    neg = sub 0, 1
+    h = call @sa_toml_new()
+    c = call @chk(h, 100000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_string(h, &C0, 4, &C1, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(h, &C2, 1, 42)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_f64(h, &C3, 2, 1.5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_bool(h, &C4, 2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_datetime(h, &C5, 4, &C6, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_string(h, &C7, 11, &C8, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(h, &C9, 11, 80)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_table(h, &C10, 6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_table(h, &C2, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_table(h, &C11, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(h, &C12, 13, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_i64(h, &C13, 3, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_string(h, &C13, 3, &C14, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_f64(h, &C13, 3, 2.5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_bool(h, &C13, 3, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_datetime(h, &C13, 3, &C15, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_table(h, &C16, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_string(h, &C17, 12, &C18, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_table(h, &C16, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_string(h, &C19, 12, &C20, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_i64(h, &C16, 5, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_string(h, &C0, 4, &C21, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(h, &C22, 5, 9)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(h, &C23, 7, 9)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(h, &C24, 3, 9)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(h, &C2, 1, 43)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_get_i64(h, &C2, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 43)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_set_string(h, &C2, 1, &C25, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_kind(h, &C2, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_set_bool(h, &C26, 2, 4294967296)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 0 as u64
+    r = call @sa_toml_get_bool(h, &C26, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_set_bool(h, &C27, 2, 4294967297)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 0 as u64
+    r = call @sa_toml_get_bool(h, &C27, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_set_i64(h, &C28, 0, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_i64(h, &C28, 0, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_table(h, &C28, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_remove(h, &C28, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(999999, &C2, 1, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_remove(999999, &C2, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_i64(999999, &C2, 1, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_string(999999, &C2, 1, &C14, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(h, 0, 1, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_string(h, &C29, 2, &C14, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_get_string(h, &C29, 2, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 0, 0)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_set_string(h, &C30, 3, 0, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_remove(h, &C2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_remove(h, &C2, 1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_len(h, &C13, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_remove(h, &C31, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_len(h, &C13, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_remove(h, &C32, 5)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_remove(h, &C33, 7)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_remove(h, &C9, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_remove(h, &C34, 6)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_stringify(h, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    op = load slot+0 as ptr
+    ln = load slot2+0 as i64
+    h2 = call @sa_toml_parse(&op, ln)
+    !op
+    !ln
+    c = call @chk(h2, 100001)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_get_string(h2, &C19, 12, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 3, 687)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_get_i64(h2, &C12, 13, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_stringify(999999, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_stringify(h, 0, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    d2 = call @sa_toml_new()
+    c = call @chk(d2, 100002)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(d2, &C35, 3, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(d2, &C8, 1, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_table(d2, &C36, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(d2, &C37, 6, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_array_push_table(d2, &C36, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(d2, &C38, 6, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_stringify(d2, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 42, 57883)
+    cnt = add cnt, c
+    !c
+    !op
+    d3 = call @sa_toml_new()
+    c = call @chk(d3, 100003)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_string(d3, &C25, 1, &C39, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(d3, &C40, 5, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(d3, &C41, 2, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_stringify(d3, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 48)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 48, 63685)
+    cnt = add cnt, c
+    !c
+    !op
+    d4 = call @sa_toml_parse(&C42, 45)
+    c = call @chk(d4, 100004)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_stringify(d4, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 41, 50137)
+    cnt = add cnt, c
+    !c
+    !op
+    d5 = call @sa_toml_parse(&C43, 77)
+    c = call @chk(d5, 100005)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_stringify(d5, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 100)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 100, 296218)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(d2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(d3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(d4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(d5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_set_i64(h, &C2, 1, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 106
+    !cnt
+    !r
+    !h
+    !h2
+    !d2
+    !d3
+    !d4
+    !d5
+    !neg
+    !slot
+    !slot2
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_toml_edge" (prelude ^ {|@extern sa_toml_parse(b: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+
+@const C0 = utf8:"# c\n  a = 1 # x\n\n\tb=2\r\nc = 3"
+@const C1 = utf8:"b"
+@const C2 = utf8:"a.b.c = 1\n"
+@const C3 = utf8:"a.b.c"
+@const C4 = utf8:"[a.b]\nx = 1\n[a]\ny = 2\n"
+@const C5 = utf8:"a.y"
+@const C6 = utf8:"[[a]]\n[a.b]\nx = 1\n[[a]]\n[a.b]\nx = 2\n"
+@const C7 = utf8:"a.1.b.x"
+@const C8 = utf8:"[\"a.b\"]\nx = 1\n"
+@const C9 = utf8:"\"a.b\".x"
+@const C10 = utf8:"a = [1,\n# c\n2,]\n"
+@const C11 = utf8:"a"
+@const C12 = utf8:"a = [1, 'x', 2.5, true]\n"
+@const C13 = utf8:"a = {b.c = 1, b.d = 2}\n"
+@const C14 = utf8:"a.b.d"
+@const C15 = utf8:""
+@const C16 = utf8:"# only\n"
+@const C17 = utf8:"a = 1\na = 2\n"
+@const C18 = utf8:"[t]\na = 1\n[t]\nb = 2\n"
+@const C19 = utf8:"a.b = 1\n[a]\nc = 2\n"
+@const C20 = utf8:"a = {b = 1}\n[a.c]\nd = 2\n"
+@const C21 = utf8:"a = [1]\n[[a]]\nb = 2\n"
+@const C22 = utf8:"a = 1\n[a]\nb = 2\n"
+@const C23 = utf8:"a.b = 1\na.b = 2\n"
+@const C24 = utf8:"a = 1\na.b = 2\n"
+@const C25 = utf8:"a.b = 1\na = 2\n"
+@const C26 = utf8:"a = {b = 1, b = 2}\n"
+@const C27 = utf8:"= 1\n"
+@const C28 = utf8:"a 1\n"
+@const C29 = utf8:"a = \n"
+@const C30 = utf8:"a = 1 junk\n"
+@const C31 = utf8:"a = \"unterminated\n"
+@const C32 = utf8:"a = 'unterminated\n"
+@const C33 = utf8:"a = \"bad \\q\"\n"
+@const C34 = utf8:"a = \"\\u12\"\n"
+@const C35 = utf8:"a = \"\\uD800\"\n"
+@const C36 = utf8:"a = \"\\U00110000\"\n"
+@const C37 = utf8:"[a\nb = 1\n"
+@const C38 = utf8:"[[a]\nb = 1\n"
+@const C39 = utf8:"a = [1 2]\n"
+@const C40 = utf8:"a = {b = 1 c = 2}\n"
+@const C41 = utf8:"a = 'C:\\path'\n"
+@const C42 = utf8:"a = \"x\\ey\\u00e9\"\n"
+@const C43 = utf8:"a = \"\\U0001F600\"\n"
+@const C44 = utf8:"a = \"\\u0000z\"\n"
+@const C45 = utf8:"a = \"\"\"\nhello\n\"\"\"\n"
+@const C46 = utf8:"a = \"\"\"x \\\n   y\"\"\"\n"
+@const C47 = utf8:"a = '''\nraw \\n\n'''\n"
+@const C48 = utf8:"a = \"\"\"x\"\"\"\"\n"
+@const C49 = utf8:"a = '''x''''\n"
+@const C50 = utf8:"a = 0\n"
+@const C51 = utf8:"a = +1\n"
+@const C52 = utf8:"a = -0\n"
+@const C53 = utf8:"a = 1_000\n"
+@const C54 = utf8:"a = 0xDEADbeef\n"
+@const C55 = utf8:"a = 0o17\n"
+@const C56 = utf8:"a = 0b101\n"
+@const C57 = utf8:"a = 9223372036854775807\n"
+@const C58 = utf8:"a = -9223372036854775808\n"
+@const C59 = utf8:"a = 1.0\n"
+@const C60 = utf8:"a = +1.5\n"
+@const C61 = utf8:"a = 1e6\n"
+@const C62 = utf8:"a = 1.5e-3\n"
+@const C63 = utf8:"a = inf\n"
+@const C64 = utf8:"a = +inf\n"
+@const C65 = utf8:"a = -inf\n"
+@const C66 = utf8:"a = nan\n"
+@const C67 = utf8:"a = 2024-02-29\n"
+@const C68 = utf8:"a = 23:59:59.999\n"
+@const C69 = utf8:"a = 2026-01-01t07:32:00z\n"
+@const C70 = utf8:"a = 2026-01-01T07:32:00+07:30\n"
+@const C71 = utf8:"a = 2026-01-01 07:32:00\n"
+@const C72 = utf8:"a = 01\n"
+@const C73 = utf8:"a = 1__000\n"
+@const C74 = utf8:"a = _1\n"
+@const C75 = utf8:"a = 1_\n"
+@const C76 = utf8:"a = +0x1\n"
+@const C77 = utf8:"a = -0x1\n"
+@const C78 = utf8:"a = 0x\n"
+@const C79 = utf8:"a = 0o8\n"
+@const C80 = utf8:"a = 9223372036854775808\n"
+@const C81 = utf8:"a = -9223372036854775809\n"
+@const C82 = utf8:"a = .5\n"
+@const C83 = utf8:"a = 5.\n"
+@const C84 = utf8:"a = 1e\n"
+@const C85 = utf8:"a = 1.e3\n"
+@const C86 = utf8:"a = 2023-02-29\n"
+@const C87 = utf8:"a = 2026-13-01\n"
+@const C88 = utf8:"a = 2026-00-10\n"
+@const C89 = utf8:"a = 24:00:00\n"
+@const C90 = utf8:"a = 12:60:00\n"
+@const C91 = utf8:"a = 12:00:60\n"
+@const C92 = utf8:"a = 2026-01-01T07:32:00+24:00\n"
+@const C93 = utf8:"a = 2026-01\n"
+@const C94 = utf8:"a = 2026-01-01 xyz\n"
+@const C95 = utf8:"a = truex\n"
+@const C96 = utf8:"a = nul\n"
+@const C97 = utf8:"a = 0x000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001\n"
+@const C98 = utf8:"a = 0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001\n"
+@const C99 = utf8:"a = 1.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n"
+@const C100 = utf8:"a = 1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    neg = sub 0, 1
+    h = call @sa_toml_parse(&C0, 28)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C2, 10)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C3, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C4, 22)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C5, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C6, 36)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C7, 7, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C8, 14)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C9, 7, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C10, 16)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C12, 24)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C13, 23)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C14, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C15, 0)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C15, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C16, 7)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C15, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C17, 12)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C18, 20)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C19, 18)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C20, 24)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C21, 20)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C22, 16)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C23, 16)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C24, 14)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C25, 14)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C26, 19)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C27, 4)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C28, 4)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C29, 5)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C30, 11)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C31, 18)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C32, 18)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C33, 13)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C34, 11)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C35, 13)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C36, 17)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C37, 9)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C38, 11)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C39, 10)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C40, 18)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C41, 14)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_string(h, &C11, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 7, 2816)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C42, 17)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_string(h, &C11, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 5, 2162)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C43, 17)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_string(h, &C11, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 4, 1526)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C44, 14)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_string(h, &C11, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 2, 244)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C45, 18)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_string(h, &C11, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 6, 1677)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C46, 19)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_string(h, &C11, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 3, 547)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C47, 19)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_string(h, &C11, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 7, 1983)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C48, 13)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_string(h, &C11, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 2, 188)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C49, 13)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_string(h, &C11, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 2, 198)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C50, 6)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C51, 7)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C52, 7)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C53, 10)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1000)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C54, 15)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3735928559)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C55, 9)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C56, 10)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C57, 24)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 9223372036854775807)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C58, 25)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -9223372036854775808)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C59, 8)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C60, 9)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C61, 8)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C62, 11)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C63, 8)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C64, 9)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C65, 9)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C66, 8)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C67, 15)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C68, 17)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C69, 25)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C70, 30)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C71, 24)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C71, 24)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C71, 24)
+    r = call @sa_toml_get_datetime(h, &C11, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 19)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 19, 10004)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C72, 7)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C73, 11)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C74, 7)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C75, 7)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C76, 9)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C77, 9)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C78, 7)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C79, 8)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C80, 24)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C81, 25)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C82, 7)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C83, 7)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C84, 7)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C85, 9)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C86, 15)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C87, 15)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C88, 15)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C89, 13)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C90, 13)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C91, 13)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C92, 30)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C93, 12)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C94, 19)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C95, 10)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C96, 8)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C97, 133)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_get_i64(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C98, 134)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C99, 133)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    store slot+0, 0 as u64
+    r = call @sa_toml_kind(h, &C11, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C100, 134)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&C29, 5)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chksum(&op, 52, 114265)
+    cnt = add cnt, c
+    !c
+    !op
+    h = call @sa_toml_parse(0, 0)
+    nz = ne h, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    r = call @sa_toml_stringify(h, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    nz = ne op, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !op
+    r = call @sa_toml_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 249
+    !cnt
+    !r
+    !h
+    !neg
+    !slot
+    !slot2
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
   run_case "stub_e_yaml" (prelude ^ {|@extern sa_yaml_parse(&b: ptr, len: u64) -> u64
