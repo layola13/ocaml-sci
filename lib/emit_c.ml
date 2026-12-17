@@ -343,11 +343,52 @@ static __attribute__((unused)) int32_t sa_fmt_into(const char *data, uint64_t le
   return 0;
 }
 static __attribute__((unused)) int sa_fmt_shortest(char *buf, size_t cap, double v) {
-  for (int prec = 1; prec <= 17; prec++) {
-    int n = snprintf(buf, cap, "%.*g", prec, v);
-    if (strtod(buf, 0) == v) return n;
+  /* Mirror the interpreter f64_shortest_text byte for byte: shortest
+     round-trip digits via %.*e, fixed for -4 <= exp10 < 16 else
+     scientific, ".0" on bare integers, nan sign dropped. */
+  uint64_t bits; memcpy(&bits, &v, sizeof bits);
+  uint64_t mag = bits & 0x7fffffffffffffffULL;
+  if (mag > 0x7ff0000000000000ULL) return snprintf(buf, cap, "nan");
+  if (mag == 0x7ff0000000000000ULL)
+    return snprintf(buf, cap, "%sinf", (bits >> 63) ? "-" : "");
+  double av; memcpy(&av, &mag, sizeof av);
+  char etxt[64]; int ndig = 17;
+  for (int d = 1; d <= 17; d++) {
+    snprintf(etxt, sizeof etxt, "%.*e", d - 1, av);
+    double back = strtod(etxt, 0);
+    uint64_t bb; memcpy(&bb, &back, sizeof bb);
+    if (bb == mag) { ndig = d; break; }
   }
-  return snprintf(buf, cap, "%.17g", v);
+  if (ndig == 17) snprintf(etxt, sizeof etxt, "%.16e", av);
+  char digits[24]; int n = 0; const char *p = etxt;
+  while (*p && *p != 'e') { if (*p != '.') digits[n++] = *p; p++; }
+  int exp10 = atoi(p + 1);
+  while (n > 1 && digits[n - 1] == '0') n--;
+  digits[n] = 0;
+  char body[64]; int m = 0;
+  if (exp10 < -4 || exp10 >= 16) {
+    body[m++] = digits[0];
+    if (n > 1) { body[m++] = '.'; for (int i = 1; i < n; i++) body[m++] = digits[i]; }
+    m += snprintf(body + m, sizeof body - (size_t)m, "e%+03d", exp10);
+  } else if (exp10 >= n - 1) {
+    for (int i = 0; i < n; i++) body[m++] = digits[i];
+    for (int i = 0; i < exp10 - (n - 1); i++) body[m++] = '0';
+    body[m] = 0;
+  } else if (exp10 >= 0) {
+    for (int i = 0; i <= exp10; i++) body[m++] = digits[i];
+    body[m++] = '.';
+    for (int i = exp10 + 1; i < n; i++) body[m++] = digits[i];
+    body[m] = 0;
+  } else {
+    body[m++] = '0'; body[m++] = '.';
+    for (int i = 0; i < -exp10 - 1; i++) body[m++] = '0';
+    for (int i = 0; i < n; i++) body[m++] = digits[i];
+    body[m] = 0;
+  }
+  int has_dot = 0;
+  for (int i = 0; i < m; i++) if (body[i] == '.' || body[i] == 'e') has_dot = 1;
+  return snprintf(buf, cap, "%s%s%s", (bits >> 63) ? "-" : "", body,
+                  has_dot ? "" : ".0");
 }
 static uint64_t *sa_mod_keys __attribute__((unused));
 static uint64_t *sa_mod_vals __attribute__((unused));
