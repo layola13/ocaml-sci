@@ -1,0 +1,9 @@
+== c_fragtext rc=0
+  S1=0
+  S2=0 ev=1
+  S3=0 op=1 len=5 sum=532
+  S4=1 ev=0
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof

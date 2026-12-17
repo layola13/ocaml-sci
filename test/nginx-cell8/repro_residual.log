@@ -1,0 +1,122 @@
+Exception in thread Thread-10 (ka):
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Exception in thread Thread-11 (ka):
+Exception in thread Thread-12 (ka):
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+    self.run()
+Exception in thread Thread-9 (ka):
+Traceback (most recent call last):
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+Exception in thread Thread-13 (ka):
+Traceback (most recent call last):
+Exception in thread Thread-15 (ka):
+Traceback (most recent call last):
+Exception in thread Thread-14 (ka):
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+Exception in thread Thread-16 (ka):
+Traceback (most recent call last):
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+    self._target(*self._args, **self._kwargs)
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "<string>", line 19, in ka
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    self._target(*self._args, **self._kwargs)
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    self.run()
+    self._target(*self._args, **self._kwargs)
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+  File "<string>", line 19, in ka
+  File "<string>", line 19, in ka
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    raise exceptions[0]
+    self.run()
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self._target(*self._args, **self._kwargs)
+  File "<string>", line 19, in ka
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    sock.connect(sa)
+ConnectionRefusedError: [Errno 111] Connection refused
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    raise exceptions[0]
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    self.run()
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+    sock.connect(sa)
+  File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+    self._target(*self._args, **self._kwargs)
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    raise exceptions[0]
+    self.run()
+    self._target(*self._args, **self._kwargs)
+    self.run()
+  File "<string>", line 19, in ka
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+  File "<string>", line 19, in ka
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+ConnectionRefusedError: [Errno 111] Connection refused
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+  File "/usr/lib/python3.12/threading.py", line 1010, in run
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    sock.connect(sa)
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    self._target(*self._args, **self._kwargs)
+    raise exceptions[0]
+    raise exceptions[0]
+  File "<string>", line 19, in ka
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+ConnectionRefusedError: [Errno 111] Connection refused
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    self._target(*self._args, **self._kwargs)
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+  File "<string>", line 19, in ka
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    raise exceptions[0]
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    sock.connect(sa)
+    sock.connect(sa)
+ConnectionRefusedError: [Errno 111] Connection refused
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+  File "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/bench_cell8.py", line 35, in __init__
+ConnectionRefusedError: [Errno 111] Connection refused
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+    sock.connect(sa)
+    self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+ConnectionRefusedError: [Errno 111] Connection refused
+    raise exceptions[0]
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 852, in create_connection
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    raise exceptions[0]
+  File "/usr/lib/python3.12/socket.py", line 837, in create_connection
+    sock.connect(sa)
+ConnectionRefusedError: [Errno 111] Connection refused
+    sock.connect(sa)
+ConnectionRefusedError: [Errno 111] Connection refused
+churn ok 0 bad 3200 [(0, 0, 'AttributeError', "module 'bench_cell8' has no attribute 'E"), (4, 0, 'AttributeError', "module 'bench_cell8' has no attribute 'E"), (6, 0, 'AttributeError', "module 'bench_cell8' has no attribute 'E"), (7, 0, 'AttributeError', "module 'bench_cell8' has no attribute 'E"), (7, 1, 'AttributeError', "module 'bench_cell8' has no attribute 'E")]
+ka ok 0 bad 0 []

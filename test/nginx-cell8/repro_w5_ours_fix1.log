@@ -1,0 +1,18 @@
+round0 arm=ours ok=1891/3200 bad=45 alive=True rss=11920
+  BAD: (1, 'OSError', 'eof in head')
+  BAD: (4, 'OSError', 'eof in head')
+  BAD: (0, 'OSError', 'eof in head')
+  BAD: (9, 'OSError', 'eof in head')
+  BAD: (5, 'OSError', 'eof in head')
+round1 arm=ours ok=2069/3200 bad=37 alive=True rss=11944
+  BAD: (1, 'OSError', 'eof in head')
+  BAD: (3, 'OSError', 'eof in head')
+  BAD: (7, 'OSError', 'eof in head')
+  BAD: (9, 'OSError', 'eof in head')
+  BAD: (6, 'OSError', 'eof in head')
+round2 arm=ours ok=1467/3200 bad=55 alive=True rss=11848
+  BAD: (2, 'OSError', 'eof in head')
+  BAD: (6, 'OSError', 'eof in head')
+  BAD: (7, 'OSError', 'eof in head')
+  BAD: (8, 'OSError', 'eof in head')
+  BAD: (18, 'OSError', 'eof in head')

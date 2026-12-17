@@ -1,0 +1,19 @@
+c MATCH
+d MATCH
+e DIFF
+2,3c2,3
+< FRAMES [(8, (4, b'\x07\xd0ok'))] end=eof
+< STATUSES {'x-s1': 5, 'x-s2': 4, 'x-s3': 5, 'x-s4': 5, 'x-s5': 0, 'x-s6': 2, 'x-s7': 3, 'x-s8': 1, 'x-s9': 2, 'x-s10': 0, 'x-o1': 0}
+---
+> FRAMES [(8, (4, b'\x07\xd0ok'))] end=timeout
+> STATUSES {'x-s1': 5, 'x-s2': 4, 'x-s3': 5, 'x-s4': 5, 'x-s5': 0, 'x-s6': 2, 'x-s7': 0, 'x-s8': 0, 'x-s9': 2, 'x-s10': 0, 'x-o1': 8}
+f MATCH
+g MATCH
+h MATCH
+i MATCH
+j MATCH
+k MATCH
+l MATCH
+m MATCH
+n MATCH
+o MATCH

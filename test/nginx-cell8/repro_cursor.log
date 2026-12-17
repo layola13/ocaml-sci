@@ -1,0 +1,9 @@
+Traceback (most recent call last):
+  File "<string>", line 24, in <module>
+  File "<string>", line 10, in cursor
+PermissionError: [Errno 13] Permission denied: '/proc/28774/mem'
+cursor addr 0x4ba010
+cursor0 10858816
+2 s done 5746 cursor 13450608
+4 s done 11152 cursor 14400464
+6 s done 20954 cursor 16125008

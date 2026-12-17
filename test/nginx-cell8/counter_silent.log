@@ -1,0 +1,4 @@
+SILENT arm=ours normal EXC TimeoutError: timed out
+SILENT arm=ours silent_closed=20/20 wait=49.6s alive=True
+SILENT arm=gt normal_after_20silent st=200 ok=True
+SILENT arm=gt silent_closed=20/20 wait=0.0s alive=True

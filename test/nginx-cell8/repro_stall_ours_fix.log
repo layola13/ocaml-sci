@@ -1,0 +1,51 @@
+popen pid 27678 serving pid 27678
+done 21672 bad [(4, 2692, 'TimeoutError', 'timed out'), (2, 2690, 'TimeoutError', 'timed out'), (6, 2618, 'TimeoutError', 'timed out')]
+--- dump pid=27678 ---
+  tid=27678 state=Z wchan=0 utime=12
+  tid=27679 state=S wchan=inet_csk_accept utime=6
+  tid=27680 state=S wchan=futex_do_wait utime=0
+  tid=27681 state=S wchan=inet_csk_accept utime=0
+  tid=27683 state=S wchan=futex_do_wait utime=0
+  tid=27684 state=S wchan=inet_csk_accept utime=4
+  tid=27685 state=S wchan=futex_do_wait utime=0
+  tid=27686 state=S wchan=inet_csk_accept utime=8
+  tid=27687 state=S wchan=futex_do_wait utime=0
+  tid=27688 state=S wchan=inet_csk_accept utime=22
+  tid=27689 state=S wchan=futex_do_wait utime=0
+  tid=27690 state=S wchan=inet_csk_accept utime=4
+  tid=27691 state=S wchan=futex_do_wait utime=0
+  tid=27692 state=S wchan=inet_csk_accept utime=13
+  tid=27693 state=S wchan=futex_do_wait utime=0
+  tid=27694 state=S wchan=inet_csk_accept utime=6
+  tid=27695 state=S wchan=futex_do_wait utime=0
+  tid=27697 state=S wchan=futex_do_wait utime=0
+  tid=27698 state=S wchan=inet_csk_accept utime=9
+  tid=27699 state=S wchan=futex_do_wait utime=0
+  tid=27700 state=S wchan=inet_csk_accept utime=8
+  tid=27701 state=S wchan=futex_do_wait utime=0
+  tid=27703 state=S wchan=futex_do_wait utime=0
+  tid=27704 state=S wchan=inet_csk_accept utime=7
+  tid=27705 state=S wchan=futex_do_wait utime=0
+  tid=27706 state=S wchan=inet_csk_accept utime=5
+  tid=27707 state=S wchan=futex_do_wait utime=0
+  tid=27708 state=S wchan=inet_csk_accept utime=0
+  tid=27709 state=S wchan=futex_do_wait utime=0
+  tid=27711 state=S wchan=futex_do_wait utime=0
+  dump failed: [Errno 13] Permission denied: '/proc/27678/fd'
+  ss: CLOSE-WAIT 1      0          127.0.0.1:18094    127.0.0.1:56006       
+  ss: CLOSE-WAIT 45     0          127.0.0.1:18094    127.0.0.1:56064       
+  ss: FIN-WAIT-2 0      0          127.0.0.1:56004    127.0.0.1:18094       
+  ss: FIN-WAIT-2 0      0          127.0.0.1:56006    127.0.0.1:18094       
+  ss: FIN-WAIT-2 0      0          127.0.0.1:56020    127.0.0.1:18094       
+  ss: FIN-WAIT-2 0      0          127.0.0.1:56026    127.0.0.1:18094       
+  ss: FIN-WAIT-2 0      0          127.0.0.1:56038    127.0.0.1:18094       
+  ss: FIN-WAIT-2 0      0          127.0.0.1:56048    127.0.0.1:18094       
+  ss: FIN-WAIT-2 0      0          127.0.0.1:56064    127.0.0.1:18094       
+  ss: FIN-WAIT-2 0      0          127.0.0.1:56072    127.0.0.1:18094       
+  ss: CLOSE-WAIT 1      0          127.0.0.1:18094    127.0.0.1:56048       
+  ss: CLOSE-WAIT 1      0          127.0.0.1:18094    127.0.0.1:56004       
+  ss: CLOSE-WAIT 45     0          127.0.0.1:18094    127.0.0.1:56026       
+  ss: CLOSE-WAIT 45     0          127.0.0.1:18094    127.0.0.1:56072       
+  ss: CLOSE-WAIT 45     0          127.0.0.1:18094    127.0.0.1:56020       
+  ss: CLOSE-WAIT 45     0          127.0.0.1:18094    127.0.0.1:56038       
+fresh conn during stall: TimeoutError timed out

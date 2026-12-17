@@ -1,0 +1,6 @@
+CASE missing_key status=b'HTTP/1.1 200 OK' upgrade_v2=5
+CASE version12 status=b'HTTP/1.1 200 OK' upgrade_v2=5
+CASE bad_key_b64 status=b'HTTP/1.1 200 OK' upgrade_v2=5
+CASE conn_xupgrade status=b'HTTP/1.1 200 OK' upgrade_v2=5
+CASE valid status=b'HTTP/1.1 101 Switching Protocols' upgrade_v2=None frame_op=8 pl=b'\x03\xe8' st=ok
+PROBE_DONE

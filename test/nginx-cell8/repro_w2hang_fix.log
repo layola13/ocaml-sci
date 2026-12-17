@@ -1,0 +1,36 @@
+round0 done hang=False wall=7.0s alive=True
+round1 done hang=False wall=6.9s alive=True
+round2 done hang=False wall=7.2s alive=True
+round3 done hang=False wall=6.7s alive=True
+round4 done hang=False wall=6.8s alive=True
+round5 done hang=False wall=6.7s alive=True
+round0 OK wall=0.34
+round1 OK wall=0.35
+round2 OK wall=0.31
+round3 OK wall=0.32
+round4 OK wall=0.32
+round5 OK wall=0.34
+round6 OK wall=0.37
+round7 OK wall=0.33
+round8 OK wall=0.35
+round9 OK wall=0.32
+round10 OK wall=0.32
+round11 OK wall=0.32
+round12 OK wall=0.35
+round13 OK wall=0.30
+round14 OK wall=0.30
+round15 OK wall=0.31
+round16 OK wall=0.36
+round17 OK wall=0.34
+round18 OK wall=0.35
+round19 OK wall=0.32
+round20 OK wall=0.35
+round21 OK wall=0.31
+round22 OK wall=0.35
+round23 OK wall=0.37
+round24 OK wall=0.31
+round25 OK wall=0.33
+round26 OK wall=0.34
+round27 OK wall=0.32
+round28 OK wall=0.32
+round29 OK wall=0.32

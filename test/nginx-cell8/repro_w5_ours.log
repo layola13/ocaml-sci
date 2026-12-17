@@ -1,0 +1,15 @@
+round0 arm=ours ok=3130/3200 bad=2 alive=True rss=12132
+  BAD: (0, 'OSError', "bad head: b'hello slanginx bench\\nHTTP/1.1 200 OK\\r\\ncontent-length: 21\\r\\ncontent-type: text/pla' bufnext=b''")
+  BAD: (7, 'TimeoutError', 'timed out')
+round1 arm=ours ok=2681/3200 bad=14 alive=True rss=12108
+  BAD: (38, 'OSError', 'eof in head')
+  BAD: (43, 'OSError', "bad head: b'hello slanginx bench\\nHTTP/1.1 200 OK\\r\\ncontent-length: 21\\r\\ncontent-type: text/pla' bufnext=b''")
+  BAD: (34, 'OSError', "bad head: b'hello slanginx bench\\nHTTP/1.1 200 OK\\r\\ncontent-length: 21\\r\\ncontent-type: text/pla' bufnext=b''")
+  BAD: (12, 'OSError', "bad head: b'hello slanginx bench\\nHTTP/1.1 200 OK\\r\\ncontent-length: 21\\r\\ncontent-type: text/pla' bufnext=b''")
+  BAD: (19, 'TimeoutError', 'timed out')
+round2 arm=ours ok=2959/3200 bad=10 alive=True rss=12140
+  BAD: (28, 'OSError', 'eof in body')
+  BAD: (0, 'OSError', "bad head: b'hello slanginx bench\\nHTTP/1.1 200 OK\\r\\ncontent-length: 21\\r\\ncontent-type: text/pla' bufnext=b'hello slanginx bench\\n'")
+  BAD: (34, 'OSError', "bad head: b'hello slanginx bench\\nHTTP/1.1 200 OK\\r\\ncontent-length: 21\\r\\ncontent-type: text/pla' bufnext=b''")
+  BAD: (57, 'OSError', "bad head: b'hello slanginx bench\\nHTTP/1.1 200 OK\\r\\ncontent-length: 21\\r\\ncontent-type: text/pla' bufnext=b''")
+  BAD: (46, 'TimeoutError', 'timed out')

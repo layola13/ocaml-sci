@@ -1,0 +1,5 @@
+HANDSHAKE ok=True head=b'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo='
+FRAMES [(2, (70000, b'\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f')), (8, (4, b'\x03\xe8ok'))] end=eof
+ECHO70000 match=True
+STATUSES {'x-s1': 0, 'x-s2': 0, 'x-s3': 0, 'x-s4': 0, 'x-o1': 2}
+PROBE_DONE

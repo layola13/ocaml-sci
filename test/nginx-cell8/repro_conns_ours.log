@@ -1,0 +1,3 @@
+conns=16 ok=389/800 bad=12 [(5, 'OSError'), (7, 'OSError'), (12, 'OSError')]
+conns=32 ok=919/1600 bad=22 [(8, 'OSError'), (2, 'OSError'), (12, 'OSError')]
+conns=48 ok=1232/2400 bad=38 [(10, 'OSError'), (15, 'OSError'), (4, 'OSError')]

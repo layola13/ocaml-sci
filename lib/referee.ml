@@ -421,6 +421,11 @@ let leak_check st fctx inst ~trap ~returned_id =
         returned_id = Some id ||
         has_flag st id f_ephemeral ||
         fctx.loop_locals.(id) ||
+        (* GT checkExitLeaks exempts registers consumed anywhere
+           in the function (consumed_in_function): a register
+           released on some path is not an exit leak on another.
+           Exit trap only; early-return leak stays path-strict. *)
+        (trap = Trap.Memory_leak && fctx.released_anywhere.(id)) ||
         m = 0 ||
         is_consumed_mask m ||
         m = Cap.mask_untracked ||
@@ -614,11 +619,13 @@ let do_call st fctx inst ~dst ~func ~args =
                 fail fctx inst Trap.Borrow_conflict
                   (Printf.sprintf "cannot borrow '%s' for call while mutably borrowed" rname)
                   ~reg:rname ();
-              (* handed across a call boundary: settled in caller *)
-              if mask_of st id land Cap.mask_borrow_view = 0 &&
-                 mask_of st id land Cap.mask_interior_ptr = 0 &&
-                 has_flag st id f_alloc_root
-              then set_mask st id (Cap.mask_untracked)
+              (* A borrow hands the callee a view, not ownership:
+                 the caller keeps the alloc root and its later
+                 Release must still free. (Untracking here leaked
+                 every alloc ever passed by borrow: slanginx
+                 dec_u64_into's scratch buffer, 2x32B + 64B per
+                 request, exhausting the 16MiB arena in ~20k
+                 requests.) *)
           | Borrow, Const_ref _ -> ()
           | Borrow, Imm _ | Borrow, Imm_u _ -> ()
           | Borrow, _ ->

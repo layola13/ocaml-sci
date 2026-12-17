@@ -1,0 +1,20 @@
+ok   tui pty asm
+ok   tui pty interp
+ok   shaped profile descriptor vectors
+ok   shaped connect unknown key pre-dial
+ok   shaped connect grease pre-dial
+ok   shaped connect bad session pre-dial
+ok   shaped connect whitespace profile
+ok   shaped connect cert pair unsupported
+ok   shaped connect valid session unsupported
+ok   shaped connect max_version 1.2 unsupported
+ok   shaped connect ca_pem garbage
+ok   shaped connect alpn string rejected
+ok   tree-sitter interp dlopen fake lib
+ok   tree-sitter interp absent after fixture
+ok   keyring interp dlopen fake libsecret
+ok   keyring interp absent after fixture
+ok   ssh core
+ok   ssh s0 asm
+ok   ssh s1 asm kex
+ok   ssh s2 encrypted keyfile parse (interp)
