@@ -8922,6 +8922,483 @@ L_BAD:
     return 1
 |jsaesbcrypt}
 
+let sig2_src =
+  {jssig|@const PRIV = hex:\xc9\xaf\xa9\xd8\x45\xba\x75\x16\x6b\x5c\x21\x57\x67\xb1\xd6\x93\x4e\x50\xc3\xdb\x36\xe8\x9b\x12\x7b\x8a\x62\x2a\x12\x0f\x67\x21
+@const PK = hex:\xdf\xc4\x9d\xd7\xb0\x8e\x0a\x81\x68\x71\xa7\xed\x92\x1e\x5c\x97\xcc\xa5\x36\x40\x5d\x04\x65\xf7\xe7\x1d\xa4\x07\x62\x78\xce\xec\x02\x76\x6c\x3b\x9e\x68\xe9\x8e\x06\xd5\xf6\x28\x59\xe6\xc9\x91\xff\x69\x05\x4b\xd9\x4d\x30\xdf\x3a\x4a\x1b\x5f\x31\x04\x0a\x02
+@const SIG = hex:\x28\xdb\x30\x75\x56\x43\x07\xec\x7a\x1a\xfd\x2b\x86\x68\x47\xa9\x89\x11\x65\x31\x47\xda\xd5\xf8\x1d\x9f\x86\x02\x71\x04\xcc\x0d\xe6\x80\x0c\x96\x40\xd2\x1f\x2e\x43\xef\xd1\x47\x9b\x9a\x28\xb4\xde\x2a\xc6\x48\x34\xab\x8c\x58\xa5\xe0\x85\x1f\x94\xa9\x5b\x59
+@const DIGEST = hex:\xaf\x2b\xdb\xe1\xaa\x9b\x6e\xc1\xe2\xad\xe1\xd6\x94\xf4\x1f\xc7\x1a\x83\x1d\x02\x68\xe9\x89\x15\x62\x11\x3d\x8a\x62\xad\xd1\xbf
+@const NPRIV = hex:\xff\xff\xff\xff\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xbc\xe6\xfa\xad\xa7\x17\x9e\x84\xf3\xb9\xca\xc2\xfc\x63\x25\x51
+@const BADPK = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01
+@const RSIGN = hex:\xff\xff\xff\xff\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xbc\xe6\xfa\xad\xa7\x17\x9e\x84\xf3\xb9\xca\xc2\xfc\x63\x25\x51\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01
+@const ZERO64 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const ZERO32 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const SEED = hex:\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60
+@const EDSIG = hex:\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0b
+@const EDSIGL = hex:\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\xed\xd3\xf5\x5c\x1a\x63\x12\x58\xd6\x9c\xf7\xa2\xde\xf9\xde\x14\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10
+@const EDBADPK = hex:\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff
+@const EDX0 = hex:\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80
+@const RAW = hex:\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01
+@const DERZERO = hex:\x30\x06\x02\x01\x00\x02\x01\x01
+@const DERNONMIN = hex:\x30\x07\x02\x02\x00\x01\x02\x01\x01
+@const DERNEG = hex:\x30\x06\x02\x01\x80\x02\x01\x01
+@const DERBIG = hex:\x30\x26\x02\x21\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x01\x01
+@const DERLONG = hex:\x30\x81\x06\x02\x01\x00\x02\x01\x01
+@const EDSPKI_X = hex:\x30\x2d\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f\x02\x01\x05
+@const ECSPKI_BADBITS = hex:\x30\x39\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x22\x01\x03\x6b\x17\xd1\xf2\xe1\x2c\x42\x47\xf8\xbc\xe6\xe5\x63\xa4\x40\xf2\x77\x03\x7d\x81\x2d\xeb\x33\xa0\xf4\xa1\x39\x45\xd8\x98\xc2\x96
+@const MSG = utf8:"sample"
+@const BADMSG = utf8:"Sample"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_ecdsa_p256_sign(&priv: ptr, &msg: ptr, msg_len: u64, &out_sig: ptr) -> i32
+@extern sa_ecdsa_p256_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32
+@extern sa_ecdsa_p256_verify_prehashed(&pk: ptr, &digest: ptr, &sig: ptr, &out_valid: ptr) -> i32
+@extern sa_ecdsa_p256_public_key_from_spki(&der: ptr, der_len: u64, &out_xy: ptr) -> i32
+@extern sa_ed25519_public_key(&seed: ptr, &out_pk: ptr) -> i32
+@extern sa_ed25519_sign(&seed: ptr, &msg: ptr, msg_len: u64, &out_sig: ptr) -> i32
+@extern sa_ed25519_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32
+@extern sa_ed25519_public_key_from_spki(&der: ptr, der_len: u64, &out_pk: ptr) -> i32
+@extern sa_ed25519_seed_from_pkcs8(&der: ptr, der_len: u64, &out_seed: ptr) -> i32
+@extern sa_ecdsa_signature_der_to_raw(&der: ptr, der_len: u64, &out_raw: ptr) -> i32
+@extern sa_ecdsa_signature_raw_to_der(&raw: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    out = alloc 128
+    sig = alloc 64
+    pk = alloc 32
+    valid = alloc 8
+    olen = alloc 8
+    np = 0
+    r = call @sa_ecdsa_p256_sign(&PRIV, &MSG, 6, &sig)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&sig, 0, 40)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&sig, 31, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&sig, 32, 230)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&sig, 63, 89)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_verify(&PK, &MSG, 6, &sig, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_p256_verify(&PK, &MSG, 6, &SIG, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_p256_verify_prehashed(&PK, &DIGEST, &SIG, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_p256_verify(&PK, &BADMSG, 6, &SIG, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 7 as i32
+    r = call @sa_ecdsa_p256_verify(&BADPK, &MSG, 6, &SIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_p256_verify(&PK, &MSG, 6, &ZERO64, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_p256_verify(&PK, &MSG, 6, &RSIGN, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_p256_sign(&ZERO32, &MSG, 6, &sig)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_sign(&NPRIV, &MSG, 6, &sig)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_sign(&np, &MSG, 6, &sig)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_sign(&PRIV, &MSG, 6, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_sign(&PRIV, &MSG, -1, &sig)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_sign(&PRIV, &np, 6, &sig)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_sign(&PRIV, &np, 0, &sig)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_verify(&PK, &np, 0, &sig, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_p256_verify(&PK, &MSG, 6, &SIG, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store valid+0, 7 as i32
+    r = call @sa_ecdsa_p256_verify(&np, &MSG, 6, &SIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_p256_verify(&PK, &MSG, -1, &SIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_verify_prehashed(&PK, &np, &SIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_p256_verify_prehashed(&PK, &DIGEST, &SIG, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_public_key(&SEED, &pk)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pk, 0, 215)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pk, 31, 26)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(&SEED, &np, 0, &sig)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&sig, 0, 229)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&sig, 32, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&sig, 63, 11)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_verify(&pk, &np, 0, &sig, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ed25519_verify(&pk, &MSG, 6, &EDSIG, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ed25519_verify(&pk, &np, 0, &EDSIG, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 7 as i32
+    r = call @sa_ed25519_verify(&EDBADPK, &np, 0, &EDSIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ed25519_verify(&EDX0, &np, 0, &EDSIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ed25519_verify(&pk, &np, 0, &EDSIGL, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ed25519_public_key(&np, &pk)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_public_key(&SEED, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(&np, &MSG, 6, &sig)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(&SEED, &MSG, 6, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(&SEED, &MSG, -1, &sig)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(&SEED, &np, 6, &sig)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_verify(&pk, &np, 0, &EDSIG, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store valid+0, 7 as i32
+    r = call @sa_ed25519_verify(&pk, &np, 0, &np, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_signature_der_to_raw(&DERZERO, 8, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&DERNONMIN, 9, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&DERNEG, 8, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&DERBIG, 40, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&DERZERO, 9, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&DERZERO, 7, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&DERLONG, 9, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&DERZERO, 8, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&np, 8, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&DERZERO, -1, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_raw_to_der(&RAW, &out, 128, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 38)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_raw_to_der(&RAW, &out, 39, &olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_signature_raw_to_der(&RAW, &out, -1, &olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_raw_to_der(&RAW, &np, 128, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_signature_raw_to_der(&RAW, &out, 128, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_raw_to_der(&np, &out, 128, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_raw_to_der(&ZERO64, &out, 128, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_public_key_from_spki(&EDSPKI_X, 47, &pk)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pk, 0, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pk, 31, 63)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_public_key_from_spki(&ECSPKI_BADBITS, 59, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_public_key_from_spki(&EDSPKI_X, 47, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_public_key_from_spki(&EDSPKI_X, -1, &pk)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_seed_from_pkcs8(&EDSPKI_X, 47, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_public_key_from_spki(&np, 59, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !out
+    !sig
+    !pk
+    !valid
+    !olen
+    !np
+    done = eq cnt, 96
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|jssig}
+
 let tls_src =
   prog
     "@extern sa_std_tls_client_config_new(&out: ptr) -> i32\n\
@@ -36768,6 +37245,12 @@ L_N:\n\
         ("aesgcm", aesgcm_src);
         ("bcrypt", bcrypt_src);
         ("aesbcrypt2", aesbcrypt2_src);
+        ("edimp", edimp_src);
+        ("p256spki", p256_src);
+        ("ecverify", ecverify_src);
+        ("ecsign", ecsign_src);
+        ("edsign", edsign_src);
+        ("sig2", sig2_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

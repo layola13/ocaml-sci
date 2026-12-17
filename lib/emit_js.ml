@@ -260,7 +260,19 @@
      128/256-bit keys, ct||tag, tag failure 4) and
      [sa_bcrypt_hash]/[sa_bcrypt_verify] (EksBlowfish hand-ported
      from lib/bcrypt.ml incl. $2x$ sign-extension, NUL-truncated
-     key material, unprocessable-hash match=false); node crypto
+     key material, unprocessable-hash match=false) and the
+     signature surface ([sa_ecdsa_p256_sign] RFC 6979 deterministic
+     /[sa_ecdsa_p256_verify]/[sa_ecdsa_p256_verify_prehashed]/
+     [sa_ecdsa_p256_public_key_from_spki] incl. compressed-point
+     decompression, [sa_ecdsa_signature_der_to_raw]/
+     [sa_ecdsa_signature_raw_to_der], [sa_ed25519_public_key]/
+     [sa_ed25519_sign]/[sa_ed25519_verify]/
+     [sa_ed25519_public_key_from_spki]/
+     [sa_ed25519_seed_from_pkcs8]; P-256 and Ed25519 hand-ported
+     over BigInt from the interpreter, so signatures are
+     byte-identical and invalid-key vs bad-signature splits match:
+     off-curve/undecodable key or R returns 1, out-of-range r/s
+     or s >= L returns 0 with valid=0); node crypto
      for hash/hmac/kdf/random, base64url hand-ported;
      null/negative-length/cap error codes and check order
      mirror the interpreter, incl. negative digest lengths
@@ -8964,6 +8976,530 @@ function __bcrypt_verify(pptr, plen, hptr, hlen, out) {
   __store(Math.trunc(out), "u32", diff === 0 ? 1 : 0);
   return 0;
 }
+function __sig_cat() {
+  let n = 0;
+  for (let i = 0; i < arguments.length; i++) n += arguments[i].length;
+  const o = new Uint8Array(n);
+  let p = 0;
+  for (let i = 0; i < arguments.length; i++) {
+    o.set(arguments[i], p); p += arguments[i].length;
+  }
+  return o;
+}
+function __bi_be(b) {
+  let x = 0n;
+  for (let i = 0; i < b.length; i++) x = (x << 8n) | BigInt(b[i]);
+  return x;
+}
+function __bi_le(b) {
+  let x = 0n;
+  for (let i = b.length - 1; i >= 0; i--) x = (x << 8n) | BigInt(b[i]);
+  return x;
+}
+function __be32(x) {
+  const o = new Uint8Array(32);
+  for (let i = 31; i >= 0; i--) { o[i] = Number(x & 255n); x >>= 8n; }
+  return o;
+}
+function __le32(x) {
+  const o = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) { o[i] = Number(x & 255n); x >>= 8n; }
+  return o;
+}
+function __mmod(a, m) { const r = a % m; return r < 0n ? r + m : r; }
+function __modpow(a, e, m) {
+  let r = 1n;
+  a = __mmod(a, m);
+  while (e > 0n) {
+    if (e & 1n) r = r * a % m;
+    a = a * a % m; e >>= 1n;
+  }
+  return r;
+}
+function __sig_crypto(name) {
+  const crypto = __node_crypto();
+  if (!crypto) throw new Error("sa-js: " + name + " needs node crypto");
+  return crypto;
+}
+function __sha_digest(crypto, algo, data) {
+  return new Uint8Array(crypto.createHash(algo).update(data).digest());
+}
+/* Minimal DER reader mirroring the interpreter: single-byte tags,
+   definite lengths with up to two long-form bytes (non-minimal
+   long form accepted), top element must consume the input. */
+function __der_read(bytes, st) {
+  const n = bytes.length, start = st.pos;
+  if (start + 2 > n) return null;
+  const tag = bytes[start], lb = bytes[start + 1];
+  let hdr = start + 2, len = -1;
+  if ((lb & 0x80) === 0) len = lb;
+  else {
+    const cnt = lb & 0x7f;
+    if (cnt !== 0 && cnt <= 2 && hdr + cnt <= n) {
+      let v = 0;
+      for (let i = 0; i < cnt; i++) v = (v << 8) | bytes[hdr + i];
+      hdr += cnt; len = v;
+    }
+  }
+  if (len < 0 || hdr + len > n) return null;
+  st.pos = hdr + len;
+  return { tag: tag, content: bytes.subarray(hdr, hdr + len) };
+}
+function __der_top(bytes, tag) {
+  const st = { pos: 0 };
+  const e = __der_read(bytes, st);
+  return e && e.tag === tag && st.pos === bytes.length ? e : null;
+}
+function __der_children(e) {
+  if (!e || e.tag !== 0x30) return null;
+  const st = { pos: 0 }, acc = [];
+  while (st.pos < e.content.length) {
+    const c = __der_read(e.content, st);
+    if (!c) return null;
+    acc.push(c);
+  }
+  return acc;
+}
+function __der_oid_is(e, oid) {
+  if (!e || e.tag !== 0x06 || e.content.length !== oid.length) return false;
+  for (let i = 0; i < oid.length; i++)
+    if (e.content[i] !== oid[i]) return false;
+  return true;
+}
+const __oid_ec = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+const __oid_p256 = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+const __oid_ed25519 = [0x2b, 0x65, 0x70];
+/* ECDSA signature DER <-> raw r||s: DER integers must be positive,
+   minimal, and fit 32 bytes of magnitude (zero is one 0x00 byte;
+   a zero component has no raw->DER form). */
+function __ecdsa_der_int(e) {
+  if (e.tag !== 0x02 || e.content.length === 0) return null;
+  const b = e.content;
+  if ((b[0] & 0x80) !== 0) return null;
+  let start = 0;
+  while (start < b.length - 1 && b[start] === 0 && (b[start + 1] & 0x80) === 0)
+    start++;
+  if (start > 0
+      || (b.length > 1 && b[0] === 0 && (b[1] & 0x80) === 0)) return null;
+  const mag = b[0] === 0 ? b.subarray(1) : b;
+  if (mag.length > 32) return null;
+  const out = new Uint8Array(32);
+  out.set(mag, 32 - mag.length);
+  return out;
+}
+function __ecdsa_der_to_raw(der) {
+  const outer = __der_top(der, 0x30);
+  const kids = outer ? __der_children(outer) : null;
+  if (!kids || kids.length !== 2) return null;
+  const r = __ecdsa_der_int(kids[0]), s = __ecdsa_der_int(kids[1]);
+  return r && s ? __sig_cat(r, s) : null;
+}
+function __ecdsa_raw_to_der(raw) {
+  if (raw.length !== 64) return null;
+  const comp = (off) => {
+    let start = 0;
+    while (start < 31 && raw[off + start] === 0) start++;
+    const mag = raw.subarray(off + start, off + 32);
+    if (mag.length === 1 && mag[0] === 0) return null;
+    const body = (mag[0] & 0x80) !== 0
+      ? __sig_cat(Uint8Array.of(0), mag) : mag;
+    return __sig_cat(Uint8Array.of(0x02, body.length), body);
+  };
+  const r = comp(0), s = comp(32);
+  if (!r || !s) return null;
+  const body = __sig_cat(r, s);
+  return __sig_cat(Uint8Array.of(0x30, body.length), body);
+}
+/* P-256 in Jacobian coordinates over BigInt, ported from the
+   interpreter (same formulas, same invalid-key vs bad-signature
+   split); signing is RFC 6979 deterministic, so signatures are
+   byte-identical to the interpreter's. */
+const __p256_p =
+  BigInt("0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff");
+const __p256_b =
+  BigInt("0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b");
+const __p256_n =
+  BigInt("0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+const __p256_gx =
+  BigInt("0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296");
+const __p256_gy =
+  BigInt("0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5");
+function __fp(a) { return __mmod(a, __p256_p); }
+function __p256_rhs(x) { return __fp(x * x * x - 3n * x + __p256_b); }
+function __p256_point_xy(point) {
+  if (point.length === 65 && point[0] === 4) {
+    const x = __bi_be(point.subarray(1, 33));
+    const y = __bi_be(point.subarray(33, 65));
+    if (x >= __p256_p || y >= __p256_p) return null;
+    if (__fp(y * y) !== __p256_rhs(x)) return null;
+    return point.slice(1, 65);
+  }
+  if (point.length === 33 && (point[0] === 2 || point[0] === 3)) {
+    const x = __bi_be(point.subarray(1, 33));
+    if (x >= __p256_p) return null;
+    const alpha = __p256_rhs(x);
+    const y = __modpow(alpha, (__p256_p + 1n) / 4n, __p256_p);
+    if (__fp(y * y) !== alpha) return null;
+    const wantOdd = point[0] & 1;
+    if (Number(y & 1n) === wantOdd)
+      return __sig_cat(point.subarray(1, 33), __be32(y));
+    if (y === 0n) return null;
+    return __sig_cat(point.subarray(1, 33), __be32(__fp(-y)));
+  }
+  return null;
+}
+function __p256_double(pt) {
+  const x = pt[0], y = pt[1], z = pt[2];
+  if (z === 0n || y === 0n) return [1n, 1n, 0n];
+  const delta = __fp(z * z), gamma = __fp(y * y), beta = __fp(x * gamma);
+  const alpha = __fp(3n * __fp(x - delta) * __fp(x + delta));
+  const x3 = __fp(alpha * alpha - 8n * beta);
+  const z3 = __fp(__fp((y + z) * (y + z)) - gamma - delta);
+  const y3 = __fp(alpha * __fp(4n * beta - x3) - 8n * gamma * gamma);
+  return [x3, y3, z3];
+}
+function __p256_add(a, b) {
+  if (a[2] === 0n) return b;
+  if (b[2] === 0n) return a;
+  const z1z1 = __fp(a[2] * a[2]), z2z2 = __fp(b[2] * b[2]);
+  const u1 = __fp(a[0] * z2z2), u2 = __fp(b[0] * z1z1);
+  const s1 = __fp(a[1] * b[2] * z2z2), s2 = __fp(b[1] * a[2] * z1z1);
+  const h = __fp(u2 - u1);
+  if (h === 0n) return s1 === s2 ? __p256_double(a) : [1n, 1n, 0n];
+  const r = __fp(2n * (s2 - s1)), h2 = __fp(2n * h);
+  const i = __fp(h2 * h2), j = __fp(h * i), v = __fp(u1 * i);
+  const x3 = __fp(r * r - j - 2n * v);
+  const y3 = __fp(r * __fp(v - x3) - 2n * s1 * j);
+  const z3 = __fp(__fp(__fp((a[2] + b[2]) * (a[2] + b[2])) - z1z1 - z2z2) * h);
+  return [x3, y3, z3];
+}
+function __p256_mul(k, pt) {
+  let r = [1n, 1n, 0n];
+  for (let i = 255; i >= 0; i--) {
+    r = __p256_double(r);
+    if (((k >> BigInt(i)) & 1n) === 1n) r = __p256_add(r, pt);
+  }
+  return r;
+}
+function __p256_affine(pt) {
+  if (pt[2] === 0n) return null;
+  const zi = __modpow(pt[2], __p256_p - 2n, __p256_p);
+  return [__fp(pt[0] * zi * zi), __fp(pt[1] * zi * zi * zi)];
+}
+/* null = invalid public key; true/false = verification outcome. */
+function __p256_verify(pk, digest, sig) {
+  const qx = __bi_be(pk.subarray(0, 32)), qy = __bi_be(pk.subarray(32, 64));
+  if (qx >= __p256_p || qy >= __p256_p
+      || __fp(qy * qy) !== __p256_rhs(qx)) return null;
+  const r = __bi_be(sig.subarray(0, 32)), s = __bi_be(sig.subarray(32, 64));
+  if (r === 0n || r >= __p256_n || s === 0n || s >= __p256_n) return false;
+  let e = __bi_be(digest);
+  if (e >= __p256_n) e -= __p256_n;
+  const w = __modpow(s, __p256_n - 2n, __p256_n);
+  const u1 = __mmod(e * w, __p256_n), u2 = __mmod(r * w, __p256_n);
+  const aff = __p256_affine(__p256_add(
+    __p256_mul(u1, [__p256_gx, __p256_gy, 1n]),
+    __p256_mul(u2, [qx, qy, 1n])));
+  if (!aff) return false;
+  let v = aff[0];
+  if (v >= __p256_n) v -= __p256_n;
+  return v === r;
+}
+function __ecdsa_sign_bytes(crypto, privBytes, msg) {
+  const priv = __bi_be(privBytes);
+  if (priv === 0n || priv >= __p256_n) return null;
+  let e = __bi_be(__sha_digest(crypto, "sha256", msg));
+  if (e >= __p256_n) e -= __p256_n;
+  const h1 = __be32(e);
+  const hmac = (key, data) => new Uint8Array(
+    crypto.createHmac("sha256", key).update(data).digest());
+  let v = new Uint8Array(32).fill(1), k = new Uint8Array(32);
+  k = hmac(k, __sig_cat(v, Uint8Array.of(0), privBytes, h1)); v = hmac(k, v);
+  k = hmac(k, __sig_cat(v, Uint8Array.of(1), privBytes, h1)); v = hmac(k, v);
+  for (;;) {
+    v = hmac(k, v);
+    const nonce = __bi_be(v);
+    let sig = null;
+    if (nonce !== 0n && nonce < __p256_n) {
+      const aff = __p256_affine(
+        __p256_mul(nonce, [__p256_gx, __p256_gy, 1n]));
+      if (aff) {
+        let r = aff[0];
+        if (r >= __p256_n) r -= __p256_n;
+        if (r !== 0n) {
+          const s = __mmod(
+            __modpow(nonce, __p256_n - 2n, __p256_n)
+              * __mmod(e + r * priv, __p256_n), __p256_n);
+          if (s !== 0n) sig = __sig_cat(__be32(r), __be32(s));
+        }
+      }
+    }
+    if (sig) return sig;
+    k = hmac(k, __sig_cat(v, Uint8Array.of(0))); v = hmac(k, v);
+  }
+}
+/* Ed25519 (RFC 8032) in extended coordinates over BigInt, ported
+   from the interpreter incl. decode rejection (y >= p, no square
+   root, x = 0 with sign bit) and s >= L as valid=false. */
+const __ed_p = (1n << 255n) - 19n;
+const __ed_d =
+  BigInt("0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3");
+const __ed_i =
+  BigInt("0x2b8324804fc1df0b2b4d00993dfbd7a72f431806ad2fe478c4ee1b274a0ea0b0");
+const __ed_l =
+  BigInt("0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed");
+const __ed_bx =
+  BigInt("0x216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51a");
+const __ed_by =
+  BigInt("0x6666666666666666666666666666666666666666666666666666666666666658");
+function __fe(a) { return __mmod(a, __ed_p); }
+function __ed_add(a, b) {
+  const aa = __fe((a[1] - a[0]) * (b[1] - b[0]));
+  const bb = __fe((a[1] + a[0]) * (b[1] + b[0]));
+  const c = __fe(2n * __ed_d * a[3] * b[3]);
+  const d = __fe(2n * a[2] * b[2]);
+  const e = __fe(bb - aa), f = __fe(d - c), g = __fe(d + c), h = __fe(bb + aa);
+  return [__fe(e * f), __fe(g * h), __fe(f * g), __fe(e * h)];
+}
+function __ed_mul(k, pt) {
+  let r = [0n, 1n, 1n, 0n];
+  for (let i = 255; i >= 0; i--) {
+    r = __ed_add(r, r);
+    if (((k >> BigInt(i)) & 1n) === 1n) r = __ed_add(r, pt);
+  }
+  return r;
+}
+const __ed_base = [__ed_bx, __ed_by, 1n, __fe(__ed_bx * __ed_by)];
+function __ed_encode(pt) {
+  const zi = __modpow(pt[2], __ed_p - 2n, __ed_p);
+  const xa = __fe(pt[0] * zi), ya = __fe(pt[1] * zi);
+  const o = __le32(ya);
+  if ((xa & 1n) === 1n) o[31] |= 0x80;
+  return o;
+}
+function __ed_decode(bytes) {
+  const sign = bytes[31] >> 7;
+  const yb = Uint8Array.from(bytes.subarray(0, 32));
+  yb[31] &= 0x7f;
+  const y = __bi_le(yb);
+  if (y >= __ed_p) return null;
+  const y2 = __fe(y * y);
+  const u = __fe(y2 - 1n), v = __fe(__ed_d * y2 + 1n);
+  const xx = __fe(u * __modpow(v, __ed_p - 2n, __ed_p));
+  let x = __modpow(xx, (__ed_p + 3n) / 8n, __ed_p);
+  if (__fe(x * x) !== xx) {
+    x = __fe(x * __ed_i);
+    if (__fe(x * x) !== xx) return null;
+  }
+  if (x === 0n && sign === 1) return null;
+  if (Number(x & 1n) !== sign) x = __fe(-x);
+  return [x, y, 1n, __fe(x * y)];
+}
+function __ed_clamp(hash) {
+  const b = Uint8Array.from(hash.subarray(0, 32));
+  b[0] &= 248;
+  b[31] = (b[31] & 127) | 64;
+  return __bi_le(b);
+}
+function __ed_public_key_bytes(crypto, seed) {
+  return __ed_encode(
+    __ed_mul(__ed_clamp(__sha_digest(crypto, "sha512", seed)), __ed_base));
+}
+function __ed_sign_bytes(crypto, seed, msg) {
+  const h = __sha_digest(crypto, "sha512", seed);
+  const a = __ed_clamp(h);
+  const pk = __ed_encode(__ed_mul(a, __ed_base));
+  const r = __bi_le(__sha_digest(crypto, "sha512",
+    __sig_cat(h.subarray(32, 64), msg))) % __ed_l;
+  const rEnc = __ed_encode(__ed_mul(r, __ed_base));
+  const k = __bi_le(__sha_digest(crypto, "sha512",
+    __sig_cat(rEnc, pk, msg))) % __ed_l;
+  return __sig_cat(rEnc, __le32(__mmod(r + k * a, __ed_l)));
+}
+/* null = undecodable key/R; true/false = verification outcome. */
+function __ed_verify_bytes(crypto, pk, msg, sig) {
+  const aPt = __ed_decode(pk), rPt = __ed_decode(sig.subarray(0, 32));
+  if (!aPt || !rPt) return null;
+  const s = __bi_le(sig.subarray(32, 64));
+  if (s >= __ed_l) return false;
+  const k = __bi_le(__sha_digest(crypto, "sha512",
+    __sig_cat(sig.subarray(0, 32), pk, msg))) % __ed_l;
+  const lhs = __ed_encode(__ed_mul(s, __ed_base));
+  const rhs = __ed_encode(__ed_add(rPt, __ed_mul(k, aPt)));
+  for (let i = 0; i < 32; i++) if (lhs[i] !== rhs[i]) return false;
+  return true;
+}
+function __ecdsa_p256_verify(pk, msg, mlen, sig, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(Math.trunc(out), "u32", 0);
+  mlen = Math.trunc(mlen);
+  if (Math.trunc(pk) === 0 || Math.trunc(sig) === 0 || mlen < 0
+      || (mlen > 0 && Math.trunc(msg) === 0)) return 1;
+  const crypto = __sig_crypto("sa_ecdsa_p256_verify");
+  try {
+    const valid = __p256_verify(__bytes(pk, 64),
+      __sha_digest(crypto, "sha256", __bytes(msg, mlen)),
+      __bytes(sig, 64));
+    if (valid === null) return 1;
+    if (valid) __store(Math.trunc(out), "u32", 1);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ecdsa_p256_verify_prehashed(pk, digest, sig, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(Math.trunc(out), "u32", 0);
+  if (Math.trunc(pk) === 0 || Math.trunc(digest) === 0
+      || Math.trunc(sig) === 0) return 1;
+  try {
+    const valid = __p256_verify(__bytes(pk, 64), __bytes(digest, 32),
+      __bytes(sig, 64));
+    if (valid === null) return 1;
+    if (valid) __store(Math.trunc(out), "u32", 1);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ecdsa_p256_sign(priv, msg, mlen, out) {
+  mlen = Math.trunc(mlen);
+  if (Math.trunc(priv) === 0 || Math.trunc(out) === 0 || mlen < 0
+      || (mlen > 0 && Math.trunc(msg) === 0)) return 1;
+  let privBytes, msgBytes;
+  try {
+    privBytes = __bytes(priv, 32);
+    msgBytes = __bytes(msg, mlen);
+  } catch (e) { return 1; }
+  const d = __bi_be(privBytes);
+  if (d === 0n || d >= __p256_n) return 1;
+  const crypto = __sig_crypto("sa_ecdsa_p256_sign");
+  try {
+    const sig = __ecdsa_sign_bytes(crypto, privBytes, msgBytes);
+    if (!sig) return 1;
+    __crypto_write(out, sig);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ed25519_public_key(seed, out) {
+  if (Math.trunc(seed) === 0 || Math.trunc(out) === 0) return 1;
+  let seedBytes;
+  try { seedBytes = __bytes(seed, 32); } catch (e) { return 1; }
+  const crypto = __sig_crypto("sa_ed25519_public_key");
+  try {
+    __crypto_write(out, __ed_public_key_bytes(crypto, seedBytes));
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ed25519_sign(seed, msg, mlen, out) {
+  mlen = Math.trunc(mlen);
+  if (Math.trunc(seed) === 0 || Math.trunc(out) === 0 || mlen < 0
+      || (mlen > 0 && Math.trunc(msg) === 0)) return 1;
+  let seedBytes, msgBytes;
+  try {
+    seedBytes = __bytes(seed, 32);
+    msgBytes = __bytes(msg, mlen);
+  } catch (e) { return 1; }
+  const crypto = __sig_crypto("sa_ed25519_sign");
+  try {
+    __crypto_write(out, __ed_sign_bytes(crypto, seedBytes, msgBytes));
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ed25519_verify(pk, msg, mlen, sig, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(Math.trunc(out), "u32", 0);
+  mlen = Math.trunc(mlen);
+  if (Math.trunc(pk) === 0 || Math.trunc(sig) === 0 || mlen < 0
+      || (mlen > 0 && Math.trunc(msg) === 0)) return 1;
+  const crypto = __sig_crypto("sa_ed25519_verify");
+  try {
+    const valid = __ed_verify_bytes(crypto, __bytes(pk, 32),
+      __bytes(msg, mlen), __bytes(sig, 64));
+    if (valid === null) return 1;
+    if (valid) __store(Math.trunc(out), "u32", 1);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ecdsa_p256_pk_from_spki(der, dlen, out) {
+  if (Math.trunc(out) === 0) return 1;
+  dlen = Math.trunc(dlen);
+  if (dlen < 0 || (dlen > 0 && Math.trunc(der) === 0)) return 1;
+  try {
+    const outer = __der_top(__bytes(der, dlen), 0x30);
+    const kids = outer ? __der_children(outer) : null;
+    if (!kids || kids.length < 2) return 1;
+    const alg = __der_children(kids[0]);
+    if (!alg || alg.length < 2) return 1;
+    if (!__der_oid_is(alg[0], __oid_ec)
+        || !__der_oid_is(alg[1], __oid_p256)) return 1;
+    const bits = kids[1];
+    if (bits.tag !== 0x03 || bits.content.length === 0
+        || bits.content[0] !== 0) return 1;
+    const xy = __p256_point_xy(bits.content.subarray(1));
+    if (!xy) return 1;
+    __crypto_write(out, xy);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ed25519_pk_from_spki(der, dlen, out) {
+  if (Math.trunc(out) === 0) return 1;
+  dlen = Math.trunc(dlen);
+  if (dlen < 0 || (dlen > 0 && Math.trunc(der) === 0)) return 1;
+  try {
+    const outer = __der_top(__bytes(der, dlen), 0x30);
+    const kids = outer ? __der_children(outer) : null;
+    if (!kids || kids.length < 2) return 1;
+    const alg = __der_children(kids[0]);
+    if (!alg || alg.length < 1) return 1;
+    if (!__der_oid_is(alg[0], __oid_ed25519)) return 1;
+    const bits = kids[1];
+    if (bits.tag !== 0x03 || bits.content.length !== 33
+        || bits.content[0] !== 0) return 1;
+    __crypto_write(out, bits.content.subarray(1, 33));
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ed25519_seed_from_pkcs8(der, dlen, out) {
+  if (Math.trunc(out) === 0) return 1;
+  dlen = Math.trunc(dlen);
+  if (dlen < 0 || (dlen > 0 && Math.trunc(der) === 0)) return 1;
+  try {
+    const outer = __der_top(__bytes(der, dlen), 0x30);
+    const kids = outer ? __der_children(outer) : null;
+    if (!kids || kids.length < 3) return 1;
+    const alg = __der_children(kids[1]);
+    if (!alg || alg.length < 1) return 1;
+    if (!__der_oid_is(alg[0], __oid_ed25519)) return 1;
+    if (kids[2].tag !== 0x04) return 1;
+    const inner = __der_top(kids[2].content, 0x04);
+    if (!inner || inner.content.length !== 32) return 1;
+    __crypto_write(out, inner.content);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ecdsa_sig_der_to_raw(der, dlen, out) {
+  if (Math.trunc(out) === 0) return 1;
+  dlen = Math.trunc(dlen);
+  if (dlen < 0 || (dlen > 0 && Math.trunc(der) === 0)) return 1;
+  try {
+    const raw = __ecdsa_der_to_raw(__bytes(der, dlen));
+    if (!raw) return 1;
+    __crypto_write(out, raw);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ecdsa_sig_raw_to_der(raw, out, cap, outlen) {
+  if (Math.trunc(raw) === 0) return 1;
+  let der;
+  try { der = __ecdsa_raw_to_der(__bytes(raw, 64)); }
+  catch (e) { return 1; }
+  if (!der) return 1;
+  if (Math.trunc(outlen) === 0) return 1;
+  __store(Math.trunc(outlen), "u64", der.length);
+  if (der.length > Math.trunc(cap)) return 9;
+  if (Math.trunc(out) === 0) return 1;
+  try {
+    __crypto_write(out, der);
+    return 0;
+  } catch (e) { return 1; }
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -10726,6 +11262,51 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__bcrypt_verify(%s, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_ecdsa_p256_verify" ->
+           assign
+             (Printf.sprintf "__ecdsa_p256_verify(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_ecdsa_p256_verify_prehashed" ->
+           assign
+             (Printf.sprintf
+                "__ecdsa_p256_verify_prehashed(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_ecdsa_p256_sign" ->
+           assign
+             (Printf.sprintf "__ecdsa_p256_sign(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_ecdsa_p256_public_key_from_spki" ->
+           assign
+             (Printf.sprintf "__ecdsa_p256_pk_from_spki(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_ed25519_public_key" ->
+           assign
+             (Printf.sprintf "__ed25519_public_key(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_ed25519_sign" ->
+           assign
+             (Printf.sprintf "__ed25519_sign(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_ed25519_verify" ->
+           assign
+             (Printf.sprintf "__ed25519_verify(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_ed25519_public_key_from_spki" ->
+           assign
+             (Printf.sprintf "__ed25519_pk_from_spki(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_ed25519_seed_from_pkcs8" ->
+           assign
+             (Printf.sprintf "__ed25519_seed_from_pkcs8(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_ecdsa_signature_der_to_raw" ->
+           assign
+             (Printf.sprintf "__ecdsa_sig_der_to_raw(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_ecdsa_signature_raw_to_der" ->
+           assign
+             (Printf.sprintf "__ecdsa_sig_raw_to_der(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -10751,7 +11332,7 @@ let call_js ctx dst func args =
                     sa_std_multipart_*, sa_std_compress_*, \
                     sa_md5/sa_sha*/sa_hmac_*/sa_pbkdf2_hmac_sha256/\
                     sa_hkdf_sha256/sa_crypto_*/sa_base64url_*/\
-                    sa_aes_gcm_*/sa_bcrypt_*, \
+                    sa_aes_gcm_*/sa_bcrypt_*/sa_ecdsa_*/sa_ed25519_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
