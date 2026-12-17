@@ -728,6 +728,34 @@
      peek_from cap 0 waiting, none touching
      [sa_std_last_error]; without python3 the creating
      calls report 6);
+     the http client/request construction core
+     ([sa_http_client_new]/[sa_http_client_new_with_profile]/
+     [sa_http_client_new_with_proxy]/
+     [sa_http_client_new_with_profile_proxy]/
+     [sa_http_client_req_new]/[sa_http_client_req_new_joined]/
+     [sa_http_client_req_add_openai_auth]/
+     [sa_http_client_req_add_header]/
+     [sa_http_client_req_set_body]/[sa_http_client_free]/
+     [sa_http_client_req_free] plus the v2 spellings
+     [sa_http_client_new_v2]/[sa_http_client_req_new_v2]/
+     [sa_http_client_req_add_header_v2]/
+     [sa_http_client_req_set_body_v2]/
+     [sa_http_client_req_set_timeout_v2]/
+     [sa_http_client_req_set_max_response_bytes_v2]):
+     handles from the shared [next_handle] counter (100000,
+     with chan/sync/task), profile a JSON object whose keys
+     are all known TLS profile keys, proxy an http/https or
+     bare authority with a nonempty host, v1 failures 2 with
+     the out slot untouched and empty url/body/header names
+     accepted, joined urls following the interpreter's
+     origin/base-path join (the /v1 dedup included; the
+     joined text itself is only observable once sending
+     lands), openai auth prepending x-api-key before
+     authorization and skipping an empty key, v2 failures
+     5 (6 for a missing CA bundle file) with the out slot
+     zeroed first, header names nonempty printable ASCII
+     without colon and values without CR/LF, none touching
+     [sa_std_last_error]),
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -15348,6 +15376,265 @@ function __sys_argv(idx) {
   if (idx < 0 || idx >= a.length) return 0;
   return __intern(__encoder.encode(a[Math.trunc(idx)]));
 }
+/* Http client/request construction core (sa_http_client_new,
+   _with_profile/_with_proxy/_with_profile_proxy, req_new,
+   req_new_joined, req_add_openai_auth, req_add_header,
+   req_set_body, client_free, req_free and the v2 spellings
+   new_v2, req_new_v2, req_add_header_v2, req_set_body_v2,
+   req_set_timeout_v2, req_set_max_response_bytes_v2).
+   Handles come from the shared __next_handle counter (100000)
+   exactly as in the interpreter; request state (method, url,
+   headers prepended, body, proxy, max response bytes) is kept
+   for the send step. */
+const __http_clients = new Map();
+const __http_reqs = new Map();
+const __http_ca_files = [];
+function __http_bytes(ptr, len) {
+  len = Math.trunc(len);
+  if (len <= 0) return new Uint8Array(0);
+  ptr = Math.trunc(ptr);
+  if (ptr === 0) throw new Error("sa-js: expected pointer");
+  return __bytes(ptr, len);
+}
+function __http_latin1(bytes) {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 8192)
+    out += String.fromCharCode.apply(
+      null, bytes.subarray(i, Math.min(bytes.length, i + 8192)));
+  return out;
+}
+function __http_store_out(out, h) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", h);
+}
+function __http_make_client(proxy, out) {
+  const h = __next_handle++;
+  __http_clients.set(h, proxy);
+  __http_store_out(out, h);
+  return 0;
+}
+function __http_profile_ok(bytes) {
+  const v = __jparse_doc(bytes);
+  if (!v || v.k !== 7) return false;
+  const known = ["preset", "alpn", "ciphersuites", "ciphers", "groups",
+    "sigalgs", "min_version", "max_version", "ca_file", "ca_pem", "sni",
+    "verify_host", "cert_file", "key_file", "insecure_skip_verify",
+    "session", "grease"];
+  for (const pair of v.o)
+    if (known.indexOf(__http_latin1(pair[0])) < 0) return false;
+  return true;
+}
+function __http_proxy_ok(bytes) {
+  const purl = __http_latin1(bytes);
+  const schemeEnd = purl.indexOf("://");
+  let rest = purl;
+  if (schemeEnd >= 0) {
+    const scheme = purl.substring(0, schemeEnd);
+    if (scheme !== "http" && scheme !== "https") return false;
+    rest = purl.substring(schemeEnd + 3);
+  }
+  const slash = rest.indexOf("/");
+  const authority = slash >= 0 ? rest.substring(0, slash) : rest;
+  const at = authority.lastIndexOf("@");
+  const hostport = at >= 0 ? authority.substring(at + 1) : authority;
+  const colon = hostport.indexOf(":");
+  const host = colon >= 0 ? hostport.substring(0, colon) : hostport;
+  return host !== "";
+}
+function __http_client_new(out) {
+  if (Math.trunc(out) === 0) return 2;
+  return __http_make_client(null, out);
+}
+function __http_client_new_profile(ptr, len, out) {
+  if (Math.trunc(ptr) === 0 || Math.trunc(out) === 0) return 2;
+  const profile = __http_bytes(ptr, len);
+  if (profile.length === 0 || !__http_profile_ok(profile)) return 2;
+  return __http_make_client(null, out);
+}
+function __http_client_new_proxy(ptr, len, out) {
+  if (Math.trunc(ptr) === 0 || Math.trunc(out) === 0) return 2;
+  const purl = __http_bytes(ptr, len);
+  if (purl.length === 0 || !__http_proxy_ok(purl)) return 2;
+  return __http_make_client(purl, out);
+}
+function __http_client_new_profile_proxy(pptr, plen, xptr, xlen, out) {
+  if (Math.trunc(pptr) === 0 || Math.trunc(xptr) === 0
+      || Math.trunc(out) === 0) return 2;
+  const profile = __http_bytes(pptr, plen);
+  const purl = __http_bytes(xptr, xlen);
+  if (profile.length === 0 || purl.length === 0
+      || !__http_profile_ok(profile) || !__http_proxy_ok(purl)) return 2;
+  return __http_make_client(purl, out);
+}
+function __http_make_req(client, method, url, out) {
+  const h = __next_handle++;
+  __http_reqs.set(h, {
+    method: method, url: url, headers: [], body: new Uint8Array(0),
+    proxy: __http_clients.get(client) || null, max: 16 * 1024 * 1024,
+    timeout: 0
+  });
+  __http_store_out(out, h);
+  return 0;
+}
+function __http_req_new(client, method, urlPtr, urlLen, out) {
+  client = Math.trunc(client);
+  method = Math.trunc(method);
+  if (!__http_clients.has(client) || method < 1 || method > 9) return 2;
+  const url = __http_bytes(urlPtr, urlLen);
+  return __http_make_req(client, method, url, out);
+}
+function __http_req_new_joined(client, method, tPtr, tLen, pPtr, pLen,
+                               preserve, out) {
+  client = Math.trunc(client);
+  method = Math.trunc(method);
+  if (!__http_clients.has(client) || method < 1 || method > 9
+      || Math.trunc(tPtr) === 0 || Math.trunc(pPtr) === 0
+      || Math.trunc(out) === 0) return 2;
+  const target = __http_latin1(__http_bytes(tPtr, tLen));
+  const path = __http_latin1(__http_bytes(pPtr, pLen));
+  const tlen = target.length;
+  let authorityStart = 0;
+  for (let i = 0; i + 2 < tlen; i++) {
+    if (target[i] === ":" && target[i + 1] === "/" && target[i + 2] === "/") {
+      authorityStart = i + 3;
+      break;
+    }
+  }
+  let originLen = tlen;
+  for (let i = authorityStart; i < tlen; i++) {
+    if (target[i] === "/" || target[i] === "?" || target[i] === "#") {
+      originLen = i;
+      break;
+    }
+  }
+  const origin = target.substring(0, originLen);
+  let url;
+  if (Math.trunc(preserve) === 0) {
+    url = path.length > 0 && path[0] === "/"
+      ? origin + path : origin + "/" + path;
+  } else {
+    let base = "";
+    if (originLen < tlen && target[originLen] === "/") {
+      let e = originLen;
+      while (e < tlen && target[e] !== "?" && target[e] !== "#") e++;
+      while (e > originLen && target[e - 1] === "/") e--;
+      if (e > originLen) base = target.substring(originLen, e);
+    }
+    let i = 0;
+    while (i < path.length && path[i] === "/") i++;
+    let rel = path.substring(i);
+    if (base.length >= 3 && base.substring(base.length - 3) === "/v1"
+        && rel.length >= 3 && rel.substring(0, 3) === "v1/")
+      rel = rel.substring(3);
+    url = rel === "" ? origin + base : origin + base + "/" + rel;
+  }
+  const urlBytes = new Uint8Array(url.length);
+  for (let i = 0; i < url.length; i++) urlBytes[i] = url.charCodeAt(i) & 255;
+  return __http_make_req(client, method, urlBytes, out);
+}
+function __http_req_add_openai_auth(h, keyPtr, keyLen) {
+  const req = __http_reqs.get(Math.trunc(h));
+  if (!req) return 2;
+  if (Math.trunc(keyPtr) === 0) return 2;
+  const key = __http_bytes(keyPtr, keyLen);
+  if (key.length > 0) {
+    const auth = new Uint8Array(7 + key.length);
+    auth.set(__encoder.encode("Bearer "), 0);
+    auth.set(key, 7);
+    req.headers.unshift([__encoder.encode("authorization"), auth]);
+    req.headers.unshift([__encoder.encode("x-api-key"), key]);
+  }
+  return 0;
+}
+function __http_req_add_header(h, kPtr, kLen, vPtr, vLen) {
+  const req = __http_reqs.get(Math.trunc(h));
+  if (!req) return 2;
+  const key = __http_bytes(kPtr, kLen);
+  const value = __http_bytes(vPtr, vLen);
+  req.headers.unshift([key, value]);
+  return 0;
+}
+function __http_req_set_body(h, bPtr, bLen) {
+  const req = __http_reqs.get(Math.trunc(h));
+  if (!req) return 2;
+  req.body = __http_bytes(bPtr, bLen);
+  return 0;
+}
+function __http_client_free(h) {
+  return __http_clients.delete(Math.trunc(h)) ? 0 : 2;
+}
+function __http_req_free(h) {
+  return __http_reqs.delete(Math.trunc(h)) ? 0 : 2;
+}
+function __http_client_new_v2(caPtr, caLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u64", 0);
+  caLen = Math.trunc(caLen);
+  if (caLen > 0 && Math.trunc(caPtr) === 0) return 5;
+  if (caLen > 0) {
+    const caPath = __decoder.decode(__http_bytes(caPtr, caLen));
+    let exists = false;
+    try {
+      const fs = __node_fs();
+      exists = !!fs && fs.existsSync(caPath);
+    } catch (e) { exists = false; }
+    if (!exists) return 6;
+    if (__http_ca_files.indexOf(caPath) < 0) __http_ca_files.push(caPath);
+  }
+  return __http_make_client(null, out);
+}
+function __http_req_new_v2(client, method, urlPtr, urlLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u64", 0);
+  client = Math.trunc(client);
+  method = Math.trunc(method);
+  urlLen = Math.trunc(urlLen);
+  if (!__http_clients.has(client) || method < 1 || method > 9
+      || urlLen <= 0 || Math.trunc(urlPtr) === 0) return 5;
+  const url = __http_bytes(urlPtr, urlLen);
+  return __http_make_req(client, method, url, out);
+}
+function __http_req_add_header_v2(h, kPtr, kLen, vPtr, vLen) {
+  const req = __http_reqs.get(Math.trunc(h));
+  if (!req) return 5;
+  kLen = Math.trunc(kLen);
+  vLen = Math.trunc(vLen);
+  if ((kLen > 0 && Math.trunc(kPtr) === 0)
+      || (vLen > 0 && Math.trunc(vPtr) === 0)) return 5;
+  const key = kLen === 0 ? new Uint8Array(0) : __http_bytes(kPtr, kLen);
+  const value = vLen === 0 ? new Uint8Array(0) : __http_bytes(vPtr, vLen);
+  let nameOk = key.length > 0;
+  for (const c of key) if (c <= 32 || c >= 127 || c === 58) nameOk = false;
+  let valueOk = true;
+  for (const c of value) if (c === 13 || c === 10) valueOk = false;
+  if (!nameOk || !valueOk) return 5;
+  req.headers.unshift([key, value]);
+  return 0;
+}
+function __http_req_set_body_v2(h, bPtr, bLen) {
+  const req = __http_reqs.get(Math.trunc(h));
+  if (!req) return 5;
+  bLen = Math.trunc(bLen);
+  if (bLen > 0 && Math.trunc(bPtr) === 0) return 5;
+  req.body = bLen === 0 ? new Uint8Array(0) : __http_bytes(bPtr, bLen);
+  return 0;
+}
+function __http_req_set_timeout_v2(h, ms) {
+  const req = __http_reqs.get(Math.trunc(h));
+  if (!req) return 5;
+  req.timeout = Math.trunc(ms);
+  return 0;
+}
+function __http_req_set_max_v2(h, maxBytes) {
+  const req = __http_reqs.get(Math.trunc(h));
+  if (!req) return 5;
+  if (Math.trunc(maxBytes) <= 0) return 5;
+  req.max = Math.trunc(maxBytes);
+  return 0;
+}
 |js}
 
 type ctx = {
@@ -18385,6 +18672,71 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__net_unix_peer_cred(%s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_http_client_new" ->
+           assign (Printf.sprintf "__http_client_new(%s)" (arg 1))
+       | "sa_http_client_new_with_profile" ->
+           assign
+             (Printf.sprintf "__http_client_new_profile(%s, %s, %s)"
+                (arg 1) (arg 2) (arg 3))
+       | "sa_http_client_new_with_proxy" ->
+           assign
+             (Printf.sprintf "__http_client_new_proxy(%s, %s, %s)"
+                (arg 1) (arg 2) (arg 3))
+       | "sa_http_client_new_with_profile_proxy" ->
+           assign
+             (Printf.sprintf
+                "__http_client_new_profile_proxy(%s, %s, %s, %s, %s)"
+                (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_http_client_req_new" ->
+           assign
+             (Printf.sprintf "__http_req_new(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_client_req_new_joined" ->
+           assign
+             (Printf.sprintf
+                "__http_req_new_joined(%s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7))
+       | "sa_http_client_req_add_openai_auth" ->
+           assign
+             (Printf.sprintf "__http_req_add_openai_auth(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_client_req_add_header" ->
+           assign
+             (Printf.sprintf "__http_req_add_header(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_client_req_set_body" ->
+           assign
+             (Printf.sprintf "__http_req_set_body(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_client_free" ->
+           assign (Printf.sprintf "__http_client_free(%s)" (arg 0))
+       | "sa_http_client_req_free" ->
+           assign (Printf.sprintf "__http_req_free(%s)" (arg 0))
+       | "sa_http_client_new_v2" ->
+           assign
+             (Printf.sprintf "__http_client_new_v2(%s, %s, %s)"
+                (arg 1) (arg 2) (arg 3))
+       | "sa_http_client_req_new_v2" ->
+           assign
+             (Printf.sprintf "__http_req_new_v2(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_client_req_add_header_v2" ->
+           assign
+             (Printf.sprintf "__http_req_add_header_v2(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_client_req_set_body_v2" ->
+           assign
+             (Printf.sprintf "__http_req_set_body_v2(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_client_req_set_timeout_v2" ->
+           assign
+             (Printf.sprintf "__http_req_set_timeout_v2(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_http_client_req_set_max_response_bytes_v2" ->
+           assign
+             (Printf.sprintf "__http_req_set_max_v2(%s, %s)"
+                (arg 0) (arg 1))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -18428,6 +18780,9 @@ let call_js ctx dst func args =
                     sa_std_net_unix_*/\
                     sa_std_net_tcp_*/\
                     sa_std_net_udp_*, \
+                    sa_http_client_new*/sa_http_client_req_new*/\
+                    sa_http_client_req_add_*/sa_http_client_req_set_*/\
+                    sa_http_client_free/sa_http_client_req_free, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
