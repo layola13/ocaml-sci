@@ -110,23 +110,33 @@ try:
         b's3pPLMBiTxaQ9kYGzzhZRbK+xOo=' in head
     cell('handshake101', ok101, f"{head.split(bytes([13,10]))[0]}")
 
+    seen = []
+    def until(want, left):
+        # read frames until opcode in want; log skipped frames
+        for _ in range(6):
+            op, pl, left = read_frame(s, left)
+            seen.append((op, pl[:20]))
+            if op in want or op is None:
+                return op, pl, left
+        return op, pl, left
+
     s.sendall(frame(1, b'hello'))
-    op, pl, left = read_frame(s, left)
+    op, pl, left = until({1}, left)
     cell('echo_text', op == 1 and pl == b'hello', f"op={op} pl={pl}")
 
     s.sendall(frame(9, b'p1'))
-    op, pl, left = read_frame(s, left)
-    cell('ping_pong', op == 10 and pl == b'p1', f"op={op} pl={pl}")
-
     payload = bytes(i % 251 for i in range(300))
     s.sendall(frame(2, payload))
-    op, pl, left = read_frame(s, left)
-    cell('echo_binary300', op == 2 and pl == payload, f"op={op} len={len(pl)}")
+    op, pl, left = until({2}, left)
+    cell('echo_binary300', op == 2 and pl == payload,
+         f"op={op} len={len(pl)} seen={seen}")
+    pong_seen = any(o == 10 and p == b'p1' for o, p in seen)
+    cell('ping_pong', pong_seen, f"seen={seen}")
 
     s.sendall(frame(8, struct.pack('>H', 1000) + b'bye'))
-    op, pl, left = read_frame(s, left)
+    op, pl, left = until({8}, left)
     code = struct.unpack('>H', pl[:2])[0] if len(pl) >= 2 else None
-    cell('close_echo', op == 8, f"op={op} code={code} reason={pl[2:]}")
+    cell('close_echo', op == 8, f"op={op} code={code} reason={pl[2:]} seen={seen}")
     s.close()
 except Exception as e:
     cell('ws_session', False, repr(e))
@@ -137,7 +147,8 @@ try:
     def xr(name):
         return len(hdrs.get(name, b'')) - 1
     names = [b'x-s1', b'x-s2', b'x-s3', b'x-s4', b'x-s5', b'x-s6',
-             b'x-s7', b'x-s8', b'x-s9', b'x-ev', b'x-op']
+             b'x-s7', b'x-s8', b'x-s9', b'x-t1', b'x-t2', b'x-t3',
+             b'x-t4', b'x-ev', b'x-o2', b'x-o3', b'x-o4', b'x-o5']
     vals = {n.decode(): xr(n) for n in names}
     print(f"STATUSES {vals}", flush=True)
     ok = vals['x-s1'] == 0 and vals['x-s3'] == 0 and vals['x-s4'] == 0

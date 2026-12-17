@@ -1,0 +1,26 @@
+ours arm, wsv2.sa (154 instr) + probe_wsv2.py, 2026-12-17 ~20:22 CST
+build: _build/default/bin/main.exe (Dec 17 11:42 UTC) build-asm, as+ld
+
+CELL plain_upgrade_status PASS status=b'HTTP/1.1 200 OK' upgrade_v2=5
+CELL handshake101 PASS b'HTTP/1.1 101 Switching Protocols'
+CELL echo_text PASS op=1 pl=b'hello'
+CELL echo_binary300 PASS op=2 len=300 seen=[(1, b'hello'), (3, b'ok'), (10, b'p1'), (2, ...)]
+CELL ping_pong PASS seen=[(1, b'hello'), (3, b'ok'), (10, b'p1'), (2, ...)]
+CELL close_echo FAIL op=None code=None reason=b'' seen=[..., (None, b'')]
+STATUSES {'x-s1': 0, 'x-s2': 0, 'x-s3': 0, 'x-s4': 0, 'x-s5': 0, 'x-s6': 0, 'x-s7': 0, 'x-s8': 2, 'x-s9': 2, 'x-t1': 2, 'x-t2': 2, 'x-t3': 2, 'x-t4': 0, 'x-ev': 1, 'x-o2': 2, 'x-o3': 8, 'x-o4': 0, 'x-o5': 0}
+SUMMARY 6/7
+
+Decoded (ours):
+- upgrade_v2 on plain GET = 5; on ws req = 0 (x-s1)
+- poll_v2 = 0, events = 1 (x-s2, x-ev)
+- read_v2 text = 0, write_v2 echo = 0 (x-s3, x-s4)
+- write_v2 opcode 3 = 0 (x-s5) AND an opcode-3 frame "ok"
+  was emitted on the wire -> silent-acceptance candidate
+- ping auto-ponged by runtime, not surfaced: rd2 opcode=2
+  (binary), rd3 opcode=8 (close), rd4=rd5 status 2
+- close: no close frame echoed before TCP close;
+  close_v2 after peer close = 2 (x-t1) -> close-echo candidate
+- write after close = 2, read after close = 2, free_v2 = 0
+
+Next: same .sa + probe on GT arm (25027) to price both
+candidates and every status.
