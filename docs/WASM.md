@@ -152,13 +152,18 @@ pass**，逐例差分零移动。详见 RESULT-WASM-UNIT15.md。单元 16 性能
 node 启动 ~90ms。体积异常根因是无 DCE 且 sa_std 全库
 @export；发射器加 reachability DCE（根 main/Test/Ffi/Gpu/
 vtable 槽，有 main 时 Exported 非根、无 main 库模块保留，
-死函数保索引发 unreachable stub，死导出条目删除，extern
-导入保索引不删）：81_kv_store 42497→8888B、963
-20831→7281B，普查仍 1942/1942。详见 RESULT-WASM-UNIT16.md。
+死函数保索引发 unreachable stub，死导出条目删除）：81_kv_store
+42497→8888B、963 20831→7281B，普查仍 1942/1942。详见
+RESULT-WASM-UNIT16.md。单元 17 extern 导入裁剪：量化抽样未用
+导入 81/344（963 独占 69/75、1724B），布局期按 DCE 可达集过滤
+导入表再赋函数索引（call/vtable/element/export 全走 func_index
+一致重映射）：963 7281→5472B、81 8888→8767B，抽样中位 727B
+不变，普查仍 1942/1942。审计工具 tools/wasm_import_audit.py
+（SA_WASM_AUDIT=1）。详见 RESULT-WASM-UNIT17.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 27 项
+./_build/default/test/test_wasm.exe          # 结构测试 40 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0

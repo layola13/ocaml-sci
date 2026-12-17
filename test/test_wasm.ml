@@ -158,6 +158,26 @@ L_ENTRY:
     return 0
 |}
 
+(* unit 17 import trim: @sa_used_extern is called from main and
+   stays imported; @sa_unused_extern is never called and
+   @sa_dead_extern is called only from dead @dead2, so both import
+   entries must be trimmed (names absent from the module bytes) *)
+let import_trim =
+  {|
+@extern sa_used_extern(x: i64) -> i64
+@extern sa_unused_extern(x: i64) -> i64
+@extern sa_dead_extern(x: i64) -> i64
+@dead2() -> i64:
+L_ENTRY:
+    r = call @sa_dead_extern(1)
+    return r
+@main() -> i32:
+L_ENTRY:
+    r = call @sa_used_extern(2)
+    !r
+    return 0
+|}
+
 let native_nonempty =
   {|
 @main() -> i32:
@@ -533,8 +553,9 @@ let () =
     (contains fb "\x60\x02\x7e\x7e\x01\x7c");
   let hh = emit http_host in
   check "wasm http host externs imported"
-    (contains hh "sa_http_client_new" && contains hh "sa_http_server_new"
-     && contains hh "sa_net_tcp_connect");
+    (contains hh "sa_http_client_new"
+     && not (contains hh "sa_http_server_new")
+     && not (contains hh "sa_net_tcp_connect"));
   check "wasm http emit deterministic" (emit http_host = hh);
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
@@ -560,15 +581,18 @@ let () =
     (count_occurrences ec magic_const = 8);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
-    (contains sn "sa_std_net_tcp_connect" && contains sn "sa_std_net_udp_bind"
-     && contains sn "sa_std_net_unix_pair" && contains sn "sa_std_net_poll_wait");
+    (contains sn "sa_std_net_error_code_name"
+     && not (contains sn "sa_std_net_tcp_connect")
+     && not (contains sn "sa_std_net_udp_bind")
+     && not (contains sn "sa_std_net_unix_pair")
+     && not (contains sn "sa_std_net_poll_wait"));
   check "wasm std net emit deterministic" (emit std_net_host = sn);
   let h2 = emit http2_host in
   check "wasm http2 host externs imported"
     (contains h2 "sa_std_http2_supported"
-     && contains h2 "sa_std_http2_client_request"
-     && contains h2 "sa_std_http2_get_packed_settings"
-     && contains h2 "sa_std_http2_perform_server_handshake");
+     && not (contains h2 "sa_std_http2_client_request")
+     && not (contains h2 "sa_std_http2_get_packed_settings")
+     && not (contains h2 "sa_std_http2_perform_server_handshake"));
   check "wasm http2 emit deterministic" (emit http2_host = h2);
   let ne = emit native_empty in
   check "wasm empty-template native escape is no-op" (has_magic ne);
@@ -583,5 +607,12 @@ let () =
   check "wasm DCE dead function body stubbed"
     (has_magic dd && count_occurrences dd magic_const = 3 (* live alloc x2 + release x1; dead alloc would add 3 more *));
   check "wasm DCE emit deterministic" (emit dce_dead = dd);
+  let it = emit import_trim in
+  check "wasm import trim keeps used extern" (contains it "sa_used_extern");
+  check "wasm import trim drops unused extern"
+    (not (contains it "sa_unused_extern"));
+  check "wasm import trim drops dead-only extern"
+    (not (contains it "sa_dead_extern"));
+  check "wasm import trim emit deterministic" (emit import_trim = it);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
