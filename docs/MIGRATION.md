@@ -75,7 +75,7 @@ sqlite3_prepare 与门面 db 句柄打通（单元 4，interp 与 ASM
 同语义：prepare 校验活门面 db 句柄，未知/已关/NULL db
 误用=21 且 out 槽清零，空 SQL 活 db 仍空语句 OK）、
 sqlite 真引擎最小切片（单元 5，interp 与 ASM 同语义有界：
-每 db 一表（单元 8 起两表、单元 20 起四表）、≤4 列、≤16 行、名 ≤15B、文本/blob ≤31B、
+每 db 一表（单元 8 起两表、单元 20 起四表）、≤4 列、≤16 行（单元 30 起 ≤8 列、≤32 行）、名 ≤15B、文本/blob ≤31B、
 SQL ≤255B；CREATE TABLE [IF NOT EXISTS]、INSERT INTO t
 VALUES 单行（单元 10 起列清单 + 多行）、SELECT *|列名 FROM t、DROP TABLE [IF EXISTS]，
 值 int/real/'text'/NULL/TRUE/FALSE/? 绑定；exec 真执行、
@@ -85,7 +85,7 @@ ready=0、sqlite3_step SELECT 逐行 ROW=100 后 DONE=101；
 无连接/索引/事务/持久化，open 仍不落盘）、
 sqlite WHERE 等值 + UPDATE/DELETE（单元 6，interp 与 ASM
 同语义：SELECT/UPDATE/DELETE 可带单列 WHERE col = v，
-UPDATE t SET col = v[, ...] 至多 4 个赋值、DELETE [FROM] t；
+UPDATE t SET col = v[, ...] 至多 4 个赋值（单元 30 起 8 个）、DELETE [FROM] t；
 等值口径 int/real 数值比、text/blob 同类字节比、NULL 永不
 相等，WHERE/SET 未知列 prepare 即报错 1，OR/JOIN
 等不支持形明确报错 1（AND 见单元 8、比较算子见单元 9、OR 见单元 12）；
@@ -315,7 +315,7 @@ INSERT INTO t [(col, ...)] SELECT col, ...|* FROM s
 列数须与目标列清单（或整表）匹配、未列目标列填 NULL、
 单元格类型原样保留；匹配的源行先快照再追加，自复制
 只读语句前行、不自喂；整批原子，任一错误一行不插，
-追加后超过 16 行报错 13 且一行不插；? 参数只在 WHERE
+追加后超过 16 行（单元 30 起 32 行）报错 13 且一行不插；? 参数只在 WHERE
 按书写顺序绑定，exec 真执行、prepare+bind+step 执行
 一次后 DONE/ready=0（再 step 为 misuse 21），
 query_json 对其报错 1 且 out 槽清零；未知源/目标表列、
@@ -330,6 +330,19 @@ GROUP BY col[, col2] 至多两列，同列重复合法且第二键
 第三分组列、任一侧未知分组列、非分组普通项、SELECT *、
 尾逗号、DISTINCT、ORDER BY 非分组列均 prepare/query/
 exec 报错 1 且 out 槽清零）、
+sqlite CREATE 扩容（单元 30，interp 与 ASM 同语义：每表
+列界 4→8、行界 16→32，四表保持；SELECT 项、UPDATE 赋值、
+INSERT 列清单与 INSERT SELECT 源列清单同扩至 8，多行
+VALUES 保持 ≤8 行/语句，? 绑定界 16→64（8×8 VALUES
+参数网格全生效，超 64 忽略与 interp 一致），WHERE/聚合/
+GROUP BY 两列/ORDER BY 两键/INSERT SELECT 快照 staging
+在新界内工作；超新界口径不变，列超报错 1、行满报错 13
+整批原子；SQL ≤255B 界不变，8 列语句须在此界内（长列名
+长文本组合可能先撞 SQL 界）；ASM 表槽 4096→16384
+（行步长 384、rows@192）、db 步长 65536、扩容数组搬至
+scratch 16384 起新区（scratch 16384→65536，既有小字段
+偏移不动）、stmt 槽 2048→4096、JSON 缓冲 8192→65536，
+.bss 相应扩容）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

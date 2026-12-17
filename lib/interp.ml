@@ -382,9 +382,9 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-29),
+(* Bounded in-memory sqlite engine (db segment units 5-30),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
-   four tables per db, each <= 4 columns, <= 16 rows, table/
+   four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
    SQL <= 255 bytes.  Statements: CREATE TABLE [IF NOT
    EXISTS] t (col [type words], ...), INSERT INTO t
@@ -393,7 +393,7 @@ type my_result = {
    most 8 rows per statement, inserted atomically: any
    bad row / unknown or duplicate listed column / arity
    mismatch is SQLITE_ERROR (1) with nothing inserted, and
-   a batch that would pass 16 rows is SQLITE_FULL (13)
+   a batch that would pass 32 rows is SQLITE_FULL (13)
    with nothing inserted), INSERT INTO t [(col, ...)]
    SELECT col, ...|* FROM s [WHERE ...] (unit 28: plain
    columns only, no DISTINCT/aggregate/GROUP BY/HAVING/
@@ -404,7 +404,7 @@ type my_result = {
    before appending, so INSERT INTO t SELECT ... FROM t
    copies the pre-statement rows and never feeds itself;
    atomic like VALUES: any error inserts nothing, and a
-   copy that would pass 16 target rows is SQLITE_FULL
+   copy that would pass 32 target rows is SQLITE_FULL
    (13) with nothing inserted; ? parameters only in the
    WHERE, in written order; step executes it once and is
    then DONE / ready=0, query_json on it is SQLITE_ERROR),
@@ -481,7 +481,7 @@ type my_result = {
    so ASC puts NULLs first, DESC last; stable for equal keys)
    and LIMIT n [OFFSET m] (non-negative integer literal or ?
    parameter; a parameter must bind a non-negative integer).
-   SELECT items (<= 4) are plain columns or aggregates
+   SELECT items (<= 8) are plain columns or aggregates
    COUNT-star/COUNT(col)/SUM(col)/MIN(col)/MAX(col)/AVG(col),
    each with an optional AS alias (the JSON key; without an
    alias a plain column keys by its table name and an
@@ -966,7 +966,7 @@ let sq_parse (sql : string) : sqlite_parsed =
         else begin expect_char ')'; List.rev acc end
       in
       let cs = cols [] in
-      if List.length cs > 4 then err ();
+      if List.length cs > 8 then err ();
       let seen = Hashtbl.create 4 in
       List.iter
         (fun c ->
@@ -987,7 +987,7 @@ let sq_parse (sql : string) : sqlite_parsed =
             else begin expect_char ')'; List.rev acc end
           in
           let cs = go [] in
-          if List.length cs > 4 then err ();
+          if List.length cs > 8 then err ();
           let seen = Hashtbl.create 4 in
           List.iter
             (fun c ->
@@ -1005,7 +1005,7 @@ let sq_parse (sql : string) : sqlite_parsed =
             let rec go acc =
               let c = name () in
               let acc = c :: acc in
-              if List.length acc > 4 then err ();
+              if List.length acc > 8 then err ();
               if accept_char ',' then go acc else List.rev acc
             in
             Some (go [])
@@ -1022,7 +1022,7 @@ let sq_parse (sql : string) : sqlite_parsed =
         let rec vals acc =
           let v = value () in
           let acc = v :: acc in
-          if List.length acc > 4 then err ();
+          if List.length acc > 8 then err ();
           if accept_char ',' then vals acc
           else begin expect_char ')'; List.rev acc end
         in
@@ -1073,7 +1073,7 @@ let sq_parse (sql : string) : sqlite_parsed =
           let rec go acc =
             let it = item () in
             let acc = it :: acc in
-            if List.length acc > 4 then err ();
+            if List.length acc > 8 then err ();
             if accept_char ',' then go acc else List.rev acc
           in
           Some (go [])
@@ -1122,7 +1122,7 @@ let sq_parse (sql : string) : sqlite_parsed =
         if accept_char ',' then assigns acc else List.rev acc
       in
       let sets = assigns [] in
-      if List.length sets > 4 then err ();
+      if List.length sets > 8 then err ();
       let where = opt_where () in
       Sq_update (tname, sets, where)
     end else if kw = "DELETE" then begin
@@ -1635,7 +1635,7 @@ let sq_execute db binds = function
   | Sq_insert (tname, cols, rows) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
-      if List.length t.sq_rows + List.length rows > 16 then
+      if List.length t.sq_rows + List.length rows > 32 then
         raise (Sq_error 13);
       let idxs =
         match cols with
@@ -1681,7 +1681,7 @@ let sq_execute db binds = function
              else None)
           st.sq_rows
       in
-      if List.length t.sq_rows + List.length copied > 16 then
+      if List.length t.sq_rows + List.length copied > 32 then
         raise (Sq_error 13);
       let new_rows =
         List.map
@@ -20855,7 +20855,9 @@ and call_builtin it name args =
                       then Sq_text txt else Sq_blob txt)
            in
            (match stored with
-            | Ok v -> Hashtbl.replace stmt.sq_binds idx v; VInt 0L
+            | Ok v ->
+                if idx <= 64 then Hashtbl.replace stmt.sq_binds idx v;
+                VInt 0L
             | Error code -> VInt code)
        | _ -> VInt 21L)
   | "sa_node_plugin_sqlite_step_json" ->
