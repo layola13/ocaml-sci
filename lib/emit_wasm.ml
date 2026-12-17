@@ -525,29 +525,39 @@ let store_opcode = function
   | F64 -> (0x39, 3)
   | _ -> (0x37, 3) (* i64.store *)
 
+(* unit 26: a non-negative offset folds into the memarg immediate
+   instead of i64.const+i64.add before the wrap; returns the memarg
+   offset to emit (0 when the add was emitted, e.g. negative) *)
 let emit_addr ctx b base offset =
   emit_reg_as ctx b base WI64;
-  if offset <> 0L then begin
-    i64_const b offset;
-    byte b 0x7c (* i64.add *)
-  end;
-  byte b 0xa7 (* i32.wrap_i64 *)
+  if offset >= 0L && offset < 0x8000_0000L then begin
+    byte b 0xa7 (* i32.wrap_i64 *);
+    Int64.to_int offset
+  end
+  else begin
+    if offset <> 0L then begin
+      i64_const b offset;
+      byte b 0x7c (* i64.add *)
+    end;
+    byte b 0xa7 (* i32.wrap_i64 *);
+    0
+  end
 
 let emit_load ctx b dst base offset ty =
-  emit_addr ctx b base offset;
+  let mem_off = emit_addr ctx b base offset in
   let (op, align) = load_opcode ty in
   byte b op;
   uleb_int b align;
-  uleb_int b 0;
+  uleb_int b mem_off;
   set_reg ctx b dst
 
 let emit_store ctx b base offset value ty =
-  emit_addr ctx b base offset;
+  let mem_off = emit_addr ctx b base offset in
   emit_value_as ctx b value (wty_of_prim ty);
   let (op, align) = store_opcode ty in
   byte b op;
   uleb_int b align;
-  uleb_int b 0
+  uleb_int b mem_off
 
 let unsigned_prim = function U8 | U16 | U32 | U64 -> true | _ -> false
 
@@ -797,24 +807,21 @@ let heap_magic = 0x5a17f00d12345678L
 let global_get b i = byte b 0x23; uleb_int b i
 let global_set b i = byte b 0x24; uleb_int b i
 
-(* load i64 at [local]+off (off may be negative) *)
+(* load i64 at [local]+off; unit 26: non-negative off folds into
+   the memarg immediate *)
 let load_i64_at b local off =
   get_local b local;
-  if off <> 0 then begin i64_const b (Int64.of_int off); byte b 0x7c end;
+  if off < 0 then begin i64_const b (Int64.of_int off); byte b 0x7c end;
   byte b 0xa7;
-  byte b 0x29; uleb_int b 3; uleb_int b 0
-
-(* push address local+off as i32 *)
-let addr_of b local off =
-  get_local b local;
-  if off <> 0 then begin i64_const b (Int64.of_int off); byte b 0x7c end;
-  byte b 0xa7
+  byte b 0x29; uleb_int b 3; uleb_int b (if off < 0 then 0 else off)
 
 (* store the i64 pushed by [push] at [local]+off *)
 let store_i64_at b local off push =
-  addr_of b local off;
+  get_local b local;
+  if off < 0 then begin i64_const b (Int64.of_int off); byte b 0x7c end;
+  byte b 0xa7;
   push ();
-  byte b 0x37; uleb_int b 3; uleb_int b 0
+  byte b 0x37; uleb_int b 3; uleb_int b (if off < 0 then 0 else off)
 
 let emit_alloc ctx b dst size =
   let cur = ctx.aux_local and prev = ctx.aux_local + 1
@@ -1121,7 +1128,7 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
   | Atomic_rmw { dst; base; offset; value; rmw_op; ordering = _; ty } ->
       let ty = match ty with Some t -> t | None -> I64 in
       emit_load ctx b dst base offset ty;
-      emit_addr ctx b base offset;
+      let mem_off = emit_addr ctx b base offset in
       (match rmw_op with
        | Rmw_xchg -> emit_value_as ctx b value WI64
        | Rmw_add | Rmw_sub | Rmw_and | Rmw_or | Rmw_xor ->
@@ -1149,7 +1156,7 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
       let (op, align) = store_opcode ty in
       byte b op;
       uleb_int b align;
-      uleb_int b 0
+      uleb_int b mem_off
   | Fence _ -> ()
   | Borrow { dst; src; mut = _ } ->
       (* `dst = &CONST` flattens to Borrow with src = const name;
@@ -2151,15 +2158,22 @@ let emit_segment ctx b seg_idx uses seg =
           emit_reg_as ctx b base WI64;
           emit_value_as ctx b off WI64;
           byte b 0x7c (* i64.add *);
-          if offset <> 0L then begin
-            i64_const b offset;
-            byte b 0x7c
-          end;
+          let mem_off =
+            if offset >= 0L && offset < 0x8000_0000L
+            then Int64.to_int offset
+            else begin
+              if offset <> 0L then begin
+                i64_const b offset;
+                byte b 0x7c
+              end;
+              0
+            end
+          in
           byte b 0xa7 (* i32.wrap_i64 *);
           let (opcode, align) = load_opcode ty in
           byte b opcode;
           uleb_int b align;
-          uleb_int b 0;
+          uleb_int b mem_off;
           set_reg ctx b ld;
           true
       | Ptr_add { dst; base; off },
@@ -2169,17 +2183,24 @@ let emit_segment ctx b seg_idx uses seg =
           emit_reg_as ctx b base WI64;
           emit_value_as ctx b off WI64;
           byte b 0x7c (* i64.add *);
-          if offset <> 0L then begin
-            i64_const b offset;
-            byte b 0x7c
-          end;
+          let mem_off =
+            if offset >= 0L && offset < 0x8000_0000L
+            then Int64.to_int offset
+            else begin
+              if offset <> 0L then begin
+                i64_const b offset;
+                byte b 0x7c
+              end;
+              0
+            end
+          in
           byte b 0xa7 (* i32.wrap_i64 *);
           let ty = match ty with Some t -> t | None -> I64 in
           emit_value_as ctx b value (wty_of_prim ty);
           let (opcode, align) = store_opcode ty in
           byte b opcode;
           uleb_int b align;
-          uleb_int b 0;
+          uleb_int b mem_off;
           true
       | _ -> false
     in
@@ -2287,6 +2308,130 @@ let rec emit_range ctx b uses segments targets lo hi =
           wrap hi (List.rev fwds)
     end
   end
+
+(* unit 26 peephole over an emitted function body (locals decl +
+   instructions): local.set x; local.get x -> local.tee x, and
+   i64.const 0; i64.eq -> i64.eqz (i64.ne -> eqz;eqz).  Adjacency
+   is in the decoded instruction stream, so a pair split by
+   end/else never rewrites (tee would leave a value at the block
+   end).  Unknown opcodes abort the rewrite for that body. *)
+let peephole_body (s : string) : string =
+  let n = String.length s in
+  let get i = Char.code s.[i] in
+  let read_uleb i =
+    let rec go i acc shift =
+      let b = get i in
+      let acc = acc lor ((b land 0x7f) lsl shift) in
+      if b land 0x80 = 0 then (acc, i + 1) else go (i + 1) acc (shift + 7)
+    in
+    go i 0 0
+  in
+  let read_sleb i =
+    let rec go i acc shift =
+      let b = get i in
+      let acc = Int64.logor acc
+          (Int64.shift_left (Int64.of_int (b land 0x7f)) shift) in
+      if b land 0x80 = 0 then
+        let acc =
+          if b land 0x40 <> 0
+          then Int64.sub acc (Int64.shift_left 1L (shift + 7))
+          else acc
+        in
+        (acc, i + 1)
+      else go (i + 1) acc (shift + 7)
+    in
+    go i 0L 0
+  in
+  try
+    (* skip locals declaration *)
+    let (nruns, i) = read_uleb 0 in
+    let i = ref i in
+    for _ = 1 to nruns do
+      let (_, j) = read_uleb !i in
+      i := j + 1
+    done;
+    let locals_end = !i in
+    (* decode to (op, operand, start, stop) list *)
+    let insts = ref [] in
+    while !i < n do
+      let start = !i in
+      let op = get !i in
+      incr i;
+      let operand = ref 0L in
+      (match op with
+       | 0x02 | 0x03 | 0x04 ->
+           let (_, j) = read_sleb !i in i := j
+       | 0x0c | 0x0d | 0x10 | 0x20 | 0x21 | 0x22 | 0x23 | 0x24
+       | 0x25 | 0x26 ->
+           let (v, j) = read_uleb !i in
+           operand := Int64.of_int v; i := j
+       | 0x0e ->
+           let (cnt, j) = read_uleb !i in
+           i := j;
+           for _ = 1 to cnt + 1 do
+             let (_, j) = read_uleb !i in i := j
+           done
+       | 0x11 ->
+           let (_, j) = read_uleb !i in
+           let (_, j) = read_uleb j in i := j
+       | _ when op >= 0x28 && op <= 0x3e ->
+           let (_, j) = read_uleb !i in
+           let (_, j) = read_uleb j in i := j
+       | 0x3f | 0x40 -> incr i
+       | 0x41 ->
+           let (_, j) = read_sleb !i in i := j
+       | 0x42 ->
+           let (v, j) = read_sleb !i in
+           operand := v; i := j
+       | 0x43 -> i := !i + 4
+       | 0x44 -> i := !i + 8
+       | 0xd0 ->
+           let (_, j) = read_sleb !i in i := j
+       | 0xd2 ->
+           let (_, j) = read_uleb !i in i := j
+       | 0xfc ->
+           let (sub, j) = read_uleb !i in
+           i := j;
+           (match sub with
+            | 8 | 10 | 11 | 12 | 14 | 15 | 16 | 17 ->
+                let (_, j) = read_uleb !i in
+                let (_, j) = read_uleb j in i := j
+            | 9 | 13 ->
+                let (_, j) = read_uleb !i in i := j
+            | _ -> ())
+       | 0x00 | 0x01 | 0x05 | 0x0b | 0x0f | 0x1a | 0x1b -> ()
+       | _ when op >= 0x45 && op <= 0xc4 -> ()
+       | _ -> raise Exit);
+      insts := (op, !operand, start, !i) :: !insts
+    done;
+    let insts = Array.of_list (List.rev !insts) in
+    let out = Buffer.create n in
+    Buffer.add_substring out s 0 locals_end;
+    let k = ref 0 in
+    while !k < Array.length insts do
+      let (op, operand, start, stop) = insts.(!k) in
+      let next =
+        if !k + 1 < Array.length insts then Some insts.(!k + 1) else None
+      in
+      match (op, next) with
+      | 0x21, Some (0x20, operand2, _, _)
+        when operand = operand2 ->
+          byte out 0x22 (* local.tee *);
+          uleb_int out (Int64.to_int operand);
+          k := !k + 2
+      | 0x42, Some (0x51, _, _, _) when operand = 0L ->
+          byte out 0x50 (* i64.eqz *);
+          k := !k + 2
+      | 0x42, Some (0x52, _, _, _) when operand = 0L ->
+          byte out 0x50 (* i64.eqz *);
+          byte out 0x45 (* i32.eqz *);
+          k := !k + 2
+      | _ ->
+          Buffer.add_substring out s start (stop - start);
+          incr k
+    done;
+    Buffer.contents out
+  with Exit | Invalid_argument _ -> s
 
 let emit_function m lay type_index_of returns_owning alloc_helper
     release_helper (sig_ : func_sig) : Buffer.t =
@@ -2614,9 +2759,10 @@ let emit_function m lay type_index_of returns_owning alloc_helper
        for _ = 1 to 4 do byte body 0 done
    | _ -> i64_const body 0L);
   byte body 0x0b (* end function *);
-  let sized = Buffer.create (Buffer.length body + 8) in
-  uleb_int sized (Buffer.length body);
-  Buffer.add_buffer sized body;
+  let body = peephole_body (Buffer.contents body) in
+  let sized = Buffer.create (String.length body + 8) in
+  uleb_int sized (String.length body);
+  Buffer.add_string sized body;
   sized
 
 (* shared $alloc/$release helpers (unit 20): the inline bodies
@@ -2636,9 +2782,10 @@ let helper_ctx m lay type_index_of sig_ local_index tmp_local tmp32_local
     nest = ref 0; handlers = ref []; no_dispatch = ref false }
 
 let sized_body body =
-  let sized = Buffer.create (Buffer.length body + 8) in
-  uleb_int sized (Buffer.length body);
-  Buffer.add_buffer sized body;
+  let body = peephole_body (Buffer.contents body) in
+  let sized = Buffer.create (String.length body + 8) in
+  uleb_int sized (String.length body);
+  Buffer.add_string sized body;
   sized
 
 let emit_alloc_helper m lay type_index_of sig_ : Buffer.t =

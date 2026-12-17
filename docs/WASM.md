@@ -208,11 +208,18 @@ tools/wasm_host_ext.mjs 与 net 宿主同法懒加载（名字前缀
 路由、另一文件兜底），核心 30354→10638B、parse
 0.75→0.26ms，hello ABAB -0.8ms；census/diff/bench spawn
 带 NODE_COMPILE_CACHE 再 -1.0ms。普查仍 1942/1942。详见
-RESULT-WASM-UNIT25.md。
+RESULT-WASM-UNIT25.md。单元 26 体积再优化：审计扩
+导入/导出名、type 使用、opcode/模式普查。无可达
+call_indirect/vtable/宿主回调导入的模块省 table+element
+段与 "table" 导出（209/243）；非负 load/store offset
+折入 memarg；函数体 peephole set+get->tee、const0+eq->eqz。
+语料抽样总 144123→129974B（-9.8%）、中位 574→519B，
+examples 总 34874→32868B（-5.8%），普查仍 1942/1942。
+详见 RESULT-WASM-UNIT26.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 55 项
+./_build/default/test/test_wasm.exe          # 结构测试 57 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0

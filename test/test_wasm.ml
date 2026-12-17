@@ -643,8 +643,8 @@ let () =
   check "wasm try emit deterministic" (emit try_release = tr);
   let ns = emit narrow_stores in
   check "wasm i64.store8/16/32 opcodes"
-    (contains ns "\x3c\x00\x00" && contains ns "\x3d\x01\x00"
-     && contains ns "\x3e\x02\x00");
+    (contains ns "\x3c\x00\x00" && contains ns "\x3d\x01\x02"
+     && contains ns "\x3e\x02\x04");
   let fb = emit fcmp_borrow_indirect in
   check "wasm borrow const emits const addr" (contains fb "\x42\x80\x08");
   check "wasm indirect f64 result type"
@@ -659,13 +659,14 @@ let () =
      (alloc x2 + release x1); exact lengths pin call-site counts,
      a wrongly-emitted release call would add 4B. unit 21
      straight-line/fallthrough shrank each by 12-25B; unit 26
-     table/element omission shrank each by a further 23-24B *)
+     table/element omission shrank each by a further 23-24B;
+     unit 26 offset folding + tee/eqz peephole by 55-67B *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 3 && String.length oc = 755);
+    (count_occurrences oc magic_const = 3 && String.length oc = 694);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
-    (count_occurrences bc magic_const = 3 && String.length bc = 754);
+    (count_occurrences bc magic_const = 3 && String.length bc = 699);
   let ic = emit indirect_call in
   check "wasm call_indirect return release recycles"
     (count_occurrences ic magic_const = 3);
@@ -676,17 +677,17 @@ let () =
   check "wasm table kept for call_indirect" (contains ic "table");
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 3 && String.length tc = 814);
+    (count_occurrences tc magic_const = 3 && String.length tc = 747);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 3 && String.length sa = 736);
+    (count_occurrences sa magic_const = 3 && String.length sa = 677);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 3 && String.length sp = 765);
+    (count_occurrences sp magic_const = 3 && String.length sp = 706);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 3 && String.length ec = 777);
+    (count_occurrences ec magic_const = 3 && String.length ec = 716);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"
@@ -839,7 +840,7 @@ L_ENTRY:
 |}
   in
   check "wasm borrow copy kept, release no-op"
-    (contains (emit borrow_copy) "\x20\x00\x21\x01"
+    (contains (emit borrow_copy) "\x20\x00\x22\x01"
      && count_occurrences (emit borrow_copy) magic_const = 3);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
