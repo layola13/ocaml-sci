@@ -40,7 +40,7 @@ let count_occurrences s sub =
    header stores) and one per emitted owning release (header
    compare); a non-owning release emits nothing, so the count pins
    the provenance analysis *)
-let magic_const = "\x42\xf8\xac\xd1\x91\xd1\x81\xfc\x8b\xda\x00"
+let magic_const = "\x42\x8d\xe0\xdf\xd0\x05"
 
 let hello =
   {|
@@ -667,13 +667,14 @@ let () =
      unit 26 offset folding + tee/eqz peephole by 55-67B;
      unit 27 alloc exact-fit fast path adds one magic store
      (4 total) and +82B of fast-path bodies; unit 28 local
-     compaction shrank each by a further 2-5B *)
+     compaction shrank each by a further 2-5B; unit 28
+     32-bit heap magic shrank each by 20B (4 sites x 5B) *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 4 && String.length oc = 772);
+    (count_occurrences oc magic_const = 4 && String.length oc = 752);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
-    (count_occurrences bc magic_const = 4 && String.length bc = 776);
+    (count_occurrences bc magic_const = 4 && String.length bc = 756);
   let ic = emit indirect_call in
   check "wasm call_indirect return release recycles"
     (count_occurrences ic magic_const = 4);
@@ -684,17 +685,17 @@ let () =
   check "wasm table kept for call_indirect" (contains ic "table");
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 4 && String.length tc = 823);
+    (count_occurrences tc magic_const = 4 && String.length tc = 803);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 4 && String.length sa = 756);
+    (count_occurrences sa magic_const = 4 && String.length sa = 736);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 4 && String.length sp = 786);
+    (count_occurrences sp magic_const = 4 && String.length sp = 766);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 4 && String.length ec = 793);
+    (count_occurrences ec magic_const = 4 && String.length ec = 773);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"
@@ -864,7 +865,7 @@ L_ENTRY:
   in
   check "wasm borrow copy kept, release no-op"
     (count_occurrences (emit borrow_copy) magic_const = 4
-     && String.length (emit borrow_copy) = 697);
+     && String.length (emit borrow_copy) = 677);
   (* unit 27 stack forwarding: single-use producer emits into
      the consumer slot; byte-equal to the nested form is not
      expressible, so pin that the forwarded module is smaller

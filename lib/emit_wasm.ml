@@ -867,7 +867,13 @@ let segment_of ctx label =
   | Some i -> i
   | None -> error "wasm: unknown label %s in @%s" label ctx.sig_.fname
 
-let heap_magic = 0x5a17f00d12345678L
+(* unit 28: 32-bit magic (sleb 5B vs 10B for the old 64-bit
+   value, ~5B saved at every alloc/release site).  The tag only
+   distinguishes a live block header from freed/stale/interior
+   pointers alongside the range/size/alignment validation in
+   emit_release; freeing overwrites it with the free-list link,
+   so double-release is caught regardless of tag width. *)
+let heap_magic = 0x5a17f00dL
 
 let global_get b i = byte b 0x23; uleb_int b i
 let global_set b i = byte b 0x24; uleb_int b i

@@ -174,6 +174,12 @@ def decode_body(data, i, end, info, finfo=None):
                 info["pat_get_get_same"] += 1
             if pop == 0x42 and op == 0x21:
                 info["pat_const_set"] += 1
+            if pop == 0x50 and op == 0x45:
+                info["pat_eqz_eqz"] += 1
+            if pop == 0xad and op == 0x50:
+                info["pat_extend_eqz"] += 1  # -> i32.eqz saves 1B
+            if pop == 0x50 and op == 0xad:
+                info["pat_eqz_extend"] += 1
         if len(prev) >= 3:
             (o1, v1), (o2, _v2), (o3, _v3) = prev[-3], prev[-2], prev[-1]
             if o1 == 0x20 and o2 == 0x42 and o3 == 0x7c and op == 0x21 \
@@ -208,6 +214,8 @@ def parse(data):
             "pat_eqz_branch": 0, "pat_cmp_extend": 0,
             "pat_extend_set": 0, "pat_get_get_same": 0,
             "pat_const_set": 0, "pat_inc_self": 0,
+            "pat_eqz_eqz": 0, "pat_extend_eqz": 0,
+            "pat_eqz_extend": 0,
             "local_ops_wide": 0, "const_vals": {},
             "i64const_big": 0, "i64const_big_bytes": 0,
             "unused_locals": 0, "setonly_locals": 0,
@@ -381,7 +389,7 @@ def parse(data):
                 out.append(b)
                 return bytes(out)
             out.append(b | 0x80)
-    magic = b"\x42" + sleb_bytes(0x5a17f00d12345678)
+    magic = b"\x42" + sleb_bytes(0x5a17f00d)
     info["magic_sites"] = data.count(magic)
     info["strunc"] = sum(
         data.count(b"\x42" + sleb_bytes(64 - bits) + b"\x86\x42"
@@ -465,6 +473,7 @@ def report(label, items):
     for key in ("pat_const0_set", "pat_const_add", "pat_get_eqz",
                 "pat_eqz_branch", "pat_cmp_extend", "pat_extend_set",
                 "pat_get_get_same", "pat_const_set", "pat_inc_self",
+                "pat_eqz_eqz", "pat_extend_eqz", "pat_eqz_extend",
                 "local_ops_wide", "i64const_big", "i64const_big_bytes",
                 "unused_locals", "setonly_locals", "setonly_sets",
                 "n_locals"):
