@@ -51106,7 +51106,8 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
-  run_case "sweep_match_combo_e" (prelude ^ {|@extern sa_json_parse(&b: ptr, len: u64) -> u64
+  run_case "sweep_match_combo_e" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_json_parse(&b: ptr, len: u64) -> u64
 @extern sa_json_object_get_i64(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
 @extern sa_toml_parse(&b: ptr, len: u64) -> u64
 @extern sa_toml_get_string(doc: u64, &path: ptr, path_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
