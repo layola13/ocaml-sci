@@ -31932,6 +31932,197 @@ L_E:
     !buf
     return 0
 |}) 250 "";
+  run_case "sweep_match_combo_a" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_ipv4_format_ascii(&addr: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_base64url_decode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@const IP = utf8:"192.168.0.1"
+@const HI = utf8:"hi"
+@main() -> i32:
+L_E:
+    fails = 0
+    out = alloc 64
+    buf = alloc 64
+    slot = alloc 8
+    r = call @sa_net_ipv4_parse_ascii(&IP, 11, &out)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    !r
+    !ok
+    !bad
+    bv = load out+0 as u8
+    ok = eq bv, 192
+    bad = sub 1, ok
+    fails = add fails, bad
+    !bv
+    !ok
+    !bad
+    r = call @sa_net_ipv4_format_ascii(&out, &buf, 64, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    !r
+    !ok
+    !bad
+    n = load slot+0 as u64
+    ok = eq n, 11
+    bad = sub 1, ok
+    fails = add fails, bad
+    !n
+    !ok
+    !bad
+    bv = load buf+0 as u8
+    ok = eq bv, 49
+    bad = sub 1, ok
+    fails = add fails, bad
+    !bv
+    !ok
+    !bad
+    r = call @sa_base64url_encode(&HI, 2, &buf, 64, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    !r
+    !ok
+    !bad
+    n = load slot+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    !n
+    !ok
+    !bad
+    r = call @sa_base64url_decode(&buf, 3, &out, 64, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    !r
+    !ok
+    !bad
+    n = load slot+0 as u64
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    !n
+    !ok
+    !bad
+    bv = load out+0 as u8
+    ok = eq bv, 104
+    bad = sub 1, ok
+    fails = add fails, bad
+    !bv
+    !ok
+    !bad
+    bv = load out+1 as u8
+    ok = eq bv, 105
+    bad = sub 1, ok
+    fails = add fails, bad
+    !bv
+    !ok
+    !bad
+    !out
+    !buf
+    !slot
+    done = eq fails, 0
+    !fails
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "sweep_match_combo_b" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_aes_gcm_decrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &ct: ptr, ct_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@const KEY = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const NONCE = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const PT = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const EMPTY = utf8:""
+@const EDEC = hex:\x65\xcc\x81
+@main() -> i32:
+L_E:
+    fails = 0
+    out = alloc 64
+    back = alloc 64
+    slot = alloc 8
+    r = call @sa_aes_gcm_encrypt(&KEY, 16, &NONCE, &EMPTY, 0, &PT, 16, &out, 64, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    !r
+    !ok
+    !bad
+    n = load slot+0 as u64
+    ok = eq n, 32
+    bad = sub 1, ok
+    fails = add fails, bad
+    !n
+    !ok
+    !bad
+    r = call @sa_aes_gcm_decrypt(&KEY, 16, &NONCE, &EMPTY, 0, &out, 32, &back, 64, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    !r
+    !ok
+    !bad
+    n = load slot+0 as u64
+    ok = eq n, 16
+    bad = sub 1, ok
+    fails = add fails, bad
+    !n
+    !ok
+    !bad
+    bv = load back+15 as u8
+    ok = eq bv, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    !bv
+    !ok
+    !bad
+    r = call @sa_unicode_normalize(&EDEC, 3, 0, &back, 64)
+    ok = eq r, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    !r
+    !ok
+    !bad
+    bv = load back+0 as u8
+    ok = eq bv, 195
+    bad = sub 1, ok
+    fails = add fails, bad
+    !bv
+    !ok
+    !bad
+    bv = load back+1 as u8
+    ok = eq bv, 169
+    bad = sub 1, ok
+    fails = add fails, bad
+    !bv
+    !ok
+    !bad
+    !out
+    !back
+    !slot
+    done = eq fails, 0
+    !fails
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
