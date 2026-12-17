@@ -784,7 +784,18 @@ let core_externs =
     "pthread_spawn";
     "pthread_spawn_detached";
     "pthread_drop";
-    "sa_pthread_join" ]
+    "sa_pthread_join";
+    (* F-class mem/dl/signal whole-family expansion (muse
+       61117 order 9, last of the pure order): the sa_mem_*
+       four mirror lib/interp.ml in core; mmap/munmap/
+       mprotect/signal/dlopen/dlsym/dlclose are libc names
+       and resolve directly against libc/libdl (see
+       libc_externs), since a weak core definition would
+       hijack the host program *)
+    "sa_mem_free";
+    "sa_mem_realloc";
+    "sa_mem_copy";
+    "sa_mem_copy_nonoverlapping" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -1325,6 +1336,15 @@ let task_externs =
     "pthread_drop";
     "sa_pthread_join" ]
 
+(* F-class mem/dl/signal names whose core definition needs
+   the sa_cx_mem_* helper block (tracked allocation table;
+   no counter: handles are real pointers) *)
+let mem_externs =
+  [ "sa_mem_free";
+    "sa_mem_realloc";
+    "sa_mem_copy";
+    "sa_mem_copy_nonoverlapping" ]
+
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
    libm calls).  The generated C carries a link-with--lm comment;
@@ -1385,6 +1405,17 @@ let libc_externs =
     (* task-group helper call: POSIX getpid (guarded
        include); same hijack class as above *)
     "getpid";
+    (* F-class mem/dl/signal direct names: mmap/munmap/
+       mprotect/signal/dlopen/dlsym/dlclose resolve against
+       libc/libdl directly (guarded includes + -ldl link
+       note at the include site); a weak core definition
+       or stub under any of these names would hijack the
+       host program -- the ASan runtime dlopen segfaults
+       on a fake handle.  The interpreter fakes all seven,
+       so observable readings diverge there (registered
+       in the segment RESULT) *)
+    "mmap"; "munmap"; "mprotect"; "signal"; "dlopen";
+    "dlsym"; "dlclose";
     (* libm names: the generated C calls sqrt/log for the
        sa_math_hypot/log2 core mirrors and forwards sa_math_* to
        the rest, so a declared extern of the same name must resolve
@@ -1492,6 +1523,35 @@ let emit_c (m : module_) : string =
     emit
       "/* sa_math_* resolve against libm (hypot/log2 mirror the \
        interpreter algorithm in core): link this file with -lm */"
+  end;
+  let mem_direct_present =
+    List.exists
+      (fun s ->
+         List.mem s.fname
+           [ "mmap"; "munmap"; "mprotect"; "signal"; "dlopen";
+             "dlsym"; "dlclose" ])
+      externs
+  in
+  if mem_direct_present then begin
+    emit "#if defined(__has_include)";
+    emit "# if __has_include(<sys/mman.h>)";
+    emit "#  include <sys/mman.h>";
+    emit "# endif";
+    emit "# if __has_include(<dlfcn.h>)";
+    emit "#  include <dlfcn.h>";
+    emit "# endif";
+    emit "#endif";
+    (* signal is declared in the SA shape instead of
+       including <signal.h>: the ISO prototype takes and
+       returns a function pointer, and passing the SA ptr
+       slot through it is a pedantic error; the ABI is the
+       same pointer *)
+    if List.exists (fun s -> s.fname = "signal") externs then
+      emit "extern void *signal(int, void *);";
+    emit
+      "/* mmap/munmap/mprotect/signal/dlopen/dlsym/dlclose \
+       resolve against libc/libdl directly: link this file \
+       with -ldl */"
   end;
   (* Portability surface (GNU flavour inventory): the generated C is
      ISO C99/C11 apart from the guarded items below.
@@ -8196,6 +8256,9 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
   in
   let task_present =
     List.exists (fun s -> List.mem s.fname task_externs) externs
+  in
+  let mem_present =
+    List.exists (fun s -> List.mem s.fname mem_externs) externs
   in
   if multipart_present || toml_present || yaml_present
      || compress_present || cookie_present || crypto_present
@@ -23334,6 +23397,136 @@ static SA_UNUSED int32_t sa_cx_tk_raw_join(int64_t raw, void *out) {
   return 2;
 }
 |};
+  if mem_present then emit {|/* F-class mem/dl/signal whole-family core
+   helpers (muse 61117 order 9, last of the pure order):
+   the sa_mem_* four mirrored from lib/interp.ml.
+   mmap/munmap/mprotect/signal/dlopen/dlsym/dlclose are
+   not here: they resolve directly against libc/libdl
+   (libc_externs, guarded includes, -ldl link note),
+   because a weak core definition under a libc name
+   hijacks the host program -- the ASan runtime calls
+   dlopen during init and segfaults on a fake handle.
+   The interpreter fakes those seven (fresh zero block,
+   signum return, dlclose 0), so readings diverge from
+   the interpreter there; the segment RESULT registers
+   each divergence.  Allocations from sa_mem_realloc are
+   tracked in an append-only table so sa_mem_free/
+   sa_mem_realloc can tell a live base from an interior
+   or already-freed pointer, as the interpreter block
+   table does; untracked non-null pointers (e.g. from
+   libc malloc) are freed/realloc'd directly.
+   sa_mem_realloc keeps pointer identity on shrink/zero
+   like the interpreter block id, copies min(old,new)
+   and zero-fills the tail on grow; negative size
+   (63-bit truncated) panics 1704.  sa_mem_copy and
+   sa_mem_copy_nonoverlapping are both memmove-shaped
+   (the interpreter copies through a temporary); count
+   <= 0 (63-bit truncated) is a no-op. */
+typedef struct { void *ptr; uint64_t len; int alive; } sa_cx_mem_ent;
+static sa_cx_mem_ent *sa_cx_mem_tab SA_UNUSED;
+static uint64_t sa_cx_mem_n SA_UNUSED;
+static uint64_t sa_cx_mem_cap SA_UNUSED;
+static SA_UNUSED int64_t sa_cx_mem_i63(int64_t v) {
+  return (int64_t)((uint64_t)v << 1) >> 1;
+}
+static SA_UNUSED void sa_cx_mem_track(void *ptr, uint64_t len) {
+  if (sa_cx_mem_n == sa_cx_mem_cap) {
+    uint64_t ncap = sa_cx_mem_cap ? sa_cx_mem_cap * 2 : 16;
+    sa_cx_mem_ent *nt =
+      realloc(sa_cx_mem_tab, (size_t)ncap * sizeof *nt);
+    if (!nt) return;
+    sa_cx_mem_tab = nt;
+    sa_cx_mem_cap = ncap;
+  }
+  sa_cx_mem_tab[sa_cx_mem_n].ptr = ptr;
+  sa_cx_mem_tab[sa_cx_mem_n].len = len;
+  sa_cx_mem_tab[sa_cx_mem_n].alive = 1;
+  sa_cx_mem_n++;
+}
+static SA_UNUSED sa_cx_mem_ent *sa_cx_mem_find(void *ptr) {
+  uint64_t i;
+  for (i = 0; i < sa_cx_mem_n; i++)
+    if (sa_cx_mem_tab[i].alive && sa_cx_mem_tab[i].ptr == ptr)
+      return &sa_cx_mem_tab[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_mem_ent *sa_cx_mem_find_interior(void *ptr) {
+  uint64_t i;
+  for (i = 0; i < sa_cx_mem_n; i++) {
+    char *base = (char *)sa_cx_mem_tab[i].ptr;
+    if (sa_cx_mem_tab[i].alive && (char *)ptr > base
+        && (uint64_t)((char *)ptr - base) < sa_cx_mem_tab[i].len)
+      return &sa_cx_mem_tab[i];
+  }
+  return 0;
+}
+static SA_UNUSED int sa_cx_mem_is_dead(void *ptr) {
+  uint64_t i;
+  for (i = 0; i < sa_cx_mem_n; i++) {
+    char *base = (char *)sa_cx_mem_tab[i].ptr;
+    if (!sa_cx_mem_tab[i].alive && (char *)ptr >= base
+        && ((uint64_t)((char *)ptr - base) < sa_cx_mem_tab[i].len
+            || (char *)ptr == base))
+      return 1;
+  }
+  return 0;
+}
+static SA_UNUSED void *sa_cx_mem_block(uint64_t len) {
+  void *ptr = calloc(1, len ? (size_t)len : 1);
+  if (ptr) sa_cx_mem_track(ptr, len);
+  return ptr;
+}
+static SA_UNUSED void sa_cx_mem_release(void *ptr) {
+  sa_cx_mem_ent *e;
+  if (!ptr) return;
+  e = sa_cx_mem_find(ptr);
+  if (!e) e = sa_cx_mem_find_interior(ptr);
+  if (e) {
+    e->alive = 0;
+    free(e->ptr);
+    return;
+  }
+  if (sa_cx_mem_is_dead(ptr)) return;
+  free(ptr);
+}
+static SA_UNUSED void *sa_cx_mem_realloc(void *ptr, int64_t size) {
+  int64_t n = sa_cx_mem_i63(size);
+  uint64_t nsize;
+  sa_cx_mem_ent *e;
+  void *np;
+  if (n < 0) {
+    sa_panic(1704);
+    return 0;
+  }
+  nsize = (uint64_t)n;
+  if (!ptr) return sa_cx_mem_block(nsize);
+  e = sa_cx_mem_find(ptr);
+  if (e) {
+    if (nsize <= e->len) {
+      e->len = nsize;
+      return ptr;
+    }
+    np = calloc(1, (size_t)nsize);
+    if (!np) return 0;
+    memcpy(np, ptr, (size_t)e->len);
+    free(ptr);
+    e->alive = 0;
+    sa_cx_mem_track(np, nsize);
+    return np;
+  }
+  if (sa_cx_mem_find_interior(ptr))
+    return sa_cx_mem_block(nsize);
+  np = realloc(ptr, nsize ? (size_t)nsize : 1);
+  if (np) sa_cx_mem_track(np, nsize);
+  return np;
+}
+static SA_UNUSED void sa_cx_mem_copy(void *dst, void *src,
+                                     int64_t count) {
+  int64_t n = sa_cx_mem_i63(count);
+  if (n <= 0 || !dst || !src) return;
+  memmove(dst, src, (size_t)n);
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -25597,6 +25790,24 @@ static SA_UNUSED int32_t sa_cx_tk_raw_join(int64_t raw, void *out) {
                 (u64_p 0) (u64_p 1) )
       | "pthread_drop" when n >= 1 -> Some ([], "0")
       | "sa_pthread_join" when n >= 1 -> Some ([], "0")
+      (* F-class mem/dl/signal expansion (muse 61117 order
+         9): only the sa_mem_* four are core; mmap/munmap/
+         mprotect/signal/dlopen/dlsym/dlclose are libc
+         direct and never reach emit_core *)
+      | "sa_mem_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "(sa_cx_mem_release(%s), 0)" (ptr_p 0) )
+      | "sa_mem_realloc" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_mem_realloc(%s, %s)" (ptr_p 0)
+                (int_p 1) )
+      | "sa_mem_copy" | "sa_mem_copy_nonoverlapping" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "(sa_cx_mem_copy(%s, %s, %s), 0)"
+                (ptr_p 0) (ptr_p 1) (int_p 2) )
       | _ -> None
     in
     match body with
@@ -25887,6 +26098,14 @@ static SA_UNUSED int32_t sa_cx_tk_raw_join(int64_t raw, void *out) {
            "sa_cx_tk_run_entry"; "sa_cx_tk_local_supported";
            "sa_cx_tk_local_slot"; "sa_cx_tk_pthread_t";
            "sa_cx_tk_pthread_spawn"; "sa_cx_tk_raw_join" ]
+       else [])
+    @ (if mem_present then
+         [ "sa_cx_mem_ent"; "sa_cx_mem_tab"; "sa_cx_mem_n";
+           "sa_cx_mem_cap"; "sa_cx_mem_i63"; "sa_cx_mem_track";
+           "sa_cx_mem_find"; "sa_cx_mem_find_interior";
+           "sa_cx_mem_is_dead"; "sa_cx_mem_block";
+           "sa_cx_mem_release"; "sa_cx_mem_realloc";
+           "sa_cx_mem_copy" ]
        else [])
     @ (if env_present then
          [ "SA_CX_ENV_GETCWD"; "SA_CX_ENV_CHDIR"; "sa_cx_env_slice";
