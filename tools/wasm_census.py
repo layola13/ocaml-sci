@@ -11,15 +11,25 @@ Classes: pass | mismatch (silent wrong output/rc: miscompile suspect)
 A build failure whose stderr is byte-identical to the oracle's
 nonzero-rc rejection is pass (both reject alike: expected-reject
 demos), not build_fail.
+Demos that need a network peer get one per stage (see peer()):
+301_http_client_saasm POSTs to an echo server on 127.0.0.1:18090,
+302_http_server_saasm listens on 18091 and needs one POST client.
+Without peers both sides block and the case is oracle_fail with no
+verdict; with peers oracle and wasm are compared like any other case.
 Usage: wasm_census.py [corpus_root] [out.jsonl] [jobs]
 Env: SA_STD_PATH defaults to <corpus>/sa_std.
 """
 import concurrent.futures as cf
+import contextlib
+import http.server
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SA = os.path.join(ROOT, "_build/default/bin/main.exe")
@@ -40,6 +50,70 @@ def run(cmd, cwd):
         return "timeout", e.stdout or b"", e.stderr or b""
 
 
+# Peer demos share fixed loopback ports across both suites; serialize
+# them so rosetta/js copies never contend for 18090/18091.
+PEER_LOCK = threading.Lock()
+
+
+class _Echo(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(n)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@contextlib.contextmanager
+def peer(name):
+    """Local network peer for one stage of a peer demo, else no-op."""
+    if name not in ("301_http_client_saasm", "302_http_server_saasm"):
+        yield
+        return
+    with PEER_LOCK:
+        if name == "301_http_client_saasm":
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 18090), _Echo)
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                yield
+            finally:
+                srv.shutdown()
+                srv.server_close()
+        else:
+            stop = threading.Event()
+
+            def client():
+                # One POST /stream once the demo server is listening;
+                # retry while it starts. A single success is enough:
+                # the demo accepts exactly one request.
+                deadline = time.time() + T + 5
+                while not stop.is_set() and time.time() < deadline:
+                    try:
+                        req = urllib.request.Request(
+                            "http://127.0.0.1:18091/stream", data=b"hello",
+                            headers={"Content-Type": "text/plain"},
+                            method="POST")
+                        with urllib.request.urlopen(req, timeout=2) as resp:
+                            resp.read()
+                        return
+                    except Exception:
+                        stop.wait(0.1)
+
+            th = threading.Thread(target=client, daemon=True)
+            th.start()
+            try:
+                yield
+            finally:
+                stop.set()
+                th.join(timeout=3)
+
+
 def one(item):
     suite, name = item
     src = os.path.join(CORPUS, "demos", suite, name, "main.sa")
@@ -48,7 +122,8 @@ def one(item):
         rec["class"] = "no_main"
         return rec
     with tempfile.TemporaryDirectory() as td:
-        orc, oout, oerr = run([SA, "run", src], td)
+        with peer(name):
+            orc, oout, oerr = run([SA, "run", src], td)
         rec["oracle_rc"] = orc
         wasm = os.path.join(td, "c.wasm")
         brc, _bout, berr = run([SA, "build-wasm", src, "-o", wasm], td)
@@ -66,7 +141,8 @@ def one(item):
                 rec["class"] = "build_fail"
                 rec["err"] = berr_s[:300]
             return rec
-        wrc, wout, werr = run(["node", HOST, wasm], td)
+        with peer(name):
+            wrc, wout, werr = run(["node", HOST, wasm], td)
         rec["wasm_rc"] = wrc
         if orc == "timeout":
             rec["class"] = "oracle_fail"
