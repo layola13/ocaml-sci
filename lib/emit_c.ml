@@ -1154,7 +1154,53 @@ let core_externs =
     "sa_std_net_udp_take_error";
     "sa_std_net_udp_try_clone";
     "sa_std_net_udp_ttl";
-    "sa_std_net_udp_write_timeout" ]
+    "sa_std_net_udp_write_timeout";
+    "sa_std_net_unix_listen";
+    "sa_std_net_unix_accept";
+    "sa_std_net_unix_accept_addr";
+    "sa_std_net_unix_connect";
+    "sa_std_net_unix_pair";
+    "sa_std_net_unix_addr_from_abstract_name";
+    "sa_std_net_unix_addr_from_pathname";
+    "sa_std_net_unix_listen_addr";
+    "sa_std_net_unix_connect_addr";
+    "sa_std_net_unix_listener_local_addr";
+    "sa_std_net_unix_listener_try_clone";
+    "sa_std_net_unix_listener_from_raw_fd";
+    "sa_std_net_unix_stream_local_addr";
+    "sa_std_net_unix_stream_peer_addr";
+    "sa_std_net_unix_stream_try_clone";
+    "sa_std_net_unix_stream_from_raw_fd";
+    "sa_std_net_unix_stream_set_passcred";
+    "sa_std_net_unix_stream_passcred";
+    "sa_std_net_unix_stream_set_mark";
+    "sa_std_net_unix_stream_peer_cred";
+    "sa_std_net_unix_datagram_unbound";
+    "sa_std_net_unix_datagram_bind";
+    "sa_std_net_unix_datagram_bind_addr";
+    "sa_std_net_unix_datagram_pair";
+    "sa_std_net_unix_datagram_connect";
+    "sa_std_net_unix_datagram_connect_addr";
+    "sa_std_net_unix_datagram_try_clone";
+    "sa_std_net_unix_datagram_from_raw_fd";
+    "sa_std_net_unix_datagram_local_addr";
+    "sa_std_net_unix_datagram_peer_addr";
+    "sa_std_net_unix_datagram_set_passcred";
+    "sa_std_net_unix_datagram_passcred";
+    "sa_std_net_unix_datagram_set_mark";
+    "sa_std_net_unix_datagram_shutdown";
+    "sa_std_net_unix_datagram_send_to";
+    "sa_std_net_unix_datagram_send_to_addr";
+    "sa_std_net_unix_datagram_recv_from";
+    "sa_std_net_unix_datagram_peek_from";
+    "sa_std_net_unix_datagram_peer_cred";
+    "sa_net_unix_addr_kind";
+    "sa_net_unix_addr_is_unnamed";
+    "sa_net_unix_addr_path_ptr";
+    "sa_net_unix_addr_path_len";
+    "sa_net_unix_addr_abstract_ptr";
+    "sa_net_unix_addr_abstract_len";
+    "sa_net_unix_addr_free" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -1912,7 +1958,7 @@ let proc_externs =
     "sa_std_process_wait";
     "sa_std_process_wait_raw" ]
 
-(* std_net+net_plain segment one+two names whose core
+(* std_net+net_plain segment one+two+three names whose core
    definition needs the sa_cx_net_* helper block
    (net listener/stream/udp/addr/opt tables over the
    shared sa_fs_alloc counter) *)
@@ -2059,7 +2105,53 @@ let net_externs =
     "sa_std_net_udp_take_error";
     "sa_std_net_udp_try_clone";
     "sa_std_net_udp_ttl";
-    "sa_std_net_udp_write_timeout" ]
+    "sa_std_net_udp_write_timeout";
+    "sa_std_net_unix_listen";
+    "sa_std_net_unix_accept";
+    "sa_std_net_unix_accept_addr";
+    "sa_std_net_unix_connect";
+    "sa_std_net_unix_pair";
+    "sa_std_net_unix_addr_from_abstract_name";
+    "sa_std_net_unix_addr_from_pathname";
+    "sa_std_net_unix_listen_addr";
+    "sa_std_net_unix_connect_addr";
+    "sa_std_net_unix_listener_local_addr";
+    "sa_std_net_unix_listener_try_clone";
+    "sa_std_net_unix_listener_from_raw_fd";
+    "sa_std_net_unix_stream_local_addr";
+    "sa_std_net_unix_stream_peer_addr";
+    "sa_std_net_unix_stream_try_clone";
+    "sa_std_net_unix_stream_from_raw_fd";
+    "sa_std_net_unix_stream_set_passcred";
+    "sa_std_net_unix_stream_passcred";
+    "sa_std_net_unix_stream_set_mark";
+    "sa_std_net_unix_stream_peer_cred";
+    "sa_std_net_unix_datagram_unbound";
+    "sa_std_net_unix_datagram_bind";
+    "sa_std_net_unix_datagram_bind_addr";
+    "sa_std_net_unix_datagram_pair";
+    "sa_std_net_unix_datagram_connect";
+    "sa_std_net_unix_datagram_connect_addr";
+    "sa_std_net_unix_datagram_try_clone";
+    "sa_std_net_unix_datagram_from_raw_fd";
+    "sa_std_net_unix_datagram_local_addr";
+    "sa_std_net_unix_datagram_peer_addr";
+    "sa_std_net_unix_datagram_set_passcred";
+    "sa_std_net_unix_datagram_passcred";
+    "sa_std_net_unix_datagram_set_mark";
+    "sa_std_net_unix_datagram_shutdown";
+    "sa_std_net_unix_datagram_send_to";
+    "sa_std_net_unix_datagram_send_to_addr";
+    "sa_std_net_unix_datagram_recv_from";
+    "sa_std_net_unix_datagram_peek_from";
+    "sa_std_net_unix_datagram_peer_cred";
+    "sa_net_unix_addr_kind";
+    "sa_net_unix_addr_is_unnamed";
+    "sa_net_unix_addr_path_ptr";
+    "sa_net_unix_addr_path_len";
+    "sa_net_unix_addr_abstract_ptr";
+    "sa_net_unix_addr_abstract_len";
+    "sa_net_unix_addr_free" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -2154,6 +2246,9 @@ let libc_externs =
     (* net segment-two helper calls: POSIX send/sendto/
        recvfrom (guarded includes); same hijack class *)
     "send"; "sendto"; "recvfrom";
+    (* net segment-three helper call: POSIX socketpair
+       (guarded include); same hijack class as above *)
+    "socketpair";
     "gethostbyname"; "htons"; "ntohs"; "inet_ntop";
     (* F-class mem/dl/signal direct names: mmap/munmap/
        mprotect/signal/dlopen/dlsym/dlclose resolve against
@@ -26062,6 +26157,567 @@ static SA_UNUSED int32_t sa_cx_net_opt_get_u32_arm(int64_t h,
     *(uint32_t *)out = (uint32_t)sa_cx_net_opt_get(h, key);
   return 0;
 }
+/* std_net+net_plain segment three core helpers (IO backbone
+   cut 3/4, unix both generations): the 39 sa_std_net_unix_*
+   and 7 sa_net_unix_addr_* names mirrored from lib/interp.ml.
+   Unix listener/stream/datagram handles reuse net kinds
+   1/2/3 (the interpreter net_listeners/net_streams/net_udps
+   tables are shared across generations), so the fs close
+   and fd arms consult them unchanged; unix addr handles
+   (kind 0 unnamed, 1 pathname, 2 abstract, bytes kept
+   verbatim incl. embedded NULs) get their own table beside
+   net_addrs over the same sa_fs_alloc counter.  Address
+   conversion mirrors the OCaml Unix stubs: an abstract
+   peer/local address comes back as kind 1 with a leading
+   NUL byte (the interpreter net_unix_of_sockaddr only sees
+   the ADDR_UNIX string), and such a handle binds/connects
+   abstract again; pathname bytes with any other embedded
+   NUL fail ENOENT (3), over-long path/abstract strings
+   fail 6 (the stub length limit is a 107-byte string);
+   the empty pathname autobinds on listen/bind and fails
+   EINVAL (1) on connect.  passcred/mark are pure opt-table
+   ops and peer_cred answers the process ids, both with no
+   handle check, exactly as the interpreter.  No dependency
+   beyond libc; POSIX socket calls are guarded-include for
+   strict C99.  Windows keeps the tables but every socket
+   arm fails 6/2 (unverified). */
+#if !defined(_WIN32) && defined(__has_include)
+# if __has_include(<sys/un.h>)
+#  include <sys/un.h>
+# endif
+#endif
+#ifndef AF_UNIX
+#define AF_UNIX 1
+#endif
+static SA_UNUSED void *sa_cx_fs_intern(const char *s, uint64_t len);
+typedef struct sa_cx_net_uaddr_ent {
+  uint64_t h;
+  int kind; /* 0 unnamed, 1 pathname, 2 abstract */
+  char *bytes;
+  uint64_t len;
+} sa_cx_net_uaddr_ent;
+static sa_cx_net_uaddr_ent *sa_cx_net_uaddrs SA_UNUSED;
+static uint64_t sa_cx_net_uaddrs_n SA_UNUSED;
+static SA_UNUSED sa_cx_net_uaddr_ent *sa_cx_net_uaddr_find(
+    int64_t h) {
+  uint64_t i;
+  int64_t hi = sa_cx_fs_i63(h);
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_net_uaddrs_n; i++)
+    if (sa_cx_net_uaddrs[i].h == (uint64_t)hi)
+      return &sa_cx_net_uaddrs[i];
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_net_uaddr_add(int kind,
+                                              const char *bytes,
+                                              uint64_t len) {
+  uint64_t h = sa_fs_alloc();
+  char *copy = malloc(len ? (size_t)len : 1);
+  sa_cx_net_uaddr_ent *e;
+  if (len) memcpy(copy, bytes, (size_t)len);
+  sa_cx_net_uaddrs = realloc(
+      sa_cx_net_uaddrs,
+      (sa_cx_net_uaddrs_n + 1) * sizeof(sa_cx_net_uaddr_ent));
+  e = &sa_cx_net_uaddrs[sa_cx_net_uaddrs_n];
+  e->h = h;
+  e->kind = kind;
+  e->bytes = copy;
+  e->len = len;
+  sa_cx_net_uaddrs_n++;
+  return h;
+}
+static SA_UNUSED int32_t sa_cx_net_unix_addr_from(void *p,
+                                                  int64_t plen,
+                                                  void *out,
+                                                  int abstract_name) {
+  int64_t len = sa_cx_fs_i63(plen);
+  if (out) *(uint64_t *)out = 0;
+  if (len > 0 && !p) return 6;
+  if (len < 0) len = 0;
+  if (out)
+    *(uint64_t *)out = sa_cx_net_uaddr_add(
+        abstract_name ? 2 : (len == 0 ? 0 : 1),
+        p ? (const char *)p : "", (uint64_t)len);
+  return 0;
+}
+#if !defined(_WIN32)
+static SA_UNUSED int sa_cx_net_unix_sockaddr(
+    int kind, const char *bytes, uint64_t len,
+    struct sockaddr_un *un, socklen_t *slen, int32_t *err) {
+  uint64_t off = (uint64_t)((char *)un->sun_path - (char *)un);
+  memset(un, 0, sizeof *un);
+  un->sun_family = AF_UNIX;
+  if (kind == 2) {
+    if (len + 1 > 107) { *err = 6; return 0; }
+    un->sun_path[0] = 0;
+    if (len) memcpy(un->sun_path + 1, bytes, (size_t)len);
+    *slen = (socklen_t)(off + 1 + len);
+    return 1;
+  }
+  if (kind == 1 && len > 0 && bytes[0] == 0) {
+    /* leading-NUL pathname bytes are an abstract address
+       that came back through the interpreter conversion */
+    if (len > 107) { *err = 6; return 0; }
+    memcpy(un->sun_path, bytes, (size_t)len);
+    *slen = (socklen_t)(off + len);
+    return 1;
+  }
+  if (kind == 1) {
+    if (memchr(bytes, 0, (size_t)len)) { *err = 3; return 0; }
+    if (len > 107) { *err = 6; return 0; }
+    memcpy(un->sun_path, bytes, (size_t)len);
+    *slen = (socklen_t)(off + len + 1);
+    return 1;
+  }
+  *slen = (socklen_t)off;
+  return 1;
+}
+static SA_UNUSED uint64_t sa_cx_net_unix_addr_of_sockaddr(
+    const struct sockaddr_un *un, socklen_t slen) {
+  uint64_t off =
+      (uint64_t)((const char *)un->sun_path - (const char *)un);
+  uint64_t plen;
+  uint64_t len;
+  if ((uint64_t)slen <= off) return sa_cx_net_uaddr_add(0, "", 0);
+  plen = (uint64_t)slen - off;
+  if (plen > sizeof un->sun_path) plen = sizeof un->sun_path;
+  if (un->sun_path[0] == 0) {
+    if (plen == 1) return sa_cx_net_uaddr_add(0, "", 0);
+    return sa_cx_net_uaddr_add(1, un->sun_path, plen);
+  }
+  len = 0;
+  while (len < plen && un->sun_path[len] != 0) len++;
+  return sa_cx_net_uaddr_add(1, un->sun_path, len);
+}
+#endif
+static SA_UNUSED int32_t sa_cx_net_unix_listen_common(
+    int kind, const char *bytes, uint64_t len, void *out) {
+#if defined(_WIN32)
+  (void)kind; (void)bytes; (void)len; (void)out;
+  return 6;
+#else
+  struct sockaddr_un un;
+  socklen_t slen;
+  int32_t err;
+  int fd;
+  if (!sa_cx_net_unix_sockaddr(kind, bytes, len, &un, &slen, &err))
+    return err;
+  fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0) return sa_cx_fs_err();
+  if (bind(fd, (struct sockaddr *)&un, slen) != 0
+      || listen(fd, 128) != 0) {
+    err = sa_cx_fs_err();
+    close(fd);
+    return err;
+  }
+  if (out) *(uint64_t *)out = sa_cx_net_fd_add(fd, 1);
+  return 0;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_unix_listen_path(void *p,
+                                                    int64_t plen,
+                                                    void *out) {
+  int32_t err;
+  char *path;
+  int32_t rc;
+  if (out) *(uint64_t *)out = 0;
+  path = sa_cx_fs_path(p, plen, &err);
+  if (!path) return err;
+  rc = sa_cx_net_unix_listen_common(path[0] ? 1 : 0, path,
+                                    strlen(path), out);
+  free(path);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_net_unix_connect_common(
+    int kind, const char *bytes, uint64_t len, void *out) {
+#if defined(_WIN32)
+  (void)kind; (void)bytes; (void)len; (void)out;
+  return 6;
+#else
+  struct sockaddr_un un;
+  socklen_t slen;
+  int32_t err;
+  int fd;
+  if (!sa_cx_net_unix_sockaddr(kind, bytes, len, &un, &slen, &err))
+    return err;
+  fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0) return sa_cx_fs_err();
+  if (connect(fd, (struct sockaddr *)&un, slen) != 0) {
+    err = sa_cx_fs_err();
+    close(fd);
+    return err;
+  }
+  if (out) *(uint64_t *)out = sa_cx_net_fd_add(fd, 2);
+  return 0;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_unix_connect_path(void *p,
+                                                     int64_t plen,
+                                                     void *out) {
+  int32_t err;
+  char *path;
+  int32_t rc;
+  if (out) *(uint64_t *)out = 0;
+  path = sa_cx_fs_path(p, plen, &err);
+  if (!path) return err;
+  rc = sa_cx_net_unix_connect_common(path[0] ? 1 : 0, path,
+                                     strlen(path), out);
+  free(path);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_net_unix_listen_addr(int64_t ah,
+                                                    void *out) {
+  sa_cx_net_uaddr_ent *e;
+  if (out) *(uint64_t *)out = 0;
+  e = sa_cx_net_uaddr_find(ah);
+  if (!e) return 2;
+  return sa_cx_net_unix_listen_common(e->kind, e->bytes, e->len,
+                                      out);
+}
+static SA_UNUSED int32_t sa_cx_net_unix_connect_addr(int64_t ah,
+                                                     void *out) {
+  sa_cx_net_uaddr_ent *e;
+  if (out) *(uint64_t *)out = 0;
+  e = sa_cx_net_uaddr_find(ah);
+  if (!e) return 2;
+  return sa_cx_net_unix_connect_common(e->kind, e->bytes, e->len,
+                                       out);
+}
+static SA_UNUSED int32_t sa_cx_net_unix_accept(int64_t lh,
+                                               void *out,
+                                               void *outa) {
+  sa_cx_net_fd_ent *e;
+  if (out) *(uint64_t *)out = 0;
+  if (outa) *(uint64_t *)outa = 0;
+  e = sa_cx_net_fd_find(lh, 1);
+  if (!e) return 2;
+#if defined(_WIN32)
+  return 6;
+#else
+  {
+    struct sockaddr_un un;
+    socklen_t slen = sizeof un;
+    int fd = accept(e->fd, (struct sockaddr *)&un, &slen);
+    if (fd < 0) return sa_cx_fs_err();
+    if (out) *(uint64_t *)out = sa_cx_net_fd_add(fd, 2);
+    if (outa)
+      *(uint64_t *)outa = sa_cx_net_unix_addr_of_sockaddr(&un, slen);
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_unix_pair(void *out1, void *out2,
+                                             int dgram) {
+  if (out1) *(uint64_t *)out1 = 0;
+  if (out2) *(uint64_t *)out2 = 0;
+#if defined(_WIN32)
+  (void)dgram;
+  return 6;
+#else
+  {
+    int sv[2];
+    if (socketpair(AF_UNIX, dgram ? SOCK_DGRAM : SOCK_STREAM, 0, sv)
+        != 0)
+      return 6;
+    if (out1)
+      *(uint64_t *)out1 = sa_cx_net_fd_add(sv[0], dgram ? 3 : 2);
+    if (out2)
+      *(uint64_t *)out2 = sa_cx_net_fd_add(sv[1], dgram ? 3 : 2);
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_unix_local_addr(int64_t h,
+                                                   int kind,
+                                                   void *out) {
+  sa_cx_net_fd_ent *e;
+  if (out) *(uint64_t *)out = 0;
+  e = sa_cx_net_fd_find(h, kind);
+  if (!e) return 2;
+#if defined(_WIN32)
+  return 6;
+#else
+  {
+    struct sockaddr_un un;
+    socklen_t slen = sizeof un;
+    if (getsockname(e->fd, (struct sockaddr *)&un, &slen) != 0)
+      return 6;
+    if (out)
+      *(uint64_t *)out = sa_cx_net_unix_addr_of_sockaddr(&un, slen);
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_unix_peer_addr(int64_t h,
+                                                  int kind,
+                                                  void *out) {
+  sa_cx_net_fd_ent *e;
+  if (out) *(uint64_t *)out = 0;
+  e = sa_cx_net_fd_find(h, kind);
+  if (!e) return 2;
+#if defined(_WIN32)
+  return 6;
+#else
+  {
+    struct sockaddr_un un;
+    socklen_t slen = sizeof un;
+    if (getpeername(e->fd, (struct sockaddr *)&un, &slen) != 0)
+      return 6;
+    if (out)
+      *(uint64_t *)out = sa_cx_net_unix_addr_of_sockaddr(&un, slen);
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_unix_peer_cred(void *op,
+                                                  void *ou,
+                                                  void *og) {
+#if defined(_WIN32)
+  if (op) *(uint64_t *)op = (uint64_t)_getpid();
+  if (ou) *(uint64_t *)ou = 0;
+  if (og) *(uint64_t *)og = 0;
+#else
+  if (op) *(uint64_t *)op = (uint64_t)getpid();
+  if (ou) *(uint64_t *)ou = (uint64_t)getuid();
+  if (og) *(uint64_t *)og = (uint64_t)getgid();
+#endif
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_unix_datagram_unbound(
+    void *out) {
+  if (out) *(uint64_t *)out = 0;
+#if defined(_WIN32)
+  return 6;
+#else
+  {
+    int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (fd < 0) return 6;
+    if (out) *(uint64_t *)out = sa_cx_net_fd_add(fd, 3);
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_unix_datagram_bind_common(
+    int kind, const char *bytes, uint64_t len, void *out) {
+#if defined(_WIN32)
+  (void)kind; (void)bytes; (void)len; (void)out;
+  return 6;
+#else
+  struct sockaddr_un un;
+  socklen_t slen;
+  int32_t err;
+  int fd;
+  if (!sa_cx_net_unix_sockaddr(kind, bytes, len, &un, &slen, &err))
+    return err;
+  fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+  if (fd < 0) return sa_cx_fs_err();
+  if (bind(fd, (struct sockaddr *)&un, slen) != 0) {
+    err = sa_cx_fs_err();
+    close(fd);
+    return err;
+  }
+  if (out) *(uint64_t *)out = sa_cx_net_fd_add(fd, 3);
+  return 0;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_unix_datagram_bind_path(
+    void *p, int64_t plen, void *out) {
+  int32_t err;
+  char *path;
+  int32_t rc;
+  if (out) *(uint64_t *)out = 0;
+  path = sa_cx_fs_path(p, plen, &err);
+  if (!path) return err;
+  rc = sa_cx_net_unix_datagram_bind_common(path[0] ? 1 : 0, path,
+                                          strlen(path), out);
+  free(path);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_net_unix_datagram_bind_addr(
+    int64_t ah, void *out) {
+  sa_cx_net_uaddr_ent *e;
+  if (out) *(uint64_t *)out = 0;
+  e = sa_cx_net_uaddr_find(ah);
+  if (!e) return 2;
+  return sa_cx_net_unix_datagram_bind_common(e->kind, e->bytes,
+                                            e->len, out);
+}
+static SA_UNUSED int32_t sa_cx_net_unix_datagram_connect_common(
+    sa_cx_net_fd_ent *e, int kind, const char *bytes, uint64_t len) {
+#if defined(_WIN32)
+  (void)e; (void)kind; (void)bytes; (void)len;
+  return 6;
+#else
+  struct sockaddr_un un;
+  socklen_t slen;
+  int32_t err;
+  if (!sa_cx_net_unix_sockaddr(kind, bytes, len, &un, &slen, &err))
+    return err;
+  if (connect(e->fd, (struct sockaddr *)&un, slen) != 0)
+    return sa_cx_fs_err();
+  return 0;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_unix_datagram_connect(
+    int64_t h, void *p, int64_t plen) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int32_t err;
+  char *path;
+  int32_t rc;
+  if (!e) return 2;
+  path = sa_cx_fs_path(p, plen, &err);
+  if (!path) return err;
+  rc = sa_cx_net_unix_datagram_connect_common(
+      e, path[0] ? 1 : 0, path, strlen(path));
+  free(path);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_net_unix_datagram_connect_addr(
+    int64_t h, int64_t ah) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  sa_cx_net_uaddr_ent *ae = sa_cx_net_uaddr_find(ah);
+  if (!e || !ae) return 2;
+  return sa_cx_net_unix_datagram_connect_common(e, ae->kind,
+                                                ae->bytes, ae->len);
+}
+static SA_UNUSED int32_t sa_cx_net_unix_datagram_shutdown(
+    int64_t h, int64_t how) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int64_t hw = sa_cx_fs_i63(how);
+  int sd;
+  if (!e) return 2;
+  sd = hw == 0 ? SHUT_RD : hw == 1 ? SHUT_WR : SHUT_RDWR;
+#if defined(_WIN32)
+  (void)sd;
+  return 6;
+#else
+  return shutdown(e->fd, sd) == 0 ? 0 : 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_unix_datagram_send_common(
+    sa_cx_net_fd_ent *e, void *buf, int64_t len, int kind,
+    const char *bytes, uint64_t blen, void *out) {
+  int64_t l = sa_cx_fs_i63(len);
+  if (l < 0 || (l > 0 && !buf)) return 6;
+#if defined(_WIN32)
+  (void)e; (void)kind; (void)bytes; (void)blen; (void)out;
+  return 6;
+#else
+  {
+    struct sockaddr_un un;
+    socklen_t slen;
+    int32_t err;
+    long n;
+    if (!sa_cx_net_unix_sockaddr(kind, bytes, blen, &un, &slen, &err))
+      return 6;
+    n = (long)sendto(e->fd, buf ? buf : (void *)"", (size_t)l, 0,
+                     (struct sockaddr *)&un, slen);
+    if (n < 0) return 6;
+    if (out) *(uint64_t *)out = (uint64_t)n;
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_net_unix_datagram_send_to(
+    int64_t h, void *buf, int64_t len, void *p, int64_t plen,
+    void *out) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int32_t err;
+  char *path;
+  int32_t rc;
+  if (!e) return 2;
+  path = sa_cx_fs_path(p, plen, &err);
+  if (!path) return 6;
+  rc = sa_cx_net_unix_datagram_send_common(
+      e, buf, len, path[0] ? 1 : 0, path, strlen(path), out);
+  free(path);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_net_unix_datagram_send_to_addr(
+    int64_t h, void *buf, int64_t len, int64_t ah, void *out) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  sa_cx_net_uaddr_ent *ae = sa_cx_net_uaddr_find(ah);
+  if (!e || !ae) return 2;
+  return sa_cx_net_unix_datagram_send_common(e, buf, len, ae->kind,
+                                             ae->bytes, ae->len,
+                                             out);
+}
+static SA_UNUSED int32_t sa_cx_net_unix_datagram_recv_from(
+    int64_t h, void *buf, int64_t cap, void *out, void *outa,
+    int peek) {
+  sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
+  int64_t c = sa_cx_fs_i63(cap);
+  if (!e) return 2;
+  if (c < 0) return 6;
+#if defined(_WIN32)
+  (void)buf; (void)out; (void)outa; (void)peek;
+  return 6;
+#else
+  {
+    struct sockaddr_un un;
+    socklen_t slen = sizeof un;
+    char scratch[64];
+    void *dst = buf;
+    uint64_t want =
+        (uint64_t)(c > 1073741824LL ? 1073741824LL : c);
+    long n;
+    if (!dst) {
+      /* the interpreter copy-in fails after the recv, so the
+         datagram is consumed and neither out is written */
+      dst = scratch;
+      if (want > sizeof scratch) want = sizeof scratch;
+    }
+    n = (long)recvfrom(e->fd, dst, (size_t)want,
+                       peek ? MSG_PEEK : 0,
+                       (struct sockaddr *)&un, &slen);
+    if (n < 0) return 6;
+    if (!buf && n > 0) return 6;
+    if (out) *(uint64_t *)out = (uint64_t)n;
+    if (outa)
+      *(uint64_t *)outa = sa_cx_net_unix_addr_of_sockaddr(&un, slen);
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int64_t sa_cx_net_unix_addr_kind(int64_t ah) {
+  sa_cx_net_uaddr_ent *e = sa_cx_net_uaddr_find(ah);
+  return e ? e->kind : 0;
+}
+static SA_UNUSED int64_t sa_cx_net_unix_addr_is_unnamed(int64_t ah) {
+  sa_cx_net_uaddr_ent *e = sa_cx_net_uaddr_find(ah);
+  return !e || e->kind == 0 ? 1 : 0;
+}
+static SA_UNUSED void *sa_cx_net_unix_addr_path_ptr(int64_t ah) {
+  sa_cx_net_uaddr_ent *e = sa_cx_net_uaddr_find(ah);
+  if (!e || e->kind != 1) return 0;
+  return sa_cx_fs_intern(e->bytes, e->len);
+}
+static SA_UNUSED int64_t sa_cx_net_unix_addr_path_len(int64_t ah) {
+  sa_cx_net_uaddr_ent *e = sa_cx_net_uaddr_find(ah);
+  return e && e->kind == 1 ? (int64_t)e->len : 0;
+}
+static SA_UNUSED void *sa_cx_net_unix_addr_abstract_ptr(int64_t ah) {
+  sa_cx_net_uaddr_ent *e = sa_cx_net_uaddr_find(ah);
+  if (!e || e->kind != 2) return 0;
+  return sa_cx_fs_intern(e->bytes, e->len);
+}
+static SA_UNUSED int64_t sa_cx_net_unix_addr_abstract_len(
+    int64_t ah) {
+  sa_cx_net_uaddr_ent *e = sa_cx_net_uaddr_find(ah);
+  return e && e->kind == 2 ? (int64_t)e->len : 0;
+}
+static SA_UNUSED struct sa_fallible sa_cx_net_unix_addr_free(
+    int64_t ah) {
+  sa_cx_net_uaddr_ent *e = sa_cx_net_uaddr_find(ah);
+  uint64_t i;
+  if (!e) return sa_cx_net_fallible(2, 0);
+  free(e->bytes);
+  i = (uint64_t)(e - sa_cx_net_uaddrs);
+  sa_cx_net_uaddrs_n--;
+  if (i < sa_cx_net_uaddrs_n)
+    sa_cx_net_uaddrs[i] = sa_cx_net_uaddrs[sa_cx_net_uaddrs_n];
+  return sa_cx_net_fallible(0, 0);
+}
 static SA_UNUSED int sa_cx_fs_utf8_ok(const unsigned char *s,
                                       uint64_t n) {
   /* interpreter utf8_validate_strict / utf8_scalar_at */
@@ -32265,6 +32921,149 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
       | "sa_net_udp_close" when n >= 1 ->
           Some ([], Printf.sprintf "sa_cx_net_udp_close(%s)"
                 (int_p 0) )
+      (* std_net+net_plain segment three (IO backbone
+         cut 3/4, unix both generations) *)
+      | "sa_std_net_unix_listen" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_listen_path(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_std_net_unix_accept" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_accept(%s, %s, 0)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_accept_addr" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_accept(%s, %s, %s)"
+                (int_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_std_net_unix_connect" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_connect_path(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_std_net_unix_pair" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_pair(%s, %s, 0)"
+                (ptr_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_addr_from_abstract_name" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_addr_from(%s, %s, %s, 1)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_std_net_unix_addr_from_pathname" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_addr_from(%s, %s, %s, 0)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_std_net_unix_listen_addr" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_listen_addr(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_connect_addr" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_connect_addr(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_listener_local_addr" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_local_addr(%s, 1, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_listener_try_clone" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_try_clone(%s, 1, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_listener_from_raw_fd" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_from_raw_fd(%s, 1, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_stream_local_addr" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_local_addr(%s, 2, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_stream_peer_addr" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_peer_addr(%s, 2, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_stream_try_clone" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_try_clone(%s, 2, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_stream_from_raw_fd" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_from_raw_fd(%s, 2, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_stream_set_passcred" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"passcred\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_unix_stream_passcred" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"passcred\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_stream_set_mark" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"mark\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_unix_stream_peer_cred" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_peer_cred(%s, %s, %s)"
+                (ptr_p 1) (ptr_p 2) (ptr_p 3) )
+      | "sa_std_net_unix_datagram_unbound" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_datagram_unbound(%s)"
+                (ptr_p 0) )
+      | "sa_std_net_unix_datagram_bind" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_datagram_bind_path(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_std_net_unix_datagram_bind_addr" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_datagram_bind_addr(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_datagram_pair" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_pair(%s, %s, 1)"
+                (ptr_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_datagram_connect" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_datagram_connect(%s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_std_net_unix_datagram_connect_addr" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_datagram_connect_addr(%s, %s)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_unix_datagram_try_clone" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_try_clone(%s, 3, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_datagram_from_raw_fd" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_from_raw_fd(%s, 3, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_datagram_local_addr" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_local_addr(%s, 3, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_datagram_peer_addr" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_peer_addr(%s, 3, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_datagram_set_passcred" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"passcred\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_unix_datagram_passcred" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"passcred\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_net_unix_datagram_set_mark" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_set_arm(%s, \"mark\", %s, 0)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_unix_datagram_shutdown" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_datagram_shutdown(%s, %s)"
+                (int_p 0) (int_p 1) )
+      | "sa_std_net_unix_datagram_send_to" when n >= 6 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_datagram_send_to(%s, %s, %s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (int_p 4) (ptr_p 5) )
+      | "sa_std_net_unix_datagram_send_to_addr" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_datagram_send_to_addr(%s, %s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (int_p 3) (ptr_p 4) )
+      | "sa_std_net_unix_datagram_recv_from" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_datagram_recv_from(%s, %s, %s, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (ptr_p 4) )
+      | "sa_std_net_unix_datagram_peek_from" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_datagram_recv_from(%s, %s, %s, %s, %s, 1)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (ptr_p 4) )
+      | "sa_std_net_unix_datagram_peer_cred" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_peer_cred(%s, %s, %s)"
+                (ptr_p 1) (ptr_p 2) (ptr_p 3) )
+      | "sa_net_unix_addr_kind" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_addr_kind(%s)"
+                (int_p 0) )
+      | "sa_net_unix_addr_is_unnamed" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_addr_is_unnamed(%s)"
+                (int_p 0) )
+      | "sa_net_unix_addr_path_ptr" when n >= 1 ->
+          Some ([], Printf.sprintf "(uint64_t)(uintptr_t)sa_cx_net_unix_addr_path_ptr(%s)"
+                (int_p 0) )
+      | "sa_net_unix_addr_path_len" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_addr_path_len(%s)"
+                (int_p 0) )
+      | "sa_net_unix_addr_abstract_ptr" when n >= 1 ->
+          Some ([], Printf.sprintf "(uint64_t)(uintptr_t)sa_cx_net_unix_addr_abstract_ptr(%s)"
+                (int_p 0) )
+      | "sa_net_unix_addr_abstract_len" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_net_unix_addr_abstract_len(%s)"
+                (int_p 0) )
+      | "sa_net_unix_addr_free" when n >= 1 ->
+          Some
+            ( [ Printf.sprintf
+                  "struct sa_fallible sa_fr = sa_cx_net_unix_addr_free(%s);"
+                  (int_p 0) ],
+              "sa_fr.value" )
       | _ when proc_ext_call <> None ->
           (match proc_ext_call with
            | Some call -> Some ([], call)
@@ -32294,7 +33093,8 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
             | "sa_net_tcp_stream_read" | "sa_net_tcp_stream_write_all"
             | "sa_net_tcp_stream_read_exact"
             | "sa_net_tcp_stream_close"
-            | "sa_net_tcp_listener_close" -> "sa_fr.status"
+            | "sa_net_tcp_listener_close"
+            | "sa_net_unix_addr_free" -> "sa_fr.status"
             | _ -> "0"
           in
           emit
@@ -32660,7 +33460,8 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
            "sa_cx_net_connect_fallible"; "sa_cx_net_accept_fallible"; "sa_cx_net_local_fallible";
            "sa_cx_net_read_fallible"; "sa_cx_net_write_all_fallible"; "sa_cx_net_read_exact_fallible";
            "sa_cx_net_close_fallible"; "sa_cx_net_peer_addr_plain"; "sa_cx_net_shutdown";
-           "SOCK_DGRAM"; "sa_cx_net_udp_bind"; "sa_cx_net_udp_bind_plain"; "sa_cx_net_udp_connect_na"; "sa_cx_net_udp_connect"; "sa_cx_net_udp_connect_addr"; "sa_cx_net_udp_send"; "sa_cx_net_udp_send_to_na"; "sa_cx_net_udp_send_to"; "sa_cx_net_udp_send_to_addr"; "sa_cx_net_udp_recv"; "sa_cx_net_udp_recv_from"; "sa_cx_net_udp_local_plain"; "sa_cx_net_udp_close"; "sa_cx_net_udp_join"; "sa_cx_net_udp_vectored"; "sa_cx_net_udp_recv_msg"; "sa_cx_net_udp_recv_multi"; "sa_cx_net_udp_set_mif4"; "sa_cx_net_udp_get_mif4"; "sa_cx_net_opt_get_u32_arm" ]
+           "SOCK_DGRAM"; "sa_cx_net_udp_bind"; "sa_cx_net_udp_bind_plain"; "sa_cx_net_udp_connect_na"; "sa_cx_net_udp_connect"; "sa_cx_net_udp_connect_addr"; "sa_cx_net_udp_send"; "sa_cx_net_udp_send_to_na"; "sa_cx_net_udp_send_to"; "sa_cx_net_udp_send_to_addr"; "sa_cx_net_udp_recv"; "sa_cx_net_udp_recv_from"; "sa_cx_net_udp_local_plain"; "sa_cx_net_udp_close"; "sa_cx_net_udp_join"; "sa_cx_net_udp_vectored"; "sa_cx_net_udp_recv_msg"; "sa_cx_net_udp_recv_multi"; "sa_cx_net_udp_set_mif4"; "sa_cx_net_udp_get_mif4"; "sa_cx_net_opt_get_u32_arm";
+           "AF_UNIX"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddrs"; "sa_cx_net_uaddrs_n"; "sa_cx_net_uaddr_find"; "sa_cx_net_uaddr_add"; "sa_cx_net_unix_addr_from"; "sa_cx_net_unix_sockaddr"; "sa_cx_net_unix_addr_of_sockaddr"; "sa_cx_net_unix_listen_common"; "sa_cx_net_unix_listen_path"; "sa_cx_net_unix_connect_common"; "sa_cx_net_unix_connect_path"; "sa_cx_net_unix_listen_addr"; "sa_cx_net_unix_connect_addr"; "sa_cx_net_unix_accept"; "sa_cx_net_unix_pair"; "sa_cx_net_unix_local_addr"; "sa_cx_net_unix_peer_addr"; "sa_cx_net_unix_peer_cred"; "sa_cx_net_unix_datagram_unbound"; "sa_cx_net_unix_datagram_bind_common"; "sa_cx_net_unix_datagram_bind_path"; "sa_cx_net_unix_datagram_bind_addr"; "sa_cx_net_unix_datagram_connect_common"; "sa_cx_net_unix_datagram_connect"; "sa_cx_net_unix_datagram_connect_addr"; "sa_cx_net_unix_datagram_shutdown"; "sa_cx_net_unix_datagram_send_common"; "sa_cx_net_unix_datagram_send_to"; "sa_cx_net_unix_datagram_send_to_addr"; "sa_cx_net_unix_datagram_recv_from"; "sa_cx_net_unix_addr_kind"; "sa_cx_net_unix_addr_is_unnamed"; "sa_cx_net_unix_addr_path_ptr"; "sa_cx_net_unix_addr_path_len"; "sa_cx_net_unix_addr_abstract_ptr"; "sa_cx_net_unix_addr_abstract_len"; "sa_cx_net_unix_addr_free" ]
        else [])
     @ (if proc_present then
          [ "ESRCH"; "WNOHANG"; "EINTR"; "ENOTDIR"; "EISDIR";
