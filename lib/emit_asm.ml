@@ -11559,20 +11559,23 @@ let emit_builtins m buf =
   if declared "fd_read" && not (defined "fd_read") then begin e "fd_read:"; e "    mov eax, 3"; e "    ret" end;
   if declared "fd_close" && not (defined "fd_close") then begin e "fd_close:"; e "    xor eax, eax"; e "    ret" end;
   if declared "signal" && not (defined "signal") then begin e "signal:"; e "    mov rax, rdi"; e "    ret" end;
-  (* Bounded in-memory sqlite engine (db segment units 5/6/8),
+  (* Bounded in-memory sqlite engine (db segment units 5/6/8/9),
      mirroring the interp engine exactly: up to two tables
      per db, each <= 4 columns, <= 16 rows, names <= 15
      bytes, text/blob cells <= 31 bytes, SQL <= 255 bytes.
      CREATE TABLE [IF NOT EXISTS], INSERT INTO t VALUES (...),
-     SELECT *|cols FROM t [WHERE col = v [AND col = v]],
+     SELECT *|cols FROM t [WHERE col op v [AND col op v]],
      UPDATE t SET col = v[, ...] [WHERE ...], DELETE FROM t
      [WHERE ...], DROP TABLE [IF EXISTS]; values integer,
      real, 'text', NULL, TRUE, FALSE, ? parameters.  WHERE
-     is one or two equality conditions joined by AND:
-     int/real numerically, text/blob bytewise within their
-     own class, NULL never equal.  A third table, a third
-     AND condition, bad SQL / unknown table or column / arity
-     is SQLITE_ERROR (1), a full table SQLITE_FULL (13),
+     is one or two comparison conditions joined by AND,
+     op one of = != <> < <= > >=, SQLite type order
+     numeric (int/real numerically) < text < blob, text/blob
+     bytewise within their own class; NULL or NaN on either
+     side never matches any operator, including !=.  A third
+     table, a third AND condition, bad SQL / unknown table
+     or column / arity is SQLITE_ERROR (1), a full table
+     SQLITE_FULL (13),
      lifecycle misuse SQLITE_MISUSE (21), slot exhaustion
      SQLITE_NOMEM (7).  query_json yields a JSON array of row
      objects; step_json one row object per step (ready=1)
@@ -11617,7 +11620,7 @@ let emit_builtins m buf =
               l subs))
       lines in
   let sq_engine_lines = [
-    "# Bounded in-memory sqlite engine (db units 5/6/8), mirroring interp:";
+    "# Bounded in-memory sqlite engine (db units 5/6/8/9), mirroring interp:";
     "# two tables per db (db stride 8192, table slot 4096: live(slot0),";
     "# has_table,ncols,nrows,";
     "# name[16]@32, colnames[4][16]@48, rows@128, cell 48B type/ival/";
@@ -11627,7 +11630,8 @@ let emit_builtins m buf =
     "# 144 tmp_cols[4][16],208 tmp_vals[4] cells,400 json_len,";
     "# 408 where_flag,416 where_col,424 where_name[16],448 where_val,";
     "# 496 set_cols[4],528 where2_flag,536 where2_col,544 where2_name[16],";
-    "# 560 where2_val.  scratch+16 = selected table slot after select.";
+    "# 560 where2_val,608 where_op,616 where2_op (0 eq,1 ne,2 lt,3 le,";
+    "# 4 gt,5 ge).  scratch+16 = selected table slot after select.";
     ".Lsq_skip:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    mov rax, [rcx]";
@@ -12490,8 +12494,71 @@ let emit_builtins m buf =
     "    pop r12";
     "    pop rbx";
     "    ret";
-    "# optional WHERE col = v [AND col = v] -> eax status";
-    "# sets scratch+408/424/448 and +528/544/560 for the AND condition";
+    "# WHERE comparison operator -> rax 0 eq,1 ne,2 lt,3 le,4 gt,5 ge,";
+    "# -1 on bad shape (=, !=, <>, <, <=, >, >=)";
+    ".Lsq_where_op:";
+    "    push rbx";
+    "    mov edi, 61";
+    "    call .Lsq_accept_char";
+    "    test eax, eax";
+    "    jz .Lsq_wo_not_eq";
+    "    xor ebx, ebx";
+    "    jmp .Lsq_wo_ok";
+    ".Lsq_wo_not_eq:";
+    "    mov edi, 33";
+    "    call .Lsq_accept_char";
+    "    test eax, eax";
+    "    jz .Lsq_wo_not_bang";
+    "    mov edi, 61";
+    "    call .Lsq_expect_char";
+    "    test eax, eax";
+    "    jnz .Lsq_wo_err";
+    "    mov ebx, 1";
+    "    jmp .Lsq_wo_ok";
+    ".Lsq_wo_not_bang:";
+    "    mov edi, 60";
+    "    call .Lsq_accept_char";
+    "    test eax, eax";
+    "    jz .Lsq_wo_not_lt";
+    "    mov edi, 61";
+    "    call .Lsq_accept_char";
+    "    test eax, eax";
+    "    jz .Lsq_wo_lt_maybe_ne";
+    "    mov ebx, 3";
+    "    jmp .Lsq_wo_ok";
+    ".Lsq_wo_lt_maybe_ne:";
+    "    mov edi, 62";
+    "    call .Lsq_accept_char";
+    "    test eax, eax";
+    "    jz .Lsq_wo_lt";
+    "    mov ebx, 1";
+    "    jmp .Lsq_wo_ok";
+    ".Lsq_wo_lt:";
+    "    mov ebx, 2";
+    "    jmp .Lsq_wo_ok";
+    ".Lsq_wo_not_lt:";
+    "    mov edi, 62";
+    "    call .Lsq_accept_char";
+    "    test eax, eax";
+    "    jz .Lsq_wo_err";
+    "    mov edi, 61";
+    "    call .Lsq_accept_char";
+    "    test eax, eax";
+    "    jz .Lsq_wo_gt";
+    "    mov ebx, 5";
+    "    jmp .Lsq_wo_ok";
+    ".Lsq_wo_gt:";
+    "    mov ebx, 4";
+    ".Lsq_wo_ok:";
+    "    mov rax, rbx";
+    "    pop rbx";
+    "    ret";
+    ".Lsq_wo_err:";
+    "    mov rax, -1";
+    "    pop rbx";
+    "    ret";
+    "# optional WHERE col op v [AND col op v] -> eax status";
+    "# sets scratch+408/424/448/608 and +528/544/560/616 for AND";
     ".Lsq_opt_where:";
     "    lea rdi, [rip + .Lsq_kw_where]";
     "    call .Lsq_accept_kw";
@@ -12501,10 +12568,11 @@ let emit_builtins m buf =
     "    call .Lsq_name";
     "    test eax, eax";
     "    jnz .Lsq_ow_ret";
-    "    mov edi, 61";
-    "    call .Lsq_expect_char";
-    "    test eax, eax";
-    "    jnz .Lsq_ow_ret";
+    "    call .Lsq_where_op";
+    "    cmp rax, -1";
+    "    je .Lsq_ow_err";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov [rcx+608], rax";
     "    lea rdi, [rip + sa_sqlite_scratch+448]";
     "    call .Lsq_value";
     "    test eax, eax";
@@ -12519,10 +12587,11 @@ let emit_builtins m buf =
     "    call .Lsq_name";
     "    test eax, eax";
     "    jnz .Lsq_ow_ret";
-    "    mov edi, 61";
-    "    call .Lsq_expect_char";
-    "    test eax, eax";
-    "    jnz .Lsq_ow_ret";
+    "    call .Lsq_where_op";
+    "    cmp rax, -1";
+    "    je .Lsq_ow_err";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov [rcx+616], rax";
     "    lea rdi, [rip + sa_sqlite_scratch+560]";
     "    call .Lsq_value";
     "    test eax, eax";
@@ -12532,6 +12601,9 @@ let emit_builtins m buf =
     ".Lsq_ow_ok:";
     "    xor eax, eax";
     ".Lsq_ow_ret:";
+    "    ret";
+    ".Lsq_ow_err:";
+    "    mov eax, 1";
     "    ret";
     "# resolve WHERE column names -> scratch+416/+536; eax status";
     ".Lsq_resolve_where:";
@@ -12558,64 +12630,150 @@ let emit_builtins m buf =
     ".Lsq_rw_err:";
     "    mov eax, 1";
     "    ret";
-    "# rdi cell a, rsi cell b -> eax eq (WHERE semantics)";
-    ".Lsq_cell_eq:";
+    "# rdi cell a, rsi cell b -> rax -1/0/1, 2 = never matches";
+    "# (NULL or NaN either side).  SQLite type order numeric < text";
+    "# < blob; int/real numerically, text/blob bytewise in class.";
+    ".Lsq_cell_cmp:";
     "    mov rax, [rdi]";
     "    mov rcx, [rsi]";
     "    test rax, rax";
-    "    jz .Lsq_ce_no";
+    "    jz .Lsq_cc_nomatch";
     "    test rcx, rcx";
-    "    jz .Lsq_ce_no";
+    "    jz .Lsq_cc_nomatch";
+    "    cmp rax, 2";
+    "    je .Lsq_cc_rank_a2";
+    "    cmp rax, 4";
+    "    je .Lsq_cc_rank_a3";
+    "    mov r8, 1";
+    "    jmp .Lsq_cc_rank_b";
+    ".Lsq_cc_rank_a2:";
+    "    mov r8, 2";
+    "    jmp .Lsq_cc_rank_b";
+    ".Lsq_cc_rank_a3:";
+    "    mov r8, 3";
+    ".Lsq_cc_rank_b:";
+    "    cmp rcx, 2";
+    "    je .Lsq_cc_rank_b2";
+    "    cmp rcx, 4";
+    "    je .Lsq_cc_rank_b3";
+    "    mov r9, 1";
+    "    jmp .Lsq_cc_rank_cmp";
+    ".Lsq_cc_rank_b2:";
+    "    mov r9, 2";
+    "    jmp .Lsq_cc_rank_cmp";
+    ".Lsq_cc_rank_b3:";
+    "    mov r9, 3";
+    ".Lsq_cc_rank_cmp:";
+    "    cmp r8, r9";
+    "    je .Lsq_cc_same";
+    "    jl .Lsq_cc_less";
+    "    jmp .Lsq_cc_greater";
+    ".Lsq_cc_same:";
+    "    cmp r8, 1";
+    "    jne .Lsq_cc_bytes";
     "    cmp rax, 1";
-    "    je .Lsq_ce_a_int";
-    "    cmp rax, 3";
-    "    je .Lsq_ce_a_real";
-    "    cmp rax, rcx";
-    "    jne .Lsq_ce_no";
+    "    jne .Lsq_cc_a_real";
+    "    cmp rcx, 1";
+    "    jne .Lsq_cc_a_int_b_real";
     "    mov rax, [rdi+8]";
     "    cmp rax, [rsi+8]";
-    "    jne .Lsq_ce_no";
-    "    xor ecx, ecx";
-    ".Lsq_ce_bytes:";
-    "    cmp rcx, [rdi+8]";
-    "    jae .Lsq_ce_yes";
-    "    movzx eax, byte ptr [rdi+16+rcx]";
-    "    cmp al, byte ptr [rsi+16+rcx]";
-    "    jne .Lsq_ce_no";
-    "    inc rcx";
-    "    jmp .Lsq_ce_bytes";
-    ".Lsq_ce_a_int:";
-    "    cmp rcx, 1";
-    "    je .Lsq_ce_int_int";
-    "    cmp rcx, 3";
-    "    jne .Lsq_ce_no";
+    "    je .Lsq_cc_eq";
+    "    jl .Lsq_cc_less";
+    "    jmp .Lsq_cc_greater";
+    ".Lsq_cc_a_int_b_real:";
     "    cvtsi2sd xmm0, qword ptr [rdi+8]";
     "    movq xmm1, [rsi+8]";
-    "    jmp .Lsq_ce_real_cmp";
-    ".Lsq_ce_int_int:";
-    "    mov rax, [rdi+8]";
-    "    cmp rax, [rsi+8]";
-    "    je .Lsq_ce_yes";
-    "    jmp .Lsq_ce_no";
-    ".Lsq_ce_a_real:";
-    "    cmp rcx, 3";
-    "    je .Lsq_ce_real_real";
+    "    jmp .Lsq_cc_real_cmp";
+    ".Lsq_cc_a_real:";
+    "    movq xmm0, [rdi+8]";
     "    cmp rcx, 1";
-    "    jne .Lsq_ce_no";
-    "    movq xmm0, [rdi+8]";
+    "    jne .Lsq_cc_real_real";
     "    cvtsi2sd xmm1, qword ptr [rsi+8]";
-    "    jmp .Lsq_ce_real_cmp";
-    ".Lsq_ce_real_real:";
-    "    movq xmm0, [rdi+8]";
+    "    jmp .Lsq_cc_real_cmp";
+    ".Lsq_cc_real_real:";
     "    movq xmm1, [rsi+8]";
-    ".Lsq_ce_real_cmp:";
+    ".Lsq_cc_real_cmp:";
     "    ucomisd xmm0, xmm1";
-    "    jp .Lsq_ce_no";
-    "    jne .Lsq_ce_no";
-    ".Lsq_ce_yes:";
+    "    jp .Lsq_cc_nomatch";
+    "    ja .Lsq_cc_greater";
+    "    jb .Lsq_cc_less";
+    "    jmp .Lsq_cc_eq";
+    ".Lsq_cc_bytes:";
+    "    xor ecx, ecx";
+    ".Lsq_cc_bytes_loop:";
+    "    cmp rcx, [rdi+8]";
+    "    jae .Lsq_cc_a_exhausted";
+    "    cmp rcx, [rsi+8]";
+    "    jae .Lsq_cc_greater";
+    "    movzx eax, byte ptr [rdi+16+rcx]";
+    "    movzx edx, byte ptr [rsi+16+rcx]";
+    "    cmp eax, edx";
+    "    jne .Lsq_cc_byte_diff";
+    "    inc rcx";
+    "    jmp .Lsq_cc_bytes_loop";
+    ".Lsq_cc_byte_diff:";
+    "    jl .Lsq_cc_less";
+    "    jmp .Lsq_cc_greater";
+    ".Lsq_cc_a_exhausted:";
+    "    cmp rcx, [rsi+8]";
+    "    jae .Lsq_cc_eq";
+    "    jmp .Lsq_cc_less";
+    ".Lsq_cc_eq:";
+    "    xor eax, eax";
+    "    ret";
+    ".Lsq_cc_less:";
+    "    mov rax, -1";
+    "    ret";
+    ".Lsq_cc_greater:";
     "    mov eax, 1";
     "    ret";
-    ".Lsq_ce_no:";
+    ".Lsq_cc_nomatch:";
+    "    mov eax, 2";
+    "    ret";
+    "# rax cmp (-1/0/1, 2 never), rdx op -> eax matches";
+    ".Lsq_op_apply:";
+    "    cmp rax, 2";
+    "    je .Lsq_oa_no";
+    "    cmp rdx, 1";
+    "    je .Lsq_oa_ne";
+    "    cmp rdx, 2";
+    "    je .Lsq_oa_lt";
+    "    cmp rdx, 3";
+    "    je .Lsq_oa_le";
+    "    cmp rdx, 4";
+    "    je .Lsq_oa_gt";
+    "    cmp rdx, 5";
+    "    je .Lsq_oa_ge";
+    "    test rax, rax";
+    "    sete al";
+    "    movzx eax, al";
+    "    ret";
+    ".Lsq_oa_ne:";
+    "    test rax, rax";
+    "    setne al";
+    "    movzx eax, al";
+    "    ret";
+    ".Lsq_oa_lt:";
+    "    test rax, rax";
+    "    setl al";
+    "    movzx eax, al";
+    "    ret";
+    ".Lsq_oa_le:";
+    "    test rax, rax";
+    "    setle al";
+    "    movzx eax, al";
+    "    ret";
+    ".Lsq_oa_gt:";
+    "    test rax, rax";
+    "    setg al";
+    "    movzx eax, al";
+    "    ret";
+    ".Lsq_oa_ge:";
+    "    test rax, rax";
+    "    setge al";
+    "    movzx eax, al";
+    "    ret";
+    ".Lsq_oa_no:";
     "    xor eax, eax";
     "    ret";
     "# rdi row idx -> eax matches WHERE (table in rbx, resolved cols)";
@@ -12632,7 +12790,10 @@ let emit_builtins m buf =
     "    imul rax, rax, 48";
     "    add rdi, rax";
     "    lea rsi, [rcx+448]";
-    "    call .Lsq_cell_eq";
+    "    call .Lsq_cell_cmp";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov rdx, [rcx+608]";
+    "    call .Lsq_op_apply";
     "    test eax, eax";
     "    jz .Lsq_rm_no";
     "    lea rcx, [rip + sa_sqlite_scratch]";
@@ -12646,7 +12807,10 @@ let emit_builtins m buf =
     "    imul rax, rax, 48";
     "    add rdi, rax";
     "    lea rsi, [rcx+560]";
-    "    call .Lsq_cell_eq";
+    "    call .Lsq_cell_cmp";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov rdx, [rcx+616]";
+    "    call .Lsq_op_apply";
     "    pop rcx";
     "    ret";
     ".Lsq_rm_yes:";
@@ -12683,6 +12847,8 @@ let emit_builtins m buf =
     "    mov qword ptr [rax+400], 0";
     "    mov qword ptr [rax+408], 0";
     "    mov qword ptr [rax+528], 0";
+    "    mov qword ptr [rax+608], 0";
+    "    mov qword ptr [rax+616], 0";
     "    mov rbx, rdi";
     "    call .Lsq_ident";
     "    test rax, rax";

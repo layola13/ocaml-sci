@@ -87,8 +87,9 @@ sqlite WHERE 等值 + UPDATE/DELETE（单元 6，interp 与 ASM
 同语义：SELECT/UPDATE/DELETE 可带单列 WHERE col = v，
 UPDATE t SET col = v[, ...] 至多 4 个赋值、DELETE [FROM] t；
 等值口径 int/real 数值比、text/blob 同类字节比、NULL 永不
-相等，WHERE/SET 未知列 prepare 即报错 1，!=/</OR/JOIN
-等不支持形明确报错 1（AND 见单元 8）；exec 真执行、query_json 带 WHERE 产
+相等，WHERE/SET 未知列 prepare 即报错 1，OR/JOIN
+等不支持形明确报错 1（AND 见单元 8、比较算子见单元 9）；
+exec 真执行、query_json 带 WHERE 产
 过滤真行、prepare+bind+step 执行一次 ready=0）、
 pg/mysql 边界加固（单元 7，interp 与 ASM 同语义：连接串
 host/user/password/database 各 ≤4096B、SQL ≤60000B、bind
@@ -105,6 +106,13 @@ CREATE 报错 1，DROP 一张不影响另一张且释放槽位，
 close 丢两表；SELECT/UPDATE/DELETE 的 WHERE 可带
 col = v AND col = v 两条件（同列或异列、字面量或 ?
 参数顺序绑定），第三个 AND 或第二条件未知列报错 1）、
+sqlite WHERE 比较算子（单元 9，interp 与 ASM 同语义：
+WHERE 条件算子 =/!=/<>/<、<=、>、>=，单条件与 AND
+两条件均可、字面量或 ? 参数；比较按 SQLite 类型序
+数值（int/real 数值比）< text < blob，text/blob 同类
+字节序比，异类按类型序；NULL 或 NaN 任一侧永不命中
+任何算子（含 !=）；OR/BETWEEN/IN/LIKE 等不支持形
+报错 1，WHERE 未知列 prepare 即报错 1）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

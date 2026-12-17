@@ -382,23 +382,26 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5/6/8),
+(* Bounded in-memory sqlite engine (db segment units 5/6/8/9),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    two tables per db, each <= 4 columns, <= 16 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
    SQL <= 255 bytes.  Statements: CREATE TABLE [IF NOT
    EXISTS] t (col [type words], ...), INSERT INTO t VALUES
-   (v, ...), SELECT *|col,... FROM t [WHERE col = v [AND
-   col = v]], UPDATE t SET col = v[, ...] [WHERE ...],
+   (v, ...), SELECT *|col,... FROM t [WHERE col op v [AND
+   col op v]], UPDATE t SET col = v[, ...] [WHERE ...],
    DELETE FROM t [WHERE ...], DROP TABLE [IF EXISTS] t,
    optional trailing semicolon.  Values: integer, real,
    'text' ('' escape), NULL, TRUE, FALSE, ? parameters
-   (unbound = NULL).  WHERE is one or two equality conditions
-   joined by AND (same or different columns): int/real
-   compare numerically, text/blob bytewise within their own
-   class (text never equals blob), NULL never equals
-   anything.  A third table, a third AND condition, and
-   anything else (!=, <, OR, JOIN, ...) is SQLITE_ERROR (1);
+   (unbound = NULL).  WHERE is one or two comparison
+   conditions joined by AND (same or different columns),
+   op one of = != <> < <= > >=.  Comparison follows the
+   SQLite type order numeric (int/real, compared
+   numerically) < text < blob, text/blob bytewise within
+   their own class; NULL or NaN on either side never
+   matches any operator, including !=.  A third table, a
+   third AND condition, and anything else (OR, BETWEEN,
+   IN, LIKE, JOIN, ...) is SQLITE_ERROR (1);
    a full table is SQLITE_FULL (13); lifecycle misuse stays
    SQLITE_MISUSE (21).  No joins, indexes, transactions,
    persistence, or column-list INSERT in this slice. *)
@@ -419,8 +422,10 @@ type sqlite_db = { mutable sq_tables : sqlite_table list }
 
 type sqlite_value = Sq_lit of sqlite_cell | Sq_param of int
 
-(* 0, 1, or 2 equality conditions joined by AND. *)
-type sqlite_where = (string * sqlite_value) list
+type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
+
+(* 0, 1, or 2 comparison conditions joined by AND. *)
+type sqlite_where = (string * sqlite_op * sqlite_value) list
 
 type sqlite_parsed =
   | Sq_create of bool * string * string list
@@ -541,12 +546,29 @@ let sq_parse (sql : string) : sqlite_parsed =
       else err ()
     end
   in
+  let where_op () =
+    skip ();
+    if !pos >= n then err ();
+    let c = sql.[!pos] in
+    let next =
+      if !pos + 1 < n then Some sql.[!pos + 1] else None
+    in
+    match c, next with
+    | '=', _ -> incr pos; Sq_eq
+    | '!', Some '=' -> pos := !pos + 2; Sq_ne
+    | '<', Some '=' -> pos := !pos + 2; Sq_le
+    | '<', Some '>' -> pos := !pos + 2; Sq_ne
+    | '<', _ -> incr pos; Sq_lt
+    | '>', Some '=' -> pos := !pos + 2; Sq_ge
+    | '>', _ -> incr pos; Sq_gt
+    | _ -> err ()
+  in
   let opt_where () =
     let cond () =
       let col = name () in
-      expect_char '=';
+      let op = where_op () in
       let v = value () in
-      (col, v)
+      (col, op, v)
     in
     if accept_kw "WHERE" then begin
       let first = cond () in
@@ -668,29 +690,53 @@ let sq_resolve binds = function
        | Some c -> c
        | None -> Sq_null)
 
-(* WHERE equality: int/real numerically, text/blob bytewise
-   within their own class, NULL never equals anything. *)
-let sq_cell_eq a b =
+(* WHERE comparison, SQLite type order: numeric (int/real,
+   compared numerically) < text < blob, text/blob bytewise
+   within their own class.  NULL or NaN on either side
+   never matches any operator, including !=. *)
+let sq_cell_rank = function
+  | Sq_null -> 0
+  | Sq_int _ | Sq_real _ -> 1
+  | Sq_text _ -> 2
+  | Sq_blob _ -> 3
+
+let sq_cell_cmp a b =
   match a, b with
-  | Sq_null, _ | _, Sq_null -> false
-  | Sq_int x, Sq_int y -> x = y
-  | Sq_int x, Sq_real y -> Int64.to_float x = y
-  | Sq_real x, Sq_int y -> x = Int64.to_float y
-  | Sq_real x, Sq_real y -> x = y
-  | Sq_text x, Sq_text y -> x = y
-  | Sq_blob x, Sq_blob y -> x = y
+  | Sq_null, _ | _, Sq_null -> None
+  | Sq_real x, _ when x <> x -> None
+  | _, Sq_real y when y <> y -> None
+  | Sq_int x, Sq_int y -> Some (Int64.compare x y)
+  | Sq_int x, Sq_real y ->
+      Some (Float.compare (Int64.to_float x) y)
+  | Sq_real x, Sq_int y ->
+      Some (Float.compare x (Int64.to_float y))
+  | Sq_real x, Sq_real y -> Some (Float.compare x y)
+  | Sq_text x, Sq_text y -> Some (String.compare x y)
+  | Sq_blob x, Sq_blob y -> Some (String.compare x y)
+  | _ -> Some (Int.compare (sq_cell_rank a) (sq_cell_rank b))
+
+let sq_op_matches op cmp =
+  match op, cmp with
+  | Sq_eq, 0 -> true
+  | Sq_ne, c -> c <> 0
+  | Sq_lt, c -> c < 0
+  | Sq_le, c -> c <= 0
+  | Sq_gt, c -> c > 0
+  | Sq_ge, c -> c >= 0
   | _ -> false
 
 let sq_where_matches t binds where row =
   List.for_all
-    (fun (col, v) ->
+    (fun (col, op, v) ->
        let i = Option.get (sq_col_index t col) in
-       sq_cell_eq (List.nth row i) (sq_resolve binds v))
+       match sq_cell_cmp (List.nth row i) (sq_resolve binds v) with
+       | None -> false
+       | Some cmp -> sq_op_matches op cmp)
     where
 
 let sq_validate_where t where =
   List.iter
-    (fun (c, _) ->
+    (fun (c, _, _) ->
        if sq_col_index t c = None then raise (Sq_error 1))
     where
 
