@@ -314,5 +314,28 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
             if Hashtbl.length h = 0 then remove_all k;
             Resp.Array (Some (List.concat_map (fun (sc,m) -> [Resp.Bulk (Some m); Resp.Bulk (Some (Printf.sprintf "%g" sc))]) popped))))
     | _ -> Resp.Error "ERR syntax error")
+ | "ZRANDMEMBER"::_, _::k::rest ->
+   (match Hashtbl.find_opt zsets k with
+    | None -> if exists k then Resp.Error wrong else (match rest with [] -> Resp.Bulk None | _ -> Resp.Array (Some []))
+    | Some h ->
+      let ms = Hashtbl.fold (fun m sc a -> (m,sc)::a) h [] in
+      let n = List.length ms in
+      (match rest with
+       | [] -> (match ms with [] -> Resp.Bulk None | _ -> Resp.Bulk (Some (fst (List.nth ms (Random.int n)))))
+       | [cs] | [cs; _] ->
+         let withscores = match rest with [_; w] -> String.uppercase_ascii w = "WITHSCORES" | _ -> false in
+         if List.length rest = 2 && not withscores then Resp.Error "ERR syntax error"
+         else (match (try Some (int_of_string cs) with _ -> None) with
+          | None -> Resp.Error "ERR value is not an integer or out of range"
+          | Some cnt ->
+            let picked =
+              if cnt >= 0 then
+                let shuffled = List.map (fun v -> (Random.bits (), v)) ms |> List.sort compare |> List.map snd in
+                let rec take i = function [] -> [] | x::r -> if i<=0 then [] else x::take (i-1) r in
+                take (min cnt n) shuffled
+              else if n = 0 then []
+              else List.init (-cnt) (fun _ -> List.nth ms (Random.int n)) in
+            Resp.Array (Some (List.concat_map (fun (m,sc) -> if withscores then [Resp.Bulk (Some m); Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]) picked)))
+       | _ -> Resp.Error "ERR syntax error"))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
