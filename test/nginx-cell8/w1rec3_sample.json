@@ -1,0 +1,132 @@
+{
+ "ours": {
+  "arm": "ours",
+  "pid": 33694,
+  "runs": [
+   {
+    "rps": 2188.796433082431,
+    "ok": 17517,
+    "err": 1,
+    "bad": 0,
+    "wall": 8.003028392791748
+   },
+   {
+    "rps": 2155.269232211862,
+    "ok": 17248,
+    "err": 1,
+    "bad": 0,
+    "wall": 8.002712488174438
+   },
+   {
+    "rps": 2239.0338040048364,
+    "ok": 17918,
+    "err": 1,
+    "bad": 0,
+    "wall": 8.002558946609497
+   }
+  ],
+  "sample": {
+   "samples": 4785,
+   "dist": {
+    "33700:S:futex_do_wait": 145,
+    "33702:S:futex_do_wait": 145,
+    "33704:S:futex_do_wait": 145,
+    "33706:S:futex_do_wait": 145,
+    "33709:S:futex_do_wait": 145,
+    "33712:S:futex_do_wait": 145,
+    "33714:S:futex_do_wait": 145,
+    "33724:S:futex_do_wait": 145,
+    "33696:S:futex_do_wait": 144,
+    "33716:S:futex_do_wait": 144,
+    "33728:S:futex_do_wait": 144,
+    "33721:S:futex_do_wait": 143,
+    "33698:S:futex_do_wait": 142,
+    "33719:S:futex_do_wait": 142,
+    "33726:S:futex_do_wait": 142,
+    "33730:S:futex_do_wait": 142,
+    "33694:S:hrtimer_nanosleep": 73,
+    "33703:S:hrtimer_nanosleep": 72,
+    "33723:S:hrtimer_nanosleep": 70,
+    "33713:S:hrtimer_nanosleep": 67,
+    "33720:S:hrtimer_nanosleep": 64,
+    "33697:S:hrtimer_nanosleep": 63,
+    "33725:S:hrtimer_nanosleep": 63,
+    "33718:S:hrtimer_nanosleep": 62,
+    "33707:S:hrtimer_nanosleep": 60,
+    "33701:R:0": 60,
+    "33695:R:0": 58,
+    "33729:R:0": 58,
+    "33699:R:0": 58,
+    "33705:R:0": 57,
+    "33715:R:0": 57,
+    "33720:R:0": 55,
+    "33697:R:0": 55,
+    "33727:R:0": 54,
+    "33725:R:0": 53,
+    "33705:S:hrtimer_nanosleep": 53,
+    "33707:R:0": 52,
+    "33718:R:0": 52,
+    "33710:R:0": 50,
+    "33703:R:0": 49
+   }
+  },
+  "nthreads": 33
+ },
+ "gt": {
+  "arm": "gt",
+  "pid": 33797,
+  "runs": [
+   {
+    "rps": 3478.8464749951027,
+    "ok": 27987,
+    "err": 0,
+    "bad": 0,
+    "wall": 8.044908046722412
+   },
+   {
+    "rps": 3406.7403821255216,
+    "ok": 27424,
+    "err": 0,
+    "bad": 0,
+    "wall": 8.049923658370972
+   },
+   {
+    "rps": 3472.7145499196554,
+    "ok": 27964,
+    "err": 0,
+    "bad": 0,
+    "wall": 8.052490234375
+   }
+  ],
+  "sample": {
+   "samples": 1746,
+   "dist": {
+    "33807:S:futex_do_wait": 281,
+    "33797:S:hrtimer_nanosleep": 197,
+    "33805:S:poll_schedule_timeout.constprop.0": 142,
+    "33806:S:poll_schedule_timeout.constprop.0": 139,
+    "33803:S:poll_schedule_timeout.constprop.0": 125,
+    "33804:S:poll_schedule_timeout.constprop.0": 123,
+    "33803:R:0": 67,
+    "33806:R:0": 61,
+    "33805:S:0": 59,
+    "33804:S:0": 59,
+    "33804:R:0": 58,
+    "33805:R:0": 56,
+    "33804:R:poll_schedule_timeout.constprop.0": 51,
+    "33803:S:0": 50,
+    "33803:R:poll_schedule_timeout.constprop.0": 49,
+    "33806:S:0": 46,
+    "33806:R:poll_schedule_timeout.constprop.0": 45,
+    "33805:R:poll_schedule_timeout.constprop.0": 34,
+    "33797:S:0": 33,
+    "33797:R:0": 32,
+    "33797:R:hrtimer_nanosleep": 29,
+    "33807:R:0": 6,
+    "33807:S:0": 2,
+    "33807:R:futex_do_wait": 2
+   }
+  },
+  "nthreads": 6
+ }
+}

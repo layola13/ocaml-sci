@@ -1,0 +1,32 @@
+STEP3B start 20:20:10
+ours run0: {'rps': 2373.5605911755088, 'ok': 18994, 'err': 0, 'bad': 0, 'wall': 8.002323627471924}
+ours run1: {'rps': 2268.956604264025, 'ok': 18156, 'err': 0, 'bad': 0, 'wall': 8.00191593170166}
+STEP3B ours done 20:20:29
+gt run0: {'rps': 3137.643312832592, 'ok': 25119, 'err': 0, 'bad': 0, 'wall': 8.005690097808838}
+gt run1: {'rps': 3493.3183977479116, 'ok': 27955, 'err': 0, 'bad': 0, 'wall': 8.002419710159302}
+STEP3B gt done 20:20:48
+SUMMARY ours rps=[2374, 2269] nthreads=33 samples=6072
+  comms: Counter({'slanginx-ours-c': 33})
+  ours futex x2935 (48.3%)
+  ours running x1446 (23.8%)
+  ours nanosleep reqptr x1249 (20.6%)
+  ours poll timeout=0x1 x332 (5.5%)
+  ours poll timeout=0xa x109 (1.8%)
+  ours poll timeout=0x32 x1 (0.0%)
+SUMMARY gt rps=[3138, 3493] nthreads=6 samples=2106
+  comms: Counter({'slanginx-gt-llv': 6})
+  gt poll timeout=0x32 x791 (37.6%)
+  gt running x563 (26.7%)
+  gt futex x341 (16.2%)
+  gt nanosleep reqptr x274 (13.0%)
+  gt poll timeout=0x31 x79 (3.8%)
+  gt poll timeout=0x30 x21 (1.0%)
+  gt poll timeout=0x2e x10 (0.5%)
+  gt poll timeout=0x2f x8 (0.4%)
+  gt poll timeout=0x2c x3 (0.1%)
+  gt poll timeout=0x23 x2 (0.1%)
+  gt poll timeout=0x29 x2 (0.1%)
+  gt read x2 (0.1%)
+  gt poll timeout=0x2a x2 (0.1%)
+  gt poll timeout=0x2b x1 (0.0%)
+STEP3B DONE 20:20:48

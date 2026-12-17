@@ -1,0 +1,50 @@
+STEP3 dune start 20:12:00
+STEP3 dune rc=0 20:12:01
+STEP3 test_sci start 20:12:01
+STEP3 test_sci rc=0 20:17:19
+ok   tls shaped bun asm
+
+456 passed; 0 failed; 0 skipped
+STEP3 sample start 20:17:19
+STEP3 sample rc=0 20:18:15
+ours run1: {'rps': 2155.269232211862, 'ok': 17248, 'err': 1, 'bad': 0, 'wall': 8.002712488174438}
+ours run2: {'rps': 2239.0338040048364, 'ok': 17918, 'err': 1, 'bad': 0, 'wall': 8.002558946609497}
+STEP3 ours done 20:17:47
+gt run0: {'rps': 3478.8464749951027, 'ok': 27987, 'err': 0, 'bad': 0, 'wall': 8.044908046722412}
+gt run1: {'rps': 3406.7403821255216, 'ok': 27424, 'err': 0, 'bad': 0, 'wall': 8.049923658370972}
+gt run2: {'rps': 3472.7145499196554, 'ok': 27964, 'err': 0, 'bad': 0, 'wall': 8.052490234375}
+STEP3 gt done 20:18:15
+SUMMARY ours rps=[2189, 2155, 2239] nthreads=33 samples=4785
+  ours 33700:S:futex_do_wait x145
+  ours 33702:S:futex_do_wait x145
+  ours 33704:S:futex_do_wait x145
+  ours 33706:S:futex_do_wait x145
+  ours 33709:S:futex_do_wait x145
+  ours 33712:S:futex_do_wait x145
+  ours 33714:S:futex_do_wait x145
+  ours 33724:S:futex_do_wait x145
+  ours 33696:S:futex_do_wait x144
+  ours 33716:S:futex_do_wait x144
+  ours 33728:S:futex_do_wait x144
+  ours 33721:S:futex_do_wait x143
+  ours 33698:S:futex_do_wait x142
+  ours 33719:S:futex_do_wait x142
+  ours 33726:S:futex_do_wait x142
+SUMMARY gt rps=[3479, 3407, 3473] nthreads=6 samples=1746
+  gt 33807:S:futex_do_wait x281
+  gt 33797:S:hrtimer_nanosleep x197
+  gt 33805:S:poll_schedule_timeout.constprop.0 x142
+  gt 33806:S:poll_schedule_timeout.constprop.0 x139
+  gt 33803:S:poll_schedule_timeout.constprop.0 x125
+  gt 33804:S:poll_schedule_timeout.constprop.0 x123
+  gt 33803:R:0 x67
+  gt 33806:R:0 x61
+  gt 33805:S:0 x59
+  gt 33804:S:0 x59
+  gt 33804:R:0 x58
+  gt 33805:R:0 x56
+  gt 33804:R:poll_schedule_timeout.constprop.0 x51
+  gt 33803:S:0 x50
+  gt 33803:R:poll_schedule_timeout.constprop.0 x49
+STEP3 SAMPLE DONE 20:18:15
+STEP3 DONE 20:18:15
