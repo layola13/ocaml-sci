@@ -16,6 +16,7 @@
 @const SP2 = utf8:"S2="
 @const SP3 = utf8:"S3="
 @const SP4 = utf8:"S4="
+@const SP5 = utf8:"S5="
 @extern sa_http_client_new_v2(use_tls: u8, &ca: ptr, ca_len: u64, &out: ptr) -> u32
 @extern sa_http_client_req_new_v2(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32
 @extern sa_http_client_req_add_header_v2(req: ptr, &key: ptr, key_len: u64, &value: ptr, value_len: u64) -> u32
@@ -83,6 +84,19 @@ L_ENTRY:
     !st
     call @sa_print_bytes(&NL, 1)
     call @sa_print_bytes(&SP2, 3)
+    st = call @sa_http_websocket_poll_v2(ws, 1, 5000, &eslot)
+    st = and st, 255
+    px = call @pnum(st)
+    !px
+    !st
+    call @sa_print_bytes(&EVP, 4)
+    ev = load eslot+0 as u32
+    ev = and ev, 255
+    px = call @pnum(ev)
+    !px
+    !ev
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&SP3, 3)
     st = call @sa_http_websocket_read_v2(ws, 0, &oslot, &pslot, &lslot)
     st = and st, 255
     px = call @pnum(st)
@@ -123,7 +137,7 @@ L_SUMD1:
     !px
     !sm
     call @sa_print_bytes(&NL, 1)
-    call @sa_print_bytes(&SP3, 3)
+    call @sa_print_bytes(&SP4, 3)
     st = call @sa_http_websocket_poll_v2(ws, 1, 0, &eslot)
     st = and st, 255
     px = call @pnum(st)
@@ -136,7 +150,7 @@ L_SUMD1:
     !px
     !ev
     call @sa_print_bytes(&NL, 1)
-    call @sa_print_bytes(&SP4, 3)
+    call @sa_print_bytes(&SP5, 3)
     st = call @sa_http_websocket_free_v2(ws)
     st = and st, 255
     px = call @pnum(st)

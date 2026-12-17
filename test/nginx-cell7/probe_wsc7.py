@@ -205,6 +205,13 @@ def sc_e(conn, rec):
     conn.close()
     rec.ev("server-closed")
 
+def sc_w(conn, rec):
+    fr = hs(conn, rec)
+    conn.sendall(sframe(1, b"wss1"))
+    fr.read_until_eof(timeout=2)
+    conn.sendall(sframe(8, close_payload(1000, b"bye")))
+    fr.read_until_eof(timeout=4)
+
 def make_f(variant, then=None):
     def fn(conn, rec):
         head = read_head(conn, rec)
@@ -266,14 +273,27 @@ SCEN = {
     "c_maxlen0": make_c([sframe(1, b"hello")]),
     "c_partial_eof": make_c([b"\x81\x05he"], close_after=True),
     "c_eof": make_c([], close_after=True),
-    "c_big70000": make_c([sframe(2, bytes(i % 251 for i in range(70000)))]),
+    "c_big70000": make_c([sframe(2, bytes(i % 251 for i in range(70000)))], close_after=True),
     "c_pingpong": make_c([sframe(9, b"pp") + sframe(10, b"zz") + sframe(1, b"end")]),
+    "c_limit_eq": make_c([sframe(2, b"q" * 4096)]),
+    "c_limit_plus": make_c([sframe(2, b"q" * 4097)]),
+    "c_close1014": make_c([sframe(8, close_payload(1014, b"bye"))]),
+    "c_close4999": make_c([sframe(8, close_payload(4999))]),
+    "c_close5000": make_c([sframe(8, close_payload(5000))]),
+    "c_close0": make_c([sframe(8, b"")]),
+    "c_badutf8_overlong": make_c([sframe(1, b"\xc0\x80")]),
+    "c_len127high": make_c([b"\x82\x7f\x80\x00\x00\x00\x00\x00\x00\x00"]),
+    "c_rsv3": make_c([sframe(1, b"hello", rsv=0x10)]),
+    "c_emptytext": make_c([sframe(1, b"")]),
+    "c_fragping_mid": make_c([sframe(1, b"he", fin=0), sframe(9, b"p"), sframe(0, b"llo")]),
+    "w": sc_w,
     "f_200": make_f("200"), "f_badaccept": make_f("badaccept"),
     "f_subaccept": make_f("subaccept"), "f_xwebsocket": make_f("xwebsocket"),
     "f_xupgrade": make_f("xupgrade"), "f_1010": make_f("1010"),
     "f_http10": make_f("http10"), "f_bighead": make_f("bighead"),
     "f_garbage": make_f("garbage"), "f_eof": sc_f_eof,
     "f_userinfo": make_f("valid"), "f_query": make_f("valid"),
+    "f_ipv6": make_f("valid"), "f_localhost": make_f("valid"),
     "f_pipeline": make_f("valid", then="pipeline"),
     "f_pipeline_read": make_f("valid", then="pipeline"),
     "f_httpurl": sc_contact, "f_fragment": sc_contact,
@@ -283,6 +303,7 @@ SCEN = {
 }
 
 UNIX_SCEN = {"h", "h_wss", "h_empty", "h_badpath"}
+V6_SCEN = {"f_ipv6"}
 
 def serve(scenario, rec, ready):
     if scenario in UNIX_SCEN:
@@ -293,6 +314,10 @@ def serve(scenario, rec, ready):
             pass
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv.bind(path)
+    elif scenario in V6_SCEN:
+        srv = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("::1", PORT, 0, 0))
     else:
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -302,7 +327,12 @@ def serve(scenario, rec, ready):
     ready.set()
     try:
         conn, _ = srv.accept()
-    except (socket.timeout, TimeoutError):
+        if scenario == "w":
+            import ssl as _ssl
+            _ctx = _ssl.SSLContext(_ssl.PROTOCOL_TLS_SERVER)
+            _ctx.load_cert_chain("wsc7cert.pem", "wsc7key.pem")
+            conn = _ctx.wrap_socket(conn, server_side=True)
+    except (socket.timeout, TimeoutError, OSError):
         rec.ev("no-contact")
         srv.close()
         return

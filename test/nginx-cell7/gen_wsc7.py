@@ -111,6 +111,18 @@ class Gen:
         self.print_st("st")
         self.emit("    !st")
         self.newline()
+    def connect_tls(self, urlname, urllen, capathname, capathlen):
+        self.step_prefix()
+        self.emit(f"    nc2 = call @sa_http_client_new_v2(1, &{capathname}, {capathlen}, &xslot)")
+        self.emit("    !nc2")
+        self.emit("    tclient = load xslot+0 as ptr")
+        self.emit(f"    st = call @sa_http_client_websocket_connect_v2(tclient, &{urlname}, {urllen}, 5000, &wslot)")
+        self.emit("    st = and st, 255")
+        self.emit("    ws = load wslot+0 as ptr")
+        self.emit("    !tclient")
+        self.print_st("st")
+        self.emit("    !st")
+        self.newline()
     def connect_unix(self, sockname, socklen, urlname, urllen):
         self.step_prefix()
         self.emit(f"    st = call @sa_http_client_websocket_connect_unix_v2(client, &{sockname}, {socklen}, &{urlname}, {urllen}, 5000, &wslot)")
@@ -355,6 +367,7 @@ def _b(g):
 def invalid_sc(name, max_len=4096, reads=1):
     def fn(g):
         g.connect("URL", url_len("URL", g.consts))
+        g.poll(1, 5000)
         for _ in range(reads):
             g.read(max_len)
         g.poll(1, 0)
@@ -382,8 +395,39 @@ invalid_sc("c_ping126")
 invalid_sc("c_maxlen0", max_len=0)
 invalid_sc("c_partial_eof")
 invalid_sc("c_eof")
-invalid_sc("c_big70000", max_len=100000)
+@sc("c_big70000")
+def _cbig(g):
+    g.connect("URL", url_len("URL", g.consts))
+    g.poll(1, 5000)
+    g.read(100000)
+    g.poll(1, 5000)
+    g.read(100000)
+    g.poll(1, 0)
+    g.free()
 invalid_sc("c_pingpong")
+invalid_sc("c_limit_eq")
+invalid_sc("c_limit_plus")
+invalid_sc("c_close1014")
+invalid_sc("c_close4999")
+invalid_sc("c_close5000")
+invalid_sc("c_close0")
+invalid_sc("c_badutf8_overlong", reads=2)
+invalid_sc("c_len127high")
+invalid_sc("c_rsv3")
+invalid_sc("c_emptytext")
+invalid_sc("c_fragping_mid")
+
+@sc("w")
+def _w(g):
+    g.consts["URL"] = f"wss://localhost:{PORT}/chat".encode()
+    g.consts["CAPATH"] = b"wsc7cert.pem"
+    g.connect_tls("URL", url_len("URL", g.consts), "CAPATH", 12)
+    g.poll(1, 5000)
+    g.read(4096)
+    g.write(1, "HI", 2)
+    g.poll(1, 5000)
+    g.read(4096)
+    g.free()
 
 @sc("d")
 def _d(g):
@@ -485,10 +529,13 @@ connect_sc("f_portabc", b"ws://127.0.0.1:abc/x")
 connect_sc("f_userinfo", f"ws://user@127.0.0.1:{PORT}/chat".encode())
 connect_sc("f_query", f"ws://127.0.0.1:{PORT}?x=1".encode())
 connect_sc("f_pipeline", f"ws://127.0.0.1:{PORT}/chat".encode())
+connect_sc("f_ipv6", f"ws://[::1]:{PORT}/chat".encode())
+connect_sc("f_localhost", f"ws://localhost:{PORT}/chat".encode())
 
 @sc("f_pipeline_read")
 def _fp(g):
     g.connect("URL", url_len("URL", g.consts))
+    g.poll(1, 5000)
     g.read(4096)  # frame pipelined in same segment as 101 head
     g.free()
 

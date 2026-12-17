@@ -1,0 +1,223 @@
+== c_masked rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_rsv rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_nonmin126 rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_nonmin127 rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_op3 rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_fragping rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_contfirst rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_badutf8 rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=5 op=0 len=0 sum=0
+  S5=0 ev=1
+  S6=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_oversize rc=0
+  S1=0
+  S2=0 ev=1
+  S3=4 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_close1 rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_close1006 rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_close1015 rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_close2000 rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_closereason rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_fragtext rc=0
+  S1=0
+  S2=0 ev=1
+  S3=0 op=1 len=5 sum=532
+  S4=1 ev=0
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_datafrag rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_cumover rc=0
+  S1=0
+  S2=0 ev=1
+  S3=4 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_ping126 rc=0
+  S1=0
+  S2=0 ev=1
+  S3=5 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_maxlen0 rc=0
+  S1=0
+  S2=0 ev=1
+  S3=0 op=1 len=5 sum=532
+  S4=1 ev=0
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== c_partial_eof rc=0
+  S1=0
+  S2=0 ev=1
+  S3=2 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: server-closed
+== c_eof rc=0
+  S1=0
+  S2=0 ev=1
+  S3=2 op=0 len=0 sum=0
+  S4=2 ev=4
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: server-closed
+== c_big70000 rc=0
+  S1=0
+  S2=0 ev=1
+  S3=0 op=2 len=70000 sum=8746781
+  S4=0 ev=1
+  S5=2 op=0 len=0 sum=0
+  S6=2 ev=4
+  S7=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-idle-timeout
+== c_pingpong rc=0
+  S1=0
+  S2=0 ev=1
+  S3=0 op=1 len=3 sum=311
+  S4=1 ev=0
+  S5=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  frame fin=1 op=10 form=0 masked=1 len=2 sum=224 head=b'pp'
+  ev: client-eof
+== f_ipv6 rc=0
+  S1=2
+  S2=5
+  DONE
+  head: None
+== f_localhost rc=0
+  S1=0
+  S2=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: localhost | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+GT3_DONE
