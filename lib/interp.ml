@@ -399,6 +399,7 @@ type interp = {
   tls_cfgs : (int, tls_cfg) Hashtbl.t;
   pg_conns : (int, pg_conn) Hashtbl.t;
   pg_stmts : (int, pg_stmt) Hashtbl.t;
+  sqlite_stmts : (int, bool) Hashtbl.t;
   my_conns : (int, my_conn) Hashtbl.t;
   my_stmts : (int, my_stmt) Hashtbl.t;
   my_results : (int, my_result) Hashtbl.t;
@@ -514,6 +515,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       tls_cfgs = Hashtbl.create 8;
       pg_conns = Hashtbl.create 4;
       pg_stmts = Hashtbl.create 4;
+      sqlite_stmts = Hashtbl.create 4;
       my_conns = Hashtbl.create 4;
       my_stmts = Hashtbl.create 4;
       my_results = Hashtbl.create 4;
@@ -18828,9 +18830,55 @@ and call_builtin it name args =
   | "fd_read" -> VInt 3L
   | "fd_close" -> VInt 0L
   | "signal" -> VInt (to_int64 (need 0))
-  | "sqlite3_prepare" -> VInt 0L
-  | "sqlite3_step" -> VInt 1L
-  | "sqlite3_finalize" -> VInt 0L
+  | "sqlite3_prepare" ->
+      (* Bounded sqlite3 C-API slice (db segment unit 1): no SQL
+         engine yet, but the handle lifecycle is honest instead of
+         canned.  Mirrors sqlite3_prepare_v2 surface semantics:
+         NULL/empty SQL -> SQLITE_OK with a NULL statement; NULL
+         db or NULL out slot -> SQLITE_MISUSE (21); otherwise a
+         live statement handle is written to the out slot. *)
+      if is_null (need 3) then VInt 21L
+      else begin
+        mem_store it (need 3) U64 (VInt 0L);
+        if is_null (need 0) then VInt 21L
+        else if is_null (need 1) || to_int64 (need 2) = 0L then VInt 0L
+        else begin
+          let first =
+            try bytes_of_ptr it (need 1) 1 with _ -> "\001"
+          in
+          if first = "\000" then VInt 0L
+          else begin
+            let h = !(it.next_handle) in
+            incr it.next_handle;
+            Hashtbl.replace it.sqlite_stmts h false;
+            mem_store it (need 3) U64 (VInt (Int64.of_int h));
+            VInt 0L
+          end
+        end
+      end
+  | "sqlite3_step" ->
+      (* No rows are produced by the bounded slice, so a live
+         statement steps straight to SQLITE_DONE (101); stepping
+         again without reset, or stepping a NULL/unknown/finalized
+         statement, is SQLITE_MISUSE (21). *)
+      let h = Int64.to_int (to_int64 (need 0)) in
+      (match Hashtbl.find_opt it.sqlite_stmts h with
+       | Some false ->
+           Hashtbl.replace it.sqlite_stmts h true;
+           VInt 101L
+       | _ -> VInt 21L)
+  | "sqlite3_finalize" ->
+      (* sqlite3_finalize(NULL) is SQLITE_OK; finalizing a live
+         statement frees it; double-finalize / unknown is misuse. *)
+      if is_null (need 0) then VInt 0L
+      else begin
+        let h = Int64.to_int (to_int64 (need 0)) in
+        if Hashtbl.mem it.sqlite_stmts h then begin
+          Hashtbl.remove it.sqlite_stmts h;
+          VInt 0L
+        end
+        else VInt 21L
+      end
   | "dlopen" ->
       let id = !(it.next_block) in
       incr it.next_block;

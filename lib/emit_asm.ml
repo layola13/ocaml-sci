@@ -11551,9 +11551,89 @@ let emit_builtins m buf =
   if declared "fd_read" && not (defined "fd_read") then begin e "fd_read:"; e "    mov eax, 3"; e "    ret" end;
   if declared "fd_close" && not (defined "fd_close") then begin e "fd_close:"; e "    xor eax, eax"; e "    ret" end;
   if declared "signal" && not (defined "signal") then begin e "signal:"; e "    mov rax, rdi"; e "    ret" end;
-  if declared "sqlite3_prepare" && not (defined "sqlite3_prepare") then begin e "sqlite3_prepare:"; e "    xor eax, eax"; e "    ret" end;
-  if declared "sqlite3_step" && not (defined "sqlite3_step") then begin e "sqlite3_step:"; e "    mov eax, 1"; e "    ret" end;
-  if declared "sqlite3_finalize" && not (defined "sqlite3_finalize") then begin e "sqlite3_finalize:"; e "    xor eax, eax"; e "    ret" end;
+  (* Bounded sqlite3 C-API slice (db segment unit 1), mirroring the
+     interp lifecycle: handles 800001..800016 over sa_sqlite_stmts
+     (0 free, 1 live, 2 stepped-to-DONE).  NULL/empty SQL prepares
+     to a NULL statement with SQLITE_OK; NULL db/out, stepping a
+     NULL/unknown/finalized statement, stepping again after DONE,
+     and double-finalize are SQLITE_MISUSE (21); step of a live
+     statement is SQLITE_DONE (101, no rows in the bounded slice);
+     finalize(NULL) is SQLITE_OK. *)
+  if declared "sqlite3_prepare" && not (defined "sqlite3_prepare") then begin
+    e "sqlite3_prepare:";
+    e "    test rcx, rcx";
+    e "    jz .Lsqlite_misuse";
+    e "    mov qword ptr [rcx], 0";
+    e "    test rdi, rdi";
+    e "    jz .Lsqlite_misuse";
+    e "    test rsi, rsi";
+    e "    jz .Lsqlite_ok";
+    e "    test edx, edx";
+    e "    jz .Lsqlite_ok";
+    e "    cmp byte ptr [rsi], 0";
+    e "    je .Lsqlite_ok";
+    e "    lea rax, [rip + sa_sqlite_stmts]";
+    e "    xor r8d, r8d";
+    e ".Lsqlite_prep_find:";
+    e "    cmp r8, 16";
+    e "    jae .Lsqlite_nomem";
+    e "    cmp qword ptr [rax+r8*8], 0";
+    e "    je .Lsqlite_prep_found";
+    e "    inc r8";
+    e "    jmp .Lsqlite_prep_find";
+    e ".Lsqlite_prep_found:";
+    e "    mov qword ptr [rax+r8*8], 1";
+    e "    lea rax, [r8+800001]";
+    e "    mov [rcx], rax";
+    e ".Lsqlite_ok:";
+    e "    xor eax, eax";
+    e "    ret";
+    e ".Lsqlite_nomem:";
+    e "    mov eax, 7";
+    e "    ret";
+    e ".Lsqlite_misuse:";
+    e "    mov eax, 21";
+    e "    ret"
+  end;
+  if declared "sqlite3_step" && not (defined "sqlite3_step") then begin
+    e "sqlite3_step:";
+    e "    cmp rdi, 800001";
+    e "    jb .Lsqlite_step_misuse";
+    e "    cmp rdi, 800016";
+    e "    ja .Lsqlite_step_misuse";
+    e "    lea rax, [rip + sa_sqlite_stmts]";
+    e "    mov rcx, rdi";
+    e "    sub rcx, 800001";
+    e "    cmp qword ptr [rax+rcx*8], 1";
+    e "    jne .Lsqlite_step_misuse";
+    e "    mov qword ptr [rax+rcx*8], 2";
+    e "    mov eax, 101";
+    e "    ret";
+    e ".Lsqlite_step_misuse:";
+    e "    mov eax, 21";
+    e "    ret"
+  end;
+  if declared "sqlite3_finalize" && not (defined "sqlite3_finalize") then begin
+    e "sqlite3_finalize:";
+    e "    test rdi, rdi";
+    e "    jz .Lsqlite_fin_ok";
+    e "    cmp rdi, 800001";
+    e "    jb .Lsqlite_fin_misuse";
+    e "    cmp rdi, 800016";
+    e "    ja .Lsqlite_fin_misuse";
+    e "    lea rax, [rip + sa_sqlite_stmts]";
+    e "    mov rcx, rdi";
+    e "    sub rcx, 800001";
+    e "    cmp qword ptr [rax+rcx*8], 0";
+    e "    je .Lsqlite_fin_misuse";
+    e "    mov qword ptr [rax+rcx*8], 0";
+    e ".Lsqlite_fin_ok:";
+    e "    xor eax, eax";
+    e "    ret";
+    e ".Lsqlite_fin_misuse:";
+    e "    mov eax, 21";
+    e "    ret"
+  end;
   if declared "dlopen" && not (defined "dlopen") then begin e "dlopen:"; e "    lea rax, [rip + sa_dlopen_cookie]"; e "    ret" end;
   if declared "dlsym" && not (defined "dlsym") then begin e "dlsym:"; e "    lea rax, [rip + sa_dlsym_cookie]"; e "    ret" end;
   if declared "dlclose" && not (defined "dlclose") then begin e "dlclose:"; e "    xor eax, eax"; e "    ret" end;
@@ -128374,6 +128454,7 @@ let emit_asm m =
   e "sa_wait_rusage_buf: .skip 16";
   e "sa_compat_page: .skip 4096";
   e "sa_dlopen_cookie: .skip 8";
+  e "sa_sqlite_stmts: .skip 128";
   e "sa_dlsym_cookie: .skip 8";
   e "sa_cb_fn: .skip 128";
   e "sa_cb_arg: .skip 128";

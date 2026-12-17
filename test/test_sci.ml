@@ -12081,6 +12081,133 @@ L_BAD:
     return 1
 |}
 
+
+(* db segment unit 1: bounded sqlite3 C-API lifecycle, interp + ASM.
+   Expectations mirror sqlite3_prepare_v2/step/finalize surface
+   semantics (OK=0, DONE=101, MISUSE=21, NULL/empty SQL prepares to
+   a NULL statement, finalize(NULL)=OK); no SQL engine yet. *)
+let sqlite_src = {|
+@const SQL_INS = utf8:"insert into t values (1)"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sqlite3_prepare(db: u64, &sql: ptr, len: i32, &out_stmt: ptr) -> i32
+@extern sqlite3_step(stmt: u64) -> i32
+@extern sqlite3_finalize(stmt: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    store slot+0, 77 as i64
+    r = call @sqlite3_prepare(4242, &SQL_INS, 24, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stmt = load slot+0 as u64
+    c = ne stmt, 0
+    cnt = add cnt, c
+    !c
+    r = call @sqlite3_step(stmt)
+    c = call @chk(r, 101)
+    cnt = add cnt, c
+    !c
+    r = call @sqlite3_step(stmt)
+    c = call @chk(r, 21)
+    cnt = add cnt, c
+    !c
+    r = call @sqlite3_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sqlite3_finalize(stmt)
+    c = call @chk(r, 21)
+    cnt = add cnt, c
+    !c
+    !stmt
+    r = call @sqlite3_finalize(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sqlite3_step(0)
+    c = call @chk(r, 21)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    r = call @sqlite3_prepare(4242, &SQL_INS, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sqlite3_prepare(0, &SQL_INS, 24, &slot)
+    c = call @chk(r, 21)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot
+    done = eq cnt, 12
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let test_sqlite () =
+  expect_run "sqlite interp lifecycle" sqlite_src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<sqlite-asm-test>" sqlite_src in
+     ignore (Compile.verify m);
+     let dir = Filename.temp_file "sqliteasm" "" in
+     Sys.remove dir;
+     Unix.mkdir dir 0o755;
+     let spath = Filename.concat dir "sqlite.s" in
+     let opath = Filename.concat dir "sqlite.o" in
+     let bpath = Filename.concat dir "sqlite.bin" in
+     let oc = open_out spath in
+     output_string oc (Emit_asm.emit_asm m);
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+     in
+     if build <> 0 then report "sqlite asm lifecycle" false "as/ld failed"
+     else begin
+       let ic = Unix.open_process_in (bpath ^ " 2>/dev/null") in
+       let buf = Buffer.create 64 in
+       (try while true do Buffer.add_channel buf ic 128 done
+        with End_of_file -> ());
+       let status = Unix.close_process_in ic in
+       let code = match status with Unix.WEXITED c -> c | _ -> -1 in
+       report "sqlite asm lifecycle"
+         (code = 0 && Buffer.contents buf = "ok\n")
+         (Printf.sprintf "code=%d out=[%s]" code (Buffer.contents buf))
+     end
+   with e -> report "sqlite asm lifecycle" false (Printexc.to_string e))
+
 let test_pg () =
   List.iter
     (fun mode ->
@@ -23621,6 +23748,7 @@ let () =
   test_asm_e2e ();
   test_pg ();
   test_mysql ();
+  test_sqlite ();
   test_ws_frag ();
   test_http2_client ();
   test_http_retry ();

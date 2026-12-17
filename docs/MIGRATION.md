@@ -48,7 +48,7 @@
   memmove/memcmp/strlen、malloc/free/realloc、mmap/munmap/mprotect
   （含 demo 型 2 参 mmap 的静态兼容页形式）、sa_math_floor/ceil/sqrt/
   sin/cos/pow（x87）/random、pthread_spawn/join（clone 线程）、
-  罐头兼容 extern（fd_open/read/close、signal、sqlite3_*、dlopen/
+  罐头兼容 extern（fd_open/read/close、signal、dlopen/
   dlsym/dlclose——按 sci 兼容运行时返回值）、npm 家族
   （totalmem/parallelism/isabs/iseq）、handle 家族
   （ee_new/on/emit、make_callback/poll 队列、os_user_info/ui_username、
@@ -58,7 +58,10 @@
 DOM/writer、sa_time_buffer、sa_num checked、sa_global、sa_idmap/idset、
 sa_sync/sa_chan、sa_task 全面、net/http/tls/ssh/quic/cookie/http2-3、
 tree-sitter、regex、toml/yaml、crypto、pg wire v3 与 mysql wire v10
-（interp 与 ASM 有界实现，mock 验证）、sys 文件内在函数与 sa_std_read。
+（interp 与 ASM 有界实现，mock 验证）、sqlite3_prepare/step/finalize
+有状态生命周期切片（chouxiaoya-db 单元 1：句柄写入、DONE=101、
+MISUSE=21、空 SQL 空语句、finalize(NULL)=OK；无 SQL 引擎）、
+sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
 ## Phase 3：SAB（暂缓，规格已确认）
