@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5/6/8/9),
+(* Bounded in-memory sqlite engine (db segment units 5/6/8/9/10/11/12/13),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    two tables per db, each <= 4 columns, <= 16 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -413,6 +413,24 @@ type my_result = {
    so ASC puts NULLs first, DESC last; stable for equal keys)
    and LIMIT n [OFFSET m] (non-negative integer literal or ?
    parameter; a parameter must bind a non-negative integer).
+   SELECT items (<= 4) are plain columns or aggregates
+   COUNT-star/COUNT(col)/SUM(col)/MIN(col)/MAX(col)/AVG(col),
+   each with an optional AS alias (the JSON key; without an
+   alias a plain column keys by its table name and an
+   aggregate by canonical text like count-star / sum(col) with
+   the argument as written).  [GROUP BY col] (single column)
+   may follow WHERE; an aggregate query (any aggregate item
+   or GROUP BY) allows plain items only for the group column
+   (none without GROUP BY, and SELECT * never groups), and
+   ORDER BY then names an alias or the group column.  Groups
+   come out in first-appearance order, NULL/NaN keys in one
+   group; a pure aggregate yields one row even over no rows,
+   GROUP BY over no rows yields none.  COUNT-star counts rows,
+   COUNT(col) skips NULL/NaN; SUM/AVG skip NULL/NaN, are NULL
+   when nothing remains, AVG is real, SUM stays integer until
+   a real (or text/blob, counted as 0.0) input makes it real,
+   integer SUM overflow is SQLITE_ERROR; MIN/MAX skip
+   NULL/NaN and compare in SQLite type order.
    A third table, a
    third WHERE condition, and anything else (BETWEEN,
    IN, LIKE, JOIN, ...) is SQLITE_ERROR (1);
@@ -448,11 +466,26 @@ type sqlite_where =
 type sqlite_order = (string * bool) option
 type sqlite_limit = sqlite_value option
 
+(* SELECT item: plain column or aggregate, optional AS alias.
+   The aggregate argument is kept as written for the JSON key. *)
+type sqlite_agg =
+  | Sq_count_star
+  | Sq_count of string
+  | Sq_sum of string
+  | Sq_min of string
+  | Sq_max of string
+  | Sq_avg of string
+
+type sqlite_item =
+  | Sq_item_col of string * string option
+  | Sq_item_agg of sqlite_agg * string option
+
 type sqlite_parsed =
   | Sq_create of bool * string * string list
   | Sq_insert of string * string list option * sqlite_value list list
-  | Sq_select of string * string list option * sqlite_where
-                 * sqlite_order * sqlite_limit * sqlite_limit
+  | Sq_select of string * sqlite_item list option * sqlite_where
+                 * string option * sqlite_order * sqlite_limit
+                 * sqlite_limit
   | Sq_update of string * (string * sqlite_value) list * sqlite_where
   | Sq_delete of string * sqlite_where
   | Sq_drop of bool * string
@@ -716,12 +749,39 @@ let sq_parse (sql : string) : sqlite_parsed =
       in
       Sq_insert (tname, cols, rows [])
     end else if kw = "SELECT" then begin
+      let item () =
+        let w = name () in
+        let base =
+          if accept_char '(' then begin
+            let agg =
+              match sq_upper w with
+              | "COUNT" ->
+                  if accept_char '*' then Sq_count_star
+                  else Sq_count (name ())
+              | "SUM" -> Sq_sum (name ())
+              | "MIN" -> Sq_min (name ())
+              | "MAX" -> Sq_max (name ())
+              | "AVG" -> Sq_avg (name ())
+              | _ -> err ()
+            in
+            expect_char ')';
+            Sq_item_agg (agg, None)
+          end else Sq_item_col (w, None)
+        in
+        if accept_kw "AS" then begin
+          let alias = name () in
+          match base with
+          | Sq_item_col (c, _) -> Sq_item_col (c, Some alias)
+          | Sq_item_agg (a, _) -> Sq_item_agg (a, Some alias)
+        end else base
+      in
       let cols =
         if accept_char '*' then None
         else begin
           let rec go acc =
-            let c = name () in
-            let acc = c :: acc in
+            let it = item () in
+            let acc = it :: acc in
+            if List.length acc > 4 then err ();
             if accept_char ',' then go acc else List.rev acc
           in
           Some (go [])
@@ -730,8 +790,14 @@ let sq_parse (sql : string) : sqlite_parsed =
       expect_kw "FROM";
       let tname = name () in
       let where = opt_where () in
+      let group =
+        if accept_kw "GROUP" then begin
+          expect_kw "BY";
+          Some (name ())
+        end else None
+      in
       let (order, limit, offset) = opt_order_limit () in
-      Sq_select (tname, cols, where, order, limit, offset)
+      Sq_select (tname, cols, where, group, order, limit, offset)
     end else if kw = "UPDATE" then begin
       let tname = name () in
       expect_kw "SET";
@@ -859,23 +925,68 @@ let sq_validate db = function
                 if List.length vals <> arity then
                   raise (Sq_error 1))
              rows)
-  | Sq_select (tname, cols, where, order, _, _) ->
+  | Sq_select (tname, cols, where, group, order, _, _) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
-           (match cols with
-            | None -> ()
-            | Some cs ->
-                List.iter
-                  (fun c ->
-                     if sq_col_index t c = None then
-                       raise (Sq_error 1))
-                  cs);
+           let items = Option.value cols ~default:[] in
+           let is_agg = function
+             | Sq_item_agg _ -> true | Sq_item_col _ -> false
+           in
+           let agg_query =
+             group <> None || List.exists is_agg items
+           in
+           if cols = None && group <> None then
+             raise (Sq_error 1);
+           (match group with
+            | Some g ->
+                if sq_col_index t g = None then
+                  raise (Sq_error 1)
+            | None -> ());
+           List.iter
+             (fun it ->
+                let check c =
+                  if sq_col_index t c = None then
+                    raise (Sq_error 1)
+                in
+                match it with
+                | Sq_item_col (c, _) ->
+                    check c;
+                    if agg_query then
+                      (match group with
+                       | Some g when sq_upper g = sq_upper c -> ()
+                       | _ -> raise (Sq_error 1))
+                | Sq_item_agg (Sq_count_star, _) -> ()
+                | Sq_item_agg
+                    ((Sq_count c | Sq_sum c | Sq_min c
+                     | Sq_max c | Sq_avg c), _) -> check c)
+             items;
            sq_validate_where t where;
            (match order with
             | None -> ()
             | Some (c, _) ->
-                if sq_col_index t c = None then
+                if agg_query then begin
+                  let alias_hit =
+                    List.exists
+                      (fun it ->
+                         let a =
+                           match it with
+                           | Sq_item_col (_, a) -> a
+                           | Sq_item_agg (_, a) -> a
+                         in
+                         match a with
+                         | Some a -> sq_upper a = sq_upper c
+                         | None -> false)
+                      items
+                  in
+                  let group_hit =
+                    match group with
+                    | Some g -> sq_upper g = sq_upper c
+                    | None -> false
+                  in
+                  if not (alias_hit || group_hit) then
+                    raise (Sq_error 1)
+                end else if sq_col_index t c = None then
                   raise (Sq_error 1)))
   | Sq_update (tname, sets, where) ->
       (match sq_table_of db tname with
@@ -991,30 +1102,195 @@ let sq_limit_of binds = function
    ORDER BY sorted (stable: equal keys keep insertion order),
    then OFFSET/LIMIT applied. *)
 let sq_select db binds = function
-  | Sq_select (tname, cols, where, order, limit, offset) as stmt ->
+  | Sq_select (tname, cols, where, group, order, limit, offset)
+    as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
-      let idxs =
-        match cols with
-        | None -> List.mapi (fun i _ -> i) t.sq_cols
-        | Some cs -> List.map (fun c -> Option.get (sq_col_index t c)) cs
+      let items = Option.value cols ~default:[] in
+      let is_agg = function
+        | Sq_item_agg _ -> true | Sq_item_col _ -> false
       in
-      let names = List.map (fun i -> List.nth t.sq_cols i) idxs in
+      let agg_query = group <> None || List.exists is_agg items in
       let filtered =
         List.filter (sq_where_matches t binds where) t.sq_rows
       in
+      let col_idx c = Option.get (sq_col_index t c) in
+      let item_name = function
+        | Sq_item_col (_, Some a) -> a
+        | Sq_item_col (c, None) -> List.nth t.sq_cols (col_idx c)
+        | Sq_item_agg (_, Some a) -> a
+        | Sq_item_agg (Sq_count_star, None) -> "count(*)"
+        | Sq_item_agg (Sq_count c, None) -> "count(" ^ c ^ ")"
+        | Sq_item_agg (Sq_sum c, None) -> "sum(" ^ c ^ ")"
+        | Sq_item_agg (Sq_min c, None) -> "min(" ^ c ^ ")"
+        | Sq_item_agg (Sq_max c, None) -> "max(" ^ c ^ ")"
+        | Sq_item_agg (Sq_avg c, None) -> "avg(" ^ c ^ ")"
+      in
+      let names =
+        match cols with
+        | None -> t.sq_cols
+        | Some _ -> List.map item_name items
+      in
+      let is_nullish = function
+        | Sq_null -> true
+        | Sq_real x -> x <> x
+        | _ -> false
+      in
+      (* one aggregate over the group's rows *)
+      let agg_cell agg rows =
+        let arg_cells c =
+          let i = col_idx c in
+          List.filter_map
+            (fun row ->
+               let cell = List.nth row i in
+               if is_nullish cell then None else Some cell)
+            rows
+        in
+        match agg with
+        | Sq_count_star -> Sq_int (Int64.of_int (List.length rows))
+        | Sq_count c ->
+            Sq_int (Int64.of_int (List.length (arg_cells c)))
+        | Sq_sum c | Sq_avg c ->
+            let cells = arg_cells c in
+            if cells = [] then Sq_null
+            else begin
+              let isum = ref 0L in
+              let fsum = ref 0.0 in
+              let has_real = ref false in
+              List.iter
+                (fun cell ->
+                   match cell with
+                   | Sq_int x ->
+                       if (x > 0L
+                           && !isum > Int64.sub Int64.max_int x)
+                          || (x < 0L
+                              && !isum < Int64.sub Int64.min_int x)
+                       then raise (Sq_error 1);
+                       isum := Int64.add !isum x;
+                       fsum := !fsum +. Int64.to_float x
+                   | Sq_real x ->
+                       has_real := true;
+                       fsum := !fsum +. x
+                   | Sq_text _ | Sq_blob _ ->
+                       (* SQLite casts non-numeric text to 0.0 *)
+                       has_real := true
+                   | Sq_null -> ())
+                cells;
+              match agg with
+              | Sq_avg _ ->
+                  Sq_real
+                    (!fsum /. float_of_int (List.length cells))
+              | _ ->
+                  if !has_real then Sq_real !fsum
+                  else Sq_int !isum
+            end
+        | Sq_min c | Sq_max c ->
+            (match arg_cells c with
+             | [] -> Sq_null
+             | first :: rest ->
+                 List.fold_left
+                   (fun best cell ->
+                      let cmp = sq_sort_cmp cell best in
+                      let better =
+                        match agg with
+                        | Sq_min _ -> cmp < 0
+                        | _ -> cmp > 0
+                      in
+                      if better then cell else best)
+                   first rest)
+      in
+      (* result rows paired with their ORDER BY key cell *)
+      let results =
+        if not agg_query then begin
+          let idxs =
+            match cols with
+            | None -> List.mapi (fun i _ -> i) t.sq_cols
+            | Some _ ->
+                List.map
+                  (function
+                    | Sq_item_col (c, _) -> col_idx c
+                    | Sq_item_agg _ -> assert false)
+                  items
+          in
+          let order_idx =
+            Option.map (fun (c, _) -> col_idx c) order
+          in
+          List.map
+            (fun row ->
+               let key =
+                 match order_idx with
+                 | Some i -> List.nth row i
+                 | None -> Sq_null
+               in
+               (key, List.map (fun i -> List.nth row i) idxs))
+            filtered
+        end else begin
+          (* groups in first-appearance order; pure aggregate is
+             a single group even over no rows *)
+          let groups =
+            match group with
+            | None -> [ (Sq_null, filtered) ]
+            | Some g ->
+                let gi = col_idx g in
+                List.fold_left
+                  (fun acc row ->
+                     let key = List.nth row gi in
+                     let rec place = function
+                       | [] -> [ (key, [ row ]) ]
+                       | (k, rows) :: rest ->
+                           if sq_sort_cmp k key = 0 then
+                             (k, rows @ [ row ]) :: rest
+                           else (k, rows) :: place rest
+                     in
+                     place acc)
+                  [] filtered
+          in
+          let order_item =
+            match order with
+            | None -> None
+            | Some (c, _) ->
+                let rec find i = function
+                  | [] -> None
+                  | it :: rest ->
+                      let a =
+                        match it with
+                        | Sq_item_col (_, a) -> a
+                        | Sq_item_agg (_, a) -> a
+                      in
+                      (match a with
+                       | Some a when sq_upper a = sq_upper c ->
+                           Some i
+                       | _ -> find (i + 1) rest)
+                in
+                find 0 items
+          in
+          List.map
+            (fun (key, rows) ->
+               let out =
+                 List.map
+                   (function
+                     | Sq_item_col _ -> key
+                     | Sq_item_agg (agg, _) -> agg_cell agg rows)
+                   items
+               in
+               let okey =
+                 match order_item with
+                 | Some i -> List.nth out i
+                 | None -> key
+               in
+               (okey, out))
+            groups
+        end
+      in
       let sorted =
         match order with
-        | None -> filtered
-        | Some (col, desc) ->
-            let i = Option.get (sq_col_index t col) in
+        | None -> results
+        | Some (_, desc) ->
             List.stable_sort
-              (fun a b ->
-                 let c =
-                   sq_sort_cmp (List.nth a i) (List.nth b i)
-                 in
+              (fun (a, _) (b, _) ->
+                 let c = sq_sort_cmp a b in
                  if desc then -c else c)
-              filtered
+              results
       in
       let dropped =
         match sq_limit_of binds offset with
@@ -1038,11 +1314,7 @@ let sq_select db binds = function
             in
             take m dropped
       in
-      let rows =
-        List.map (fun row -> List.map (fun i -> List.nth row i) idxs)
-          taken
-      in
-      (names, rows)
+      (names, List.map snd taken)
   | _ -> raise (Sq_error 1)
 
 let sq_real_json f =

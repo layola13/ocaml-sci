@@ -134,6 +134,21 @@ ORDER BY/LIMIT 可组合）；AND 与 OR 不混写、无括号、
 第三条件均报错 1；NULL/NaN 使该侧不真，另一侧真
 仍命中，两侧皆不真不命中；第二条件未知列 prepare
 即报错 1）、
+sqlite GROUP BY 聚合最小形（单元 13，interp 与 ASM 同语义：
+SELECT 项 ≤4，为普通列或 COUNT(*)/COUNT(col)/SUM(col)/
+MIN(col)/MAX(col)/AVG(col)，可带 AS 别名作 JSON 键，无别名
+普通列用表列名、聚合用规范文本如 count(*)/sum(col)（参数
+按书写形）；WHERE 后可带单列 GROUP BY，纯聚合无 GROUP BY
+亦可。聚合查询（有聚合项或 GROUP BY）普通项只能是分组列，
+无 GROUP BY 不许普通项、SELECT * 不许分组，ORDER BY 只能
+指别名或分组列，未知列/坏形 prepare 即报错 1。分组按首次
+出现序产行，NULL/NaN 键同组，int/real 数值等值同组；纯
+聚合无行也产一行，GROUP BY 无行产零行。COUNT(*) 计行、
+COUNT(col) 跳 NULL/NaN；SUM/AVG 跳 NULL/NaN、无剩余值
+为 NULL、AVG 为 real、SUM 纯 int 得 int、含 real 或
+text/blob（按 0.0 计）得 real、int SUM 溢出报错 1；
+MIN/MAX 跳 NULL/NaN 按 SQLite 类型序。WHERE/ORDER BY/
+LIMIT 可组合，query_json/step_json 产聚合真行）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
