@@ -1,0 +1,29 @@
+// A read-only local table with two ordinary f64 functions.
+@const READINGS = vtable { offset = @offset, scale = @scale }
+
+@offset(value: f64) -> f64:
+entry:
+    answer = fadd value, 2.0
+    return answer
+
+@scale(value: f64) -> f64:
+entry:
+    answer = fmul value, 2.0
+    return answer
+
+@main() -> i32:
+entry:
+    table_view = &READINGS
+    handler = load table_view+8 as ptr
+    result = call_indirect handler(3.75)
+    !handler
+    !table_view
+    bits = bitcast result as u64
+    !result
+    direct = call @scale(3.75)
+    direct_bits = bitcast direct as u64
+    same = eq bits, direct_bits
+    expected = eq bits, 0x401e000000000000
+    ok = and same, expected
+    status = sub 1, ok
+    return status

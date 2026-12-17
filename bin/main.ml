@@ -172,13 +172,14 @@ let do_run opts pos =
 
 let do_build_asm opts pos =
   let path = file_arg pos "build-asm" in
-  let (m, _gas) = load_and_verify ~asm_text:true path in
+  let m = Compile.load_path ~asm_text:true path in
+  let (_gas, asm_calls) = Compile.verify_asm m in
   let out =
     match opt_value opts "o" with
     | Some o -> o
     | None -> replace_extension path ".s"
   in
-  let src = Emit_asm.emit_asm m in
+  let src = Emit_asm.emit_asm ~asm_calls m in
   write_file out src;
   0
 

@@ -2041,6 +2041,30 @@ let local_float_field_representation () =
     failwith "an ordinary binary32 field must retain its width until the current bitcast"
 
 
+let verified_local_f64_vtable () =
+  let path = "test/fixtures/verified_local_f64_vtable/main.sa" in
+  let m = Flattener.parse_file path in
+  let _, asm_calls = Compile.verify_asm m in
+  let calls = Array.to_list m.Syntax.insts |> List.mapi (fun i inst -> i, inst) |>
+    List.filter_map (fun (i, inst) -> match inst.Syntax.body with
+      | Syntax.Call_indirect _ -> Some i
+      | _ -> None) in
+  (match calls with
+   | [site] ->
+       if not (Referee.Asm_call_returns.uses_f64_lane asm_calls m site) ||
+          Referee.Asm_call_returns.uses_f64_lane asm_calls (Flattener.parse_file path) site
+       then failwith "the selected read-only slot must supply evidence only to its own module"
+   | _ -> failwith "expected one verified local vtable call");
+  let lines = Emit_asm.emit_asm ~asm_calls m |> String.split_on_char '\n' |> List.map String.trim in
+  let rec takes_xmm0 = function
+    | "call rax" :: "movq rax, xmm0" :: _ -> true
+    | _ :: rest -> takes_xmm0 rest
+    | [] -> false
+  in
+  if not (takes_xmm0 lines && List.mem ".quad sa_f_scale" lines) then
+    failwith "the selected slot must use the existing floating return lane"
+
+
 let vtable_callable_symbols () =
   let m = Flattener.parse_file "test/fixtures/vtable_callable_symbols/main.sa" in
   ignore (Compile.verify m);
@@ -2555,6 +2579,7 @@ let () =
     | [_; "local-float-bitcast-source"] -> ("local-float-bitcast-source", local_float_bitcast_source)
     | [_; "local-float-field-representation"] ->
         ("local-float-field-representation", local_float_field_representation)
+    | [_; "verified-local-f64-vtable"] -> ("verified-local-f64-vtable", verified_local_f64_vtable)
     | [_; "vtable-callable-symbols"] -> ("vtable-callable-symbols", vtable_callable_symbols)
     | [_; "combined-stdout-helpers"] -> ("combined-stdout-helpers", combined_stdout_helpers)
     | [_; "native-main-exit-status"] -> ("native-main-exit-status", native_main_exit_status)

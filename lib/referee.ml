@@ -1249,7 +1249,62 @@ let collect_reg_names m fsig lo hi =
   Array.iteri (fun i n -> Hashtbl.replace ids n i) names;
   (names, ids)
 
-let verify_func module_ fsig =
+(* The ASM calling convention can read xmm0 only after checking the
+   real immutable table entry. Ordinary verifier admission remains
+   independent of this optional, same-module lowering evidence. *)
+let has_f64_return_lane m callee =
+  let lo, hi = func_range m callee in
+  let rec scan seen_return i =
+    if i = hi then seen_return
+    else match m.insts.(i).body with
+      (* A propagated early result follows a different native path. *)
+      | Return None | Try_op _ | Try_bare _ | Early_return | Native _ -> false
+      | Return (Some _) -> scan true (i + 1)
+      | _ -> scan seen_return (i + 1)
+  in
+  scan false lo
+
+let verified_local_f64_slot st fctx ~block_start idx =
+  if idx - block_start < 2 then false
+  else
+    let m = fctx.module_ in
+    match (m.insts.(idx - 2).body, m.insts.(idx - 1).body, m.insts.(idx).body) with
+    | (Borrow { dst = view; src = table; mut = false },
+       Load { dst = ptr; base; offset; ty = Ptr; is_take = false },
+       Call_indirect { dst = Some result; fn = Reg fn; args; carried_sig = None })
+      when view = base && ptr = fn && view <> fn && result <> fn && result <> view &&
+           offset >= 0L && Int64.rem offset 8L = 0L && is_const_name fctx table ->
+        let view_id = Hashtbl.find fctx.reg_id view in
+        let fn_id = Hashtbl.find fctx.reg_id fn in
+        let view_mask = Cap.mask_active lor Cap.mask_borrow_view lor Cap.mask_immutable in
+        let fn_mask = Cap.mask_active lor Cap.mask_interior_ptr in
+        if mask_of st view_id <> view_mask || has_flag st view_id f_view_mut ||
+           not (is_const_origin st view_id) ||
+           oid_of st view_id <> Hashtbl.find fctx.const_index table ||
+           mask_of st fn_id <> fn_mask || iparent_of st fn_id <> view_id
+        then false
+        else
+          (match find_const m table with
+           | Some { ckind = VTable; vtable_slots; _ } ->
+               let slot = Int64.div offset 8L in
+               if slot >= Int64.of_int (List.length vtable_slots) then false
+               else
+                 let _, name = List.nth vtable_slots (Int64.to_int slot) in
+                 (match find_sig m name with
+                  | Some ({ fkind = Normal; return_ty = F64; return_fallible = false;
+                            return_cap = None; return_nominal = None; is_variadic = false;
+                            params; _ } as callee)
+                    when List.length args = List.length params && List.length args <= 6 ->
+                      List.for_all2 (fun p a -> match p, a with
+                        | { pty = F64; pcap = By_value; pnominal = None; _ },
+                          { acap = By_value; aval = Float_lit _ } -> true
+                        | _ -> false) params args &&
+                      has_f64_return_lane m callee
+                  | _ -> false)
+           | _ -> false)
+    | _ -> false
+
+let verify_func ?asm_f64_calls module_ fsig =
   let (lo, hi) = func_range module_ fsig in
   let (reg_names, reg_id) = collect_reg_names module_ fsig lo hi in
   let nregs = Array.length reg_names in
@@ -1542,6 +1597,10 @@ let verify_func module_ fsig =
          let tp_ = if prof_on () then Unix.gettimeofday () else 0.0 in
          while !bi < stop && not !stop_processing do
            process_inst st fctx !bi;
+           (match asm_f64_calls, module_.insts.(!bi).body with
+            | Some sites, Call_indirect _ when verified_local_f64_slot st fctx ~block_start:start !bi ->
+                Hashtbl.replace sites !bi ()
+            | _ -> ());
            (match module_.insts.(!bi).body with
             | Panic _ | Panic_msg _ -> stop_processing := true
             | _ -> ());
@@ -1656,7 +1715,7 @@ let precheck_calls module_ =
 
 let fn_size_limit = ref 10000
 
-let verify module_ =
+let verify_module ?asm_f64_calls module_ =
   let t0 =
     if Sys.getenv_opt "SA_PROFILE" <> None then Unix.gettimeofday () else 0.0
   in
@@ -1681,7 +1740,7 @@ let verify module_ =
                    ?func:(Some (write_header fsig))
                    ~hint:"split the function or raise --fn-size-error" ())
           | false -> ());
-         total := !total + verify_func module_ fsig
+         total := !total + verify_func ?asm_f64_calls module_ fsig
        end)
     module_.sigs;
   if Sys.getenv_opt "SA_PROFILE" <> None then
@@ -1689,3 +1748,22 @@ let verify module_ =
       (Unix.gettimeofday () -. t0) !stat_clones !stat_joins !stat_blocks
       !tm_clone !tm_join !tm_process;
   !total
+
+
+let verify module_ = verify_module module_
+
+module Asm_call_returns : sig
+  type t
+  val verify : module_ -> int * t
+  val uses_f64_lane : t -> module_ -> int -> bool
+end = struct
+  type t = { source : module_; f64_calls : (int, unit) Hashtbl.t }
+
+  let verify source =
+    let f64_calls = Hashtbl.create 4 in
+    let gas = verify_module ~asm_f64_calls:f64_calls source in
+    gas, { source; f64_calls }
+
+  let uses_f64_lane t source index =
+    t.source == source && Hashtbl.mem t.f64_calls index
+end

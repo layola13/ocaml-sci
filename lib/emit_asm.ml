@@ -170,8 +170,8 @@ let checked_i64_label mnemonic = ".Lsa_checked_i64_" ^ mnemonic
 let checked_overflow_label = ".Lsa_checked_i64_overflow"
 
 let direct_callable_label name callee =
-  (* Indirect calls do not yet consume a verified float return convention.
-     Keep the address of the original unsupported extern separate. *)
+  (* Only direct calls select these built-in numeric helpers. Function
+     addresses retain the original symbol, not a direct-only entry. *)
   if uses_native_hypot callee then native_hypot_label
   else if uses_native_atan2 callee then native_atan2_label
   else if uses_native_atan callee then native_atan_label
@@ -783,8 +783,13 @@ let collect_regs_in_inst regs inst =
   | Va_op { operands; _ } -> List.iter add operands
   | Fence _ | Jmp _ | Early_return | Label _ | Native _ -> ()
 
-let emit_function m fsig texts =
+let emit_function asm_calls m fsig texts =
   let (lo, hi) = func_range m fsig in
+  let f64_indirect_result i =
+    match asm_calls with
+    | Some proof -> Referee.Asm_call_returns.uses_f64_lane proof m i
+    | None -> false
+  in
   (* Reuse the verifier's function-local name classification, not frame
      slots collected by the emitter (which include constant uses). *)
   let verified_local_names = lazy (snd (Referee.collect_reg_names m fsig lo hi)) in
@@ -1145,7 +1150,9 @@ let emit_function m fsig texts =
                   This says nothing about other slots or successor edges. *)
                Hashtbl.replace block_widths d (`Local cs.return_ty)
          | None -> set_ty d I64)
-    | Call_indirect { dst = Some d; _ } -> set_ty d I64
+    | Call_indirect { dst = Some d; _ } ->
+        set_ty d I64;
+        if f64_indirect_result i then Hashtbl.replace block_widths d (`Local F64)
     | Try_op { dst; src; _ } ->
         set_ty dst
           (match Hashtbl.find_opt fallible_payload src with
@@ -1374,7 +1381,11 @@ let emit_function m fsig texts =
          load_op ctx "rax" fn;
          emit ctx "    call rax";
          if stack_bytes > 0 then emit ctx (Printf.sprintf "    add rsp, %d" stack_bytes);
-         (match dst with Some d -> store_op ctx "rax" d | None -> ())
+         (match dst with
+          | Some d ->
+              if f64_indirect_result i then emit ctx "    movq rax, xmm0";
+              store_op ctx "rax" d
+          | None -> ())
      | Try_bare src ->
          (* status slot of a bare-? register: reuse the Try_op shape
             with dst = src itself only for the status test; the value
@@ -118698,7 +118709,7 @@ end;
        end)
     m.sigs
 
-let emit_asm m =
+let emit_asm ?asm_calls m =
   let buf = Buffer.create 16384 in
   let texts : (string, string) Hashtbl.t = Hashtbl.create 8 in
   let e s = Buffer.add_string buf s; Buffer.add_char buf '\n' in
@@ -118710,7 +118721,7 @@ let emit_asm m =
   List.iter
     (fun fsig ->
        if has_body fsig then begin
-         let src = emit_function m fsig texts in
+         let src = emit_function asm_calls m fsig texts in
          Buffer.add_string buf src
        end)
     m.sigs;
