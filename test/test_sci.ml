@@ -24155,16 +24155,16 @@ L_N:
     !ok
     return 1
 |}) 0 "ok\n";
-  run_case "stub_b_ed25519_public_key" (prelude ^ {|@extern sa_ed25519_public_key(&seed: ptr, &out_pk: ptr) -> i32
+  run_case "core_ed25519_pin" (prelude ^ {|@extern sa_ed25519_public_key(&seed: ptr, &out_pk: ptr) -> i32
 @const SEED = utf8:"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f"
 @main() -> i32:
 L_E:
     out = alloc 32
     store out+0, 77 as u64
     r = call @sa_ed25519_public_key(&SEED, &out)
-    v = load out+0 as u64
+    v = load out+0 as u8
     s = add r, v
-    ok = eq s, 76
+    ok = eq s, 3
     !r
     !v
     !s
@@ -27812,6 +27812,461 @@ L_E:
     !out
     !slot
     done = eq cnt, 52
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* B-class Ed25519 expansion (muse 60335, order 3): the three
+     sa_ed25519_* names mirror lib/interp.ml in core over a generic
+     8x32-limb field core (sa_cx_fe_*, shared with the ECDSA order)
+     plus SHA-512.  Sources hand-verified against the interpreter
+     (sa run ok) before landing here; vectors are RFC 8032 TEST 1/2
+     plus seq/zero seeds cross-checked with a reference
+     implementation.  Plain ptr params (not &ptr) so the probes
+     can pass null for the guard paths. *)
+  run_case "core_ed25519_sign" (prelude ^ {|@const SEED1 = hex:\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60
+@const SEED2 = hex:\x4c\xcd\x08\x9b\x28\xff\x96\xda\x9d\xb6\xc3\x46\xec\x11\x4e\x0f\x5b\x8a\x31\x9f\x35\xab\xa6\x24\xda\x8c\xf6\xed\x4f\xb8\xa6\xfb
+@const SEEDSEQ = hex:\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f
+@const SEED0 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const MSG72 = hex:\x72
+@const HELLO = utf8:"hello"
+@const EMPTY = utf8:""
+@extern sa_ed25519_public_key(seed: ptr, out_pk: ptr) -> i32
+@extern sa_ed25519_sign(seed: ptr, msg: ptr, msg_len: u64, out_sig: ptr) -> i32
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    out = alloc 64
+    buf = alloc 64
+    neg = sub 0, 1
+    r = call @sa_ed25519_public_key(&SEED1, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 215)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 90)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 26)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_public_key(&SEED2, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 61)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 12)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_public_key(&SEEDSEQ, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 184)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_public_key(&SEED0, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 41)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(&SEED1, &EMPTY, 0, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 229)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 86)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 85)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 32, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 11)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(&SEED2, &MSG72, 1, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 146)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 218)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 32, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(&SEEDSEQ, &HELLO, 5, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 225)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 32, 241)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 15)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(&SEED1, 0, 0, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 229)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 11)
+    cnt = add cnt, c
+    !c
+    store out+0, 77 as u8
+    r = call @sa_ed25519_public_key(0, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_public_key(&SEED1, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(0, &HELLO, 5, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(&SEED1, &HELLO, 5, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(&SEED1, &HELLO, neg, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_sign(&SEED1, 0, 5, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    memcpy buf, &SEED1, 32
+    r = call @sa_ed25519_public_key(&buf, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 215)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 26)
+    cnt = add cnt, c
+    !c
+    memcpy buf, &SEED1, 32
+    r = call @sa_ed25519_sign(&buf, &EMPTY, 0, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 229)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 63, 11)
+    cnt = add cnt, c
+    !c
+    !out
+    !buf
+    !neg
+    done = eq cnt, 48
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_ed25519_verify" (prelude ^ {|@const PK1 = hex:\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a
+@const SIG1 = hex:\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0b
+@const PK2 = hex:\x3d\x40\x17\xc3\xe8\x43\x89\x5a\x92\xb7\x0a\xa7\x4d\x1b\x7e\xbc\x9c\x98\x2c\xcf\x2e\xc4\x96\x8c\xc0\xcd\x55\xf1\x2a\xf4\x66\x0c
+@const SIG2 = hex:\x92\xa0\x09\xa9\xf0\xd4\xca\xb8\x72\x0e\x82\x0b\x5f\x64\x25\x40\xa2\xb2\x7b\x54\x16\x50\x3f\x8f\xb3\x76\x22\x23\xeb\xdb\x69\xda\x08\x5a\xc1\xe4\x3e\x15\x99\x6e\x45\x8f\x36\x13\xd0\xf1\x1d\x8c\x38\x7b\x2e\xae\xb4\x30\x2a\xee\xb0\x0d\x29\x16\x12\xbb\x0c\x00
+@const SIGL = hex:\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\xed\xd3\xf5\x5c\x1a\x63\x12\x58\xd6\x9c\xf7\xa2\xde\xf9\xde\x14\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10
+@const PKP = hex:\xed\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x7f
+@const PKIDSIGN = hex:\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80
+@const PKFF = hex:\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff
+@const SIGFF = hex:\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0b
+@const MSG72 = hex:\x72
+@const HELLO = utf8:"hello"
+@const EMPTY = utf8:""
+@extern sa_ed25519_verify(pk: ptr, msg: ptr, msg_len: u64, sig: ptr, out_valid: ptr) -> i32
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    valid = alloc 8
+    buf = alloc 64
+    neg = sub 0, 1
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PK1, &EMPTY, 0, &SIG1, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PK2, &MSG72, 1, &SIG2, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PK1, 0, 0, &SIG1, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    memcpy buf, &SIG1, 64
+    q = add buf, 10
+    tv = load q+0 as u8
+    tv2 = xor tv, 1
+    store q+0, tv2 as u8
+    !q
+    !tv
+    !tv2
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PK1, &EMPTY, 0, &buf, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    memcpy buf, &SIG1, 64
+    q = add buf, 40
+    tv = load q+0 as u8
+    tv2 = xor tv, 1
+    store q+0, tv2 as u8
+    !q
+    !tv
+    !tv2
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PK1, &EMPTY, 0, &buf, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PK1, &HELLO, 5, &SIG1, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PK2, &EMPTY, 0, &SIG1, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PK1, &EMPTY, 0, &SIGL, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PKP, &EMPTY, 0, &SIG1, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PKIDSIGN, &EMPTY, 0, &SIG1, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PKFF, &EMPTY, 0, &SIG1, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PK1, &EMPTY, 0, &SIGFF, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ed25519_verify(&PK1, &EMPTY, 0, &SIG1, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(0, &EMPTY, 0, &SIG1, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PK1, &EMPTY, 0, 0, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PK1, &HELLO, neg, &SIG1, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ed25519_verify(&PK1, 0, 5, &SIG1, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !valid
+    !buf
+    !neg
+    done = eq cnt, 33
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
