@@ -20,4 +20,7 @@ let () =
  check "expire" (Store.exec ["EXPIRE";"n";"100"] = Resp.Int 1L);
  check "ttl" (match Store.exec ["TTL";"n"] with Resp.Int n->n>0L&&n<=100L|_->false);
  check "persist" (Store.exec ["PERSIST";"n"] = Resp.Int 1L);
+ Aof.append "/tmp/kit-redis.aof" ["SET";"ak";"av"];
+ check "aof" (Aof.replay "/tmp/kit-redis.aof" >= 1);
+ check "aofget" (Store.exec ["GET";"ak"] = Resp.Bulk (Some "av"));
  print_endline "redis tests OK"
