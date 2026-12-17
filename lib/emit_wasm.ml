@@ -1118,29 +1118,37 @@ let emit_br2 ctx b seg_idx is_last t e push_cond =
     if not fall_t then emit_jump ctx b t
   end
   else if fall_e then begin
-    if claim_depth ctx t <> None then begin
-      let (a, b, c, d, e, f, g, h, i) = !perf_audit in
-      perf_audit := (a, b, c, d, e, f, g, h, i + 1)
-    end;
-    push_cond ();
-    byte b 0x04; byte b 0x40; (* if *)
-    incr ctx.nest;
-    emit_jump ctx b t;
-    decr ctx.nest;
-    byte b 0x0b
+    (* unit 30: claimed target folds if{br} into br_if *)
+    match claim_depth ctx t with
+    | Some d ->
+        let (pa, pb, pc, pd, pe, pf, pg, ph, pi) = !perf_audit in
+        perf_audit := (pa, pb, pc, pd, pe, pf, pg, ph, pi + 1);
+        push_cond ();
+        byte b 0x0d (* br_if *); uleb_int b d
+    | None ->
+        push_cond ();
+        byte b 0x04; byte b 0x40; (* if *)
+        incr ctx.nest;
+        emit_jump ctx b t;
+        decr ctx.nest;
+        byte b 0x0b
   end
   else if fall_t then begin
-    if claim_depth ctx e <> None then begin
-      let (a, b, c, d, e, f, g, h, i) = !perf_audit in
-      perf_audit := (a, b, c, d, e, f, g, h, i + 1)
-    end;
-    push_cond ();
-    byte b 0x45 (* i32.eqz *);
-    byte b 0x04; byte b 0x40; (* if *)
-    incr ctx.nest;
-    emit_jump ctx b e;
-    decr ctx.nest;
-    byte b 0x0b
+    match claim_depth ctx e with
+    | Some d ->
+        let (pa, pb, pc, pd, pe, pf, pg, ph, pi) = !perf_audit in
+        perf_audit := (pa, pb, pc, pd, pe, pf, pg, ph, pi + 1);
+        push_cond ();
+        byte b 0x45 (* i32.eqz *);
+        byte b 0x0d (* br_if *); uleb_int b d
+    | None ->
+        push_cond ();
+        byte b 0x45 (* i32.eqz *);
+        byte b 0x04; byte b 0x40; (* if *)
+        incr ctx.nest;
+        emit_jump ctx b e;
+        decr ctx.nest;
+        byte b 0x0b
   end
   else begin
     match (claim_depth ctx t, claim_depth ctx e) with

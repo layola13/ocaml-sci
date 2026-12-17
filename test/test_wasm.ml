@@ -685,7 +685,7 @@ let () =
   check "wasm table kept for call_indirect" (contains ic "table");
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 4 && String.length tc = 803);
+    (count_occurrences tc magic_const = 4 && String.length tc = 800 (* unit 30: if-br folds to br_if, -3B *));
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
     (count_occurrences sa magic_const = 4 && String.length sa = 736);
