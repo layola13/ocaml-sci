@@ -3848,5 +3848,211 @@ export function makeNetEnv(H) {
         { address: r.address, port: r.port, family: r.family })));
     return BigInt(data.length);
   }
+  // ---- http2 pure surface (unit 10b; interp sa_std_http2_*) ----
+  // Probe buffers mirror interp probe_buffers: family-tagged byte
+  // strings behind u64 handles; buffer_data interns a fresh copy.
+  const probeBuffers = new Map(); // handle -> {fam, buf}
+  const probeAlloc = (fam, buf) => {
+    const h = allocHandle();
+    probeBuffers.set(h, { fam, buf: Buffer.isBuffer(buf) ? buf
+                           : Buffer.from(buf, "utf8") });
+    return h;
+  };
+  const probeEntry = (fam, h) => {
+    if (h < 0n) return null;
+    const e = probeBuffers.get(Number(h));
+    return e && e.fam === fam ? e : null;
+  };
+  const HTTP2_JSON = {
+    sa_std_http2_status_json:
+      "{\"module\":\"http2\",\"backend\":\"libnghttp2\",\"supported\":true,\"protocolMachine\":true,\"exports\":[\"client_request\",\"supported\",\"status\",\"version\",\"getDefaultSettings\",\"getPackedSettings\",\"getUnpackedSettings\",\"performServerHandshake\",\"constants\",\"sensitiveHeaders\"]}",
+    sa_std_http2_constants_json:
+      "{\"NGHTTP2_NV_FLAG_NONE\":0,\"NGHTTP2_NV_FLAG_NO_INDEX\":1,\"NGHTTP2_NV_FLAG_NO_EMIT_NAME\":2,\"NGHTTP2_NV_FLAG_NO_EMIT_VALUE\":4,\"NGHTTP2_NV_FLAG_NO_NEVER_INDEX\":8,\"FRAME_SETTINGS\":4,\"FRAME_HEADERS\":1,\"FRAME_DATA\":0,\"FRAME_PING\":6,\"FRAME_GOAWAY\":7,\"FRAME_WINDOW_UPDATE\":8,\"FRAME_PRIORITY\":2,\"FRAME_RST_STREAM\":3,\"FLAG_ACK\":1,\"FLAG_END_STREAM\":1,\"FLAG_END_HEADERS\":4,\"DEFAULT_HEADER_TABLE_SIZE\":4096,\"DEFAULT_MAX_CONCURRENT_STREAMS\":4294967295,\"DEFAULT_INITIAL_WINDOW_SIZE\":65535,\"DEFAULT_MAX_FRAME_SIZE\":16384,\"NGHTTP2_SETTINGS_ENABLE_PUSH\":2,\"NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE\":4,\"HTTP_STATUS_OK\":200,\"HTTP2_HEADER_PATH\":\":path\",\"HTTP2_METHOD_GET\":\"GET\"}",
+    sa_std_http2_get_default_settings_json:
+      "{\"headerTableSize\":4096,\"enablePush\":true,\"initialWindowSize\":65535,\"maxFrameSize\":16384,\"maxConcurrentStreams\":4294967295,\"maxHeaderListSize\":65535,\"maxHeaderSize\":65535,\"enableConnectProtocol\":false}",
+    sa_std_http2_sensitive_headers:
+      "[\"authorization\",\"proxy-authorization\",\"cookie\",\"set-cookie\",\"x-api-key\",\"x-auth-token\"]",
+  };
+  // interp settings-JSON -> packed SETTINGS payload (sci dialect);
+  // null on any invalid entry. Order: customSettings, numeric keys,
+  // maxHeader*, booleans (interp append order).
+  const packSettings = (json) => {
+    let obj;
+    try { obj = JSON.parse(json); } catch { return null; }
+    if (obj === null || typeof obj !== "object" || Array.isArray(obj))
+      return null;
+    const out = [];
+    let bad = false;
+    const append = (id, value) => {
+      out.push((id >> 8) & 0xff, id & 0xff, (value >>> 24) & 0xff,
+               (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff);
+    };
+    const num = (v) => (typeof v === "number" && Number.isInteger(v)
+                        && v >= 0 && v <= 4294967295) ? v : null;
+    if ("customSettings" in obj) {
+      const cv = obj.customSettings;
+      if (cv === null || typeof cv !== "object" || Array.isArray(cv))
+        bad = true;
+      else {
+        const entries = Object.entries(cv);
+        if (entries.length > 10) bad = true;
+        for (const [k, value] of entries) {
+          const id = /^[+-]?\d+$/.test(k) ? Number(k) : NaN;
+          const n = num(value);
+          if (Number.isInteger(id) && id > 0 && id <= 65535 && n !== null) {
+            if (![1, 2, 3, 4, 5, 6, 8].includes(id)) append(id, n);
+          } else bad = true;
+        }
+      }
+    }
+    const numeric = (key, id, minV, maxV) => {
+      if (!(key in obj)) return;
+      const n = num(obj[key]);
+      if (n !== null && n >= minV && n <= maxV) append(id, n);
+      else bad = true;
+    };
+    numeric("headerTableSize", 1, 0, 4294967295);
+    numeric("maxConcurrentStreams", 3, 0, 4294967295);
+    numeric("initialWindowSize", 4, 0, 2147483647);
+    numeric("maxFrameSize", 5, 16384, 16777215);
+    if ("maxHeaderSize" in obj || "maxHeaderListSize" in obj) {
+      const n = num("maxHeaderSize" in obj ? obj.maxHeaderSize
+                                           : obj.maxHeaderListSize);
+      if (n !== null) append(6, n); else bad = true;
+    }
+    const boolean = (key, id) => {
+      if (!(key in obj)) return;
+      if (typeof obj[key] === "boolean") append(id, obj[key] ? 1 : 0);
+      else bad = true;
+    };
+    boolean("enablePush", 2);
+    boolean("enableConnectProtocol", 8);
+    return bad ? null : Buffer.from(out);
+  };
+  const unpackSettingsJson = (buf) => {
+    const fields = [], custom = [];
+    for (let i = 0; i < buf.length; i += 6) {
+      const id = (buf[i] << 8) | buf[i + 1];
+      const value = buf.readUInt32BE(i + 2);
+      switch (id) {
+        case 1: fields.push(`"headerTableSize":${value}`); break;
+        case 2: fields.push(`"enablePush":${value !== 0}`); break;
+        case 3: fields.push(`"maxConcurrentStreams":${value}`); break;
+        case 4: fields.push(`"initialWindowSize":${value}`); break;
+        case 5: fields.push(`"maxFrameSize":${value}`); break;
+        case 6:
+          fields.push(`"maxHeaderSize":${value}`);
+          fields.push(`"maxHeaderListSize":${value}`);
+          break;
+        case 8: fields.push(`"enableConnectProtocol":${value !== 0}`); break;
+        default: custom.push([id, value]);
+      }
+    }
+    if (custom.length)
+      fields.push(`"customSettings":{${custom
+        .map(([id, v]) => `"${id}":${v}`).join(",")}}`);
+    return `{${fields.join(",")}}`;
+  };
+  const http2Json = (name) => (out) => {
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    storeU64(out, BigInt(probeAlloc("http2", HTTP2_JSON[name])));
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_std_http2_supported(out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 1);
+      return 0n;
+    },
+    sa_std_http2_status_json: http2Json("sa_std_http2_status_json"),
+    sa_std_http2_constants_json: http2Json("sa_std_http2_constants_json"),
+    sa_std_http2_get_default_settings_json:
+      http2Json("sa_std_http2_get_default_settings_json"),
+    sa_std_http2_sensitive_headers:
+      http2Json("sa_std_http2_sensitive_headers"),
+    sa_std_http2_nghttp2_version_json(out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      return -22n;
+    },
+    sa_std_http2_buffer_data(h) {
+      const e = probeEntry("http2", h);
+      return e ? hostAlloc(e.buf) : 0n;
+    },
+    sa_std_http2_buffer_len(h) {
+      const e = probeEntry("http2", h);
+      return BigInt(e ? e.buf.length : 0);
+    },
+    sa_std_http2_buffer_free(h) {
+      if (h === 0n) return 0n;
+      if (!probeEntry("http2", h)) return -22n;
+      probeBuffers.delete(Number(h));
+      return 0n;
+    },
+    sa_std_http2_get_packed_settings(ptr, len, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      if (len < 0n) return -22n;
+      const json = (ptr === 0n || len === 0n) ? "" : memStr(ptr, len);
+      const packed = packSettings(json);
+      if (packed === null) return -22n;
+      storeU64(out, BigInt(probeAlloc("http2", packed)));
+      return 0n;
+    },
+    sa_std_http2_get_unpacked_settings_json(ptr, len, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      if (ptr === 0n || len < 0n || len % 6n !== 0n) return -22n;
+      const buf = len === 0n ? Buffer.alloc(0) : memBytes(ptr, len);
+      storeU64(out, BigInt(probeAlloc("http2", unpackSettingsJson(buf))));
+      return 0n;
+    },
+    sa_std_http2_perform_server_handshake(inPtr, inLen, setPtr, setLen,
+                                          outBytes, outJson) {
+      if (outBytes === 0n) return -22n;
+      storeU64(outBytes, 0n);
+      if (outJson === 0n) return -22n;
+      storeU64(outJson, 0n);
+      const preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+      if (inPtr === 0n || inLen < 0n
+          || inLen < BigInt(preface.length + 9)) return -22n;
+      const input = memBytes(inPtr, inLen);
+      if (input.subarray(0, preface.length).toString("latin1") !== preface)
+        return -22n;
+      const fs = preface.length;
+      const flen = (input[fs] << 16) | (input[fs + 1] << 8) | input[fs + 2];
+      const ftype = input[fs + 3], flags = input[fs + 4];
+      const sid = ((input[fs + 5] & 0x7f) << 24) | (input[fs + 6] << 16)
+        | (input[fs + 7] << 8) | input[fs + 8];
+      if (ftype !== 4 || sid !== 0 || (flags & 1) !== 0 || flen % 6 !== 0
+          || fs + 9 + flen > input.length) return -22n;
+      const clientJson = unpackSettingsJson(
+        input.subarray(fs + 9, fs + 9 + flen));
+      if (setLen < 0n) return -22n;
+      const sjson = (setPtr === 0n || setLen === 0n) ? ""
+        : memStr(setPtr, setLen);
+      const serverSettings = packSettings(sjson);
+      if (serverSettings === null) return -22n;
+      const frame = (fl, payload) => {
+        const hdr = Buffer.alloc(9);
+        hdr[0] = (payload.length >> 16) & 0xff;
+        hdr[1] = (payload.length >> 8) & 0xff;
+        hdr[2] = payload.length & 0xff;
+        hdr[3] = 4; hdr[4] = fl;
+        return Buffer.concat([hdr, payload]);
+      };
+      const outbound = Buffer.concat(
+        [frame(0, serverSettings), frame(1, Buffer.alloc(0))]);
+      const meta = `{"preface":true,"clientSettings":${clientJson},`
+        + `"clientSettingsBytes":${flen},`
+        + `"serverSettingsBytes":${serverSettings.length},`
+        + `"outboundBytes":${outbound.length},`
+        + `"frames":["SETTINGS","SETTINGS_ACK"]}`;
+      storeU64(outBytes, BigInt(probeAlloc("http2", outbound)));
+      storeU64(outJson, BigInt(probeAlloc("http2", meta)));
+      return 0n;
+    },
+  });
   return env;
 }

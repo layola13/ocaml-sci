@@ -431,6 +431,28 @@ L_ERR:
     return 1
 |}
 
+let http2_host =
+  {|
+@extern sa_std_http2_supported(&out: ptr) -> i32
+@extern sa_std_http2_client_request(&url: ptr, ulen: u64, &method: ptr, mlen: u64, &body: ptr, blen: u64, &out: ptr) -> i32
+@extern sa_std_http2_get_packed_settings(&json: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_http2_perform_server_handshake(&inp: ptr, ilen: u64, &set: ptr, slen: u64, &out_bytes: ptr, &out_json: ptr) -> i32
+@const URL = utf8:"http://127.0.0.1/"
+@main() -> i32:
+L_ENTRY:
+    slot = stack_alloc 8
+    st = call @sa_std_http2_supported(&slot)
+    ok = eq st, 0
+    !st
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+
 let () =
   let h = emit hello in
   check "wasm hello magic" (has_magic h);
@@ -498,5 +520,12 @@ let () =
     (contains sn "sa_std_net_tcp_connect" && contains sn "sa_std_net_udp_bind"
      && contains sn "sa_std_net_unix_pair" && contains sn "sa_std_net_poll_wait");
   check "wasm std net emit deterministic" (emit std_net_host = sn);
+  let h2 = emit http2_host in
+  check "wasm http2 host externs imported"
+    (contains h2 "sa_std_http2_supported"
+     && contains h2 "sa_std_http2_client_request"
+     && contains h2 "sa_std_http2_get_packed_settings"
+     && contains h2 "sa_std_http2_perform_server_handshake");
+  check "wasm http2 emit deterministic" (emit http2_host = h2);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
