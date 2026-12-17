@@ -37,7 +37,12 @@
      [sa_std_last_error] (set by the [finish_std] externs),
      the [sa_env_*] surface (process.env plus an overrides table
      mirroring the interpreter: set/remove never mutate the host
-     environment; cwd/exe/args are host shapes),
+     environment; cwd/exe/args are host shapes), the [sa_io_*]
+     stdio surface (handles 1/2/3 exactly as the interpreter, no
+     file handles there either: write/write_all to handle 1 goes to
+     stdout and writev to handle 1 drops, mirroring interpreter
+     quirks; read/read_exact/read_line read fd 0 synchronously via
+     node fs, read_line results are fmt handles),
      [sa_mem_copy]/[sa_mem_free]/[sa_mem_realloc], C
      [malloc]/[free]/[realloc]/[memcpy]/[memmove]/[memset]/[memcmp]/
      [strlen], and [sa_num_*_checked] are provided with interpreter
@@ -1186,6 +1191,108 @@ function __env_buffer_free(h) {
   __fmt_buffers.delete(Math.trunc(h));
   return 0;
 }
+let __fs = undefined;
+function __node_fs() {
+  if (__fs !== undefined) return __fs;
+  __fs = null;
+  try {
+    if (typeof process !== "undefined" && process.getBuiltinModule)
+      __fs = process.getBuiltinModule("node:fs");
+    else if (typeof require !== "undefined") __fs = require("node:fs");
+  } catch (e) { __fs = null; }
+  return __fs;
+}
+function __io_stream_write(h, bytes) {
+  if (typeof process !== "undefined" && process.stdout) {
+    (h === 3 ? process.stderr : process.stdout).write(bytes);
+  } else console.log(__decoder.decode(bytes));
+}
+function __io_write(h, ptr, len, outPtr, all) {
+  h = Math.trunc(h);
+  const data = __bytes(ptr, len);
+  if (h < 1 || h > 3) return 2;
+  __io_stream_write(h, data);
+  if (!all && outPtr >= 0) __store(outPtr, "u64", Math.trunc(len));
+  return 0;
+}
+function __io_read_some(cap) {
+  const fs = __node_fs();
+  if (!fs) throw new Error("sa-js: sa_io_read needs node fs (stdin)");
+  const buf = Buffer.alloc(cap);
+  let n = 0;
+  try { n = fs.readSync(0, buf, 0, cap, null); } catch (e) { n = 0; }
+  return buf.subarray(0, n);
+}
+function __io_read(h, ptr, cap, outPtr) {
+  if (Math.trunc(h) !== 1) return 2;
+  cap = Math.trunc(cap);
+  if (cap < 0) throw new Error("sa-js: sa_io_read negative capacity");
+  const data = cap === 0 ? new Uint8Array(0) : __io_read_some(cap);
+  if (data.length > 0) __mem.set(data, Math.trunc(ptr));
+  if (outPtr >= 0) __store(outPtr, "u64", data.length);
+  return 0;
+}
+function __io_read_exact(h, ptr, len) {
+  if (Math.trunc(h) !== 1) return 2;
+  len = Math.trunc(len);
+  const parts = [];
+  let got = 0;
+  while (got < len) {
+    const data = __io_read_some(len - got);
+    if (data.length <= 0) return 6;
+    parts.push(data);
+    got += data.length;
+  }
+  let off = Math.trunc(ptr);
+  for (const p of parts) { __mem.set(p, off); off += p.length; }
+  return 0;
+}
+function __io_read_line(h, maxb, outPtr) {
+  if (Math.trunc(h) !== 1) return 2;
+  maxb = Math.trunc(maxb);
+  const parts = [];
+  let total = 0;
+  while (total < maxb) {
+    const data = __io_read_some(1);
+    if (data.length <= 0) break;
+    parts.push(data[0]);
+    total++;
+    if (data[0] === 10) break;
+  }
+  __store(outPtr, "u64", __fmt_new(Uint8Array.from(parts)));
+  return 0;
+}
+function __io_close(h) {
+  h = Math.trunc(h);
+  return h >= 1 && h <= 3 ? 0 : 2;
+}
+function __io_writev_all(h, base, count, stride) {
+  h = Math.trunc(h); count = Math.trunc(count); stride = Math.trunc(stride);
+  if (h < 1 || h > 3 || stride < 16) return 2;
+  for (let i = 0; i < count; i++) {
+    const off = Math.trunc(base) + i * stride;
+    const pv = __load(off, "ptr");
+    const len = __load(off + 8, "u64");
+    if (h === 2 || h === 3) __io_stream_write(h, __bytes(pv, len));
+  }
+  return 0;
+}
+function __io_writev_pairs(h, base, baseLen, pairs, count) {
+  h = Math.trunc(h); baseLen = Math.trunc(baseLen); count = Math.trunc(count);
+  if (h < 1 || h > 3) return 6;
+  try {
+    const data = __bytes(base, baseLen);
+    for (let i = 0; i < count; i++) {
+      let lo = __load(Math.trunc(pairs) + i * 16, "i64");
+      let hi = __load(Math.trunc(pairs) + i * 16 + 8, "i64");
+      lo = Math.max(0, lo);
+      hi = Math.min(baseLen, hi);
+      if (lo < hi && (h === 2 || h === 3))
+        __io_stream_write(h, data.subarray(lo, hi));
+    }
+    return 0;
+  } catch (e) { return 6; }
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -1683,6 +1790,48 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__fmt_len(%s)" (arg 0))
        | "sa_env_buffer_free" ->
            assign (Printf.sprintf "__env_buffer_free(%s)" (arg 0))
+       | "sa_io_stdin" -> assign "1"
+       | "sa_io_stdout" -> assign "2"
+       | "sa_io_stderr" -> assign "3"
+       | "sa_io_write" ->
+           let out = if List.length argv > 3 then arg 3 else "-1" in
+           assign
+             (Printf.sprintf "__io_write(%s, %s, %s, %s, false)" (arg 0)
+                (arg 1) (arg 2) out)
+       | "sa_io_write_all" ->
+           assign
+             (Printf.sprintf "__io_write(%s, %s, %s, -1, true)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_io_read" ->
+           let out = if List.length argv > 3 then arg 3 else "-1" in
+           assign
+             (Printf.sprintf "__io_read(%s, %s, %s, %s)" (arg 0) (arg 1)
+                (arg 2) out)
+       | "sa_io_read_exact" ->
+           assign
+             (Printf.sprintf "__io_read_exact(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_io_read_line" ->
+           assign
+             (Printf.sprintf "__io_read_line(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_io_buffer_data" ->
+           assign (Printf.sprintf "__fmt_data(%s)" (arg 0))
+       | "sa_io_buffer_len" ->
+           assign (Printf.sprintf "__fmt_len(%s)" (arg 0))
+       | "sa_io_buffer_free" ->
+           assign (Printf.sprintf "__fmt_free(%s)" (arg 0))
+       | "sa_io_close" ->
+           assign (Printf.sprintf "__io_close(%s)" (arg 0))
+       | "sa_io_flush" -> assign "0"
+       | "sa_io_writev_all" ->
+           assign
+             (Printf.sprintf "__io_writev_all(%s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_io_writev_pairs" ->
+           assign
+             (Printf.sprintf "__io_writev_pairs(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -1691,7 +1840,7 @@ let call_js ctx dst func args =
                  ^ "' (js provides print/exit/argv, sa_math_*, sa_fmt_*, \
                     sa_str_*/sa_string_*, sa_parse_float, \
                     sa_unicode_normalize, sa_bytes_buffer_*, sa_time_*, sa_env_*, \
-                    sa_std_last_error, sa_mem_*, \
+                    sa_io_*, sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
 (* One instruction -> JS statement(s).  [jump] maps a label to the

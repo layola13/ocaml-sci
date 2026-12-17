@@ -23733,7 +23733,7 @@ let test_js_e2e () =
       Unix.mkdir base 0o755;
       base
     in
-    let run_node name src format =
+    let run_node ?stdin ?err_path name src format =
       let m = Compile.load_source ~filename:"<test>" src in
       ignore (Compile.verify m);
       let js = Emit_js.emit_js m ~format in
@@ -23743,10 +23743,26 @@ let test_js_e2e () =
       output_string oc js;
       close_out oc;
       let out_path = path ^ ".out" in
+      let stdin_redir =
+        match stdin with
+        | None -> ""
+        | Some data ->
+            let p = path ^ ".stdin" in
+            let oc = open_out_bin p in
+            output_string oc data;
+            close_out oc;
+            " < " ^ Filename.quote p
+      in
+      let err_redir =
+        match err_path with
+        | None -> "2>/dev/null"
+        | Some p -> "2> " ^ Filename.quote p
+      in
       let code =
         Sys.command
-          (Printf.sprintf "node %s > %s 2>/dev/null"
-             (Filename.quote path) (Filename.quote out_path))
+          (Printf.sprintf "node %s%s > %s %s"
+             (Filename.quote path) stdin_redir
+             (Filename.quote out_path) err_redir)
       in
       let ic = open_in_bin out_path in
       let out = really_input_string ic (in_channel_length ic) in
@@ -25065,6 +25081,392 @@ L_E:\n\
     List.iter
       (fun (k, v) -> Unix.putenv k (match v with Some x -> x | None -> ""))
       saved_env;
+    (* io differential: fixed stdin fed to both sides (interp via
+       dup2 onto fd 0, node via redirect); stdout + exit code exact,
+       node stderr asserted exact (interp harness discards stderr).
+       Handle-1 write is node-only below: interp writes fd 1
+       directly, bypassing its stdout callback. *)
+    (try
+       let io_src =
+         "@extern sa_io_stdin() -> u64\n\
+@extern sa_io_stdout() -> u64\n\
+@extern sa_io_stderr() -> u64\n\
+@extern sa_io_write(handle: u64, &buf: ptr, len: u64, &out: ptr) -> i32\n\
+@extern sa_io_write_all(handle: u64, &buf: ptr, len: u64) -> i32\n\
+@extern sa_io_read(handle: u64, &buf: ptr, cap: u64, &out: ptr) -> i32\n\
+@extern sa_io_read_exact(handle: u64, &buf: ptr, len: u64) -> i32\n\
+@extern sa_io_read_line(handle: u64, max: u64, &out: ptr) -> i32\n\
+@extern sa_io_buffer_data(buffer: u64) -> &ptr\n\
+@extern sa_io_buffer_len(buffer: u64) -> u64\n\
+@extern sa_io_buffer_free(^buffer: u64) -> i32\n\
+@extern sa_io_close(handle: u64) -> i32\n\
+@extern sa_io_flush(handle: u64) -> i32\n\
+@extern sa_io_writev_all(handle: u64, &entries: ptr, count: u64, stride: u64) -> i32\n\
+@extern sa_io_writev_pairs(handle: u64, &base: ptr, base_len: u64, &pairs: ptr, count: u64) -> i32\n\
+@const OUT1 = utf8:\"io-out\\n\"\n\
+@const OUT2 = utf8:\"all\\n\"\n\
+@const ERR1 = utf8:\"io-err\\n\"\n\
+@const WV1 = utf8:\"wv-a\"\n\
+@const WV2 = utf8:\"wv-b\\n\"\n\
+@const BASE = utf8:\"hello world\"\n\
+@const NL = utf8:\"\\n\"\n\
+             "
+         ^ prog
+             "@chk(v: i64, want: i64) -> i64:\n\
+L_E:\n\
+    ok = eq v, want\n\
+    !v\n\
+    !want\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@main() -> i32:\n\
+L_E:\n\
+    cnt = 0 as i64\n\
+    slot = alloc 8\n\
+    buf = alloc 64\n\
+    entries = alloc 32\n\
+    pairs = alloc 32\n\
+    h = call @sa_io_stdin()\n\
+    c = call @chk(h, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !h\n\
+    h = call @sa_io_stdout()\n\
+    c = call @chk(h, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !h\n\
+    h = call @sa_io_stderr()\n\
+    c = call @chk(h, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !h\n\
+    v = call @sa_io_write(2, &OUT1, 7, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    w = load slot+0 as u64\n\
+    c = call @chk(w, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !w\n\
+    v = call @sa_io_write_all(2, &OUT2, 4)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_write(9, &OUT1, 7, &slot)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_write_all(0, &OUT2, 4)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_write(99, &OUT1, 7, &slot)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_write(3, &ERR1, 7, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    w = load slot+0 as u64\n\
+    c = call @chk(w, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !w\n\
+    v = call @sa_io_flush(2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_flush(99)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_close(1)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_close(3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_close(0)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_close(4)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_read_line(1, 64, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    h2 = add h, 0\n\
+    n = call @sa_io_buffer_len(h)\n\
+    c = call @chk(n, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    p = call @sa_io_buffer_data(h)\n\
+    call @sa_print_bytes(&p, n)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_io_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    n = call @sa_io_buffer_len(h2)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !n\n\
+    p = call @sa_io_buffer_data(h2)\n\
+    c = call @chk(p, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !h2\n\
+    v = call @sa_io_read(1, &buf, 4, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    w = load slot+0 as u64\n\
+    c = call @chk(w, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !w\n\
+    call @sa_print_bytes(&buf, 4)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    v = call @sa_io_read_exact(1, &buf, 5)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    call @sa_print_bytes(&buf, 5)\n\
+    v = call @sa_io_read(2, &buf, 4, &slot)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_read_exact(3, &buf, 1)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_read_line(2, 8, &slot)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_read_exact(1, &buf, 10)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_read(1, &buf, 4, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    w = load slot+0 as u64\n\
+    c = call @chk(w, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !w\n\
+    v = call @sa_io_read_line(1, 64, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    n = call @sa_io_buffer_len(h)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !n\n\
+    v = call @sa_io_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store entries+0, &WV1 as ptr\n\
+    store entries+8, 4 as u64\n\
+    store entries+16, &WV2 as ptr\n\
+    store entries+24, 5 as u64\n\
+    v = call @sa_io_writev_all(2, &entries, 2, 16)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_writev_all(9, &entries, 2, 16)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_writev_all(2, &entries, 2, 8)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_writev_all(1, &entries, 2, 16)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store pairs+0, 0 as u64\n\
+    store pairs+8, 5 as u64\n\
+    store pairs+16, 6 as u64\n\
+    store pairs+24, 11 as u64\n\
+    v = call @sa_io_writev_pairs(2, &BASE, 11, &pairs, 2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    store pairs+0, -3 as i64\n\
+    store pairs+8, 5 as u64\n\
+    store pairs+16, 8 as u64\n\
+    store pairs+24, 99 as u64\n\
+    v = call @sa_io_writev_pairs(2, &BASE, 11, &pairs, 2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    v = call @sa_io_writev_pairs(9, &BASE, 11, &pairs, 2)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_io_writev_pairs(1, &BASE, 11, &pairs, 2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    n = call @sa_io_buffer_len(99999)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !n\n\
+    p = call @sa_io_buffer_data(99999)\n\
+    c = call @chk(p, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    h = 99999 as u64\n\
+    v = call @sa_io_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    ok = eq cnt, 45\n\
+    !cnt\n\
+    !slot\n\
+    !buf\n\
+    !entries\n\
+    !pairs\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+L_N:\n\
+    !ok\n\
+    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    return 1\n\
+             "
+       in
+       let io_stdin = "line one\nline two\nXYZ" in
+       let (icode, iout) =
+         let m = Compile.load_source ~filename:"<test>" io_src in
+         ignore (Compile.verify m);
+         let path = Filename.concat dir "io.stdin" in
+         let oc = open_out_bin path in
+         output_string oc io_stdin;
+         close_out oc;
+         let out = Buffer.create 256 in
+         let saved = Unix.dup Unix.stdin in
+         let fd = Unix.openfile path [ Unix.O_RDONLY ] 0 in
+         Unix.dup2 fd Unix.stdin;
+         Unix.close fd;
+         let restore () =
+           Unix.dup2 saved Unix.stdin;
+           Unix.close saved
+         in
+         let code =
+           try
+             Interp.run_module m ~argv:[] ~gas_limit:None
+               ~stdout:(Buffer.add_string out) ~stderr:(fun _ -> ())
+           with e -> restore (); raise e
+         in
+         restore ();
+         (code, Buffer.contents out)
+       in
+       let err_path = Filename.concat dir "io.err" in
+       let (ncode, nout) =
+         run_node ~stdin:io_stdin ~err_path "io" io_src `Esm
+       in
+       let nerr =
+         let ic = open_in_bin err_path in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic;
+         s
+       in
+       report "js diff io"
+         (icode = ncode && iout = nout && nerr = "io-err\n")
+         (Printf.sprintf "interp=(%d,[%s]) node=(%d,[%s]) err=[%s]"
+            icode iout ncode nout nerr)
+     with
+     | Trap.Trap_exn r ->
+         report "js diff io" false ("trap " ^ Trap.name r.Trap.trap)
+     | Emit_js.Emit_error msg ->
+         report "js diff io" false ("emit: " ^ msg)
+     | Interp.Runtime_error msg ->
+         report "js diff io" false ("runtime: " ^ msg)
+     | Interp.Panic_exn (c, m) ->
+         report "js diff io" false (Printf.sprintf "panic %d %s" c m));
+    (* handle-1 write goes to stdout, mirroring the interpreter *)
+    (try
+       let src =
+         "@extern sa_io_write(handle: u64, &buf: ptr, len: u64, &out: ptr) -> i32\n\
+          @const VIA1 = utf8:\"via1\\n\"\n"
+         ^ prog
+             "@main() -> i32:\n\
+          L_E:\n\
+              slot = alloc 8\n\
+              v = call @sa_io_write(1, &VIA1, 5, &slot)\n\
+              !v\n\
+              !slot\n\
+              call @sa_print_bytes(&OK_MSG, 3)\n\
+              return 0\n"
+       in
+       let (ncode, nout) = run_node "io_via1" src `Esm in
+       report "js io stdin-handle write" (ncode = 0 && nout = "via1\nok\n")
+         (Printf.sprintf "code=%d out=[%s]" ncode nout)
+     with Emit_js.Emit_error msg ->
+       report "js io stdin-handle write" false ("emit: " ^ msg));
     (* cjs format runs the same hello *)
     (try
        let (_, src) = List.hd cases in
