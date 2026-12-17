@@ -9,6 +9,41 @@ let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.getti
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k
 let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove expiry k
+(* Redis GEO: members live in a zset whose score is the 52-bit geohash
+   (26 bits longitude interleaved with 26 bits latitude). *)
+let geo_lat_min = -85.05112878
+let geo_lat_max = 85.05112878
+let geo_encode lon lat =
+  let scale = 67108864. (* 2^26 *) in
+  let clamp x = max 0L (min 67108863L x) in
+  let lon_off = clamp (Int64.of_float ((lon +. 180.) /. 360. *. scale)) in
+  let lat_off = clamp (Int64.of_float ((lat -. geo_lat_min) /. (geo_lat_max -. geo_lat_min) *. scale)) in
+  let bits = ref 0L in
+  for i = 0 to 25 do
+    let lb = Int64.logand (Int64.shift_right_logical lat_off i) 1L in
+    let ob = Int64.logand (Int64.shift_right_logical lon_off i) 1L in
+    bits := Int64.logor !bits (Int64.shift_left lb (2 * i));
+    bits := Int64.logor !bits (Int64.shift_left ob (2 * i + 1))
+  done;
+  Int64.to_float !bits
+let geo_decode score =
+  let bits = Int64.of_float score in
+  let lat_off = ref 0L and lon_off = ref 0L in
+  for i = 0 to 25 do
+    let lb = Int64.logand (Int64.shift_right_logical bits (2 * i)) 1L in
+    let ob = Int64.logand (Int64.shift_right_logical bits (2 * i + 1)) 1L in
+    lat_off := Int64.logor !lat_off (Int64.shift_left lb i);
+    lon_off := Int64.logor !lon_off (Int64.shift_left ob i)
+  done;
+  let scale = 67108864. in
+  let lon = -180. +. (Int64.to_float !lon_off +. 0.5) /. scale *. 360. in
+  let lat = geo_lat_min +. (Int64.to_float !lat_off +. 0.5) /. scale *. (geo_lat_max -. geo_lat_min) in
+  (lon, lat)
+let geo_dist_m (lon1, lat1) (lon2, lat2) =
+  let rad d = d *. Float.pi /. 180. in
+  let dlat = rad (lat2 -. lat1) and dlon = rad (lon2 -. lon1) in
+  let a = sin (dlat /. 2.) ** 2. +. cos (rad lat1) *. cos (rad lat2) *. sin (dlon /. 2.) ** 2. in
+  6372797.560856 *. 2. *. asin (sqrt a)
 let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
  | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
@@ -368,7 +403,68 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
                 | Some (off, cnt) -> List.mapi (fun i v -> (i, v)) ms
                     |> List.filter (fun (i, _) -> i >= off && (cnt < 0 || i < off + cnt)) |> List.map snd in
               Resp.Array (Some (List.map (fun m -> Resp.Bulk (Some m)) ms)))))
- | "GEOADD"::_, _ -> Resp.Int 1L
- | "GEOPOS"::_, _ -> Resp.Array (Some [])
+ | "GEOADD"::_, _::k::rest ->
+   let rec opts nx xx ch = function
+     | x::r when String.uppercase_ascii x = "NX" -> if xx then None else opts true xx ch r
+     | x::r when String.uppercase_ascii x = "XX" -> if nx then None else opts nx true ch r
+     | x::r when String.uppercase_ascii x = "CH" -> opts nx xx true r
+     | xs -> Some (nx, xx, ch, xs) in
+   (match opts false false false rest with
+    | None -> Resp.Error "ERR syntax error"
+    | Some (_, _, _, []) -> Resp.Error "ERR wrong number of arguments for 'geoadd' command"
+    | Some (nx, xx, ch, triples) ->
+      let rec parse acc = function
+        | [] -> Some (List.rev acc)
+        | lon::lat::m::r ->
+          (match (try Some (float_of_string lon, float_of_string lat) with _ -> None) with
+           | Some (lon, lat) when lon >= -180. && lon <= 180. && lat >= geo_lat_min && lat <= geo_lat_max
+               && classify_float lon <> FP_nan && classify_float lat <> FP_nan ->
+             parse ((lon, lat, m)::acc) r
+           | Some (lon, lat) -> ignore (lon, lat); None
+           | None -> None)
+        | _ -> None in
+      (match parse [] triples with
+       | None -> Resp.Error "ERR invalid longitude,latitude pair"
+       | Some items ->
+         if exists k && not (Hashtbl.mem zsets k) then Resp.Error wrong
+         else
+           let h = match Hashtbl.find_opt zsets k with Some h -> h
+             | None -> let h = Hashtbl.create 16 in Hashtbl.replace zsets k h; h in
+           let added = ref 0 and changed = ref 0 in
+           List.iter (fun (lon, lat, m) ->
+             let score = geo_encode lon lat in
+             match Hashtbl.find_opt h m with
+             | None -> if not xx then (Hashtbl.replace h m score; incr added; incr changed)
+             | Some old -> if not nx && old <> score then (Hashtbl.replace h m score; incr changed)) items;
+           if Hashtbl.length h = 0 then remove_all k;
+           Resp.Int (Int64.of_int (if ch then !changed else !added))))
+ | "GEOPOS"::_, _::k::ms ->
+   if ms = [] then Resp.Error "ERR wrong number of arguments for 'geopos' command"
+   else (match Hashtbl.find_opt zsets k with
+     | None -> if exists k then Resp.Error wrong
+       else Resp.Array (Some (List.map (fun _ -> Resp.Array None) ms))
+     | Some h -> Resp.Array (Some (List.map (fun m ->
+         match Hashtbl.find_opt h m with
+         | None -> Resp.Array None
+         | Some score -> let (lon, lat) = geo_decode score in
+           Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%.17g" lon));
+                             Resp.Bulk (Some (Printf.sprintf "%.17g" lat))])) ms)))
+ | "GEODIST"::_, _::k::m1::m2::rest ->
+   let unit = match List.map String.uppercase_ascii rest with
+     | [] | ["M"] -> Some 1.
+     | ["KM"] -> Some 0.001
+     | ["MI"] -> Some (1. /. 1609.34)
+     | ["FT"] -> Some (1. /. 0.3048)
+     | _ -> None in
+   (match unit with
+    | None -> Resp.Error "ERR unsupported unit provided. please use M, KM, FT, MI"
+    | Some factor ->
+      (match Hashtbl.find_opt zsets k with
+       | None -> if exists k then Resp.Error wrong else Resp.Bulk None
+       | Some h ->
+         (match Hashtbl.find_opt h m1, Hashtbl.find_opt h m2 with
+          | Some s1, Some s2 ->
+            Resp.Bulk (Some (Printf.sprintf "%.4f" (geo_dist_m (geo_decode s1) (geo_decode s2) *. factor)))
+          | _ -> Resp.Bulk None)))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
