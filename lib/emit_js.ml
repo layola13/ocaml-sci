@@ -401,7 +401,23 @@
      [sa_std_process_spawn_bidi]/
      [sa_std_process_spawn_bidi_cwd]/
      [sa_std_process_exec_capture]/
-     [sa_std_process_exec_capture_cwd]:
+     [sa_std_process_exec_capture_cwd]/
+     [sa_std_process_exec_command_ext]/
+     [sa_std_process_run_command_ext]/
+     [sa_std_process_spawn_command_ext]/
+     [sa_std_process_spawn_stream_command_ext]/
+     [sa_std_process_run_command_ext_pidfd]/
+     [sa_std_process_spawn_command_ext_pidfd]/
+     [sa_std_process_spawn_stream_command_ext_pidfd]/
+     [sa_std_process_run_command_ext_uid_gid]/
+     [sa_std_process_spawn_command_ext_uid_gid]/
+     [sa_std_process_spawn_stream_command_ext_uid_gid]/
+     [sa_std_process_run_command_ext_groups]/
+     [sa_std_process_spawn_command_ext_groups]/
+     [sa_std_process_spawn_stream_command_ext_groups]/
+     [sa_std_process_run_command_ext_chroot]/
+     [sa_std_process_spawn_command_ext_chroot]/
+     [sa_std_process_spawn_stream_command_ext_chroot]:
      each child held by a python3 supervisor since node has
      no synchronous waitpid, spawn inheriting stdio, run
      piping stdout/stderr and waiting before storing the
@@ -11645,8 +11661,13 @@ function __pidfd_proc(pf) {
    (Sys.sigterm is -11 and friends), passes positive
    numbers through as OS signals, and maps EINVAL 1 /
    EPERM 4 / ESRCH 6.  Process-group signals are 2
-   while no spawn form here creates a group (pgid -1),
-   as in the interpreter.  pidfd reuses the existing
+   while no group is recorded (pgid -1); the
+   command_ext pgid option records the group (the
+   child's pid for pgid 0, which also setsids, the
+   given value otherwise with no setpgid call, exactly
+   as in the interpreter) and group signals then kill
+   the recorded group (ESRCH 6, swallowed with a reap
+   for kill_process_group).  pidfd reuses the existing
    pidfd handle, into_pidfd detaches it so the next
    pidfd call allocates a fresh one while the old
    mapping stays live; close on a pidfd handle removes
@@ -11685,7 +11706,28 @@ function __pidfd_proc(pf) {
    interpreter's order, with its pipe-buffer deadlock
    profile), waits, stores the raw status as i32 and
    the two outputs as fmt buffer handles, and removes
-   the process handle (still consumed). */
+   the process handle (still consumed).
+   The command_ext family (exec/run/spawn/spawn_stream
+   with cwd/arg0/pgid/setsid options, plus the pidfd,
+   uid_gid, groups and chroot variants; exec takes all
+   options at once) mirrors the interpreter: out slots
+   zeroed before argv is parsed (exec has none), empty
+   argv 1 before any option pointer is read, option
+   strings read only when their has flag is set (null
+   with positive length 6), and the supervisor child
+   applies setsid (or pgid 0), setgroups, setgid,
+   setuid, chroot + chdir /, chdir cwd in that order
+   before execvpe with arg0 substituted, setup errors
+   reporting through the same error pipe.  exec waits,
+   removes the process handle and returns the exit
+   code; run pipes and waits before storing the
+   handle; spawn inherits; spawn_stream stores the
+   stdout/stderr stream handles after the process
+   handle (the pidfd variant allocates its pidfd
+   handle in between).  An empty arg0 (or any empty
+   argv element) execs through ctypes, since python's
+   execvpe rejects empty elements where the
+   interpreter's execve accepts them. */
 const __PROC_HELPER = [
   "import base64,errno,os",
   "def send(s):",
@@ -11710,6 +11752,15 @@ const __PROC_HELPER = [
   "    if eno==22:",
   "        return 1",
   "    return 6",
+  "def execvpe_ct(prog,argv):",
+  "    import ctypes",
+  "    libc=ctypes.CDLL(None,use_errno=True)",
+  "    cargv=(ctypes.c_char_p*(len(argv)+1))(*argv,None)",
+  "    envb=[k+b'='+v for k,v in os.environb.items()]",
+  "    cenvp=(ctypes.c_char_p*(len(envb)+1))(*envb,None)",
+  "    libc.execvpe(prog,cargv,cenvp)",
+  "    eno=ctypes.get_errno()",
+  "    raise OSError(eno,os.strerror(eno))",
   "pid=-1",
   "in_r=-1",
   "out_r=-1",
@@ -11721,10 +11772,27 @@ const __PROC_HELPER = [
   "        break",
   "    cmd=parts[0]",
   "    try:",
-  "        if cmd=='spawn':",
+  "        if cmd=='spawn' or cmd=='spawnx':",
   "            mode=int(parts[1])",
   "            cwd=None if parts[2]=='-' else (b'' if parts[2]=='+' else unb64(parts[2]))",
-  "            argv=[unb64(x) for x in parts[3:]]",
+  "            if cmd=='spawn':",
+  "                arg0=None",
+  "                pgid=None",
+  "                setsid=False",
+  "                uid=None",
+  "                gid=None",
+  "                groups=None",
+  "                chroot=None",
+  "                argv=[unb64(x) for x in parts[3:]]",
+  "            else:",
+  "                arg0=None if parts[3]=='-' else (b'' if parts[3]=='+' else unb64(parts[3]))",
+  "                pgid=None if parts[4]=='-' else int(parts[4])",
+  "                setsid=parts[5]=='1'",
+  "                uid=None if parts[6]=='-' else int(parts[6])",
+  "                gid=None if parts[7]=='-' else int(parts[7])",
+  "                groups=None if parts[8]=='-' else ([] if parts[8]=='+' else [int(x) for x in parts[8].split(',')])",
+  "                chroot=None if parts[9]=='-' else (b'' if parts[9]=='+' else unb64(parts[9]))",
+  "                argv=[unb64(x) for x in parts[10:]]",
   "            if mode==2:",
   "                in_r,in_w=os.pipe()",
   "            if mode>=1:",
@@ -11751,13 +11819,28 @@ const __PROC_HELPER = [
   "                            os.close(out_w)",
   "                        if err_w>2:",
   "                            os.close(err_w)",
+  "                    if setsid or (pgid is not None and pgid==0):",
+  "                        os.setsid()",
+  "                    if groups is not None:",
+  "                        os.setgroups(groups)",
+  "                    if gid is not None:",
+  "                        os.setgid(gid)",
+  "                    if uid is not None:",
+  "                        os.setuid(uid)",
+  "                    if chroot is not None:",
+  "                        os.chroot(chroot)",
+  "                        os.chdir(b'/')",
   "                    if cwd is not None:",
   "                        if cwd==b'':",
   "                            raise OSError(2,'empty cwd')",
   "                        os.chdir(cwd)",
   "                    if argv[0]==b'':",
   "                        raise OSError(2,'empty argv0')",
-  "                    os.execvpe(argv[0],argv,os.environ)",
+  "                    child_argv=argv if arg0 is None else [arg0]+argv[1:]",
+  "                    try:",
+  "                        os.execvpe(argv[0],child_argv,os.environ)",
+  "                    except ValueError:",
+  "                        execvpe_ct(argv[0],child_argv)",
   "                except OSError as e:",
   "                    try:",
   "                        os.write(xerr_w,bytes([e.errno&0xff]))",
@@ -11907,7 +11990,11 @@ function __proc_parse_cwd(cwdPtr, cwdLen) {
     throw new Error("sa-js: cwd is null");
   return __proc_cstr(__bytes(cwdPtr, cwdLen));
 }
-function __proc_spawn_core(argvB, cwdB, hasCwd, mode) {
+function __proc_tok(bytes) {
+  if (bytes === null) return "-";
+  return bytes.length === 0 ? "+" : __proc_b64(bytes);
+}
+function __proc_spawn_core(argvB, cwdB, hasCwd, mode, opts) {
   const cp = __node_cp();
   if (!cp || !cp.spawn || !__node_fs()) return { rc: 6 };
   let child;
@@ -11928,10 +12015,22 @@ function __proc_spawn_core(argvB, cwdB, hasCwd, mode) {
                pipesClosed: false, streamRefs: [0, 0, 0],
                origClosed: [false, false, false],
                sess: { child: child, fd: fd, buf: "" } };
-  const resp = __proc_cmd(st,
-    "spawn " + mode + " "
-    + (hasCwd ? (cwdB.length === 0 ? "+" : __proc_b64(cwdB)) : "-") + " "
-    + argvB.map(__proc_b64).join(" "));
+  const resp = __proc_cmd(st, opts
+    ? "spawnx " + mode + " "
+      + (hasCwd ? (cwdB.length === 0 ? "+" : __proc_b64(cwdB)) : "-") + " "
+      + __proc_tok(opts.arg0) + " "
+      + (opts.pgid === null ? "-" : String(opts.pgid)) + " "
+      + (opts.setsid ? "1" : "0") + " "
+      + (opts.uid === null ? "-" : String(opts.uid >>> 0)) + " "
+      + (opts.gid === null ? "-" : String(opts.gid >>> 0)) + " "
+      + (opts.groups === null ? "-"
+         : opts.groups.length === 0 ? "+"
+         : opts.groups.join(",")) + " "
+      + __proc_tok(opts.chroot) + " "
+      + argvB.map(__proc_b64).join(" ")
+    : "spawn " + mode + " "
+      + (hasCwd ? (cwdB.length === 0 ? "+" : __proc_b64(cwdB)) : "-") + " "
+      + argvB.map(__proc_b64).join(" "));
   if (!resp || resp === "err") {
     try { child.kill(); } catch (e) {}
     return { rc: 6 };
@@ -11942,8 +12041,15 @@ function __proc_spawn_core(argvB, cwdB, hasCwd, mode) {
     return { rc: parseInt(parts[1], 10) || 6 };
   }
   st.pid = parseInt(parts[1], 10);
+  if (opts && opts.pgid !== null)
+    st.pgid = opts.pgid === 0 ? st.pid : opts.pgid;
   const h = __fs_next++;
   __procs.set(h, st);
+  if (opts && opts.pidfd) {
+    const pf = __fs_next++;
+    __pidfds.set(pf, h);
+    st.pidfd = pf;
+  }
   return { rc: 0, h: h, st: st };
 }
 function __proc_spawn(argv, alen, cwdPtr, cwdLen, hasCwd, mode, out, runWait) {
@@ -12031,6 +12137,91 @@ function __proc_exec_capture(argv, alen, cwdPtr, cwdLen, hasCwd,
     const fs = __node_fs();
     if (fs) { try { fs.closeSync(r.st.sess.fd); } catch (e) {} }
     r.st.sess = null;
+  }
+  return 0;
+}
+function __proc_parse_groups(gptr, gcount) {
+  gcount = Math.trunc(gcount);
+  if (gcount <= 0) return [];
+  gptr = Math.trunc(gptr);
+  if (gptr === 0) throw new Error("sa-js: groups is null");
+  const out = [];
+  for (let i = 0; i < gcount; i++)
+    out.push(Math.trunc(__load(gptr + i * 4, "u32")) >>> 0);
+  return out;
+}
+function __proc_command_ext(kind, variant, ...a) {
+  const outBase = variant === 1 ? 12
+    : variant === 2 ? 15
+    : variant === 3 || variant === 4 ? 14 : 11;
+  if (kind !== "exec") {
+    __store_out(a[outBase], "u64", 0);
+    if (kind === "stream") {
+      __store_out(a[outBase + 1], "u64", 0);
+      __store_out(a[outBase + 2], "u64", 0);
+    }
+  }
+  let argvB;
+  try { argvB = __proc_parse_argv(a[0], a[1]); }
+  catch (e) { return 6; }
+  if (argvB.length === 0) return 1;
+  const opts = { arg0: null, pgid: null, setsid: false,
+                 uid: null, gid: null, groups: null,
+                 chroot: null, pidfd: false };
+  let cwdB = null, hasCwd = false;
+  try {
+    if (Math.trunc(a[4]) !== 0) {
+      hasCwd = true;
+      cwdB = __proc_parse_cwd(a[2], a[3]);
+    }
+    if (Math.trunc(a[7]) !== 0)
+      opts.arg0 = __proc_parse_cwd(a[5], a[6]);
+    if (Math.trunc(a[9]) !== 0)
+      opts.pgid = Math.trunc(a[8]);
+    opts.setsid = Math.trunc(a[10]) !== 0;
+    if (variant === 1) {
+      opts.pidfd = Math.trunc(a[11]) !== 0;
+    } else if (variant === 2) {
+      if (Math.trunc(a[12]) !== 0) opts.uid = Math.trunc(a[11]);
+      if (Math.trunc(a[14]) !== 0) opts.gid = Math.trunc(a[13]);
+    } else if (variant === 3) {
+      if (Math.trunc(a[13]) !== 0)
+        opts.groups = __proc_parse_groups(a[11], a[12]);
+    } else if (variant === 4) {
+      if (Math.trunc(a[13]) !== 0)
+        opts.chroot = __proc_parse_cwd(a[11], a[12]);
+    } else if (variant === 5) {
+      if (Math.trunc(a[12]) !== 0) opts.uid = Math.trunc(a[11]);
+      if (Math.trunc(a[14]) !== 0) opts.gid = Math.trunc(a[13]);
+      if (Math.trunc(a[17]) !== 0)
+        opts.groups = __proc_parse_groups(a[15], a[16]);
+      if (Math.trunc(a[20]) !== 0)
+        opts.chroot = __proc_parse_cwd(a[18], a[19]);
+    }
+  } catch (e) { return 6; }
+  const mode = kind === "run" || kind === "stream" ? 1 : 0;
+  const r = __proc_spawn_core(argvB, cwdB, hasCwd, mode, opts);
+  if (r.rc !== 0) return r.rc;
+  if (kind === "exec") {
+    const raw = __proc_do_wait(r.st);
+    __procs.delete(r.h);
+    r.st.pipesClosed = true;
+    __proc_cmd(r.st, "close");
+    if (r.st.sess) {
+      const fs = __node_fs();
+      if (fs) { try { fs.closeSync(r.st.sess.fd); } catch (e) {} }
+      r.st.sess = null;
+    }
+    if (raw < 0) return 6;
+    return __proc_exit_code(raw);
+  }
+  if (kind === "run" && __proc_do_wait(r.st) < 0) return 6;
+  __store_out(a[outBase], "u64", r.h);
+  if (kind === "stream") {
+    __store_out(a[outBase + 1], "u64",
+      __proc_stream_alloc(r.st, 0, true));
+    __store_out(a[outBase + 2], "u64",
+      __proc_stream_alloc(r.st, 1, true));
   }
   return 0;
 }
@@ -12190,7 +12381,22 @@ function __proc_group_signal(h, signum, killGroup) {
   const st = __procs.get(Math.trunc(h));
   if (!st) return 2;
   if (st.pgid < 0) return 2;
-  return 6;
+  signum = Math.trunc(signum);
+  const osSig = signum < 0 ? __OCAML_SIG[String(signum)] : signum;
+  if (osSig === undefined) return 1;
+  try {
+    process.kill(-st.pgid, osSig);
+  } catch (e) {
+    if (killGroup && e && e.code === "ESRCH") {
+      __proc_do_wait(st);
+      return 0;
+    }
+    if (e && e.code === "EINVAL") return 1;
+    if (e && e.code === "EPERM") return 4;
+    return 6;
+  }
+  if (killGroup) __proc_do_wait(st);
+  return 0;
 }
 function __proc_child_id(h, out) {
   __store_out(out, "u32", 0);
@@ -15230,6 +15436,70 @@ let call_js ctx dst func args =
              (Printf.sprintf
                 "__proc_exec_capture(%s, %s, %s, %s, true, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_std_process_exec_command_ext" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"exec\", 5, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_run_command_ext" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"run\", 0, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_spawn_command_ext" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"spawn\", 0, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_spawn_stream_command_ext" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"stream\", 0, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_run_command_ext_pidfd" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"run\", 1, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_spawn_command_ext_pidfd" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"spawn\", 1, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_spawn_stream_command_ext_pidfd" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"stream\", 1, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_run_command_ext_uid_gid" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"run\", 2, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_spawn_command_ext_uid_gid" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"spawn\", 2, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_spawn_stream_command_ext_uid_gid" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"stream\", 2, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_run_command_ext_groups" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"run\", 3, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_spawn_command_ext_groups" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"spawn\", 3, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_spawn_stream_command_ext_groups" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"stream\", 3, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_run_command_ext_chroot" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"run\", 4, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_spawn_command_ext_chroot" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"spawn\", 4, %s)"
+                (String.concat ", " argv))
+       | "sa_std_process_spawn_stream_command_ext_chroot" ->
+           assign
+             (Printf.sprintf "__proc_command_ext(\"stream\", 4, %s)"
+                (String.concat ", " argv))
        | "sa_std_process_child_id" ->
            assign
              (Printf.sprintf "__proc_child_id(%s, %s)"
