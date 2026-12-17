@@ -15,6 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 PROFILE = r"""
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
 const [helloPath, bigPath] = process.argv.slice(2);
 const med = (xs) => xs.sort((a, b) => a - b)[xs.length >> 1];
 async function timed(label, fn, reps = 30) {
@@ -23,6 +24,17 @@ async function timed(label, fn, reps = 30) {
     const t = performance.now(); await fn(); xs.push(performance.now() - t);
   }
   console.log(`${label}\t${med(xs).toFixed(3)}`);
+}
+// parse-only cost of each host script (unit 25: after the unit 18
+// lazy net load, wasm_run's own parse is the largest controllable
+// slice of the remaining ~1.4ms host overhead)
+for (const [label, path] of [["wasm_run", process.env.WASM_RUN],
+                             ["net_host", process.env.NET_HOST],
+                             ["host_ext", process.env.HOST_EXT]]) {
+  if (!path) continue;
+  const src = readFileSync(path, "utf8");
+  console.log(`parse_${label}_bytes\t${src.length}`);
+  await timed(`parse_${label}`, () => new vm.SourceTextModule(src), 50);
 }
 // first dynamic import of the net host (parse + eval, 4754 lines)
 let t = performance.now();
@@ -89,11 +101,35 @@ def main():
     }
     for k, (m, mn) in external(cases, a.reps).items():
         print(f"ext_{k}\tmedian {m:.1f}ms min {mn:.1f}ms")
+    # unit 25: V8 compile cache (NODE_COMPILE_CACHE) on the same
+    # hello, warmed once, ABAB against the plain run
+    cc_dir = os.path.join(tempfile.gettempdir(), "wasm_node_ccache")
+    cc_env = dict(os.environ, NODE_COMPILE_CACHE=cc_dir)
+    subprocess.run(["node", "tools/wasm_run.mjs", hello], cwd=ROOT,
+                   env=cc_env, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+    times = {"plain": [], "ccache": []}
+    for r in range(a.reps + 2):
+        for k, env in [("plain", None), ("ccache", cc_env)]:
+            t = time.perf_counter()
+            subprocess.run(["node", "tools/wasm_run.mjs", hello],
+                           cwd=ROOT, env=env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            if r >= 2:
+                times[k].append((time.perf_counter() - t) * 1000)
+    for k, v in times.items():
+        print(f"ext_hello_{k}\tmedian {statistics.median(v):.1f}ms "
+              f"min {min(v):.1f}ms")
     with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
         f.write(PROFILE); prof = f.name
     env = dict(os.environ,
-               NET_HOST=os.path.join(ROOT, "tools/wasm_net_host.mjs"))
-    out = subprocess.run(["node", prof, hello, a.big], cwd=ROOT, env=env,
+               NET_HOST=os.path.join(ROOT, "tools/wasm_net_host.mjs"),
+               WASM_RUN=os.path.join(ROOT, "tools/wasm_run.mjs"))
+    ext = os.path.join(ROOT, "tools/wasm_host_ext.mjs")
+    if os.path.exists(ext):
+        env["HOST_EXT"] = ext
+    out = subprocess.run(["node", "--experimental-vm-modules", prof,
+                          hello, a.big], cwd=ROOT, env=env,
                          capture_output=True, text=True)
     sys.stdout.write(out.stdout)
     if out.returncode:
