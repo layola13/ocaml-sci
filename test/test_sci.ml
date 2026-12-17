@@ -66025,6 +66025,1926 @@ L_E:
     call @sa_print_bytes(&OK_MSG, 3)
     return 0
 |}) 172 "";
+  (* F-class task/thread/sync/chan/coop whole-family expansion
+     (muse 61117 order 8): all 51 names mirrored from
+     lib/interp.ml synchronous model (spawn runs the entry to
+     completion now, join/yield/wait return 0, zero -lpthread);
+     handles from the shared next_handle counter (base 100000).
+     Differential vs interpreter (sources hand-verified via
+     sa run ok): core_task_spawn (76 checks) spawn/supervised/
+     monitor/detach/current/live/trap/net_wait/sleep/coop/
+     pthread shapes and handle numbering; core_task_chan_sync
+     (193 checks) chan queue/cap/close/destroy/select incl.
+     auto-create on unknown handle, mutex/waitgroup/rwlock/once
+     state machines and destroy; core_task_thread (23 checks)
+     thread-local cells, current id, pthread_t conversion;
+     core_task_chan_panic exit 237 = 128 + (109 & 127) send on
+     closed channel.  pid values pin shape only. *)
+  run_case "core_task_spawn" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+
+@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32
+@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32
+@extern sa_task_detach(handle: u64) -> i32
+@extern sa_task_current(&out_handle: ptr) -> i32
+@extern sa_task_live_count(&out_count: ptr) -> i32
+@extern sa_task_deadlock_guard_arm() -> i32
+@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32
+@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32
+@extern sa_task_net_wait(handle: u64, interest: i64, timeout_ns: i64, &out_ready: ptr) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_task_join(handle: u64) -> i32
+@extern sa_task_yield() -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_coop_take_result(&out: ptr) -> i32
+@extern sa_coop_finish() -> i32
+@extern sa_coop_run_main(*entry: ptr, arg: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern pthread_spawn_detached(*entry: ptr, arg: ptr) -> i32
+@extern pthread_drop(handle: i64) -> void
+@extern sa_pthread_join(handle: i64, *out: ptr) -> i32
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+
+@const W_VT = vtable { call = @worker }
+@worker(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 42
+    store arg+0, v2 as i64
+    !v
+    !v2
+    !arg
+    return
+
+@const W2_VT = vtable { call = @worker2 }
+@worker2(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 8
+    cell2 = alloc 8
+    zcell = alloc 8
+    out = alloc 16
+    closed = alloc 8
+    store cell+0, 0 as i64
+    store cell2+0, 10 as i64
+    store zcell+0, 0 as i64
+    vt = &W_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    vt2 = &W2_VT
+    fncell2 = load vt2+0 as ptr
+    raw2 = *fncell2
+    safe2 = assume_safe raw2
+    st = call @sa_task_spawn(*safe, cell, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    h1 = load slot+0 as u64
+    c = call @chk(h1, 100000)
+    cnt = add cnt, c
+    !c
+    v = load cell+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_task_spawn_supervised(*safe, cell, *safe, *cell, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    h2 = load slot+0 as u64
+    c = call @chk(h2, 100001)
+    cnt = add cnt, c
+    !c
+    v = load cell+0 as i64
+    c = call @chk(v, 84)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    st = call @sa_task_spawn(*zcell, cell, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load cell+0 as i64
+    c = call @chk(v, 84)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_task_monitor(h1, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    mch = load slot+0 as u64
+    c = call @chk(mch, 100002)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(mch, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load out+0 as i64
+    c = call @chk(v, 100000)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_recv(mch, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load out+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_task_monitor(h1, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as u64
+    c = call @chk(v, 100003)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_task_detach(h1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_task_detach(h1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_task_monitor(h1, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_task_detach(h2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_task_detach(999999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    store slot+0, 99 as i64
+    st = call @sa_task_current(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    st = call @sa_task_live_count(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_task_deadlock_guard_arm()
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    store slot+0, 55 as i64
+    st = call @sa_task_trap_info(h2, &slot, &out, &closed)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_task_join(999999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_task_join(h2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_task_yield()
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_task_sleep_ns(1000000)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_task_sleep_ns(0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_task_sleep_ms(1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_task_sleep_ms(18446744073710)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    !st
+    store slot+0, -1 as i64
+    st = call @sa_task_net_wait(9999, 0, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, -1 as i64
+    st = call @sa_task_net_wait(9999, 8, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_task_net_wait(9999, 7, 0, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    neg = sub 0, 1
+    st = call @sa_task_net_wait(9999, neg, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    !st
+    !neg
+    st = call @sa_task_net_wait(9999, 3, 100, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    store slot+0, -1 as i64
+    st = call @sa_coop_take_result(&slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_coop_finish()
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_coop_run_main(*safe, cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load cell+0 as i64
+    c = call @chk(v, 126)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_coop_run_main(*zcell, cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load cell+0 as i64
+    c = call @chk(v, 126)
+    cnt = add cnt, c
+    !c
+    !v
+    ph = call @pthread_spawn(*safe2, *cell2)
+    c = call @chk(ph, 100004)
+    cnt = add cnt, c
+    !c
+    v = load cell2+0 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    st = call @sa_pthread_join(ph, *slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, -1 as i64
+    st = call @sa_thread_raw_pthread_join(ph, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967281)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_thread_raw_pthread_join(ph, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_thread_raw_pthread_join(0, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    ph2 = call @pthread_spawn(*zcell, *cell2)
+    c = call @chk(ph2, 100005)
+    cnt = add cnt, c
+    !c
+    v = load cell2+0 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_thread_raw_pthread_join(ph2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @pthread_spawn_detached(*safe, cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load cell+0 as i64
+    c = call @chk(v, 168)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @pthread_spawn_detached(*zcell, cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load cell+0 as i64
+    c = call @chk(v, 168)
+    cnt = add cnt, c
+    !c
+    !v
+    call @pthread_drop(ph)
+    call @pthread_drop(0)
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_spawn(*safe, cell, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as u64
+    c = call @chk(v, 100006)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load cell+0 as i64
+    c = call @chk(v, 210)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 76
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    !safe2
+    !raw2
+    !fncell2
+    !vt2
+    !safe
+    !raw
+    !fncell
+    !vt
+    !ph2
+    !ph
+    !mch
+    !h2
+    !h1
+    !closed
+    !out
+    !zcell
+    !cell2
+    !cell
+    !slot
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    !safe2
+    !raw2
+    !fncell2
+    !vt2
+    !safe
+    !raw
+    !fncell
+    !vt
+    !ph2
+    !ph
+    !mch
+    !h2
+    !h1
+    !closed
+    !out
+    !zcell
+    !cell2
+    !cell
+    !slot
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_task_chan_sync" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+
+@extern sa_chan_make(capacity: u32, &out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, *value: ptr) -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@extern sa_chan_select(cases: ptr, ops: ptr, slots: ptr, count: i64, has_default: i64, timeout_ns: i64, &out_index: ptr, &out_closed: ptr) -> i64
+@extern sa_sync_mutex_new(&out_handle: ptr) -> i32
+@extern sa_sync_mutex_lock(handle: u64) -> i32
+@extern sa_sync_mutex_unlock(handle: u64) -> i32
+@extern sa_sync_mutex_try_lock(handle: u64, &out_acquired: ptr) -> i32
+@extern sa_sync_waitgroup_new(&out_handle: ptr) -> i32
+@extern sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32
+@extern sa_sync_waitgroup_done(handle: u64) -> i32
+@extern sa_sync_waitgroup_wait(handle: u64) -> i32
+@extern sa_sync_rwlock_new(&out_handle: ptr) -> i32
+@extern sa_sync_rwlock_rlock(handle: u64) -> i32
+@extern sa_sync_rwlock_runlock(handle: u64) -> i32
+@extern sa_sync_rwlock_lock(handle: u64) -> i32
+@extern sa_sync_rwlock_unlock(handle: u64) -> i32
+@extern sa_sync_once_new(&out_handle: ptr) -> i32
+@extern sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32
+@extern sa_sync_destroy(handle: u64) -> i32
+
+@const W_VT = vtable { call = @worker }
+@worker(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 42
+    store arg+0, v2 as i64
+    !v
+    !v2
+    !arg
+    return
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 8
+    zcell = alloc 8
+    val = alloc 16
+    out = alloc 16
+    closed = alloc 8
+    cases = alloc 16
+    ops = alloc 8
+    slots = alloc 32
+    store cell+0, 0 as i64
+    store zcell+0, 0 as i64
+    vt = &W_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    st = call @sa_chan_make(4, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    ch = load slot+0 as u64
+    c = call @chk(ch, 100000)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_cap(ch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_len(ch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store val+0, 11 as i64
+    store val+8, 22 as i64
+    st = call @sa_chan_send(ch, *val)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    store val+0, 33 as i64
+    store val+8, 44 as i64
+    st = call @sa_chan_send(ch, *val)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_len(ch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    store val+0, 1 as i64
+    store val+8, 1 as i64
+    st = call @sa_chan_send(ch, *val)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    store val+0, 2 as i64
+    store val+8, 2 as i64
+    st = call @sa_chan_send(ch, *val)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    store val+0, 3 as i64
+    store val+8, 3 as i64
+    st = call @sa_chan_send(ch, *val)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_len(ch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_recv(ch, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load out+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+8 as i64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_len(ch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_close(ch)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_close(ch)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_recv(ch, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load out+0 as i64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+8 as i64
+    c = call @chk(v, 44)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_destroy(ch)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_destroy(ch)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_close(ch)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    store slot+0, 55 as i64
+    st = call @sa_chan_len(ch, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 55 as i64
+    st = call @sa_chan_cap(ch, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_make(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    ch2 = load slot+0 as u64
+    c = call @chk(ch2, 100001)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_cap(ch2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_recv(ch2, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load out+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store val+0, 7 as i64
+    store val+8, 8 as i64
+    st = call @sa_chan_send(ch2, *val)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_recv(ch2, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load out+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+8 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 55 as i64
+    st = call @sa_chan_len(555, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 55 as i64
+    st = call @sa_chan_cap(555, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_destroy(555)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_close(555)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_destroy(0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_close(0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    !st
+    store val+0, 9 as i64
+    store val+8, 10 as i64
+    st = call @sa_chan_send(555, *val)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_len(555, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 55 as i64
+    st = call @sa_chan_cap(555, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_recv(555, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load out+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+8 as i64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_destroy(555)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_recv(556, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load out+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_len(556, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 55 as i64
+    st = call @sa_chan_cap(556, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_destroy(556)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_make(2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    cha = load slot+0 as u64
+    c = call @chk(cha, 100002)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_make(2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    chb = load slot+0 as u64
+    c = call @chk(chb, 100003)
+    cnt = add cnt, c
+    !c
+    store val+0, 70 as i64
+    store val+8, 71 as i64
+    st = call @sa_chan_send(chb, *val)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    store cases+0, cha as u64
+    store cases+8, chb as u64
+    store ops+0, 0 as u32
+    store ops+4, 0 as u32
+    store slots+0, 111 as i64
+    store slots+8, 222 as i64
+    store closed+0, 66 as i64
+    st = call @sa_chan_select(cases, ops, slots, 2, 0, 0, &slot, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slots+0 as i64
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slots+16 as i64
+    c = call @chk(v, 70)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slots+24 as i64
+    c = call @chk(v, 71)
+    cnt = add cnt, c
+    !c
+    !v
+    store closed+0, 66 as i64
+    st = call @sa_chan_select(cases, ops, slots, 2, 1, 0, &slot, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 55 as i64
+    st = call @sa_chan_select(cases, ops, slots, 2, 0, 0, &slot, &closed)
+    c = call @chk(st, 1073741824)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    store val+0, 1 as i64
+    store val+8, 2 as i64
+    st = call @sa_chan_send(cha, *val)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    store val+0, 3 as i64
+    store val+8, 4 as i64
+    st = call @sa_chan_send(chb, *val)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_select(cases, ops, slots, 2, 0, 0, &slot, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slots+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_recv(chb, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load out+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+8 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store ops+0, 1 as u32
+    store slots+0, 80 as i64
+    store slots+8, 81 as i64
+    st = call @sa_chan_select(cases, ops, slots, 1, 0, 0, &slot, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_len(cha, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_recv(cha, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load out+0 as i64
+    c = call @chk(v, 80)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+8 as i64
+    c = call @chk(v, 81)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_close(cha)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    store slots+0, 90 as i64
+    store slots+8, 91 as i64
+    st = call @sa_chan_select(cases, ops, slots, 1, 0, 0, &slot, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_len(cha, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_recv(cha, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load out+0 as i64
+    c = call @chk(v, 90)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+8 as i64
+    c = call @chk(v, 91)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load closed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_select(cases, ops, slots, 0, 1, 0, &slot, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    store cases+0, 777 as u64
+    store ops+0, 0 as u32
+    st = call @sa_chan_select(cases, ops, slots, 1, 1, 0, &slot, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_len(777, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 55 as i64
+    st = call @sa_chan_cap(777, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_destroy(777)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_destroy(cha)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_destroy(chb)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_chan_destroy(ch2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_mutex_new(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    m = load slot+0 as u64
+    c = call @chk(m, 100004)
+    cnt = add cnt, c
+    !c
+    store slot+0, -1 as i64
+    st = call @sa_sync_mutex_try_lock(m, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_sync_mutex_try_lock(m, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_sync_mutex_unlock(m)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_mutex_try_lock(m, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_sync_mutex_lock(m)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_mutex_unlock(m)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_mutex_lock(888)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_mutex_try_lock(888, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_sync_mutex_unlock(888)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_mutex_try_lock(888, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_sync_waitgroup_new(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    wg = load slot+0 as u64
+    c = call @chk(wg, 100005)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_waitgroup_add(wg, 3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_waitgroup_done(wg)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_waitgroup_done(wg)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    neg = sub 0, 5
+    st = call @sa_sync_waitgroup_add(wg, neg)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    !neg
+    st = call @sa_sync_waitgroup_wait(wg)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_waitgroup_add(889, 2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_waitgroup_done(889)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_waitgroup_done(890)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_waitgroup_wait(890)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_new(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    rw = load slot+0 as u64
+    c = call @chk(rw, 100006)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_rwlock_rlock(rw)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_rlock(rw)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_runlock(rw)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_lock(rw)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_rlock(rw)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_runlock(rw)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_unlock(rw)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_rlock(rw)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_runlock(rw)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_runlock(rw)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_rlock(891)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_runlock(891)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_lock(891)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_rwlock_unlock(891)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_once_new(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    oc = load slot+0 as u64
+    c = call @chk(oc, 100007)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_once_do(oc, *safe, cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load cell+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_sync_once_do(oc, *safe, cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load cell+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_sync_once_new(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    oc2 = load slot+0 as u64
+    c = call @chk(oc2, 100008)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_once_do(oc2, *zcell, cell)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_once_do(oc2, *safe, cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load cell+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_sync_once_do(892, *safe, cell)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_destroy(m)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_destroy(m)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_destroy(0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_destroy(wg)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_destroy(rw)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_destroy(oc)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_destroy(oc2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_destroy(888)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_destroy(889)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_sync_destroy(999)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    !st
+    done = eq cnt, 193
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    !safe
+    !raw
+    !fncell
+    !vt
+    !oc2
+    !oc
+    !rw
+    !wg
+    !m
+    !chb
+    !cha
+    !ch2
+    !ch
+    !slots
+    !ops
+    !cases
+    !closed
+    !out
+    !val
+    !zcell
+    !cell
+    !slot
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    !safe
+    !raw
+    !fncell
+    !vt
+    !oc2
+    !oc
+    !rw
+    !wg
+    !m
+    !chb
+    !cha
+    !ch2
+    !ch
+    !slots
+    !ops
+    !cases
+    !closed
+    !out
+    !val
+    !zcell
+    !cell
+    !slot
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_task_thread" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+
+@extern sa_thread_local_supported(out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i32
+@extern sa_thread_as_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_into_pthread_t(handle: u64, &out: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+
+@const W2_VT = vtable { call = @worker2 }
+@worker2(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell2 = alloc 8
+    zp = 0
+    store cell2+0, 10 as i64
+    vt2 = &W2_VT
+    fncell2 = load vt2+0 as ptr
+    raw2 = *fncell2
+    safe2 = assume_safe raw2
+    store slot+0, -1 as i64
+    st = call @sa_thread_local_supported(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_thread_local_supported(zp)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    !st
+    p1 = call @sa_thread_local_slot(7)
+    store p1+0, 123 as i64
+    p2 = call @sa_thread_local_slot(7)
+    same = eq p1, p2
+    c = call @chk(same, 1)
+    cnt = add cnt, c
+    !c
+    !same
+    v = load p2+0 as i64
+    c = call @chk(v, 123)
+    cnt = add cnt, c
+    !c
+    !v
+    p3 = call @sa_thread_local_slot(8)
+    v = load p3+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    neg = sub 0, 1
+    p4 = call @sa_thread_local_slot(neg)
+    !neg
+    v = load p4+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store p4+0, 9 as i64
+    neg2 = sub 0, 1
+    p5 = call @sa_thread_local_slot(neg2)
+    !neg2
+    v = load p5+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p6 = call @sa_thread_local_slot(7)
+    v = load p6+0 as i64
+    c = call @chk(v, 123)
+    cnt = add cnt, c
+    !c
+    !v
+    pid1 = call @sa_thread_current_id()
+    c = call @chkne(pid1, 0)
+    cnt = add cnt, c
+    !c
+    pid2 = call @sa_thread_current_id()
+    same2 = eq pid1, pid2
+    c = call @chk(same2, 1)
+    cnt = add cnt, c
+    !c
+    !same2
+    !pid2
+    !pid1
+    st = call @sa_thread_yield_now()
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_thread_as_pthread_t(100000, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 100000)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 55 as i64
+    st = call @sa_thread_as_pthread_t(0, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_thread_into_pthread_t(777, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_thread_into_pthread_t(0, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    ph = call @pthread_spawn(*safe2, *cell2)
+    c = call @chk(ph, 100000)
+    cnt = add cnt, c
+    !c
+    store slot+0, -1 as i64
+    st = call @sa_thread_raw_pthread_join(ph, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967281)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 23
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    !ph
+    !p6
+    !p5
+    !p4
+    !p3
+    !p2
+    !p1
+    !safe2
+    !raw2
+    !fncell2
+    !vt2
+    !zp
+    !cell2
+    !slot
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    !ph
+    !p6
+    !p5
+    !p4
+    !p3
+    !p2
+    !p1
+    !safe2
+    !raw2
+    !fncell2
+    !vt2
+    !zp
+    !cell2
+    !slot
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_task_chan_panic" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_chan_make(capacity: u32, &out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, *value: ptr) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    val = alloc 16
+    st = call @sa_chan_make(1, &slot)
+    !st
+    ch = load slot+0 as u64
+    st2 = call @sa_chan_close(ch)
+    !st2
+    store val+0, 1 as i64
+    store val+8, 2 as i64
+    st3 = call @sa_chan_send(ch, *val)
+    !st3
+    !ch
+    !val
+    !slot
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 237 "";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
