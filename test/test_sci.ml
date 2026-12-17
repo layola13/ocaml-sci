@@ -8102,6 +8102,615 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}
+let task_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32
+@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32
+@extern sa_task_join(handle: u64) -> i32
+@extern sa_task_detach(handle: u64) -> i32
+@extern sa_task_current(&out_handle: ptr) -> i32
+@extern sa_task_live_count(&out_count: ptr) -> i32
+@extern sa_task_deadlock_guard_arm() -> i32
+@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32
+@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32
+@extern sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32
+@extern sa_task_yield() -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_chan_make(capacity: u32, &out_handle: ptr) -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_sync_mutex_new(&out_handle: ptr) -> i32
+@extern sa_sync_destroy(handle: u64) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const W_VT = vtable { call = @worker }
+@const N_VT = vtable { call = @nested }
+@worker(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 42
+    store arg+0, v2 as i64
+    tmp = alloc 8
+    store tmp+0, 99 as i64
+    st = call @sa_task_current(&tmp)
+    cur = load tmp+0 as i64
+    store arg+8, cur as i64
+    store tmp+0, 99 as i64
+    st2 = call @sa_task_live_count(&tmp)
+    live = load tmp+0 as i64
+    store arg+16, live as i64
+    st3 = call @sa_task_yield()
+    st4 = call @sa_task_deadlock_guard_arm()
+    st5 = call @sa_task_join(0)
+    ssum = add st, st2
+    ssum2 = add ssum, st3
+    ssum3 = add ssum2, st4
+    ssum4 = add ssum3, st5
+    store arg+24, ssum4 as i64
+    !v
+    !v2
+    !tmp
+    !st
+    !cur
+    !st2
+    !live
+    !st3
+    !st4
+    !st5
+    !ssum
+    !ssum2
+    !ssum3
+    !ssum4
+    !arg
+    return
+@ffi_wrapper nested(arg: ptr) -> void:
+L_E:
+    selfh = load arg+16 as u64
+    mp = ptr_add arg, 24
+    mst = call @sa_task_monitor(selfh, &mp)
+    store arg+32, mst as i64
+    vt = &W_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    ip = ptr_add arg, 40
+    icell = ptr_add arg, 48
+    ist = call @sa_task_spawn(*safe, icell, &ip)
+    store arg+80, ist as i64
+    !selfh
+    !mp
+    !mst
+    !safe
+    !raw
+    !fncell
+    !vt
+    !ip
+    !icell
+    !ist
+    !arg
+    return
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    cell = alloc 32
+    cell2 = alloc 96
+    out = alloc 16
+    closed = alloc 8
+    np = 0 as ptr
+    npraw = *np
+    npsafe = assume_safe npraw
+    store slot+0, 999999 as i64
+    badp = load slot+0 as ptr
+    badraw = *badp
+    badsafe = assume_safe badraw
+    vt = &W_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    nvt = &N_VT
+    nfncell = load nvt+0 as ptr
+    nraw = *nfncell
+    nsafe = assume_safe nraw
+    store cell+0, 0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_task_spawn(*npsafe, cell, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_task_spawn(*badsafe, cell, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_spawn(*safe, cell, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h1 = load slot+0 as u64
+    c = call @chk(h1, 100000)
+    cnt = add cnt, c
+    !c
+    v = load cell+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    v = load cell+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load cell+16 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load cell+24 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_make(5, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    ch = load slot+0 as u64
+    c = call @chk(ch, 100001)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_mutex_new(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    mh = load slot+0 as u64
+    c = call @chk(mh, 100002)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_monitor(h1, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    mch = load slot+0 as u64
+    c = call @chk(mch, 100003)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_cap(mch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_len(mch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(mch, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load out+0 as i64
+    c = call @chk(v, 100000)
+    cnt = add cnt, c
+    !c
+    v = load out+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load closed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(mch, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load out+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load out+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load closed+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_monitor(h1, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    mch2 = load slot+0 as u64
+    c = call @chk(mch2, 100004)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_destroy(mch)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_destroy(mch2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 11 as i64
+    store slot2+0, 22 as i64
+    store slot3+0, 33 as i64
+    st = call @sa_task_trap_info(h1, &slot, &slot2, &slot3)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as i64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_join(h1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_join(0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_join(424242)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_detach(h1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_detach(h1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_task_monitor(h1, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_join(h1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_detach(0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_detach(424242)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_task_monitor(424242, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_spawn_supervised(*safe, cell, *badsafe, *np, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as u64
+    c = call @chk(h2, 100005)
+    cnt = add cnt, c
+    !c
+    v = load cell+0 as i64
+    c = call @chk(v, 84)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_task_spawn_supervised(*npsafe, cell, *safe, *cell, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store cell2+16, 666 as i64
+    store cell2+24, 555 as i64
+    store cell2+40, 777 as i64
+    store cell2+48, 100 as i64
+    op = ptr_add cell2, 16
+    st = call @sa_task_spawn(*nsafe, cell2, &op)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load cell2+16 as i64
+    c = call @chk(v, 100006)
+    cnt = add cnt, c
+    !c
+    v = load cell2+32 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load cell2+24 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load cell2+40 as i64
+    c = call @chk(v, 100007)
+    cnt = add cnt, c
+    !c
+    v = load cell2+48 as i64
+    c = call @chk(v, 142)
+    cnt = add cnt, c
+    !c
+    v = load cell2+56 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load cell2+64 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load cell2+72 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load cell2+80 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    innerh = load cell2+40 as u64
+    nestedh = load cell2+16 as u64
+    st = call @sa_task_monitor(innerh, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    mch3 = load slot+0 as u64
+    c = call @chk(mch3, 100008)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(mch3, &out, &closed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load out+0 as i64
+    c = call @chk(v, 100007)
+    cnt = add cnt, c
+    !c
+    v = load closed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_destroy(mch3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_detach(innerh)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_detach(nestedh)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_detach(h2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 99 as i64
+    st = call @sa_task_current(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 99 as i64
+    st = call @sa_task_live_count(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_deadlock_guard_arm()
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_yield()
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, -1 as i64
+    st = call @sa_task_net_wait(9999, 0, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    store slot+0, -1 as i64
+    st = call @sa_task_net_wait(9999, 8, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_net_wait(9999, 7, 0, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_net_wait(9999, 3, -5, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_net_wait(0, 1, 0, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_net_wait(9999, 4294967295, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_net_wait(9999, -1, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_sleep_ms(0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_sleep_ms(1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_sleep_ns(0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_sleep_ns(1000000)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_sleep_ms(18446744073710)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_sleep_ms(-1)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_time_sleep_ms(18446744073710)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_last_error()
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_sleep_ms(0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_last_error()
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_sleep_ms(18446744073710)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_last_error()
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_sleep_ns(0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_last_error()
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_time_sleep_ms(0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_last_error()
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_destroy(ch)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_destroy(mh)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !op
+    !innerh
+    !nestedh
+    !h1
+    !h2
+    !ch
+    !mh
+    !mch
+    !mch2
+    !mch3
+    !nsafe
+    !nraw
+    !nfncell
+    !nvt
+    !safe
+    !raw
+    !fncell
+    !vt
+    !badsafe
+    !badraw
+    !badp
+    !npsafe
+    !npraw
+    !np
+    !closed
+    !out
+    !cell2
+    !cell
+    !slot3
+    !slot2
+    !slot
+    ok = eq cnt, 105
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
 
 let httpasync_src = "@const URL = utf8:\"http://127.0.0.1:9/x\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_req_new(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32\n@extern sa_http_client_req_send_async(req: ptr, &out_op: ptr) -> u32\n@extern sa_http_client_async_poll(op: ptr, &out_ready: ptr) -> u32\n@extern sa_http_client_async_take_response(op: ptr, &out_resp: ptr) -> u32\n@extern sa_http_client_async_free(op: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    oslot = alloc 8\n    rslot = alloc 8\n    ready = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new(client, 1, &URL, 20, &qslot)\n    req = load qslot+0 as i64\n    r = call @sa_http_client_req_send_async(req, &oslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    op = load oslot+0 as i64\n    big = gt op, 0\n    c = call @chk(big, 1)\n    cnt = add cnt, c\n    !c\n    !big\n    r = call @sa_http_client_async_poll(op, &ready)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load ready+0 as u8\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_take_response(op, &rslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_free(op)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_poll(op, &ready)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_send_async(0, &oslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    !oslot\n    !rslot\n    !ready\n    done = eq cnt, 8\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpjoined_src = "@const TARGET = utf8:\"http://127.0.0.1:18099/v1\"\n@const PATH = utf8:\"v1/chat\"\n@const KEY = utf8:\"sk-test\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_req_new_joined(client: ptr, method: u8, &target: ptr, target_len: u64, &path: ptr, path_len: u64, preserve_base_path: u8, &out_req: ptr) -> u32\n@extern sa_http_client_req_add_openai_auth(req: ptr, &key: ptr, key_len: u64) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new_joined(client, 1, &TARGET, 25, &PATH, 7, 1, &qslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    req = load qslot+0 as i64\n    big = gt req, 0\n    c = call @chk(big, 1)\n    cnt = add cnt, c\n    !c\n    !big\n    r = call @sa_http_client_req_add_openai_auth(req, &KEY, 7)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_add_openai_auth(req, &KEY, 0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_new_joined(0, 1, &TARGET, 25, &PATH, 7, 0, &qslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_add_openai_auth(0, &KEY, 7)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    done = eq cnt, 7\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
@@ -40122,6 +40731,13 @@ L_N:\n\
            ({0,8} / {0,1}) since the harness may run on a tty,
            everything else exact *)
         ("termfd", termfd_src);
+        (* task: synchronous spawn (handle stored before the
+           entry runs, nested spawn, self-monitor 2), monitor
+           cap-1 chan preloaded (handle, 0), detach/join/
+           trap_info/net_wait/sleep semantics, shared
+           next_handle counter interleave with chan/sync,
+           task sleeps not setting sa_std_last_error; exact *)
+        ("task", task_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
@@ -44913,6 +45529,35 @@ L_N:\n\
          (Printf.sprintf "codes=%d,%d,%d" c1 c2 c3)
      with Emit_js.Emit_error msg ->
        report "js small panics" false ("emit: " ^ msg));
+    (* a panicking task entry propagates out of spawn (and
+       spawn_supervised, whose sink is never called) under
+       node, exactly as the interpreter's synchronous model *)
+    (try
+       let hdr =
+         "@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32\n\
+          @extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32\n\
+          @extern sa_assert_eq_i64(actual: i64, expected: i64, code: i64) -> void\n\
+          @const B_VT = vtable { call = @boom }\n\
+          @boom(arg: ptr) -> void:\n\
+          L_E:\n\
+          \    call @sa_assert_eq_i64(1, 2, 4244)\n\
+          \    !arg\n\
+          \    return\n"
+       in
+       let spawn_src =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    slot = alloc 8\n    cell = alloc 8\n    vt = &B_VT\n    fncell = load vt+0 as ptr\n    raw = *fncell\n    safe = assume_safe raw\n    st = call @sa_task_spawn(*safe, cell, &slot)\n    !st\n    !safe\n    !raw\n    !fncell\n    !vt\n    !slot\n    !cell\n    return 0\n"
+       in
+       let supervised_src =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    slot = alloc 8\n    cell = alloc 8\n    vt = &B_VT\n    fncell = load vt+0 as ptr\n    raw = *fncell\n    safe = assume_safe raw\n    st = call @sa_task_spawn_supervised(*safe, cell, *safe, *cell, &slot)\n    !st\n    !safe\n    !raw\n    !fncell\n    !vt\n    !slot\n    !cell\n    return 0\n"
+       in
+       let (c1, _) = run_node "taskboom" spawn_src `Esm in
+       let (c2, _) = run_node "taskboomsup" supervised_src `Esm in
+       report "js task panics" (c1 <> 0 && c2 <> 0)
+         (Printf.sprintf "codes=%d,%d" c1 c2)
+     with Emit_js.Emit_error msg ->
+       report "js task panics" false ("emit: " ^ msg));
     (* unknown extern fails loudly at run time, never silently *)
     (try
        let src =

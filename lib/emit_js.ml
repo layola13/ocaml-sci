@@ -378,7 +378,32 @@
      [sa_std_pidfd_wait_raw]/[sa_std_pidfd_try_wait]/
      [sa_std_pidfd_try_wait_raw]: pidfd-to-process tables
      wired but empty until the process surface lands, so
-     unknown handles report 2 as in the interpreter);
+     unknown handles report 2 as in the interpreter), and
+     the task surface ([sa_task_spawn]/
+     [sa_task_spawn_supervised]/[sa_task_join]/
+     [sa_task_detach]/[sa_task_current]/
+     [sa_task_live_count]/[sa_task_deadlock_guard_arm]/
+     [sa_task_trap_info]/[sa_task_monitor]/
+     [sa_task_net_wait]/[sa_task_yield]/
+     [sa_task_sleep_ms]/[sa_task_sleep_ns]: the
+     interpreter's synchronous model -- spawn allocates the
+     handle from the shared [next_handle] counter, stores it
+     to the out slot, then runs the entry to completion
+     before marking the task done, so writes through the
+     arg block are visible on return and a monitor of the
+     task from inside itself still reports 2; a non-function
+     entry is 2 with the out slot untouched and no handle
+     consumed, the supervised sink is ignored entirely,
+     join/yield/deadlock_guard_arm always 0, detach removes
+     the done entry (second detach 2), current/live_count
+     store u64 0, trap_info always 2 with its out slots
+     untouched, monitor of a done task creates a cap-1
+     channel preloaded with the (handle, 0) pair and
+     monitor of an unknown/detached handle stores 0 and
+     returns 2, net_wait stores u32 0 first and returns 1
+     for interest 0 or bits outside 7 else 2, sleep_ms
+     over 18446744073709 unsigned is 1, and neither sleep
+     sets [sa_std_last_error]);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -10635,6 +10660,76 @@ function __mfind_u32(data, cnt, needle) {
     return cnt;
   } catch (e) { return cnt; }
 }
+/* Task surface (sa_task_*), mirroring the interpreter's
+   synchronous model exactly: spawn allocates the handle
+   from the shared next_handle counter, stores it to the
+   out slot, runs the entry to completion, and only then
+   marks the task done -- so arg-block writes are visible
+   on return, a nested spawn takes the next handle, and
+   monitoring the task from inside itself still reports 2
+   (not done yet).  A non-function entry returns 2 with
+   the out slot untouched and no handle consumed; the
+   supervised sink/sink_ctx are ignored entirely, and an
+   entry panic propagates with the handle consumed, the
+   out slot stored, and the task never marked done.
+   join/yield/deadlock_guard_arm always return 0 (join
+   does not remove the done entry); detach removes it and
+   a second detach (or an unknown handle) returns 2;
+   current/live_count store u64 0; trap_info always
+   returns 2 with its out slots untouched; monitor of a
+   done task creates a cap-1 channel preloaded with the
+   (handle, 0) pair, monitor of an unknown or detached
+   handle stores 0 and returns 2; net_wait stores u32 0
+   to the out slot first, then returns 1 for interest 0
+   or bits outside 7 and 2 otherwise; sleep_ms over
+   18446744073709 unsigned returns 1 without sleeping.
+   Neither sleep sets sa_std_last_error, unlike the
+   sa_time_* sleeps. */
+const __tasks_done = new Set();
+function __task_spawn(entry, arg, out) {
+  const f = __fns[Math.trunc(entry) - 1];
+  if (!f) return 2;
+  const h = __next_handle++;
+  __store(Math.trunc(out), "u64", h);
+  f(arg);
+  __tasks_done.add(h);
+  return 0;
+}
+function __task_detach(h) {
+  return __tasks_done.delete(Math.trunc(h)) ? 0 : 2;
+}
+function __task_store_zero(out) {
+  __store(Math.trunc(out), "u64", 0);
+  return 0;
+}
+function __task_monitor(h, out) {
+  h = Math.trunc(h);
+  out = Math.trunc(out);
+  if (__tasks_done.has(h)) {
+    const ch = __next_handle++;
+    __chans.set(ch, [[h, 0]]);
+    __chan_caps.set(ch, 1);
+    __store(out, "u64", ch);
+    return 0;
+  }
+  __store(out, "u64", 0);
+  return 2;
+}
+function __task_net_wait(h, interest, timeout, out) {
+  __store(Math.trunc(out), "u32", 0);
+  interest = Math.trunc(interest);
+  if (interest === 0 || (interest & ~7) !== 0) return 1;
+  return 2;
+}
+function __task_sleep_ms(v) {
+  if (v < 0 || v > 18446744073709) return 1;
+  __sleep_ms_total(v);
+  return 0;
+}
+function __task_sleep_ns(v) {
+  __sleep_ms_total(__u(v) / 1000000);
+  return 0;
+}
 /* Term/fd/pidfd surfaces (sa_term_*, sa_std_fd_*,
    sa_std_pidfd_*), mirroring the interpreter.  Term handles
    1/2/3 name stdin/stdout/stderr, other handles resolve
@@ -13084,6 +13179,33 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__pidfd_try_wait(%s, %s, %s)"
                 (arg 0) (arg 1) (arg 2))
+       | "sa_task_spawn" ->
+           assign
+             (Printf.sprintf "__task_spawn(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_task_spawn_supervised" ->
+           assign
+             (Printf.sprintf "__task_spawn(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 4))
+       | "sa_task_detach" ->
+           assign (Printf.sprintf "__task_detach(%s)" (arg 0))
+       | "sa_task_current" | "sa_task_live_count" ->
+           assign (Printf.sprintf "__task_store_zero(%s)" (arg 0))
+       | "sa_task_deadlock_guard_arm" | "sa_task_join"
+       | "sa_task_yield" -> assign "0"
+       | "sa_task_trap_info" -> assign "2"
+       | "sa_task_monitor" ->
+           assign
+             (Printf.sprintf "__task_monitor(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_task_net_wait" ->
+           assign
+             (Printf.sprintf "__task_net_wait(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_task_sleep_ms" ->
+           assign (Printf.sprintf "__task_sleep_ms(%s)" (arg 0))
+       | "sa_task_sleep_ns" ->
+           assign (Printf.sprintf "__task_sleep_ns(%s)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -13114,7 +13236,7 @@ let call_js ctx dst func args =
                     sa_growvec_*/sa_assert_eq_i64*/sa_esc_html/\
                     sa_deno_*/sa_b64dec*/sa_hexdec*/sa_chan_*/\
                     sa_sync_*/sa_mfind_*/sa_term_*/sa_std_fd_*/\
-                    sa_std_pidfd_*, \
+                    sa_std_pidfd_*/sa_task_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
