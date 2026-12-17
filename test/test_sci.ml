@@ -24053,7 +24053,9 @@ let test_emit_c () =
      r=1 out_len untouched, sum 78); the AES-GCM pin likewise
      expanded (order 2, r=0 out_len=16, sum 16); the ECDSA pin
      likewise expanded (order 4, zero pk off-curve r=1,
-     out_valid cleared, sum 1).  Inventory and expansion
+     out_valid cleared, sum 1); the bcrypt pin likewise
+     expanded (order 6, r=0 match=0, sum 0).  Inventory and
+     expansion
      order in RESULT-ruili-c-stub-b-20261217.md. *)
   run_case "core_ecdsa_pin" (prelude ^ {|@extern sa_ecdsa_p256_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32
 @const PK = utf8:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
@@ -24080,7 +24082,7 @@ L_N:
     !ok
     return 1
 |}) 0 "ok\n";
-  run_case "stub_b_bcrypt_verify" (prelude ^ {|@extern sa_bcrypt_verify(&pw: ptr, pw_len: u64, &hash: ptr, hash_len: u64, &out_match: ptr) -> i32
+  run_case "core_bcrypt_pin" (prelude ^ {|@extern sa_bcrypt_verify(&pw: ptr, pw_len: u64, &hash: ptr, hash_len: u64, &out_match: ptr) -> i32
 @const PW = utf8:"pw"
 @const HASH = utf8:"$2b$04$aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 @main() -> i32:
@@ -24090,7 +24092,7 @@ L_E:
     r = call @sa_bcrypt_verify(&PW, 2, &HASH, 60, &slot)
     v = load slot+0 as u64
     s = add r, v
-    ok = eq s, 76
+    ok = eq s, 0
     !r
     !v
     !s
@@ -29783,6 +29785,992 @@ L_BAD:
         L_Y:\n    !bad\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !bad\n    return 1\n")
     0 "ok\n";
+  (* B-class bcrypt expansion (muse 60335, order 6): the two
+     sa_bcrypt_* names mirror lib/bcrypt.ml via lib/interp.ml in
+     core (EksBlowfish, $2a$/$2b$/$2x$/$2y$ with $2x$
+     sign-extension emulation, cost 4..31 masked to u32, hash
+     salt from /dev/urandom so only format + verify roundtrip
+     are pinned, verify byte-exact against libxcrypt vectors
+     incl. high-byte password, >72-byte password, NUL
+     truncation, non-canonical salt tail, malformed stored
+     hashes).  Sources hand-verified against the interpreter
+     (sa run ok) before landing here.  Plain ptr params (not
+     &ptr) so the probes can pass null for the guard paths. *)
+  run_case "core_bcrypt_verify" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@const PW = utf8:"hello-cxu"
+@const BADPW = utf8:"wrong"
+@const PW2 = utf8:"pw"
+@const EMPTY = utf8:""
+@const AB = utf8:"ab"
+@const ABX = utf8:"abX"
+@const HIPW = hex:\xff\xfe\x80\x61\x62\x63
+@const NULPW = hex:\x61\x62\x00\x63\x64
+@const LONG72 = utf8:"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+@const LONG100 = utf8:"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+@const HB = utf8:"$2b$04$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HBX = utf8:"$2b$04$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmiZ"
+@const HEMP = utf8:"$2b$04$abcdefghijklmnopqrstuubyCG3zY1GIXMyxfivm.ClDiInHzxjiq"
+@const HA = utf8:"$2a$04$abcdefghijklmnopqrstuuyvPXIbu7xe6/CED2DzX8z6Si09MlzlW"
+@const HY = utf8:"$2y$04$abcdefghijklmnopqrstuuyvPXIbu7xe6/CED2DzX8z6Si09MlzlW"
+@const HX = utf8:"$2x$04$abcdefghijklmnopqrstuuyvPXIbu7xe6/CED2DzX8z6Si09MlzlW"
+@const HHIB = utf8:"$2b$04$abcdefghijklmnopqrstuu05CDXXC.eY7pG8UTj5uvvxY8IQ9z46u"
+@const HHIX = utf8:"$2x$04$abcdefghijklmnopqrstuuM5EcOEyApNZsX8w1.IjfjLSymBMfxcC"
+@const HHIBX = utf8:"$2x$04$abcdefghijklmnopqrstuu05CDXXC.eY7pG8UTj5uvvxY8IQ9z46u"
+@const HHIXB = utf8:"$2b$04$abcdefghijklmnopqrstuuM5EcOEyApNZsX8w1.IjfjLSymBMfxcC"
+@const HLONG = utf8:"$2b$04$abcdefghijklmnopqrstuusBdtCq5VHp1ZWh/QwIMafig7GoIpK9C"
+@const HC5 = utf8:"$2b$05$abcdefghijklmnopqrstuuasmYedjjjejXdNfhK2jamQ/nEbVopFS"
+@const HDOT = utf8:"$2b$04$......................mH6z8EzmXnLMPlW3cDDyZawlwvrbC7S"
+@const H9 = utf8:"$2b$04$999999999999999999999uiZ2HCkEkx2jMEHQFz3ItaOyLRtpXOZa"
+@const H9NC = utf8:"$2b$04$9999999999999999999999iZ2HCkEkx2jMEHQFz3ItaOyLRtpXOZa"
+@const H12 = utf8:"$2b$12$l0qFXIqXQKrXFMWfD8IOVu2.nCr6QMIzWrhPXFuLt5LnCN1e6/QWe"
+@const HAB = utf8:"$2b$04$abcdefghijklmnopqrstuu0CkeIeZLJOlOL1QPPhfXulLNPdFqJBW"
+@const HPIN = utf8:"$2b$04$aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@const H3 = utf8:"$3b$04$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HNODOL = utf8:"2b$04$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmix"
+@const HC = utf8:"$2c$04$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HUP = utf8:"$2B$04$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HND3 = utf8:"$2bx04$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HND6 = utf8:"$2b$04xabcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HC03 = utf8:"$2b$03$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HC32 = utf8:"$2b$32$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HC00 = utf8:"$2b$00$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HC4A = utf8:"$2b$4a$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HCA4 = utf8:"$2b$a4$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HSSTAR = utf8:"$2b$04$*bcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HSPLUS = utf8:"$2b$04$+bcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJmi"
+@const HBSTAR = utf8:"$2b$04$abcdefghijklmnopqrstuuz/Lu5l6xYlKrKX2RCGBpHEk0kgcrJm*"
+@extern sa_bcrypt_verify(pw: ptr, pw_len: u64, hash: ptr, hash_len: u64, out_match: ptr) -> i32
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    buf = alloc 128
+    neg = sub 0, 1
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HB, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&BADPW, 5, &HB, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 8, &HB, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&EMPTY, 0, &HEMP, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HEMP, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, neg, &HEMP, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW2, 2, &HA, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW2, 2, &HY, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW2, 2, &HX, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&HIPW, 6, &HHIB, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&HIPW, 6, &HHIX, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&HIPW, 6, &HHIBX, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&HIPW, 6, &HHIXB, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&LONG72, 72, &HLONG, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&LONG100, 100, &HLONG, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HC5, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HDOT, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &H9, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &H9NC, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &H12, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&NULPW, 5, &HAB, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&AB, 2, &HAB, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&ABX, 3, &HAB, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW2, 2, &HPIN, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HB, 59, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HBX, 61, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HBX, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HB, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HB, neg, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &H3, 60, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HNODOL, 60, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HC, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HUP, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HND3, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HND6, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HC03, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HC32, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HC00, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HC4A, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HCA4, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HSSTAR, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HSPLUS, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HBSTAR, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(0, 9, &HB, 60, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, 0, 60, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_verify(&PW, 9, &HB, 60, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, neg as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &HB, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+4 as i32
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    memcpy buf, &HB, 60
+    om = add buf, 56
+    r = call @sa_bcrypt_verify(&PW, 9, &buf, 60, &om)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load om+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !om
+    memcpy buf, &PW, 9
+    r = call @sa_bcrypt_verify(&buf, 9, &HB, 60, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load buf+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 98
+    !cnt
+    !neg
+    !slot
+    !buf
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_bcrypt_hash" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@const PW = utf8:"hello-cxu"
+@const BADPW = utf8:"wrong"
+@const EMPTY = utf8:""
+@const ZPW = hex:\x00
+@const HIPW = hex:\xff\xfe\x80\x61\x62\x63
+@const LONG72 = utf8:"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+@const LONG100 = utf8:"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+@extern sa_bcrypt_hash(pw: ptr, pw_len: u64, cost: u32, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_bcrypt_verify(pw: ptr, pw_len: u64, hash: ptr, hash_len: u64, out_match: ptr) -> i32
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    out = alloc 128
+    out2 = alloc 128
+    neg = sub 0, 1
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_hash(&PW, 9, 4, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 36)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 36)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 36)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &out, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&BADPW, 5, &out, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&PW, 9, 5, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 4, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 53)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &out, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&PW, 9, 4294967300, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 5, 52)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &out, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_hash(&PW, 9, 3, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_hash(&PW, 9, 32, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_hash(&PW, 9, 0, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_hash(&PW, 9, neg, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store out+0, 77 as u64
+    r = call @sa_bcrypt_hash(&PW, 9, 4, &out, 59, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&PW, 9, 4, &out, 0, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&PW, 9, 4, &out, neg, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&PW, 9, 4, &out, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &out, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&PW, 9, 4, 0, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&PW, 9, 4, 0, 10, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&PW, 9, 4, &out, 128, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_hash(0, 9, 4, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_hash(&PW, 0, 4, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_hash(&PW, neg, 4, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&ZPW, 1, 4, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&ZPW, 1, &out, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&EMPTY, 0, &out, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&HIPW, 6, 4, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&HIPW, 6, &out, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&LONG100, 100, 4, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&LONG72, 72, &out, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&LONG100, 100, &out, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    memcpy out2, &PW, 9
+    r = call @sa_bcrypt_hash(&out2, 9, 4, &out2, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &out2, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    ol = add out, 64
+    r = call @sa_bcrypt_hash(&PW, 9, 4, &out, 128, &ol)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load ol+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    !ol
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 9, &out, 60, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 76
+    !cnt
+    !neg
+    !slot
+    !out
+    !out2
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* libc names the generated C itself calls must resolve against
      libc, never weak-stub: a stub exit overrides libc exit for
      the whole program (sa_panic, libc teardown: diagnostic flood
