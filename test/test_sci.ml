@@ -22817,7 +22817,8 @@ let test_emit_c () =
   let dir = Filename.temp_file "ocaml_sci_c_" "" in
   Sys.remove dir;
   Unix.mkdir dir 0o755;
-  let run_case ?rt ?(wrap = false) name src want_code want_out =
+  let run_case ?rt ?(wrap = false) ?(ccflags = "-std=c99 -O1") name src
+      want_code want_out =
     (try
        let m = Compile.load_source ~filename:"<c-test>" src in
        ignore (Compile.verify m);
@@ -22838,9 +22839,9 @@ let test_emit_c () =
        in
        let build =
          Sys.command
-           (Printf.sprintf "cc -std=c99 %s -o %s %s%s -lm 2>%s.err"
-              (if wrap then "-O0 -Wl,--wrap,calloc -Wl,--wrap,free"
-               else "-O1")
+           (Printf.sprintf "cc %s -o %s %s%s -lm 2>%s.err"
+              (if wrap then "-std=c99 -O0 -Wl,--wrap,calloc -Wl,--wrap,free"
+               else ccflags)
               (Filename.quote bpath) (Filename.quote cpath) rtpath
               (Filename.quote cpath))
        in
@@ -24056,6 +24057,46 @@ let test_emit_c () =
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "xok\n";
+  (* GNU-flavour portability probes: generated C under
+     -pedantic-errors.  Weak stub definitions must name their
+     parameters (omitted names are a pre-C23 extension both gcc and
+     clang reject under -pedantic-errors); __attribute__/__atomic_*/
+     __builtin_* sit in the reserved namespace and pass. *)
+  run_case ~ccflags:"-std=c11 -pedantic-errors -O1" "gnu_pedantic_weak"
+    (prelude
+     ^ "@extern my_ext(x: i64) -> i64\n\
+        @main() -> i32:\nL_E:\n    r = call @my_ext(3)\n\
+        \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case ~ccflags:"-std=c11 -pedantic-errors -O1"
+    "gnu_pedantic_atomic_stack"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    n = alloc 8\n\
+        \    store n+0, 0 as u64\n\
+        \    a = atomic_rmw_add n+0, 1 acquire\n\
+        \    b = atomic_load n+0 as u64 acquire\n\
+        \    atomic_store n+0, 7 as u64 release\n\
+        \    c, cok = cmpxchg n+0, 7, 9 seq_cst acquire\n\
+        \    fence seq_cst\n\
+        \    slot = stack_alloc 8\n\
+        \    store slot+0, b as u64\n\
+        \    d = load slot+0 as u64\n\
+        \    ok1 = eq b, 1\n    ok2 = eq c, 7\n    ok3 = eq d, 1\n\
+        \    ok = and ok1, ok2\n    ok = and ok, ok3\n\
+        \    !a\n    !b\n    !c\n    !cok\n    !d\n    !ok1\n    !ok2\n    !ok3\n\
+        \    !slot\n    !n\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case ~ccflags:"-std=c99 -pedantic-errors -O1" "gnu_pedantic_core_c99"
+    (prelude
+     ^ "@extern sa_std_println(&msg: ptr, len: u64) -> i32!\n\
+        @const HI_MSG = utf8:\"hi\"\n\
+        @main() -> i32:\nL_E:\n    s = call @sa_std_println(&HI_MSG, 2)\n\
+        \    v = ? s\n    !s\n    !v\n    return 0\n")
+    0 "hi\n";
   let contains hay needle =
     let lh = String.length hay and ln = String.length needle in
     let rec go i =
