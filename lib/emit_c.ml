@@ -727,7 +727,64 @@ let core_externs =
     "sa_assert_eq_i64";
     "sa_assert_eq_i64_at";
     "sa_test_debug_i64";
-    "sa_test_fallible_i32_value" ]
+    "sa_test_fallible_i32_value";
+    (* F-class task/thread/sync/chan/coop whole-family
+       expansion (muse 61117 order 8): all 51 names, the
+       interpreter synchronous model mirrored (spawn runs
+       the entry to completion now, join/yield/wait return
+       0, zero -lpthread); handles from the shared
+       next_handle counter (base 100000) *)
+    "sa_task_spawn";
+    "sa_task_spawn_supervised";
+    "sa_task_detach";
+    "sa_task_current";
+    "sa_task_live_count";
+    "sa_task_deadlock_guard_arm";
+    "sa_task_trap_info";
+    "sa_task_monitor";
+    "sa_task_net_wait";
+    "sa_task_sleep_ns";
+    "sa_task_sleep_ms";
+    "sa_task_join";
+    "sa_task_yield";
+    "sa_chan_make";
+    "sa_chan_send";
+    "sa_chan_recv";
+    "sa_chan_len";
+    "sa_chan_cap";
+    "sa_chan_destroy";
+    "sa_chan_close";
+    "sa_chan_select";
+    "sa_sync_mutex_new";
+    "sa_sync_mutex_lock";
+    "sa_sync_mutex_unlock";
+    "sa_sync_mutex_try_lock";
+    "sa_sync_waitgroup_new";
+    "sa_sync_waitgroup_add";
+    "sa_sync_waitgroup_done";
+    "sa_sync_waitgroup_wait";
+    "sa_sync_rwlock_new";
+    "sa_sync_rwlock_rlock";
+    "sa_sync_rwlock_runlock";
+    "sa_sync_rwlock_lock";
+    "sa_sync_rwlock_unlock";
+    "sa_sync_once_new";
+    "sa_sync_once_do";
+    "sa_sync_destroy";
+    "sa_coop_take_result";
+    "sa_coop_finish";
+    "sa_coop_run_main";
+    "sa_thread_local_supported";
+    "sa_thread_local_slot";
+    "sa_thread_current_id";
+    "sa_thread_yield_now";
+    "sa_thread_as_pthread_t";
+    "sa_thread_into_pthread_t";
+    "sa_thread_raw_pthread_join";
+    "pthread_spawn";
+    "pthread_spawn_detached";
+    "pthread_drop";
+    "sa_pthread_join" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -1212,6 +1269,62 @@ let js_externs =
     "sa_test_debug_i64";
     "sa_test_fallible_i32_value" ]
 
+(* F-class task/thread/sync/chan/coop names whose core
+   definition needs the sa_cx_tk_* helper block (plus the
+   shared next_handle counter) *)
+let task_externs =
+  [ "sa_task_spawn";
+    "sa_task_spawn_supervised";
+    "sa_task_detach";
+    "sa_task_current";
+    "sa_task_live_count";
+    "sa_task_deadlock_guard_arm";
+    "sa_task_trap_info";
+    "sa_task_monitor";
+    "sa_task_net_wait";
+    "sa_task_sleep_ns";
+    "sa_task_sleep_ms";
+    "sa_task_join";
+    "sa_task_yield";
+    "sa_chan_make";
+    "sa_chan_send";
+    "sa_chan_recv";
+    "sa_chan_len";
+    "sa_chan_cap";
+    "sa_chan_destroy";
+    "sa_chan_close";
+    "sa_chan_select";
+    "sa_sync_mutex_new";
+    "sa_sync_mutex_lock";
+    "sa_sync_mutex_unlock";
+    "sa_sync_mutex_try_lock";
+    "sa_sync_waitgroup_new";
+    "sa_sync_waitgroup_add";
+    "sa_sync_waitgroup_done";
+    "sa_sync_waitgroup_wait";
+    "sa_sync_rwlock_new";
+    "sa_sync_rwlock_rlock";
+    "sa_sync_rwlock_runlock";
+    "sa_sync_rwlock_lock";
+    "sa_sync_rwlock_unlock";
+    "sa_sync_once_new";
+    "sa_sync_once_do";
+    "sa_sync_destroy";
+    "sa_coop_take_result";
+    "sa_coop_finish";
+    "sa_coop_run_main";
+    "sa_thread_local_supported";
+    "sa_thread_local_slot";
+    "sa_thread_current_id";
+    "sa_thread_yield_now";
+    "sa_thread_as_pthread_t";
+    "sa_thread_into_pthread_t";
+    "sa_thread_raw_pthread_join";
+    "pthread_spawn";
+    "pthread_spawn_detached";
+    "pthread_drop";
+    "sa_pthread_join" ]
+
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
    libm calls).  The generated C carries a link-with--lm comment;
@@ -1269,6 +1382,9 @@ let libc_externs =
        clock_gettime/nanosleep (guarded includes); same
        hijack class as above *)
     "read"; "write"; "clock_gettime"; "nanosleep";
+    (* task-group helper call: POSIX getpid (guarded
+       include); same hijack class as above *)
+    "getpid";
     (* libm names: the generated C calls sqrt/log for the
        sa_math_hypot/log2 core mirrors and forwards sa_math_* to
        the rest, so a declared extern of the same name must resolve
@@ -8078,9 +8194,13 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
   let js_present =
     List.exists (fun s -> List.mem s.fname js_externs) externs
   in
+  let task_present =
+    List.exists (fun s -> List.mem s.fname task_externs) externs
+  in
   if multipart_present || toml_present || yaml_present
      || compress_present || cookie_present || crypto_present
-     || string_present || env_present || js_present then
+     || string_present || env_present || js_present
+     || task_present then
     emit {|/* Shared next_handle counter (base 100000, append-only,
    never reused): the E-class multipart, toml and yaml families
    and the F-class compress, cookie and crypto_rest families
@@ -22713,6 +22833,507 @@ static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
   return 0;
 }
 |};
+  if task_present then emit {|/* F-class task/thread/sync/chan/coop whole-family core
+   helpers (muse 61117 order 8): all 51 names mirrored from
+   lib/interp.ml.  The interpreter is a synchronous model:
+   spawn/coop/once run the entry to completion now (its
+   writes through the shared arg block are visible before
+   join), join/yield/wait return 0, zero -lpthread; a
+   strong-symbol runtime with real threads would split the
+   observable semantics.  Handles come from the shared
+   next_handle counter (base 100000); handle arguments are
+   truncated to 63 bits like the interpreter Int64.to_int.
+   chan send/recv/select auto-create the queue on an
+   unknown handle (chan_of), cap is recorded but never
+   enforced, select send does not check closed; mutex
+   lock/try_lock and waitgroup add create entries on
+   unknown handles, rwlock/once arms miss with 3.  Entry
+   slots are function-pointer values; a zero entry is the
+   non-function shape (spawn/once return 2, coop/detached
+   skip the call).  No dependency beyond libc; POSIX
+   nanosleep/getpid are guarded. */
+#if defined(_WIN32)
+#include <process.h>
+#define SA_CX_TK_PID() ((long)_getpid())
+#elif defined(__has_include)
+# if __has_include(<unistd.h>)
+#  include <unistd.h>
+#  define SA_CX_TK_PID() ((long)getpid())
+# endif
+#endif
+#ifndef SA_CX_TK_PID
+#define SA_CX_TK_PID() (0L)
+#endif
+#if defined(__has_include)
+# if __has_include(<time.h>)
+#  include <time.h>
+# endif
+#endif
+#if defined(CLOCK_MONOTONIC)
+#define SA_CX_TK_HAVE_CLOCK 1
+struct timespec;
+int nanosleep(const struct timespec *, struct timespec *);
+#else
+#define SA_CX_TK_HAVE_CLOCK 0
+#endif
+typedef uint64_t (*sa_cx_tk_entry)(uint64_t);
+static SA_UNUSED int64_t sa_cx_tk_i63(int64_t v) {
+  return (int64_t)((uint64_t)v << 1) >> 1;
+}
+static SA_UNUSED void sa_cx_tk_sleep_ns(uint64_t ns) {
+#if SA_CX_TK_HAVE_CLOCK
+  struct timespec req, rem;
+  req.tv_sec = (time_t)(ns / 1000000000ULL);
+  req.tv_nsec = (long)(ns % 1000000000ULL);
+  while (nanosleep(&req, &rem) != 0) req = rem;
+#else
+  (void)ns;
+#endif
+}
+typedef struct sa_cx_tk_done {
+  int64_t h;
+  struct sa_cx_tk_done *next;
+} sa_cx_tk_done;
+static sa_cx_tk_done *sa_cx_tk_dones SA_UNUSED;
+static SA_UNUSED int sa_cx_tk_done_has(int64_t h) {
+  sa_cx_tk_done *d;
+  for (d = sa_cx_tk_dones; d; d = d->next) if (d->h == h) return 1;
+  return 0;
+}
+static SA_UNUSED void sa_cx_tk_done_add(int64_t h) {
+  sa_cx_tk_done *d = calloc(1, sizeof *d);
+  if (!d) return;
+  d->h = h;
+  d->next = sa_cx_tk_dones;
+  sa_cx_tk_dones = d;
+}
+static SA_UNUSED int sa_cx_tk_done_del(int64_t h) {
+  sa_cx_tk_done **pp = &sa_cx_tk_dones;
+  while (*pp) {
+    if ((*pp)->h == h) {
+      sa_cx_tk_done *dead = *pp;
+      *pp = dead->next;
+      free(dead);
+      return 1;
+    }
+    pp = &(*pp)->next;
+  }
+  return 0;
+}
+typedef struct sa_cx_tk_result {
+  int64_t h;
+  int64_t result;
+  struct sa_cx_tk_result *next;
+} sa_cx_tk_result;
+static sa_cx_tk_result *sa_cx_tk_results SA_UNUSED;
+typedef struct sa_cx_tk_msg {
+  uint64_t v;
+  uint64_t second;
+  struct sa_cx_tk_msg *next;
+} sa_cx_tk_msg;
+typedef struct sa_cx_tk_chan {
+  int64_t h;
+  sa_cx_tk_msg *head;
+  sa_cx_tk_msg *tail;
+  int64_t len;
+  int64_t cap;
+  int has_cap;
+  int closed;
+  struct sa_cx_tk_chan *next;
+} sa_cx_tk_chan;
+static sa_cx_tk_chan *sa_cx_tk_chans SA_UNUSED;
+static SA_UNUSED sa_cx_tk_chan *sa_cx_tk_chan_find(int64_t h,
+                                                   int create) {
+  sa_cx_tk_chan *c;
+  for (c = sa_cx_tk_chans; c; c = c->next) if (c->h == h) return c;
+  if (!create) return 0;
+  c = calloc(1, sizeof *c);
+  if (!c) return 0;
+  c->h = h;
+  c->next = sa_cx_tk_chans;
+  sa_cx_tk_chans = c;
+  return c;
+}
+static SA_UNUSED void sa_cx_tk_chan_push(sa_cx_tk_chan *c, uint64_t v,
+                                         uint64_t second) {
+  sa_cx_tk_msg *m = calloc(1, sizeof *m);
+  if (!m) return;
+  m->v = v;
+  m->second = second;
+  if (c->tail) c->tail->next = m;
+  else c->head = m;
+  c->tail = m;
+  c->len++;
+}
+typedef struct sa_cx_tk_sync {
+  int64_t h;
+  int64_t state;
+  struct sa_cx_tk_sync *next;
+} sa_cx_tk_sync;
+static sa_cx_tk_sync *sa_cx_tk_mutexes SA_UNUSED;
+static sa_cx_tk_sync *sa_cx_tk_waitgroups SA_UNUSED;
+static sa_cx_tk_sync *sa_cx_tk_rwlocks SA_UNUSED;
+static sa_cx_tk_sync *sa_cx_tk_onces SA_UNUSED;
+static SA_UNUSED sa_cx_tk_sync *sa_cx_tk_sync_find(sa_cx_tk_sync **tab,
+                                                   int64_t h,
+                                                   int create) {
+  sa_cx_tk_sync *s;
+  for (s = *tab; s; s = s->next) if (s->h == h) return s;
+  if (!create) return 0;
+  s = calloc(1, sizeof *s);
+  if (!s) return 0;
+  s->h = h;
+  s->next = *tab;
+  *tab = s;
+  return s;
+}
+static SA_UNUSED int sa_cx_tk_sync_del(sa_cx_tk_sync **tab, int64_t h) {
+  sa_cx_tk_sync **pp = tab;
+  while (*pp) {
+    if ((*pp)->h == h) {
+      sa_cx_tk_sync *dead = *pp;
+      *pp = dead->next;
+      free(dead);
+      return 1;
+    }
+    pp = &(*pp)->next;
+  }
+  return 0;
+}
+typedef struct sa_cx_tk_tl {
+  int64_t key;
+  void *cell;
+  struct sa_cx_tk_tl *next;
+} sa_cx_tk_tl;
+static sa_cx_tk_tl *sa_cx_tk_tls SA_UNUSED;
+static SA_UNUSED int32_t sa_cx_tk_spawn(uint64_t entry, uint64_t arg,
+                                        void *out) {
+  uint64_t h;
+  if (!entry) return 2;
+  h = sa_nh_alloc();
+  if (out) *(uint64_t *)out = h;
+  ((sa_cx_tk_entry)(uintptr_t)entry)(arg);
+  sa_cx_tk_done_add((int64_t)h);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_detach(int64_t h) {
+  return sa_cx_tk_done_del(sa_cx_tk_i63(h)) ? 0 : 2;
+}
+static SA_UNUSED int32_t sa_cx_tk_monitor(int64_t h, void *out) {
+  int64_t hh = sa_cx_tk_i63(h);
+  uint64_t ch;
+  sa_cx_tk_chan *c;
+  if (!sa_cx_tk_done_has(hh)) {
+    if (out) *(uint64_t *)out = 0;
+    return 2;
+  }
+  ch = sa_nh_alloc();
+  c = sa_cx_tk_chan_find((int64_t)ch, 1);
+  if (c) {
+    c->cap = 1;
+    c->has_cap = 1;
+    sa_cx_tk_chan_push(c, (uint64_t)hh, 0);
+  }
+  if (out) *(uint64_t *)out = ch;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_net_wait(int64_t interest, void *out) {
+  int64_t i = sa_cx_tk_i63(interest);
+  if (out) *(uint32_t *)out = 0;
+  if (i == 0 || (i & ~7LL) != 0) return 1;
+  return 2;
+}
+static SA_UNUSED int32_t sa_cx_tk_sleep_ms(uint64_t ms) {
+  if (ms > 18446744073709ULL) return 1;
+  sa_cx_tk_sleep_ns(ms * 1000000ULL);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_chan_make(int64_t cap, void *out) {
+  uint64_t h = sa_nh_alloc();
+  sa_cx_tk_chan *c = sa_cx_tk_chan_find((int64_t)h, 1);
+  if (c) {
+    c->cap = sa_cx_tk_i63(cap);
+    c->has_cap = 1;
+  }
+  if (out) *(uint64_t *)out = h;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_chan_send(int64_t h, const void *value) {
+  int64_t hh = sa_cx_tk_i63(h);
+  sa_cx_tk_chan *c = sa_cx_tk_chan_find(hh, 0);
+  uint64_t v = 0, second = 0;
+  if (c && c->closed) sa_panic(109);
+  if (value) {
+    memcpy(&v, value, 8);
+    memcpy(&second, (const unsigned char *)value + 8, 8);
+  }
+  c = sa_cx_tk_chan_find(hh, 1);
+  if (c) sa_cx_tk_chan_push(c, v, second);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_chan_recv(int64_t h, void *out_value,
+                                            void *out_closed) {
+  sa_cx_tk_chan *c = sa_cx_tk_chan_find(sa_cx_tk_i63(h), 1);
+  if (!c || !c->head) {
+    if (out_value) {
+      *(uint64_t *)out_value = 0;
+      *((uint64_t *)out_value + 1) = 0;
+    }
+    if (out_closed) *(uint64_t *)out_closed = 1;
+    return 0;
+  }
+  {
+    sa_cx_tk_msg *m = c->head;
+    c->head = m->next;
+    if (!c->head) c->tail = 0;
+    c->len--;
+    if (out_value) {
+      *(uint64_t *)out_value = m->v;
+      *((uint64_t *)out_value + 1) = m->second;
+    }
+    if (out_closed) *(uint64_t *)out_closed = 0;
+    free(m);
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_chan_len(int64_t h, void *out) {
+  sa_cx_tk_chan *c = sa_cx_tk_chan_find(sa_cx_tk_i63(h), 0);
+  if (!c) return 3;
+  if (out) *(uint64_t *)out = (uint64_t)c->len;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_chan_cap(int64_t h, void *out) {
+  sa_cx_tk_chan *c = sa_cx_tk_chan_find(sa_cx_tk_i63(h), 0);
+  if (!c || !c->has_cap) return 3;
+  if (out) *(uint64_t *)out = (uint64_t)c->cap;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_chan_destroy(int64_t h) {
+  int64_t hh = sa_cx_tk_i63(h);
+  sa_cx_tk_chan **pp;
+  if (hh == 0) return 1;
+  pp = &sa_cx_tk_chans;
+  while (*pp) {
+    if ((*pp)->h == hh) {
+      sa_cx_tk_chan *dead = *pp;
+      sa_cx_tk_msg *m = dead->head;
+      *pp = dead->next;
+      while (m) {
+        sa_cx_tk_msg *nx = m->next;
+        free(m);
+        m = nx;
+      }
+      free(dead);
+      return 0;
+    }
+    pp = &(*pp)->next;
+  }
+  return 3;
+}
+static SA_UNUSED int32_t sa_cx_tk_chan_close(int64_t h) {
+  int64_t hh = sa_cx_tk_i63(h);
+  sa_cx_tk_chan *c;
+  if (hh == 0) return 1;
+  c = sa_cx_tk_chan_find(hh, 0);
+  if (!c) return 3;
+  c->closed = 1;
+  return 0;
+}
+static SA_UNUSED int64_t sa_cx_tk_chan_select(const void *cases,
+                                              const void *ops,
+                                              void *slots, int64_t count,
+                                              int64_t has_default,
+                                              void *out_index,
+                                              void *out_closed) {
+  int64_t cnt = sa_cx_tk_i63(count);
+  int64_t chosen = -1;
+  int64_t i;
+  for (i = 0; chosen < 0 && i < cnt; i++) {
+    uint64_t ch64 = 0;
+    uint32_t op = 0;
+    sa_cx_tk_chan *c;
+    if (cases) memcpy(&ch64, (const unsigned char *)cases + i * 8, 8);
+    if (ops) memcpy(&op, (const unsigned char *)ops + i * 4, 4);
+    c = sa_cx_tk_chan_find(sa_cx_tk_i63((int64_t)ch64), 1);
+    if (!c) continue;
+    if (op == 0) {
+      if (c->head) {
+        sa_cx_tk_msg *m = c->head;
+        c->head = m->next;
+        if (!c->head) c->tail = 0;
+        c->len--;
+        if (slots) {
+          memcpy((unsigned char *)slots + i * 16, &m->v, 8);
+          memcpy((unsigned char *)slots + i * 16 + 8, &m->second, 8);
+        }
+        free(m);
+        chosen = i;
+      }
+    } else {
+      uint64_t v = 0, second = 0;
+      if (slots) {
+        memcpy(&v, (const unsigned char *)slots + i * 16, 8);
+        memcpy(&second, (const unsigned char *)slots + i * 16 + 8, 8);
+      }
+      sa_cx_tk_chan_push(c, v, second);
+      chosen = i;
+    }
+  }
+  if (chosen >= 0) {
+    if (out_index) *(int64_t *)out_index = chosen;
+    if (out_closed) *(uint64_t *)out_closed = 0;
+    return 0;
+  }
+  if (has_default) {
+    if (out_index) *(int64_t *)out_index = -1;
+    return 0;
+  }
+  return 1073741824LL;
+}
+static SA_UNUSED int32_t sa_cx_tk_sync_new(sa_cx_tk_sync **tab,
+                                           void *out) {
+  uint64_t h = sa_nh_alloc();
+  sa_cx_tk_sync_find(tab, (int64_t)h, 1);
+  if (out) *(uint64_t *)out = h;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_mutex_lock(int64_t h, int locked) {
+  sa_cx_tk_sync *s =
+      sa_cx_tk_sync_find(&sa_cx_tk_mutexes, sa_cx_tk_i63(h), 1);
+  if (s) s->state = locked;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_mutex_try_lock(int64_t h, void *out) {
+  sa_cx_tk_sync *s =
+      sa_cx_tk_sync_find(&sa_cx_tk_mutexes, sa_cx_tk_i63(h), 0);
+  if (s && s->state) {
+    if (out) *(uint32_t *)out = 0;
+    return 0;
+  }
+  s = sa_cx_tk_sync_find(&sa_cx_tk_mutexes, sa_cx_tk_i63(h), 1);
+  if (s) s->state = 1;
+  if (out) *(uint32_t *)out = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_wg_add(int64_t h, int64_t delta) {
+  int64_t d = sa_cx_tk_i63(delta);
+  sa_cx_tk_sync *s =
+      sa_cx_tk_sync_find(&sa_cx_tk_waitgroups, sa_cx_tk_i63(h), 0);
+  if (s) {
+    s->state += d;
+    if (s->state < 0) s->state = 0;
+  } else {
+    s = sa_cx_tk_sync_find(&sa_cx_tk_waitgroups, sa_cx_tk_i63(h), 1);
+    if (s) s->state = d > 0 ? d : 0;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_wg_done(int64_t h) {
+  sa_cx_tk_sync *s =
+      sa_cx_tk_sync_find(&sa_cx_tk_waitgroups, sa_cx_tk_i63(h), 0);
+  if (s && s->state > 0) s->state--;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_rwlock(int64_t h, int op) {
+  sa_cx_tk_sync *s =
+      sa_cx_tk_sync_find(&sa_cx_tk_rwlocks, sa_cx_tk_i63(h), 0);
+  if (!s) return 3;
+  if (op == 0) { if (s->state >= 0) s->state++; }
+  else if (op == 1) { if (s->state > 0) s->state--; }
+  else if (op == 2) s->state = -1;
+  else s->state = 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_once_do(int64_t h, uint64_t entry,
+                                         uint64_t arg) {
+  sa_cx_tk_sync *s =
+      sa_cx_tk_sync_find(&sa_cx_tk_onces, sa_cx_tk_i63(h), 0);
+  if (!s) return 3;
+  if (s->state) return 0;
+  s->state = 1;
+  if (!entry) return 2;
+  ((sa_cx_tk_entry)(uintptr_t)entry)(arg);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_sync_destroy(int64_t h) {
+  int64_t hh = sa_cx_tk_i63(h);
+  int found;
+  if (hh == 0) return 1;
+  found = sa_cx_tk_sync_find(&sa_cx_tk_mutexes, hh, 0) ||
+          sa_cx_tk_sync_find(&sa_cx_tk_rwlocks, hh, 0) ||
+          sa_cx_tk_sync_find(&sa_cx_tk_onces, hh, 0) ||
+          sa_cx_tk_sync_find(&sa_cx_tk_waitgroups, hh, 0);
+  if (!found) return 3;
+  sa_cx_tk_sync_del(&sa_cx_tk_mutexes, hh);
+  sa_cx_tk_sync_del(&sa_cx_tk_rwlocks, hh);
+  sa_cx_tk_sync_del(&sa_cx_tk_onces, hh);
+  sa_cx_tk_sync_del(&sa_cx_tk_waitgroups, hh);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_coop_take_result(void *out) {
+  if (out) *(int32_t *)out = 0;
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_tk_run_entry(uint64_t entry, uint64_t arg) {
+  if (entry) ((sa_cx_tk_entry)(uintptr_t)entry)(arg);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_local_supported(void *out) {
+  if (!out) return -22;
+  *(uint32_t *)out = 1;
+  return 0;
+}
+static SA_UNUSED void *sa_cx_tk_local_slot(int64_t key) {
+  sa_cx_tk_tl *t;
+  for (t = sa_cx_tk_tls; t; t = t->next)
+    if (t->key == key) return t->cell;
+  t = calloc(1, sizeof *t);
+  if (!t) return 0;
+  t->key = key;
+  t->cell = calloc(1, 8);
+  t->next = sa_cx_tk_tls;
+  sa_cx_tk_tls = t;
+  return t->cell;
+}
+static SA_UNUSED int32_t sa_cx_tk_pthread_t(uint64_t h, void *out) {
+  if (out) *(uint64_t *)out = h;
+  return h == 0 ? 2 : 0;
+}
+static SA_UNUSED int64_t sa_cx_tk_pthread_spawn(uint64_t entry,
+                                                uint64_t arg) {
+  int64_t result = 0;
+  uint64_t h;
+  sa_cx_tk_result *r;
+  if (entry) result = (int64_t)((sa_cx_tk_entry)(uintptr_t)entry)(arg);
+  h = sa_nh_alloc();
+  r = calloc(1, sizeof *r);
+  if (r) {
+    r->h = (int64_t)h;
+    r->result = result;
+    r->next = sa_cx_tk_results;
+    sa_cx_tk_results = r;
+  }
+  return (int64_t)h;
+}
+static SA_UNUSED int32_t sa_cx_tk_raw_join(int64_t raw, void *out) {
+  int64_t hh = sa_cx_tk_i63(raw);
+  sa_cx_tk_result **pp;
+  if (out) *(uint32_t *)out = 0;
+  if (raw == 0) return 2;
+  pp = &sa_cx_tk_results;
+  while (*pp) {
+    if ((*pp)->h == hh) {
+      sa_cx_tk_result *dead = *pp;
+      if (out) *(uint32_t *)out = (uint32_t)dead->result;
+      *pp = dead->next;
+      free(dead);
+      return 0;
+    }
+    pp = &(*pp)->next;
+  }
+  return 2;
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -24798,6 +25419,184 @@ static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
                 (int_p 1) (int_p 2) )
       | "sa_test_fallible_i32_value" when n >= 1 ->
           Some ([], p 0)
+      | "sa_task_spawn" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_spawn(%s, %s, %s)" (u64_p 0)
+                (u64_p 1) (ptr_p 2) )
+      | "sa_task_spawn_supervised" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_spawn(%s, %s, %s)" (u64_p 0)
+                (u64_p 1) (ptr_p 4) )
+      | "sa_task_detach" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_tk_detach(%s)" (int_p 0))
+      | "sa_task_current" | "sa_task_live_count" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "(%s ? *(uint64_t *)%s = 0 : 0, 0)" (ptr_p 0)
+                (ptr_p 0) )
+      | "sa_task_deadlock_guard_arm" | "sa_task_yield"
+      | "sa_coop_finish" | "sa_thread_yield_now" when n >= 0 ->
+          Some ([], "0")
+      | "sa_task_trap_info" when n >= 4 -> Some ([], "2")
+      | "sa_task_monitor" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_monitor(%s, %s)" (int_p 0)
+                (ptr_p 1) )
+      | "sa_task_net_wait" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_net_wait(%s, %s)" (int_p 1)
+                (ptr_p 3) )
+      | "sa_task_sleep_ns" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "(sa_cx_tk_sleep_ns(%s), 0)" (u64_p 0) )
+      | "sa_task_sleep_ms" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_tk_sleep_ms(%s)" (u64_p 0))
+      | "sa_task_join" when n >= 1 -> Some ([], "0")
+      | "sa_chan_make" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_chan_make(%s, %s)" (int_p 0)
+                (ptr_p 1) )
+      | "sa_chan_send" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_chan_send(%s, %s)" (int_p 0)
+                (ptr_p 1) )
+      | "sa_chan_recv" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_chan_recv(%s, %s, %s)"
+                (int_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_chan_len" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_chan_len(%s, %s)" (int_p 0)
+                (ptr_p 1) )
+      | "sa_chan_cap" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_chan_cap(%s, %s)" (int_p 0)
+                (ptr_p 1) )
+      | "sa_chan_destroy" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_tk_chan_destroy(%s)" (int_p 0))
+      | "sa_chan_close" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_tk_chan_close(%s)" (int_p 0))
+      | "sa_chan_select" when n >= 8 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_tk_chan_select(%s, %s, %s, %s, %s, %s, %s)"
+                (ptr_p 0) (ptr_p 1) (ptr_p 2) (int_p 3) (int_p 4)
+                (ptr_p 6) (ptr_p 7) )
+      | "sa_sync_mutex_new" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_sync_new(&sa_cx_tk_mutexes, %s)"
+                (ptr_p 0) )
+      | "sa_sync_waitgroup_new" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_tk_sync_new(&sa_cx_tk_waitgroups, %s)"
+                (ptr_p 0) )
+      | "sa_sync_rwlock_new" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_sync_new(&sa_cx_tk_rwlocks, %s)"
+                (ptr_p 0) )
+      | "sa_sync_once_new" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_sync_new(&sa_cx_tk_onces, %s)"
+                (ptr_p 0) )
+      | "sa_sync_mutex_lock" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_mutex_lock(%s, 1)" (int_p 0) )
+      | "sa_sync_mutex_unlock" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_mutex_lock(%s, 0)" (int_p 0) )
+      | "sa_sync_mutex_try_lock" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_mutex_try_lock(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_sync_waitgroup_add" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_wg_add(%s, %s)" (int_p 0)
+                (int_p 1) )
+      | "sa_sync_waitgroup_done" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_tk_wg_done(%s)" (int_p 0))
+      | "sa_sync_waitgroup_wait" when n >= 1 -> Some ([], "0")
+      | "sa_sync_rwlock_rlock" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_tk_rwlock(%s, 0)" (int_p 0))
+      | "sa_sync_rwlock_runlock" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_tk_rwlock(%s, 1)" (int_p 0))
+      | "sa_sync_rwlock_lock" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_tk_rwlock(%s, 2)" (int_p 0))
+      | "sa_sync_rwlock_unlock" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_tk_rwlock(%s, 3)" (int_p 0))
+      | "sa_sync_once_do" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_once_do(%s, %s, %s)" (int_p 0)
+                (u64_p 1) (u64_p 2) )
+      | "sa_sync_destroy" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_tk_sync_destroy(%s)" (int_p 0))
+      | "sa_coop_take_result" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_coop_take_result(%s)"
+                (ptr_p 0) )
+      | "sa_coop_run_main" | "pthread_spawn_detached" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_run_entry(%s, %s)" (u64_p 0)
+                (u64_p 1) )
+      | "sa_thread_local_supported" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_local_supported(%s)"
+                (ptr_p 0) )
+      | "sa_thread_local_slot" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_tk_local_slot(%s)" (int_p 0))
+      | "sa_thread_current_id" when n >= 0 ->
+          Some ([], "SA_CX_TK_PID()")
+      | "sa_thread_as_pthread_t" | "sa_thread_into_pthread_t"
+        when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_pthread_t(%s, %s)" (u64_p 0)
+                (ptr_p 1) )
+      | "sa_thread_raw_pthread_join" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_raw_join(%s, %s)" (int_p 0)
+                (ptr_p 1) )
+      | "pthread_spawn" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_pthread_spawn(%s, %s)"
+                (u64_p 0) (u64_p 1) )
+      | "pthread_drop" when n >= 1 -> Some ([], "0")
+      | "sa_pthread_join" when n >= 1 -> Some ([], "0")
       | _ -> None
     in
     match body with
@@ -25029,7 +25828,8 @@ static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
        else [])
     @ (if multipart_present || toml_present || yaml_present
           || compress_present || cookie_present || crypto_present
-          || string_present || env_present || js_present then
+          || string_present || env_present || js_present
+     || task_present then
          [ "sa_nh_next"; "sa_nh_alloc" ]
        else [])
     @ (if js_present then
@@ -25061,6 +25861,32 @@ static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
            "sa_cx_js_tds";
            "sa_cx_js_tds_n";
            "sa_cx_js_test_debug" ]
+       else [])
+    @ (if task_present then
+         [ "SA_CX_TK_PID"; "SA_CX_TK_HAVE_CLOCK"; "sa_cx_tk_entry";
+           "sa_cx_tk_i63"; "sa_cx_tk_sleep_ns"; "sa_cx_tk_done";
+           "sa_cx_tk_dones"; "sa_cx_tk_done_has";
+           "sa_cx_tk_done_add"; "sa_cx_tk_done_del";
+           "sa_cx_tk_result"; "sa_cx_tk_results"; "sa_cx_tk_msg";
+           "sa_cx_tk_chan"; "sa_cx_tk_chans"; "sa_cx_tk_chan_find";
+           "sa_cx_tk_chan_push"; "sa_cx_tk_sync";
+           "sa_cx_tk_mutexes"; "sa_cx_tk_waitgroups";
+           "sa_cx_tk_rwlocks"; "sa_cx_tk_onces";
+           "sa_cx_tk_sync_find"; "sa_cx_tk_sync_del"; "sa_cx_tk_tl";
+           "sa_cx_tk_tls"; "sa_cx_tk_spawn"; "sa_cx_tk_detach";
+           "sa_cx_tk_monitor"; "sa_cx_tk_net_wait";
+           "sa_cx_tk_sleep_ms"; "sa_cx_tk_chan_make";
+           "sa_cx_tk_chan_send"; "sa_cx_tk_chan_recv";
+           "sa_cx_tk_chan_len"; "sa_cx_tk_chan_cap";
+           "sa_cx_tk_chan_destroy"; "sa_cx_tk_chan_close";
+           "sa_cx_tk_chan_select"; "sa_cx_tk_sync_new";
+           "sa_cx_tk_mutex_lock"; "sa_cx_tk_mutex_try_lock";
+           "sa_cx_tk_wg_add"; "sa_cx_tk_wg_done";
+           "sa_cx_tk_rwlock"; "sa_cx_tk_once_do";
+           "sa_cx_tk_sync_destroy"; "sa_cx_tk_coop_take_result";
+           "sa_cx_tk_run_entry"; "sa_cx_tk_local_supported";
+           "sa_cx_tk_local_slot"; "sa_cx_tk_pthread_t";
+           "sa_cx_tk_pthread_spawn"; "sa_cx_tk_raw_join" ]
        else [])
     @ (if env_present then
          [ "SA_CX_ENV_GETCWD"; "SA_CX_ENV_CHDIR"; "sa_cx_env_slice";
