@@ -278,7 +278,34 @@ let core_externs =
        NFC/NFD/NFKC/NFKD mirrored from lib/interp.ml over the
        Unicode 15.0 tables in lib/unicode_data.ml, panic 1402
        on invalid form/UTF-8, no ICU link *)
-    "sa_unicode_normalize" ]
+    "sa_unicode_normalize";
+    (* D-class whole-family expansion (muse 60582, no
+       split): constant producers + nghttp2_version +
+       packed/unpacked settings + buffer data/len/free
+       8 families x 3 over a new sa_probe table beside
+       sa_fmt, handles from the shared fs_next counter
+       (base 1000000); claim texts verbatim *)
+    "sa_std_quic_capabilities_json"; "sa_std_quic_constants_json";
+    "sa_std_http3_constants_json"; "sa_std_dtls_status_json";
+    "sa_std_tls_server_status_json"; "sa_std_http2_status_json";
+    "sa_std_tls_client_status_json"; "sa_std_http2_constants_json";
+    "sa_std_http2_get_default_settings_json";
+    "sa_std_http2_sensitive_headers"; "sa_std_ws_client_status_json";
+    "sa_std_http2_nghttp2_version_json";
+    "sa_std_http2_get_packed_settings";
+    "sa_std_http2_get_unpacked_settings_json"; "sa_std_quic_buffer_data";
+    "sa_std_dtls_buffer_data"; "sa_std_tls_server_buffer_data";
+    "sa_std_http2_buffer_data"; "sa_std_ws_client_buffer_data";
+    "sa_std_tls_client_buffer_data"; "sa_std_tls_shaped_buffer_data";
+    "sa_std_ssh_buffer_data"; "sa_std_quic_buffer_len";
+    "sa_std_dtls_buffer_len"; "sa_std_tls_server_buffer_len";
+    "sa_std_http2_buffer_len"; "sa_std_ws_client_buffer_len";
+    "sa_std_tls_client_buffer_len"; "sa_std_tls_shaped_buffer_len";
+    "sa_std_ssh_buffer_len"; "sa_std_quic_buffer_free";
+    "sa_std_dtls_buffer_free"; "sa_std_tls_server_buffer_free";
+    "sa_std_http2_buffer_free"; "sa_std_ws_client_buffer_free";
+    "sa_std_tls_client_buffer_free"; "sa_std_tls_shaped_buffer_free";
+    "sa_std_ssh_buffer_free" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -316,6 +343,48 @@ let bcrypt_externs = [ "sa_bcrypt_hash"; "sa_bcrypt_verify" ]
 (* B-class unicode_normalize name whose core definition needs the
    sa_cx_uni_* helper block (tables + logic) *)
 let unicode_externs = [ "sa_unicode_normalize" ]
+
+(* D-class names whose core definition needs the
+   sa_cx_probe_*/sa_fs_* helper block *)
+let probe_externs =
+  [ "sa_std_quic_capabilities_json";
+    "sa_std_quic_constants_json";
+    "sa_std_http3_constants_json";
+    "sa_std_dtls_status_json";
+    "sa_std_tls_server_status_json";
+    "sa_std_http2_status_json";
+    "sa_std_tls_client_status_json";
+    "sa_std_http2_constants_json";
+    "sa_std_http2_get_default_settings_json";
+    "sa_std_http2_sensitive_headers";
+    "sa_std_ws_client_status_json";
+    "sa_std_http2_nghttp2_version_json";
+    "sa_std_http2_get_packed_settings";
+    "sa_std_http2_get_unpacked_settings_json";
+    "sa_std_quic_buffer_data";
+    "sa_std_dtls_buffer_data";
+    "sa_std_tls_server_buffer_data";
+    "sa_std_http2_buffer_data";
+    "sa_std_ws_client_buffer_data";
+    "sa_std_tls_client_buffer_data";
+    "sa_std_tls_shaped_buffer_data";
+    "sa_std_ssh_buffer_data";
+    "sa_std_quic_buffer_len";
+    "sa_std_dtls_buffer_len";
+    "sa_std_tls_server_buffer_len";
+    "sa_std_http2_buffer_len";
+    "sa_std_ws_client_buffer_len";
+    "sa_std_tls_client_buffer_len";
+    "sa_std_tls_shaped_buffer_len";
+    "sa_std_ssh_buffer_len";
+    "sa_std_quic_buffer_free";
+    "sa_std_dtls_buffer_free";
+    "sa_std_tls_server_buffer_free";
+    "sa_std_http2_buffer_free";
+    "sa_std_ws_client_buffer_free";
+    "sa_std_tls_client_buffer_free";
+    "sa_std_tls_shaped_buffer_free";
+    "sa_std_ssh_buffer_free" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -6403,6 +6472,728 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
   return needed;
 }
 |};
+  let probe_present =
+    List.exists (fun s -> List.mem s.fname probe_externs) externs
+  in
+  if probe_present then emit {|/* D-class whole-family core helpers (muse 60582, no split): constant
+   producers, packed/unpacked settings and the buffer data/len/free
+   arms of all eight probe families, mirrored from lib/interp.ml.
+   Handles come from the shared fs_next counter (base 1000000,
+   append-only, never reused) so the E/F handle families can share
+   the same allocation sequence; the sa_probe table is separate from
+   sa_fmt (different base, family tags, free codes).  Capability
+   claim texts are mirrored verbatim per the no-split ruling. */
+static uint64_t sa_fs_next SA_UNUSED = 1000000;
+static SA_UNUSED uint64_t sa_fs_alloc(void) { return sa_fs_next++; }
+typedef struct {
+  uint64_t h;
+  int fam;
+  char *data;
+  uint64_t len;
+} sa_probe_ent;
+static sa_probe_ent *sa_probe_ents SA_UNUSED;
+static uint64_t sa_probe_n SA_UNUSED;
+static SA_UNUSED sa_probe_ent *sa_cx_probe_find(int fam, uint64_t h) {
+  for (uint64_t i = 0; i < sa_probe_n; i++)
+    if (sa_probe_ents[i].h == h && sa_probe_ents[i].fam == fam &&
+        sa_probe_ents[i].data)
+      return &sa_probe_ents[i];
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_probe_new(int fam, const char *data,
+                                          uint64_t len) {
+  sa_probe_ents = realloc(sa_probe_ents,
+                          (sa_probe_n + 1) * sizeof(sa_probe_ent));
+  char *copy = malloc(len ? (size_t)len : 1);
+  if (len) memcpy(copy, data, (size_t)len);
+  uint64_t h = sa_fs_alloc();
+  sa_probe_ents[sa_probe_n].h = h;
+  sa_probe_ents[sa_probe_n].fam = fam;
+  sa_probe_ents[sa_probe_n].data = copy;
+  sa_probe_ents[sa_probe_n].len = len;
+  sa_probe_n++;
+  return h;
+}
+static SA_UNUSED int32_t sa_cx_probe_const(int fam, const char *text,
+                                           void *out) {
+  if (!out) return -22;
+  *(uint64_t *)out = 0;
+  uint64_t len = 0;
+  while (text[len]) len++;
+  *(uint64_t *)out = sa_cx_probe_new(fam, text, len);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_probe_version(void *out) {
+  if (!out) return -22;
+  *(uint64_t *)out = 0;
+  return -22;
+}
+static SA_UNUSED void *sa_cx_probe_data(int fam, uint64_t h) {
+  if ((int64_t)h < 0) return (void *)0;
+  sa_probe_ent *e = sa_cx_probe_find(fam, h);
+  return e ? (void *)e->data : (void *)0;
+}
+static SA_UNUSED uint64_t sa_cx_probe_len(int fam, uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  sa_probe_ent *e = sa_cx_probe_find(fam, h);
+  return e ? e->len : 0;
+}
+static SA_UNUSED int32_t sa_cx_probe_free(int fam, uint64_t h) {
+  /* fam 7 is ssh: its free arm returns 2 on any miss (h=0 too);
+     the other seven return 0 for h=0 and -22 on miss */
+  if (h == 0) return fam == 7 ? 2 : 0;
+  if ((int64_t)h < 0) return fam == 7 ? 2 : -22;
+  sa_probe_ent *e = sa_cx_probe_find(fam, h);
+  if (!e) return fam == 7 ? 2 : -22;
+  free(e->data);
+  e->data = 0;
+  e->len = 0;
+  return 0;
+}
+/* Minimal JSON document parser for packed settings: a faithful
+   mirror of the interpreter json_parse_document subset the settings
+   arm observes (kind tags 0 null/1 bool/2 i64/3 f64/5 string/
+   6 array/7 object, duplicate keys replace in place keeping first
+   position, depth > 128 rejects, i64 overflow falls back to f64,
+   non-finite f64 rejects, string escapes incl. surrogate pairs).
+   It does not expand the E-class json family. */
+typedef struct sa_cx_jval {
+  int jk;
+  int jb;
+  int64_t ji;
+  double jf;
+  char *js;
+  uint64_t js_len;
+  struct sa_cx_jval **ja;
+  uint64_t ja_n;
+  char **jo_keys;
+  uint64_t *jo_key_lens;
+  struct sa_cx_jval **jo_vals;
+  uint64_t jo_n;
+} sa_cx_jval;
+typedef struct {
+  const unsigned char *s;
+  uint64_t n;
+  uint64_t i;
+  int failed;
+} sa_cx_jparse;
+static SA_UNUSED sa_cx_jval *sa_cx_jnew(int jk) {
+  sa_cx_jval *v = calloc(1, sizeof(sa_cx_jval));
+  v->jk = jk;
+  return v;
+}
+static SA_UNUSED void sa_cx_jfree(sa_cx_jval *v) {
+  if (!v) return;
+  free(v->js);
+  for (uint64_t i = 0; i < v->ja_n; i++) sa_cx_jfree(v->ja[i]);
+  free(v->ja);
+  for (uint64_t i = 0; i < v->jo_n; i++) {
+    free(v->jo_keys[i]);
+    sa_cx_jfree(v->jo_vals[i]);
+  }
+  free(v->jo_keys);
+  free(v->jo_key_lens);
+  free(v->jo_vals);
+  free(v);
+}
+static SA_UNUSED int sa_cx_jpeek(sa_cx_jparse *p) {
+  return p->i < p->n ? p->s[p->i] : -1;
+}
+static SA_UNUSED void sa_cx_jskip_ws(sa_cx_jparse *p) {
+  while (p->i < p->n &&
+         (p->s[p->i] == ' ' || p->s[p->i] == '\t' ||
+          p->s[p->i] == '\n' || p->s[p->i] == '\r'))
+    p->i++;
+}
+static SA_UNUSED int sa_cx_jhexval(int ch) {
+  if (ch >= 48 && ch <= 57) return ch - 48;
+  if (ch >= 97 && ch <= 102) return ch - 87;
+  if (ch >= 65 && ch <= 70) return ch - 55;
+  return -1;
+}
+static SA_UNUSED int sa_cx_jread_hex4(sa_cx_jparse *p) {
+  if (p->i + 4 > p->n) return -1;
+  int v = 0;
+  for (int k = 0; k < 4; k++) {
+    int h = sa_cx_jhexval(p->s[p->i + k]);
+    if (h < 0) return -1;
+    v = v * 16 + h;
+  }
+  p->i += 4;
+  return v;
+}
+/* growable byte buffer for decoded strings */
+typedef struct {
+  char *buf;
+  uint64_t len;
+  uint64_t cap;
+} sa_cx_jbuf;
+static SA_UNUSED void sa_cx_jbuf_put(sa_cx_jbuf *b, int ch) {
+  if (b->len == b->cap) {
+    b->cap = b->cap ? b->cap * 2 : 32;
+    b->buf = realloc(b->buf, (size_t)b->cap);
+  }
+  b->buf[b->len++] = (char)ch;
+}
+static SA_UNUSED void sa_cx_jbuf_utf8(sa_cx_jbuf *b, int cp) {
+  if (cp < 128) {
+    sa_cx_jbuf_put(b, cp);
+  } else if (cp < 2048) {
+    sa_cx_jbuf_put(b, 192 | (cp >> 6));
+    sa_cx_jbuf_put(b, 128 | (cp & 63));
+  } else if (cp < 65536) {
+    sa_cx_jbuf_put(b, 224 | (cp >> 12));
+    sa_cx_jbuf_put(b, 128 | ((cp >> 6) & 63));
+    sa_cx_jbuf_put(b, 128 | (cp & 63));
+  } else {
+    sa_cx_jbuf_put(b, 240 | (cp >> 18));
+    sa_cx_jbuf_put(b, 128 | ((cp >> 12) & 63));
+    sa_cx_jbuf_put(b, 128 | ((cp >> 6) & 63));
+    sa_cx_jbuf_put(b, 128 | (cp & 63));
+  }
+}
+/* returns malloc'd decoded string (len via out_len) or 0 on failure;
+   mirrors parse_string incl. the shared failed flag: once failed,
+   later strings fail too (the document parse aborts anyway) */
+static SA_UNUSED char *sa_cx_jparse_string(sa_cx_jparse *p,
+                                           uint64_t *out_len) {
+  if (sa_cx_jpeek(p) != 34) return 0;
+  p->i++;
+  sa_cx_jbuf b;
+  b.buf = 0; b.len = 0; b.cap = 0;
+  for (;;) {
+    if (p->failed) break;
+    if (p->i >= p->n) { p->failed = 1; break; }
+    int c = p->s[p->i];
+    if (c == 34) { p->i++; break; }
+    if (c == 92) {
+      p->i++;
+      if (p->i >= p->n) { p->failed = 1; break; }
+      int e = p->s[p->i];
+      p->i++;
+      if (e == '"') sa_cx_jbuf_put(&b, '"');
+      else if (e == '\\') sa_cx_jbuf_put(&b, '\\');
+      else if (e == '/') sa_cx_jbuf_put(&b, '/');
+      else if (e == 'b') sa_cx_jbuf_put(&b, '\b');
+      else if (e == 'f') sa_cx_jbuf_put(&b, '\f');
+      else if (e == 'n') sa_cx_jbuf_put(&b, '\n');
+      else if (e == 'r') sa_cx_jbuf_put(&b, '\r');
+      else if (e == 't') sa_cx_jbuf_put(&b, '\t');
+      else if (e == 'u') {
+        int cp = sa_cx_jread_hex4(p);
+        if (cp < 0) { p->failed = 1; break; }
+        if (cp >= 55296 && cp <= 56319) {
+          if (p->i + 1 < p->n && p->s[p->i] == '\\' &&
+              p->s[p->i + 1] == 'u') {
+            p->i += 2;
+            int lo = sa_cx_jread_hex4(p);
+            if (lo >= 56320 && lo <= 57343) {
+              sa_cx_jbuf_utf8(&b,
+                              65536 + ((cp - 55296) << 10) + (lo - 56320));
+            } else { p->failed = 1; break; }
+          } else { p->failed = 1; break; }
+        } else if (cp >= 56320 && cp <= 57343) {
+          p->failed = 1; break;
+        } else {
+          sa_cx_jbuf_utf8(&b, cp);
+        }
+      } else { p->failed = 1; break; }
+    } else if (c < 32) {
+      p->failed = 1; break;
+    } else {
+      sa_cx_jbuf_put(&b, c);
+      p->i++;
+    }
+  }
+  if (p->failed) { free(b.buf); return 0; }
+  if (!b.buf) b.buf = malloc(1);
+  *out_len = b.len;
+  return b.buf;
+}
+static SA_UNUSED sa_cx_jval *sa_cx_jparse_value(sa_cx_jparse *p,
+                                                int depth);
+static SA_UNUSED sa_cx_jval *sa_cx_jfinish_number(sa_cx_jparse *p,
+                                                  uint64_t start,
+                                                  int is_float) {
+  uint64_t len = p->i - start;
+  char *txt = malloc((size_t)len + 1);
+  memcpy(txt, p->s + start, (size_t)len);
+  txt[len] = 0;
+  sa_cx_jval *v = 0;
+  if (is_float) {
+    double f = strtod(txt, 0);
+    uint64_t bits;
+    memcpy(&bits, &f, sizeof bits);
+    if ((bits & 0x7fffffffffffffffULL) != 0x7ff0000000000000ULL) {
+      v = sa_cx_jnew(3);
+      v->jf = f;
+    }
+  } else {
+    /* Int64.of_string: optional sign then digits (the scanner has
+       already restricted the shape); overflow falls back to f64 */
+    const char *q = txt;
+    int neg = 0;
+    if (*q == '-') { neg = 1; q++; }
+    uint64_t acc = 0;
+    int overflow = 0;
+    for (; *q; q++) {
+      int d = *q - '0';
+      if (acc > (0xFFFFFFFFFFFFFFFFULL - (uint64_t)d) / 10ULL)
+        overflow = 1;
+      else
+        acc = acc * 10ULL + (uint64_t)d;
+    }
+    uint64_t limit = neg ? 0x8000000000000000ULL
+                         : 0x7fffffffffffffffULL;
+    if (!overflow && acc <= limit) {
+      v = sa_cx_jnew(2);
+      v->ji = neg ? (int64_t)(0ULL - acc) : (int64_t)acc;
+    } else {
+      double f = strtod(txt, 0);
+      uint64_t bits;
+      memcpy(&bits, &f, sizeof bits);
+      if ((bits & 0x7fffffffffffffffULL) != 0x7ff0000000000000ULL) {
+        v = sa_cx_jnew(3);
+        v->jf = f;
+      }
+    }
+  }
+  free(txt);
+  return v;
+}
+static SA_UNUSED sa_cx_jval *sa_cx_jparse_number(sa_cx_jparse *p) {
+  uint64_t start = p->i;
+  if (sa_cx_jpeek(p) == 45) p->i++;
+  if (p->i >= p->n || p->s[p->i] < '0' || p->s[p->i] > '9') return 0;
+  if (p->s[p->i] == '0') {
+    p->i++;
+  } else {
+    while (p->i < p->n && p->s[p->i] >= '0' && p->s[p->i] <= '9')
+      p->i++;
+  }
+  int is_float = 0;
+  if (p->i < p->n && p->s[p->i] == '.') {
+    is_float = 1;
+    p->i++;
+    if (p->i >= p->n || p->s[p->i] < '0' || p->s[p->i] > '9')
+      return 0;
+    while (p->i < p->n && p->s[p->i] >= '0' && p->s[p->i] <= '9')
+      p->i++;
+  }
+  if (p->i < p->n && (p->s[p->i] == 'e' || p->s[p->i] == 'E')) {
+    is_float = 1;
+    p->i++;
+    if (p->i < p->n && (p->s[p->i] == '+' || p->s[p->i] == '-'))
+      p->i++;
+    if (p->i >= p->n || p->s[p->i] < '0' || p->s[p->i] > '9')
+      return 0;
+    while (p->i < p->n && p->s[p->i] >= '0' && p->s[p->i] <= '9')
+      p->i++;
+  }
+  return sa_cx_jfinish_number(p, start, is_float);
+}
+static SA_UNUSED sa_cx_jval *sa_cx_jparse_value(sa_cx_jparse *p,
+                                                int depth) {
+  if (depth > 128) return 0;
+  sa_cx_jskip_ws(p);
+  if (p->i >= p->n) return 0;
+  int c = p->s[p->i];
+  if (c == '{') {
+    p->i++;
+    sa_cx_jval *v = sa_cx_jnew(7);
+    sa_cx_jskip_ws(p);
+    if (p->i < p->n && p->s[p->i] == '}') { p->i++; return v; }
+    for (;;) {
+      sa_cx_jskip_ws(p);
+      uint64_t klen = 0;
+      char *key = sa_cx_jparse_string(p, &klen);
+      if (!key) { sa_cx_jfree(v); return 0; }
+      sa_cx_jskip_ws(p);
+      if (p->i >= p->n || p->s[p->i] != ':') {
+        free(key); sa_cx_jfree(v); return 0;
+      }
+      p->i++;
+      sa_cx_jval *el = sa_cx_jparse_value(p, depth + 1);
+      if (!el) { free(key); sa_cx_jfree(v); return 0; }
+      uint64_t at = v->jo_n;
+      for (uint64_t k = 0; k < v->jo_n; k++) {
+        if (v->jo_key_lens[k] == klen &&
+            memcmp(v->jo_keys[k], key, (size_t)klen) == 0) {
+          at = k;
+          break;
+        }
+      }
+      if (at < v->jo_n) {
+        /* duplicate key: replace value, keep first position */
+        free(key);
+        sa_cx_jfree(v->jo_vals[at]);
+        v->jo_vals[at] = el;
+      } else {
+        v->jo_keys = realloc(v->jo_keys,
+                             (v->jo_n + 1) * sizeof(char *));
+        v->jo_key_lens = realloc(v->jo_key_lens,
+                                 (v->jo_n + 1) * sizeof(uint64_t));
+        v->jo_vals = realloc(v->jo_vals,
+                             (v->jo_n + 1) * sizeof(sa_cx_jval *));
+        v->jo_keys[v->jo_n] = key;
+        v->jo_key_lens[v->jo_n] = klen;
+        v->jo_vals[v->jo_n] = el;
+        v->jo_n++;
+      }
+      sa_cx_jskip_ws(p);
+      if (p->i < p->n && p->s[p->i] == ',') { p->i++; continue; }
+      if (p->i < p->n && p->s[p->i] == '}') { p->i++; return v; }
+      sa_cx_jfree(v);
+      return 0;
+    }
+  }
+  if (c == '[') {
+    p->i++;
+    sa_cx_jval *v = sa_cx_jnew(6);
+    sa_cx_jskip_ws(p);
+    if (p->i < p->n && p->s[p->i] == ']') { p->i++; return v; }
+    for (;;) {
+      sa_cx_jval *el = sa_cx_jparse_value(p, depth + 1);
+      if (!el) { sa_cx_jfree(v); return 0; }
+      v->ja = realloc(v->ja, (v->ja_n + 1) * sizeof(sa_cx_jval *));
+      v->ja[v->ja_n++] = el;
+      sa_cx_jskip_ws(p);
+      if (p->i < p->n && p->s[p->i] == ',') { p->i++; continue; }
+      if (p->i < p->n && p->s[p->i] == ']') { p->i++; return v; }
+      sa_cx_jfree(v);
+      return 0;
+    }
+  }
+  if (c == '"') {
+    uint64_t len = 0;
+    char *txt = sa_cx_jparse_string(p, &len);
+    if (!txt) return 0;
+    sa_cx_jval *v = sa_cx_jnew(5);
+    v->js = txt;
+    v->js_len = len;
+    return v;
+  }
+  if (c == 't') {
+    if (p->i + 4 <= p->n && memcmp(p->s + p->i, "true", 4) == 0) {
+      p->i += 4;
+      sa_cx_jval *v = sa_cx_jnew(1);
+      v->jb = 1;
+      return v;
+    }
+    return 0;
+  }
+  if (c == 'f') {
+    if (p->i + 5 <= p->n && memcmp(p->s + p->i, "false", 5) == 0) {
+      p->i += 5;
+      return sa_cx_jnew(1);
+    }
+    return 0;
+  }
+  if (c == 'n') {
+    if (p->i + 4 <= p->n && memcmp(p->s + p->i, "null", 4) == 0) {
+      p->i += 4;
+      return sa_cx_jnew(0);
+    }
+    return 0;
+  }
+  if (c == '-' || (c >= '0' && c <= '9'))
+    return sa_cx_jparse_number(p);
+  return 0;
+}
+static SA_UNUSED sa_cx_jval *sa_cx_jparse_document(const unsigned char *s,
+                                                   uint64_t n) {
+  sa_cx_jparse p;
+  p.s = s; p.n = n; p.i = 0; p.failed = 0;
+  sa_cx_jval *v = sa_cx_jparse_value(&p, 0);
+  if (!v) return 0;
+  sa_cx_jskip_ws(&p);
+  if (p.i != n) { sa_cx_jfree(v); return 0; }
+  return v;
+}
+static SA_UNUSED sa_cx_jval *sa_cx_jassoc(sa_cx_jval *obj,
+                                          const char *key) {
+  uint64_t klen = 0;
+  while (key[klen]) klen++;
+  for (uint64_t i = 0; i < obj->jo_n; i++)
+    if (obj->jo_key_lens[i] == klen &&
+        memcmp(obj->jo_keys[i], key, (size_t)klen) == 0)
+      return obj->jo_vals[i];
+  return 0;
+}
+/* OCaml int_of_string_opt on a 63-bit int: optional sign, 0x/0o/0b
+   prefixes, underscores after the first digit (repeating/trailing ok),
+   no surrounding whitespace; overflow rejects */
+static SA_UNUSED int sa_cx_ocaml_int(const char *s, uint64_t n,
+                                     int64_t *out) {
+  uint64_t i = 0;
+  int neg = 0;
+  if (i < n && (s[i] == '+' || s[i] == '-')) {
+    neg = s[i] == '-';
+    i++;
+  }
+  int base = 10;
+  if (i + 1 < n && s[i] == '0' &&
+      (s[i + 1] == 'x' || s[i + 1] == 'X')) {
+    base = 16; i += 2;
+  } else if (i + 1 < n && s[i] == '0' &&
+             (s[i + 1] == 'o' || s[i + 1] == 'O')) {
+    base = 8; i += 2;
+  } else if (i + 1 < n && s[i] == '0' &&
+             (s[i + 1] == 'b' || s[i + 1] == 'B')) {
+    base = 2; i += 2;
+  }
+  if (i >= n) return 0;
+  uint64_t acc = 0;
+  int digits = 0;
+  for (; i < n; i++) {
+    char ch = s[i];
+    if (ch == '_') {
+      /* underscores may repeat and trail, but not lead */
+      if (!digits) return 0;
+      continue;
+    }
+    int d;
+    if (ch >= '0' && ch <= '9') d = ch - '0';
+    else if (ch >= 'a' && ch <= 'f') d = ch - 'a' + 10;
+    else if (ch >= 'A' && ch <= 'F') d = ch - 'A' + 10;
+    else return 0;
+    if (d >= base) return 0;
+    if (acc > (0xFFFFFFFFFFFFFFFFULL - (uint64_t)d) / (uint64_t)base)
+      return 0;
+    acc = acc * (uint64_t)base + (uint64_t)d;
+    digits++;
+  }
+  if (!digits) return 0;
+  uint64_t limit = neg ? 0x4000000000000000ULL
+                       : 0x3fffffffffffffffULL;
+  if (acc > limit) return 0;
+  *out = neg ? -(int64_t)acc : (int64_t)acc;
+  return 1;
+}
+static SA_UNUSED int sa_cx_jnumber(sa_cx_jval *v, uint32_t *out) {
+  if (v->jk == 2) {
+    if (v->ji >= 0 && v->ji <= 4294967295LL) {
+      *out = (uint32_t)v->ji;
+      return 1;
+    }
+    return 0;
+  }
+  if (v->jk == 3) {
+    double f = v->jf;
+    if (f >= 0.0 && f <= 4294967295.0) {
+      /* Float.floor f = f, spelled without libm: f is in
+         [0, 2^32) here so the int64 cast is exact */
+      int64_t iv = (int64_t)f;
+      if ((double)iv == f) {
+        *out = (uint32_t)iv;
+        return 1;
+      }
+    }
+    return 0;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_probe_packed(void *json, uint64_t jlen,
+                                            void *out) {
+  if (!out) return -22;
+  *(uint64_t *)out = 0;
+  const unsigned char *js;
+  uint64_t jn;
+  static const unsigned char nul_byte = 0;
+  if ((int64_t)jlen < 0) {
+    js = &nul_byte; jn = 1;
+  } else if (!json || jlen == 0) {
+    js = (const unsigned char *)""; jn = 0;
+  } else {
+    js = (const unsigned char *)json; jn = jlen;
+  }
+  sa_cx_jval *doc = sa_cx_jparse_document(js, jn);
+  if (!doc || doc->jk != 7) {
+    sa_cx_jfree(doc);
+    return -22;
+  }
+  /* at most 10 custom + 7 standard settings, 6 bytes each */
+  unsigned char packed[17 * 6];
+  uint64_t plen = 0;
+  int bad = 0;
+  sa_cx_jval *cv = sa_cx_jassoc(doc, "customSettings");
+  if (cv) {
+    if (cv->jk != 7) {
+      bad = 1;
+    } else {
+      if (cv->jo_n > 10) bad = 1;
+      for (uint64_t i = 0; i < cv->jo_n; i++) {
+        int64_t id;
+        uint32_t num;
+        if (sa_cx_ocaml_int(cv->jo_keys[i], cv->jo_key_lens[i], &id) &&
+            sa_cx_jnumber(cv->jo_vals[i], &num) &&
+            id > 0 && id <= 65535) {
+          if (id != 1 && id != 2 && id != 3 && id != 4 && id != 5 &&
+              id != 6 && id != 8) {
+            packed[plen++] = (unsigned char)((id >> 8) & 0xFF);
+            packed[plen++] = (unsigned char)(id & 0xFF);
+            packed[plen++] = (unsigned char)((num >> 24) & 0xFF);
+            packed[plen++] = (unsigned char)((num >> 16) & 0xFF);
+            packed[plen++] = (unsigned char)((num >> 8) & 0xFF);
+            packed[plen++] = (unsigned char)(num & 0xFF);
+          }
+        } else {
+          bad = 1;
+        }
+      }
+    }
+  }
+  {
+    static const struct {
+      const char *key;
+      int id;
+      uint32_t lo;
+      uint32_t hi;
+    } numeric_keys[4] = {
+      { "headerTableSize", 1, 0, 4294967295U },
+      { "maxConcurrentStreams", 3, 0, 4294967295U },
+      { "initialWindowSize", 4, 0, 2147483647U },
+      { "maxFrameSize", 5, 16384, 16777215U }
+    };
+    for (int k = 0; k < 4; k++) {
+      sa_cx_jval *value = sa_cx_jassoc(doc, numeric_keys[k].key);
+      if (!value) continue;
+      uint32_t num;
+      if (sa_cx_jnumber(value, &num) && num >= numeric_keys[k].lo &&
+          num <= numeric_keys[k].hi) {
+        int id = numeric_keys[k].id;
+        packed[plen++] = (unsigned char)((id >> 8) & 0xFF);
+        packed[plen++] = (unsigned char)(id & 0xFF);
+        packed[plen++] = (unsigned char)((num >> 24) & 0xFF);
+        packed[plen++] = (unsigned char)((num >> 16) & 0xFF);
+        packed[plen++] = (unsigned char)((num >> 8) & 0xFF);
+        packed[plen++] = (unsigned char)(num & 0xFF);
+      } else {
+        bad = 1;
+      }
+    }
+  }
+  {
+    sa_cx_jval *value = sa_cx_jassoc(doc, "maxHeaderSize");
+    if (!value) value = sa_cx_jassoc(doc, "maxHeaderListSize");
+    if (value) {
+      uint32_t num;
+      if (sa_cx_jnumber(value, &num)) {
+        packed[plen++] = 0;
+        packed[plen++] = 6;
+        packed[plen++] = (unsigned char)((num >> 24) & 0xFF);
+        packed[plen++] = (unsigned char)((num >> 16) & 0xFF);
+        packed[plen++] = (unsigned char)((num >> 8) & 0xFF);
+        packed[plen++] = (unsigned char)(num & 0xFF);
+      } else {
+        bad = 1;
+      }
+    }
+  }
+  {
+    static const struct {
+      const char *key;
+      int id;
+    } boolean_keys[2] = {
+      { "enablePush", 2 },
+      { "enableConnectProtocol", 8 }
+    };
+    for (int k = 0; k < 2; k++) {
+      sa_cx_jval *value = sa_cx_jassoc(doc, boolean_keys[k].key);
+      if (!value) continue;
+      if (value->jk == 1) {
+        int id = boolean_keys[k].id;
+        uint32_t num = value->jb ? 1 : 0;
+        packed[plen++] = (unsigned char)((id >> 8) & 0xFF);
+        packed[plen++] = (unsigned char)(id & 0xFF);
+        packed[plen++] = (unsigned char)((num >> 24) & 0xFF);
+        packed[plen++] = (unsigned char)((num >> 16) & 0xFF);
+        packed[plen++] = (unsigned char)((num >> 8) & 0xFF);
+        packed[plen++] = (unsigned char)(num & 0xFF);
+      } else {
+        bad = 1;
+      }
+    }
+  }
+  sa_cx_jfree(doc);
+  if (bad) return -22;
+  *(uint64_t *)out = sa_cx_probe_new(3, (const char *)packed, plen);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
+                                              void *out) {
+  if (!out) return -22;
+  *(uint64_t *)out = 0;
+  if (!buf || (int64_t)blen < 0 || blen % 6 != 0) return -22;
+  const unsigned char *b = (const unsigned char *)buf;
+  uint64_t count = blen / 6;
+  /* each entry expands to at most ~48 chars of JSON */
+  uint64_t cap = count * 64 + 32;
+  char *fields = malloc((size_t)cap);
+  char *custom = malloc((size_t)cap);
+  fields[0] = 0;
+  custom[0] = 0;
+  uint64_t flen = 0, clen = 0;
+  int nfields = 0, ncustom = 0;
+  for (uint64_t i = 0; i < blen; i += 6) {
+    int id = (b[i] << 8) | b[i + 1];
+    uint32_t value = ((uint32_t)b[i + 2] << 24) |
+                     ((uint32_t)b[i + 3] << 16) |
+                     ((uint32_t)b[i + 4] << 8) | (uint32_t)b[i + 5];
+    const char *name = 0;
+    int is_bool = 0;
+    switch (id) {
+      case 1: name = "headerTableSize"; break;
+      case 2: name = "enablePush"; is_bool = 1; break;
+      case 3: name = "maxConcurrentStreams"; break;
+      case 4: name = "initialWindowSize"; break;
+      case 5: name = "maxFrameSize"; break;
+      case 8: name = "enableConnectProtocol"; is_bool = 1; break;
+      default: break;
+    }
+    if (id == 6) {
+      flen += (uint64_t)snprintf(
+          fields + flen, (size_t)(cap - flen),
+          "%s\"maxHeaderSize\":%u,\"maxHeaderListSize\":%u",
+          nfields ? "," : "", value, value);
+      nfields++;
+    } else if (name && is_bool) {
+      flen += (uint64_t)snprintf(fields + flen, (size_t)(cap - flen),
+                                 "%s\"%s\":%s", nfields ? "," : "",
+                                 name, value ? "true" : "false");
+      nfields++;
+    } else if (name) {
+      flen += (uint64_t)snprintf(fields + flen, (size_t)(cap - flen),
+                                 "%s\"%s\":%u", nfields ? "," : "",
+                                 name, value);
+      nfields++;
+    } else {
+      clen += (uint64_t)snprintf(custom + clen, (size_t)(cap - clen),
+                                 "%s\"%d\":%u", ncustom ? "," : "",
+                                 id, value);
+      ncustom++;
+    }
+  }
+  uint64_t tcap = flen + clen + 32;
+  char *text = malloc((size_t)tcap);
+  uint64_t tlen;
+  if (ncustom == 0) {
+    tlen = (uint64_t)snprintf(text, (size_t)tcap, "{%s}", fields);
+  } else if (nfields == 0) {
+    tlen = (uint64_t)snprintf(text, (size_t)tcap,
+                              "{\"customSettings\":{%s}}", custom);
+  } else {
+    tlen = (uint64_t)snprintf(text, (size_t)tcap,
+                              "{%s,\"customSettings\":{%s}}",
+                              fields, custom);
+  }
+  free(fields);
+  free(custom);
+  *(uint64_t *)out = sa_cx_probe_new(3, text, tlen);
+  free(text);
+  return 0;
+}
+|};
   let aes_present =
     List.exists (fun s -> List.mem s.fname aes_externs) externs
   in
@@ -7986,6 +8777,207 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
            | _ when n >= 1 ->
                Some ([], Printf.sprintf "%s(%s)" libm (float_p 0))
            | _ -> None)
+      (* D-class whole-family expansion (muse 60582):
+         family indices quic0 dtls1 tls_server2 http2 3
+         ws_client4 tls_client5 tls_shaped6 ssh7 *)
+      | "sa_std_quic_capabilities_json" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_probe_const(0, \"{\\\"module\\\":\\\"quic\\\",\\\"supported\\\":false,\\\"ngtcp2\\\":false,\\\"nghttp3\\\":false,\\\"gnutls\\\":true,\\\"openssl\\\":false,\\\"alpn\\\":[\\\"h3\\\"],\\\"protocolMachine\\\":false,\\\"reason\\\":\\\"libngtcp2, libngtcp2_crypto_gnutls, libgnutls and libnghttp3 are required for QUIC sessions\\\"}\", %s)"
+                (ptr_p 0) )
+      | "sa_std_quic_constants_json" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_probe_const(0, \"{\\\"cc\\\":{\\\"RENO\\\":\\\"reno\\\",\\\"CUBIC\\\":\\\"cubic\\\",\\\"BBR\\\":\\\"bbr\\\"},\\\"DEFAULT_CIPHERS\\\":\\\"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256\\\",\\\"DEFAULT_GROUPS\\\":\\\"X25519:P-256:P-384:P-521\\\",\\\"ALPN_H3\\\":\\\"h3\\\",\\\"STREAM_DIRECTION_BIDIRECTIONAL\\\":0,\\\"STREAM_DIRECTION_UNIDIRECTIONAL\\\":1}\", %s)"
+                (ptr_p 0) )
+      | "sa_std_http3_constants_json" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_probe_const(0, \"{\\\"ALPN_H3\\\":\\\"h3\\\",\\\"RFC_HTTP3\\\":9114,\\\"RFC_QPACK\\\":9204,\\\"RFC_HTTP_DATAGRAM\\\":9297,\\\"RFC_WEBSOCKETS_OVER_HTTP3\\\":9220}\", %s)"
+                (ptr_p 0) )
+      | "sa_std_dtls_status_json" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_probe_const(1, \"{\\\"module\\\":\\\"dtls\\\",\\\"backend\\\":\\\"native-ocaml\\\",\\\"supported\\\":true,\\\"protocolMachine\\\":true}\", %s)"
+                (ptr_p 0) )
+      | "sa_std_tls_server_status_json" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_probe_const(2, \"{\\\"module\\\":\\\"tls_server\\\",\\\"backend\\\":\\\"native-ocaml\\\",\\\"supported\\\":true,\\\"protocolMachine\\\":true}\", %s)"
+                (ptr_p 0) )
+      | "sa_std_http2_status_json" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_probe_const(3, \"{\\\"module\\\":\\\"http2\\\",\\\"backend\\\":\\\"libnghttp2\\\",\\\"supported\\\":true,\\\"protocolMachine\\\":true,\\\"exports\\\":[\\\"client_request\\\",\\\"supported\\\",\\\"status\\\",\\\"version\\\",\\\"getDefaultSettings\\\",\\\"getPackedSettings\\\",\\\"getUnpackedSettings\\\",\\\"performServerHandshake\\\",\\\"constants\\\",\\\"sensitiveHeaders\\\"]}\", %s)"
+                (ptr_p 0) )
+      | "sa_std_tls_client_status_json" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_probe_const(5, \"{\\\"module\\\":\\\"tls_client\\\",\\\"backend\\\":\\\"std.crypto.tls\\\",\\\"supported\\\":true,\\\"protocolMachine\\\":true}\", %s)"
+                (ptr_p 0) )
+      | "sa_std_http2_constants_json" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_probe_const(3, \"{\\\"NGHTTP2_NV_FLAG_NONE\\\":0,\\\"NGHTTP2_NV_FLAG_NO_INDEX\\\":1,\\\"NGHTTP2_NV_FLAG_NO_EMIT_NAME\\\":2,\\\"NGHTTP2_NV_FLAG_NO_EMIT_VALUE\\\":4,\\\"NGHTTP2_NV_FLAG_NO_NEVER_INDEX\\\":8,\\\"FRAME_SETTINGS\\\":4,\\\"FRAME_HEADERS\\\":1,\\\"FRAME_DATA\\\":0,\\\"FRAME_PING\\\":6,\\\"FRAME_GOAWAY\\\":7,\\\"FRAME_WINDOW_UPDATE\\\":8,\\\"FRAME_PRIORITY\\\":2,\\\"FRAME_RST_STREAM\\\":3,\\\"FLAG_ACK\\\":1,\\\"FLAG_END_STREAM\\\":1,\\\"FLAG_END_HEADERS\\\":4,\\\"DEFAULT_HEADER_TABLE_SIZE\\\":4096,\\\"DEFAULT_MAX_CONCURRENT_STREAMS\\\":4294967295,\\\"DEFAULT_INITIAL_WINDOW_SIZE\\\":65535,\\\"DEFAULT_MAX_FRAME_SIZE\\\":16384,\\\"NGHTTP2_SETTINGS_ENABLE_PUSH\\\":2,\\\"NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE\\\":4,\\\"HTTP_STATUS_OK\\\":200,\\\"HTTP2_HEADER_PATH\\\":\\\":path\\\",\\\"HTTP2_METHOD_GET\\\":\\\"GET\\\"}\", %s)"
+                (ptr_p 0) )
+      | "sa_std_http2_get_default_settings_json" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_probe_const(3, \"{\\\"headerTableSize\\\":4096,\\\"enablePush\\\":true,\\\"initialWindowSize\\\":65535,\\\"maxFrameSize\\\":16384,\\\"maxConcurrentStreams\\\":4294967295,\\\"maxHeaderListSize\\\":65535,\\\"maxHeaderSize\\\":65535,\\\"enableConnectProtocol\\\":false}\", %s)"
+                (ptr_p 0) )
+      | "sa_std_http2_sensitive_headers" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_probe_const(3, \"[\\\"authorization\\\",\\\"proxy-authorization\\\",\\\"cookie\\\",\\\"set-cookie\\\",\\\"x-api-key\\\",\\\"x-auth-token\\\"]\", %s)"
+                (ptr_p 0) )
+      | "sa_std_ws_client_status_json" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_probe_const(4, \"{\\\"module\\\":\\\"ws_client\\\",\\\"backend\\\":\\\"pure-zig-rfc6455\\\",\\\"supported\\\":true,\\\"wss\\\":true}\", %s)"
+                (ptr_p 0) )
+      | "sa_std_http2_nghttp2_version_json" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_probe_version(%s)" (ptr_p 0))
+      | "sa_std_http2_get_packed_settings" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_packed(%s, %s, %s)"
+                (ptr_p 0) (u64_p 1) (ptr_p 2) )
+      | "sa_std_http2_get_unpacked_settings_json" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_unpacked(%s, %s, %s)"
+                (ptr_p 0) (u64_p 1) (ptr_p 2) )
+      | "sa_std_quic_buffer_data" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_data(0, %s)"
+                (u64_p 0) )
+      | "sa_std_dtls_buffer_data" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_data(1, %s)"
+                (u64_p 0) )
+      | "sa_std_tls_server_buffer_data" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_data(2, %s)"
+                (u64_p 0) )
+      | "sa_std_http2_buffer_data" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_data(3, %s)"
+                (u64_p 0) )
+      | "sa_std_ws_client_buffer_data" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_data(4, %s)"
+                (u64_p 0) )
+      | "sa_std_tls_client_buffer_data" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_data(5, %s)"
+                (u64_p 0) )
+      | "sa_std_tls_shaped_buffer_data" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_data(6, %s)"
+                (u64_p 0) )
+      | "sa_std_ssh_buffer_data" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_data(7, %s)"
+                (u64_p 0) )
+      | "sa_std_quic_buffer_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_len(0, %s)"
+                (u64_p 0) )
+      | "sa_std_dtls_buffer_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_len(1, %s)"
+                (u64_p 0) )
+      | "sa_std_tls_server_buffer_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_len(2, %s)"
+                (u64_p 0) )
+      | "sa_std_http2_buffer_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_len(3, %s)"
+                (u64_p 0) )
+      | "sa_std_ws_client_buffer_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_len(4, %s)"
+                (u64_p 0) )
+      | "sa_std_tls_client_buffer_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_len(5, %s)"
+                (u64_p 0) )
+      | "sa_std_tls_shaped_buffer_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_len(6, %s)"
+                (u64_p 0) )
+      | "sa_std_ssh_buffer_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_len(7, %s)"
+                (u64_p 0) )
+      | "sa_std_quic_buffer_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_free(0, %s)"
+                (u64_p 0) )
+      | "sa_std_dtls_buffer_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_free(1, %s)"
+                (u64_p 0) )
+      | "sa_std_tls_server_buffer_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_free(2, %s)"
+                (u64_p 0) )
+      | "sa_std_http2_buffer_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_free(3, %s)"
+                (u64_p 0) )
+      | "sa_std_ws_client_buffer_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_free(4, %s)"
+                (u64_p 0) )
+      | "sa_std_tls_client_buffer_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_free(5, %s)"
+                (u64_p 0) )
+      | "sa_std_tls_shaped_buffer_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_free(6, %s)"
+                (u64_p 0) )
+      | "sa_std_ssh_buffer_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_probe_free(7, %s)"
+                (u64_p 0) )
       | _ -> None
     in
     match body with
@@ -8090,6 +9082,41 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
            "sa_cx_uni_push"; "sa_cx_uni_decompose";
            "sa_cx_uni_compose_pair"; "sa_cx_uni_encode_len";
            "sa_cx_uni_encode"; "sa_cx_unicode_normalize" ]
+       else [])
+    @ (if probe_present then
+         [ "sa_fs_next";
+           "sa_fs_alloc";
+           "sa_probe_ent";
+           "sa_probe_ents";
+           "sa_probe_n";
+           "sa_cx_probe_find";
+           "sa_cx_probe_new";
+           "sa_cx_probe_const";
+           "sa_cx_probe_version";
+           "sa_cx_probe_data";
+           "sa_cx_probe_len";
+           "sa_cx_probe_free";
+           "sa_cx_jval";
+           "sa_cx_jparse";
+           "sa_cx_jnew";
+           "sa_cx_jfree";
+           "sa_cx_jpeek";
+           "sa_cx_jskip_ws";
+           "sa_cx_jhexval";
+           "sa_cx_jread_hex4";
+           "sa_cx_jbuf";
+           "sa_cx_jbuf_put";
+           "sa_cx_jbuf_utf8";
+           "sa_cx_jparse_string";
+           "sa_cx_jparse_value";
+           "sa_cx_jfinish_number";
+           "sa_cx_jparse_number";
+           "sa_cx_jparse_document";
+           "sa_cx_jassoc";
+           "sa_cx_ocaml_int";
+           "sa_cx_jnumber";
+           "sa_cx_probe_packed";
+           "sa_cx_probe_unpacked" ]
        else [])
     @ (if aes_present then
          [ "sa_cx_aes_sbox"; "sa_cx_aes_xtime"; "sa_cx_aes_expand";
