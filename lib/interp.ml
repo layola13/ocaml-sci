@@ -400,6 +400,7 @@ type interp = {
   pg_conns : (int, pg_conn) Hashtbl.t;
   pg_stmts : (int, pg_stmt) Hashtbl.t;
   sqlite_stmts : (int, bool) Hashtbl.t;
+  sqlite_dbs : (int, unit) Hashtbl.t;
   my_conns : (int, my_conn) Hashtbl.t;
   my_stmts : (int, my_stmt) Hashtbl.t;
   my_results : (int, my_result) Hashtbl.t;
@@ -516,6 +517,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       pg_conns = Hashtbl.create 4;
       pg_stmts = Hashtbl.create 4;
       sqlite_stmts = Hashtbl.create 4;
+      sqlite_dbs = Hashtbl.create 4;
       my_conns = Hashtbl.create 4;
       my_stmts = Hashtbl.create 4;
       my_results = Hashtbl.create 4;
@@ -18878,6 +18880,65 @@ and call_builtin it name args =
           VInt 0L
         end
         else VInt 21L
+      end
+  | "sa_node_plugin_sqlite_open" ->
+      (* Bounded sa_node_plugin_sqlite_* facade slice (db segment
+         unit 2), mirroring the ref-sci plugin_sqlite.sa macro ABI:
+         open(path, path_len, &out_db) -> status.  No SQL engine and
+         no file IO yet: the path is accepted but not touched, every
+         open yields a fresh in-memory db handle (like ":memory:");
+         a NULL out slot is SQLITE_MISUSE (21). *)
+      if is_null (need 2) then VInt 21L
+      else begin
+        let h = !(it.next_handle) in
+        incr it.next_handle;
+        Hashtbl.replace it.sqlite_dbs h ();
+        mem_store it (need 2) U64 (VInt (Int64.of_int h));
+        VInt 0L
+      end
+  | "sa_node_plugin_sqlite_close" ->
+      (* close(NULL) is SQLITE_OK (sqlite3_close surface); closing a
+         live handle frees it; double-close / unknown is misuse. *)
+      if is_null (need 0) then VInt 0L
+      else begin
+        let h = Int64.to_int (to_int64 (need 0)) in
+        if Hashtbl.mem it.sqlite_dbs h then begin
+          Hashtbl.remove it.sqlite_dbs h;
+          VInt 0L
+        end
+        else VInt 21L
+      end
+  | "sa_node_plugin_sqlite_exec" ->
+      (* exec(db, sql, sql_len): lifecycle validation only in the
+         bounded slice -- SQL is not parsed, executed, or persisted.
+         Unknown/closed db is misuse; empty SQL on a live db is a
+         no-op SQLITE_OK. *)
+      let h = Int64.to_int (to_int64 (need 0)) in
+      if Hashtbl.mem it.sqlite_dbs h then VInt 0L else VInt 21L
+  | "sa_node_plugin_sqlite_query_json" ->
+      (* query_json(db, sql, sql_len, &out_ptr, &out_len): the
+         bounded slice has no rows to return, so a live db with
+         non-empty SQL yields the empty JSON array "[]" (never
+         fabricated rows).  NULL out slots, unknown/closed db, and
+         empty SQL are misuse, with both out slots cleared. *)
+      if is_null (need 3) || is_null (need 4) then VInt 21L
+      else begin
+        mem_store it (need 3) U64 (VInt 0L);
+        mem_store it (need 4) U64 (VInt 0L);
+        let h = Int64.to_int (to_int64 (need 0)) in
+        if not (Hashtbl.mem it.sqlite_dbs h) then VInt 21L
+        else if is_null (need 1) || to_int64 (need 2) = 0L then VInt 21L
+        else begin
+          let first =
+            try bytes_of_ptr it (need 1) 1 with _ -> "\001"
+          in
+          if first = "\000" then VInt 21L
+          else begin
+            mem_store it (need 3) Ptr (intern_text it "[]");
+            mem_store it (need 4) U64 (VInt 2L);
+            VInt 0L
+          end
+        end
       end
   | "dlopen" ->
       let id = !(it.next_block) in

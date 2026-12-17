@@ -61,6 +61,11 @@ tree-sitter、regex、toml/yaml、crypto、pg wire v3 与 mysql wire v10
 （interp 与 ASM 有界实现，mock 验证）、sqlite3_prepare/step/finalize
 有状态生命周期切片（chouxiaoya-db 单元 1：句柄写入、DONE=101、
 MISUSE=21、空 SQL 空语句、finalize(NULL)=OK；无 SQL 引擎）、
+sa_node_plugin_sqlite_open/close/exec/query_json 门面最小切片
+（单元 2，interp 与 ASM 同语义：open 不触路径的内存句柄、exec
+只校验句柄不执行/不持久化、query_json 恒空数组 []、误用=21、
+close(NULL)=OK；prepare/bind/step_json/reset/clear_bindings/
+finalize 门面与真 SQL 引擎未实现）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

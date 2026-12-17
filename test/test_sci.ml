@@ -12176,37 +12176,167 @@ L_BAD:
     return 1
 |}
 
+
+(* db segment unit 2: bounded sa_node_plugin_sqlite_* facade slice
+   (open/close/exec/query_json per ref-sci plugin_sqlite.sa macro
+   ABI), interp + ASM.  No SQL engine: open yields an in-memory
+   handle and does not touch the path, exec validates the handle
+   only, query_json returns the empty JSON array "[]"; misuse is
+   21, close(NULL)=OK. *)
+let sqlite_facade_src = {|
+@const DB_PATH = utf8:":memory:"
+@const SQL_DDL = utf8:"create table t (x integer)"
+@const SQL_SEL = utf8:"select x from t"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&DB_PATH, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_DDL, 26)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_DDL, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(999999, &SQL_DDL, 26)
+    c = call @chk(r, 21)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_SEL, 15, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    op = load slot+0 as ptr
+    c = call @chkb(&op, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&op, 1, 93)
+    cnt = add cnt, c
+    !c
+    !op
+    r = call @sa_node_plugin_sqlite_query_json(db, &SQL_SEL, 0, &slot, &slot2)
+    c = call @chk(r, 21)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_query_json(999999, &SQL_SEL, 15, &slot, &slot2)
+    c = call @chk(r, 21)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 21)
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &SQL_DDL, 26)
+    c = call @chk(r, 21)
+    cnt = add cnt, c
+    !c
+    !db
+    r = call @sa_node_plugin_sqlite_close(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !slot
+    !slot2
+    done = eq cnt, 16
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let test_sqlite () =
-  expect_run "sqlite interp lifecycle" sqlite_src 0 "ok\n";
-  (try
-     let m = Compile.load_source ~filename:"<sqlite-asm-test>" sqlite_src in
-     ignore (Compile.verify m);
-     let dir = Filename.temp_file "sqliteasm" "" in
-     Sys.remove dir;
-     Unix.mkdir dir 0o755;
-     let spath = Filename.concat dir "sqlite.s" in
-     let opath = Filename.concat dir "sqlite.o" in
-     let bpath = Filename.concat dir "sqlite.bin" in
-     let oc = open_out spath in
-     output_string oc (Emit_asm.emit_asm m);
-     close_out oc;
-     let build =
-       Sys.command
-         (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
-     in
-     if build <> 0 then report "sqlite asm lifecycle" false "as/ld failed"
-     else begin
-       let ic = Unix.open_process_in (bpath ^ " 2>/dev/null") in
-       let buf = Buffer.create 64 in
-       (try while true do Buffer.add_channel buf ic 128 done
-        with End_of_file -> ());
-       let status = Unix.close_process_in ic in
-       let code = match status with Unix.WEXITED c -> c | _ -> -1 in
-       report "sqlite asm lifecycle"
-         (code = 0 && Buffer.contents buf = "ok\n")
-         (Printf.sprintf "code=%d out=[%s]" code (Buffer.contents buf))
-     end
-   with e -> report "sqlite asm lifecycle" false (Printexc.to_string e))
+  List.iter
+    (fun (name, src) ->
+       expect_run (name ^ " interp") src 0 "ok\n";
+       (try
+          let m = Compile.load_source ~filename:"<sqlite-asm-test>" src in
+          ignore (Compile.verify m);
+          let dir = Filename.temp_file "sqliteasm" "" in
+          Sys.remove dir;
+          Unix.mkdir dir 0o755;
+          let spath = Filename.concat dir "sqlite.s" in
+          let opath = Filename.concat dir "sqlite.o" in
+          let bpath = Filename.concat dir "sqlite.bin" in
+          let oc = open_out spath in
+          output_string oc (Emit_asm.emit_asm m);
+          close_out oc;
+          let build =
+            Sys.command
+              (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+          in
+          if build <> 0 then report (name ^ " asm") false "as/ld failed"
+          else begin
+            let ic = Unix.open_process_in (bpath ^ " 2>/dev/null") in
+            let buf = Buffer.create 64 in
+            (try while true do Buffer.add_channel buf ic 128 done
+             with End_of_file -> ());
+            let status = Unix.close_process_in ic in
+            let code = match status with Unix.WEXITED c -> c | _ -> -1 in
+            report (name ^ " asm")
+              (code = 0 && Buffer.contents buf = "ok\n")
+              (Printf.sprintf "code=%d out=[%s]" code (Buffer.contents buf))
+          end
+        with e -> report (name ^ " asm") false (Printexc.to_string e)))
+    [ ("sqlite lifecycle", sqlite_src);
+      ("sqlite facade", sqlite_facade_src) ]
 
 let test_pg () =
   List.iter

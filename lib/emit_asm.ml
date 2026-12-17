@@ -996,6 +996,8 @@ let builtin_externs =
     "sa_fmt_f64_shortest"; "sa_fmt_f64_shortest_into";
     "fd_open"; "fd_read"; "fd_close"; "signal";
     "sqlite3_prepare"; "sqlite3_step"; "sqlite3_finalize";
+    "sa_node_plugin_sqlite_open"; "sa_node_plugin_sqlite_close";
+    "sa_node_plugin_sqlite_exec"; "sa_node_plugin_sqlite_query_json";
     "dlopen"; "dlsym"; "dlclose";
     "npm_totalmem"; "npm_parallelism"; "npm_isabs"; "npm_ns_isabs";
     "npm_iseq"; "npm_ns_iseq";
@@ -11631,6 +11633,115 @@ let emit_builtins m buf =
     e "    xor eax, eax";
     e "    ret";
     e ".Lsqlite_fin_misuse:";
+    e "    mov eax, 21";
+    e "    ret"
+  end;
+  (* Bounded sa_node_plugin_sqlite_* facade slice (db segment
+     unit 2), mirroring the interp semantics and the ref-sci
+     plugin_sqlite.sa macro ABI: db handles 800101..800116 over
+     sa_sqlite_dbs (0 free, 1 live).  open accepts but does not
+     touch the path (in-memory handle, no file IO); exec validates
+     the handle only (SQL not parsed/executed/persisted);
+     query_json on a live db with non-empty SQL returns the empty
+     JSON array "[]" in sa_sqlite_json_buf, len 2.  NULL out slots,
+     unknown/closed db, empty query SQL, and double-close are
+     SQLITE_MISUSE (21); close(NULL) is SQLITE_OK; a full handle
+     table is SQLITE_NOMEM (7). *)
+  if declared "sa_node_plugin_sqlite_open" && not (defined "sa_node_plugin_sqlite_open") then begin
+    e "sa_node_plugin_sqlite_open:";
+    e "    test rdx, rdx";
+    e "    jz .Lsqlite_fac_misuse";
+    e "    mov qword ptr [rdx], 0";
+    e "    lea rax, [rip + sa_sqlite_dbs]";
+    e "    xor r8d, r8d";
+    e ".Lsqlite_fac_open_find:";
+    e "    cmp r8, 16";
+    e "    jae .Lsqlite_fac_nomem";
+    e "    cmp qword ptr [rax+r8*8], 0";
+    e "    je .Lsqlite_fac_open_found";
+    e "    inc r8";
+    e "    jmp .Lsqlite_fac_open_find";
+    e ".Lsqlite_fac_open_found:";
+    e "    mov qword ptr [rax+r8*8], 1";
+    e "    lea rax, [r8+800101]";
+    e "    mov [rdx], rax";
+    e "    xor eax, eax";
+    e "    ret";
+    e ".Lsqlite_fac_nomem:";
+    e "    mov eax, 7";
+    e "    ret";
+    e ".Lsqlite_fac_misuse:";
+    e "    mov eax, 21";
+    e "    ret"
+  end;
+  if declared "sa_node_plugin_sqlite_close" && not (defined "sa_node_plugin_sqlite_close") then begin
+    e "sa_node_plugin_sqlite_close:";
+    e "    test rdi, rdi";
+    e "    jz .Lsqlite_fac_close_ok";
+    e "    cmp rdi, 800101";
+    e "    jb .Lsqlite_fac_close_misuse";
+    e "    cmp rdi, 800116";
+    e "    ja .Lsqlite_fac_close_misuse";
+    e "    lea rax, [rip + sa_sqlite_dbs]";
+    e "    mov rcx, rdi";
+    e "    sub rcx, 800101";
+    e "    cmp qword ptr [rax+rcx*8], 0";
+    e "    je .Lsqlite_fac_close_misuse";
+    e "    mov qword ptr [rax+rcx*8], 0";
+    e ".Lsqlite_fac_close_ok:";
+    e "    xor eax, eax";
+    e "    ret";
+    e ".Lsqlite_fac_close_misuse:";
+    e "    mov eax, 21";
+    e "    ret"
+  end;
+  if declared "sa_node_plugin_sqlite_exec" && not (defined "sa_node_plugin_sqlite_exec") then begin
+    e "sa_node_plugin_sqlite_exec:";
+    e "    cmp rdi, 800101";
+    e "    jb .Lsqlite_fac_exec_misuse";
+    e "    cmp rdi, 800116";
+    e "    ja .Lsqlite_fac_exec_misuse";
+    e "    lea rax, [rip + sa_sqlite_dbs]";
+    e "    mov rcx, rdi";
+    e "    sub rcx, 800101";
+    e "    cmp qword ptr [rax+rcx*8], 0";
+    e "    je .Lsqlite_fac_exec_misuse";
+    e "    xor eax, eax";
+    e "    ret";
+    e ".Lsqlite_fac_exec_misuse:";
+    e "    mov eax, 21";
+    e "    ret"
+  end;
+  if declared "sa_node_plugin_sqlite_query_json" && not (defined "sa_node_plugin_sqlite_query_json") then begin
+    e "sa_node_plugin_sqlite_query_json:";
+    e "    test rcx, rcx";
+    e "    jz .Lsqlite_fac_query_misuse";
+    e "    test r8, r8";
+    e "    jz .Lsqlite_fac_query_misuse";
+    e "    mov qword ptr [rcx], 0";
+    e "    mov qword ptr [r8], 0";
+    e "    cmp rdi, 800101";
+    e "    jb .Lsqlite_fac_query_misuse";
+    e "    cmp rdi, 800116";
+    e "    ja .Lsqlite_fac_query_misuse";
+    e "    lea rax, [rip + sa_sqlite_dbs]";
+    e "    mov r9, rdi";
+    e "    sub r9, 800101";
+    e "    cmp qword ptr [rax+r9*8], 0";
+    e "    je .Lsqlite_fac_query_misuse";
+    e "    test rsi, rsi";
+    e "    jz .Lsqlite_fac_query_misuse";
+    e "    test rdx, rdx";
+    e "    jz .Lsqlite_fac_query_misuse";
+    e "    cmp byte ptr [rsi], 0";
+    e "    je .Lsqlite_fac_query_misuse";
+    e "    lea rax, [rip + sa_sqlite_json_buf]";
+    e "    mov word ptr [rax], 0x5d5b";
+    e "    mov [rcx], rax";
+    e "    mov qword ptr [r8], 2";
+    e "    xor eax, eax";
+    e "    ret";
+    e ".Lsqlite_fac_query_misuse:";
     e "    mov eax, 21";
     e "    ret"
   end;
@@ -128455,6 +128566,8 @@ let emit_asm m =
   e "sa_compat_page: .skip 4096";
   e "sa_dlopen_cookie: .skip 8";
   e "sa_sqlite_stmts: .skip 128";
+  e "sa_sqlite_dbs: .skip 128";
+  e "sa_sqlite_json_buf: .skip 8";
   e "sa_dlsym_cookie: .skip 8";
   e "sa_cb_fn: .skip 128";
   e "sa_cb_arg: .skip 128";
