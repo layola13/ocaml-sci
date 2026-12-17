@@ -32004,7 +32004,8 @@ L_BAD:
      core_toml_write (106 checks), scalar/structure rejects
      and string forms in core_toml_edge (249 checks).  The
      stub_e_toml pin is replaced. *)
-  run_case "core_toml_parse" (prelude ^ {|@extern sa_toml_parse(b: ptr, len: u64) -> u64
+  run_case "core_toml_parse" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_toml_parse(b: ptr, len: u64) -> u64
 @extern sa_toml_new() -> u64
 @extern sa_toml_free(doc: u64) -> i32
 @extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
@@ -32851,7 +32852,8 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
-  run_case "core_toml_write" (prelude ^ {|@extern sa_toml_parse(b: ptr, len: u64) -> u64
+  run_case "core_toml_write" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_toml_parse(b: ptr, len: u64) -> u64
 @extern sa_toml_new() -> u64
 @extern sa_toml_free(doc: u64) -> i32
 @extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
@@ -33455,7 +33457,8 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
-  run_case "core_toml_edge" (prelude ^ {|@extern sa_toml_parse(b: ptr, len: u64) -> u64
+  run_case "core_toml_edge" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_toml_parse(b: ptr, len: u64) -> u64
 @extern sa_toml_new() -> u64
 @extern sa_toml_free(doc: u64) -> i32
 @extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
@@ -34312,7 +34315,8 @@ L_E:
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    c = call @chk(v, -9223372036854775808)
+    v = add v, 9223372036854775807
+    c = call @chk(v, -1)
     cnt = add cnt, c
     !c
     !v
