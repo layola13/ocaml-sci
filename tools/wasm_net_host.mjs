@@ -212,6 +212,36 @@ async function handle(req) {
       return { data: d.data.subarray(0, req.max).toString("base64"),
                address: d.address, port: d.port, family: d.family };
     }
+    case "poll_multi": {
+      const readyOf = (it) => {
+        let ev = 0;
+        if (it.kind === "conn") {
+          const c = conns.get(it.id);
+          if (!c) return -1;
+          if (c.buf.length > 0 || c.eof) ev |= 1;
+          if (!c.eof) ev |= 2;
+        } else if (it.kind === "server") {
+          const s = servers.get(it.id);
+          if (!s) return -1;
+          if (s.queue.length > 0 || s.err) ev |= 1;
+        } else if (it.kind === "udp") {
+          const u = udps.get(it.id);
+          if (!u) return -1;
+          if (u.queue.length > 0) ev |= 1;
+          ev |= 2;
+        }
+        return ev & it.interests;
+      };
+      const deadline = req.timeoutMs < 0 ? Infinity : Date.now() + req.timeoutMs;
+      while (true) {
+        const events = req.items.map(readyOf);
+        if (events.some((e) => e < 0))
+          throw Object.assign(new Error("bad poll id"), { code: "EBADF" });
+        if (events.some((e) => e !== 0) || Date.now() >= deadline)
+          return { events };
+        await new Promise((r) => setTimeout(r, 1));
+      }
+    }
     case "resolve": {
       const addrs = await new Promise((resolve, reject) =>
         dns.lookup(req.host, { all: true, verbatim: true },
@@ -1948,7 +1978,7 @@ export function makeNetEnv(H) {
       const l = listeners.get(Number(lh));
       if (!l) return [2n, 0n];
       listeners.delete(Number(lh));
-      rpc({ op: "close", id: l.id }, 5000);
+      closeEntry(l);
       return [0n, 0n];
     },
     sa_net_tcp_stream_read(sh, buf, cap) {
@@ -2012,7 +2042,7 @@ export function makeNetEnv(H) {
       const s = streams.get(Number(sh));
       if (!s) return [2n, 0n];
       streams.delete(Number(sh));
-      closeConn(s.id);
+      closeEntry(s);
       return [0n, 0n];
     },
     sa_net_tcp_stream_peer_addr(sh) {
@@ -2107,7 +2137,7 @@ export function makeNetEnv(H) {
       const u = udps.get(Number(sh));
       if (!u) return 2n;
       udps.delete(Number(sh));
-      rpc({ op: "close", id: u.id }, 5000);
+      closeEntry(u);
       return 0n;
     },
     sa_net_addr_host(h) {
@@ -2484,6 +2514,256 @@ export function makeNetEnv(H) {
     if (e.kind === "unix-dgram") rpc({ op: "udgram_close", id: e.id }, 5000);
     else if (e.id !== undefined) closeConn(e.id);
   }
+  // ---- 9b: tcp core ----
+  const connectAddr = (a, timeoutMs) => {
+    const host = a.scope ? `${a.address}%${a.scope}` : a.address;
+    return rpc({ op: "connect", host, port: a.port }, timeoutMs);
+  };
+  const newStream = (id, extra = {}) => {
+    const h = allocHandle();
+    streams.set(h, { id, opts: {}, refs: 1, nonblocking: false, ...extra });
+    return h;
+  };
+  const streamReadInto = (s, buf, cap, peek) => {
+    if (cap <= 0) return 0;
+    const rd = readerOf(s.id);
+    if (rd.buf.length === 0 && !rd.eof) {
+      const got = s.nonblocking ? readMore(s.id, 0) : readMore(s.id);
+      if (!got && !rd.eof)
+        throw new Error(s.nonblocking ? "EAGAIN" : "read timeout");
+    }
+    const n = Math.min(cap, rd.buf.length);
+    if (n > 0) {
+      H.writeMem(buf, rd.buf.subarray(0, n));
+      if (!peek) rd.buf = rd.buf.subarray(n);
+    }
+    return n;
+  };
+  const iovsOf = (iovs, count) => {
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const base = iovs + BigInt(i * 16);
+      out.push([H.loadU64(base), Number(H.loadU64(base + 8n))]);
+    }
+    return out;
+  };
+  Object.assign(env, {
+    sa_std_net_tcp_connect(hostPtr, hostLen, port, outHandle) {
+      storeOut(outHandle, 0);
+      const a = resolveHost(memStr(hostPtr, hostLen), Number(port));
+      if (!a) return 6n;
+      const r = connectAddr(a, BLOCK_CAP_MS);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      storeOut(outHandle, newStream(r.id));
+      return 0n;
+    },
+    sa_std_net_tcp_connect_timeout(hostPtr, hostLen, port, timeoutNs, outHandle) {
+      storeOut(outHandle, 0);
+      if (Number(port) > 65535) return 1n;
+      if (timeoutNs === 0n) return 1n;
+      const a = resolveHost(memStr(hostPtr, hostLen), Number(port));
+      if (!a) return 6n;
+      const ms = Math.min(BLOCK_CAP_MS, Math.max(1, Number(timeoutNs) / 1e6));
+      const r = connectAddr(a, ms);
+      if (r.error) return 3n;
+      storeOut(outHandle, newStream(r.id));
+      return 0n;
+    },
+    sa_std_net_tcp_connect_timeout_all(hostPtr, hostLen, port, timeoutNs, outHandle) {
+      return env.sa_std_net_tcp_connect_timeout(
+        hostPtr, hostLen, port, timeoutNs, outHandle);
+    },
+    sa_std_net_tcp_connect_timeout_addr(addr, timeoutNs, outHandle) {
+      storeOut(outHandle, 0);
+      if (timeoutNs === 0n) return 1n;
+      const a = addrs.get(Number(addr));
+      if (!a) return 2n;
+      const ms = Math.min(BLOCK_CAP_MS, Math.max(1, Number(timeoutNs) / 1e6));
+      const r = connectAddr(a, ms);
+      if (r.error) return 3n;
+      storeOut(outHandle, newStream(r.id));
+      return 0n;
+    },
+    sa_std_net_tcp_listen(hostPtr, hostLen, port, outHandle, outBoundPort) {
+      storeOut(outHandle, 0);
+      storeOut32(outBoundPort, 0);
+      const host = memStr(hostPtr, hostLen);
+      let bindHost;
+      if (host === "" || host === "0.0.0.0") bindHost = "0.0.0.0";
+      else {
+        const a = resolveHost(host, Number(port));
+        if (!a) return 6n;
+        bindHost = a.scope ? `${a.address}%${a.scope}` : a.address;
+      }
+      const r = rpc({ op: "listen", host: bindHost, port: Number(port) }, 10000);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      const h = allocHandle();
+      listeners.set(h, { id: r.id, local: r.local, opts: {}, refs: 1,
+                         nonblocking: false });
+      storeOut(outHandle, h);
+      storeOut32(outBoundPort, r.local?.port ?? Number(port));
+      return 0n;
+    },
+    sa_std_net_tcp_accept(listener, outHandle) {
+      storeOut(outHandle, 0);
+      const l = listeners.get(Number(listener));
+      if (!l) return 2n;
+      const r = rpc({ op: "accept", id: l.id },
+                    l.nonblocking ? 0 : BLOCK_CAP_MS);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      if (r.timeout) return 6n;
+      storeOut(outHandle, newStream(r.id));
+      return 0n;
+    },
+    sa_std_net_tcp_accept_addr(listener, outStream, outAddr) {
+      storeOut(outStream, 0);
+      storeOut(outAddr, 0);
+      const l = listeners.get(Number(listener));
+      if (!l) return 2n;
+      const r = rpc({ op: "accept", id: l.id },
+                    l.nonblocking ? 0 : BLOCK_CAP_MS);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      if (r.timeout) return 6n;
+      storeOut(outStream, newStream(r.id));
+      storeOut(outAddr, allocAddr(r.peer));
+      return 0n;
+    },
+    sa_std_net_tcp_listener_local_addr(listener, outHandle) {
+      storeOut(outHandle, 0);
+      const l = listeners.get(Number(listener));
+      if (!l) return 2n;
+      const r = rpc({ op: "addr", id: l.id, which: "local" }, 5000);
+      if (r.error) return 6n;
+      storeOut(outHandle, allocAddr(r.addr));
+      return 0n;
+    },
+    sa_std_net_tcp_stream_read(stream, buf, cap, outRead) {
+      const s = streams.get(Number(stream));
+      if (!s || s.rawFd !== undefined) return 2n;
+      try {
+        const n = streamReadInto(s, buf, Number(cap), false);
+        storeOut(outRead, n);
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_tcp_stream_peek(stream, buf, cap, outRead) {
+      const s = streams.get(Number(stream));
+      if (!s || s.rawFd !== undefined) return 2n;
+      try {
+        const n = streamReadInto(s, buf, Number(cap), true);
+        storeOut(outRead, n);
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_tcp_stream_write(stream, buf, len, outWritten) {
+      const s = streams.get(Number(stream));
+      if (!s || s.rawFd !== undefined) return 2n;
+      try {
+        streamWriteAll(s.id, memBytes(buf, len));
+        storeOut(outWritten, Number(len));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_tcp_stream_read_vectored(stream, iovs, count, outRead) {
+      if (Number(count) === 0) { storeOut(outRead, 0); return 1n; }
+      const s = streams.get(Number(stream));
+      if (!s || s.rawFd !== undefined) return 2n;
+      try {
+        let total = 0;
+        for (const [buf, blen] of iovsOf(iovs, Number(count))) {
+          const n = streamReadInto(s, buf, blen, false);
+          total += n;
+          if (n < blen) break;
+        }
+        storeOut(outRead, total);
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_tcp_stream_write_vectored(stream, iovs, count, outWritten) {
+      if (Number(count) === 0) { storeOut(outWritten, 0); return 1n; }
+      const s = streams.get(Number(stream));
+      if (!s || s.rawFd !== undefined) return 2n;
+      try {
+        let total = 0;
+        for (const [buf, blen] of iovsOf(iovs, Number(count))) {
+          streamWriteAll(s.id, memBytes(buf, blen));
+          total += blen;
+        }
+        storeOut(outWritten, total);
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_tcp_stream_local_addr(stream, outHandle) {
+      storeOut(outHandle, 0);
+      const s = streams.get(Number(stream));
+      if (!s || s.rawFd !== undefined) return 2n;
+      const r = rpc({ op: "addr", id: s.id, which: "local" }, 5000);
+      if (r.error) return 6n;
+      storeOut(outHandle, allocAddr(r.addr));
+      return 0n;
+    },
+    sa_std_net_tcp_stream_peer_addr(stream, outHandle) {
+      storeOut(outHandle, 0);
+      const s = streams.get(Number(stream));
+      if (!s || s.rawFd !== undefined) return 2n;
+      const r = rpc({ op: "addr", id: s.id, which: "peer" }, 5000);
+      if (r.error) return 6n;
+      storeOut(outHandle, allocAddr(r.addr));
+      return 0n;
+    },
+    sa_std_net_poll_wait(handles, interests, count, timeoutMs, ready, outCount) {
+      if (outCount === 0n) return 1n;
+      storeU64(outCount, 0n);
+      const n = Number(count);
+      if (n < 0 || n > 4096) return 1n;
+      const tms = Number(timeoutMs);
+      if (n === 0) {
+        sleepMs(tms < 0 ? BLOCK_CAP_MS : Math.min(tms, BLOCK_CAP_MS));
+        return 0n;
+      }
+      if (handles === 0n || interests === 0n || ready === 0n) return 1n;
+      const items = [];
+      for (let i = 0; i < n; i++) {
+        const h = Number(H.loadU64(handles + BigInt(i * 8)));
+        const iv = H.dataView().getUint32(Number(interests) + i * 4, true);
+        const s = streams.get(h), l = listeners.get(h), u = udps.get(h);
+        if (s && s.rawFd === undefined && s.kind !== "unix-dgram")
+          items.push({ kind: "conn", id: s.id, interests: iv });
+        else if (l && l.rawFd === undefined)
+          items.push({ kind: "server", id: l.id, interests: iv });
+        else if (u && u.rawFd === undefined && u.kind !== "unix-dgram")
+          items.push({ kind: "udp", id: u.id, interests: iv });
+        else if (u && u.kind === "unix-dgram")
+          items.push({ kind: "udgram", id: u.id, interests: iv });
+        else return 2n;
+      }
+      const wait = tms < 0 ? BLOCK_CAP_MS : Math.min(tms, BLOCK_CAP_MS);
+      const tcpItems = items.filter((it) => it.kind !== "udgram");
+      let events = items.map(() => 0);
+      if (tcpItems.length) {
+        const r = rpc({ op: "poll_multi", items: tcpItems }, wait);
+        if (r.error) return 6n;
+        let j = 0;
+        events = items.map((it) => it.kind === "udgram" ? 0 : r.events[j++]);
+      }
+      if (items.some((it) => it.kind === "udgram")) {
+        const r = rpc({ op: "udgram_poll",
+                        items: items.filter((it) => it.kind === "udgram") },
+                      tcpItems.length ? 0 : wait);
+        if (r.error) return 6n;
+        let j = 0;
+        events = events.map((e, i) =>
+          items[i].kind === "udgram" ? r.events[j++] : e);
+      }
+      let readyTotal = 0;
+      events.forEach((mask, i) => {
+        if (mask !== 0) readyTotal++;
+        H.dataView().setUint32(Number(ready) + i * 4, mask, true);
+      });
+      storeU64(outCount, BigInt(readyTotal));
+      return 0n;
+    },
+  });
   function streamOpt(sh, key, v) {
     const s = streams.get(Number(sh));
     if (!s) return 2n;
