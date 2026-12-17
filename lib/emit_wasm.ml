@@ -724,7 +724,7 @@ let emit_release ctx b r =
 
 let emit_inst ctx b seg_idx (inst : instruction) =
   match inst.body with
-  | Alloc { dst; size; stack = _ } -> emit_alloc ctx b dst size
+  | Alloc { dst; size; stack = _; arena = _ } -> emit_alloc ctx b dst size
   | Load { dst; base; offset; ty; is_take = _ } ->
       if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
         get_local b (Hashtbl.find ctx.status_index base);
