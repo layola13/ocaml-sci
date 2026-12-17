@@ -23847,6 +23847,90 @@ let test_js_e2e () =
              "@main() -> i32:\nL_E:\n    p = call @sys_argv(99)\n    ok = eq p, 0\n    !p\n    br ok -> L_Y, L_N\n\
              L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
              L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
+        ("str_utf8",
+         "@extern sa_str_is_ascii(s: ptr, len: u64) -> i64\n\
+          @extern sa_str_eq_ignore_ascii_case(a: ptr, alen: u64, b: ptr, blen: u64) -> i64\n\
+          @extern sa_str_utf8_char_count(s: ptr, len: u64) -> i64\n\
+          @extern sa_str_utf8_validate(s: ptr, len: u64) -> i64\n\
+          @extern sa_str_utf8_char_at(s: ptr, len: u64, idx: i64, &out: ptr) -> i64\n\
+          @extern sa_str_utf8_char_at_byte(s: ptr, len: u64, idx: i64, &cp: ptr, &w: ptr) -> i64\n\
+          @extern sa_str_utf8_lossy_next(s: ptr, len: u64, idx: i64, &cp: ptr, &w: ptr) -> i64\n\
+          @extern sa_str_utf8_char_range_at(s: ptr, len: u64, idx: i64, &st: ptr, &w: ptr) -> i64\n\
+          @extern sa_str_trim_ascii_start_index(s: ptr, len: u64) -> i64\n\
+          @extern sa_str_trim_ascii_end_len(s: ptr, len: u64) -> i64\n\
+          @extern sa_string_index_stat() -> i64\n\
+          @extern sa_fmt_i64(v: i64, base: i64) -> u64\n\
+          @extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n\
+          @extern sa_fmt_buffer_len(buffer: u64) -> u64\n\
+          @extern sa_fmt_buffer_free(^buffer: u64) -> i32\n\
+          @const U = hex:\\x61\\xc3\\xa9\\xe4\\xb8\\xad\\xf0\\x9f\\x98\\x80\\x7a\n\
+          @const BAD = hex:\\xff\\x61\\xc3\n\
+          @const WS = utf8:\" \\t hi \\n\"\n\
+          @const HELLO = utf8:\"Hello\"\n\
+          @const HELLO2 = utf8:\"hELLo\"\n\
+          @const NL = utf8:\"\\n\"\n"
+         ^ prog
+             "@emit_h(^h: u64) -> i64:\nL_E:\n    p = call @sa_fmt_buffer_data(h)\n    n = call @sa_fmt_buffer_len(h)\n    call @sa_print_bytes(&p, n)\n    call @sa_print_bytes(&NL, 1)\n    r = call @sa_fmt_buffer_free(^h)\n    !p\n    !n\n    return r\n\
+              @emit_i(v: i64) -> i64:\nL_E:\n    h = call @sa_fmt_i64(v, 10)\n    r = call @emit_h(^h)\n    !v\n    return r\n\
+              @main() -> i32:\nL_E:\n    s1 = alloc 8\n    s2 = alloc 8\n    v = call @sa_str_is_ascii(&U, 11)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_is_ascii(&HELLO, 5)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_eq_ignore_ascii_case(&HELLO, 5, &HELLO2, 5)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_eq_ignore_ascii_case(&HELLO, 5, &HELLO, 4)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_utf8_char_count(&U, 11)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_utf8_char_count(&BAD, 3)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_utf8_validate(&U, 11)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_utf8_validate(&BAD, 3)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_utf8_char_at(&U, 11, 2, &s1)\n    r = call @emit_i(v)\n    !r\n    v = load s1+0 as i64\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_utf8_char_at(&U, 11, 9, &s1)\n    r = call @emit_i(v)\n    !r\n    v = load s1+0 as i64\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_utf8_char_at_byte(&U, 11, 3, &s1, &s2)\n    r = call @emit_i(v)\n    !r\n    v = load s1+0 as i64\n    r = call @emit_i(v)\n    !r\n    v = load s2+0 as i64\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_utf8_char_at_byte(&U, 11, 2, &s1, &s2)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_utf8_lossy_next(&BAD, 3, 0, &s1, &s2)\n    r = call @emit_i(v)\n    !r\n    v = load s1+0 as i64\n    r = call @emit_i(v)\n    !r\n    v = load s2+0 as i64\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_utf8_lossy_next(&BAD, 3, 2, &s1, &s2)\n    r = call @emit_i(v)\n    !r\n    v = load s1+0 as i64\n    r = call @emit_i(v)\n    !r\n    v = load s2+0 as i64\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_utf8_lossy_next(&U, 11, 11, &s1, &s2)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_utf8_char_range_at(&U, 11, 3, &s1, &s2)\n    r = call @emit_i(v)\n    !r\n    v = load s1+0 as i64\n    r = call @emit_i(v)\n    !r\n    v = load s2+0 as i64\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_trim_ascii_start_index(&WS, 7)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_str_trim_ascii_end_len(&WS, 7)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_index_stat()\n    r = call @emit_i(v)\n    !r\n    !s1\n    !s2\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n");
+        ("str_search",
+         "@extern sa_string_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: i64) -> i64\n\
+          @extern sa_string_index_of_fold(h: ptr, hlen: u64, n: ptr, nlen: u64, from: i64) -> i64\n\
+          @extern sa_string_index_rel(h: ptr, hlen: u64, n: ptr, nlen: u64, from: i64, fold: i64) -> i64\n\
+          @extern sa_string_last_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: i64) -> i64\n\
+          @extern sa_string_last_byte(h: ptr, hlen: u64, from: i64, byte: i64) -> i64\n\
+          @extern sa_string_index_byte(h: ptr, hlen: u64, from: i64, byte: i64) -> i64\n\
+          @extern sa_string_starts_with(h: ptr, hlen: u64, n: ptr, nlen: u64) -> i64\n\
+          @extern sa_string_ends_with(h: ptr, hlen: u64, n: ptr, nlen: u64) -> i64\n\
+          @extern sa_fmt_i64(v: i64, base: i64) -> u64\n\
+          @extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n\
+          @extern sa_fmt_buffer_len(buffer: u64) -> u64\n\
+          @extern sa_fmt_buffer_free(^buffer: u64) -> i32\n\
+          @const HAY = utf8:\"hello hello\"\n\
+          @const NDL = utf8:\"llo\"\n\
+          @const FOLD = utf8:\"LLO\"\n\
+          @const HELL = utf8:\"hell\"\n\
+          @const EMPTY = utf8:\"\"\n\
+          @const NL = utf8:\"\\n\"\n"
+         ^ prog
+             "@emit_h(^h: u64) -> i64:\nL_E:\n    p = call @sa_fmt_buffer_data(h)\n    n = call @sa_fmt_buffer_len(h)\n    call @sa_print_bytes(&p, n)\n    call @sa_print_bytes(&NL, 1)\n    r = call @sa_fmt_buffer_free(^h)\n    !p\n    !n\n    return r\n\
+              @emit_i(v: i64) -> i64:\nL_E:\n    h = call @sa_fmt_i64(v, 10)\n    r = call @emit_h(^h)\n    !v\n    return r\n\
+              @main() -> i32:\nL_E:\n    v = call @sa_string_index_of(&HAY, 11, &NDL, 3, 0)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_index_of(&HAY, 11, &NDL, 3, 3)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_index_of(&HAY, 11, &NDL, 3, 99)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_index_of(&HAY, 11, &EMPTY, 0, 3)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_index_of_fold(&HAY, 11, &FOLD, 3, 0)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_index_rel(&HAY, 11, &NDL, 3, 3, 0)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_index_rel(&HAY, 11, &FOLD, 3, 0, 1)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_index_rel(&HAY, 11, &NDL, 3, 99, 0)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_last_index_of(&HAY, 11, &NDL, 3, 11)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_last_index_of(&HAY, 11, &NDL, 3, 5)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_last_index_of(&HAY, 11, &EMPTY, 0, 4)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_last_byte(&HAY, 11, 11, 108)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_last_byte(&HAY, 11, 2, 108)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_index_byte(&HAY, 11, 0, 111)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_index_byte(&HAY, 11, 5, 111)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_starts_with(&HAY, 11, &HELL, 4)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_ends_with(&HAY, 11, &NDL, 3)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_starts_with(&HAY, 11, &NDL, 3)\n    r = call @emit_i(v)\n    !r\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n");
+        ("str_build",
+         "@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64\n\
+          @extern sa_string_from_bytes(s: ptr, len: u64) -> u64\n\
+          @extern sa_string_from_char_code(code: i64) -> u64\n\
+          @extern sa_string_from_code_point(code: i64) -> u64\n\
+          @extern sa_string_code_point_at(s: ptr, len: u64, idx: i64) -> i64\n\
+          @extern sa_string_to_lower_ascii(s: ptr, len: u64) -> u64\n\
+          @extern sa_string_to_upper_ascii(s: ptr, len: u64) -> u64\n\
+          @extern sa_string_repeat(s: ptr, len: u64, count: i64) -> u64\n\
+          @extern sa_string_pad_start(s: ptr, len: u64, target: i64, p: ptr, plen: u64) -> u64\n\
+          @extern sa_string_pad_end(s: ptr, len: u64, target: i64, p: ptr, plen: u64) -> u64\n\
+          @extern sa_string_replace(h: ptr, hlen: u64, n: ptr, nlen: u64, r: ptr, rlen: u64, all: i64) -> u64\n\
+          @extern sa_fmt_i64(v: i64, base: i64) -> u64\n\
+          @extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n\
+          @extern sa_fmt_buffer_len(buffer: u64) -> u64\n\
+          @extern sa_fmt_buffer_free(^buffer: u64) -> i32\n\
+          @const FOO = utf8:\"foo\"\n\
+          @const BAR = utf8:\"bar\"\n\
+          @const MIX = utf8:\"AbC9\"\n\
+          @const MIX2 = utf8:\"aBc9\"\n\
+          @const AB = utf8:\"ab\"\n\
+          @const SEVEN = utf8:\"7\"\n\
+          @const ZERO = utf8:\"0\"\n\
+          @const HELLO = utf8:\"hello\"\n\
+          @const AAA = utf8:\"aaa\"\n\
+          @const A1 = utf8:\"a\"\n\
+          @const B1 = utf8:\"b\"\n\
+          @const DASH = utf8:\"-\"\n\
+          @const EMPTY = utf8:\"\"\n\
+          @const RAW = utf8:\"raw\"\n\
+          @const NL = utf8:\"\\n\"\n"
+         ^ prog
+             "@emit_h(^h: u64) -> i64:\nL_E:\n    p = call @sa_fmt_buffer_data(h)\n    n = call @sa_fmt_buffer_len(h)\n    call @sa_print_bytes(&p, n)\n    call @sa_print_bytes(&NL, 1)\n    r = call @sa_fmt_buffer_free(^h)\n    !p\n    !n\n    return r\n\
+              @emit_i(v: i64) -> i64:\nL_E:\n    h = call @sa_fmt_i64(v, 10)\n    r = call @emit_h(^h)\n    !v\n    return r\n\
+              @main() -> i32:\nL_E:\n    h = call @sa_string_concat(&FOO, 3, &BAR, 3)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_to_lower_ascii(&MIX, 4)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_to_upper_ascii(&MIX2, 4)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_repeat(&AB, 2, 3)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_repeat(&AB, 2, 0)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_pad_start(&SEVEN, 1, 5, &ZERO, 1)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_pad_end(&SEVEN, 1, 5, &AB, 2)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_pad_start(&HELLO, 5, 2, &ZERO, 1)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_replace(&AAA, 3, &A1, 1, &B1, 1, 0)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_replace(&AAA, 3, &A1, 1, &B1, 1, 1)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_replace(&AB, 2, &EMPTY, 0, &DASH, 1, 1)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_replace(&AB, 2, &EMPTY, 0, &DASH, 1, 0)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_from_char_code(321)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_from_code_point(20013)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_from_code_point(55296)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_from_code_point(-1)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_from_bytes(&RAW, 3)\n    r = call @emit_h(^h)\n    !r\n    v = call @sa_string_code_point_at(&HELLO, 5, 1)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_code_point_at(&HELLO, 5, 99)\n    r = call @emit_i(v)\n    !r\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n");
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

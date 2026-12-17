@@ -22,7 +22,9 @@
      no-ops: the Referee has already verified capabilities before
      emission, exactly as the interpreter treats them.
    - Externals: print/exit, [sys_argc]/[sys_argv], the [sa_math_*]
-     family, the [sa_fmt_*] buffer trio and [_into] forms,
+     family, the [sa_fmt_*] buffer trio and [_into] forms, the
+     [sa_str_*]/[sa_string_*] string surface (utf8/trim/search/build,
+     results are fmt handles exactly as in the interpreter),
      [sa_mem_copy]/[sa_mem_free]/[sa_mem_realloc], C
      [malloc]/[free]/[realloc]/[memcpy]/[memmove]/[memset]/[memcmp]/
      [strlen], and [sa_num_*_checked] are provided with interpreter
@@ -251,6 +253,358 @@ function __fmt_into(bytes, out, cap, lenPtr) {
   const n = Math.min(Math.trunc(cap), bytes.length);
   if (n > 0) __mem.set(bytes.subarray(0, n), out);
   return 0;
+}
+function __bytes(ptr, len) {
+  len = Math.trunc(len);
+  if (len <= 0) return new Uint8Array(0);
+  ptr = Math.trunc(ptr);
+  if (ptr < 0 || ptr + len > __mem.length)
+    throw new Error("sa-js: string pointer out of bounds");
+  return __mem.slice(ptr, ptr + len);
+}
+function __fold(b) { return b >= 65 && b <= 90 ? b + 32 : b; }
+function __utf8_scalar(s, i) {
+  if (i >= s.length) return null;
+  const b0 = s[i];
+  if (b0 < 0x80) return [b0, 1];
+  const width = b0 >= 0xc2 && b0 <= 0xdf ? 2
+    : b0 >= 0xe0 && b0 <= 0xef ? 3
+    : b0 >= 0xf0 && b0 <= 0xf4 ? 4 : 0;
+  if (width === 0 || i + width > s.length) return null;
+  const b1 = s[i + 1];
+  if (b1 < 0x80 || b1 > 0xbf) return null;
+  if (width === 2) return [((b0 & 0x1f) << 6) | (b1 & 0x3f), 2];
+  const b2 = s[i + 2];
+  if (b2 < 0x80 || b2 > 0xbf) return null;
+  if (width === 3) {
+    if ((b0 === 0xe0 && b1 < 0xa0) || (b0 === 0xed && b1 >= 0xa0)) return null;
+    return [((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f), 3];
+  }
+  const b3 = s[i + 3];
+  if (b3 < 0x80 || b3 > 0xbf) return null;
+  if ((b0 === 0xf0 && b1 < 0x90) || (b0 === 0xf4 && b1 >= 0x90)) return null;
+  return [((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) |
+          ((b2 & 0x3f) << 6) | (b3 & 0x3f), 4];
+}
+function __utf8_lossy_width(s, i) {
+  const b0 = s[i];
+  const expected = b0 >= 0xc2 && b0 <= 0xdf ? 2
+    : b0 >= 0xe0 && b0 <= 0xef ? 3
+    : b0 >= 0xf0 && b0 <= 0xf4 ? 4 : 1;
+  let w = 1;
+  while (w < expected && i + w < s.length) {
+    const b = s[i + w];
+    if (b < 0x80 || b > 0xbf) break;
+    w++;
+  }
+  return w;
+}
+function __str_is_ascii(ptr, len) {
+  try { return __bytes(ptr, len).every(b => b <= 0x7f) ? 1 : 0; }
+  catch (e) { return 0; }
+}
+function __str_eq_ignore_case(ap, al, bp, bl) {
+  try {
+    const a = __bytes(ap, al), b = __bytes(bp, bl);
+    if (a.length !== b.length) return 0;
+    for (let i = 0; i < a.length; i++)
+      if (__fold(a[i]) !== __fold(b[i])) return 0;
+    return 1;
+  } catch (e) { return 0; }
+}
+function __str_utf8_char_count(ptr, len) {
+  try {
+    const s = __bytes(ptr, len);
+    let i = 0, acc = 0;
+    while (i < s.length) {
+      const r = __utf8_scalar(s, i);
+      if (!r) return 0;
+      i += r[1]; acc++;
+    }
+    return acc;
+  } catch (e) { return 0; }
+}
+function __str_utf8_validate(ptr, len) {
+  try {
+    const s = __bytes(ptr, len);
+    let i = 0;
+    while (i < s.length) {
+      const r = __utf8_scalar(s, i);
+      if (!r) return 1;
+      i += r[1];
+    }
+    return 0;
+  } catch (e) { return 1; }
+}
+function __str_utf8_char_at(ptr, len, cidx, out) {
+  __store(out, "u64", 0);
+  try {
+    const s = __bytes(ptr, len);
+    cidx = Math.trunc(cidx);
+    let i = 0, cur = 0;
+    while (i < s.length) {
+      const r = __utf8_scalar(s, i);
+      if (!r) return 3;
+      if (cur === cidx) { __store(out, "u64", r[0]); return 0; }
+      i += r[1]; cur++;
+    }
+    return 3;
+  } catch (e) { return 3; }
+}
+function __str_utf8_char_at_byte(ptr, len, bidx, outCp, outW) {
+  __store(outCp, "u64", 0);
+  __store(outW, "u64", 0);
+  try {
+    const s = __bytes(ptr, len);
+    bidx = Math.trunc(bidx);
+    if (bidx < 0) throw new Error("negative byte index");
+    const r = __utf8_scalar(s, bidx);
+    if (r) {
+      __store(outCp, "u64", r[0]);
+      __store(outW, "u64", r[1]);
+      return 0;
+    }
+    return bidx >= s.length ? 3 : 1;
+  } catch (e) { return 3; }
+}
+function __str_utf8_lossy_next(ptr, len, bidx, outCp, outW) {
+  __store(outCp, "u64", 0);
+  __store(outW, "u64", 0);
+  try {
+    const s = __bytes(ptr, len);
+    bidx = Math.trunc(bidx);
+    if (bidx < 0) throw new Error("negative byte index");
+    if (bidx >= s.length) return 1;
+    const r = __utf8_scalar(s, bidx);
+    if (r) {
+      __store(outCp, "u64", r[0]);
+      __store(outW, "u64", r[1]);
+    } else {
+      __store(outCp, "u64", 65533);
+      __store(outW, "u64", __utf8_lossy_width(s, bidx));
+    }
+    return 0;
+  } catch (e) { return 1; }
+}
+function __str_utf8_char_range_at(ptr, len, cidx, outStart, outW) {
+  __store(outStart, "u64", 0);
+  __store(outW, "u64", 0);
+  try {
+    const s = __bytes(ptr, len);
+    cidx = Math.trunc(cidx);
+    let i = 0, cur = 0;
+    while (i < s.length) {
+      const r = __utf8_scalar(s, i);
+      if (!r) return 3;
+      if (cur === cidx) {
+        __store(outStart, "u64", i);
+        __store(outW, "u64", r[1]);
+        return 0;
+      }
+      i += r[1]; cur++;
+    }
+    return 3;
+  } catch (e) { return 3; }
+}
+function __is_ws(b) {
+  return b === 32 || b === 9 || b === 10 || b === 13 || b === 11 || b === 12;
+}
+function __str_trim_start(ptr, len) {
+  try {
+    const s = __bytes(ptr, len);
+    let i = 0;
+    while (i < s.length && __is_ws(s[i])) i++;
+    return i;
+  } catch (e) { return 0; }
+}
+function __str_trim_end_len(ptr, len) {
+  try {
+    const s = __bytes(ptr, len);
+    let e = s.length;
+    while (e > 0 && __is_ws(s[e - 1])) e--;
+    return e;
+  } catch (e) { return 0; }
+}
+function __index_of(hay, ndl, from, fold) {
+  const hl = hay.length, nl = ndl.length;
+  const start = Math.min(from, hl);
+  if (nl === 0) return start;
+  if (from < 0) throw new Error("negative from");
+  if (nl > hl || start > hl - nl) return -1;
+  for (let i = start; i <= hl - nl; i++) {
+    let ok = true;
+    for (let j = 0; j < nl; j++) {
+      const a = fold ? __fold(hay[i + j]) : hay[i + j];
+      const b = fold ? __fold(ndl[j]) : ndl[j];
+      if (a !== b) { ok = false; break; }
+    }
+    if (ok) return i;
+  }
+  return -1;
+}
+function __str_index_of(hp, hl, np, nl, from, fold) {
+  try {
+    return __index_of(__bytes(hp, hl), __bytes(np, nl),
+                      Math.trunc(from), fold);
+  } catch (e) { return -1; }
+}
+function __str_index_rel(hp, hl, np, nl, from, fold) {
+  from = Math.trunc(from); hl = Math.trunc(hl);
+  if (from > hl) return -1;
+  try {
+    const r = __index_of(__bytes(hp, hl), __bytes(np, nl), from, fold);
+    return r < 0 ? -1 : r - from;
+  } catch (e) { return -1; }
+}
+function __str_last_index_of(hp, hl, np, nl, from) {
+  try {
+    const hay = __bytes(hp, hl), ndl = __bytes(np, nl);
+    const start = Math.min(Math.trunc(from), hay.length);
+    if (ndl.length === 0) return start;
+    if (ndl.length > hay.length) return -1;
+    for (let i = Math.min(start, hay.length - ndl.length); i >= 0; i--) {
+      let ok = true;
+      for (let j = 0; j < ndl.length; j++)
+        if (hay[i + j] !== ndl[j]) { ok = false; break; }
+      if (ok) return i;
+    }
+    return -1;
+  } catch (e) { return -1; }
+}
+function __str_last_byte(hp, hl, from, byte) {
+  try {
+    const hay = __bytes(hp, hl);
+    byte = Math.trunc(byte) & 0xff;
+    const end = Math.min(Math.trunc(from), hay.length);
+    for (let i = end - 1; i >= 0; i--) if (hay[i] === byte) return i;
+    return -1;
+  } catch (e) { return -1; }
+}
+function __str_index_byte(hp, hl, from, byte) {
+  from = Math.trunc(from); hl = Math.trunc(hl);
+  if (from > hl) return -1;
+  try {
+    if (from < 0) throw new Error("negative from");
+    const hay = __bytes(hp, hl);
+    byte = Math.trunc(byte) & 0xff;
+    for (let i = from; i < hay.length; i++)
+      if (hay[i] === byte) return i - from;
+    return -1;
+  } catch (e) { return -1; }
+}
+function __str_starts_ends(hp, hl, np, nl, atStart) {
+  try {
+    const hay = __bytes(hp, hl), ndl = __bytes(np, nl);
+    if (ndl.length > hay.length) return 0;
+    const off = atStart ? 0 : hay.length - ndl.length;
+    for (let j = 0; j < ndl.length; j++)
+      if (hay[off + j] !== ndl[j]) return 0;
+    return 1;
+  } catch (e) { return 0; }
+}
+function __concat_bytes(parts) {
+  let total = 0;
+  for (const p of parts) total += p.length;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { out.set(p, off); off += p.length; }
+  return out;
+}
+function __str_concat(ap, al, bp, bl) {
+  try { return __fmt_new(__concat_bytes([__bytes(ap, al), __bytes(bp, bl)])); }
+  catch (e) { return 0; }
+}
+function __str_from_bytes(ptr, len) {
+  try { return __fmt_new(__bytes(ptr, len)); } catch (e) { return 0; }
+}
+function __str_case(ptr, len, upper) {
+  try {
+    const s = __bytes(ptr, len);
+    for (let i = 0; i < s.length; i++) {
+      if (upper && s[i] >= 97 && s[i] <= 122) s[i] -= 32;
+      else if (!upper && s[i] >= 65 && s[i] <= 90) s[i] += 32;
+    }
+    return __fmt_new(s);
+  } catch (e) { return 0; }
+}
+function __str_repeat(ptr, len, count) {
+  try {
+    const s = __bytes(ptr, len);
+    count = Math.trunc(count);
+    if (count <= 0 || s.length === 0) return __fmt_new(new Uint8Array(0));
+    const out = new Uint8Array(s.length * count);
+    for (let i = 0; i < count; i++) out.set(s, i * s.length);
+    return __fmt_new(out);
+  } catch (e) { return 0; }
+}
+function __str_pad(ptr, len, target, pp, pl, atStart) {
+  try {
+    const s = __bytes(ptr, len), pad = __bytes(pp, pl);
+    target = Math.trunc(target);
+    if (target <= s.length || pad.length === 0) return __fmt_new(s);
+    const fillLen = target - s.length;
+    const fill = new Uint8Array(fillLen);
+    for (let i = 0; i < fillLen; i++) fill[i] = pad[i % pad.length];
+    return __fmt_new(__concat_bytes(atStart ? [fill, s] : [s, fill]));
+  } catch (e) { return 0; }
+}
+function __str_replace(hp, hl, np, nl, rp, rl, all) {
+  try {
+    const hay = __bytes(hp, hl), ndl = __bytes(np, nl), rep = __bytes(rp, rl);
+    if (ndl.length === 0) {
+      if (!all) return __fmt_new(__concat_bytes([rep, hay]));
+      const parts = [];
+      for (let i = 0; i < hay.length; i++) {
+        parts.push(rep, hay.subarray(i, i + 1));
+      }
+      parts.push(rep);
+      return __fmt_new(__concat_bytes(parts));
+    }
+    if (ndl.length > hay.length) return __fmt_new(hay);
+    const parts = [];
+    let i = 0, replaced = false;
+    while (i + ndl.length <= hay.length) {
+      let ok = all || !replaced;
+      if (ok) {
+        for (let j = 0; j < ndl.length; j++)
+          if (hay[i + j] !== ndl[j]) { ok = false; break; }
+      }
+      if (ok) {
+        parts.push(rep);
+        i += ndl.length;
+        replaced = true;
+      } else {
+        parts.push(hay.subarray(i, i + 1));
+        i++;
+      }
+    }
+    if (i < hay.length) parts.push(hay.subarray(i));
+    return __fmt_new(__concat_bytes(parts));
+  } catch (e) { return 0; }
+}
+function __str_code_point_at(ptr, len, idx) {
+  try {
+    const s = __bytes(ptr, len);
+    idx = Math.trunc(idx);
+    if (idx < 0 || idx >= s.length) return -1;
+    return s[idx];
+  } catch (e) { return -1; }
+}
+function __utf8_encode(cp) {
+  if (cp < 0x80) return new Uint8Array([cp]);
+  if (cp < 0x800)
+    return new Uint8Array([0xc0 | (cp >> 6), 0x80 | (cp & 0x3f)]);
+  if (cp < 0x10000)
+    return new Uint8Array([0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f),
+                           0x80 | (cp & 0x3f)]);
+  return new Uint8Array([0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f),
+                         0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)]);
+}
+function __str_from_code_point(code) {
+  code = Math.trunc(code);
+  const cp = code < 0 || code > 0x10ffff ||
+             (code >= 0xd800 && code <= 0xdfff) ? 0xfffd : code;
+  return __fmt_new(__utf8_encode(cp));
 }
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
@@ -530,13 +884,116 @@ let call_js ctx dst func args =
              (Printf.sprintf
                 "__fmt_into(__mem.slice(%s, %s + %s), %s, %s, %s)" (arg 0)
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_str_is_ascii" ->
+           assign (Printf.sprintf "__str_is_ascii(%s, %s)" (arg 0) (arg 1))
+       | "sa_str_eq_ignore_ascii_case" ->
+           assign
+             (Printf.sprintf "__str_eq_ignore_case(%s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_str_utf8_char_count" ->
+           assign
+             (Printf.sprintf "__str_utf8_char_count(%s, %s)" (arg 0) (arg 1))
+       | "sa_str_utf8_validate" ->
+           assign
+             (Printf.sprintf "__str_utf8_validate(%s, %s)" (arg 0) (arg 1))
+       | "sa_str_utf8_char_at" ->
+           assign
+             (Printf.sprintf "__str_utf8_char_at(%s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_str_utf8_char_at_byte" ->
+           assign
+             (Printf.sprintf "__str_utf8_char_at_byte(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_str_utf8_lossy_next" ->
+           assign
+             (Printf.sprintf "__str_utf8_lossy_next(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_str_utf8_char_range_at" ->
+           assign
+             (Printf.sprintf "__str_utf8_char_range_at(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_str_trim_ascii_start_index" ->
+           assign (Printf.sprintf "__str_trim_start(%s, %s)" (arg 0) (arg 1))
+       | "sa_str_trim_ascii_end_len" ->
+           assign
+             (Printf.sprintf "__str_trim_end_len(%s, %s)" (arg 0) (arg 1))
+       | "sa_string_concat" ->
+           assign
+             (Printf.sprintf "__str_concat(%s, %s, %s, %s)" (arg 0) (arg 1)
+                (arg 2) (arg 3))
+       | "sa_string_from_bytes" ->
+           assign (Printf.sprintf "__str_from_bytes(%s, %s)" (arg 0) (arg 1))
+       | "sa_string_from_char_code" ->
+           assign
+             (Printf.sprintf "__fmt_new(new Uint8Array([%s & 0xff]))"
+                (arg 0))
+       | "sa_string_from_code_point" ->
+           assign (Printf.sprintf "__str_from_code_point(%s)" (arg 0))
+       | "sa_string_code_point_at" ->
+           assign
+             (Printf.sprintf "__str_code_point_at(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_string_index_stat" -> assign "0"
+       | "sa_string_index_of" ->
+           assign
+             (Printf.sprintf "__str_index_of(%s, %s, %s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_string_index_of_fold" ->
+           assign
+             (Printf.sprintf "__str_index_of(%s, %s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_string_index_rel" ->
+           assign
+             (Printf.sprintf "__str_index_rel(%s, %s, %s, %s, %s, %s !== 0)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_string_last_index_of" ->
+           assign
+             (Printf.sprintf "__str_last_index_of(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_string_last_byte" ->
+           assign
+             (Printf.sprintf "__str_last_byte(%s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_string_index_byte" ->
+           assign
+             (Printf.sprintf "__str_index_byte(%s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_string_starts_with" ->
+           assign
+             (Printf.sprintf "__str_starts_ends(%s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_string_ends_with" ->
+           assign
+             (Printf.sprintf "__str_starts_ends(%s, %s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_string_to_lower_ascii" ->
+           assign (Printf.sprintf "__str_case(%s, %s, false)" (arg 0) (arg 1))
+       | "sa_string_to_upper_ascii" ->
+           assign (Printf.sprintf "__str_case(%s, %s, true)" (arg 0) (arg 1))
+       | "sa_string_repeat" ->
+           assign
+             (Printf.sprintf "__str_repeat(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_string_pad_start" ->
+           assign
+             (Printf.sprintf "__str_pad(%s, %s, %s, %s, %s, true)" (arg 0)
+                (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_string_pad_end" ->
+           assign
+             (Printf.sprintf "__str_pad(%s, %s, %s, %s, %s, false)" (arg 0)
+                (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_string_replace" ->
+           assign
+             (Printf.sprintf "__str_replace(%s, %s, %s, %s, %s, %s, %s !== 0)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
              (js_string
                 ("sa-js: unsupported extern '" ^ other
                  ^ "' (js provides print/exit/argv, sa_math_*, sa_fmt_*, \
-                    sa_mem_*, malloc/memcpy family, sa_num_*_checked)")))
+                    sa_str_*/sa_string_*, sa_mem_*, malloc/memcpy family, \
+                    sa_num_*_checked)")))
 
 (* One instruction -> JS statement(s).  [jump] maps a label to the
    block index assignment; terminators return [true]. *)
