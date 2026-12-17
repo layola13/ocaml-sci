@@ -580,7 +580,7 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
     | I1 | I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 ->
         Printf.sprintf "*(%s *)%s = (%s)(%s);" (c_type ty) addr (c_type ty) v
   in
-  let op_expr dst op a b c target_ty =
+  let op_expr dst op a b c target_ty ~lhs_ty =
     let ea = value_expr a in
     let eb = match b with Some v -> value_expr v | None -> "0" in
     let ec = match c with Some v -> value_expr v | None -> "0" in
@@ -645,10 +645,12 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
           else if bits >= 64 then ea
           else Printf.sprintf "(%s & ((1ULL << %d) - 1ULL))" ea bits
       | Op_zext ->
-          (* interpreter masks to the lhs tracked source width; the C
-             subset masks to the target width when given *)
-          if bits >= 64 then ea
-          else Printf.sprintf "(%s & ((1ULL << %d) - 1ULL))" ea bits
+          (* interpreter masks to the lhs tracked source width, not
+             the target width (zext_i8/zext_param_u8/zext_track) *)
+          let src_bits = prim_type_bits lhs_ty in
+          if src_bits >= 64 then ea
+          else if src_bits <= 0 then "0ULL"
+          else Printf.sprintf "(%s & ((1ULL << %d) - 1ULL))" ea src_bits
       | Op_sext -> Printf.sprintf "sa_sext(%s, %d)" ea bits
       | Op_fptosi -> Printf.sprintf "((uint64_t)(int64_t)%s)" fa
       | Op_sitofp -> Printf.sprintf "sa_bits((double)%s)" sa
@@ -684,6 +686,82 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
   in
   let emit_function (s : func_sig) =
     let (lo, hi) = func_range m s in
+    (* per-register tracked types, mirroring the interpreter's
+       frame_ty rules (zext source width depends on it).  Linear
+       text-order scan like emit_asm: a register redefined with
+       different types on merging branches takes the textually last
+       definition, where the interpreter follows the executed path. *)
+    let reg_ty : (string, prim_type) Hashtbl.t = Hashtbl.create 32 in
+    let fallible_payload : (string, prim_type) Hashtbl.t =
+      Hashtbl.create 8
+    in
+    let set_ty n t = Hashtbl.replace reg_ty n t in
+    let ty_of_reg n =
+      match Hashtbl.find_opt reg_ty n with Some t -> t | None -> I64
+    in
+    let value_ty_of = function
+      | Reg r -> ty_of_reg r
+      | Const_ref _ | Text_lit _ -> Ptr
+      | Float_lit _ -> F64
+      | Imm _ | Imm_u _ -> I64
+    in
+    List.iter (fun p -> set_ty p.pname p.pty) s.params;
+    for i = lo to hi - 1 do
+      match m.insts.(i).body with
+      | Alloc { dst; _ } -> set_ty dst Ptr
+      | Load { dst; ty; _ } -> set_ty dst ty
+      | Atomic_load { dst; ty; _ } -> set_ty dst ty
+      | Cmpxchg { dst; ok; ty; _ } ->
+          set_ty dst (match ty with Some t -> t | None -> U64);
+          (match ok with Some o -> set_ty o I1 | None -> ())
+      | Atomic_rmw { dst; ty; _ } ->
+          set_ty dst (match ty with Some t -> t | None -> U64)
+      | Borrow { dst; src; _ } ->
+          set_ty dst
+            (if find_const m src <> None then Ptr else ty_of_reg src)
+      | Assign { dst; src } -> set_ty dst (value_ty_of src)
+      | Op { dst; op; a; target_ty; _ } ->
+          let dst_ty =
+            if op_is_float op && not (op_is_compare op) then
+              (match op with
+               | Op_fptrunc -> F32
+               | Op_fpext -> F64
+               | Op_sitofp | Op_uitofp ->
+                   (match target_ty with Some t -> t | None -> F64)
+               | Op_fptosi -> I64
+               | Op_bitcast ->
+                   (match target_ty with
+                    | Some t -> t
+                    | None -> value_ty_of a)
+               | _ -> F64)
+            else if op_is_compare op then I1
+            else if op_is_conversion op then
+              (match target_ty with Some t -> t | None -> value_ty_of a)
+            else
+              (match value_ty_of a with
+               | U8 | U16 | U32 | U64 -> U64
+               | _ -> I64)
+          in
+          set_ty dst dst_ty
+      | Ptr_add { dst; _ } -> set_ty dst Ptr
+      | Call { dst = Some d; func; _ } ->
+          (match find_sig m func with
+           | Some cs ->
+               set_ty d cs.return_ty;
+               if cs.return_fallible then
+                 Hashtbl.replace fallible_payload d cs.return_ty
+           | None -> set_ty d I64)
+      | Call_indirect { dst = Some d; _ } -> set_ty d I64
+      | Try_op { dst; src } ->
+          set_ty dst
+            (match Hashtbl.find_opt fallible_payload src with
+             | Some t -> t
+             | None -> I64)
+      | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+      | Assume_borrow { dst; _ } -> set_ty dst Ptr
+      | Rdtsc dst -> set_ty dst U64
+      | _ -> ()
+    done;
     emit
       (Printf.sprintf "static %s %s(%s) {" (ret_c_type s) (fn_name s)
          (params_decl s));
@@ -777,7 +855,7 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
         | Assign { dst; src } ->
             Printf.sprintf "%s = %s;" (reg_name dst) (value_expr src)
         | Op { dst; op; a; b; c; target_ty } ->
-            op_expr dst op a b c target_ty
+            op_expr dst op a b c target_ty ~lhs_ty:(value_ty_of a)
         | Ptr_add { dst; base; off } ->
             Printf.sprintf "%s = %s + %s;" (reg_name dst) (reg_name base)
               (value_expr off)
