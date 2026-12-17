@@ -119,7 +119,17 @@ socket、send_file 无 fs 句柄面恒 2）、9d udp 全族+sockopt
 stream+datagram（datagram 由 worker 内 python3 helper 持
 socket，udp 族函数共表路由）。examples/std_net_*.sa 五例
 wasm 与 interp 双 ok；普查复跑仍 1927/1942，host 缺 0。
-详见 RESULT-WASM-UNIT9.md。
+详见 RESULT-WASM-UNIT9.md。单元 10 补 http2/3 + netx：
+10a 恢复 dune（apt ocaml 4.14.1 + dune 3.14.0，clean build
+rc=0）；10b http2 纯面（supported/JSON/settings 打包解包/
+server handshake/probe buffer）；10c http2 h2c client 真连接
+（HPACK Huffman+动态表解码，url/connect 失败返 error-JSON
+句柄 quirk）；10d quic/http3 面（node 无 QUIC 栈，照 interp
+缺库路径 supported=0/构造 -1/坏句柄码，不假造传输）；
+10e netx reactor（accept/http/ws/raw 分类 ticket 队列）。
+examples/http2_misc.sa、http2_client.sa、quic_misc.sa、
+netx_server.sa wasm 与 interp 双 ok。
+详见 RESULT-WASM-UNIT10.md。
 
 ```bash
 dune build -j 2
