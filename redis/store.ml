@@ -290,6 +290,29 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
  | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
  | "RESTORE"::_, _::k::_::v::_ -> Hashtbl.replace tbl k v; Resp.Simple "OK"
- | "ZPOPMIN"::_, _::k::_ -> Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->(match Hashtbl.fold (fun m sc acc->match acc with None->Some(m,sc)|Some(_,s)->if sc<s then Some(m,sc) else acc) h None with Some(m,sc)->Hashtbl.remove h m;[Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))]|None->[])|None->[]))
+ | (("ZPOPMIN"|"ZPOPMAX") as cmd)::_, _::k::rest ->
+   (match rest with
+    | [] | [_] ->
+      let count = match rest with
+        | [] -> Some 1
+        | [cs] -> (try Some (int_of_string cs) with _ -> None)
+        | _ -> None in
+      (match count with
+       | None -> Resp.Error "ERR value is not an integer or out of range"
+       | Some cnt when cnt < 0 -> Resp.Error "ERR value is out of range, must be positive"
+       | Some cnt ->
+         (match Hashtbl.find_opt zsets k with
+          | None -> if exists k then Resp.Error wrong else Resp.Array (Some [])
+          | Some h ->
+            let sorted = Hashtbl.fold (fun m sc a -> (sc,m)::a) h []
+              |> List.sort (fun (a,x) (b,y) ->
+                   if a <> b then (if cmd="ZPOPMIN" then compare a b else compare b a)
+                   else (if cmd="ZPOPMIN" then compare x y else compare y x)) in
+            let rec take i = function [] -> [] | x::r -> if i<=0 then [] else x::take (i-1) r in
+            let popped = take cnt sorted in
+            List.iter (fun (_,m) -> Hashtbl.remove h m) popped;
+            if Hashtbl.length h = 0 then remove_all k;
+            Resp.Array (Some (List.concat_map (fun (sc,m) -> [Resp.Bulk (Some m); Resp.Bulk (Some (Printf.sprintf "%g" sc))]) popped))))
+    | _ -> Resp.Error "ERR syntax error")
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
