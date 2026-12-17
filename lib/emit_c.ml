@@ -57,7 +57,16 @@
      (entry labels) are omitted, keeping the output clean under
      -Wunused-label;
    - anything outside the subset (native asm, va_*, v128 ops)
-     fails loudly with [Emit_error], never silently. *)
+     fails loudly with [Emit_error], never silently;
+   - portability: generated C is ISO C99/C11 (clean under
+     -pedantic-errors) apart from a guarded GNU/Clang surface --
+     SA_UNUSED/SA_WEAK attributes (empty elsewhere, weak-stub
+     override then fails loudly at link time), SA_ALLOCA (POSIX
+     alloca / MSVC _alloca / __builtin_alloca), the __atomic
+     builtins for atomic ops on plain memory (no
+     semantics-identical C11 <stdatomic.h> spelling, guarded with
+     #error off GNU/Clang) and __builtin_ia32_rdtsc (x86 only,
+     guarded). *)
 
 open Sa_types
 open Syntax
@@ -244,20 +253,81 @@ let emit_c (m : module_) : string =
   emit "#include <stdlib.h>";
   emit "#include <string.h>";
   emit "#include <stdio.h>";
+  (* Portability surface (GNU flavour inventory): the generated C is
+     ISO C99/C11 apart from the guarded items below.
+     - SA_UNUSED / SA_WEAK: __attribute__ on GNU/Clang, empty
+       elsewhere.  Without weak symbols the extern stubs become
+       strong definitions, so linking the sa_std runtime then fails
+       loudly with duplicate symbols instead of overriding.
+     - SA_ALLOCA: POSIX alloca (<alloca.h>) where present, MSVC
+       _alloca, else __builtin_alloca; same stack semantics.
+     - Atomic ops use the GNU/Clang __atomic builtins on plain
+       memory; there is no semantics-identical C11 <stdatomic.h>
+       spelling for atomic access through unqualified pointers, so
+       that surface is guarded, not translated.
+     - rdtsc uses __builtin_ia32_rdtsc (x86 GNU/Clang only). *)
+  emit "#if defined(__GNUC__) || defined(__clang__)";
+  emit "#define SA_UNUSED __attribute__((unused))";
+  emit "#define SA_WEAK __attribute__((weak))";
+  emit "#else";
+  emit "#define SA_UNUSED";
+  emit "#define SA_WEAK";
+  emit "#endif";
+  emit "#if defined(__has_include)";
+  emit "# if __has_include(<alloca.h>)";
+  emit "#  include <alloca.h>";
+  emit "#  define SA_ALLOCA alloca";
+  emit "# endif";
+  emit "#endif";
+  emit "#ifndef SA_ALLOCA";
+  emit "# if defined(_MSC_VER)";
+  emit "#  include <malloc.h>";
+  emit "#  define SA_ALLOCA _alloca";
+  emit "# else";
+  emit "#  define SA_ALLOCA __builtin_alloca";
+  emit "# endif";
+  emit "#endif";
+  let uses_atomic =
+    Array.exists
+      (fun inst ->
+         match inst.body with
+         | Atomic_load _ | Atomic_store _ | Atomic_rmw _ | Cmpxchg _
+         | Fence _ -> true
+         | _ -> false)
+      m.insts
+  in
+  let uses_rdtsc =
+    Array.exists
+      (fun inst -> match inst.body with Rdtsc _ -> true | _ -> false)
+      m.insts
+  in
+  if uses_atomic then begin
+    emit "#if !defined(__GNUC__) && !defined(__clang__)";
+    emit
+      "#error \"emit_c: atomic ops use GNU/Clang __atomic builtins\"";
+    emit "#endif"
+  end;
+  if uses_rdtsc then begin
+    emit
+      "#if !(defined(__GNUC__) || defined(__clang__)) || !(defined(__x86_64__) || defined(__i386__))";
+    emit
+      "#error \"emit_c: rdtsc uses __builtin_ia32_rdtsc (x86 GNU/Clang only)\"";
+    emit "#endif"
+  end;
   emit "struct sa_fallible { uint64_t status; uint64_t value; };";
-  emit "static __attribute__((unused)) double sa_f64(uint64_t x) { double d; memcpy(&d, &x, 8); return d; }";
-  emit "static __attribute__((unused)) uint64_t sa_bits(double d) { uint64_t x; memcpy(&x, &d, 8); return x; }";
-  emit "static __attribute__((unused)) uint64_t sa_sext(uint64_t x, int bits) {";
+  emit "static SA_UNUSED double sa_f64(uint64_t x) { double d; memcpy(&d, &x, 8); return d; }";
+  emit "static SA_UNUSED uint64_t sa_bits(double d) { uint64_t x; memcpy(&x, &d, 8); return x; }";
+  emit "static SA_UNUSED uint64_t sa_sext(uint64_t x, int bits) {";
   emit "  if (bits >= 64) return x;";
   emit "  uint64_t m = 1ULL << (bits - 1);";
   emit "  x &= ((1ULL << bits) - 1ULL);";
   emit "  return (x ^ m) - m;";
   emit "}";
-  emit "static __attribute__((unused)) void sa_panic(uint64_t code) {";
+  emit "static SA_UNUSED void sa_panic(uint64_t code) {";
   emit "  fprintf(stderr, \"panic %llu\\n\", (unsigned long long)code);";
   emit "  exit((int)(128 + (code & 127)));";
   emit "}";
-  emit "static int sa_argc_g; static char **sa_argv_g;";
+  emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
   List.iter
     (fun (s : func_sig) ->
        if List.mem s.fname builtin_externs then
@@ -303,9 +373,15 @@ let emit_c (m : module_) : string =
         ^ (if s.is_variadic then ", ..." else "")
   in
   let emit_weak_stub (s : func_sig) =
+    (* parameters are named (and voided) because omitting parameter
+       names in a definition is a pre-C23 extension that
+       -pedantic-errors rejects *)
     emit
-      (Printf.sprintf "__attribute__((weak)) %s %s(%s) {"
-         (extern_ret_type s) (sanitize s.fname) (extern_params s false));
+      (Printf.sprintf "SA_WEAK %s %s(%s) {"
+         (extern_ret_type s) (sanitize s.fname) (extern_params s true));
+    List.iteri
+      (fun i _ -> emit (Printf.sprintf "  (void)sa_p%d;" i))
+      s.params;
     emit
       (Printf.sprintf
          "  fprintf(stderr, \"sa: unimplemented extern %s (weak stub; link the sa_std runtime to override)\\n\");"
@@ -328,10 +404,10 @@ let emit_c (m : module_) : string =
   in
   if core_present then begin
     emit
-      {|static char **sa_fmt_bufs __attribute__((unused));
-static uint64_t *sa_fmt_lens __attribute__((unused));
-static uint64_t sa_fmt_n __attribute__((unused));
-static __attribute__((unused)) uint64_t sa_fmt_new(const char *data, uint64_t len) {
+      {|static char **sa_fmt_bufs SA_UNUSED;
+static uint64_t *sa_fmt_lens SA_UNUSED;
+static uint64_t sa_fmt_n SA_UNUSED;
+static SA_UNUSED uint64_t sa_fmt_new(const char *data, uint64_t len) {
   sa_fmt_bufs = realloc(sa_fmt_bufs, (sa_fmt_n + 1) * sizeof(char *));
   sa_fmt_lens = realloc(sa_fmt_lens, (sa_fmt_n + 1) * sizeof(uint64_t));
   char *copy = malloc(len ? (size_t)len : 1);
@@ -340,26 +416,26 @@ static __attribute__((unused)) uint64_t sa_fmt_new(const char *data, uint64_t le
   sa_fmt_lens[sa_fmt_n] = len;
   return ++sa_fmt_n;
 }
-static __attribute__((unused)) int sa_fmt_valid(uint64_t h) {
+static SA_UNUSED int sa_fmt_valid(uint64_t h) {
   return h >= 1 && h <= sa_fmt_n && sa_fmt_bufs[h - 1] != 0;
 }
-static __attribute__((unused)) void *sa_fmt_data(uint64_t h) {
+static SA_UNUSED void *sa_fmt_data(uint64_t h) {
   return sa_fmt_valid(h) ? (void *)sa_fmt_bufs[h - 1] : (void *)0;
 }
-static __attribute__((unused)) uint64_t sa_fmt_len(uint64_t h) {
+static SA_UNUSED uint64_t sa_fmt_len(uint64_t h) {
   return sa_fmt_valid(h) ? sa_fmt_lens[h - 1] : 0;
 }
-static __attribute__((unused)) int32_t sa_fmt_free(uint64_t h) {
+static SA_UNUSED int32_t sa_fmt_free(uint64_t h) {
   if (sa_fmt_valid(h)) { free(sa_fmt_bufs[h - 1]); sa_fmt_bufs[h - 1] = 0; sa_fmt_lens[h - 1] = 0; }
   return 0;
 }
-static __attribute__((unused)) int32_t sa_fmt_into(const char *data, uint64_t len, void *out, int64_t cap, void *out_len) {
+static SA_UNUSED int32_t sa_fmt_into(const char *data, uint64_t len, void *out, int64_t cap, void *out_len) {
   if (out_len) *(uint64_t *)out_len = len;
   uint64_t n = cap <= 0 ? 0 : ((uint64_t)cap < len ? (uint64_t)cap : len);
   if (out && n) memcpy(out, data, (size_t)n);
   return 0;
 }
-static __attribute__((unused)) char *sa_fmt_f64_text(double v, int64_t prec, uint64_t *out_len) {
+static SA_UNUSED char *sa_fmt_f64_text(double v, int64_t prec, uint64_t *out_len) {
   /* Mirror interpreter Printf "%.*f" prec v: OCaml takes abs of a
      negative precision (C would treat it as omitted, i.e. 6), and
      the buffer is sized from snprintf so large precision or large
@@ -373,19 +449,19 @@ static __attribute__((unused)) char *sa_fmt_f64_text(double v, int64_t prec, uin
   *out_len = (uint64_t)need;
   return buf;
 }
-static __attribute__((unused)) uint64_t sa_fmt_f64_handle(double v, int64_t prec) {
+static SA_UNUSED uint64_t sa_fmt_f64_handle(double v, int64_t prec) {
   uint64_t len; char *text = sa_fmt_f64_text(v, prec, &len);
   uint64_t h = sa_fmt_new(text, len);
   free(text);
   return h;
 }
-static __attribute__((unused)) int32_t sa_fmt_f64_into_cap(double v, int64_t prec, void *out, int64_t cap, void *out_len) {
+static SA_UNUSED int32_t sa_fmt_f64_into_cap(double v, int64_t prec, void *out, int64_t cap, void *out_len) {
   uint64_t len; char *text = sa_fmt_f64_text(v, prec, &len);
   int32_t rc = sa_fmt_into(text, len, out, cap, out_len);
   free(text);
   return rc;
 }
-static __attribute__((unused)) int sa_fmt_shortest(char *buf, size_t cap, double v) {
+static SA_UNUSED int sa_fmt_shortest(char *buf, size_t cap, double v) {
   /* Mirror the interpreter f64_shortest_text byte for byte: shortest
      round-trip digits via %.*e, fixed for -4 <= exp10 < 16 else
      scientific, ".0" on bare integers, nan sign dropped. */
@@ -433,15 +509,15 @@ static __attribute__((unused)) int sa_fmt_shortest(char *buf, size_t cap, double
   return snprintf(buf, cap, "%s%s%s", (bits >> 63) ? "-" : "", body,
                   has_dot ? "" : ".0");
 }
-static uint64_t *sa_mod_keys __attribute__((unused));
-static uint64_t *sa_mod_vals __attribute__((unused));
-static uint64_t sa_mod_n __attribute__((unused));
-static __attribute__((unused)) uint64_t sa_modstate_get(uint64_t key) {
+static uint64_t *sa_mod_keys SA_UNUSED;
+static uint64_t *sa_mod_vals SA_UNUSED;
+static uint64_t sa_mod_n SA_UNUSED;
+static SA_UNUSED uint64_t sa_modstate_get(uint64_t key) {
   for (uint64_t i = 0; i < sa_mod_n; i++)
     if (sa_mod_keys[i] == key) return sa_mod_vals[i];
   return 0;
 }
-static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t val) {
+static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
   for (uint64_t i = 0; i < sa_mod_n; i++)
     if (sa_mod_keys[i] == key) { sa_mod_vals[i] = val; return 0; }
   sa_mod_keys = realloc(sa_mod_keys, (sa_mod_n + 1) * sizeof(uint64_t));
@@ -1003,10 +1079,11 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
       (fun r ->
          if not (List.mem r params) then
            emit
-             (Printf.sprintf "  uint64_t %s = 0; uint64_t __attribute__((unused)) %s = 0;"
+             (Printf.sprintf
+                "  uint64_t SA_UNUSED %s = 0; uint64_t SA_UNUSED %s = 0;"
                 (reg_name r) (status_name r))
          else
-           emit (Printf.sprintf "  uint64_t __attribute__((unused)) %s = 0;" (status_name r)))
+           emit (Printf.sprintf "  uint64_t SA_UNUSED %s = 0;" (status_name r)))
       (collect_regs s);
     (* Labels no jump targets (entry labels) are omitted so the
        generated C is clean under -Wunused-label. *)
@@ -1199,7 +1276,7 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
         | Alloc { dst; size; stack } ->
             if stack then
               Printf.sprintf
-                "%s = (uint64_t)(uintptr_t)__builtin_alloca((size_t)(%s ? %s : 1));"
+                "%s = (uint64_t)(uintptr_t)SA_ALLOCA((size_t)(%s ? %s : 1));"
                 (reg_name dst) (value_expr size) (value_expr size)
             else
               Printf.sprintf
