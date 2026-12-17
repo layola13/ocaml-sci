@@ -27532,36 +27532,4425 @@ L_BAD:
      0/1/2/3/8/9/100, no collision) with out slots untouched
      (preset 77).  Inventory in
      RESULT-ruili-c-stub-e-20261217.md; no expansion here. *)
-  run_case "stub_e_json" (prelude ^ {|@extern sa_json_parse(&b: ptr, len: u64) -> u64
-@extern sa_json_stream_new(&b: ptr, len: u64) -> u64
+  (* E-class json whole-family expansion (muse 60634 order:
+     multipart/regex done, json third of multipart/regex/json/
+     toml/yaml, ts not mirrored): all 64 sa_json_* names in
+     core over the shared fs_next counter (base 1000000, shared
+     with the D-class probe and regex families; distinct from
+     next_handle 100000).  Node/buffer/writer/stream/scanner
+     tables mirrored from lib/interp.ml (jval kind 0 null/
+     1 bool/2 i64/3 f64/5 string/6 array/7 object, duplicate
+     keys replace in place, depth limit, stream token kinds
+     0/1/2/3/4/5/6/7/9/15, scanner partial 9); the packed
+     settings parser is the same sa_cx_jparse_document core.
+     Expected values verified against the interpreter (sa run)
+     before encoding: node access/mutation/alias/cross-table
+     in core_json_node (149 checks), stringify/buffer/writer
+     pretty/escape/str-arr/nonportable in core_json_writer
+     (231 checks), stream/scanner tokens in core_json_stream
+     (158 checks), parse rejects/depth/scalars in
+     core_json_edge (186 checks).  The stub_e_json pin is
+     replaced. *)
+  run_case "core_json_node" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+@extern sa_json_parse(b: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> u32
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, data: ptr, len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u8) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> ptr
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buffer: u64) -> ptr
+@extern sa_json_buffer_len(buffer: u64) -> u64
+@extern sa_json_buffer_free(buffer: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
 @extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> ptr
 @extern sa_json_stream_get_slice_len(s: u64) -> u64
-@const DOC = utf8:"{\"a\":1}"
-@const ARR = utf8:"[\"hi\",2]"
+@extern sa_json_stream_free(s: u64) -> i32
+@extern sa_std_quic_capabilities_json(out: ptr) -> i32
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_regex_compile(pat: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@const DOC = utf8:"{\"name\":\"bear\\n\",\"n\":42,\"f\":1.5,\"ok\":true,\"no\":false,\"z\":null,\"arr\":[1,\"x\",null,2.0],\"obj\":{\"a\":-7},\"dup\":1,\"dup\":2,\"big\":9223372036854775807,\"over\":9223372036854775808,\"neg\":-0.0,\"e\":1e2}"
+@const K_name = utf8:"name"
+@const K_n = utf8:"n"
+@const K_f = utf8:"f"
+@const K_ok = utf8:"ok"
+@const K_no = utf8:"no"
+@const K_z = utf8:"z"
+@const K_arr = utf8:"arr"
+@const K_obj = utf8:"obj"
+@const K_dup = utf8:"dup"
+@const K_big = utf8:"big"
+@const K_over = utf8:"over"
+@const K_neg = utf8:"neg"
+@const K_e = utf8:"e"
+@const K_missing = utf8:"missing"
+@const K_a = utf8:"a"
+@const K_new = utf8:"new"
+@const K_s = utf8:"s"
+@const K_b = utf8:"b"
+@const K_i = utf8:"i"
+@const K_fl = utf8:"fl"
+@const K_nu = utf8:"nu"
+@const K_nd = utf8:"nd"
+@const VHI = utf8:"hi\x01\xc3\xa9"
+@const EMPTY = utf8:""
+@const PAT = utf8:"a+"
+@const TXT = utf8:"aaa"
 @main() -> i32:
 L_E:
-    s = 0
-    h = call @sa_json_parse(&DOC, 7)
-    s = add s, h
-    t = call @sa_json_stream_new(&ARR, 8)
-    s = add s, t
-    k = call @sa_json_stream_next(t)
-    s = add s, k
-    l = call @sa_json_stream_get_slice_len(t)
-    s = add s, l
-    ok = eq s, 0
-    !h
-    !t
-    !k
-    !l
-    !s
-    br ok -> L_Y, L_N
-L_Y:
-    !ok
+    cnt = 0 as i64
+    slot = alloc 8
+    slot2 = alloc 8
+    neg = sub 0, 1
+    root = call @sa_json_parse(&DOC, 188)
+    c = call @chk(root, 1000000)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(root)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_kind(77)
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_kind(neg)
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_json_value_count(root, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_value_count(root, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_json_value_count(77, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_i64(root, &K_n, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_i64(root, &K_dup, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_i64(root, &K_big, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+7 as u8
+    c = call @chk(v, 127)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u8
+    c = call @chk(v, 255)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_json_object_get_i64(root, &K_over, 4, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+7 as u8
+    c = call @chk(v, 128)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_i64(root, &K_e, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 100)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_i64(root, &K_f, 1, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_json_object_get_i64(root, &K_missing, 7, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_i64(77, &K_n, 1, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_i64(root, &K_n, 1, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_f64(root, &K_f, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 4609434218613702656)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_f64(root, &K_n, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 4631107791820423168)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_f64(root, &K_neg, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, -9223372036854775808)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_f64(root, &K_name, 4, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_json_object_get_bool(root, &K_ok, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_bool(root, &K_no, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_bool(root, &K_n, 1, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    r = call @sa_json_object_get_string(root, &K_name, 4, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 5, 1097)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_json_object_get_string(root, &K_n, 1, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_string(root, &K_name, 0, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_string(root, &K_name, 4, 0, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get(root, &K_arr, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000001)
+    cnt = add cnt, c
+    !c
+    !v
+    arr = load slot+0 as u64
+    v = call @sa_json_kind(arr)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_value_count(arr, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_array_get(arr, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000002)
+    cnt = add cnt, c
+    !c
+    !v
+    elem = load slot+0 as u64
+    v = call @sa_json_kind(elem)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_string_len(elem)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_string_ptr(elem)
+    c = call @chksum(&sp, 1, 120)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_string_len(root)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_string_ptr(root)
+    c = call @chk(sp, 0)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_json_array_get(arr, 4, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_array_get(arr, neg, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_array_get(root, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get(arr, &K_n, 1, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get(root, &K_missing, 7, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get(root, &K_n, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_value_count(elem, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_array_get(arr, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000003)
+    cnt = add cnt, c
+    !c
+    !v
+    e0 = load slot+0 as u64
+    r = call @sa_json_as_i64(e0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_as_f64(e0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 4607182418800017408)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_as_bool(e0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_array_get(arr, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    e3 = load slot+0 as u64
+    c = call @chk(e3, 1000004)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_as_i64(e3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_array_get(arr, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    e2 = load slot+0 as u64
+    c = call @chk(e2, 1000005)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(e2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_as_i64(e2, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_as_bool(77, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    r = call @sa_json_object_key_at(root, 0, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 4, 1035)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_json_object_key_at(root, 8, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 3, 670)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_json_object_key_at(root, 13, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_key_at(arr, 0, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_key_at(root, 0, 0, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_string(root, &K_s, 1, &VHI, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_bool(root, &K_b, 1, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_i64(root, &K_i, 1, -5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_f64(root, &K_fl, 2, 0.25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_null(root, &K_nu, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_node(root, &K_nd, 2, arr)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_i64(root, &K_n, 1, 43)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_value_count(root, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 19)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_object_get_string(root, &K_s, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 5, 1942)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_json_array_push_i64(arr, 9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get(root, &K_nd, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    nd = load slot+0 as u64
+    c = call @chk(nd, 1000006)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_value_count(nd, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_value_count(arr, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_array_push_string(nd, &VHI, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_array_push_f64(nd, 2.5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_array_push_bool(nd, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_array_push_null(nd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_array_push_node(nd, e0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_value_count(nd, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_array_push_i64(root, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_array_push_node(nd, 77)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_node(root, &K_nd, 2, 77)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_i64(arr, &K_i, 1, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_i64(77, &K_i, 1, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_i64(root, &K_i, 0, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_string(root, &K_s, 1, 0, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_set_string(root, &K_s, 1, 0, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_string(root, &K_s, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_array_push_string(nd, 0, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_remove(root, &K_s, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_remove(root, &K_s, 1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_remove(arr, &K_s, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_remove(root, &K_s, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_value_count(root, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_free(elem)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_free(elem)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_kind(elem)
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_free(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_std_quic_capabilities_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000007)
+    cnt = add cnt, c
+    !c
+    !v
+    qh = load slot+0 as u64
+    v = call @sa_json_kind(qh)
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_buffer_len(root)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_quic_buffer_len(qh)
+    c = call @chk(v, 237)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_quic_buffer_free(qh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !qh
+    re = call @sa_regex_compile(&PAT, 2, 1)
+    c = call @chk(re, 1000008)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_free(re)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !re
+    !root
+    !arr
+    !e0
+    !e3
+    !e2
+    !nd
+    !elem
+    !slot
+    !slot2
+    !neg
+    done = eq cnt, 149
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
     call @sa_print_bytes(&OK_MSG, 3)
     return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_json_writer" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
 L_N:
-    !ok
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+@extern sa_json_parse(b: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> u32
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, data: ptr, len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u8) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> ptr
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buffer: u64) -> ptr
+@extern sa_json_buffer_len(buffer: u64) -> u64
+@extern sa_json_buffer_free(buffer: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> ptr
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@extern sa_std_quic_capabilities_json(out: ptr) -> i32
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_regex_compile(pat: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@const DOC = utf8:"{\"name\":\"bear\\n\",\"n\":43,\"f\":1.5,\"ok\":true,\"arr\":[1,\"x\",null],\"u\":\"\\u00e9\\ud83d\\ude00\",\"ctl\":\"\\u0001\\t\"}"
+@const NODE_DOC = utf8:"{\"a\":-7}"
+@const K_name = utf8:"name"
+@const K_n = utf8:"n"
+@const K_arr = utf8:"arr"
+@const K_node = utf8:"node"
+@const K_s = utf8:"s"
+@const K_x = utf8:"x"
+@const VBEAR = utf8:"bear"
+@const VX = utf8:"x"
+@const VUNI = utf8:"caf\xc3\xa9 \xf0\x9f\x98\x80"
+@const VBADUTF = utf8:"\xff\xfe"
+@const EMPTYOBJ = utf8:"{}"
+@const KF = utf8:"f"
+@const K_f = utf8:"f"
+@const K_ok = utf8:"ok"
+@const K_z = utf8:"z"
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    slot = alloc 8
+    neg = sub 0, 1
+    root = call @sa_json_parse(&DOC, 103)
+    c = call @chk(root, 1000000)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_json_stringify(root, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000001)
+    cnt = add cnt, c
+    !c
+    !v
+    buf = load slot+0 as u64
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 91)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 91, 338975)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_stringify(77, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(root, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_buffer_len(77)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(77)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    o = call @sa_json_parse(&EMPTYOBJ, 2)
+    c = call @chk(o, 1000002)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_object_set_f64(o, &KF, 1, 0.0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000003)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 7, 2086)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&EMPTYOBJ, 2)
+    c = call @chk(o, 1000004)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_object_set_f64(o, &KF, 1, -0.0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000005)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 8, 2529)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&EMPTYOBJ, 2)
+    c = call @chk(o, 1000006)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_object_set_f64(o, &KF, 1, 1.0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000007)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 7, 2092)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&EMPTYOBJ, 2)
+    c = call @chk(o, 1000008)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_object_set_f64(o, &KF, 1, 100.0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000009)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 9, 3062)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&EMPTYOBJ, 2)
+    c = call @chk(o, 1000010)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_object_set_f64(o, &KF, 1, 1e+20)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000011)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 27, 20432)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&EMPTYOBJ, 2)
+    c = call @chk(o, 1000012)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_object_set_f64(o, &KF, 1, 1e-07)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000013)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 15, 7118)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&EMPTYOBJ, 2)
+    c = call @chk(o, 1000014)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_object_set_f64(o, &KF, 1, 123456789.12345679)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000015)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 24)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 24, 17698)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&EMPTYOBJ, 2)
+    c = call @chk(o, 1000016)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_object_set_f64(o, &KF, 1, 5e-324)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000017)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 332)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 332, 2680752)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&EMPTYOBJ, 2)
+    c = call @chk(o, 1000018)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_object_set_f64(o, &KF, 1, 1.7976931348623157e+308)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000019)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 315)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 315, 2414520)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&EMPTYOBJ, 2)
+    c = call @chk(o, 1000020)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_object_set_f64(o, &KF, 1, 1.0e400)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    store slot+0, 77 as u64
+    r = call @sa_json_writer_new(2, 0, 0, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000021)
+    cnt = add cnt, c
+    !c
+    !v
+    w = load slot+0 as u64
+    r = call @sa_json_writer_begin_object(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_field_string(w, &K_name, 4, &VBEAR, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_field_i64(w, &K_n, 1, 42)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_field_f64(w, &K_f, 1, 1.5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_field_bool(w, &K_ok, 2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_field_null(w, &K_z, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_object_field(w, &K_arr, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_begin_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_i64(w, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_string(w, &VX, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_bool(w, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_null(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_f64(w, 2.5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_end_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    node = call @sa_json_parse(&NODE_DOC, 8)
+    c = call @chk(node, 1000022)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_writer_field_node(w, &K_node, 4, node)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_end_object(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_finish(w, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000023)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 159)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 159, 678678)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_writer_finish(w, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000023)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_writer_finish_buffer(w)
+    c = call @chk(v, 1000023)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_writer_write_i64(w, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_begin_object(w)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_finish(77, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_writer_finish_buffer(77)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !node
+    store slot+0, 77 as u64
+    r = call @sa_json_writer_new(7, 0, 0, 0, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_writer_new(neg, 0, 0, 0, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_new(0, 0, 0, 0, 0, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_new(0, 0, 0, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    w = load slot+0 as u64
+    c = call @chk(w, 1000024)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_writer_finish(w, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_writer_end_object(w)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_object_field(w, &K_name, 4)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_i64(w, 7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_i64(w, 8)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_begin_array(w)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_writer_finish_buffer(w)
+    c = call @chk(v, 1000025)
+    cnt = add cnt, c
+    !c
+    buf = v
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 1, 55)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    r = call @sa_json_writer_new(0, 0, 0, 1, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    w = load slot+0 as u64
+    c = call @chk(w, 1000026)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_writer_write_string(w, &VUNI, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_writer_finish_buffer(w)
+    buf = v
+    c = call @chk(buf, 1000027)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 24)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 24, 23001)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    r = call @sa_json_writer_new(0, 0, 0, 1, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    w = load slot+0 as u64
+    r = call @sa_json_writer_write_string(w, &VBADUTF, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_string(w, &VX, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_writer_finish_buffer(w)
+    buf = v
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    r = call @sa_json_writer_new(0, 0, 1, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    w = load slot+0 as u64
+    r = call @sa_json_writer_begin_object(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_field_string(w, &K_s, 1, &VX, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_end_object(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_writer_finish_buffer(w)
+    buf = v
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 13, 6815)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    r = call @sa_json_writer_new(0, 0, 0, 0, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    w = load slot+0 as u64
+    r = call @sa_json_writer_begin_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_f64(w, 1.0e400)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_f64(w, -1.0e400)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_end_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_writer_finish_buffer(w)
+    buf = v
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 14)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 14, 7841)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    r = call @sa_json_writer_new(0, 0, 0, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    w = load slot+0 as u64
+    r = call @sa_json_writer_write_f64(w, 1.0e400)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_node(w, 77)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_string(w, 0, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_null(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_writer_finish_buffer(w)
+    buf = v
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    r = call @sa_json_writer_new(1, 0, 0, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    w = load slot+0 as u64
+    r = call @sa_json_writer_begin_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_i64(w, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_end_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_writer_finish_buffer(w)
+    buf = v
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 6, 1011)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    r = call @sa_json_writer_new(3, 0, 0, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    w = load slot+0 as u64
+    r = call @sa_json_writer_begin_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_i64(w, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_end_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_writer_finish_buffer(w)
+    buf = v
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 8, 1603)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    r = call @sa_json_writer_new(4, 0, 0, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    w = load slot+0 as u64
+    r = call @sa_json_writer_begin_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_i64(w, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_end_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_writer_finish_buffer(w)
+    buf = v
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 9, 1947)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    r = call @sa_json_writer_new(5, 0, 0, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    w = load slot+0 as u64
+    r = call @sa_json_writer_begin_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_i64(w, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_end_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_writer_finish_buffer(w)
+    buf = v
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 13, 3643)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    r = call @sa_json_writer_new(6, 0, 0, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    w = load slot+0 as u64
+    r = call @sa_json_writer_begin_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_write_i64(w, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_end_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_writer_finish_buffer(w)
+    buf = v
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 6, 942)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    r = call @sa_json_writer_new(2, 0, 0, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    w = load slot+0 as u64
+    r = call @sa_json_writer_begin_object(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_object_field(w, &K_arr, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_begin_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_end_array(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_writer_end_object(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_writer_finish_buffer(w)
+    buf = v
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 15, 8383)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_writer_free(w)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !w
+    !root
+    !slot
+    !neg
+    done = eq cnt, 231
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_json_stream" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+@extern sa_json_parse(b: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> u32
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, data: ptr, len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u8) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> ptr
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buffer: u64) -> ptr
+@extern sa_json_buffer_len(buffer: u64) -> u64
+@extern sa_json_buffer_free(buffer: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> ptr
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@extern sa_std_quic_capabilities_json(out: ptr) -> i32
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_regex_compile(pat: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@const DOC = utf8:"{\"a\":[1,true,false,null,\"hi\",-2.5e2],\"b\":{}}"
+@const PART1 = utf8:"{\"a\":12"
+@const PART2 = utf8:"3}"
+@const BAD = utf8:"@"
+@const PARTSTR = utf8:"\"abc"
+@const NUM = utf8:"1e"
+@const LIT = utf8:"tru"
+@const EMPTY = utf8:""
+@const INV = utf8:"[1,@]"
+@const S0 = utf8:"@"
+@const S1 = utf8:"\"abc"
+@const S2 = utf8:"\"abc"
+@const S3 = utf8:"1e"
+@const S4 = utf8:"1e"
+@const S5 = utf8:"tru"
+@const S6 = utf8:"tru"
+@const S7 = utf8:"trux"
+@const S8 = utf8:"-"
+@const S9 = utf8:"-x"
+@const S10 = utf8:"01"
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    slot = alloc 24
+    tok = alloc 24
+    neg = sub 0, 1
+    s = call @sa_json_stream_new(&DOC, 44)
+    c = call @chk(s, 1000000)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chk(sp, 0)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chksum(&sp, 1, 97)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chk(sp, 0)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chksum(&sp, 1, 49)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chk(sp, 0)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chk(sp, 0)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chk(sp, 0)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chksum(&sp, 2, 314)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chksum(&sp, 6, 1300)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chk(sp, 0)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chksum(&sp, 1, 98)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chk(sp, 0)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chk(sp, 0)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chk(sp, 0)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chk(sp, 0)
+    cnt = add cnt, c
+    !c
+    !sp
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(s)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = call @sa_json_stream_get_slice_ptr(s)
+    c = call @chk(sp, 0)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_json_stream_free(s)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !s
+    r = call @sa_json_stream_free(s)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_next(77)
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_get_slice_len(77)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    s = call @sa_json_stream_new(&INV, 5)
+    c = call @chk(s, 1000001)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stream_free(s)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !s
+    v = call @sa_json_stream_new(0, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    s = call @sa_json_stream_new(&EMPTY, 0)
+    c = call @chk(s, 1000002)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stream_free(s)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !s
+    s = call @sa_json_stream_new(0, neg)
+    c = call @chk(s, 1000003)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_stream_next(s)
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stream_free(s)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !s
+    store slot+0, 77 as u64
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000004)
+    cnt = add cnt, c
+    !c
+    !v
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_new(0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store tok+0, 77 as u64
+    store tok+8, 77 as u64
+    store tok+16, 77 as u64
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tok+0 as u32
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load tok+8 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load tok+16 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_scanner_feed(sc, &PART1, 7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tok+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tok+0 as u32
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load tok+16 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load tok+8 as ptr
+    c = call @chksum(&sp, 1, 97)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_feed(sc, &PART2, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_end_input(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_feed(sc, &PART2, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tok+0 as u32
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load tok+16 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load tok+8 as ptr
+    c = call @chksum(&sp, 3, 302)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tok+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tok+0 as u32
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tok+0 as u32
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_scanner_next(77, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_feed(77, &PART2, 2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_end_input(77)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_feed(sc, &S0, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_end_input(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_feed(sc, &S1, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_end_input(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_feed(sc, &S2, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_feed(sc, &S3, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_end_input(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_feed(sc, &S4, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_feed(sc, &S5, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_end_input(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_feed(sc, &S6, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_feed(sc, &S7, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_feed(sc, &S8, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_feed(sc, &S9, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_feed(sc, &S10, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_end_input(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tok+0 as u32
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load tok+16 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_scanner_next(sc, &tok)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tok+0 as u32
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    r = call @sa_json_scanner_new(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sc = load slot+0 as u64
+    r = call @sa_json_scanner_feed(sc, 0, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_feed(sc, 0, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_feed(sc, 0, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_scanner_free(sc)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sc
+    !slot
+    !tok
+    !neg
+    done = eq cnt, 158
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_json_edge" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+@extern sa_json_parse(b: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> u32
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, data: ptr, len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u8) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> ptr
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buffer: u64) -> ptr
+@extern sa_json_buffer_len(buffer: u64) -> u64
+@extern sa_json_buffer_free(buffer: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> ptr
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@extern sa_std_quic_capabilities_json(out: ptr) -> i32
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_regex_compile(pat: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@const BAD0 = utf8:""
+@const BAD1 = utf8:" "
+@const BAD2 = utf8:"{"
+@const BAD3 = utf8:"[1,]"
+@const BAD4 = utf8:"{\"a\":1,}"
+@const BAD5 = utf8:"{a:1}"
+@const BAD6 = utf8:"01"
+@const BAD7 = utf8:"+1"
+@const BAD8 = utf8:".5"
+@const BAD9 = utf8:"1."
+@const BAD10 = utf8:"1e"
+@const BAD11 = utf8:"1e+"
+@const BAD12 = utf8:"-"
+@const BAD13 = utf8:"tru"
+@const BAD14 = utf8:"truex"
+@const BAD15 = utf8:"nul"
+@const BAD16 = utf8:"\"unterminated"
+@const BAD17 = utf8:"\"\\x41\""
+@const BAD18 = utf8:"\"\\ud800\""
+@const BAD19 = utf8:"\"\\udc00\""
+@const BAD20 = utf8:"\"\\ud800\\u0041\""
+@const BAD21 = utf8:"\"\x01\""
+@const BAD22 = utf8:"1e400"
+@const BAD23 = utf8:"-1e400"
+@const BAD24 = utf8:"{\"a\":1} garbage"
+@const BAD25 = utf8:"[1 2]"
+@const BAD26 = utf8:"{\"a\" 1}"
+@const BAD27 = utf8:"{\"a\":}"
+@const BAD28 = utf8:"NaN"
+@const BAD29 = utf8:"Infinity"
+@const BAD30 = utf8:"'single'"
+@const BAD31 = utf8:"{\"a\":1"
+@const BAD32 = utf8:"["
+@const BAD33 = utf8:"]"
+@const BAD34 = utf8:"}"
+@const BAD35 = utf8:","
+@const BAD36 = utf8:":"
+@const BAD37 = utf8:"\"\\u00g0\""
+@const BAD38 = utf8:"\"\\u041\""
+@const BAD39 = utf8:"--1"
+@const BAD40 = utf8:"1..2"
+@const BAD41 = utf8:"0x10"
+@const DEEP0 = utf8:"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+@const DEEP1 = utf8:"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+@const DEEP2 = utf8:"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+@const SC0 = utf8:"null"
+@const SC1 = utf8:"true"
+@const SC2 = utf8:"false"
+@const SC3 = utf8:"0"
+@const SC4 = utf8:"-0"
+@const SC5 = utf8:"123"
+@const SC6 = utf8:"-9223372036854775808"
+@const SC7 = utf8:"9223372036854775808"
+@const SC8 = utf8:"1.50"
+@const SC9 = utf8:"1e2"
+@const SC10 = utf8:"\"hi\""
+@const SC11 = utf8:"\"\\u0041\\ud83d\\ude00\""
+@const SC12 = utf8:"\"a\\/b\\\\c\\\"d\""
+@const SC13 = utf8:"[]"
+@const SC14 = utf8:"{}"
+@const SC15 = utf8:" [ 1 , 2 ] "
+@const SC16 = utf8:"{\"b\":1,\"a\":2}"
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    slot = alloc 8
+    neg = sub 0, 1
+    v = call @sa_json_parse(&BAD0, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD1, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD2, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD3, 4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD4, 8)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD5, 5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD6, 2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD7, 2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD8, 2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD9, 2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD10, 2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD11, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD12, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD13, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD14, 5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD15, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD16, 13)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD17, 6)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD18, 8)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD19, 8)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD20, 14)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD21, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD22, 5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD23, 6)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD24, 15)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD25, 5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD26, 7)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD27, 6)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD28, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD29, 8)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD30, 8)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD31, 6)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD32, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD33, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD34, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD35, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD36, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD37, 8)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD38, 7)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD39, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD40, 4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&BAD41, 4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(0, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(0, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(0, neg)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_parse(&DEEP0, 256)
+    c = call @chk(v, 1000000)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_free(1000000)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_parse(&DEEP1, 258)
+    c = call @chk(v, 1000001)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_free(1000001)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_json_parse(&DEEP2, 260)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    o = call @sa_json_parse(&SC0, 4)
+    c = call @chk(o, 1000002)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000003)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 4, 1100)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC1, 4)
+    c = call @chk(o, 1000004)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000005)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 4, 1099)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC2, 5)
+    c = call @chk(o, 1000006)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000007)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 5, 1585)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC3, 1)
+    c = call @chk(o, 1000008)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000009)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 1, 48)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC4, 2)
+    c = call @chk(o, 1000010)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000011)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 1, 48)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC5, 3)
+    c = call @chk(o, 1000012)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000013)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 3, 302)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC6, 20)
+    c = call @chk(o, 1000014)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000015)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 20)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 20, 11126)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC7, 19)
+    c = call @chk(o, 1000016)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000017)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 19)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 19, 9808)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC8, 4)
+    c = call @chk(o, 1000018)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000019)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 3, 300)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC9, 3)
+    c = call @chk(o, 1000020)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000021)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 3, 289)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC10, 4)
+    c = call @chk(o, 1000022)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000023)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 4, 693)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC11, 20)
+    c = call @chk(o, 1000024)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000025)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 7, 3286)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC12, 12)
+    c = call @chk(o, 1000026)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000027)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 11, 4882)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC13, 2)
+    c = call @chk(o, 1000028)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000029)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 2, 277)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC14, 2)
+    c = call @chk(o, 1000030)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000031)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 2, 373)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC15, 11)
+    c = call @chk(o, 1000032)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000033)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 5, 986)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    o = call @sa_json_parse(&SC16, 13)
+    c = call @chk(o, 1000034)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_kind(o)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_json_stringify(o, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    buf = load slot+0 as u64
+    c = call @chk(buf, 1000035)
+    cnt = add cnt, c
+    !c
+    v = call @sa_json_buffer_len(buf)
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    !v
+    bp = call @sa_json_buffer_data(buf)
+    c = call @chksum(&bp, 13, 5861)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_json_buffer_free(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    r = call @sa_json_free(o)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !o
+    !slot
+    !neg
+    done = eq cnt, 186
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
   run_case "stub_e_toml" (prelude ^ {|@extern sa_toml_parse(&b: ptr, len: u64) -> u64
