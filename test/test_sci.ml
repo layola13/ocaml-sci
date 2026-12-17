@@ -28539,6 +28539,2073 @@ L_BAD:
     return 1
 |}
 
+let http4_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PYB = utf8:"python3"
+@const DASHCB = utf8:"-c"
+@const SCRIPTB = utf8:"import socket,hashlib,base64,os,threading\nSOCK='/tmp/sa-js-ws4.sock'\ntry:\n    os.unlink(SOCK)\nexcept OSError:\n    pass\ndef frame(op,payload,fin=1,masked=0):\n    b0=(fin<<7)|op\n    ln=len(payload)\n    if ln<126:\n        hdr=bytes([b0,(masked<<7)|ln])\n    elif ln<=65535:\n        hdr=bytes([b0,(masked<<7)|126])+ln.to_bytes(2,'big')\n    else:\n        hdr=bytes([b0,(masked<<7)|127])+ln.to_bytes(8,'big')\n    if masked:\n        mask=b'\\x01\\x02\\x03\\x04'\n        return hdr+mask+bytes(payload[i]^mask[i%4] for i in range(ln))\n    return hdr+payload\ndef recvn(c,buf,n):\n    while len(buf)<n:\n        x=c.recv(8192)\n        if not x:\n            raise EOFError\n        buf+=x\n    return buf[:n],buf[n:]\ndef readframe(c,buf):\n    hdr,buf=recvn(c,buf,2)\n    b0,b1=hdr[0],hdr[1]\n    ln=b1&127\n    if ln==126:\n        e,buf=recvn(c,buf,2)\n        ln=int.from_bytes(e,'big')\n    elif ln==127:\n        e,buf=recvn(c,buf,8)\n        ln=int.from_bytes(e,'big')\n    mask=None\n    if b1&128:\n        mask,buf=recvn(c,buf,4)\n    payload,buf=recvn(c,buf,ln)\n    if mask:\n        payload=bytes(payload[i]^mask[i%4] for i in range(ln))\n    return b0&15,payload,buf\ndef handle(c):\n    try:\n        data=b''\n        while b'\\r\\n\\r\\n' not in data:\n            x=c.recv(8192)\n            if not x:\n                return\n            data+=x\n        head,_,rest=data.partition(b'\\r\\n\\r\\n')\n        lines=head.split(b'\\r\\n')\n        hdrs=[]\n        key=None\n        for line in lines[1:]:\n            if b':' in line:\n                k,v=line.split(b':',1)\n                k=k.strip().decode()\n                v=v.strip().decode()\n                hdrs.append((k,v))\n                if k.lower()=='sec-websocket-key':\n                    key=v\n        parts=lines[0].decode().split(' ')\n        method=parts[0]\n        target=parts[1] if len(parts)>1 else ''\n        path=target.split('?')[0]\n        if key is None:\n            c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\nready')\n            return\n        acc=base64.b64encode(hashlib.sha1((key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()\n        if path=='/status200':\n            c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nno')\n            return\n        if path=='/badaccept':\n            acc='AAAAAAAAAAAAAAAAAAAAAAAAAAA='\n        out='HTTP/1.1 101 Switching Protocols\\r\\n'\n        if path=='/bighead':\n            out+='X-Pad: '+('a'*70000)+'\\r\\n'\n        if path!='/noupgrade':\n            out+='Upgrade: websocket\\r\\n'\n        if path=='/noconn':\n            out+='Connection: keep-alive\\r\\n'\n        elif path=='/conncase':\n            out+='Connection: keep-alive, Upgrade\\r\\n'\n        else:\n            out+='Connection: Upgrade\\r\\n'\n        out+='Sec-WebSocket-Accept: '+acc+'\\r\\n\\r\\n'\n        wire=out.encode()\n        if path=='/leftover':\n            wire+=frame(1,b'early')\n        elif path=='/frag':\n            wire+=frame(1,b'Hel',fin=0)+frame(9,b'p')+frame(0,b'lo ',fin=0)+frame(0,b'world')\n        elif path=='/empty':\n            wire+=frame(1,b'')\n        elif path=='/bin':\n            wire+=frame(2,bytes([0,1,255]))\n        elif path=='/masked':\n            wire+=frame(1,b'hi',masked=1)\n        elif path=='/rsv':\n            wire+=bytes([0xC1,2])+b'hi'\n        elif path=='/ctrlfrag':\n            wire+=frame(9,b'p',fin=0)\n        elif path=='/ctrlbig':\n            wire+=frame(9,b'x'*126)\n        elif path=='/badop':\n            wire+=frame(3,b'hi')\n        elif path=='/cont':\n            wire+=frame(0,b'hi')\n        elif path=='/midfrag':\n            wire+=frame(1,b'a',fin=0)+frame(1,b'b')\n        elif path=='/toolong':\n            wire+=frame(1,b'0123456789')\n        elif path=='/hdrs':\n            distilled=(method+'|'+target+'|'+';'.join(k+'='+(str(len(v)) if k.lower()=='sec-websocket-key' else v) for k,v in hdrs)).encode()\n            wire+=frame(1,distilled)\n        c.sendall(wire)\n        buf=rest\n        pongseen=False\n        while True:\n            op,payload,buf=readframe(c,buf)\n            if op==8:\n                if len(payload)==1:\n                    c.sendall(frame(8,b''))\n                else:\n                    c.sendall(frame(8,b'\\x03\\xe8bye'))\n                break\n            if path=='/ping':\n                if op==9:\n                    c.sendall(frame(9,b'srvping')+frame(1,b'after'))\n                elif op==10:\n                    pongseen=True\n                elif op in (1,2):\n                    c.sendall(frame(1,(b'pongok:' if pongseen else b'nopong:')+payload))\n            elif path=='/frag':\n                if op==10:\n                    pongseen=True\n                elif op in (1,2):\n                    c.sendall(frame(1,(b'pongok:' if pongseen else b'nopong:')+payload))\n            elif op in (1,2,9,10):\n                c.sendall(frame(op,payload))\n    except Exception:\n        pass\n    finally:\n        c.close()\ndef serve(listener):\n    while True:\n        c,_=listener.accept()\n        handle(c)\ntcp=socket.socket()\ntcp.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\ntcp.bind(('127.0.0.1',18179))\ntcp.listen(16)\nunix=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)\nunix.bind(SOCK)\nunix.listen(16)\nthreading.Thread(target=serve,args=(unix,),daemon=True).start()\nserve(tcp)"
+@const U_ECHO = utf8:"ws://127.0.0.1:18179/echo"
+@const U_HTTP_ECHO = utf8:"http://127.0.0.1:18179/echo"
+@const U_FTP = utf8:"ftp://127.0.0.1:18179/echo"
+@const U_REFUSED = utf8:"ws://127.0.0.1:9/x"
+@const U_WSS = utf8:"wss://127.0.0.1:9/echo"
+@const U_HTTPS = utf8:"https://127.0.0.1:9/echo"
+@const U_NOTA = utf8:"notaurl"
+@const U_NOHOST = utf8:"ws:///x"
+@const U_NEGPORT = utf8:"ws://127.0.0.1:-18179/x"
+@const U_V6 = utf8:"ws://[::1]:18179/x"
+@const U_BADPORT = utf8:"ws://127.0.0.1:abc/x"
+@const U_WRAP = utf8:"ws://127.0.0.1:83715/echo"
+@const U_LOCAL = utf8:"ws://localhost:18179/echo"
+@const U_PING = utf8:"ws://127.0.0.1:18179/ping"
+@const U_FRAG = utf8:"ws://127.0.0.1:18179/frag"
+@const U_LEFTOVER = utf8:"ws://127.0.0.1:18179/leftover"
+@const U_EMPTY = utf8:"ws://127.0.0.1:18179/empty"
+@const U_BIN = utf8:"ws://127.0.0.1:18179/bin"
+@const U_TOOLONG = utf8:"ws://127.0.0.1:18179/toolong"
+@const U_CLOSE = utf8:"ws://127.0.0.1:18179/close"
+@const U_HDRS = utf8:"ws://127.0.0.1:18179/hdrs?x=1"
+@const U_HDRS_EX = utf8:"ws://example.com/hdrs?x=1"
+@const U_BADACCEPT = utf8:"ws://127.0.0.1:18179/badaccept"
+@const U_STATUS200 = utf8:"ws://127.0.0.1:18179/status200"
+@const U_NOUPGRADE = utf8:"ws://127.0.0.1:18179/noupgrade"
+@const U_NOCONN = utf8:"ws://127.0.0.1:18179/noconn"
+@const U_CONNCASE = utf8:"ws://127.0.0.1:18179/conncase"
+@const U_BIGHEAD = utf8:"ws://127.0.0.1:18179/bighead"
+@const SOCK = utf8:"/tmp/sa-js-ws4.sock"
+@const SOCK_BAD = utf8:"/tmp/sa-js-ws4-nope.sock"
+@const MSG_HELLO = utf8:"hello"
+@const MSG_YO = utf8:"yo"
+@const MSG_X = utf8:"x"
+@const MSG_Q = utf8:"q"
+@const MSG_PP = utf8:"pp"
+@const MSG_WRAP = utf8:"wrap"
+@const MSG_LH = utf8:"lh"
+@const MSG_HS = utf8:"hs"
+@const MSG_UNIX = utf8:"unix"
+@const MSG_BYE = utf8:"bye"
+@const MSG200 = utf8:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@const EXP_AFTER = utf8:"after"
+@const EXP_PONGX = utf8:"pongok:x"
+@const EXP_FRAG = utf8:"Hello world"
+@const EXP_PONGQ = utf8:"pongok:q"
+@const EXP_EARLY = utf8:"early"
+@const EXP_READY = utf8:"ready"
+@const EXP_HDRS_PLAIN = utf8:"GET|/hdrs?x=1|Host=127.0.0.1:18179;Connection=Upgrade;Upgrade=websocket;sec-websocket-version=13;sec-websocket-key=24"
+@const EXP_HDRS_REQ = utf8:"GET|/hdrs?x=1|Host=127.0.0.1:18179;Connection=Upgrade;Upgrade=websocket;sec-websocket-version=13;sec-websocket-key=24;x-test=bear;authorization=Bearer t"
+@const EXP_HDRS_UNIX = utf8:"GET|/hdrs?x=1|Host=example.com;Connection=Upgrade;Upgrade=websocket;sec-websocket-version=13;sec-websocket-key=24;x-test=bear"
+@const K_XTEST = utf8:"x-test"
+@const V_BEAR = utf8:"bear"
+@const K_AUTH = utf8:"authorization"
+@const V_BEARER = utf8:"Bearer t"
+@const U_MASKED = utf8:"ws://127.0.0.1:18179/masked"
+@const U_RSV = utf8:"ws://127.0.0.1:18179/rsv"
+@const U_CTRLFRAG = utf8:"ws://127.0.0.1:18179/ctrlfrag"
+@const U_CTRLBIG = utf8:"ws://127.0.0.1:18179/ctrlbig"
+@const U_BADOP = utf8:"ws://127.0.0.1:18179/badop"
+@const U_CONT = utf8:"ws://127.0.0.1:18179/cont"
+@const U_MIDFRAG = utf8:"ws://127.0.0.1:18179/midfrag"
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_kill(handle: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_net_addr_port(ah: u64) -> u32
+@extern sa_std_last_error() -> i32
+@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32
+@extern sa_http_client_new_v2(use_tls: u8, &ca_bundle_path: ptr, ca_bundle_path_len: u64, &out_client: ptr) -> u32
+@extern sa_http_client_req_new(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32
+@extern sa_http_client_req_new_v2(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32
+@extern sa_http_client_req_add_header_v2(req: ptr, &key: ptr, key_len: u64, &value: ptr, value_len: u64) -> u32
+@extern sa_http_client_req_send_v2(req: ptr, &out_resp: ptr) -> u32
+@extern sa_http_client_resp_status(resp: ptr) -> u32
+@extern sa_http_client_resp_body_len(resp: ptr) -> u64
+@extern sa_http_client_resp_free(resp: ptr) -> u32
+@extern sa_http_client_free(client: ptr) -> u32
+@extern sa_http_client_req_free(req: ptr) -> u32
+@extern sa_http_client_websocket_connect(client: ptr, &url: ptr, url_len: u64, &out_ws: ptr) -> u32
+@extern sa_http_client_websocket_connect_v2(client: ptr, &url: ptr, url_len: u64, timeout_ms: u32, &out_ws: ptr) -> u32
+@extern sa_http_client_websocket_connect_unix_v2(client: ptr, &socket_path: ptr, socket_path_len: u64, &url: ptr, url_len: u64, timeout_ms: u32, &out_ws: ptr) -> u32
+@extern sa_http_client_req_websocket_connect_v2(req: ptr, timeout_ms: u32, &out_ws: ptr) -> u32
+@extern sa_http_client_req_websocket_connect_unix_v2(req: ptr, &socket_path: ptr, socket_path_len: u64, timeout_ms: u32, &out_ws: ptr) -> u32
+@extern sa_http_websocket_read(ws: ptr, max_len: u64, &out_opcode: ptr, &out_ptr: ptr, &out_len: ptr) -> u32
+@extern sa_http_websocket_write(ws: ptr, opcode: u8, &data: ptr, data_len: u64) -> u32
+@extern sa_http_websocket_free(ws: ptr) -> u32
+@extern sa_http_websocket_read_v2(ws: ptr, max_len: u64, &out_opcode: ptr, &out_ptr: ptr, &out_len: ptr) -> u32
+@extern sa_http_websocket_poll_v2(ws: ptr, interests: u32, timeout_ms: u32, &out_events: ptr) -> u32
+@extern sa_http_websocket_write_v2(ws: ptr, opcode: u8, &data: ptr, data_len: u64, &out_written: ptr) -> u32
+@extern sa_http_websocket_close_v2(ws: ptr, code: u16, &reason: ptr, reason_len: u64) -> u32
+@extern sa_http_websocket_free_v2(ws: ptr) -> u32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@memeq(&p: ptr, &q: ptr, n: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_MLOOP
+L_MLOOP:
+    c = sge i, n
+    br c -> L_MOK, L_MBODY
+L_MBODY:
+    !c
+    pp = add p, i
+    a = load pp+0 as u8
+    !pp
+    qq = add q, i
+    b = load qq+0 as u8
+    !qq
+    c = eq a, b
+    !a
+    !b
+    br c -> L_MNEXT, L_MBAD
+L_MNEXT:
+    !c
+    i = add i, 1
+    jmp L_MLOOP
+L_MOK:
+    !c
+    !i
+    return 1
+L_MBAD:
+    !c
+    !i
+    return 0
+@sliceeq(&ps: ptr, &ls: ptr, &exp: ptr, n: i64) -> i64:
+L_ENTRY:
+    p = load ps+0 as i64
+    l = load ls+0 as i64
+    c = eq l, n
+    !l
+    br c -> L_SE1, L_SE0
+L_SE1:
+    !c
+    r = call @memeq(&p, &exp, n)
+    !p
+    return r
+L_SE0:
+    !c
+    !p
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    oslot = alloc 8
+    pslot = alloc 8
+    lslot = alloc 8
+    eslot = alloc 8
+    buf = alloc 8192
+    bigbuf = alloc 70016
+    argv = alloc 48
+    np = 0 as ptr
+    neg = sub 0, 1
+    v1 = call @sa_net_addr_port(999)
+    c1 = call @chk(v1, 0)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    v2 = call @sa_std_last_error()
+    c2 = call @chk(v2, 2)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    store argv+0, &PYB as ptr
+    ap = add argv, 8
+    store ap+0, 7 as u64
+    !ap
+    ap = add argv, 16
+    store ap+0, &DASHCB as ptr
+    !ap
+    ap = add argv, 24
+    store ap+0, 2 as u64
+    !ap
+    ap = add argv, 32
+    store ap+0, &SCRIPTB as ptr
+    !ap
+    ap = add argv, 40
+    store ap+0, 5286 as u64
+    !ap
+    store slot+0, 777 as i64
+    v3 = call @sa_std_process_spawn(&argv, 3, &slot)
+    c3 = call @chk(v3, 0)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = load slot+0 as i64
+    c4 = call @chk(v4, 1000000)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    srv = load slot+0 as i64
+    v5 = call @sa_http_client_new(0, &slot)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = load slot+0 as i64
+    c6 = call @chk(v6, 100000)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    client = load slot+0 as i64
+    v7 = call @sa_http_client_new_v2(0, &MSG_HELLO, 0, &slot)
+    c7 = call @chk(v7, 0)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    v8 = load slot+0 as i64
+    c8 = call @chk(v8, 100001)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    client2 = load slot+0 as i64
+    v9 = call @sa_http_client_req_new(client, 1, &U_HTTP_ECHO, 27, &slot)
+    c9 = call @chk(v9, 0)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = load slot+0 as i64
+    c10 = call @chk(v10, 100002)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    req = load slot+0 as i64
+    tries = 0
+    jmp L_READY
+L_READY:
+    r = call @sa_http_client_req_send_v2(req, &slot)
+    c = eq r, 0
+    br c -> L_RDONE, L_RWAIT
+L_RWAIT:
+    !c
+    !r
+    st = call @sa_task_sleep_ms(10)
+    !st
+    tries = add tries, 1
+    c = gt tries, 300
+    br c -> L_BAD, L_READY
+L_RDONE:
+    !c
+    !r
+    !tries
+    v11 = load slot+0 as i64
+    c11 = call @chk(v11, 100003)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    resp = load slot+0 as i64
+    v12 = call @sa_http_client_resp_status(resp)
+    c12 = call @chk(v12, 200)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_http_client_resp_body_len(resp)
+    c13 = call @chk(v13, 5)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_http_client_resp_free(resp)
+    c14 = call @chk(v14, 0)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_http_client_req_free(req)
+    c15 = call @chk(v15, 0)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    store slot+0, 777 as i64
+    v16 = call @sa_http_client_websocket_connect(999, &U_ECHO, 25, &slot)
+    c16 = call @chk(v16, 2)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = load slot+0 as i64
+    c17 = call @chk(v17, 777)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    store slot+0, 777 as i64
+    v18 = call @sa_http_client_websocket_connect(client, &np, 25, &slot)
+    c18 = call @chk(v18, 2)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = load slot+0 as i64
+    c19 = call @chk(v19, 777)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_http_client_websocket_connect(client, &U_ECHO, 25, &np)
+    c20 = call @chk(v20, 2)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    store slot+0, 777 as i64
+    v21 = call @sa_http_client_websocket_connect(client, &U_FTP, 26, &slot)
+    c21 = call @chk(v21, 2)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = load slot+0 as i64
+    c22 = call @chk(v22, 0)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    store slot+0, 777 as i64
+    v23 = call @sa_http_client_websocket_connect(client, &U_REFUSED, 18, &slot)
+    c23 = call @chk(v23, 2)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = load slot+0 as i64
+    c24 = call @chk(v24, 0)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    store slot+0, 777 as i64
+    v25 = call @sa_http_client_websocket_connect(client, &U_WSS, 22, &slot)
+    c25 = call @chk(v25, 2)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = load slot+0 as i64
+    c26 = call @chk(v26, 0)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    store slot+0, 777 as i64
+    v27 = call @sa_http_client_websocket_connect(client, &U_ECHO, 25, &slot)
+    c27 = call @chk(v27, 0)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = load slot+0 as i64
+    c28 = call @chk(v28, 100004)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    ws = load slot+0 as i64
+    v29 = call @sa_http_websocket_write(ws, 1, &MSG_HELLO, 5)
+    c29 = call @chk(v29, 0)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    v30 = call @sa_http_websocket_read(ws, 4096, &oslot, &pslot, &lslot)
+    c30 = call @chk(v30, 0)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = load oslot+0 as u8
+    c31 = call @chk(v31, 1)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = call @sliceeq(&pslot, &lslot, &MSG_HELLO, 5)
+    c32 = call @chk(v32, 1)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    v33 = call @sa_http_websocket_write(ws, 17, &MSG_YO, 2)
+    c33 = call @chk(v33, 0)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = call @sa_http_websocket_read(ws, 4096, &oslot, &pslot, &lslot)
+    c34 = call @chk(v34, 0)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = load oslot+0 as u8
+    c35 = call @chk(v35, 1)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    v36 = call @sliceeq(&pslot, &lslot, &MSG_YO, 2)
+    c36 = call @chk(v36, 1)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = call @sa_http_websocket_write(ws, 2, &MSG_HELLO, 5)
+    c37 = call @chk(v37, 0)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    v38 = call @sa_http_websocket_read(ws, 4096, &oslot, &pslot, &lslot)
+    c38 = call @chk(v38, 0)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    v39 = load oslot+0 as u8
+    c39 = call @chk(v39, 2)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = call @sliceeq(&pslot, &lslot, &MSG_HELLO, 5)
+    c40 = call @chk(v40, 1)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = call @sa_http_websocket_write(ws, 1, &MSG_HELLO, 0)
+    c41 = call @chk(v41, 0)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = call @sa_http_websocket_read(ws, 4096, &oslot, &pslot, &lslot)
+    c42 = call @chk(v42, 0)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    v43 = load oslot+0 as u8
+    c43 = call @chk(v43, 1)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = load pslot+0 as i64
+    c44 = call @chk(v44, 0)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    v45 = load lslot+0 as i64
+    c45 = call @chk(v45, 0)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = call @sa_http_websocket_write(ws, 1, &MSG_HELLO, neg)
+    c46 = call @chk(v46, 2)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    v47 = call @sa_http_websocket_write(ws, 1, &np, 2)
+    c47 = call @chk(v47, 2)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = call @sa_http_websocket_read(ws, 4096, &np, &pslot, &lslot)
+    c48 = call @chk(v48, 2)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = call @sa_http_websocket_read(999, 4096, &oslot, &pslot, &lslot)
+    c49 = call @chk(v49, 2)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = call @sa_http_websocket_write(999, 1, &MSG_HELLO, 5)
+    c50 = call @chk(v50, 2)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = call @sa_http_websocket_free(ws)
+    c51 = call @chk(v51, 0)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = call @sa_http_websocket_free(ws)
+    c52 = call @chk(v52, 2)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = call @sa_http_websocket_read(ws, 4096, &oslot, &pslot, &lslot)
+    c53 = call @chk(v53, 2)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_http_client_websocket_connect_v2(client2, &U_ECHO, 25, 1000, &np)
+    c54 = call @chk(v54, 5)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    store slot+0, 777 as i64
+    v55 = call @sa_http_client_websocket_connect_v2(999, &U_ECHO, 25, 1000, &slot)
+    c55 = call @chk(v55, 5)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = load slot+0 as i64
+    c56 = call @chk(v56, 0)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    store slot+0, 777 as i64
+    v57 = call @sa_http_client_websocket_connect_v2(client2, &np, 25, 1000, &slot)
+    c57 = call @chk(v57, 5)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    v58 = load slot+0 as i64
+    c58 = call @chk(v58, 0)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    store slot+0, 777 as i64
+    v59 = call @sa_http_client_websocket_connect_v2(client2, &U_NOTA, 7, 1000, &slot)
+    c59 = call @chk(v59, 6)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = load slot+0 as i64
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    store slot+0, 777 as i64
+    v61 = call @sa_http_client_websocket_connect_v2(client2, &U_HTTPS, 24, 1000, &slot)
+    c61 = call @chk(v61, 6)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    v62 = load slot+0 as i64
+    c62 = call @chk(v62, 0)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    store slot+0, 777 as i64
+    v63 = call @sa_http_client_websocket_connect_v2(client2, &U_NOHOST, 7, 1000, &slot)
+    c63 = call @chk(v63, 6)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    v64 = load slot+0 as i64
+    c64 = call @chk(v64, 0)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    store slot+0, 777 as i64
+    v65 = call @sa_http_client_websocket_connect_v2(client2, &U_NEGPORT, 23, 1000, &slot)
+    c65 = call @chk(v65, 6)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = load slot+0 as i64
+    c66 = call @chk(v66, 0)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    store slot+0, 777 as i64
+    v67 = call @sa_http_client_websocket_connect_v2(client2, &U_V6, 18, 1000, &slot)
+    c67 = call @chk(v67, 6)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    v68 = load slot+0 as i64
+    c68 = call @chk(v68, 0)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    store slot+0, 777 as i64
+    v69 = call @sa_http_client_websocket_connect_v2(client2, &U_BADACCEPT, 30, 1000, &slot)
+    c69 = call @chk(v69, 6)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    v70 = load slot+0 as i64
+    c70 = call @chk(v70, 0)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    store slot+0, 777 as i64
+    v71 = call @sa_http_client_websocket_connect_v2(client2, &U_STATUS200, 30, 1000, &slot)
+    c71 = call @chk(v71, 6)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = load slot+0 as i64
+    c72 = call @chk(v72, 0)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    store slot+0, 777 as i64
+    v73 = call @sa_http_client_websocket_connect_v2(client2, &U_NOUPGRADE, 30, 1000, &slot)
+    c73 = call @chk(v73, 6)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    v74 = load slot+0 as i64
+    c74 = call @chk(v74, 0)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    store slot+0, 777 as i64
+    v75 = call @sa_http_client_websocket_connect_v2(client2, &U_NOCONN, 27, 1000, &slot)
+    c75 = call @chk(v75, 6)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    v76 = load slot+0 as i64
+    c76 = call @chk(v76, 0)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    store slot+0, 777 as i64
+    v77 = call @sa_http_client_websocket_connect_v2(client2, &U_BIGHEAD, 28, 1000, &slot)
+    c77 = call @chk(v77, 6)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    v78 = load slot+0 as i64
+    c78 = call @chk(v78, 0)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    store slot+0, 777 as i64
+    v79 = call @sa_http_client_websocket_connect_v2(client2, &U_BADPORT, 20, 1000, &slot)
+    c79 = call @chk(v79, 6)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    v80 = load slot+0 as i64
+    c80 = call @chk(v80, 0)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    store slot+0, 777 as i64
+    v81 = call @sa_http_client_websocket_connect_v2(client2, &U_CONNCASE, 29, 1000, &slot)
+    c81 = call @chk(v81, 0)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    v82 = load slot+0 as i64
+    c82 = call @chk(v82, 100005)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    ws = load slot+0 as i64
+    v83 = call @sa_http_websocket_write_v2(ws, 1, &MSG_X, 1, &eslot)
+    c83 = call @chk(v83, 0)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    v84 = load eslot+0 as i64
+    c84 = call @chk(v84, 1)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    v85 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c85 = call @chk(v85, 0)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    v86 = call @sliceeq(&pslot, &lslot, &MSG_X, 1)
+    c86 = call @chk(v86, 1)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    v87 = call @sa_http_websocket_free_v2(ws)
+    c87 = call @chk(v87, 0)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    store slot+0, 777 as i64
+    v88 = call @sa_http_client_websocket_connect_v2(client2, &U_ECHO, 25, 1000, &slot)
+    c88 = call @chk(v88, 0)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    v89 = load slot+0 as i64
+    c89 = call @chk(v89, 100006)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    ws = load slot+0 as i64
+    store eslot+0, 777 as i64
+    v90 = call @sa_http_websocket_write_v2(ws, 3, &buf, 5, &eslot)
+    c90 = call @chk(v90, 5)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = load eslot+0 as i64
+    c91 = call @chk(v91, 0)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    store eslot+0, 777 as i64
+    v92 = call @sa_http_websocket_write_v2(ws, 0, &buf, 5, &eslot)
+    c92 = call @chk(v92, 5)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = load eslot+0 as i64
+    c93 = call @chk(v93, 0)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    store eslot+0, 777 as i64
+    v94 = call @sa_http_websocket_write_v2(ws, 8, &buf, 5, &eslot)
+    c94 = call @chk(v94, 5)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    v95 = load eslot+0 as i64
+    c95 = call @chk(v95, 0)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    store eslot+0, 777 as i64
+    v96 = call @sa_http_websocket_write_v2(ws, 9, &buf, 126, &eslot)
+    c96 = call @chk(v96, 4)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    v97 = load eslot+0 as i64
+    c97 = call @chk(v97, 0)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    store eslot+0, 777 as i64
+    v98 = call @sa_http_websocket_write_v2(ws, 10, &buf, 200, &eslot)
+    c98 = call @chk(v98, 4)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = load eslot+0 as i64
+    c99 = call @chk(v99, 0)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    store eslot+0, 777 as i64
+    v100 = call @sa_http_websocket_write_v2(ws, 1, &np, 1, &eslot)
+    c100 = call @chk(v100, 5)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    v101 = load eslot+0 as i64
+    c101 = call @chk(v101, 0)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    store eslot+0, 777 as i64
+    v102 = call @sa_http_websocket_write_v2(ws, 1, &MSG_HELLO, neg, &eslot)
+    c102 = call @chk(v102, 6)
+    cnt = add cnt, c102
+    !c102
+    !v102
+    v103 = load eslot+0 as i64
+    c103 = call @chk(v103, 0)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    store eslot+0, 777 as i64
+    v104 = call @sa_http_websocket_write_v2(999, 1, &MSG_HELLO, 5, &eslot)
+    c104 = call @chk(v104, 5)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    v105 = load eslot+0 as i64
+    c105 = call @chk(v105, 0)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    v106 = call @sa_http_websocket_write_v2(ws, 1, &MSG_HELLO, 5, &np)
+    c106 = call @chk(v106, 5)
+    cnt = add cnt, c106
+    !c106
+    !v106
+    v107 = call @sa_http_websocket_write_v2(ws, 1, &MSG_HELLO, 5, &eslot)
+    c107 = call @chk(v107, 0)
+    cnt = add cnt, c107
+    !c107
+    !v107
+    v108 = load eslot+0 as i64
+    c108 = call @chk(v108, 5)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    store eslot+0, 777 as i64
+    v109 = call @sa_http_websocket_poll_v2(ws, 1, 2000, &eslot)
+    c109 = call @chk(v109, 0)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    v110 = load eslot+0 as u32
+    c110 = call @chk(v110, 1)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    v111 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c111 = call @chk(v111, 0)
+    cnt = add cnt, c111
+    !c111
+    !v111
+    v112 = load oslot+0 as u8
+    c112 = call @chk(v112, 1)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    v113 = call @sliceeq(&pslot, &lslot, &MSG_HELLO, 5)
+    c113 = call @chk(v113, 1)
+    cnt = add cnt, c113
+    !c113
+    !v113
+    v114 = call @sa_http_websocket_poll_v2(ws, 2, 0, &eslot)
+    c114 = call @chk(v114, 0)
+    cnt = add cnt, c114
+    !c114
+    !v114
+    v115 = load eslot+0 as u32
+    c115 = call @chk(v115, 2)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    store eslot+0, 777 as i64
+    v116 = call @sa_http_websocket_poll_v2(ws, 1, 50, &eslot)
+    c116 = call @chk(v116, 3)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    v117 = load eslot+0 as u32
+    c117 = call @chk(v117, 0)
+    cnt = add cnt, c117
+    !c117
+    !v117
+    v118 = call @sa_http_websocket_poll_v2(ws, 0, 50, &eslot)
+    c118 = call @chk(v118, 3)
+    cnt = add cnt, c118
+    !c118
+    !v118
+    v119 = load eslot+0 as u32
+    c119 = call @chk(v119, 0)
+    cnt = add cnt, c119
+    !c119
+    !v119
+    v120 = call @sa_http_websocket_poll_v2(ws, 3, 0, &eslot)
+    c120 = call @chk(v120, 0)
+    cnt = add cnt, c120
+    !c120
+    !v120
+    v121 = load eslot+0 as u32
+    c121 = call @chk(v121, 2)
+    cnt = add cnt, c121
+    !c121
+    !v121
+    store eslot+0, 777 as i64
+    v122 = call @sa_http_websocket_poll_v2(999, 1, 0, &eslot)
+    c122 = call @chk(v122, 5)
+    cnt = add cnt, c122
+    !c122
+    !v122
+    v123 = load eslot+0 as u32
+    c123 = call @chk(v123, 0)
+    cnt = add cnt, c123
+    !c123
+    !v123
+    v124 = call @sa_http_websocket_poll_v2(ws, 1, 0, &np)
+    c124 = call @chk(v124, 5)
+    cnt = add cnt, c124
+    !c124
+    !v124
+    v125 = call @sa_http_websocket_read_v2(999, 4096, &oslot, &pslot, &lslot)
+    c125 = call @chk(v125, 5)
+    cnt = add cnt, c125
+    !c125
+    !v125
+    v126 = call @sa_http_websocket_read_v2(ws, 4096, &np, &pslot, &lslot)
+    c126 = call @chk(v126, 5)
+    cnt = add cnt, c126
+    !c126
+    !v126
+    v127 = call @sa_http_websocket_write_v2(ws, 1, &MSG200, 200, &eslot)
+    c127 = call @chk(v127, 0)
+    cnt = add cnt, c127
+    !c127
+    !v127
+    v128 = load eslot+0 as i64
+    c128 = call @chk(v128, 200)
+    cnt = add cnt, c128
+    !c128
+    !v128
+    v129 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c129 = call @chk(v129, 0)
+    cnt = add cnt, c129
+    !c129
+    !v129
+    v130 = call @sliceeq(&pslot, &lslot, &MSG200, 200)
+    c130 = call @chk(v130, 1)
+    cnt = add cnt, c130
+    !c130
+    !v130
+    i = 0
+    jmp L_FILL
+L_FILL:
+    c = sge i, 70000
+    br c -> L_FILLDONE, L_FILLBODY
+L_FILLBODY:
+    !c
+    q = add bigbuf, i
+    store q+0, 98 as u8
+    !q
+    i = add i, 1
+    jmp L_FILL
+L_FILLDONE:
+    !c
+    !i
+    v131 = call @sa_http_websocket_write_v2(ws, 2, &bigbuf, 70000, &eslot)
+    c131 = call @chk(v131, 0)
+    cnt = add cnt, c131
+    !c131
+    !v131
+    v132 = load eslot+0 as i64
+    c132 = call @chk(v132, 70000)
+    cnt = add cnt, c132
+    !c132
+    !v132
+    v133 = call @sa_http_websocket_read_v2(ws, 70000, &oslot, &pslot, &lslot)
+    c133 = call @chk(v133, 0)
+    cnt = add cnt, c133
+    !c133
+    !v133
+    v134 = load oslot+0 as u8
+    c134 = call @chk(v134, 2)
+    cnt = add cnt, c134
+    !c134
+    !v134
+    v135 = load lslot+0 as i64
+    c135 = call @chk(v135, 70000)
+    cnt = add cnt, c135
+    !c135
+    !v135
+    p136 = load pslot+0 as i64
+    q136 = add p136, 0
+    v136 = load q136+0 as u8
+    !q136
+    !p136
+    c136 = call @chk(v136, 98)
+    cnt = add cnt, c136
+    !c136
+    !v136
+    p137 = load pslot+0 as i64
+    q137 = add p137, 69999
+    v137 = load q137+0 as u8
+    !q137
+    !p137
+    c137 = call @chk(v137, 98)
+    cnt = add cnt, c137
+    !c137
+    !v137
+    v138 = call @sa_http_websocket_close_v2(ws, 1005, &buf, 0)
+    c138 = call @chk(v138, 5)
+    cnt = add cnt, c138
+    !c138
+    !v138
+    v139 = call @sa_http_websocket_close_v2(ws, 999, &buf, 0)
+    c139 = call @chk(v139, 5)
+    cnt = add cnt, c139
+    !c139
+    !v139
+    v140 = call @sa_http_websocket_close_v2(ws, 5000, &buf, 0)
+    c140 = call @chk(v140, 5)
+    cnt = add cnt, c140
+    !c140
+    !v140
+    v141 = call @sa_http_websocket_close_v2(ws, 1004, &buf, 0)
+    c141 = call @chk(v141, 5)
+    cnt = add cnt, c141
+    !c141
+    !v141
+    v142 = call @sa_http_websocket_close_v2(ws, 1015, &buf, 0)
+    c142 = call @chk(v142, 5)
+    cnt = add cnt, c142
+    !c142
+    !v142
+    v143 = call @sa_http_websocket_close_v2(ws, 999, &buf, 124)
+    c143 = call @chk(v143, 4)
+    cnt = add cnt, c143
+    !c143
+    !v143
+    v144 = call @sa_http_websocket_close_v2(ws, 1000, &buf, 124)
+    c144 = call @chk(v144, 4)
+    cnt = add cnt, c144
+    !c144
+    !v144
+    v145 = call @sa_http_websocket_close_v2(ws, 1000, &np, 1)
+    c145 = call @chk(v145, 5)
+    cnt = add cnt, c145
+    !c145
+    !v145
+    v146 = call @sa_http_websocket_close_v2(999, 1000, &buf, 0)
+    c146 = call @chk(v146, 5)
+    cnt = add cnt, c146
+    !c146
+    !v146
+    v147 = call @sa_http_websocket_free_v2(ws)
+    c147 = call @chk(v147, 0)
+    cnt = add cnt, c147
+    !c147
+    !v147
+    v148 = call @sa_http_websocket_free_v2(ws)
+    c148 = call @chk(v148, 5)
+    cnt = add cnt, c148
+    !c148
+    !v148
+    store slot+0, 777 as i64
+    v149 = call @sa_http_client_websocket_connect_v2(client2, &U_WRAP, 25, 1000, &slot)
+    c149 = call @chk(v149, 0)
+    cnt = add cnt, c149
+    !c149
+    !v149
+    v150 = load slot+0 as i64
+    c150 = call @chk(v150, 100007)
+    cnt = add cnt, c150
+    !c150
+    !v150
+    ws = load slot+0 as i64
+    v151 = call @sa_http_websocket_write_v2(ws, 1, &MSG_WRAP, 4, &eslot)
+    c151 = call @chk(v151, 0)
+    cnt = add cnt, c151
+    !c151
+    !v151
+    v152 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c152 = call @chk(v152, 0)
+    cnt = add cnt, c152
+    !c152
+    !v152
+    v153 = call @sliceeq(&pslot, &lslot, &MSG_WRAP, 4)
+    c153 = call @chk(v153, 1)
+    cnt = add cnt, c153
+    !c153
+    !v153
+    v154 = call @sa_http_websocket_free_v2(ws)
+    c154 = call @chk(v154, 0)
+    cnt = add cnt, c154
+    !c154
+    !v154
+    store slot+0, 777 as i64
+    v155 = call @sa_http_client_websocket_connect_v2(client2, &U_LOCAL, 25, 1000, &slot)
+    c155 = call @chk(v155, 0)
+    cnt = add cnt, c155
+    !c155
+    !v155
+    v156 = load slot+0 as i64
+    c156 = call @chk(v156, 100008)
+    cnt = add cnt, c156
+    !c156
+    !v156
+    ws = load slot+0 as i64
+    v157 = call @sa_http_websocket_write_v2(ws, 1, &MSG_LH, 2, &eslot)
+    c157 = call @chk(v157, 0)
+    cnt = add cnt, c157
+    !c157
+    !v157
+    v158 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c158 = call @chk(v158, 0)
+    cnt = add cnt, c158
+    !c158
+    !v158
+    v159 = call @sliceeq(&pslot, &lslot, &MSG_LH, 2)
+    c159 = call @chk(v159, 1)
+    cnt = add cnt, c159
+    !c159
+    !v159
+    v160 = call @sa_http_websocket_free_v2(ws)
+    c160 = call @chk(v160, 0)
+    cnt = add cnt, c160
+    !c160
+    !v160
+    store slot+0, 777 as i64
+    v161 = call @sa_http_client_websocket_connect_v2(client2, &U_PING, 25, 1000, &slot)
+    c161 = call @chk(v161, 0)
+    cnt = add cnt, c161
+    !c161
+    !v161
+    v162 = load slot+0 as i64
+    c162 = call @chk(v162, 100009)
+    cnt = add cnt, c162
+    !c162
+    !v162
+    ws = load slot+0 as i64
+    v163 = call @sa_http_websocket_write_v2(ws, 9, &MSG_PP, 2, &eslot)
+    c163 = call @chk(v163, 0)
+    cnt = add cnt, c163
+    !c163
+    !v163
+    v164 = load eslot+0 as i64
+    c164 = call @chk(v164, 2)
+    cnt = add cnt, c164
+    !c164
+    !v164
+    v165 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c165 = call @chk(v165, 0)
+    cnt = add cnt, c165
+    !c165
+    !v165
+    v166 = load oslot+0 as u8
+    c166 = call @chk(v166, 1)
+    cnt = add cnt, c166
+    !c166
+    !v166
+    v167 = call @sliceeq(&pslot, &lslot, &EXP_AFTER, 5)
+    c167 = call @chk(v167, 1)
+    cnt = add cnt, c167
+    !c167
+    !v167
+    v168 = call @sa_http_websocket_write_v2(ws, 1, &MSG_X, 1, &eslot)
+    c168 = call @chk(v168, 0)
+    cnt = add cnt, c168
+    !c168
+    !v168
+    v169 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c169 = call @chk(v169, 0)
+    cnt = add cnt, c169
+    !c169
+    !v169
+    v170 = call @sliceeq(&pslot, &lslot, &EXP_PONGX, 8)
+    c170 = call @chk(v170, 1)
+    cnt = add cnt, c170
+    !c170
+    !v170
+    v171 = call @sa_http_websocket_free_v2(ws)
+    c171 = call @chk(v171, 0)
+    cnt = add cnt, c171
+    !c171
+    !v171
+    store slot+0, 777 as i64
+    v172 = call @sa_http_client_websocket_connect_v2(client2, &U_FRAG, 25, 1000, &slot)
+    c172 = call @chk(v172, 0)
+    cnt = add cnt, c172
+    !c172
+    !v172
+    v173 = load slot+0 as i64
+    c173 = call @chk(v173, 100010)
+    cnt = add cnt, c173
+    !c173
+    !v173
+    ws = load slot+0 as i64
+    v174 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c174 = call @chk(v174, 0)
+    cnt = add cnt, c174
+    !c174
+    !v174
+    v175 = load oslot+0 as u8
+    c175 = call @chk(v175, 1)
+    cnt = add cnt, c175
+    !c175
+    !v175
+    v176 = call @sliceeq(&pslot, &lslot, &EXP_FRAG, 11)
+    c176 = call @chk(v176, 1)
+    cnt = add cnt, c176
+    !c176
+    !v176
+    v177 = call @sa_http_websocket_write_v2(ws, 1, &MSG_Q, 1, &eslot)
+    c177 = call @chk(v177, 0)
+    cnt = add cnt, c177
+    !c177
+    !v177
+    v178 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c178 = call @chk(v178, 0)
+    cnt = add cnt, c178
+    !c178
+    !v178
+    v179 = call @sliceeq(&pslot, &lslot, &EXP_PONGQ, 8)
+    c179 = call @chk(v179, 1)
+    cnt = add cnt, c179
+    !c179
+    !v179
+    v180 = call @sa_http_websocket_free_v2(ws)
+    c180 = call @chk(v180, 0)
+    cnt = add cnt, c180
+    !c180
+    !v180
+    store slot+0, 777 as i64
+    v181 = call @sa_http_client_websocket_connect_v2(client2, &U_LEFTOVER, 29, 1000, &slot)
+    c181 = call @chk(v181, 0)
+    cnt = add cnt, c181
+    !c181
+    !v181
+    v182 = load slot+0 as i64
+    c182 = call @chk(v182, 100011)
+    cnt = add cnt, c182
+    !c182
+    !v182
+    ws = load slot+0 as i64
+    v183 = call @sa_http_websocket_poll_v2(ws, 1, 0, &eslot)
+    c183 = call @chk(v183, 0)
+    cnt = add cnt, c183
+    !c183
+    !v183
+    v184 = load eslot+0 as u32
+    c184 = call @chk(v184, 1)
+    cnt = add cnt, c184
+    !c184
+    !v184
+    v185 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c185 = call @chk(v185, 0)
+    cnt = add cnt, c185
+    !c185
+    !v185
+    v186 = call @sliceeq(&pslot, &lslot, &EXP_EARLY, 5)
+    c186 = call @chk(v186, 1)
+    cnt = add cnt, c186
+    !c186
+    !v186
+    v187 = call @sa_http_websocket_free_v2(ws)
+    c187 = call @chk(v187, 0)
+    cnt = add cnt, c187
+    !c187
+    !v187
+    store slot+0, 777 as i64
+    v188 = call @sa_http_client_websocket_connect_v2(client2, &U_EMPTY, 26, 1000, &slot)
+    c188 = call @chk(v188, 0)
+    cnt = add cnt, c188
+    !c188
+    !v188
+    v189 = load slot+0 as i64
+    c189 = call @chk(v189, 100012)
+    cnt = add cnt, c189
+    !c189
+    !v189
+    ws = load slot+0 as i64
+    v190 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c190 = call @chk(v190, 0)
+    cnt = add cnt, c190
+    !c190
+    !v190
+    v191 = load oslot+0 as u8
+    c191 = call @chk(v191, 1)
+    cnt = add cnt, c191
+    !c191
+    !v191
+    v192 = load pslot+0 as i64
+    c192 = call @chk(v192, 0)
+    cnt = add cnt, c192
+    !c192
+    !v192
+    v193 = load lslot+0 as i64
+    c193 = call @chk(v193, 0)
+    cnt = add cnt, c193
+    !c193
+    !v193
+    v194 = call @sa_http_websocket_free_v2(ws)
+    c194 = call @chk(v194, 0)
+    cnt = add cnt, c194
+    !c194
+    !v194
+    store slot+0, 777 as i64
+    v195 = call @sa_http_client_websocket_connect_v2(client2, &U_BIN, 24, 1000, &slot)
+    c195 = call @chk(v195, 0)
+    cnt = add cnt, c195
+    !c195
+    !v195
+    v196 = load slot+0 as i64
+    c196 = call @chk(v196, 100013)
+    cnt = add cnt, c196
+    !c196
+    !v196
+    ws = load slot+0 as i64
+    v197 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c197 = call @chk(v197, 0)
+    cnt = add cnt, c197
+    !c197
+    !v197
+    v198 = load oslot+0 as u8
+    c198 = call @chk(v198, 2)
+    cnt = add cnt, c198
+    !c198
+    !v198
+    v199 = load lslot+0 as i64
+    c199 = call @chk(v199, 3)
+    cnt = add cnt, c199
+    !c199
+    !v199
+    p200 = load pslot+0 as i64
+    q200 = add p200, 0
+    v200 = load q200+0 as u8
+    !q200
+    !p200
+    c200 = call @chk(v200, 0)
+    cnt = add cnt, c200
+    !c200
+    !v200
+    p201 = load pslot+0 as i64
+    q201 = add p201, 1
+    v201 = load q201+0 as u8
+    !q201
+    !p201
+    c201 = call @chk(v201, 1)
+    cnt = add cnt, c201
+    !c201
+    !v201
+    p202 = load pslot+0 as i64
+    q202 = add p202, 2
+    v202 = load q202+0 as u8
+    !q202
+    !p202
+    c202 = call @chk(v202, 255)
+    cnt = add cnt, c202
+    !c202
+    !v202
+    v203 = call @sa_http_websocket_free_v2(ws)
+    c203 = call @chk(v203, 0)
+    cnt = add cnt, c203
+    !c203
+    !v203
+    store slot+0, 777 as i64
+    v204 = call @sa_http_client_websocket_connect_v2(client2, &U_MASKED, 27, 1000, &slot)
+    c204 = call @chk(v204, 0)
+    cnt = add cnt, c204
+    !c204
+    !v204
+    v205 = load slot+0 as i64
+    c205 = call @chk(v205, 100014)
+    cnt = add cnt, c205
+    !c205
+    !v205
+    ws = load slot+0 as i64
+    store oslot+0, 777 as i64
+    store pslot+0, 888 as i64
+    store lslot+0, 999 as i64
+    v206 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c206 = call @chk(v206, 6)
+    cnt = add cnt, c206
+    !c206
+    !v206
+    v207 = load oslot+0 as i64
+    c207 = call @chk(v207, 777)
+    cnt = add cnt, c207
+    !c207
+    !v207
+    v208 = load pslot+0 as i64
+    c208 = call @chk(v208, 888)
+    cnt = add cnt, c208
+    !c208
+    !v208
+    v209 = load lslot+0 as i64
+    c209 = call @chk(v209, 999)
+    cnt = add cnt, c209
+    !c209
+    !v209
+    v210 = call @sa_http_websocket_free_v2(ws)
+    c210 = call @chk(v210, 0)
+    cnt = add cnt, c210
+    !c210
+    !v210
+    store slot+0, 777 as i64
+    v211 = call @sa_http_client_websocket_connect_v2(client2, &U_RSV, 24, 1000, &slot)
+    c211 = call @chk(v211, 0)
+    cnt = add cnt, c211
+    !c211
+    !v211
+    v212 = load slot+0 as i64
+    c212 = call @chk(v212, 100015)
+    cnt = add cnt, c212
+    !c212
+    !v212
+    ws = load slot+0 as i64
+    store oslot+0, 777 as i64
+    store pslot+0, 888 as i64
+    store lslot+0, 999 as i64
+    v213 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c213 = call @chk(v213, 6)
+    cnt = add cnt, c213
+    !c213
+    !v213
+    v214 = load oslot+0 as i64
+    c214 = call @chk(v214, 777)
+    cnt = add cnt, c214
+    !c214
+    !v214
+    v215 = load pslot+0 as i64
+    c215 = call @chk(v215, 888)
+    cnt = add cnt, c215
+    !c215
+    !v215
+    v216 = load lslot+0 as i64
+    c216 = call @chk(v216, 999)
+    cnt = add cnt, c216
+    !c216
+    !v216
+    v217 = call @sa_http_websocket_free_v2(ws)
+    c217 = call @chk(v217, 0)
+    cnt = add cnt, c217
+    !c217
+    !v217
+    store slot+0, 777 as i64
+    v218 = call @sa_http_client_websocket_connect_v2(client2, &U_CTRLFRAG, 29, 1000, &slot)
+    c218 = call @chk(v218, 0)
+    cnt = add cnt, c218
+    !c218
+    !v218
+    v219 = load slot+0 as i64
+    c219 = call @chk(v219, 100016)
+    cnt = add cnt, c219
+    !c219
+    !v219
+    ws = load slot+0 as i64
+    store oslot+0, 777 as i64
+    store pslot+0, 888 as i64
+    store lslot+0, 999 as i64
+    v220 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c220 = call @chk(v220, 6)
+    cnt = add cnt, c220
+    !c220
+    !v220
+    v221 = load oslot+0 as i64
+    c221 = call @chk(v221, 777)
+    cnt = add cnt, c221
+    !c221
+    !v221
+    v222 = load pslot+0 as i64
+    c222 = call @chk(v222, 888)
+    cnt = add cnt, c222
+    !c222
+    !v222
+    v223 = load lslot+0 as i64
+    c223 = call @chk(v223, 999)
+    cnt = add cnt, c223
+    !c223
+    !v223
+    v224 = call @sa_http_websocket_free_v2(ws)
+    c224 = call @chk(v224, 0)
+    cnt = add cnt, c224
+    !c224
+    !v224
+    store slot+0, 777 as i64
+    v225 = call @sa_http_client_websocket_connect_v2(client2, &U_CTRLBIG, 28, 1000, &slot)
+    c225 = call @chk(v225, 0)
+    cnt = add cnt, c225
+    !c225
+    !v225
+    v226 = load slot+0 as i64
+    c226 = call @chk(v226, 100017)
+    cnt = add cnt, c226
+    !c226
+    !v226
+    ws = load slot+0 as i64
+    store oslot+0, 777 as i64
+    store pslot+0, 888 as i64
+    store lslot+0, 999 as i64
+    v227 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c227 = call @chk(v227, 6)
+    cnt = add cnt, c227
+    !c227
+    !v227
+    v228 = load oslot+0 as i64
+    c228 = call @chk(v228, 777)
+    cnt = add cnt, c228
+    !c228
+    !v228
+    v229 = load pslot+0 as i64
+    c229 = call @chk(v229, 888)
+    cnt = add cnt, c229
+    !c229
+    !v229
+    v230 = load lslot+0 as i64
+    c230 = call @chk(v230, 999)
+    cnt = add cnt, c230
+    !c230
+    !v230
+    v231 = call @sa_http_websocket_free_v2(ws)
+    c231 = call @chk(v231, 0)
+    cnt = add cnt, c231
+    !c231
+    !v231
+    store slot+0, 777 as i64
+    v232 = call @sa_http_client_websocket_connect_v2(client2, &U_BADOP, 26, 1000, &slot)
+    c232 = call @chk(v232, 0)
+    cnt = add cnt, c232
+    !c232
+    !v232
+    v233 = load slot+0 as i64
+    c233 = call @chk(v233, 100018)
+    cnt = add cnt, c233
+    !c233
+    !v233
+    ws = load slot+0 as i64
+    store oslot+0, 777 as i64
+    store pslot+0, 888 as i64
+    store lslot+0, 999 as i64
+    v234 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c234 = call @chk(v234, 6)
+    cnt = add cnt, c234
+    !c234
+    !v234
+    v235 = load oslot+0 as i64
+    c235 = call @chk(v235, 777)
+    cnt = add cnt, c235
+    !c235
+    !v235
+    v236 = load pslot+0 as i64
+    c236 = call @chk(v236, 888)
+    cnt = add cnt, c236
+    !c236
+    !v236
+    v237 = load lslot+0 as i64
+    c237 = call @chk(v237, 999)
+    cnt = add cnt, c237
+    !c237
+    !v237
+    v238 = call @sa_http_websocket_free_v2(ws)
+    c238 = call @chk(v238, 0)
+    cnt = add cnt, c238
+    !c238
+    !v238
+    store slot+0, 777 as i64
+    v239 = call @sa_http_client_websocket_connect_v2(client2, &U_CONT, 25, 1000, &slot)
+    c239 = call @chk(v239, 0)
+    cnt = add cnt, c239
+    !c239
+    !v239
+    v240 = load slot+0 as i64
+    c240 = call @chk(v240, 100019)
+    cnt = add cnt, c240
+    !c240
+    !v240
+    ws = load slot+0 as i64
+    store oslot+0, 777 as i64
+    store pslot+0, 888 as i64
+    store lslot+0, 999 as i64
+    v241 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c241 = call @chk(v241, 6)
+    cnt = add cnt, c241
+    !c241
+    !v241
+    v242 = load oslot+0 as i64
+    c242 = call @chk(v242, 777)
+    cnt = add cnt, c242
+    !c242
+    !v242
+    v243 = load pslot+0 as i64
+    c243 = call @chk(v243, 888)
+    cnt = add cnt, c243
+    !c243
+    !v243
+    v244 = load lslot+0 as i64
+    c244 = call @chk(v244, 999)
+    cnt = add cnt, c244
+    !c244
+    !v244
+    v245 = call @sa_http_websocket_free_v2(ws)
+    c245 = call @chk(v245, 0)
+    cnt = add cnt, c245
+    !c245
+    !v245
+    store slot+0, 777 as i64
+    v246 = call @sa_http_client_websocket_connect_v2(client2, &U_MIDFRAG, 28, 1000, &slot)
+    c246 = call @chk(v246, 0)
+    cnt = add cnt, c246
+    !c246
+    !v246
+    v247 = load slot+0 as i64
+    c247 = call @chk(v247, 100020)
+    cnt = add cnt, c247
+    !c247
+    !v247
+    ws = load slot+0 as i64
+    store oslot+0, 777 as i64
+    store pslot+0, 888 as i64
+    store lslot+0, 999 as i64
+    v248 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c248 = call @chk(v248, 6)
+    cnt = add cnt, c248
+    !c248
+    !v248
+    v249 = load oslot+0 as i64
+    c249 = call @chk(v249, 777)
+    cnt = add cnt, c249
+    !c249
+    !v249
+    v250 = load pslot+0 as i64
+    c250 = call @chk(v250, 888)
+    cnt = add cnt, c250
+    !c250
+    !v250
+    v251 = load lslot+0 as i64
+    c251 = call @chk(v251, 999)
+    cnt = add cnt, c251
+    !c251
+    !v251
+    v252 = call @sa_http_websocket_free_v2(ws)
+    c252 = call @chk(v252, 0)
+    cnt = add cnt, c252
+    !c252
+    !v252
+    store slot+0, 777 as i64
+    v253 = call @sa_http_client_websocket_connect_v2(client2, &U_TOOLONG, 28, 1000, &slot)
+    c253 = call @chk(v253, 0)
+    cnt = add cnt, c253
+    !c253
+    !v253
+    v254 = load slot+0 as i64
+    c254 = call @chk(v254, 100021)
+    cnt = add cnt, c254
+    !c254
+    !v254
+    ws = load slot+0 as i64
+    store oslot+0, 777 as i64
+    store pslot+0, 888 as i64
+    store lslot+0, 999 as i64
+    v255 = call @sa_http_websocket_read_v2(ws, 5, &oslot, &pslot, &lslot)
+    c255 = call @chk(v255, 6)
+    cnt = add cnt, c255
+    !c255
+    !v255
+    v256 = load oslot+0 as i64
+    c256 = call @chk(v256, 777)
+    cnt = add cnt, c256
+    !c256
+    !v256
+    v257 = load pslot+0 as i64
+    c257 = call @chk(v257, 888)
+    cnt = add cnt, c257
+    !c257
+    !v257
+    v258 = load lslot+0 as i64
+    c258 = call @chk(v258, 999)
+    cnt = add cnt, c258
+    !c258
+    !v258
+    v259 = call @sa_http_websocket_free_v2(ws)
+    c259 = call @chk(v259, 0)
+    cnt = add cnt, c259
+    !c259
+    !v259
+    store slot+0, 777 as i64
+    v260 = call @sa_http_client_websocket_connect_v2(client2, &U_CLOSE, 26, 1000, &slot)
+    c260 = call @chk(v260, 0)
+    cnt = add cnt, c260
+    !c260
+    !v260
+    v261 = load slot+0 as i64
+    c261 = call @chk(v261, 100022)
+    cnt = add cnt, c261
+    !c261
+    !v261
+    ws = load slot+0 as i64
+    v262 = call @sa_http_websocket_close_v2(ws, 3000, &MSG_BYE, 3)
+    c262 = call @chk(v262, 0)
+    cnt = add cnt, c262
+    !c262
+    !v262
+    v263 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c263 = call @chk(v263, 0)
+    cnt = add cnt, c263
+    !c263
+    !v263
+    v264 = load oslot+0 as u8
+    c264 = call @chk(v264, 8)
+    cnt = add cnt, c264
+    !c264
+    !v264
+    v265 = load lslot+0 as i64
+    c265 = call @chk(v265, 5)
+    cnt = add cnt, c265
+    !c265
+    !v265
+    p266 = load pslot+0 as i64
+    q266 = add p266, 0
+    v266 = load q266+0 as u8
+    !q266
+    !p266
+    c266 = call @chk(v266, 3)
+    cnt = add cnt, c266
+    !c266
+    !v266
+    p267 = load pslot+0 as i64
+    q267 = add p267, 1
+    v267 = load q267+0 as u8
+    !q267
+    !p267
+    c267 = call @chk(v267, 232)
+    cnt = add cnt, c267
+    !c267
+    !v267
+    p268 = load pslot+0 as i64
+    q268 = add p268, 2
+    v268 = load q268+0 as u8
+    !q268
+    !p268
+    c268 = call @chk(v268, 98)
+    cnt = add cnt, c268
+    !c268
+    !v268
+    p269 = load pslot+0 as i64
+    q269 = add p269, 4
+    v269 = load q269+0 as u8
+    !q269
+    !p269
+    c269 = call @chk(v269, 101)
+    cnt = add cnt, c269
+    !c269
+    !v269
+    v270 = call @sa_http_websocket_free_v2(ws)
+    c270 = call @chk(v270, 0)
+    cnt = add cnt, c270
+    !c270
+    !v270
+    store slot+0, 777 as i64
+    v271 = call @sa_http_client_websocket_connect_v2(client2, &U_CLOSE, 26, 1000, &slot)
+    c271 = call @chk(v271, 0)
+    cnt = add cnt, c271
+    !c271
+    !v271
+    v272 = load slot+0 as i64
+    c272 = call @chk(v272, 100023)
+    cnt = add cnt, c272
+    !c272
+    !v272
+    ws = load slot+0 as i64
+    v273 = call @sa_http_websocket_close_v2(ws, 1000, &MSG_BYE, neg)
+    c273 = call @chk(v273, 0)
+    cnt = add cnt, c273
+    !c273
+    !v273
+    v274 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c274 = call @chk(v274, 0)
+    cnt = add cnt, c274
+    !c274
+    !v274
+    v275 = load oslot+0 as u8
+    c275 = call @chk(v275, 8)
+    cnt = add cnt, c275
+    !c275
+    !v275
+    v276 = load pslot+0 as i64
+    c276 = call @chk(v276, 0)
+    cnt = add cnt, c276
+    !c276
+    !v276
+    v277 = load lslot+0 as i64
+    c277 = call @chk(v277, 0)
+    cnt = add cnt, c277
+    !c277
+    !v277
+    v278 = call @sa_http_websocket_free_v2(ws)
+    c278 = call @chk(v278, 0)
+    cnt = add cnt, c278
+    !c278
+    !v278
+    store slot+0, 777 as i64
+    v279 = call @sa_http_client_websocket_connect_v2(client2, &U_HDRS, 29, 1000, &slot)
+    c279 = call @chk(v279, 0)
+    cnt = add cnt, c279
+    !c279
+    !v279
+    v280 = load slot+0 as i64
+    c280 = call @chk(v280, 100024)
+    cnt = add cnt, c280
+    !c280
+    !v280
+    ws = load slot+0 as i64
+    v281 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c281 = call @chk(v281, 0)
+    cnt = add cnt, c281
+    !c281
+    !v281
+    v282 = call @sliceeq(&pslot, &lslot, &EXP_HDRS_PLAIN, 117)
+    c282 = call @chk(v282, 1)
+    cnt = add cnt, c282
+    !c282
+    !v282
+    v283 = call @sa_http_websocket_free_v2(ws)
+    c283 = call @chk(v283, 0)
+    cnt = add cnt, c283
+    !c283
+    !v283
+    v284 = call @sa_http_client_req_new_v2(client2, 1, &U_HDRS, 29, &slot)
+    c284 = call @chk(v284, 0)
+    cnt = add cnt, c284
+    !c284
+    !v284
+    v285 = load slot+0 as i64
+    c285 = call @chk(v285, 100025)
+    cnt = add cnt, c285
+    !c285
+    !v285
+    req = load slot+0 as i64
+    v286 = call @sa_http_client_req_add_header_v2(req, &K_XTEST, 6, &V_BEAR, 4)
+    c286 = call @chk(v286, 0)
+    cnt = add cnt, c286
+    !c286
+    !v286
+    v287 = call @sa_http_client_req_add_header_v2(req, &K_AUTH, 13, &V_BEARER, 8)
+    c287 = call @chk(v287, 0)
+    cnt = add cnt, c287
+    !c287
+    !v287
+    store slot+0, 777 as i64
+    v288 = call @sa_http_client_req_websocket_connect_v2(req, 1000, &slot)
+    c288 = call @chk(v288, 0)
+    cnt = add cnt, c288
+    !c288
+    !v288
+    v289 = load slot+0 as i64
+    c289 = call @chk(v289, 100026)
+    cnt = add cnt, c289
+    !c289
+    !v289
+    ws = load slot+0 as i64
+    v290 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c290 = call @chk(v290, 0)
+    cnt = add cnt, c290
+    !c290
+    !v290
+    v291 = call @sliceeq(&pslot, &lslot, &EXP_HDRS_REQ, 152)
+    c291 = call @chk(v291, 1)
+    cnt = add cnt, c291
+    !c291
+    !v291
+    v292 = call @sa_http_websocket_free_v2(ws)
+    c292 = call @chk(v292, 0)
+    cnt = add cnt, c292
+    !c292
+    !v292
+    v293 = call @sa_http_client_req_free(req)
+    c293 = call @chk(v293, 0)
+    cnt = add cnt, c293
+    !c293
+    !v293
+    store slot+0, 777 as i64
+    v294 = call @sa_http_client_req_websocket_connect_v2(999, 1000, &slot)
+    c294 = call @chk(v294, 5)
+    cnt = add cnt, c294
+    !c294
+    !v294
+    v295 = load slot+0 as i64
+    c295 = call @chk(v295, 0)
+    cnt = add cnt, c295
+    !c295
+    !v295
+    v296 = call @sa_http_client_req_websocket_connect_v2(999, 1000, &np)
+    c296 = call @chk(v296, 5)
+    cnt = add cnt, c296
+    !c296
+    !v296
+    v297 = call @sa_http_client_req_new_v2(client2, 1, &U_HTTP_ECHO, 27, &slot)
+    c297 = call @chk(v297, 0)
+    cnt = add cnt, c297
+    !c297
+    !v297
+    v298 = load slot+0 as i64
+    c298 = call @chk(v298, 100027)
+    cnt = add cnt, c298
+    !c298
+    !v298
+    req = load slot+0 as i64
+    v299 = call @sa_http_client_req_websocket_connect_v2(req, 1000, &slot)
+    c299 = call @chk(v299, 0)
+    cnt = add cnt, c299
+    !c299
+    !v299
+    v300 = load slot+0 as i64
+    c300 = call @chk(v300, 100028)
+    cnt = add cnt, c300
+    !c300
+    !v300
+    ws = load slot+0 as i64
+    v301 = call @sa_http_websocket_write_v2(ws, 1, &MSG_HS, 2, &eslot)
+    c301 = call @chk(v301, 0)
+    cnt = add cnt, c301
+    !c301
+    !v301
+    v302 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c302 = call @chk(v302, 0)
+    cnt = add cnt, c302
+    !c302
+    !v302
+    v303 = call @sliceeq(&pslot, &lslot, &MSG_HS, 2)
+    c303 = call @chk(v303, 1)
+    cnt = add cnt, c303
+    !c303
+    !v303
+    v304 = call @sa_http_websocket_free_v2(ws)
+    c304 = call @chk(v304, 0)
+    cnt = add cnt, c304
+    !c304
+    !v304
+    v305 = call @sa_http_client_req_free(req)
+    c305 = call @chk(v305, 0)
+    cnt = add cnt, c305
+    !c305
+    !v305
+    store slot+0, 777 as i64
+    v306 = call @sa_http_client_websocket_connect_unix_v2(client2, &SOCK, 19, &U_ECHO, 25, 1000, &slot)
+    c306 = call @chk(v306, 0)
+    cnt = add cnt, c306
+    !c306
+    !v306
+    v307 = load slot+0 as i64
+    c307 = call @chk(v307, 100029)
+    cnt = add cnt, c307
+    !c307
+    !v307
+    ws = load slot+0 as i64
+    v308 = call @sa_http_websocket_write_v2(ws, 1, &MSG_UNIX, 4, &eslot)
+    c308 = call @chk(v308, 0)
+    cnt = add cnt, c308
+    !c308
+    !v308
+    v309 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c309 = call @chk(v309, 0)
+    cnt = add cnt, c309
+    !c309
+    !v309
+    v310 = call @sliceeq(&pslot, &lslot, &MSG_UNIX, 4)
+    c310 = call @chk(v310, 1)
+    cnt = add cnt, c310
+    !c310
+    !v310
+    v311 = call @sa_http_websocket_free_v2(ws)
+    c311 = call @chk(v311, 0)
+    cnt = add cnt, c311
+    !c311
+    !v311
+    store slot+0, 777 as i64
+    v312 = call @sa_http_client_websocket_connect_unix_v2(client2, &SOCK_BAD, 24, &U_ECHO, 25, 1000, &slot)
+    c312 = call @chk(v312, 6)
+    cnt = add cnt, c312
+    !c312
+    !v312
+    v313 = load slot+0 as i64
+    c313 = call @chk(v313, 0)
+    cnt = add cnt, c313
+    !c313
+    !v313
+    store slot+0, 777 as i64
+    v314 = call @sa_http_client_websocket_connect_unix_v2(client2, &SOCK, 0, &U_ECHO, 25, 1000, &slot)
+    c314 = call @chk(v314, 5)
+    cnt = add cnt, c314
+    !c314
+    !v314
+    v315 = load slot+0 as i64
+    c315 = call @chk(v315, 0)
+    cnt = add cnt, c315
+    !c315
+    !v315
+    v316 = call @sa_http_client_websocket_connect_unix_v2(client2, &np, 19, &U_ECHO, 25, 1000, &slot)
+    c316 = call @chk(v316, 5)
+    cnt = add cnt, c316
+    !c316
+    !v316
+    v317 = call @sa_http_client_websocket_connect_unix_v2(client2, &SOCK, 19, &U_ECHO, 0, 1000, &slot)
+    c317 = call @chk(v317, 5)
+    cnt = add cnt, c317
+    !c317
+    !v317
+    v318 = call @sa_http_client_websocket_connect_unix_v2(999, &SOCK, 19, &U_ECHO, 25, 1000, &slot)
+    c318 = call @chk(v318, 5)
+    cnt = add cnt, c318
+    !c318
+    !v318
+    v319 = call @sa_http_client_websocket_connect_unix_v2(client2, &SOCK, 19, &U_ECHO, 25, 1000, &np)
+    c319 = call @chk(v319, 5)
+    cnt = add cnt, c319
+    !c319
+    !v319
+    v320 = call @sa_http_client_req_new_v2(client2, 1, &U_HDRS_EX, 25, &slot)
+    c320 = call @chk(v320, 0)
+    cnt = add cnt, c320
+    !c320
+    !v320
+    v321 = load slot+0 as i64
+    c321 = call @chk(v321, 100030)
+    cnt = add cnt, c321
+    !c321
+    !v321
+    req = load slot+0 as i64
+    v322 = call @sa_http_client_req_add_header_v2(req, &K_XTEST, 6, &V_BEAR, 4)
+    c322 = call @chk(v322, 0)
+    cnt = add cnt, c322
+    !c322
+    !v322
+    store slot+0, 777 as i64
+    v323 = call @sa_http_client_req_websocket_connect_unix_v2(req, &SOCK, 0, 1000, &slot)
+    c323 = call @chk(v323, 5)
+    cnt = add cnt, c323
+    !c323
+    !v323
+    v324 = load slot+0 as i64
+    c324 = call @chk(v324, 0)
+    cnt = add cnt, c324
+    !c324
+    !v324
+    v325 = call @sa_http_client_req_websocket_connect_unix_v2(req, &SOCK, 19, 1000, &slot)
+    c325 = call @chk(v325, 0)
+    cnt = add cnt, c325
+    !c325
+    !v325
+    v326 = load slot+0 as i64
+    c326 = call @chk(v326, 100031)
+    cnt = add cnt, c326
+    !c326
+    !v326
+    ws = load slot+0 as i64
+    v327 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
+    c327 = call @chk(v327, 0)
+    cnt = add cnt, c327
+    !c327
+    !v327
+    v328 = call @sliceeq(&pslot, &lslot, &EXP_HDRS_UNIX, 125)
+    c328 = call @chk(v328, 1)
+    cnt = add cnt, c328
+    !c328
+    !v328
+    v329 = call @sa_http_websocket_free_v2(ws)
+    c329 = call @chk(v329, 0)
+    cnt = add cnt, c329
+    !c329
+    !v329
+    v330 = call @sa_http_client_req_free(req)
+    c330 = call @chk(v330, 0)
+    cnt = add cnt, c330
+    !c330
+    !v330
+    store slot+0, 777 as i64
+    v331 = call @sa_http_client_req_websocket_connect_unix_v2(999, &SOCK, 19, 1000, &slot)
+    c331 = call @chk(v331, 5)
+    cnt = add cnt, c331
+    !c331
+    !v331
+    v332 = load slot+0 as i64
+    c332 = call @chk(v332, 0)
+    cnt = add cnt, c332
+    !c332
+    !v332
+    v333 = call @sa_http_client_free(client)
+    c333 = call @chk(v333, 0)
+    cnt = add cnt, c333
+    !c333
+    !v333
+    v334 = call @sa_http_client_free(client2)
+    c334 = call @chk(v334, 0)
+    cnt = add cnt, c334
+    !c334
+    !v334
+    v335 = call @sa_std_last_error()
+    c335 = call @chk(v335, 2)
+    cnt = add cnt, c335
+    !c335
+    !v335
+    v336 = call @sa_std_process_kill(srv)
+    c336 = call @chk(v336, 0)
+    cnt = add cnt, c336
+    !c336
+    !v336
+    !np
+    !neg
+    !srv
+    !client
+    !client2
+    !req
+    !resp
+    !ws
+    done = eq cnt, 336
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let httpasync_src = "@const URL = utf8:\"http://127.0.0.1:9/x\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_req_new(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32\n@extern sa_http_client_req_send_async(req: ptr, &out_op: ptr) -> u32\n@extern sa_http_client_async_poll(op: ptr, &out_ready: ptr) -> u32\n@extern sa_http_client_async_take_response(op: ptr, &out_resp: ptr) -> u32\n@extern sa_http_client_async_free(op: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    oslot = alloc 8\n    rslot = alloc 8\n    ready = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new(client, 1, &URL, 20, &qslot)\n    req = load qslot+0 as i64\n    r = call @sa_http_client_req_send_async(req, &oslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    op = load oslot+0 as i64\n    big = gt op, 0\n    c = call @chk(big, 1)\n    cnt = add cnt, c\n    !c\n    !big\n    r = call @sa_http_client_async_poll(op, &ready)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load ready+0 as u8\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_take_response(op, &rslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_free(op)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_poll(op, &ready)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_send_async(0, &oslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    !oslot\n    !rslot\n    !ready\n    done = eq cnt, 8\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpjoined_src = "@const TARGET = utf8:\"http://127.0.0.1:18099/v1\"\n@const PATH = utf8:\"v1/chat\"\n@const KEY = utf8:\"sk-test\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_req_new_joined(client: ptr, method: u8, &target: ptr, target_len: u64, &path: ptr, path_len: u64, preserve_base_path: u8, &out_req: ptr) -> u32\n@extern sa_http_client_req_add_openai_auth(req: ptr, &key: ptr, key_len: u64) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new_joined(client, 1, &TARGET, 25, &PATH, 7, 1, &qslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    req = load qslot+0 as i64\n    big = gt req, 0\n    c = call @chk(big, 1)\n    cnt = add cnt, c\n    !c\n    !big\n    r = call @sa_http_client_req_add_openai_auth(req, &KEY, 7)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_add_openai_auth(req, &KEY, 0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_new_joined(0, 1, &TARGET, 25, &PATH, 7, 0, &qslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_add_openai_auth(0, &KEY, 7)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    done = eq cnt, 7\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpfetch_src = "@const URL_BAD = utf8:\"ftp://127.0.0.1/x\"\n@const URL_CLOSED = utf8:\"http://127.0.0.1:9/x\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_fetch_bytes(&url: ptr, url_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_http_client_resp_header_count(resp: ptr) -> u64\n@extern sa_http_client_resp_header_at(resp: ptr, index: u64, &out_name: ptr, &out_name_len: ptr, &out_val: ptr, &out_val_len: ptr) -> u32\n@extern sa_http_client_resp_body_slice(resp: ptr, &out_body: ptr, &out_len: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    buf = alloc 256\n    olen = alloc 8\n    nslot = alloc 8\n    nlslot = alloc 8\n    vslot = alloc 8\n    vlslot = alloc 8\n    r = call @sa_http_fetch_bytes(&URL_BAD, 17, &buf, 256, &olen)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_fetch_bytes(&URL_CLOSED, 19, &buf, 256, &olen)\n    c = call @chk(r, 6)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    n = call @sa_http_client_resp_header_count(0)\n    c = call @chk(n, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_resp_header_at(0, 0, &nslot, &nlslot, &vslot, &vlslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_resp_body_slice(0, &nslot, &nlslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !buf\n    !olen\n    !nslot\n    !nlslot\n    !vslot\n    !vlslot\n    done = eq cnt, 6\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
@@ -60968,6 +63035,23 @@ L_N:\n\
            none touching sa_std_last_error; exact
            otherwise *)
         ("http3", http3_src);
+        (* http step4 websocket client: loopback ws server (tcp
+           18179 + unix socket) spawned from the program, exact
+           handle sequence, distilled handshake head pinning the
+           request line/Host/header order (the random
+           sec-websocket-key pinned by length only), frame echo
+           incl. 200/70000-byte tiers, ping answered with pong,
+           fragment reassembly, leftover head bytes, poll
+           ready/timeout-3, close validation incl. negative
+           reason length, bad-frame read failures with slots
+           untouched, v1/v2 error codes; wss/https pinned only
+           against a refused port (a live plain server would
+           hang the interpreter's TLS handshake), the bad-port
+           case assuming nothing ws-shaped listens on port 80 *)
+        ("http4", http4_src);
+        ("httpws", httpws_src);
+        ("httpwsv2", httpwsv2_src);
+        ("httpwsunix", httpwsunix_src);
         ("httpjoined", httpjoined_src);
         ("httpclientvar", httpclientvar_src);
         ("exit_code",

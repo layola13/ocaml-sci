@@ -838,6 +838,42 @@
      [sa_std_last_error]; sockets in the net supervisor,
      without python3 sends failing where the interpreter
      would succeed),
+     the http websocket client core
+     ([sa_http_client_websocket_connect]/
+     [sa_http_client_websocket_connect_v2]/
+     [sa_http_client_websocket_connect_unix_v2]/
+     [sa_http_client_req_websocket_connect_v2]/
+     [sa_http_client_req_websocket_connect_unix_v2]/
+     [sa_http_websocket_read]/[sa_http_websocket_write]/
+     [sa_http_websocket_free] plus the v2 spellings
+     [sa_http_websocket_read_v2]/[sa_http_websocket_poll_v2]/
+     [sa_http_websocket_write_v2]/[sa_http_websocket_close_v2]/
+     [sa_http_websocket_free_v2]):
+     ws/http urls only (wss/https need the interpreter's
+     TLS stack and fail where it would succeed), the
+     authority splitting at the first colon with an
+     unparseable port 80, the connect port wrapping modulo
+     65536, the upgrade needing 101 with Upgrade/Connection/
+     Sec-WebSocket-Accept all matching and a head within
+     65536 bytes, leftover head bytes kept as the frame
+     buffer, request headers in insertion order after the
+     sec-websocket-* lines, every timeout ignored, v1
+     connect failures 2 with the slot untouched before the
+     attempt and zeroed for it, v2 zeroing first (5 invalid,
+     6 connect failure); read reassembling fragments (ping
+     answered with a pong, pong skipped, close delivered,
+     RSV/masked/control/fragment/length violations failing
+     2/6 with the slots untouched), write masking frames
+     (v1 opcode to four bits and failures 2; v2 opcode
+     validation 5, oversize ping/pong 4, negative length 6),
+     poll_v2 buffered bytes readable with a zero-event
+     positive-timeout wait reporting 3, close_v2 reason
+     length before code validation and a -1/-2 reason
+     length sending the truncated payload, free closing
+     the socket (2/5 unknown), none touching
+     [sa_std_last_error]; sockets in the net supervisor,
+     without python3 connects failing where the interpreter
+     would succeed),
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -13864,7 +13900,7 @@ const __NET_HELPER = [
   "        break",
   "    cmd=parts[0]",
   "    try:",
-  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown') and int(parts[1]) not in socks:",
+  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown','poll') and int(parts[1]) not in socks:",
   "            raise OSError(9,'bad id')",
   "        if cmd=='listen' or cmd=='connect':",
   "            fam=socket.AF_INET6 if parts[1]=='6' else socket.AF_INET",
@@ -14007,6 +14043,10 @@ const __NET_HELPER = [
   "        elif cmd=='xshutdown':",
   "            socks[int(parts[1])].shutdown(int(parts[2]))",
   "            send('ok')",
+  "        elif cmd=='poll':",
+  "            interests=int(parts[2])",
+  "            rlist,wlist,_x=select.select([socks[int(parts[1])]] if interests&1 else [],[socks[int(parts[1])]] if interests&2 else [],[],int(parts[3])/1000.0)",
+  "            send('ok %d'%((1 if rlist else 0)|(2 if wlist else 0)))",
   "        elif cmd=='close':",
   "            s=socks.pop(int(parts[1]),None)",
   "            if s is not None:",
@@ -16653,6 +16693,470 @@ function __http_sse_turn(ex, urlPtr, urlLen, bodyPtr, bodyLen,
   return calls.length > 0 ? 1 : 0;
 }
 function __http_sse_turn_free() {
+  return 0;
+}
+
+/* Http websocket client core (sa_http_client_websocket_connect,
+   websocket_connect_v2, websocket_connect_unix_v2,
+   req_websocket_connect_v2, req_websocket_connect_unix_v2,
+   sa_http_websocket_read/write/free and the v2 spellings
+   read_v2/poll_v2/write_v2/close_v2/free_v2), mirroring the
+   interpreter: handles from the shared __next_handle counter
+   (100000), the url scheme ws/http (wss/https need the
+   interpreter's TLS stack and fail here where it would
+   succeed, disclosed), the authority splitting at the first
+   colon with an unparseable port falling back to 80/443, an
+   empty host failing, the connect port wrapping modulo
+   65536 (a negative port failing), the Host header carrying
+   the port unless it is 80 or 443, extra request headers on
+   the wire in insertion order after the sec-websocket-*
+   lines, the upgrade response needing status 101 with
+   Upgrade: websocket, a Connection header containing
+   upgrade and a matching Sec-WebSocket-Accept, a head over
+   65536 bytes failing, leftover bytes after the head kept
+   as the frame buffer; v1 connect failures 2 (unknown
+   client, null url or null out first with the slot
+   untouched, the slot zeroed before the connect attempt),
+   v2 zeroing the out slot first (null out, unknown
+   client/req, null url and, for the unix forms, a null or
+   empty socket path 5, connect failure 6), every timeout
+   argument ignored; read reassembling fragmented
+   text/binary messages (continuation without a start, a
+   new data frame mid-fragment, RSV bits, a masked server
+   frame, a control frame fragmented or over 125 bytes, a
+   payload over max_len and unknown opcodes all failing
+   2 v1 / 6 v2 with the out slots untouched, ping answered
+   with a masked pong of the same payload, pong skipped,
+   close delivered as opcode 8, an empty payload storing a
+   null ptr and zero length, unknown handle or null out
+   slots 2/5 before any read); write masking every frame
+   (v1 opcode masked to four bits, any failure 2; v2
+   zeroing the written slot first, null out and unknown 5,
+   opcodes other than 1/2/9/10 5, a ping/pong payload over
+   125 bytes 4, a null data pointer with positive length
+   5, a negative length and send failures 6); poll_v2
+   zeroing the events slot first (null out and unknown 5),
+   buffered frame bytes counting as readable, interests
+   bit 1 read / bit 2 write, a zero-event wait with a
+   positive timeout reporting 3; close_v2 validating the
+   reason length (over 123 is 4) before the code (1000-
+   1014 except 1004/1005/1006, or 3000-4999, else 5) and
+   a null reason pointer 5, a negative reason length of
+   -1/-2 sending the truncated close payload exactly as
+   the interpreter's String.init does and below that 6;
+   free removing the handle and closing the socket (2 v1 /
+   5 v2 unknown).  None of the family touches
+   sa_std_last_error; sockets live in the net supervisor,
+   without python3 connects fail where the interpreter
+   would succeed. */
+const __http_ws = new Map();
+function __http_ws_b64(bytes) {
+  const CH =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i];
+    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += CH[a >> 2] + CH[((a & 3) << 4) | (b >> 4)]
+      + (i + 1 < bytes.length ? CH[((b & 15) << 2) | (c >> 6)] : "=")
+      + (i + 2 < bytes.length ? CH[c & 63] : "=");
+  }
+  return out;
+}
+function __http_ws_random(n) {
+  const crypto = __node_crypto();
+  if (crypto && crypto.randomBytes)
+    return new Uint8Array(crypto.randomBytes(n));
+  const out = new Uint8Array(n);
+  for (let i = 0; i < n; i++) out[i] = Math.floor(Math.random() * 256);
+  return out;
+}
+function __http_ws_connect(urlBytes, headers, unixPath) {
+  const url = __http_latin1(urlBytes);
+  const se = url.indexOf("://");
+  if (se < 0) return null;
+  const scheme = url.substring(0, se);
+  if (scheme !== "ws" && scheme !== "http") return null;
+  const rest = url.substring(se + 3);
+  let slash = rest.indexOf("/");
+  if (slash < 0) slash = rest.length;
+  const authority = rest.substring(0, slash);
+  const path = slash < rest.length ? rest.substring(slash) : "/";
+  let host;
+  let port;
+  const ci = authority.indexOf(":");
+  if (ci >= 0) {
+    host = authority.substring(0, ci);
+    const p = __http_parse_int(authority.substring(ci + 1));
+    port = p === null ? 80 : p;
+  } else {
+    host = authority;
+    port = 80;
+  }
+  if (host === "" || port < 0) return null;
+  let id = null;
+  if (unixPath !== null) {
+    const resp = __net_cmd("xconnect " + __pty_b64(unixPath));
+    if (!resp || !resp.startsWith("ok ")) return null;
+    id = parseInt(resp.split(" ")[1], 10);
+  } else {
+    let ip = null;
+    const lit = __parse_ipv4(host);
+    if (lit) ip = lit.join(".");
+    else {
+      const out = __net_dns(1, __http_latin1_bytes(host), 0);
+      if (out) ip = out.split(" ")[0];
+    }
+    if (!ip) return null;
+    const resp = __net_cmd("connect 4 "
+      + __pty_b64(__encoder.encode(ip)) + " " + (port & 0xFFFF) + " 0");
+    if (!resp || !resp.startsWith("ok ")) return null;
+    id = parseInt(resp.split(" ")[1], 10);
+  }
+  try {
+    const key = __http_ws_b64(__http_ws_random(16));
+    const hostHdr = (port === 80 || port === 443)
+      ? host : host + ":" + port;
+    const pieces = [];
+    let total = 0;
+    const push = function (bytes) {
+      pieces.push(bytes); total += bytes.length;
+    };
+    push(__http_latin1_bytes(
+      "GET " + path + " HTTP/1.1\r\nHost: " + hostHdr
+      + "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
+      + "sec-websocket-version: 13\r\nsec-websocket-key: " + key
+      + "\r\n"));
+    for (const pair of headers) {
+      push(pair[0]);
+      push(__encoder.encode(": "));
+      push(pair[1]);
+      push(__encoder.encode("\r\n"));
+    }
+    push(__encoder.encode("\r\n"));
+    const wire = new Uint8Array(total);
+    let off = 0;
+    for (const piece of pieces) {
+      wire.set(piece, off); off += piece.length;
+    }
+    if (__net_entry_write_all(id, wire) === null)
+      throw new Error("sa-js: ws send");
+    let acc = "";
+    let headEnd = -1;
+    while (headEnd < 0) {
+      const chunk = __net_entry_read(id, 8192);
+      if (chunk === null || chunk.length === 0)
+        throw new Error("sa-js: ws eof");
+      acc += __http_latin1(chunk);
+      if (acc.length > 65536) throw new Error("sa-js: ws head");
+      headEnd = acc.indexOf("\r\n\r\n");
+    }
+    const head = acc.substring(0, headEnd);
+    const leftover = __http_latin1_bytes(acc.substring(headEnd + 4));
+    const statusLine = head.split("\n")[0] || "";
+    const sparts = statusLine.split(" ");
+    let code = 0;
+    if (sparts.length >= 2) {
+      const p = __http_parse_int(sparts[1]);
+      code = p === null ? 0 : p;
+    }
+    const hdrs = __http_header_list(head);
+    const crypto = __node_crypto();
+    if (!crypto) throw new Error("sa-js: ws needs node crypto");
+    const expected = crypto.createHash("sha1")
+      .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+      .digest("base64");
+    const upgrade = __http_lookup(hdrs, "upgrade");
+    const connection = __http_lookup(hdrs, "connection");
+    const accept = __http_lookup(hdrs, "sec-websocket-accept");
+    const upgradeOk = upgrade !== null
+      && __http_trim(upgrade).toLowerCase() === "websocket";
+    const connectionOk = connection !== null
+      && connection.toLowerCase().indexOf("upgrade") >= 0;
+    const acceptOk = accept !== null && __http_trim(accept) === expected;
+    if (code !== 101 || !upgradeOk || !connectionOk || !acceptOk)
+      throw new Error("sa-js: ws upgrade");
+    const h = __next_handle++;
+    __http_ws.set(h, { id: id, buf: leftover });
+    return h;
+  } catch (e) {
+    __net_cmd("close " + id);
+    return null;
+  }
+}
+function __http_ws_connect_v1(client, urlPtr, urlLen, out) {
+  if (!__http_clients.has(Math.trunc(client))
+      || Math.trunc(urlPtr) === 0 || Math.trunc(out) === 0)
+    return 2;
+  __store(Math.trunc(out), "u64", 0);
+  const h = __http_ws_connect(__http_bytes(urlPtr, urlLen), [], null);
+  if (h === null) return 2;
+  __store(Math.trunc(out), "u64", h);
+  return 0;
+}
+function __http_ws_connect_v2(client, urlPtr, urlLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u64", 0);
+  if (!__http_clients.has(Math.trunc(client))
+      || Math.trunc(urlPtr) === 0)
+    return 5;
+  const h = __http_ws_connect(__http_bytes(urlPtr, urlLen), [], null);
+  if (h === null) return 6;
+  __store(out, "u64", h);
+  return 0;
+}
+function __http_ws_connect_unix_v2(client, pathPtr, pathLen,
+                                   urlPtr, urlLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u64", 0);
+  pathLen = Math.trunc(pathLen);
+  urlLen = Math.trunc(urlLen);
+  if (!__http_clients.has(Math.trunc(client))
+      || Math.trunc(pathPtr) === 0 || pathLen <= 0
+      || Math.trunc(urlPtr) === 0 || urlLen <= 0)
+    return 5;
+  const h = __http_ws_connect(__http_bytes(urlPtr, urlLen), [],
+                              __http_bytes(pathPtr, pathLen));
+  if (h === null) return 6;
+  __store(out, "u64", h);
+  return 0;
+}
+function __http_ws_req_connect_v2(reqH, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u64", 0);
+  const req = __http_reqs.get(Math.trunc(reqH));
+  if (!req) return 5;
+  const h = __http_ws_connect(req.url, req.headers.slice().reverse(),
+                              null);
+  if (h === null) return 6;
+  __store(out, "u64", h);
+  return 0;
+}
+function __http_ws_req_connect_unix_v2(reqH, pathPtr, pathLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u64", 0);
+  const req = __http_reqs.get(Math.trunc(reqH));
+  if (!req) return 5;
+  pathLen = Math.trunc(pathLen);
+  if (Math.trunc(pathPtr) === 0 || pathLen <= 0) return 5;
+  const h = __http_ws_connect(req.url, req.headers.slice().reverse(),
+                              __http_bytes(pathPtr, pathLen));
+  if (h === null) return 6;
+  __store(out, "u64", h);
+  return 0;
+}
+function __http_ws_send_frame(entry, opcode, payload) {
+  const plen = payload.length;
+  let header;
+  if (plen < 126) {
+    header = new Uint8Array([0x80 | opcode, 0x80 | plen]);
+  } else if (plen <= 0xFFFF) {
+    header = new Uint8Array([0x80 | opcode, 0x80 | 126,
+                             (plen >> 8) & 255, plen & 255]);
+  } else {
+    header = new Uint8Array(10);
+    header[0] = 0x80 | opcode;
+    header[1] = 0x80 | 127;
+    let v = BigInt(plen);
+    for (let i = 9; i >= 2; i--) {
+      header[i] = Number(v & 255n);
+      v >>= 8n;
+    }
+  }
+  const mask = __http_ws_random(4);
+  const masked = new Uint8Array(plen);
+  for (let i = 0; i < plen; i++) masked[i] = payload[i] ^ mask[i % 4];
+  const wire = new Uint8Array(header.length + 4 + plen);
+  wire.set(header, 0);
+  wire.set(mask, header.length);
+  wire.set(masked, header.length + 4);
+  return __net_entry_write_all(entry.id, wire) !== null;
+}
+function __http_ws_write(h, opcode, dataPtr, dataLen) {
+  const entry = __http_ws.get(Math.trunc(h));
+  if (!entry) return 2;
+  try {
+    opcode = Math.trunc(opcode) & 0x0F;
+    dataLen = Math.trunc(dataLen);
+    if (dataLen < 0) return 2;
+    const payload = dataLen === 0
+      ? new Uint8Array(0) : __http_bytes(dataPtr, dataLen);
+    return __http_ws_send_frame(entry, opcode, payload) ? 0 : 2;
+  } catch (e) { return 2; }
+}
+function __http_ws_write_v2(h, opcode, dataPtr, dataLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u64", 0);
+  const entry = __http_ws.get(Math.trunc(h));
+  if (!entry) return 5;
+  opcode = Math.trunc(opcode);
+  dataLen = Math.trunc(dataLen);
+  if (opcode !== 1 && opcode !== 2 && opcode !== 9 && opcode !== 10)
+    return 5;
+  if ((opcode === 9 || opcode === 10) && dataLen > 125) return 4;
+  if (dataLen > 0 && Math.trunc(dataPtr) === 0) return 5;
+  if (dataLen < 0) return 6;
+  try {
+    const payload = dataLen === 0
+      ? new Uint8Array(0) : __http_bytes(dataPtr, dataLen);
+    if (!__http_ws_send_frame(entry, opcode, payload)) return 6;
+    __store(out, "u64", dataLen);
+    return 0;
+  } catch (e) { return 6; }
+}
+function __http_ws_read(h, maxLen, outOp, outPtr, outLen, v2) {
+  const entry = __http_ws.get(Math.trunc(h));
+  if (!entry) return v2 ? 5 : 2;
+  if (Math.trunc(outOp) === 0 || Math.trunc(outPtr) === 0
+      || Math.trunc(outLen) === 0)
+    return v2 ? 5 : 2;
+  maxLen = Math.trunc(maxLen);
+  const readExact = function (n) {
+    while (entry.buf.length < n) {
+      const chunk = __net_entry_read(entry.id, 8192);
+      if (chunk === null || chunk.length === 0)
+        throw new Error("sa-js: ws eof");
+      const grown = new Uint8Array(entry.buf.length + chunk.length);
+      grown.set(entry.buf, 0);
+      grown.set(chunk, entry.buf.length);
+      entry.buf = grown;
+    }
+    const out = entry.buf.subarray(0, n);
+    entry.buf = entry.buf.subarray(n);
+    return out;
+  };
+  const deliver = function (op, data) {
+    __store(Math.trunc(outOp), "u8", op);
+    if (data.length === 0) {
+      __store(Math.trunc(outPtr), "ptr", 0);
+      __store(Math.trunc(outLen), "u64", 0);
+    } else {
+      __store(Math.trunc(outPtr), "ptr", __intern(data));
+      __store(Math.trunc(outLen), "u64", data.length);
+    }
+    return 0;
+  };
+  try {
+    let fragOpcode = 0;
+    let frag = new Uint8Array(0);
+    for (;;) {
+      const hdr = readExact(2);
+      const b0 = hdr[0];
+      const b1 = hdr[1];
+      if ((b0 & 0x70) !== 0) throw new Error("sa-js: ws rsv");
+      if ((b1 & 0x80) !== 0) throw new Error("sa-js: ws masked");
+      const fin = (b0 & 0x80) !== 0;
+      const opcode = b0 & 0x0F;
+      const plen0 = b1 & 0x7F;
+      let plen;
+      if (plen0 < 126) {
+        plen = plen0;
+      } else if (plen0 === 126) {
+        const e = readExact(2);
+        plen = (e[0] << 8) | e[1];
+      } else {
+        const e = readExact(8);
+        let raw = 0n;
+        for (let i = 0; i < 8; i++) raw = (raw << 8n) | BigInt(e[i]);
+        if (raw >= (1n << 63n) || raw > BigInt(maxLen))
+          throw new Error("sa-js: ws len");
+        plen = Number(raw);
+      }
+      if (plen > maxLen) throw new Error("sa-js: ws len");
+      if (opcode >= 8 && (!fin || plen > 125))
+        throw new Error("sa-js: ws control");
+      const payload = plen === 0 ? new Uint8Array(0) : readExact(plen);
+      if (opcode === 9) {
+        if (!__http_ws_send_frame(entry, 10, payload))
+          throw new Error("sa-js: ws pong");
+        continue;
+      }
+      if (opcode === 10) continue;
+      if (opcode === 8) return deliver(opcode, payload);
+      if (opcode === 1 || opcode === 2) {
+        if (fragOpcode !== 0) throw new Error("sa-js: ws frag");
+        if (fin) return deliver(opcode, payload);
+        fragOpcode = opcode;
+        frag = payload;
+        continue;
+      }
+      if (opcode === 0) {
+        if (fragOpcode === 0) throw new Error("sa-js: ws frag");
+        const data = new Uint8Array(frag.length + payload.length);
+        data.set(frag, 0);
+        data.set(payload, frag.length);
+        if (data.length > maxLen) throw new Error("sa-js: ws len");
+        if (fin) return deliver(fragOpcode, data);
+        frag = data;
+        continue;
+      }
+      throw new Error("sa-js: ws opcode");
+    }
+  } catch (e) { return v2 ? 6 : 2; }
+}
+function __http_ws_poll_v2(h, interests, timeoutMs, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u32", 0);
+  const entry = __http_ws.get(Math.trunc(h));
+  if (!entry) return 5;
+  interests = Math.trunc(interests);
+  timeoutMs = Math.trunc(timeoutMs);
+  const wantRead = (interests & 1) !== 0;
+  const wantWrite = (interests & 2) !== 0;
+  const buffered = entry.buf.length > 0;
+  const timeout = (timeoutMs <= 0 || (wantRead && buffered))
+    ? 0 : timeoutMs;
+  let events = 0;
+  if (wantRead && buffered && !wantWrite) {
+    events = 1;
+  } else {
+    const resp = __net_cmd("poll " + entry.id + " "
+      + ((wantRead && !buffered ? 1 : 0) | (wantWrite ? 2 : 0))
+      + " " + timeout);
+    if (!resp || !resp.startsWith("ok ")) return 6;
+    const raw = parseInt(resp.split(" ")[1], 10) || 0;
+    events = (wantRead && (buffered || (raw & 1) !== 0) ? 1 : 0)
+      | (wantWrite && (raw & 2) !== 0 ? 2 : 0);
+  }
+  __store(out, "u32", events);
+  return events === 0 && timeoutMs > 0 ? 3 : 0;
+}
+function __http_ws_close_v2(h, code, reasonPtr, reasonLen) {
+  const entry = __http_ws.get(Math.trunc(h));
+  if (!entry) return 5;
+  code = Math.trunc(code);
+  reasonLen = Math.trunc(reasonLen);
+  if (reasonLen > 123) return 4;
+  if (!((code >= 1000 && code <= 1014 && code !== 1004
+         && code !== 1005 && code !== 1006)
+        || (code >= 3000 && code <= 4999)))
+    return 5;
+  if (reasonLen > 0 && Math.trunc(reasonPtr) === 0) return 5;
+  if (reasonLen < -2) return 6;
+  try {
+    const reason = reasonLen <= 0
+      ? new Uint8Array(0) : __http_bytes(reasonPtr, reasonLen);
+    const full = new Uint8Array(2 + reason.length);
+    full[0] = (code >> 8) & 255;
+    full[1] = code & 255;
+    full.set(reason, 2);
+    const payload = full.subarray(0, Math.max(0, 2 + reasonLen));
+    return __http_ws_send_frame(entry, 8, payload) ? 0 : 6;
+  } catch (e) { return 6; }
+}
+function __http_ws_free(h, v2) {
+  h = Math.trunc(h);
+  const entry = __http_ws.get(h);
+  if (!entry) return v2 ? 5 : 2;
+  __http_ws.delete(h);
+  __net_cmd("close " + entry.id);
   return 0;
 }
 |js}
@@ -19873,6 +20377,60 @@ let call_js ctx dst func args =
        | "sa_http_client_sse_turn_free"
        | "sa_http_client_sse_turn_free_all" ->
            assign "__http_sse_turn_free()"
+       | "sa_http_client_websocket_connect" ->
+           assign
+             (Printf.sprintf "__http_ws_connect_v1(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_http_client_websocket_connect_v2" ->
+           assign
+             (Printf.sprintf "__http_ws_connect_v2(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 4))
+       | "sa_http_client_websocket_connect_unix_v2" ->
+           assign
+             (Printf.sprintf
+                "__http_ws_connect_unix_v2(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 6))
+       | "sa_http_client_req_websocket_connect_v2" ->
+           assign
+             (Printf.sprintf "__http_ws_req_connect_v2(%s, %s)"
+                (arg 0) (arg 2))
+       | "sa_http_client_req_websocket_connect_unix_v2" ->
+           assign
+             (Printf.sprintf
+                "__http_ws_req_connect_unix_v2(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 4))
+       | "sa_http_websocket_read" ->
+           assign
+             (Printf.sprintf
+                "__http_ws_read(%s, %s, %s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_websocket_read_v2" ->
+           assign
+             (Printf.sprintf
+                "__http_ws_read(%s, %s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_websocket_write" ->
+           assign
+             (Printf.sprintf "__http_ws_write(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_http_websocket_write_v2" ->
+           assign
+             (Printf.sprintf "__http_ws_write_v2(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_websocket_poll_v2" ->
+           assign
+             (Printf.sprintf "__http_ws_poll_v2(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_http_websocket_close_v2" ->
+           assign
+             (Printf.sprintf "__http_ws_close_v2(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_http_websocket_free" ->
+           assign
+             (Printf.sprintf "__http_ws_free(%s, false)" (arg 0))
+       | "sa_http_websocket_free_v2" ->
+           assign
+             (Printf.sprintf "__http_ws_free(%s, true)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -19921,6 +20479,9 @@ let call_js ctx dst func args =
                     sa_http_client_req_send*/sa_http_client_resp_*/\
                     sa_http_client_body_reader_free/sa_http_fetch_bytes/\
                     sa_http_client_async_*/sa_http_client_sse_*/\
+                    sa_http_client_websocket_*/\
+                    sa_http_client_req_websocket_*/\
+                    sa_http_websocket_*/\
                     sa_http_client_free/sa_http_client_req_free, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
