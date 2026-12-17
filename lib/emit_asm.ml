@@ -11559,10 +11559,14 @@ let emit_builtins m buf =
   if declared "fd_read" && not (defined "fd_read") then begin e "fd_read:"; e "    mov eax, 3"; e "    ret" end;
   if declared "fd_close" && not (defined "fd_close") then begin e "fd_close:"; e "    xor eax, eax"; e "    ret" end;
   if declared "signal" && not (defined "signal") then begin e "signal:"; e "    mov rax, rdi"; e "    ret" end;
-  (* Bounded sqlite3 C-API slice (db segment unit 1), mirroring the
-     interp lifecycle: handles 800001..800016 over sa_sqlite_stmts
-     (0 free, 1 live, 2 stepped-to-DONE).  NULL/empty SQL prepares
-     to a NULL statement with SQLITE_OK; NULL db/out, stepping a
+  (* Bounded sqlite3 C-API slice (db segment unit 1, db validation
+     unified with the facade in unit 4), mirroring the interp
+     lifecycle: statement handles 800001..800016 over
+     sa_sqlite_stmts (0 free, 1 live, 2 stepped-to-DONE).  The db
+     must be a live facade handle 800101..800116 over
+     sa_sqlite_dbs (NULL/unknown/closed/any other value is misuse,
+     out slot cleared).  NULL/empty SQL on a live db prepares to a
+     NULL statement with SQLITE_OK; NULL out, stepping a
      NULL/unknown/finalized statement, stepping again after DONE,
      and double-finalize are SQLITE_MISUSE (21); step of a live
      statement is SQLITE_DONE (101, no rows in the bounded slice);
@@ -11572,8 +11576,15 @@ let emit_builtins m buf =
     e "    test rcx, rcx";
     e "    jz .Lsqlite_misuse";
     e "    mov qword ptr [rcx], 0";
-    e "    test rdi, rdi";
-    e "    jz .Lsqlite_misuse";
+    e "    cmp rdi, 800101";
+    e "    jb .Lsqlite_misuse";
+    e "    cmp rdi, 800116";
+    e "    ja .Lsqlite_misuse";
+    e "    lea rax, [rip + sa_sqlite_dbs]";
+    e "    mov r8, rdi";
+    e "    sub r8, 800101";
+    e "    cmp qword ptr [rax+r8*8], 0";
+    e "    je .Lsqlite_misuse";
     e "    test rsi, rsi";
     e "    jz .Lsqlite_ok";
     e "    test edx, edx";

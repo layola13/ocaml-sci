@@ -18835,16 +18835,21 @@ and call_builtin it name args =
   | "fd_close" -> VInt 0L
   | "signal" -> VInt (to_int64 (need 0))
   | "sqlite3_prepare" ->
-      (* Bounded sqlite3 C-API slice (db segment unit 1): no SQL
+      (* Bounded sqlite3 C-API slice (db segment unit 1, db
+         validation unified with the facade in unit 4): no SQL
          engine yet, but the handle lifecycle is honest instead of
          canned.  Mirrors sqlite3_prepare_v2 surface semantics:
-         NULL/empty SQL -> SQLITE_OK with a NULL statement; NULL
-         db or NULL out slot -> SQLITE_MISUSE (21); otherwise a
-         live statement handle is written to the out slot. *)
+         NULL/empty SQL on a live db -> SQLITE_OK with a NULL
+         statement; the db must be a live facade handle from
+         sa_node_plugin_sqlite_open (NULL, unknown, closed, or any
+         other value) or a NULL out slot -> SQLITE_MISUSE (21),
+         out slot cleared; otherwise a live statement handle is
+         written to the out slot. *)
       if is_null (need 3) then VInt 21L
       else begin
         mem_store it (need 3) U64 (VInt 0L);
-        if is_null (need 0) then VInt 21L
+        if not (Hashtbl.mem it.sqlite_dbs
+                  (Int64.to_int (to_int64 (need 0)))) then VInt 21L
         else if is_null (need 1) || to_int64 (need 2) = 0L then VInt 0L
         else begin
           let first =

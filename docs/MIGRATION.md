@@ -71,6 +71,9 @@ bind_blob/bind_null/step_json/reset/clear_bindings/finalize
 db 句柄、空 SQL 空语句、bind 1 起索引且值只存不执行、
 step_json 无行 ready=0 不造行、二次 step 无 reset 误用=21、
 finalize(NULL)=OK；真 SQL 引擎未实现）、
+sqlite3_prepare 与门面 db 句柄打通（单元 4，interp 与 ASM
+同语义：prepare 校验活门面 db 句柄，未知/已关/NULL db
+误用=21 且 out 槽清零，空 SQL 活 db 仍空语句 OK）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

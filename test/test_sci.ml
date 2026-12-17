@@ -12085,11 +12085,17 @@ L_BAD:
 (* db segment unit 1: bounded sqlite3 C-API lifecycle, interp + ASM.
    Expectations mirror sqlite3_prepare_v2/step/finalize surface
    semantics (OK=0, DONE=101, MISUSE=21, NULL/empty SQL prepares to
-   a NULL statement, finalize(NULL)=OK); no SQL engine yet. *)
+   a NULL statement, finalize(NULL)=OK); no SQL engine yet.  Unit 4
+   unifies the db handle with the facade: prepare requires a live
+   sa_node_plugin_sqlite_open handle (unknown/closed/NULL db is
+   MISUSE with the out slot cleared). *)
 let sqlite_src = {|
+@const DB_PATH = utf8:":memory:"
 @const SQL_INS = utf8:"insert into t values (1)"
 @const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
 @extern sqlite3_prepare(db: u64, &sql: ptr, len: i32, &out_stmt: ptr) -> i32
 @extern sqlite3_step(stmt: u64) -> i32
 @extern sqlite3_finalize(stmt: u64) -> i32
@@ -12109,7 +12115,16 @@ L_ENTRY:
     cnt = 0
     slot = alloc 64
     store slot+0, 77 as i64
-    r = call @sqlite3_prepare(4242, &SQL_INS, 24, &slot)
+    r = call @sa_node_plugin_sqlite_open(&DB_PATH, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    r = call @sqlite3_prepare(db, &SQL_INS, 24, &slot)
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
@@ -12143,8 +12158,18 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     store slot+0, 77 as i64
-    r = call @sqlite3_prepare(4242, &SQL_INS, 0, &slot)
+    r = call @sqlite3_prepare(db, &SQL_INS, 0, &slot)
     c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sqlite3_prepare(4242, &SQL_INS, 24, &slot)
+    c = call @chk(r, 21)
     cnt = add cnt, c
     !c
     v = load slot+0 as u64
@@ -12162,8 +12187,23 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     !v
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    r = call @sqlite3_prepare(db, &SQL_INS, 24, &slot)
+    c = call @chk(r, 21)
+    cnt = add cnt, c
+    !c
+    !db
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
     !slot
-    done = eq cnt, 12
+    done = eq cnt, 19
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
