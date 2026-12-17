@@ -1,0 +1,19 @@
+let handle_client fd =
+ let buf=Bytes.create 65536 in
+ let rec loop () =
+  let n=Unix.read fd buf 0 (Bytes.length buf) in
+  if n>0 then begin
+   (match Resp.parse (Bytes.sub_string buf 0 n) with
+    | Some (Resp.Array (Some xs), _) ->
+      let args=List.filter_map (function Resp.Bulk (Some a)->Some a|_->None) xs in
+      let out=Resp.encode (Store.exec args) in
+      ignore (Unix.write fd (Bytes.of_string out) 0 (String.length out))
+    | _ -> let out="-ERR Protocol error\r\n" in ignore (Unix.write fd (Bytes.of_string out) 0 (String.length out)));
+   loop ()
+  end in loop ()
+let serve port =
+ let sock=Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+ Unix.setsockopt sock Unix.SO_REUSEADDR true;
+ Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+ Unix.listen sock 128;
+ while true do let fd,_=Unix.accept sock in handle_client fd; Unix.close fd done
