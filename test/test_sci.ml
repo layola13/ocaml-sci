@@ -24039,6 +24039,184 @@ let test_emit_c () =
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
+  (* B-class pure-heavy inventory pins (2026-12-17): interpreter
+     values hand-verified via sa run (ecdsa zero pk/sig -> r=1
+     out_valid=0; bcrypt $2b$04$+53 a -> r=0 match=0; rsa jwk
+     n=wA e=AQAB -> r=0 out_len=31; aes-gcm zero key/nonce empty
+     -> r=0 out_len=16; ed25519 seed 00..1f -> r=0 pk[0]=0x03;
+     x509 garbage cert -> r=1 out_len untouched; unicode NFC
+     e+U+0301 -> needed=2).  Generated C weak-stubs every B name:
+     r=-1 and out slots untouched (slot preset 77, sum 76;
+     unicode i64 sentinel -1).  Inventory and expansion order
+     in RESULT-ruili-c-stub-b-20261217.md; no expansion here. *)
+  run_case "stub_b_ecdsa_verify" (prelude ^ {|@extern sa_ecdsa_p256_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32
+@const PK = utf8:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+@const SIG = utf8:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+@const MSG = utf8:"hi"
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PK, &MSG, 2, &SIG, &slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 76
+    !r
+    !v
+    !s
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_b_bcrypt_verify" (prelude ^ {|@extern sa_bcrypt_verify(&pw: ptr, pw_len: u64, &hash: ptr, hash_len: u64, &out_match: ptr) -> i32
+@const PW = utf8:"pw"
+@const HASH = utf8:"$2b$04$aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_bcrypt_verify(&PW, 2, &HASH, 60, &slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 76
+    !r
+    !v
+    !s
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_b_rsa_jwk_to_spki" (prelude ^ {|@extern sa_rsa_jwk_to_spki(&n: ptr, n_len: u64, &e: ptr, e_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@const NB = utf8:"wA"
+@const EB = utf8:"AQAB"
+@main() -> i32:
+L_E:
+    out = alloc 64
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_rsa_jwk_to_spki(&NB, 2, &EB, 4, &out, 64, &slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 76
+    !r
+    !v
+    !s
+    !slot
+    !out
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_b_aes_gcm_encrypt" (prelude ^ {|@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@const KEY = utf8:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+@const NONCE = utf8:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+@const EMPTY = utf8:""
+@main() -> i32:
+L_E:
+    out = alloc 64
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_aes_gcm_encrypt(&KEY, 16, &NONCE, &EMPTY, 0, &EMPTY, 0, &out, 64, &slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 76
+    !r
+    !v
+    !s
+    !slot
+    !out
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_b_ed25519_public_key" (prelude ^ {|@extern sa_ed25519_public_key(&seed: ptr, &out_pk: ptr) -> i32
+@const SEED = utf8:"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f"
+@main() -> i32:
+L_E:
+    out = alloc 32
+    store out+0, 77 as u64
+    r = call @sa_ed25519_public_key(&SEED, &out)
+    v = load out+0 as u64
+    s = add r, v
+    ok = eq s, 76
+    !r
+    !v
+    !s
+    !out
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_b_x509_subject_cn" (prelude ^ {|@extern sa_x509_subject_cn(&cert: ptr, cert_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@const CERT = utf8:"\x30\x03\x02\x01\x05"
+@main() -> i32:
+L_E:
+    out = alloc 64
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_x509_subject_cn(&CERT, 5, &out, 64, &slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 76
+    !r
+    !v
+    !s
+    !slot
+    !out
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_b_unicode_normalize" (prelude ^ {|@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@const TXT = utf8:"e\xcc\x81"
+@main() -> i32:
+L_E:
+    out = alloc 16
+    r = call @sa_unicode_normalize(&TXT, 3, 0, &out, 16)
+    ok = eq r, -1
+    !r
+    !out
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
   (* A-class core expansion (muse 60270 ruling): the 17 pure-small
      candidates + same-family neighbours from the stub inventory
      RESULT, sa_math libm-direct (link -lm) with hypot/log2 core
