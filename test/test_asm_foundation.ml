@@ -2415,6 +2415,31 @@ let layout_json_field_types () =
   if json <> expected then
     failwith "same-width fields need their own declared SA types in the layout JSON"
 
+let layout_dict_fields () =
+  let fields = Layout.parse_fields ~primitive_only:true "id:u16, ready:bool, score:f64, rank:i8" in
+  let expected = {|#def LAYOUT_Metric_SIZE = 24
+#def LAYOUT_Metric_ALIGN = 8
+#def LAYOUT_Metric_id_OFFSET = +0
+#def LAYOUT_Metric_id_SIZE = 2
+#def LAYOUT_Metric_id_ALIGN = 2
+// LAYOUT_Metric_id_TYPE = u16
+#def LAYOUT_Metric_ready_OFFSET = +2
+#def LAYOUT_Metric_ready_SIZE = 1
+#def LAYOUT_Metric_ready_ALIGN = 1
+// LAYOUT_Metric_ready_TYPE = i1
+#def LAYOUT_Metric_score_OFFSET = +8
+#def LAYOUT_Metric_score_SIZE = 8
+#def LAYOUT_Metric_score_ALIGN = 8
+// LAYOUT_Metric_score_TYPE = f64
+#def LAYOUT_Metric_rank_OFFSET = +16
+#def LAYOUT_Metric_rank_SIZE = 1
+#def LAYOUT_Metric_rank_ALIGN = 1
+// LAYOUT_Metric_rank_TYPE = i8
+|} in
+  if Layout.render_dict ~name:"Metric" fields <> expected then
+    failwith "the dictionary must preserve the public names, primitive types and padding"
+
+
 let normal_integer_division_and_remainder () =
   let m = parse {|@signed_digits(n: i64) -> i64:
 entry:
@@ -2557,6 +2582,7 @@ let () =
     | [_; "direct-packed-constant-load"] ->
         ("direct-packed-constant-load", direct_packed_constant_load)
     | [_; "direct-constant-field-load"] -> ("direct-constant-field-load", direct_constant_field_load)
+    | [_; "layout-dict-fields"] -> ("layout-dict-fields", layout_dict_fields)
     | [_; "layout-json-field-types"] -> ("layout-json-field-types", layout_json_field_types)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)
     | [_; "explicit-macro-rest"] -> ("explicit-macro-rest", explicit_macro_rest)

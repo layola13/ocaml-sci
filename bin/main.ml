@@ -11,7 +11,7 @@
      sa build-ll <file.sa> [-o out.ll]        LLVM IR text (scalar subset)
      sa build-wasm <file.sa> [-o out.wasm]    WebAssembly binary (subset)
      sa build-c <file.sa>                     deferred (sci emit_c port)
-     sa layout --name N --fields a:u32,b:f64 [--format text|json] [--target 64]
+     sa layout --name N --fields a:u32,b:f64 [--format text|json|dict] [--target 64]
      sa explain <trap-code-or-name>
      sa test <file.sa> [--list] [--filter sub]
      sa sab-disasm <file.sab>                 deferred (SAB phase 3)
@@ -33,7 +33,7 @@ let usage =
   \  build-wasm <file.sa> [-o out.wasm]       WebAssembly binary\n\
   \  build-c <file.sa> [-o out.c]             deferred\n\
   \  test <file.sa> [--list] [--filter SUB]   run @test functions\n\
-  \  layout --name N --fields a:u32,b:f64     struct layout as #def dict\n\
+  \  layout --name N --fields a:u32,b:f64 [--format text|json|dict]\n\
   \  explain <code-or-name>                    explain a trap code\n\
   \  sab-disasm <file.sab>                     deferred (SAB phase 3)\n\
   \  version | help\n\
@@ -264,13 +264,18 @@ let do_layout opts _pos =
         Printf.eprintf "error: layout requires --fields <name:ty,...>\n%!";
         exit 2
   in
-  let target_bits =
-    match opt_value opts "target" with
-    | Some "32" -> 32
-    | _ -> 64
-  in
-  let fields = Layout.parse_fields fields_text in
-  (match opt_value opts "format" with
+  let format = opt_value opts "format" in
+  let target = opt_value opts "target" in
+  let dict = format = Some "dict" in
+  (match target with
+   | Some v when dict && String.trim v <> "64" ->
+       Printf.eprintf "error: layout --format dict supports the 64-bit native target\n%!";
+       exit 2
+   | _ -> ());
+  let target_bits = match target with Some "32" -> 32 | _ -> 64 in
+  let fields = Layout.parse_fields ~primitive_only:dict fields_text in
+  (match format with
+   | Some "dict" -> print_string (Layout.render_dict ~name fields)
    | Some "json" ->
        Printf.printf "%s\n%!" (Layout.render_json ~name ~target_bits fields)
    | _ -> print_string (Layout.render_text ~name ~target_bits fields));

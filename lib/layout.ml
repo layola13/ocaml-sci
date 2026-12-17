@@ -44,7 +44,7 @@ let layout ~target_bits fields =
   let (laid, total, align) = layout_fields ~target_bits fields in
   (List.map (fun (name, _ty, off, size, al) -> (name, off, size, al)) laid, total, align)
 
-let parse_fields s =
+let parse_fields ?(primitive_only = false) s =
   let s = String.trim s in
   if s = "" then []
   else
@@ -55,9 +55,15 @@ let parse_fields s =
          | (nm, Some ty) ->
              let nm = String.trim nm in
              let ty = String.trim ty in
-             (match parse_nominal_type ty with
-              | Ok (t, _) -> (nm, t)
-              | Error _ ->
+             let parsed =
+               if primitive_only then parse_prim_type ty
+               else match parse_nominal_type ty with
+                 | Ok (t, _) -> Some t
+                 | Error _ -> None
+             in
+             (match parsed with
+              | Some t -> (nm, t)
+              | None ->
                   Trap.raise_report
                     (Trap.make Trap.Unsupported_type
                        ~message:(Printf.sprintf "unknown layout field type '%s'" ty) ()))
@@ -92,3 +98,30 @@ let render_json ~name ~target_bits fields =
   Printf.sprintf
     "{\"name\":\"%s\",\"size\":%d,\"align\":%d,\"target_bits\":%d,\"fields\":[%s]}"
     (esc name) total align target_bits fields_json
+
+
+let render_dict ~name fields =
+  let name = String.trim name in
+  let invalid message =
+    Trap.raise_report (Trap.make Trap.Unsupported_type ~message ())
+  in
+  let check_name name =
+    if name = "" || not (is_ident_start name.[0] && String.for_all is_ident_char name)
+    then invalid (Printf.sprintf "invalid layout dictionary name '%s'" name)
+  in
+  check_name name;
+  let seen = Hashtbl.create 8 in
+  List.iter (fun (field, ty) ->
+    check_name field;
+    if Hashtbl.mem seen field then invalid (Printf.sprintf "duplicate layout field '%s'" field);
+    if ty = Void then invalid (Printf.sprintf "layout field '%s' must have a size" field);
+    Hashtbl.add seen field ()) fields;
+  let laid, size, align = layout_fields ~target_bits:64 fields in
+  let b = Buffer.create 256 in
+  Printf.bprintf b "#def LAYOUT_%s_SIZE = %d\n#def LAYOUT_%s_ALIGN = %d\n"
+    name size name align;
+  List.iter (fun (field, ty, off, size, align) ->
+    let key = "LAYOUT_" ^ name ^ "_" ^ field in
+    Printf.bprintf b "#def %s_OFFSET = +%d\n#def %s_SIZE = %d\n#def %s_ALIGN = %d\n// %s_TYPE = %s\n"
+      key off key size key align key (prim_type_name ty)) laid;
+  Buffer.contents b
