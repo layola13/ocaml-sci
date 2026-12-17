@@ -11559,7 +11559,7 @@ let emit_builtins m buf =
   if declared "fd_read" && not (defined "fd_read") then begin e "fd_read:"; e "    mov eax, 3"; e "    ret" end;
   if declared "fd_close" && not (defined "fd_close") then begin e "fd_close:"; e "    xor eax, eax"; e "    ret" end;
   if declared "signal" && not (defined "signal") then begin e "signal:"; e "    mov rax, rdi"; e "    ret" end;
-  (* Bounded in-memory sqlite engine (db segment units 5-21),
+  (* Bounded in-memory sqlite engine (db segment units 5-24),
      mirroring the interp engine exactly: up to four tables
      per db, each <= 4 columns, <= 16 rows, names <= 15
      bytes, text/blob cells <= 31 bytes, SQL <= 255 bytes.
@@ -11570,19 +11570,22 @@ let emit_builtins m buf =
      bad row / unknown or duplicate listed column / arity
      mismatch is SQLITE_ERROR (1) with nothing inserted, a
      batch passing 16 rows SQLITE_FULL (13) likewise),
-     SELECT *|cols FROM t [WHERE col op v [AND|OR col op v]],
-     UPDATE t SET col = v[, ...] [WHERE ...], DELETE FROM t
-     [WHERE ...], DROP TABLE [IF EXISTS]; values integer,
-     real, 'text', NULL, TRUE, FALSE, ? parameters.  WHERE
-     is one or two comparison conditions joined by AND or
-     OR (never mixed, no parentheses), op one of
+     SELECT *|cols FROM t [WHERE cond [(AND|OR) cond
+     [(AND|OR) cond]]], UPDATE t SET col = v[, ...]
+     [WHERE ...], DELETE FROM t [WHERE ...], DROP TABLE
+     [IF EXISTS]; values integer, real, 'text', NULL, TRUE,
+     FALSE, ? parameters.  WHERE is one to three conditions
+     joined by AND/OR (mixed follows SQLite precedence, AND
+     tighter than OR; one parenthesis pair may group two of
+     three conditions on either side, overriding precedence;
+     semantics in interp.ml), comparison op one of
      = != <> < <= > >=, SQLite type order
      numeric (int/real numerically) < text < blob, text/blob
      bytewise within their own class; NULL or NaN on either
      side makes that condition not true (never matches any
      operator, including !=), so an OR still hits when the
      other side is true.  A fifth
-     table, a third WHERE condition, bad SQL / unknown table
+     table, a fourth WHERE condition, bad SQL / unknown table
      or column / arity is SQLITE_ERROR (1), a full table
      SQLITE_FULL (13),
      lifecycle misuse SQLITE_MISUSE (21), slot exhaustion
@@ -11634,7 +11637,7 @@ let emit_builtins m buf =
               l subs))
       lines in
   let sq_engine_lines = [
-    "# Bounded in-memory sqlite engine (db units 5-23), mirroring interp:";
+    "# Bounded in-memory sqlite engine (db units 5-24), mirroring interp:";
     "# four tables per db (db stride 16384, table slot 4096: live(slot0),";
     "# has_table,ncols,nrows,";
     "# name[16]@32, colnames[4][16]@48, rows@128, cell 48B type/ival/";
@@ -11682,8 +11685,10 @@ let emit_builtins m buf =
     "# 8064 where3_flag, 8072 where3_col, 8080 where3_name[16],";
     "# 8096 where3_val, 8144 where3_op, 8152 where3_val2 cell,";
     "# 8200 in3_vals[8] cells, 8584 in3_n, 8592 like3_n,";
-    "# 8600 like3_kind[32], 8632 like3_byte[32], 8664 where_conn2.";
-    "# WHERE takes 1-3 conditions; AND binds tighter than OR";
+    "# 8600 like3_kind[32], 8632 like3_byte[32], 8664 where_conn2,";
+    "# 8672 where_paren (0 none, 1 pair groups cond1-2, 2 cond2-3).";
+    "# WHERE takes 1-3 conditions; AND binds tighter than OR,";
+    "# one parenthesis pair may group two of three (where_paren).";
     "# For INSERT,";
     "# count(80) = listed columns (0 = no list, names in tmp_cols).";
     "# scratch+16 = selected table slot after select.";
@@ -12937,16 +12942,27 @@ let emit_builtins m buf =
     "    pop rbp";
     "    pop rbx";
     "    ret";
-    "# optional WHERE cond [(AND|OR) cond [(AND|OR) cond]]";
+    "# optional WHERE: cond [(AND|OR) cond [(AND|OR) cond]],";
+    "# or one parenthesis pair grouping two of three conditions:";
+    "# (cond conn cond) conn cond, or cond conn (cond conn cond).";
     "# -> eax status; sets cond1 +408/424/448/608, cond2";
     "# +528/544/560/616, cond3 +8064/8080/8096/8144,";
-    "# conn1 +2560, conn2 +8664 (0 AND, 1 OR).  A fourth";
-    "# connector is left for the trailing-token check.";
+    "# conn1 +2560, conn2 +8664 (0 AND, 1 OR), where_paren";
+    "# +8672 (0 none, 1 pair on cond1-2, 2 pair on cond2-3).";
+    "# A pair with no third condition, a single or three";
+    "# conditions inside the pair, nesting, and an unclosed";
+    "# pair error 1 (where_cond cannot start at an open paren,";
+    "# required connector / close-paren checks reject the rest);";
+    "# a fourth connector is left for the trailing-token check.";
     ".Lsq_opt_where:";
     "    lea rdi, [rip + .Lsq_kw_where]";
     "    call .Lsq_accept_kw";
     "    test eax, eax";
     "    jz .Lsq_ow_ret";
+    "    mov edi, 40";
+    "    call .Lsq_accept_char";
+    "    test eax, eax";
+    "    jnz .Lsq_ow_paren_left";
     "    lea rdi, [rip + sa_sqlite_scratch+424]";
     "    mov esi, 608";
     "    lea rdx, [rip + sa_sqlite_scratch+448]";
@@ -12969,6 +12985,10 @@ let emit_builtins m buf =
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    mov qword ptr [rax+2560], 1";
     ".Lsq_ow_second:";
+    "    mov edi, 40";
+    "    call .Lsq_accept_char";
+    "    test eax, eax";
+    "    jnz .Lsq_ow_paren_right";
     "    lea rdi, [rip + sa_sqlite_scratch+544]";
     "    mov esi, 616";
     "    lea rdx, [rip + sa_sqlite_scratch+560]";
@@ -13002,8 +13022,115 @@ let emit_builtins m buf =
     "    jnz .Lsq_ow_ret";
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    mov qword ptr [rax+8064], 1";
+    "    jmp .Lsq_ow_ok";
+    ".Lsq_ow_paren_right:";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+8672], 2";
+    "    lea rdi, [rip + sa_sqlite_scratch+544]";
+    "    mov esi, 616";
+    "    lea rdx, [rip + sa_sqlite_scratch+560]";
+    "    lea rcx, [rip + sa_sqlite_scratch+3056]";
+    "    lea r8, [rip + sa_sqlite_scratch+3488]";
+    "    mov r9d, 3880";
+    "    call .Lsq_where_cond";
+    "    test eax, eax";
+    "    jnz .Lsq_ow_ret";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+528], 1";
+    "    lea rdi, [rip + .Lsq_kw_and]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jnz .Lsq_ow_pr_done";
+    "    lea rdi, [rip + .Lsq_kw_or]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jz .Lsq_ow_err";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+8664], 1";
+    ".Lsq_ow_pr_done:";
+    "    lea rdi, [rip + sa_sqlite_scratch+8080]";
+    "    mov esi, 8144";
+    "    lea rdx, [rip + sa_sqlite_scratch+8096]";
+    "    lea rcx, [rip + sa_sqlite_scratch+8152]";
+    "    lea r8, [rip + sa_sqlite_scratch+8200]";
+    "    mov r9d, 8584";
+    "    call .Lsq_where_cond";
+    "    test eax, eax";
+    "    jnz .Lsq_ow_ret";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+8064], 1";
+    "    mov edi, 41";
+    "    call .Lsq_expect_char";
+    "    test eax, eax";
+    "    jnz .Lsq_ow_ret";
+    "    jmp .Lsq_ow_ok";
+    ".Lsq_ow_paren_left:";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+8672], 1";
+    "    lea rdi, [rip + sa_sqlite_scratch+424]";
+    "    mov esi, 608";
+    "    lea rdx, [rip + sa_sqlite_scratch+448]";
+    "    lea rcx, [rip + sa_sqlite_scratch+3008]";
+    "    lea r8, [rip + sa_sqlite_scratch+3104]";
+    "    mov r9d, 3872";
+    "    call .Lsq_where_cond";
+    "    test eax, eax";
+    "    jnz .Lsq_ow_ret";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+408], 1";
+    "    lea rdi, [rip + .Lsq_kw_and]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jnz .Lsq_ow_pl1_done";
+    "    lea rdi, [rip + .Lsq_kw_or]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jz .Lsq_ow_err";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+2560], 1";
+    ".Lsq_ow_pl1_done:";
+    "    lea rdi, [rip + sa_sqlite_scratch+544]";
+    "    mov esi, 616";
+    "    lea rdx, [rip + sa_sqlite_scratch+560]";
+    "    lea rcx, [rip + sa_sqlite_scratch+3056]";
+    "    lea r8, [rip + sa_sqlite_scratch+3488]";
+    "    mov r9d, 3880";
+    "    call .Lsq_where_cond";
+    "    test eax, eax";
+    "    jnz .Lsq_ow_ret";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+528], 1";
+    "    mov edi, 41";
+    "    call .Lsq_expect_char";
+    "    test eax, eax";
+    "    jnz .Lsq_ow_ret";
+    "    lea rdi, [rip + .Lsq_kw_and]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jnz .Lsq_ow_pl2_done";
+    "    lea rdi, [rip + .Lsq_kw_or]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jz .Lsq_ow_err";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+8664], 1";
+    ".Lsq_ow_pl2_done:";
+    "    lea rdi, [rip + sa_sqlite_scratch+8080]";
+    "    mov esi, 8144";
+    "    lea rdx, [rip + sa_sqlite_scratch+8096]";
+    "    lea rcx, [rip + sa_sqlite_scratch+8152]";
+    "    lea r8, [rip + sa_sqlite_scratch+8200]";
+    "    mov r9d, 8584";
+    "    call .Lsq_where_cond";
+    "    test eax, eax";
+    "    jnz .Lsq_ow_ret";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+8064], 1";
     ".Lsq_ow_ok:";
     "    xor eax, eax";
+    "    ret";
+    ".Lsq_ow_err:";
+    "    mov eax, 1";
     ".Lsq_ow_ret:";
     "    ret";
     "# resolve WHERE column names -> +416/+536/+8072; eax status";
@@ -13638,8 +13765,9 @@ let emit_builtins m buf =
     "    pop rbx";
     "    ret";
     "# rdi row idx -> eax matches WHERE (table in rbx, resolved";
-    "# cols); 1-3 conditions, AND binds tighter than OR:";
-    "# a OR b AND c = a OR (b AND c), a AND b OR c = (a AND b) OR c";
+    "# cols); 1-3 conditions, all evaluated, AND binds tighter";
+    "# than OR (a OR b AND c = a OR (b AND c)) unless where_paren";
+    "# groups cond1-2 (1) or cond2-3 (2), overriding precedence";
     ".Lsq_row_matches:";
     "    push rdi";
     "    lea rcx, [rip + sa_sqlite_scratch]";
@@ -13713,6 +13841,10 @@ let emit_builtins m buf =
     "    mov rcx, [rsp]";
     "    mov rdx, [rsp+8]";
     "    lea r8, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [r8+8672], 1";
+    "    je .Lsq_rm_paren_left";
+    "    cmp qword ptr [r8+8672], 2";
+    "    je .Lsq_rm_paren_right";
     "    cmp qword ptr [r8+2560], 0";
     "    jne .Lsq_rm_c1_or";
     "    and rdx, rcx";
@@ -13731,6 +13863,38 @@ let emit_builtins m buf =
     "    jmp .Lsq_rm_done3";
     ".Lsq_rm_all_or:";
     "    or rax, rcx";
+    "    or rax, rdx";
+    "    jmp .Lsq_rm_done3";
+    "# rax = c, rcx = b, rdx = a; (a conn1 b) conn2 c";
+    ".Lsq_rm_paren_left:";
+    "    cmp qword ptr [r8+2560], 0";
+    "    jne .Lsq_rm_pl_or1";
+    "    and rdx, rcx";
+    "    jmp .Lsq_rm_pl_second";
+    ".Lsq_rm_pl_or1:";
+    "    or rdx, rcx";
+    ".Lsq_rm_pl_second:";
+    "    cmp qword ptr [r8+8664], 0";
+    "    jne .Lsq_rm_pl_or2";
+    "    and rax, rdx";
+    "    jmp .Lsq_rm_done3";
+    ".Lsq_rm_pl_or2:";
+    "    or rax, rdx";
+    "    jmp .Lsq_rm_done3";
+    "# a conn1 (b conn2 c)";
+    ".Lsq_rm_paren_right:";
+    "    cmp qword ptr [r8+8664], 0";
+    "    jne .Lsq_rm_pr_or2";
+    "    and rax, rcx";
+    "    jmp .Lsq_rm_pr_first";
+    ".Lsq_rm_pr_or2:";
+    "    or rax, rcx";
+    ".Lsq_rm_pr_first:";
+    "    cmp qword ptr [r8+2560], 0";
+    "    jne .Lsq_rm_pr_or1";
+    "    and rax, rdx";
+    "    jmp .Lsq_rm_done3";
+    ".Lsq_rm_pr_or1:";
     "    or rax, rdx";
     ".Lsq_rm_done3:";
     "    add rsp, 24";
@@ -14607,6 +14771,7 @@ let emit_builtins m buf =
     "    mov qword ptr [rax+8064], 0";
     "    mov qword ptr [rax+8144], 0";
     "    mov qword ptr [rax+8664], 0";
+    "    mov qword ptr [rax+8672], 0";
     "    lea rdi, [rax+2568]";
     "    mov esi, 432";
     "    call .Lsq_zero";

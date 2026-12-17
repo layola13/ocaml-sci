@@ -257,7 +257,17 @@ WHERE 至多三条件，条件形全套（比较、IS [NOT] 值/NULL、
 （a OR b AND c = a OR (b AND c)，a AND b OR c =
 (a AND b) OR c）；? 参数按书写顺序绑定；SELECT
 （ORDER BY/LIMIT/GROUP BY 组合）、UPDATE、DELETE 全
-支持。第四条件、括号、未知列（任一条件）均
+支持。第四条件、未知列（任一条件）均
+prepare/query/exec 报错 1 且 out 槽清零；当时括号
+报错，单元 24 起单层括号分组）、
+sqlite WHERE 括号分组（单元 24，interp 与 ASM 同语义：
+单层括号 (cond AND/OR cond) 与第三条件 AND/OR 组合，
+两侧均可（(a conn b) conn c 与 a conn (b conn c)），
+括号内两条件条件形全套，? 参数按书写顺序绑定；
+分组覆盖 AND 优先，无括号三条件语义不变；
+SELECT（ORDER BY/LIMIT 组合）、UPDATE、DELETE 全支持。
+嵌套括号、括号内单条件、括号内三条件、括号无第三
+条件、未闭合括号、第四条件、未知列均
 prepare/query/exec 报错 1 且 out 槽清零）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。

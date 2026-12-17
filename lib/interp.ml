@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-23),
+(* Bounded in-memory sqlite engine (db segment units 5-24),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 4 columns, <= 16 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -403,7 +403,13 @@ type my_result = {
    (unbound = NULL).  WHERE is one to three conditions
    joined by AND/OR (same or different columns; mixed
    AND/OR follows SQLite precedence, AND binding tighter
-   than OR; no parentheses): a comparison
+   than OR; one parenthesis pair may group two of three
+   conditions, on either side -- (a conn b) conn c or
+   a conn (b conn c) -- and grouping overrides precedence;
+   nested parentheses, a parenthesised single condition,
+   three conditions inside the pair, a pair with no third
+   condition, and an unclosed pair are SQLITE_ERROR):
+   a comparison
    col op v with op one of = != <> < <= > >=, or
    col IS [NOT] v (IS equality: like = except NULL/NaN
    counts as a value, so NULL IS NULL hits, a NULL/NaN
@@ -527,11 +533,14 @@ type sqlite_cond =
   | Sq_cond_like of string * bool * sqlite_value * char option
   | Sq_cond_glob of string * bool * sqlite_value
 
-(* 0 to 3 conditions as an OR of AND groups (SQLite
-   precedence: AND binds tighter than OR, so
-   a OR b AND c is [ [a]; [b; c] ] and a AND b OR c
-   is [ [a; b]; [c] ]); no WHERE is the empty list. *)
-type sqlite_where = sqlite_cond list list
+(* 0 to 3 conditions in written order, the connectors
+   between them (true = OR, false = AND), and the
+   parenthesis position: 0 = no pair (mixed AND/OR then
+   follows SQLite precedence, AND binding tighter than
+   OR), 1 = the pair groups conditions 1-2, 2 = the pair
+   groups conditions 2-3.  A pair only occurs in the
+   three-condition form; no WHERE is ([], [], 0). *)
+type sqlite_where = sqlite_cond list * bool list * int
 
 (* ORDER BY: (column, descending).  LIMIT/OFFSET values are
    non-negative integer literals or ? parameters. *)
@@ -802,17 +811,55 @@ let sq_parse (sql : string) : sqlite_parsed =
             Sq_cond_cmp (col, op, v)
       end
     in
+    (* Connector between conditions: Some true = OR,
+       Some false = AND, None = no connector. *)
+    let conn () =
+      if accept_kw "AND" then Some false
+      else if accept_kw "OR" then Some true
+      else None
+    in
+    let conn_req () =
+      match conn () with Some c -> c | None -> err ()
+    in
     if accept_kw "WHERE" then begin
-      (* At most 3 conditions; a fourth connector is left
-         unconsumed and fails the trailing-token check. *)
-      let rec go groups cur n =
-        if n >= 3 then groups @ [ cur ]
-        else if accept_kw "AND" then go groups (cur @ [ cond () ]) (n + 1)
-        else if accept_kw "OR" then go (groups @ [ cur ]) [ cond () ] (n + 1)
-        else groups @ [ cur ]
-      in
-      go [] [ cond () ] 1
-    end else []
+      (* At most 3 conditions, with at most one
+         parenthesis pair grouping two of the three
+         (either side); a fourth connector is left
+         unconsumed and fails the trailing-token check.
+         A pair with no third condition, a single or
+         three conditions inside the pair, nesting, and
+         an unclosed pair all error here: cond () cannot
+         start at '(', and the required connector / ')'
+         checks reject the rest. *)
+      if accept_char '(' then begin
+        let c1 = cond () in
+        let k1 = conn_req () in
+        let c2 = cond () in
+        expect_char ')';
+        let k2 = conn_req () in
+        let c3 = cond () in
+        ([ c1; c2; c3 ], [ k1; k2 ], 1)
+      end else begin
+        let c1 = cond () in
+        match conn () with
+        | None -> ([ c1 ], [], 0)
+        | Some k1 ->
+            if accept_char '(' then begin
+              let c2 = cond () in
+              let k2 = conn_req () in
+              let c3 = cond () in
+              expect_char ')';
+              ([ c1; c2; c3 ], [ k1; k2 ], 2)
+            end else begin
+              let c2 = cond () in
+              match conn () with
+              | None -> ([ c1; c2 ], [ k1 ], 0)
+              | Some k2 ->
+                  let c3 = cond () in
+                  ([ c1; c2; c3 ], [ k1; k2 ], 0)
+            end
+      end
+    end else ([], [], 0)
   in
   let limit_value () =
     skip ();
@@ -1196,7 +1243,7 @@ let sq_glob_matches text pat =
   in
   go 0 0 (-1) 0
 
-let sq_where_matches t binds groups row =
+let sq_where_matches t binds (conds, conns, paren) row =
   let one = function
     | Sq_cond_cmp (col, op, v) ->
         let i = Option.get (sq_col_index t col) in
@@ -1274,9 +1321,24 @@ let sq_where_matches t binds groups row =
              sq_glob_matches s p <> neg
          | _ -> false)
   in
-  groups = [] || List.exists (List.for_all one) groups
+  (* Every condition is evaluated (as in ASM, so a bad
+     ? LIKE/GLOB pattern errors even past a deciding
+     condition); each result is "is true", so AND/OR
+     combination is ordinary boolean combination. *)
+  let combine a is_or b = if is_or then a || b else a && b in
+  match List.map one conds, conns with
+  | [], _ -> true
+  | [ a ], _ -> a
+  | [ a; b ], [ k1 ] -> combine a k1 b
+  | [ a; b; c ], [ k1; k2 ] ->
+      if paren = 1 then combine (combine a k1 b) k2 c
+      else if paren = 2 then combine a k1 (combine b k2 c)
+      else if not k1 then combine (a && b) k2 c
+      else if k2 then a || b || c
+      else a || (b && c)
+  | _ -> false
 
-let sq_validate_where t groups =
+let sq_validate_where t (conds, _, _) =
   List.iter
     (fun cond ->
        let c =
@@ -1290,7 +1352,7 @@ let sq_validate_where t groups =
          | Sq_cond_glob (c, _, _) -> c
        in
        if sq_col_index t c = None then raise (Sq_error 1))
-    (List.concat groups)
+    conds
 
 (* Reference validation shared by prepare/exec/query/step:
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
