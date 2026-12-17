@@ -21786,6 +21786,354 @@ L_OK:
       (Printf.sprintf "asm=%b interp=%b" asm_ok interp_ok)
   end
 
+(* SSH handshake deadline: slow-drip peer (1 byte / 300ms, never a
+   full version line) must be cut at SA_SSH_HANDSHAKE_MS=800 on
+   both interp and ASM servers, well under the 20s socket timeout. *)
+let test_ssh_deadline () =
+  if not (Sys.file_exists "/usr/bin/ssh-keygen") then begin
+    incr skipped;
+    Printf.printf "skip ssh deadline (no ssh-keygen)\n%!"
+  end
+  else begin
+    let dir = Filename.temp_file "sshdeadline" "" in
+    Sys.remove dir;
+    Unix.mkdir dir 0o700;
+    let hostkey = Filename.concat dir "hostkey" in
+    ignore
+      (Sys.command
+         (Printf.sprintf "ssh-keygen -t ed25519 -N '' -f %s -q" hostkey));
+    let free_port () =
+      let probe = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+      Unix.bind probe
+        (Unix.ADDR_INET (Unix.inet_addr_of_string "127.0.0.1", 0));
+      let port =
+        match Unix.getsockname probe with
+        | Unix.ADDR_INET (_, p) -> p
+        | _ -> 0
+      in
+      Unix.close probe;
+      port
+    in
+    let server_src port =
+      Printf.sprintf
+        {|@const HOST = utf8:"127.0.0.1"
+@const HK = utf8:"%s"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_std_ssh_server_listen(&bind_addr: ptr, bind_addr_len: u64, port: u32, &hostkey_path: ptr, hostkey_path_len: u64, &out_bind: ptr) -> i32
+@extern sa_std_ssh_server_accept(bind: ptr, &out_session: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    slot = alloc 128
+    r = call @sa_std_ssh_server_listen(&HOST, 9, %d, &HK, %d, &slot)
+    c = eq r, 0
+    br c -> L_L1, L_BAD
+L_L1:
+    !c
+    bind = load slot+0 as i64
+    r = call @sa_std_ssh_server_accept(bind, &slot)
+    c = eq r, 0
+    br c -> L_BAD, L_OK
+L_OK:
+    !c
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+        hostkey port (String.length hostkey)
+    in
+    let drip port =
+      let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+      Unix.connect fd
+        (Unix.ADDR_INET (Unix.inet_addr_of_string "127.0.0.1", port));
+      let t0 = Unix.gettimeofday () in
+      (try
+         for _ = 1 to 20 do
+           ignore (Unix.write fd (Bytes.of_string "S") 0 1);
+           Unix.sleepf 0.3
+         done
+       with Unix.Unix_error _ -> ());
+      (try Unix.close fd with Unix.Unix_error _ -> ());
+      Unix.gettimeofday () -. t0
+    in
+    Unix.putenv "SA_SSH_HANDSHAKE_MS" "800";
+    (* interp server *)
+    let port1 = free_port () in
+    let interp_ok =
+      flush_all ();
+      match Unix.fork () with
+      | 0 ->
+          ignore (Unix.alarm 15);
+          let code, out =
+            try run_str (server_src port1) with _ -> (1, "")
+          in
+          Unix._exit (if code = 0 && out = "ok\n" then 0 else 1)
+      | pid ->
+          Unix.sleepf 0.5;
+          let elapsed = drip port1 in
+          let _, status = Unix.waitpid [] pid in
+          status = Unix.WEXITED 0 && elapsed < 8.0
+    in
+    (* ASM server *)
+    let port2 = free_port () in
+    let asm_ok =
+      let spath = Filename.concat dir "dlsrv.s" in
+      let opath = Filename.concat dir "dlsrv.o" in
+      let bpath = Filename.concat dir "dlsrv.bin" in
+      try
+        let m =
+          Compile.load_source ~filename:"<ssh-deadline>"
+            (server_src port2)
+        in
+        ignore (Compile.verify m);
+        let oc = open_out spath in
+        output_string oc (Emit_asm.emit_asm m);
+        close_out oc;
+        if
+          Sys.command
+            (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath
+               opath)
+          <> 0
+        then false
+        else begin
+          flush_all ();
+          match Unix.fork () with
+          | 0 ->
+              ignore (Unix.alarm 15);
+              Unix.execv bpath [| bpath |]
+          | pid ->
+              Unix.sleepf 0.5;
+              let elapsed = drip port2 in
+              let _, status = Unix.waitpid [] pid in
+              status = Unix.WEXITED 0 && elapsed < 8.0
+        end
+      with _ -> false
+    in
+    Unix.putenv "SA_SSH_HANDSHAKE_MS" "60000";
+    report "ssh handshake deadline drip" (interp_ok && asm_ok)
+      (Printf.sprintf "interp=%b asm=%b" interp_ok asm_ok)
+  end
+
+(* SSH inbound channel window: raw client floods >2MiB channel
+   data ignoring the advertised window; interp and ASM servers
+   must reject instead of buffering unboundedly. *)
+let test_ssh_window () =
+  if not (Sys.file_exists "/usr/bin/ssh-keygen") then begin
+    incr skipped;
+    Printf.printf "skip ssh window (no ssh-keygen)\n%!"
+  end
+  else begin
+    let module T = Ssh_transport in
+    let module C = Ssh_core in
+    let dir = Filename.temp_file "sshwindow" "" in
+    Sys.remove dir;
+    Unix.mkdir dir 0o700;
+    let hostkey = Filename.concat dir "hostkey" in
+    ignore
+      (Sys.command
+         (Printf.sprintf "ssh-keygen -t ed25519 -N '' -f %s -q" hostkey));
+    let free_port () =
+      let probe = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+      Unix.bind probe
+        (Unix.ADDR_INET (Unix.inet_addr_of_string "127.0.0.1", 0));
+      let port =
+        match Unix.getsockname probe with
+        | Unix.ADDR_INET (_, p) -> p
+        | _ -> 0
+      in
+      Unix.close probe;
+      port
+    in
+    let flood port =
+      match T.client_connect T.real_prims ~host:"127.0.0.1" ~port () with
+      | Error _ -> false
+      | Ok sess -> (
+          match
+            T.client_auth_password sess ~user:"bear" ~password:"pw"
+          with
+          | Error _ -> false
+          | Ok () -> (
+              match T.client_open_channel sess with
+              | Error _ -> false
+              | Ok ch ->
+                  let chunk = String.make 32000 'x' in
+                  let rec go n =
+                    if n <= 0 then true
+                    else
+                      match
+                        T.send_packet sess
+                          (T.build T.msg_channel_data (fun b ->
+                               C.put_u32 b ch.T.ch_peer_id;
+                               C.put_string b chunk))
+                      with
+                      | Ok () -> go (n - 1)
+                      | Error _ -> true
+                  in
+                  go 90))
+    in
+    (* interp server *)
+    let port1 = free_port () in
+    let interp_ok =
+      flush_all ();
+      match Unix.fork () with
+      | 0 ->
+          ignore (Unix.alarm 20);
+          let ok =
+            match T.listen_tcp ~addr:"127.0.0.1" ~port:port1 ~backlog:1 with
+            | Error _ -> false
+            | Ok lfd -> (
+                match T.accept_one lfd with
+                | Error _ -> false
+                | Ok fd -> (
+                    match
+                      T.handshake_server T.real_prims fd
+                        ~host_seed:(String.make 32 '\013') ()
+                    with
+                    | Error _ -> false
+                    | Ok sess -> (
+                        match
+                          T.server_auth_password sess
+                            ~handler:(fun ~user:_ ~password:_ -> true)
+                        with
+                        | Error _ -> false
+                        | Ok _ -> (
+                            match T.server_accept_channel sess with
+                            | Error _ -> false
+                            | Ok ch ->
+                                (* pump without consuming: no window
+                                   adjust is issued, so >2MiB inbound
+                                   must be rejected *)
+                                let rec rd n =
+                                  if n > 200 then false
+                                  else
+                                    match T.channel_pump ch with
+                                    | Ok _ -> rd (n + 1)
+                                    | Error _ -> true
+                                in
+                                rd 0))))
+          in
+          Unix._exit (if ok then 0 else 1)
+      | pid ->
+          Unix.sleepf 0.5;
+          ignore (flood port1);
+          let _, status = Unix.waitpid [] pid in
+          status = Unix.WEXITED 0
+    in
+    (* ASM server *)
+    let server_src port =
+      Printf.sprintf
+        {|@const HOST = utf8:"127.0.0.1"
+@const HK = utf8:"%s"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_std_ssh_server_listen(&bind_addr: ptr, bind_addr_len: u64, port: u32, &hostkey_path: ptr, hostkey_path_len: u64, &out_bind: ptr) -> i32
+@extern sa_std_ssh_server_accept(bind: ptr, &out_session: ptr) -> i32
+@extern sa_std_ssh_server_auth_next(session: ptr, &out_kind: ptr, &out_user: ptr, &out_secret: ptr, &out_state: ptr) -> i32
+@extern sa_std_ssh_server_auth_accept(session: ptr) -> i32
+@extern sa_std_ssh_server_channel_accept(session: ptr, &out_channel: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    slot = alloc 128
+    buf = alloc 65536
+    r = call @sa_std_ssh_server_listen(&HOST, 9, %d, &HK, %d, &slot)
+    c = eq r, 0
+    br c -> L_L1, L_BAD
+L_L1:
+    !c
+    bind = load slot+0 as i64
+    r = call @sa_std_ssh_server_accept(bind, &slot)
+    c = eq r, 0
+    br c -> L_L2, L_BAD
+L_L2:
+    !c
+    sess = load slot+0 as i64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    slot4 = alloc 64
+    r = call @sa_std_ssh_server_auth_next(sess, &slot, &slot2, &slot3, &slot4)
+    c = eq r, 0
+    br c -> L_L3, L_BAD
+L_L3:
+    !c
+    r = call @sa_std_ssh_server_auth_accept(sess)
+    c = eq r, 0
+    br c -> L_L4, L_BAD
+L_L4:
+    !c
+    r = call @sa_std_ssh_server_channel_accept(sess, &slot)
+    c = eq r, 0
+    br c -> L_L5, L_BAD
+L_L5:
+    !c
+    chan = load slot+0 as i64
+    r = call @sa_time_sleep_ms(2000)
+    !r
+    total = 0
+    jmp L_RD
+L_RD:
+    r = call @sa_std_ssh_channel_read(chan, 0, &buf, 65536, &slot)
+    c = eq r, 0
+    br c -> L_GOT, L_OK
+L_GOT:
+    !c
+    v = load slot+0 as i64
+    total = add total, v
+    !v
+    c = gt total, 4194304
+    br c -> L_BAD, L_RD
+L_OK:
+    !c
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+        hostkey port (String.length hostkey)
+    in
+    let port2 = free_port () in
+    let asm_ok =
+      let spath = Filename.concat dir "winsrv.s" in
+      let opath = Filename.concat dir "winsrv.o" in
+      let bpath = Filename.concat dir "winsrv.bin" in
+      try
+        let m =
+          Compile.load_source ~filename:"<ssh-window>" (server_src port2)
+        in
+        ignore (Compile.verify m);
+        let oc = open_out spath in
+        output_string oc (Emit_asm.emit_asm m);
+        close_out oc;
+        if
+          Sys.command
+            (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath
+               opath)
+          <> 0
+        then false
+        else begin
+          flush_all ();
+          match Unix.fork () with
+          | 0 ->
+              ignore (Unix.alarm 20);
+              Unix.execv bpath [| bpath |]
+          | pid ->
+              Unix.sleepf 0.5;
+              ignore (flood port2);
+              let _, status = Unix.waitpid [] pid in
+              status = Unix.WEXITED 0
+        end
+      with _ -> false
+    in
+    report "ssh inbound window flood" (interp_ok && asm_ok)
+      (Printf.sprintf "interp=%b asm=%b" interp_ok asm_ok)
+  end
+
 let test_ssh_fallback () =
   let module T = Ssh_transport in
   let module C = Ssh_core in
@@ -24144,6 +24492,759 @@ L_N:
     return 1
 |}) 0
       "ok\n";
+    (* U4a+U4b: same batch-A+B surface as dynamic ASM against the
+       fake fixture (44 + 72 checks); missing dir keeps probe
+       semantics; a core missing
+       ts_tree_edit reports available=0 (33 symbols all-or-nothing).
+       Static ASM keeps the probe and carries no loader state. *)
+    let ts_dyn_src = {|@extern sa_ts_available() -> u32
+@extern sa_ts_parser_new(&out: ptr) -> i32
+@extern sa_ts_parser_free(h: u64) -> i32
+@extern sa_ts_parser_set_language(h: u64, &name: ptr, n: u64) -> i32
+@extern sa_ts_parse(h: u64, &src: ptr, n: u64, &out: ptr) -> i32
+@extern sa_ts_tree_free(h: u64) -> i32
+@extern sa_ts_tree_root(h: u64, &out: ptr) -> i32
+@extern sa_ts_tree_sexp(h: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ts_node_free(h: u64) -> i32
+@extern sa_ts_node_type(h: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ts_node_text(h: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ts_node_byte_range(h: u64, &a: ptr, &b: ptr) -> i32
+@extern sa_ts_node_child_count(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_named_child_count(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_child(h: u64, i: u32, named: u32, &out: ptr) -> i32
+@extern sa_ts_node_child_by_field(h: u64, &f: ptr, n: u64, &out: ptr) -> i32
+@extern sa_ts_node_parent(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_is_named(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_is_missing(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_has_error(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_start_point(h: u64, &a: ptr, &b: ptr) -> i32
+@extern sa_ts_node_end_point(h: u64, &a: ptr, &b: ptr) -> i32
+@extern sa_ts_query_new(&lang: ptr, n: u64, &src: ptr, m: u64, &out: ptr, &eo: ptr, &ek: ptr) -> i32
+@extern sa_ts_query_free(h: u64) -> i32
+@extern sa_ts_query_pattern_count(h: u64, &out: ptr) -> i32
+@extern sa_ts_query_capture_count(h: u64, &out: ptr) -> i32
+@extern sa_ts_query_capture_name(h: u64, i: u32, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ts_query_cursor_new(&out: ptr) -> i32
+@extern sa_ts_query_cursor_free(h: u64) -> i32
+@extern sa_ts_query_exec(c: u64, q: u64, n: u64) -> i32
+@extern sa_ts_query_next_match(c: u64, &has: ptr, &pat: ptr, &caps: ptr) -> i32
+@extern sa_ts_query_match_capture(c: u64, i: u32, &out: ptr, &cap: ptr) -> i32
+@extern sa_ts_tree_edit(h: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, i: u32, j: u32) -> i32
+@extern sa_ts_parse_incremental(h: u64, old: u64, &src: ptr, n: u64, &out: ptr) -> i32
+@const LANG = utf8:"typescript"
+@const COBOL = utf8:"cobol"
+@const OLD = utf8:"oldabi"
+@const BAD = utf8:"bad-name!"
+@const SRC = utf8:"function add(a) { return a; }"
+@const FIELD = utf8:"name"
+@const NOFIELD = utf8:"zzz"
+@const QSRC = utf8:"(function_declaration name: (identifier) @func_name)"
+@const BADQ = utf8:"(missing_node_type) @x"
+@const SYNTAXQ = utf8:"((("
+@const SRC2 = utf8:"function addd(a) { return a; }"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chknz(v: i64) -> i64:
+L_E:
+    ok = ne v, 0
+    !v
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    buf = stack_alloc 256
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    slot3 = stack_alloc 8
+    v = call @sa_ts_available()
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_parser_new(&slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as i64
+    v = call @sa_ts_parse(p, &SRC, 29, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_parser_set_language(p, &LANG, 10)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_parser_set_language(p, &COBOL, 5)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_parser_set_language(p, &OLD, 6)
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_parser_set_language(p, &BAD, 9)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_parser_set_language(0, &LANG, 10)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_parse(p, &SRC, 29, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    t = load slot+0 as i64
+    v = call @sa_ts_tree_root(t, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    root = load slot+0 as i64
+    v = call @sa_ts_node_type(root, &buf, 256, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as u8
+    c = call @chk(v, 112)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_named_child_count(root, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_child(root, 0, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    fn = load slot+0 as i64
+    v = call @sa_ts_node_child_by_field(fn, &FIELD, 4, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    idn = load slot+0 as i64
+    v = call @sa_ts_node_text(idn, &buf, 256, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_byte_range(idn, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 12)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_child_by_field(fn, &NOFIELD, 3, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_parent(idn, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    par = load slot+0 as i64
+    v = call @sa_ts_node_parent(root, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_is_named(idn, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_has_error(root, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_start_point(idn, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_end_point(idn, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 12)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_tree_sexp(t, &buf, 256, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as u8
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_child_count(root, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_is_missing(idn, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_free(idn)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_type(idn, &buf, 256, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_new(&LANG, 10, &QSRC, 52, &slot, &slot2, &slot3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    q = load slot+0 as i64
+    v = add q, 0
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_pattern_count(q, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_capture_count(q, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_capture_name(q, 0, &buf, 256, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as u8
+    c = call @chk(v, 102)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_ts_query_capture_name(q, 1, &buf, 256, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 99)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_new(&LANG, 10, &BADQ, 22, &slot, &slot2, &slot3)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_new(&LANG, 10, &SYNTAXQ, 3, &slot, &slot2, &slot3)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_new(&COBOL, 5, &QSRC, 52, &slot, &slot2, &slot3)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_new(&OLD, 6, &QSRC, 52, &slot, &slot2, &slot3)
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_cursor_new(&slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    cur = load slot+0 as i64
+    v = add cur, 0
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_next_match(cur, &slot, &slot2, &slot3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_match_capture(cur, 0, &slot, &slot2)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_exec(cur, 0, root)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_exec(cur, q, root)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_match_capture(cur, 0, &slot, &slot2)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_next_match(cur, &slot, &slot2, &slot3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_match_capture(cur, 5, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_match_capture(cur, 0, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    capn = load slot+0 as i64
+    v = add capn, 0
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_text(capn, &buf, 256, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_next_match(cur, &slot, &slot2, &slot3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_match_capture(cur, 0, &slot, &slot2)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_free(cur)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_cursor_free(q)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_cursor_free(cur)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_cursor_free(cur)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_tree_edit(t, 11, 12, 13, 0, 11, 0, 12, 0, 13)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_parse_incremental(p, t, &SRC2, 30, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    t2 = load slot+0 as i64
+    v = add t2, 0
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_tree_root(t2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    root2 = load slot+0 as i64
+    v = call @sa_ts_node_child(root2, 0, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    fn2 = load slot+0 as i64
+    v = call @sa_ts_node_child_by_field(fn2, &FIELD, 4, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    nm2 = load slot+0 as i64
+    v = call @sa_ts_node_byte_range(nm2, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_text(nm2, &buf, 256, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+3 as u8
+    c = call @chk(v, 100)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_has_error(root2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_ts_parse_incremental(p, 0, &SRC2, 30, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 99)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_parse_incremental(p, 999999, &SRC2, 30, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_free(q)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_free(q)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_query_pattern_count(q, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_tree_free(t2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_text(nm2, &buf, 256, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_tree_free(t)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_node_type(root, &buf, 256, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_ts_parser_free(p)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !par
+    !q
+    !cur
+    !capn
+    !t2
+    !root2
+    !fn2
+    !nm2
+    !slot3
+    !fn
+    !root
+    !t
+    !p
+    !buf
+    !slot
+    !slot2
+    done = eq cnt, 116
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|} in
+    let m = Compile.load_source ~filename:"<ts-dyn>" (prog ts_dyn_src) in
+    ignore (Compile.verify m);
+    check "ts dyn static no loader state"
+      (not (Util.contains (Emit_asm.emit_asm m) "sa_ts_state"));
+    let spath = Filename.concat dir "ts.s" in
+    let oc = open_out spath in
+    output_string oc (Emit_asm.emit_asm ~link:Emit_asm.Dynamic m);
+    close_out oc;
+    let omit = Filename.concat dir "omit" in
+    Unix.mkdir omit 0o755;
+    let omit_built =
+      Sys.command
+        (Printf.sprintf
+           "cc -shared -fPIC -DFAKE_OMIT_TREE_EDIT -o %s/libtree-sitter.so %s 2>/dev/null"
+           omit c_path)
+      = 0
+    in
+    let ts_run env out =
+      Sys.command
+        (Printf.sprintf
+           "as -o %s %s && ld -pie --dynamic-linker /lib64/ld-linux-x86-64.so.2 -o %s %s -lc && SA_TREE_SITTER_DIR=%s %s > %s"
+           (Filename.quote (Filename.concat dir "ts.o"))
+           (Filename.quote spath)
+           (Filename.quote (Filename.concat dir "ts"))
+           (Filename.quote (Filename.concat dir "ts.o"))
+           env
+           (Filename.quote (Filename.concat dir "ts"))
+           (Filename.quote (Filename.concat dir out)))
+    in
+    let ts_read out =
+      try
+        let ic = open_in (Filename.concat dir out) in
+        let b = really_input_string ic (in_channel_length ic) in
+        close_in ic; b
+      with _ -> ""
+    in
+    let rc = ts_run (Filename.quote dir) "ts.out" in
+    report "tree-sitter dynamic asm batch A+B fake lib"
+      (rc = 0 && ts_read "ts.out" = "ok\n")
+      (Printf.sprintf "rc=%d out=[%s]" rc (ts_read "ts.out"));
+    let rc = ts_run "/nonexistent-bear-ts" "ts-missing.out" in
+    report "tree-sitter dynamic asm missing dir probe"
+      (rc <> 0 && ts_read "ts-missing.out" = "err\n")
+      (Printf.sprintf "rc=%d out=[%s]" rc (ts_read "ts-missing.out"));
+    if omit_built then begin
+      let rc = ts_run (Filename.quote omit) "ts-omit.out" in
+      report "tree-sitter dynamic asm omit symbol unavailable"
+        (rc <> 0 && ts_read "ts-omit.out" = "err\n")
+        (Printf.sprintf "rc=%d out=[%s]" rc (ts_read "ts-omit.out"))
+    end;
     Unix.putenv "SA_TREE_SITTER_DIR" "/nonexistent-bear-ts";
     expect_run "tree-sitter interp absent after fixture"
       (prog
@@ -24365,7 +25466,7 @@ let test_quic_loopback () =
             pump ();
             let (data, fin, code) =
               if !server <> 0L
-              then Quic.stream_read_c !server sid 64L
+              then Quic.stream_read_c !server sid 64L 1
               else ("", 0, -11)
             in
             if code = 0 then begin
@@ -24381,12 +25482,16 @@ let test_quic_loopback () =
           if ok_read then Quic.stream_write_c !server sid "pong-quic" 1
           else (0L, -5)
         in
-        let back = ref "" and back_fin = ref 0 in
+        let back = ref "" and back_fin = ref 0 and null_code = ref 0 in
         let rec wait_back n =
           if n <= 0 then false
           else begin
             pump ();
-            let (data, fin, code) = Quic.stream_read_c conn sid 64L in
+            (* out=null with data present: -22, no consume; the
+               normal read below must still see the full body *)
+            let (nd, _, nc) = Quic.stream_read_c conn sid 64L 0 in
+            if nc = -22 && nd = "" then null_code := -22;
+            let (data, fin, code) = Quic.stream_read_c conn sid 64L 1 in
             if code = 0 then begin
               back := !back ^ data;
               back_fin := fin;
@@ -24398,7 +25503,8 @@ let test_quic_loopback () =
         let ok_back = c6 = 0 && wait_back 300 in
         report "quic loopback"
           (c1 = 0 && c2 = 0 && c3 = 0 && ok_hs && ok_read && ok_back
-           && !got = "ping-quic" && !back = "pong-quic")
+           && !got = "ping-quic" && !back = "pong-quic"
+           && !null_code = -22)
           (Printf.sprintf "codes %d %d %d %d %d %d hs=%b got=%S back=%S"
              c1 c2 c3 c4 c5 c6 ok_hs !got !back);
         ignore (Quic.conn_close_c conn);
@@ -24487,12 +25593,14 @@ let test_http3_loopback () =
           end
         in
         let ok_status = c_resp = 0 && wait_status 300 in
-        let body = ref "" and body_fin = ref 0 in
+        let body = ref "" and body_fin = ref 0 and null_code = ref 0 in
         let rec wait_body n =
           if n <= 0 then false
           else begin
             pump ();
-            let (data, fin, code) = Quic.h3_stream_read_c csess sid 64L in
+            let (nd, _, nc) = Quic.h3_stream_read_c csess sid 64L 0 in
+            if nc = -22 && nd = "" then null_code := -22;
+            let (data, fin, code) = Quic.h3_stream_read_c csess sid 64L 1 in
             if code = 0 then begin
               body := !body ^ data;
               body_fin := fin;
@@ -24506,7 +25614,8 @@ let test_http3_loopback () =
           (c_listen = 0 && c_conn = 0 && ok_hs && c_bind1 = 0
            && c_bind2 = 0 && ok_req && c_path = 0 && path_v = "/hello"
            && c_method = 0 && method_v = "GET" && ok_status
-           && !status = 200L && ok_body && !body = "hello-h3")
+           && !status = 200L && ok_body && !body = "hello-h3"
+           && !null_code = -22)
           (Printf.sprintf
              "listen=%d conn=%d hs=%b bind=%d/%d req=%b path=%S method=%S               status=%Ld body=%S"
              c_listen c_conn ok_hs c_bind1 c_bind2 ok_req path_v method_v
@@ -24589,8 +25698,8 @@ let test_dynamic_link () =
 (* U5 quic loader: dynamic ASM dlopens the four libraries
    independently (61 symbols all-or-nothing per library), caps
    booleans are real, the first missing library is named with its
-   apt package, and supported/protocolMachine stay false until the
-   U6 protocol machine.  Static output keeps the probe caps. *)
+   apt package, and supported/protocolMachine stay false until
+   HTTP/3 lands (U6b flips them).  Static keeps probe caps. *)
 let test_quic_dynamic_loader () =
   let src =
     "@extern sa_std_quic_supported(&out: ptr) -> i32\n" ^
@@ -24683,18 +25792,1372 @@ let test_quic_dynamic_loader () =
     Sys.file_exists ngtcp2
     && Sys.file_exists "/lib/x86_64-linux-gnu/libnghttp3.so.3"
   in
-  report "quic dyn caps real booleans, supported pending U6"
-    (rc = 0
-     && Util.contains present "\"supported\":false"
-     && Util.contains present "\"protocolMachine\":false"
+  report "quic dyn caps real booleans, supported flips with http3"
+    (rc = (if libs_present then 1 else 0)
      && (if libs_present
-         then Util.contains present "\"ngtcp2\":true"
+         then Util.contains present "\"supported\":true"
+              && Util.contains present "\"protocolMachine\":true"
+              && Util.contains present "\"ngtcp2\":true"
               && Util.contains present "\"nghttp3\":true"
               && Util.contains present "\"gnutls\":true"
-              && Util.contains present "ASM protocol machine pending"
-         else Util.contains present "missing lib"))
+              && Util.contains present
+                   "ngtcp2 + GnuTLS crypto backend + nghttp3 are available"
+         else Util.contains present "\"supported\":false"
+              && Util.contains present "missing lib"))
     (Printf.sprintf "rc=%d out=[%s]" rc present)
 
+
+(* U6a raw QUIC machine in dynamic ASM: registry/endpoint,
+   server listen/poll/accept, client connect, handshake and
+   stream ping/pong loopback in one SA program, plus bogus
+   handle and double-destroy checks.  supported flips to 1 with HTTP/3 (U6b).  Missing-library leg keeps the apt hint and the
+   interp validation order (invalid args -22 before -1). *)
+let test_quic_dynamic_loopback () =
+  let dir = Filename.temp_file "qdynlb" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o700;
+  let assemble_and_run tag asm env =
+    let spath = Filename.concat dir (tag ^ ".s") in
+    let oc = open_out spath in
+    output_string oc asm;
+    close_out oc;
+    let rc =
+      Sys.command
+        (Printf.sprintf
+           "as -o %s %s && ld -pie --dynamic-linker /lib64/ld-linux-x86-64.so.2 -o %s %s -lc && %s timeout 30 %s > %s 2>%s"
+           (Filename.quote (Filename.concat dir (tag ^ ".o")))
+           (Filename.quote spath)
+           (Filename.quote (Filename.concat dir tag))
+           (Filename.quote (Filename.concat dir (tag ^ ".o")))
+           env
+           (Filename.quote (Filename.concat dir tag))
+           (Filename.quote (Filename.concat dir (tag ^ ".out")))
+           (Filename.quote (Filename.concat dir (tag ^ ".err"))))
+    in
+    let out =
+      try
+        let ic = open_in (Filename.concat dir (tag ^ ".out")) in
+        let b = really_input_string ic (in_channel_length ic) in
+        close_in ic; b
+      with _ -> ""
+    in
+    (rc, out)
+  in
+  (* missing-library leg *)
+  let missing_src =
+    "@const HOST = utf8:\"127.0.0.1\"\n" ^
+    "@const CERT = utf8:\"cert.pem\"\n" ^
+    "@extern sa_std_quic_supported(&out: ptr) -> i32\n" ^
+    "@extern sa_std_quic_capabilities_json(&out: ptr) -> i32\n" ^
+    "@extern sa_std_quic_buffer_data(h: u64) -> ptr\n" ^
+    "@extern sa_std_quic_buffer_len(h: u64) -> u64\n" ^
+    "@extern sa_std_quic_buffer_free(h: u64) -> i32\n" ^
+    "@extern sa_std_quic_endpoint_create(&out_handle: ptr) -> i32\n" ^
+    "@extern sa_std_quic_client_connect(endpoint: u64, &host: ptr, host_len: u64, port: u32, &server_name: ptr, server_name_len: u64, &ca_file: ptr, ca_file_len: u64, &alpn: ptr, alpn_len: u64, &out_conn: ptr) -> i32\n" ^
+    "@extern sa_std_quic_server_listen(endpoint: u64, port: u32, &cert_file: ptr, cert_file_len: u64, &key_file: ptr, key_file_len: u64) -> i32\n" ^
+    "@extern sa_std_quic_stream_open(conn: u64, &out_stream_id: ptr) -> i32\n" ^
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n" ^
+    "@const NL = utf8:\"\\n\"\n" ^
+    "@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n" ^
+    "@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    tmp = alloc 8\n" ^
+    "    r = call @sa_std_quic_supported(&tmp)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n" ^
+    "    v = load tmp+0 as u32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n" ^
+    "    r = call @sa_std_quic_endpoint_create(&tmp)\n    c = call @chk(r, -1)\n    cnt = add cnt, c\n    !c\n    !r\n" ^
+    "    v = load tmp+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n" ^
+    "    r = call @sa_std_quic_client_connect(0, &HOST, 9, 443, &HOST, 0, &HOST, 0, &HOST, 0, &tmp)\n    c = call @chk(r, -1)\n    cnt = add cnt, c\n    !c\n    !r\n" ^
+    "    r = call @sa_std_quic_client_connect(0, &HOST, 9, 0, &HOST, 0, &HOST, 0, &HOST, 0, &tmp)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n" ^
+    "    r = call @sa_std_quic_server_listen(5, 443, &CERT, 8, &CERT, 8)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n" ^
+    "    r = call @sa_std_quic_stream_open(5, &tmp)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n" ^
+    "    v = load tmp+0 as i64\n    c = call @chk(v, -1)\n    cnt = add cnt, c\n    !c\n    !v\n" ^
+    "    r = call @sa_std_quic_capabilities_json(&tmp)\n    !r\n" ^
+    "    h = load tmp+0 as u64\n    p = call @sa_std_quic_buffer_data(h)\n    n = call @sa_std_quic_buffer_len(h)\n" ^
+    "    call @sa_print_bytes(&p, n)\n    call @sa_print_bytes(&NL, 1)\n    !p\n    !n\n" ^
+    "    r = call @sa_std_quic_buffer_free(h)\n    !r\n    !h\n    !tmp\n    return cnt\n"
+  in
+  let mm = Compile.load_source ~filename:"<qdynlb-missing>" missing_src in
+  ignore (Compile.verify mm);
+  let missing_dyn = Emit_asm.emit_asm ~link:Emit_asm.Dynamic mm in
+  let (rc, out) =
+    assemble_and_run "qmissing" missing_dyn
+      "SA_QUIC_LIB_DIR=/nonexistent-bear-quic"
+  in
+  report "quic dyn missing lib machine codes + apt hint"
+    (rc = 9
+     && Util.contains out "\"supported\":false"
+     && Util.contains out
+          "missing libngtcp2.so.9 (apt install libngtcp2-9)")
+    (Printf.sprintf "rc=%d out=[%s]" rc out);
+  if not (Quic.supported ()) then
+    report "quic dyn loopback" false "libraries missing"
+  else
+    match quic_cert_pair () with
+    | None -> report "quic dyn loopback" false "cert gen failed"
+    | Some (cert, key) ->
+        let port = quic_free_port () in
+        let src =
+          Printf.sprintf
+            {|
+@const CERT = utf8:"%s"
+@const KEY = utf8:"%s"
+@const HOST = utf8:"127.0.0.1"
+@const SNI = utf8:"localhost"
+@const ALPN = utf8:"h3"
+@const PING = utf8:"ping-quic"
+@const PONG = utf8:"pong-quic"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_std_quic_supported(&out: ptr) -> i32
+@extern sa_std_quic_endpoint_create(&out_handle: ptr) -> i32
+@extern sa_std_quic_endpoint_destroy(endpoint: u64) -> i32
+@extern sa_std_quic_client_connect(endpoint: u64, &host: ptr, host_len: u64, port: u32, &server_name: ptr, server_name_len: u64, &ca_file: ptr, ca_file_len: u64, &alpn: ptr, alpn_len: u64, &out_conn: ptr) -> i32
+@extern sa_std_quic_server_listen(endpoint: u64, port: u32, &cert_file: ptr, cert_file_len: u64, &key_file: ptr, key_file_len: u64) -> i32
+@extern sa_std_quic_server_poll(endpoint: u64, timeout_ms: u32) -> i32
+@extern sa_std_quic_server_accept(endpoint: u64, &out_conn: ptr) -> i32
+@extern sa_std_quic_conn_poll(conn: u64, timeout_ms: u32) -> i32
+@extern sa_std_quic_conn_handshake_completed(conn: u64, &out_done: ptr) -> i32
+@extern sa_std_quic_conn_close(conn: u64) -> i32
+@extern sa_std_quic_stream_open(conn: u64, &out_stream_id: ptr) -> i32
+@extern sa_std_quic_stream_write(conn: u64, stream_id: i64, &data: ptr, data_len: u64, fin: u32, &out_written: ptr) -> i32
+@extern sa_std_quic_stream_read(conn: u64, stream_id: i64, &out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    ep = alloc 8
+    cep = alloc 8
+    conn = alloc 8
+    server = alloc 8
+    sid = alloc 8
+    tmp = alloc 8
+    tmp2 = alloc 8
+    fin = alloc 8
+    i_slot = alloc 8
+    flag = alloc 8
+    buf = alloc 64
+    store server+0, 0 as i64
+    store flag+0, 0 as i64
+    r = call @sa_std_quic_supported(&tmp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_quic_endpoint_create(&tmp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    c = ne v, 0
+    cnt = add cnt, c
+    !c
+    store ep+0, v as i64
+    !v
+    r = call @sa_std_quic_endpoint_create(&tmp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    store cep+0, v as i64
+    !v
+    v = load ep+0 as i64
+    r = call @sa_std_quic_server_listen(v, %d, &CERT, %d, &KEY, %d)
+    !v
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load cep+0 as i64
+    r = call @sa_std_quic_client_connect(v, &HOST, 9, %d, &SNI, 9, &CERT, %d, &ALPN, 2, &tmp)
+    !v
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    c = ne v, 0
+    cnt = add cnt, c
+    !c
+    store conn+0, v as i64
+    !v
+    r = call @sa_std_quic_endpoint_destroy(5)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_quic_conn_poll(5, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_quic_stream_open(5, &tmp)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_quic_conn_handshake_completed(5, &tmp)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load cep+0 as i64
+    r = call @sa_std_quic_server_accept(v, &tmp)
+    !v
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_quic_client_connect(0, &HOST, 9, 0, &HOST, 0, &HOST, 0, &HOST, 0, &tmp)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_quic_stream_write(5, 0, &PING, 9, 1, &tmp)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store i_slot+0, 0 as i64
+    store flag+0, 0 as i64
+    jmp L_HS_HEAD
+L_HS_HEAD:
+    i = load i_slot+0 as i64
+    cond = uge i, 600
+    br cond -> L_HS_EXIT, L_HS_BODY
+L_HS_BODY:
+    !cond
+    !i
+    v = load ep+0 as i64
+    r = call @sa_std_quic_server_poll(v, 2)
+    !v
+    !r
+    v = load conn+0 as i64
+    r = call @sa_std_quic_conn_poll(v, 2)
+    !v
+    !r
+    v = load server+0 as i64
+    cond2 = eq v, 0
+    !v
+    br cond2 -> L_HS_ACCEPT, L_HS_SRV_POLL
+L_HS_ACCEPT:
+    !cond2
+    v = load ep+0 as i64
+    r = call @sa_std_quic_server_accept(v, &tmp)
+    !v
+    cond3 = eq r, 0
+    !r
+    br cond3 -> L_HS_GOT, L_HS_CHECK
+L_HS_GOT:
+    !cond3
+    v = load tmp+0 as i64
+    store server+0, v as i64
+    !v
+    jmp L_HS_CHECK
+L_HS_SRV_POLL:
+    !cond2
+    v = load server+0 as i64
+    r = call @sa_std_quic_conn_poll(v, 0)
+    !v
+    !r
+    jmp L_HS_CHECK
+L_HS_CHECK:
+    v = load conn+0 as i64
+    r = call @sa_std_quic_conn_handshake_completed(v, &tmp)
+    !v
+    !r
+    store tmp2+0, 0 as i64
+    v = load server+0 as i64
+    cond2 = eq v, 0
+    br cond2 -> L_HS_NO_SRV, L_HS_SRV_HS
+L_HS_NO_SRV:
+    !cond2
+    !v
+    jmp L_HS_EVAL
+L_HS_SRV_HS:
+    !cond2
+    r = call @sa_std_quic_conn_handshake_completed(v, &tmp2)
+    !v
+    !r
+    jmp L_HS_EVAL
+L_HS_EVAL:
+    x = load tmp+0 as u32
+    y = load tmp2+0 as u32
+    a = eq x, 1
+    b = eq y, 1
+    cond = and a, b
+    !a
+    !b
+    !x
+    !y
+    br cond -> L_HS_DONE, L_HS_NEXT
+L_HS_DONE:
+    !cond
+    store flag+0, 1 as i64
+    jmp L_HS_END
+L_HS_NEXT:
+    !cond
+    i = load i_slot+0 as i64
+    i2 = add i, 1
+    store i_slot+0, i2 as i64
+    !i2
+    !i
+    jmp L_HS_HEAD
+L_HS_EXIT:
+    !cond
+    !i
+    jmp L_HS_END
+L_HS_END:
+    v = load flag+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load conn+0 as i64
+    r = call @sa_std_quic_stream_open(v, &tmp)
+    !v
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    store sid+0, v as i64
+    !v
+    v = load conn+0 as i64
+    w = load sid+0 as i64
+    r = call @sa_std_quic_stream_write(v, w, &PING, 9, 1, &tmp)
+    !v
+    !w
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store i_slot+0, 0 as i64
+    store flag+0, 0 as i64
+    jmp L_SR_HEAD
+L_SR_HEAD:
+    i = load i_slot+0 as i64
+    cond = uge i, 600
+    br cond -> L_SR_EXIT, L_SR_BODY
+L_SR_BODY:
+    !cond
+    !i
+    v = load ep+0 as i64
+    r = call @sa_std_quic_server_poll(v, 2)
+    !v
+    !r
+    v = load conn+0 as i64
+    r = call @sa_std_quic_conn_poll(v, 2)
+    !v
+    !r
+    v = load server+0 as i64
+    r = call @sa_std_quic_conn_poll(v, 0)
+    !v
+    !r
+    v = load server+0 as i64
+    w = load sid+0 as i64
+    r = call @sa_std_quic_stream_read(v, w, &buf, 64, &tmp, &fin)
+    !v
+    !w
+    a = eq r, 0
+    !r
+    x = load tmp+0 as i64
+    b = eq x, 9
+    !x
+    y = load fin+0 as u32
+    c2 = eq y, 1
+    !y
+    cond = and a, b
+    cond = and cond, c2
+    !a
+    !b
+    !c2
+    br cond -> L_SR_BYTES, L_SR_NEXT
+L_SR_BYTES:
+    !cond
+    v = load buf+0 as u8
+    a = eq v, 112
+    !v
+    v = load buf+8 as u8
+    b = eq v, 99
+    !v
+    cond = and a, b
+    !a
+    !b
+    br cond -> L_SR_DONE, L_SR_NEXT
+L_SR_DONE:
+    !cond
+    store flag+0, 1 as i64
+    jmp L_SR_END
+L_SR_NEXT:
+    !cond
+    i = load i_slot+0 as i64
+    i2 = add i, 1
+    store i_slot+0, i2 as i64
+    !i2
+    !i
+    jmp L_SR_HEAD
+L_SR_EXIT:
+    !cond
+    !i
+    jmp L_SR_END
+L_SR_END:
+    v = load flag+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load server+0 as i64
+    w = load sid+0 as i64
+    r = call @sa_std_quic_stream_write(v, w, &PONG, 9, 1, &tmp)
+    !v
+    !w
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store i_slot+0, 0 as i64
+    store flag+0, 0 as i64
+    jmp L_CR_HEAD
+L_CR_HEAD:
+    i = load i_slot+0 as i64
+    cond = uge i, 600
+    br cond -> L_CR_EXIT, L_CR_BODY
+L_CR_BODY:
+    !cond
+    !i
+    v = load ep+0 as i64
+    r = call @sa_std_quic_server_poll(v, 2)
+    !v
+    !r
+    v = load server+0 as i64
+    r = call @sa_std_quic_conn_poll(v, 0)
+    !v
+    !r
+    v = load conn+0 as i64
+    r = call @sa_std_quic_conn_poll(v, 2)
+    !v
+    !r
+    v = load conn+0 as i64
+    w = load sid+0 as i64
+    r = call @sa_std_quic_stream_read(v, w, &buf, 64, &tmp, &fin)
+    !v
+    !w
+    a = eq r, 0
+    !r
+    x = load tmp+0 as i64
+    b = eq x, 9
+    !x
+    y = load fin+0 as u32
+    c2 = eq y, 1
+    !y
+    cond = and a, b
+    cond = and cond, c2
+    !a
+    !b
+    !c2
+    br cond -> L_CR_BYTES, L_CR_NEXT
+L_CR_BYTES:
+    !cond
+    v = load buf+0 as u8
+    a = eq v, 112
+    !v
+    v = load buf+8 as u8
+    b = eq v, 99
+    !v
+    cond = and a, b
+    !a
+    !b
+    br cond -> L_CR_DONE, L_CR_NEXT
+L_CR_DONE:
+    !cond
+    store flag+0, 1 as i64
+    jmp L_CR_END
+L_CR_NEXT:
+    !cond
+    i = load i_slot+0 as i64
+    i2 = add i, 1
+    store i_slot+0, i2 as i64
+    !i2
+    !i
+    jmp L_CR_HEAD
+L_CR_EXIT:
+    !cond
+    !i
+    jmp L_CR_END
+L_CR_END:
+    v = load flag+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load conn+0 as i64
+    r = call @sa_std_quic_conn_close(v)
+    !v
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load server+0 as i64
+    r = call @sa_std_quic_conn_close(v)
+    !v
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load ep+0 as i64
+    r = call @sa_std_quic_endpoint_destroy(v)
+    !v
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load cep+0 as i64
+    r = call @sa_std_quic_endpoint_destroy(v)
+    !v
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load ep+0 as i64
+    r = call @sa_std_quic_endpoint_destroy(v)
+    !v
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load conn+0 as i64
+    r = call @sa_std_quic_conn_close(v)
+    !v
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    !ep
+    !cep
+    !conn
+    !server
+    !sid
+    !tmp
+    !tmp2
+    !fin
+    !i_slot
+    !flag
+    !buf
+    done = eq cnt, 32
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+            cert key port (String.length cert) (String.length key) port
+            (String.length cert)
+        in
+        let m = Compile.load_source ~filename:"<qdynlb>" src in
+        ignore (Compile.verify m);
+        let static_asm = Emit_asm.emit_asm m in
+        check "quic dyn loopback static probe unchanged"
+          (not (Util.contains static_asm "sa_quic_state")
+           && Util.contains static_asm
+                "sa_std_quic_endpoint_create:\n    jmp .Lpf_ctor_rdi");
+        let dyn = Emit_asm.emit_asm ~link:Emit_asm.Dynamic m in
+        check "quic dyn loopback machine emitted"
+          (Util.contains dyn ".Lq_flush_writes:"
+           && Util.contains dyn "sa_quic_state: .skip 1736");
+        let (rc, out) =
+          assemble_and_run "qloopback" dyn "SA_QUIC_LIB_DIR="
+        in
+        report "quic dyn loopback handshake stream echo"
+          (rc = 0 && out = "ok\n")
+          (Printf.sprintf "rc=%d out=[%s] port=%d" rc out port)
+
+
+(* U6b HTTP/3 machine in dynamic ASM: session create/bind,
+   submit_request, server_next_request, request_field,
+   submit_response, response_status and stream_read loopback in
+   one SA program, plus bogus-handle codes and the out=null
+   stream_read rule (sci: -22 without consuming). *)
+let test_http3_dynamic_loopback () =
+  if not (Quic.supported ()) then
+    report "http3 dyn loopback" false "libraries missing"
+  else
+    match quic_cert_pair () with
+    | None -> report "http3 dyn loopback" false "cert gen failed"
+    | Some (cert, key) ->
+        let port = quic_free_port () in
+        let src =
+          Printf.sprintf
+            {|
+@const CERT = utf8:"%s"
+@const KEY = utf8:"%s"
+@const HOST = utf8:"127.0.0.1"
+@const SNI = utf8:"localhost"
+@const ALPN = utf8:"h3"
+@const METHOD = utf8:"GET"
+@const AUTH = utf8:"localhost"
+@const PATH = utf8:"/hello"
+@const BODY = utf8:"hello-h3"
+@const F_PATH = utf8:":path"
+@const F_METHOD = utf8:":method"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_std_quic_supported(&out: ptr) -> i32
+@extern sa_std_http3_supported(&out: ptr) -> i32
+@extern sa_std_quic_endpoint_create(&out_handle: ptr) -> i32
+@extern sa_std_quic_endpoint_destroy(endpoint: u64) -> i32
+@extern sa_std_quic_client_connect(endpoint: u64, &host: ptr, host_len: u64, port: u32, &server_name: ptr, server_name_len: u64, &ca_file: ptr, ca_file_len: u64, &alpn: ptr, alpn_len: u64, &out_conn: ptr) -> i32
+@extern sa_std_quic_server_listen(endpoint: u64, port: u32, &cert_file: ptr, cert_file_len: u64, &key_file: ptr, key_file_len: u64) -> i32
+@extern sa_std_quic_server_poll(endpoint: u64, timeout_ms: u32) -> i32
+@extern sa_std_quic_server_accept(endpoint: u64, &out_conn: ptr) -> i32
+@extern sa_std_quic_conn_poll(conn: u64, timeout_ms: u32) -> i32
+@extern sa_std_quic_conn_handshake_completed(conn: u64, &out_done: ptr) -> i32
+@extern sa_std_quic_conn_close(conn: u64) -> i32
+@extern sa_std_http3_session_create(&out_handle: ptr) -> i32
+@extern sa_std_http3_session_bind(session: u64, quic_conn: u64) -> i32
+@extern sa_std_http3_session_destroy(session: u64) -> i32
+@extern sa_std_http3_submit_request(session: u64, &method: ptr, method_len: u64, &authority: ptr, authority_len: u64, &path: ptr, path_len: u64, &body: ptr, body_len: u64, &out_stream_id: ptr) -> i32
+@extern sa_std_http3_server_next_request(session: u64, &out_stream_id: ptr) -> i32
+@extern sa_std_http3_request_field(session: u64, stream_id: i64, &name: ptr, name_len: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32
+@extern sa_std_http3_submit_response(session: u64, stream_id: i64, status: u32, &body: ptr, body_len: u64) -> i32
+@extern sa_std_http3_response_status(session: u64, stream_id: i64, &out_status: ptr) -> i32
+@extern sa_std_http3_stream_read(session: u64, stream_id: i64, out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@pump(ep: u64, conn: u64, server_slot: ptr) -> i64:
+L_ENTRY:
+    tmp = alloc 8
+    r = call @sa_std_quic_server_poll(ep, 2)
+    !r
+    r = call @sa_std_quic_conn_poll(conn, 2)
+    !r
+    v = load server_slot+0 as i64
+    c = eq v, 0
+    br c -> L_ACC, L_SRV
+L_ACC:
+    !c
+    !v
+    r = call @sa_std_quic_server_accept(ep, &tmp)
+    c2 = eq r, 0
+    !r
+    br c2 -> L_GOT, L_DONE
+L_GOT:
+    !c2
+    v = load tmp+0 as i64
+    store server_slot+0, v as i64
+    !v
+    jmp L_DONE
+L_SRV:
+    !c
+    r = call @sa_std_quic_conn_poll(v, 0)
+    !v
+    !r
+    jmp L_DONE
+L_DONE:
+    !tmp
+    !ep
+    !conn
+    !server_slot
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    ep = alloc 8
+    cep = alloc 8
+    conn = alloc 8
+    server = alloc 8
+    csess = alloc 8
+    ssess = alloc 8
+    sid = alloc 8
+    req_sid = alloc 8
+    tmp = alloc 8
+    tmp2 = alloc 8
+    fin = alloc 8
+    i_slot = alloc 8
+    flag = alloc 8
+    buf = alloc 64
+    store server+0, 0 as i64
+    r = call @sa_std_quic_supported(&tmp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_http3_supported(&tmp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_http3_session_destroy(5)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_http3_session_bind(0, 5)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_http3_submit_request(5, &METHOD, 3, &AUTH, 9, &PATH, 6, &BODY, 0, &tmp)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_quic_endpoint_create(&tmp)
+    !r
+    v = load tmp+0 as i64
+    store ep+0, v as i64
+    !v
+    r = call @sa_std_quic_endpoint_create(&tmp)
+    !r
+    v = load tmp+0 as i64
+    store cep+0, v as i64
+    !v
+    v = load ep+0 as i64
+    r = call @sa_std_quic_server_listen(v, %d, &CERT, %d, &KEY, %d)
+    !v
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load cep+0 as i64
+    r = call @sa_std_quic_client_connect(v, &HOST, 9, %d, &SNI, 9, &CERT, %d, &ALPN, 2, &tmp)
+    !v
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    store conn+0, v as i64
+    !v
+    store i_slot+0, 0 as i64
+    store flag+0, 0 as i64
+    jmp L_HS_HEAD
+L_HS_HEAD:
+    i = load i_slot+0 as i64
+    cond = uge i, 600
+    br cond -> L_HS_EXIT, L_HS_BODY
+L_HS_BODY:
+    !cond
+    !i
+    a = load ep+0 as i64
+    b = load conn+0 as i64
+    r = call @pump(a, b, &server)
+    !a
+    !b
+    !r
+    v = load conn+0 as i64
+    r = call @sa_std_quic_conn_handshake_completed(v, &tmp)
+    !v
+    !r
+    store tmp2+0, 0 as i64
+    v = load server+0 as i64
+    cond2 = eq v, 0
+    br cond2 -> L_HS_NO_SRV, L_HS_SRV
+L_HS_NO_SRV:
+    !cond2
+    !v
+    jmp L_HS_EVAL
+L_HS_SRV:
+    !cond2
+    r = call @sa_std_quic_conn_handshake_completed(v, &tmp2)
+    !v
+    !r
+    jmp L_HS_EVAL
+L_HS_EVAL:
+    x = load tmp+0 as u32
+    y = load tmp2+0 as u32
+    a = eq x, 1
+    b = eq y, 1
+    cond = and a, b
+    !a
+    !b
+    !x
+    !y
+    br cond -> L_HS_DONE, L_HS_NEXT
+L_HS_DONE:
+    !cond
+    store flag+0, 1 as i64
+    jmp L_HS_END
+L_HS_NEXT:
+    !cond
+    i = load i_slot+0 as i64
+    i2 = add i, 1
+    store i_slot+0, i2 as i64
+    !i2
+    !i
+    jmp L_HS_HEAD
+L_HS_EXIT:
+    !cond
+    !i
+    jmp L_HS_END
+L_HS_END:
+    v = load flag+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_http3_session_create(&tmp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    c = ne v, 0
+    cnt = add cnt, c
+    !c
+    store csess+0, v as i64
+    !v
+    r = call @sa_std_http3_session_create(&tmp)
+    !r
+    v = load tmp+0 as i64
+    store ssess+0, v as i64
+    !v
+    a = load csess+0 as i64
+    b = load conn+0 as i64
+    r = call @sa_std_http3_session_bind(a, b)
+    !a
+    !b
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    a = load ssess+0 as i64
+    b = load server+0 as i64
+    r = call @sa_std_http3_session_bind(a, b)
+    !a
+    !b
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    a = load csess+0 as i64
+    b = load conn+0 as i64
+    r = call @sa_std_http3_session_bind(a, b)
+    !a
+    !b
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    store i_slot+0, 0 as i64
+    jmp L_PUMP_HEAD
+L_PUMP_HEAD:
+    i = load i_slot+0 as i64
+    cond = uge i, 20
+    br cond -> L_PUMP_EXIT, L_PUMP_BODY
+L_PUMP_BODY:
+    !cond
+    a = load ep+0 as i64
+    b = load conn+0 as i64
+    r = call @pump(a, b, &server)
+    !a
+    !b
+    !r
+    i2 = add i, 1
+    store i_slot+0, i2 as i64
+    !i2
+    !i
+    jmp L_PUMP_HEAD
+L_PUMP_EXIT:
+    !cond
+    !i
+    a = load csess+0 as i64
+    r = call @sa_std_http3_submit_request(a, &METHOD, 3, &AUTH, 9, &PATH, 6, &BODY, 0, &tmp)
+    !a
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    store sid+0, v as i64
+    !v
+    a = load csess+0 as i64
+    r = call @sa_std_http3_server_next_request(a, &tmp)
+    !a
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    store i_slot+0, 0 as i64
+    store flag+0, 0 as i64
+    jmp L_REQ_HEAD
+L_REQ_HEAD:
+    i = load i_slot+0 as i64
+    cond = uge i, 600
+    br cond -> L_REQ_EXIT, L_REQ_BODY
+L_REQ_BODY:
+    !cond
+    !i
+    a = load ep+0 as i64
+    b = load conn+0 as i64
+    r = call @pump(a, b, &server)
+    !a
+    !b
+    !r
+    a = load ssess+0 as i64
+    r = call @sa_std_http3_server_next_request(a, &tmp)
+    !a
+    cond2 = eq r, 0
+    !r
+    br cond2 -> L_REQ_GOT, L_REQ_NEXT
+L_REQ_GOT:
+    !cond2
+    v = load tmp+0 as i64
+    store req_sid+0, v as i64
+    !v
+    store flag+0, 1 as i64
+    jmp L_REQ_END
+L_REQ_NEXT:
+    !cond2
+    i = load i_slot+0 as i64
+    i2 = add i, 1
+    store i_slot+0, i2 as i64
+    !i2
+    !i
+    jmp L_REQ_HEAD
+L_REQ_EXIT:
+    !cond
+    !i
+    jmp L_REQ_END
+L_REQ_END:
+    v = load flag+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    a = load ssess+0 as i64
+    b = load req_sid+0 as i64
+    r = call @sa_std_http3_request_field(a, b, &F_PATH, 5, &buf, 64, &tmp)
+    !a
+    !b
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load tmp+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as u8
+    c = call @chk(v, 47)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+5 as u8
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    !v
+    a = load ssess+0 as i64
+    b = load req_sid+0 as i64
+    r = call @sa_std_http3_request_field(a, b, &F_METHOD, 7, &buf, 64, &tmp)
+    !a
+    !b
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @chk(v, 71)
+    cnt = add cnt, c
+    !c
+    !v
+    a = load ssess+0 as i64
+    b = load req_sid+0 as i64
+    r = call @sa_std_http3_submit_response(a, b, 200, &BODY, 8)
+    !a
+    !b
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store i_slot+0, 0 as i64
+    store flag+0, 0 as i64
+    jmp L_ST_HEAD
+L_ST_HEAD:
+    i = load i_slot+0 as i64
+    cond = uge i, 600
+    br cond -> L_ST_EXIT, L_ST_BODY
+L_ST_BODY:
+    !cond
+    !i
+    a = load ep+0 as i64
+    b = load conn+0 as i64
+    r = call @pump(a, b, &server)
+    !a
+    !b
+    !r
+    a = load csess+0 as i64
+    b = load sid+0 as i64
+    r = call @sa_std_http3_response_status(a, b, &tmp)
+    !a
+    !b
+    cond2 = eq r, 0
+    !r
+    br cond2 -> L_ST_GOT, L_ST_NEXT
+L_ST_GOT:
+    !cond2
+    v = load tmp+0 as u32
+    c2 = eq v, 200
+    !v
+    br c2 -> L_ST_DONE, L_ST_NEXT2
+L_ST_DONE:
+    !c2
+    store flag+0, 1 as i64
+    jmp L_ST_END
+L_ST_NEXT2:
+    !c2
+    jmp L_ST_NEXT
+L_ST_NEXT:
+    !cond2
+    i = load i_slot+0 as i64
+    i2 = add i, 1
+    store i_slot+0, i2 as i64
+    !i2
+    !i
+    jmp L_ST_HEAD
+L_ST_EXIT:
+    !cond
+    !i
+    jmp L_ST_END
+L_ST_END:
+    v = load flag+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store i_slot+0, 0 as i64
+    store flag+0, 0 as i64
+    jmp L_BD_HEAD
+L_BD_HEAD:
+    i = load i_slot+0 as i64
+    cond = uge i, 600
+    br cond -> L_BD_EXIT, L_BD_BODY
+L_BD_BODY:
+    !cond
+    !i
+    a = load ep+0 as i64
+    b = load conn+0 as i64
+    r = call @pump(a, b, &server)
+    !a
+    !b
+    !r
+    a = load csess+0 as i64
+    b = load sid+0 as i64
+    r = call @sa_std_http3_stream_read(a, b, 0, 64, &tmp, &fin)
+    !a
+    !b
+    cond2 = eq r, -22
+    !r
+    br cond2 -> L_BD_NULL_OK, L_BD_NEXT
+L_BD_NULL_OK:
+    !cond2
+    v = load tmp+0 as i64
+    c2 = eq v, 0
+    !v
+    br c2 -> L_BD_READ, L_BD_NEXT2
+L_BD_READ:
+    !c2
+    a = load csess+0 as i64
+    b = load sid+0 as i64
+    r = call @sa_std_http3_stream_read(a, b, buf, 64, &tmp, &fin)
+    !a
+    !b
+    c2 = eq r, 0
+    !r
+    br c2 -> L_BD_BYTES, L_BD_NEXT2
+L_BD_BYTES:
+    !c2
+    v = load tmp+0 as i64
+    c2 = eq v, 8
+    !v
+    br c2 -> L_BD_FIN, L_BD_NEXT2
+L_BD_FIN:
+    !c2
+    v = load fin+0 as u32
+    c2 = eq v, 1
+    !v
+    br c2 -> L_BD_CHK, L_BD_NEXT2
+L_BD_CHK:
+    !c2
+    v = load buf+0 as u8
+    c2 = eq v, 104
+    !v
+    br c2 -> L_BD_DONE, L_BD_NEXT2
+L_BD_DONE:
+    !c2
+    store flag+0, 1 as i64
+    jmp L_BD_END
+L_BD_NEXT2:
+    !c2
+    jmp L_BD_NEXT
+L_BD_NEXT:
+    !cond2
+    i = load i_slot+0 as i64
+    i2 = add i, 1
+    store i_slot+0, i2 as i64
+    !i2
+    !i
+    jmp L_BD_HEAD
+L_BD_EXIT:
+    !cond
+    !i
+    jmp L_BD_END
+L_BD_END:
+    v = load flag+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    a = load csess+0 as i64
+    r = call @sa_std_http3_session_destroy(a)
+    !a
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    a = load csess+0 as i64
+    r = call @sa_std_http3_session_destroy(a)
+    !a
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    a = load ssess+0 as i64
+    r = call @sa_std_http3_session_destroy(a)
+    !a
+    !r
+    v = load conn+0 as i64
+    r = call @sa_std_quic_conn_close(v)
+    !v
+    !r
+    v = load server+0 as i64
+    r = call @sa_std_quic_conn_close(v)
+    !v
+    !r
+    v = load ep+0 as i64
+    r = call @sa_std_quic_endpoint_destroy(v)
+    !v
+    !r
+    v = load cep+0 as i64
+    r = call @sa_std_quic_endpoint_destroy(v)
+    !v
+    !r
+    !ep
+    !cep
+    !conn
+    !server
+    !csess
+    !ssess
+    !sid
+    !req_sid
+    !tmp
+    !tmp2
+    !fin
+    !i_slot
+    !flag
+    !buf
+    done = eq cnt, 30
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+            cert key port (String.length cert) (String.length key) port
+            (String.length cert)
+        in
+        let m = Compile.load_source ~filename:"<h3dynlb>" src in
+        ignore (Compile.verify m);
+        let static_asm = Emit_asm.emit_asm m in
+        check "http3 dyn loopback static probe unchanged"
+          (not (Util.contains static_asm "sa_quic_state"));
+        let dyn = Emit_asm.emit_asm ~link:Emit_asm.Dynamic m in
+        check "http3 dyn loopback machine emitted"
+          (Util.contains dyn ".Lh3_write_step:"
+           && Util.contains dyn "sa_std_http3_submit_request:");
+        let dir = Filename.temp_file "h3dynlb" "" in
+        Sys.remove dir;
+        Unix.mkdir dir 0o700;
+        let spath = Filename.concat dir "prog.s" in
+        let oc = open_out spath in
+        output_string oc dyn;
+        close_out oc;
+        let rc =
+          Sys.command
+            (Printf.sprintf
+               "as -o %s %s && ld -pie --dynamic-linker /lib64/ld-linux-x86-64.so.2 -o %s %s -lc && SA_QUIC_LIB_DIR= timeout 30 %s > %s 2>%s"
+               (Filename.quote (Filename.concat dir "prog.o"))
+               (Filename.quote spath)
+               (Filename.quote (Filename.concat dir "prog"))
+               (Filename.quote (Filename.concat dir "prog.o"))
+               (Filename.quote (Filename.concat dir "prog"))
+               (Filename.quote (Filename.concat dir "out.txt"))
+               (Filename.quote (Filename.concat dir "err.txt")))
+        in
+        let out =
+          try
+            let ic = open_in (Filename.concat dir "out.txt") in
+            let b = really_input_string ic (in_channel_length ic) in
+            close_in ic; b
+          with _ -> ""
+        in
+        report "http3 dyn loopback request response body"
+          (rc = 0 && out = "ok\n")
+          (Printf.sprintf "rc=%d out=[%s] port=%d" rc out port)
+
+
+(* Fn-size guard sci policy (komodo relay 60217): warn >2000,
+   error >5000, no disable switch.  Arena exhaustion must print a
+   diagnostic to stderr instead of silently exiting 235. *)
+let test_fn_size_and_oom () =
+  check_int "fn-size default warn 2000" 2000 Compile.default_fn_size_warn;
+  check_int "fn-size default error 5000" 5000 Compile.default_fn_size_limit;
+  check "fn-size warn 0 rejected"
+    (try Compile.set_fn_size_warn 0; false
+     with Invalid_argument _ -> true);
+  check "fn-size error 0 rejected (no disable)"
+    (try Compile.set_fn_size_limit 0; false
+     with Invalid_argument _ -> true);
+  let chain n =
+    let b = Buffer.create (n * 20) in
+    Buffer.add_string b
+      "@main() -> i32:\nL_ENTRY:\n    x = 0 as i64\n";
+    for _ = 1 to n do
+      Buffer.add_string b "    x = add x, 1\n"
+    done;
+    Buffer.add_string b "    !x\n    return 0\n";
+    Buffer.contents b
+  in
+  expect_ok "fn-size warn band verifies (2100 chain)" (chain 2100);
+  expect_trap "fn-size error band rejected (5100 chain)" (chain 5100)
+    Trap.Fn_size_limit_exceeded;
+  (try
+     let src =
+       prog
+         "@main() -> i32:\n\
+          L_ENTRY:\n\
+          \    p = arena_alloc 536870912\n\
+          \    store p+0, 1 as u64\n\
+          \    !p\n\
+          \    return 0\n"
+     in
+     let m = Compile.load_source ~filename:"<oom>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     check "oom diagnostic emitted" (Util.contains asm ".Lsa_oom_die");
+     let dir =
+       let b = Filename.temp_file "oomasm" "" in
+       (try Sys.remove b with _ -> ());
+       Unix.mkdir b 0o755;
+       b
+     in
+     let spath = Filename.concat dir "oom.s" in
+     let opath = Filename.concat dir "oom.o" in
+     let bpath = Filename.concat dir "oom" in
+     let oc = open_out spath in
+     output_string oc asm;
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+     in
+     if build <> 0 then report "arena oom asm" false "as/ld failed"
+     else begin
+       let errpath = Filename.concat dir "err.txt" in
+       let codepath = Filename.concat dir "code.txt" in
+       ignore
+         (Sys.command
+            (Printf.sprintf "%s 2> %s; echo $? > %s"
+               (Filename.quote bpath) (Filename.quote errpath)
+               (Filename.quote codepath)));
+       let read_all p =
+         let ic = open_in p in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       in
+       let err = read_all errpath in
+       let code = String.trim (read_all codepath) in
+       report "arena oom asm diagnostic + exit 235"
+         (code = "235" && Util.contains err "out of memory"
+          && Util.contains err "arena exhausted")
+         (Printf.sprintf "code=%s err=[%s]" code err)
+     end
+   with e -> report "arena oom asm" false (Printexc.to_string e))
 
 let () =
   test_tui_pty ();
@@ -24715,6 +27178,8 @@ let () =
   test_ssh_s4c ();
   test_ssh_fallback ();
   test_ssh_flood ();
+  test_ssh_deadline ();
+  test_ssh_window ();
   test_dtls_core ();
   test_dtls_server "";
   test_dtls_server "ECDHE-RSA-AES256-GCM-SHA384";
@@ -24787,5 +27252,8 @@ let () =
   test_http3_loopback ();
   test_dynamic_link ();
   test_quic_dynamic_loader ();
+  test_quic_dynamic_loopback ();
+  test_http3_dynamic_loopback ();
+  test_fn_size_and_oom ();
   Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed !skipped;
   if !failed > 0 then exit 1

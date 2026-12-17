@@ -12,3 +12,4 @@
 !test/fixtures/*.sab
 !tools/wasm_run.mjs
 !tools/wasm_net_host.mjs
+bear_sysfile_test.txt
