@@ -10,3 +10,4 @@
 *.ll
 *.sab
 !test/fixtures/*.sab
+!tools/wasm_run.mjs

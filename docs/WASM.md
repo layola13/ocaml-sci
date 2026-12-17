@@ -1,0 +1,54 @@
+# WASM 后端（xiaohuoche-wasm 分支，单元 1）
+
+`sa build-wasm prog.sa -o prog.wasm` 直接把 SA IR 发射为
+WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
+裁判参照：sci（Zig）`src/emit_wasm/{encoder,sections,opcodes}.zig`
+的 section id / opcode 编号；sci 自身 build-wasm 走 LLVM 或 C
+回退路线，本工程直接发码。
+
+## 值模型
+
+- 每个 SA 寄存器 = 一个 wasm local。整数/ptr/blob 为 i64
+  （地址在访存时 wrap 成 i32，模块保持 wasm32），f32/f64
+  寄存器为 f32/f64 local；比较结果为 i64 的 0/1。
+- 函数结果同此映射：i32/u32 等结果以 i64 返回（JS 侧 BigInt），
+  void 无结果。`@main` 与 `@export` 函数导出，内存导出为 `memory`。
+- `@extern` 从 `env` 模块导入同名函数；指针/i64 跨界为 BigInt。
+  `tools/wasm_run.mjs` 是 Node 宿主示例（提供 `sa_print_bytes`）。
+
+## 内存与控制流
+
+- `@const` 字节放在 offset 1024 起的 active data segment
+  （utf8/hex/struct/repeat；vtable 槽存被调函数 index 的 i64）。
+- `alloc`/`stack_alloc` 由可变 i64 heap global bump 分配，
+  不足时 `memory.grow`；本单元 `release` 为 no-op（只分配不回收）。
+- 标签/跳转是任意 CFG，降为 dispatch loop（pc local + br_table
+  分发到逐标签 block），referee 接受的标签图都如实发射。
+- `call_indirect` 经 funcref 表（表 index = 函数 index，
+  定义函数排在导入之后）。
+
+## 已覆盖指令
+
+alloc/stack_alloc、load/store（各宽度符号/零扩展）、原子
+load/store/cmpxchg/rmw（单线程降级）、fence、borrow/move/release/
+assign/raw_cast/assume_*/transfer、整数与浮点 op 全族（除 v128 与
+ctsel）、ptr_add、jmp/br/br_null、call/call_indirect、return/
+early_return、panic/panic_msg（unreachable）、memcpy/memmove/
+memset（memory.copy/fill）。
+
+## 响亮报错（未覆盖，不静默误编译）
+
+- fallible `try`、native 逃逸、va_*、rdtsc、v128/ctsel op、
+  文本字面量值；
+- `@sys_exit` 调用（与 sci build-wasm 一致，报 UnsupportedSysExit）。
+
+## 验证
+
+```bash
+dune build -j 2
+./_build/default/test/test_wasm.exe          # 结构测试 9 项
+for e in hello fib vtable loop_mem; do
+  ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
+  node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
+done
+```

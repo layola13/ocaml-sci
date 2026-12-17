@@ -1,0 +1,68 @@
+// loop + alloc + memcpy/memset probe (wasm unit 1): sum of squares 0..9 == 285
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 128
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, 10
+    br done -> L_SUM, L_BODY
+L_BODY:
+    !done
+    off = mul i, 8
+    cell = ptr_add buf, off
+    !off
+    sq = mul i, i
+    store cell+0, sq as i64
+    !sq
+    !cell
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_SUM:
+    !done
+    !i
+    dst = alloc 128
+    memcpy dst, buf, 80
+    memset buf, 0, 80
+    j = 0
+    acc = 0
+    jmp L_SLOOP
+L_SLOOP:
+    sdone = sge j, 10
+    br sdone -> L_CHECK, L_SBODY
+L_SBODY:
+    !sdone
+    soff = mul j, 8
+    scell = ptr_add dst, soff
+    !soff
+    v = load scell+0 as i64
+    !scell
+    acc2 = add acc, v
+    !acc
+    !v
+    acc = acc2
+    j2 = add j, 1
+    !j
+    j = j2
+    jmp L_SLOOP
+L_CHECK:
+    !sdone
+    !j
+    !buf
+    !dst
+    ok = eq acc, 285
+    !acc
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
