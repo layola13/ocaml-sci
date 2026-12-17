@@ -23022,6 +23022,260 @@ let test_emit_c () =
     (prelude
      ^ "@main() -> i32:\nL_E:\n    p = alloc 8\n\n        \    store p+0, 255 as u8\n    b = load p+0 as i8\n\n        \    s = sext b as i64\n    ok1 = eq s, -1\n\n        \    big = 511 as u64\n    t1 = trunc big as u8\n\n        \    ok2 = eq t1, 255\n    t2 = trunc big as i8\n\n        \    ok3 = eq t2, -1\n    s2 = sext big as i8\n\n        \    ok4 = eq s2, -1\n\n        \    !p\n    !b\n    !s\n    !big\n    !t1\n    !t2\n    !s2\n\n        \    br ok1 -> L_A, L_N\n\n        L_A:\n    !ok1\n    br ok2 -> L_B, L_N2\n\n        L_B:\n    !ok2\n    br ok3 -> L_C, L_N3\n\n        L_C:\n    !ok3\n    br ok4 -> L_Y, L_N4\n\n        L_Y:\n    !ok4\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\n        L_N:\n    !ok1\n    !ok2\n    !ok3\n    !ok4\n    return 1\n\n        L_N2:\n    !ok2\n    !ok3\n    !ok4\n    return 1\n\n        L_N3:\n    !ok3\n    !ok4\n    return 1\n\n        L_N4:\n    !ok4\n    return 1\n")
     0 "ok\n";
+  (* atomic min/max/umin/umax rmw: interpreter compares the full
+     64-bit operand against the ty-extended current value (operand is
+     not truncated to ty first), dst is the old ty-extended value.
+     The narrow cases pin that: i32 cell 10 min 4294967301 stays 10,
+     i32 cell -1 max 5 becomes 5 with old -1. *)
+  let atomic_minmax_src =
+    "@main() -> i32:\n\
+     L_E:\n\
+         p = alloc 64\n\
+         store p+0, 10 as i64\n\
+         o1 = atomic_rmw_min p+0, 4 as i64\n\
+         v1 = load p+0 as i64\n\
+         ok1 = eq o1, 10\n\
+         ok2 = eq v1, 4\n\
+         o2 = atomic_rmw_max p+0, 9 as i64\n\
+         v2 = load p+0 as i64\n\
+         ok3 = eq o2, 4\n\
+         ok4 = eq v2, 9\n\
+         store p+8, -1 as i64\n\
+         o3 = atomic_rmw_umin p+8, 5 as u64\n\
+         v3 = load p+8 as i64\n\
+         ok5 = eq o3, -1\n\
+         ok6 = eq v3, 5\n\
+         o4 = atomic_rmw_umax p+8, -2 as u64\n\
+         v4 = load p+8 as i64\n\
+         ok7 = eq o4, 5\n\
+         ok8 = eq v4, -2\n\
+         store p+16, -3 as i64\n\
+         o5 = atomic_rmw_min p+16, -7 as i64\n\
+         v5 = load p+16 as i64\n\
+         ok9 = eq o5, -3\n\
+         ok10 = eq v5, -7\n\
+         store p+24, 10 as i32\n\
+         o6 = atomic_rmw_min p+24, 4294967301 as i32\n\
+         v6 = load p+24 as i32\n\
+         ok11 = eq o6, 10\n\
+         ok12 = eq v6, 10\n\
+         store p+32, 10 as u32\n\
+         o7 = atomic_rmw_umin p+32, 4294967301 as u32\n\
+         v7 = load p+32 as u32\n\
+         ok13 = eq o7, 10\n\
+         ok14 = eq v7, 10\n\
+         store p+40, -1 as i32\n\
+         o8 = atomic_rmw_max p+40, 5 as i32\n\
+         v8 = load p+40 as i32\n\
+         ok15 = eq o8, -1\n\
+         ok16 = eq v8, 5\n\
+         s1 = add ok1, ok2\n\
+         s2 = add ok3, ok4\n\
+         s3 = add ok5, ok6\n\
+         s4 = add ok7, ok8\n\
+         s5 = add ok9, ok10\n\
+         s6 = add ok11, ok12\n\
+         s7 = add ok13, ok14\n\
+         s8 = add ok15, ok16\n\
+         t1 = add s1, s2\n\
+         t2 = add s3, s4\n\
+         t3 = add s5, s6\n\
+         t4 = add s7, s8\n\
+         u1 = add t1, t2\n\
+         u2 = add t3, t4\n\
+         tot = add u1, u2\n\
+         ok = eq tot, 16\n\
+         !p\n\
+         !o1\n\
+         !v1\n\
+         !o2\n\
+         !v2\n\
+         !o3\n\
+         !v3\n\
+         !o4\n\
+         !v4\n\
+         !o5\n\
+         !v5\n\
+         !o6\n\
+         !v6\n\
+         !o7\n\
+         !v7\n\
+         !o8\n\
+         !v8\n\
+         !ok1\n\
+         !ok2\n\
+         !ok3\n\
+         !ok4\n\
+         !ok5\n\
+         !ok6\n\
+         !ok7\n\
+         !ok8\n\
+         !ok9\n\
+         !ok10\n\
+         !ok11\n\
+         !ok12\n\
+         !ok13\n\
+         !ok14\n\
+         !ok15\n\
+         !ok16\n\
+         !s1\n\
+         !s2\n\
+         !s3\n\
+         !s4\n\
+         !s5\n\
+         !s6\n\
+         !s7\n\
+         !s8\n\
+         !t1\n\
+         !t2\n\
+         !t3\n\
+         !t4\n\
+         !u1\n\
+         !u2\n\
+         !tot\n\
+         br ok -> L_Y, L_N\n\
+     L_Y:\n\
+         !ok\n\
+         call @sa_print_bytes(&OK_MSG, 3)\n\
+         return 0\n\
+     L_N:\n\
+         !ok\n\
+         return 1\n"
+  in
+  run_case "atomic_minmax" (prelude ^ atomic_minmax_src) 0 "ok\n";
+  (* atomic ordering words: functional differential; the generated-C
+     text check below pins the __ATOMIC_* mapping itself *)
+  let atomic_ordering_src =
+    "@main() -> i32:\n\
+     L_E:\n\
+         p = alloc 64\n\
+         atomic_store p+0, 41 as i64 release\n\
+         v1 = atomic_load p+0 as i64 acquire\n\
+         o1 = atomic_rmw_add p+0, 1 as i64 acq_rel\n\
+         fence acquire\n\
+         fence\n\
+         fence relaxed\n\
+         old, okv = cmpxchg p+0, 42, 43 as i64 acq_rel acquire\n\
+         v2 = atomic_load p+0 as i64 relaxed\n\
+         atomic_store p+8, 7 as i64 seq_cst\n\
+         v3 = atomic_load p+8 as i64 seq_cst\n\
+         o2 = atomic_rmw_xchg p+8, 8 as i64 relaxed\n\
+         v4 = atomic_load p+8 as i64 acquire\n\
+         ok1 = eq v1, 41\n\
+         ok2 = eq o1, 41\n\
+         ok3 = eq old, 42\n\
+         ok4 = eq okv, 1\n\
+         ok5 = eq v2, 43\n\
+         ok6 = eq v3, 7\n\
+         ok7 = eq o2, 7\n\
+         ok8 = eq v4, 8\n\
+         s1 = add ok1, ok2\n\
+         s2 = add ok3, ok4\n\
+         s3 = add ok5, ok6\n\
+         s4 = add ok7, ok8\n\
+         t1 = add s1, s2\n\
+         t2 = add s3, s4\n\
+         tot = add t1, t2\n\
+         ok = eq tot, 8\n\
+         !p\n\
+         !v1\n\
+         !o1\n\
+         !old\n\
+         !okv\n\
+         !v2\n\
+         !v3\n\
+         !o2\n\
+         !v4\n\
+         !ok1\n\
+         !ok2\n\
+         !ok3\n\
+         !ok4\n\
+         !ok5\n\
+         !ok6\n\
+         !ok7\n\
+         !ok8\n\
+         !s1\n\
+         !s2\n\
+         !s3\n\
+         !s4\n\
+         !t1\n\
+         !t2\n\
+         !tot\n\
+         br ok -> L_Y, L_N\n\
+     L_Y:\n\
+         !ok\n\
+         call @sa_print_bytes(&OK_MSG, 3)\n\
+         return 0\n\
+     L_N:\n\
+         !ok\n\
+         return 1\n"
+  in
+  run_case "atomic_ordering" (prelude ^ atomic_ordering_src) 0 "ok\n";
+  (* C has no release/acq_rel load or acquire/acq_rel store; the SA
+     surface allows them (flattener/referee do not reject), so emit_c
+     strengthens those to seq_cst instead of emitting an invalid
+     memory model *)
+  let atomic_strengthen_src =
+    "@main() -> i32:\n\
+     L_E:\n\
+         p = alloc 64\n\
+         atomic_store p+0, 41 as i64 acquire\n\
+         v1 = atomic_load p+0 as i64 release\n\
+         atomic_store p+8, 42 as i64 acq_rel\n\
+         v2 = atomic_load p+8 as i64 acq_rel\n\
+         ok1 = eq v1, 41\n\
+         ok2 = eq v2, 42\n\
+         ok = add ok1, ok2\n\
+         ok3 = eq ok, 2\n\
+         !p\n\
+         !v1\n\
+         !v2\n\
+         !ok1\n\
+         !ok2\n\
+         !ok\n\
+         br ok3 -> L_Y, L_N\n\
+     L_Y:\n\
+         !ok3\n\
+         call @sa_print_bytes(&OK_MSG, 3)\n\
+         return 0\n\
+     L_N:\n\
+         !ok3\n\
+         return 1\n"
+  in
+  run_case "atomic_ordering_strengthen"
+    (prelude ^ atomic_strengthen_src) 0 "ok\n";
+  let contains hay needle =
+    let lh = String.length hay and ln = String.length needle in
+    let rec go i =
+      i + ln <= lh && (String.sub hay i ln = needle || go (i + 1))
+    in
+    ln = 0 || go 0
+  in
+  let emit_src src =
+    let m = Compile.load_source ~filename:"<c-test>" src in
+    ignore (Compile.verify m);
+    Emit_c.emit_c m
+  in
+  let ord_c = emit_src (prelude ^ atomic_ordering_src) in
+  check "emit_c atomic ordering words"
+    (contains ord_c "__atomic_load_n"
+     && contains ord_c "__atomic_store_n"
+     && contains ord_c "__ATOMIC_RELAXED"
+     && contains ord_c "__ATOMIC_ACQUIRE"
+     && contains ord_c "__ATOMIC_RELEASE"
+     && contains ord_c "__ATOMIC_ACQ_REL"
+     && contains ord_c "__ATOMIC_SEQ_CST"
+     && contains ord_c "__atomic_thread_fence(__ATOMIC_ACQUIRE)"
+     && contains ord_c "__atomic_thread_fence(__ATOMIC_RELAXED)"
+     && contains ord_c "__ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE");
+  let str_c = emit_src (prelude ^ atomic_strengthen_src) in
+  check "emit_c atomic ordering strengthen"
+    (contains str_c "__atomic_load_n"
+     && contains str_c "__atomic_store_n"
+     && contains str_c "__ATOMIC_SEQ_CST"
+     && not (contains str_c "__ATOMIC_RELEASE")
+     && not (contains str_c "__ATOMIC_ACQUIRE")
+     && not (contains str_c "__ATOMIC_ACQ_REL"));
   (* unsupported instruction must fail loudly, never silently emit *)
   let loud =
     try
