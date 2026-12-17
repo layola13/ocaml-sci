@@ -248,7 +248,7 @@ let emit_c (m : module_) : string =
          | "sa_print_bytes" | "sys_print" ->
              emit
                (Printf.sprintf
-                  "static void %s(void *msg, uint64_t len) { fwrite(msg, 1, (size_t)len, stdout); fflush(stdout); }"
+                  "static void %s(void *msg, uint64_t len) { fwrite(msg, 1, (int64_t)len > 0 ? (size_t)len : 0, stdout); fflush(stdout); }"
                   (sanitize s.fname))
          | "sys_exit" | "sa_sys_exit" ->
              emit
@@ -336,9 +336,9 @@ static __attribute__((unused)) int32_t sa_fmt_free(uint64_t h) {
   if (sa_fmt_valid(h)) { free(sa_fmt_bufs[h - 1]); sa_fmt_bufs[h - 1] = 0; sa_fmt_lens[h - 1] = 0; }
   return 0;
 }
-static __attribute__((unused)) int32_t sa_fmt_into(const char *data, uint64_t len, void *out, uint64_t cap, void *out_len) {
+static __attribute__((unused)) int32_t sa_fmt_into(const char *data, uint64_t len, void *out, int64_t cap, void *out_len) {
   if (out_len) *(uint64_t *)out_len = len;
-  uint64_t n = cap < len ? cap : len;
+  uint64_t n = cap <= 0 ? 0 : ((uint64_t)cap < len ? (uint64_t)cap : len);
   if (out && n) memcpy(out, data, (size_t)n);
   return 0;
 }
@@ -362,7 +362,7 @@ static __attribute__((unused)) uint64_t sa_fmt_f64_handle(double v, int64_t prec
   free(text);
   return h;
 }
-static __attribute__((unused)) int32_t sa_fmt_f64_into_cap(double v, int64_t prec, void *out, uint64_t cap, void *out_len) {
+static __attribute__((unused)) int32_t sa_fmt_f64_into_cap(double v, int64_t prec, void *out, int64_t cap, void *out_len) {
   uint64_t len; char *text = sa_fmt_f64_text(v, prec, &len);
   int32_t rc = sa_fmt_into(text, len, out, cap, out_len);
   free(text);
@@ -481,12 +481,11 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
       | "sa_fmt_bool" | "sa_fmt_bool_into" ->
           ( [], Printf.sprintf "(%s ? \"true\" : \"false\")" (p 0),
             Printf.sprintf "(uint64_t)(%s ? 4 : 5)" (p 0) )
-      | "sa_fmt_bytes" ->
+      | "sa_fmt_bytes" | "sa_fmt_bytes_into" ->
+          (* Interpreter bytes_of_ptr: len <= 0 (as int64) is empty *)
           ([], Printf.sprintf "(const char *)%s" (p 0),
-           Printf.sprintf "(uint64_t)%s" (p 1))
-      | "sa_fmt_bytes_into" ->
-          ([], Printf.sprintf "(const char *)%s" (p 0),
-           Printf.sprintf "(uint64_t)%s" (p 1))
+           Printf.sprintf "((int64_t)%s > 0 ? (uint64_t)%s : 0)"
+             (p 1) (p 1))
       | _ -> ([], "0", "0")
     in
     let body =
@@ -494,8 +493,8 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
       | "sa_std_println" when n >= 2 ->
           Some
             ( [ Printf.sprintf
-                  "fwrite(%s, 1, (size_t)%s, stdout); putchar('\\n'); fflush(stdout);"
-                  (p 0) (p 1) ],
+                  "fwrite(%s, 1, (int64_t)%s > 0 ? (size_t)%s : 0, stdout); putchar('\\n'); fflush(stdout);"
+                  (p 0) (p 1) (p 1) ],
               "0" )
       | "sa_modstate_get_u64" when n >= 1 ->
           Some ([], Printf.sprintf "sa_modstate_get((uint64_t)%s)" (p 0))
@@ -527,26 +526,26 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
           Some
             ( [],
               Printf.sprintf
-                "sa_fmt_f64_into_cap(%s, (int64_t)%s, %s, (uint64_t)%s, %s)"
+                "sa_fmt_f64_into_cap(%s, (int64_t)%s, %s, (int64_t)%s, %s)"
                 (float_p 0) (p 1) (p 2) (p 3) (p 4) )
       | "sa_fmt_i64_into" | "sa_fmt_u64_into"
         when n >= 5 ->
           let (pre, text, len) = fmt_text in
           Some
             ( pre,
-              Printf.sprintf "sa_fmt_into(%s, %s, %s, (uint64_t)%s, %s)"
+              Printf.sprintf "sa_fmt_into(%s, %s, %s, (int64_t)%s, %s)"
                 text len (p 2) (p 3) (p 4) )
       | "sa_fmt_bool_into" | "sa_fmt_f64_shortest_into" when n >= 4 ->
           let (pre, text, len) = fmt_text in
           Some
             ( pre,
-              Printf.sprintf "sa_fmt_into(%s, %s, %s, (uint64_t)%s, %s)"
+              Printf.sprintf "sa_fmt_into(%s, %s, %s, (int64_t)%s, %s)"
                 text len (p 1) (p 2) (p 3) )
       | "sa_fmt_bytes_into" when n >= 5 ->
           let (pre, text, len) = fmt_text in
           Some
             ( pre,
-              Printf.sprintf "sa_fmt_into(%s, %s, %s, (uint64_t)%s, %s)"
+              Printf.sprintf "sa_fmt_into(%s, %s, %s, (int64_t)%s, %s)"
                 text len (p 2) (p 3) (p 4) )
       | _ -> None
     in

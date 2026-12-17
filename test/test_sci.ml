@@ -23416,6 +23416,71 @@ let test_emit_c () =
        \    return 1\n"
   in
   run_case "fmt_buffer_invalid" buffer_src 0 "ok\n";
+  (* f64_into / f64_shortest_into: same _into plumbing, cap <= 0
+     copies nothing and still stores the full length *)
+  let f64_into_src =
+    prelude
+    ^ "@extern sa_fmt_f64_into(v: f64, prec: i64, out: ptr, cap: i64, out_len: ptr) -> i32\n\
+       @extern sa_fmt_f64_shortest_into(v: f64, out: ptr, cap: i64, out_len: ptr) -> i32\n\
+       @const NL_MSG = utf8:\"\\n\"\n\
+       @const BAR_MSG = utf8:\"|\"\n\
+       @main() -> i32:\n\
+       L_E:\n\
+       \    buf = alloc 64\n\
+       \    memset buf, 88, 64\n\
+       \    lp = alloc 8\n\
+       \    rc = call @sa_fmt_f64_into(1.5, 2, &buf, 64, &lp)\n\
+       \    call @sa_print_bytes(&buf, 4)\n\
+       \    call @sa_print_bytes(&BAR_MSG, 1)\n\
+       \    n = load lp+0 as u64\n\
+       \    dg = alloc 8\n\
+       \    dc = add n, 48\n\
+       \    store dg+0, dc as u8\n\
+       \    call @sa_print_bytes(&dg, 1)\n\
+       \    call @sa_print_bytes(&NL_MSG, 1)\n\
+       \    !rc\n    !n\n    !dc\n    !dg\n    !buf\n    !lp\n\
+       \    buf = alloc 64\n\
+       \    memset buf, 88, 64\n\
+       \    lp = alloc 8\n\
+       \    rc = call @sa_fmt_f64_into(1.5, 2, &buf, -1, &lp)\n\
+       \    call @sa_print_bytes(&buf, 4)\n\
+       \    call @sa_print_bytes(&BAR_MSG, 1)\n\
+       \    n = load lp+0 as u64\n\
+       \    dg = alloc 8\n\
+       \    dc = add n, 48\n\
+       \    store dg+0, dc as u8\n\
+       \    call @sa_print_bytes(&dg, 1)\n\
+       \    call @sa_print_bytes(&NL_MSG, 1)\n\
+       \    !rc\n    !n\n    !dc\n    !dg\n    !buf\n    !lp\n\
+       \    buf = alloc 64\n\
+       \    memset buf, 88, 64\n\
+       \    lp = alloc 8\n\
+       \    rc = call @sa_fmt_f64_shortest_into(0.1, &buf, 64, &lp)\n\
+       \    call @sa_print_bytes(&buf, 4)\n\
+       \    call @sa_print_bytes(&BAR_MSG, 1)\n\
+       \    n = load lp+0 as u64\n\
+       \    dg = alloc 8\n\
+       \    dc = add n, 48\n\
+       \    store dg+0, dc as u8\n\
+       \    call @sa_print_bytes(&dg, 1)\n\
+       \    call @sa_print_bytes(&NL_MSG, 1)\n\
+       \    !rc\n    !n\n    !dc\n    !dg\n    !buf\n    !lp\n\
+       \    buf = alloc 64\n\
+       \    memset buf, 88, 64\n\
+       \    lp = alloc 8\n\
+       \    rc = call @sa_fmt_f64_shortest_into(0.1, &buf, 0, &lp)\n\
+       \    call @sa_print_bytes(&buf, 4)\n\
+       \    call @sa_print_bytes(&BAR_MSG, 1)\n\
+       \    n = load lp+0 as u64\n\
+       \    dg = alloc 8\n\
+       \    dc = add n, 48\n\
+       \    store dg+0, dc as u8\n\
+       \    call @sa_print_bytes(&dg, 1)\n\
+       \    call @sa_print_bytes(&NL_MSG, 1)\n\
+       \    !rc\n    !n\n    !dc\n    !dg\n    !buf\n    !lp\n\
+       \    return 0\n"
+  in
+  run_case "fmt_f64_into" f64_into_src 0 "1.50|4\nXXXX|4\n0.1X|3\nXXXX|3\n";
   let println_src =
     prelude
     ^ "@extern sa_std_println(&msg: ptr, len: i64) -> i32!\n\
@@ -23444,6 +23509,7 @@ let test_emit_c () =
        \    s = call @sa_std_println(&bin, 3)\n\
        \    v = ? s\n\
        \    !s\n    !v\n    !bin\n\
+       \    call @sa_print_bytes(&HI_MSG, -1)\n\
        \    g = call @sa_modstate_get_u64(12345)\n\
        \    c = eq g, 0\n\
        \    cnt = add cnt, c\n\
@@ -23472,7 +23538,7 @@ let test_emit_c () =
        \    c = eq g, 0\n\
        \    cnt = add cnt, c\n\
        \    !c\n    !g\n\
-       \    ok = eq cnt, 8\n\
+       \    ok = eq cnt, 7\n\
        \    !cnt\n\
        \    br ok -> L_Y, L_N\n\
        L_Y:\n\
