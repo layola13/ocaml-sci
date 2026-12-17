@@ -61993,6 +61993,2374 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* F-class env/os whole-family expansion (muse 61117 order 5):
+     32 names mirrored from lib/interp.ml.  env_overrides layer
+     over the real environ (set/remove never touch it), buffer
+     handles from the shared sa_fmt table (next_fmt base 1),
+     os_user_info handles from next_handle (base 100000).
+     Differential vs interpreter: core_env_vars (106 checks)
+     get/has/set/remove/vars_json/buffer trio, core_env_paths
+     (441 checks) home/temp/xdg/cwd/exe/split/join,
+     core_env_os (42 checks) argc/args/npm/os_user_info/
+     ui_username/host_is_bun; uncontrollable values (argv, exe,
+     meminfo, cpuinfo, login name) pin shape only. *)
+  run_case "core_env_vars" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const KA = utf8:"SA_RUILI_ENV_A"
+@const KB = utf8:"SA_RUILI_ENV_B"
+@const KNOPE = utf8:"SA_RUILI_NOPE_XYZ"
+@const KHOME = utf8:"HOME"
+@const VA = utf8:"alpha"
+@const VB = utf8:"beta=gamma"
+@const EMPTY = utf8:""
+@const KEQ = utf8:"A=B"
+@const KNUL = hex:\x41\x00\x42
+@const VNUL = hex:\x78\x00\x79
+@const NEEDLE_A = utf8:"{"key":"SA_RUILI_ENV_A","value":"alpha"}"
+@const NEEDLE_HOME = utf8:"{"key":"HOME""
+@const NEEDLE_NUL = hex:\x22\x76\x61\x6c\x75\x65\x22\x3a\x22\x78\x5c\x75\x30\x30\x30\x30\x79\x22
+@extern sa_env_get(k: ptr, klen: u64) -> u64
+@extern sa_env_has(k: ptr, klen: u64) -> i32
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(k: ptr, klen: u64) -> i32
+@extern sa_env_vars_json() -> u64
+@extern sa_env_buffer_data(h: u64) -> ptr
+@extern sa_env_buffer_len(h: u64) -> u64
+@extern sa_env_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_string_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    slot1 = alloc 8
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_env_get(&KNOPE, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_has(&KNOPE, 17)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_get(&EMPTY, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_has(&EMPTY, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_get(&KEQ, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_has(&KEQ, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_get(&KNUL, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_has(&KNUL, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_get(&KA, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_has(&KA, neg)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&EMPTY, 0, &VA, 5)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KEQ, 3, &VA, 5)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KNUL, 3, &VA, 5)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_remove_var(&EMPTY, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_remove_var(&KEQ, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KA, 14, &VA, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_has(&KA, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_get(&KA, 14)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h = 1
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 97)
+    cnt = add cnt, c
+    !c
+    r = call @sa_string_concat(&VA, 5, &VA, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    h = 2
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 97)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_buffer_free(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_len(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_fmt_buffer_data(2)
+    c = call @chk(d, zp)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_buffer_free(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_buffer_free(9999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_buffer_len(9999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(9999)
+    c = call @chk(d, zp)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_buffer_len(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KB, 14, &VB, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_get(&KB, 14)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 61)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 97)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KB, 14, &EMPTY, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_has(&KB, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_get(&KB, 14)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KB, 14, &VA, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_get(&KB, 14)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KB, 14, &VNUL, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_get(&KB, 14)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 121)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KA, 14, &VB, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_get(&KA, 14)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 61)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 97)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KA, 14, &VA, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_vars_json()
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    r = call @sa_string_index_of(d, l, &NEEDLE_A, 40, 0)
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_vars_json()
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    r = call @sa_string_index_of(d, l, &NEEDLE_NUL, 18, 0)
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_remove_var(&KA, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_get(&KA, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_has(&KA, 14)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_vars_json()
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    r = call @sa_string_index_of(d, l, &NEEDLE_A, 40, 0)
+    c = call @chk(r, neg)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_remove_var(&KA, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_remove_var(&KHOME, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_get(&KHOME, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_has(&KHOME, 4)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_vars_json()
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    r = call @sa_string_index_of(d, l, &NEEDLE_HOME, 13, 0)
+    c = call @chk(r, neg)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KHOME, 4, &VA, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_get(&KHOME, 4)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 97)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_vars_json()
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    r = call @sa_string_index_of(d, l, &NEEDLE_HOME, 13, 0)
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    !buf
+    !slot
+    !slot1
+    !neg
+    !zp
+    done = eq cnt, 106
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_env_paths" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const KHOME = utf8:"HOME"
+@const KTMPDIR = utf8:"TMPDIR"
+@const KTMP = utf8:"TMP"
+@const KTEMP = utf8:"TEMP"
+@const KXDH = utf8:"XDG_DATA_HOME"
+@const KXDD = utf8:"XDG_DATA_DIRS"
+@const KXCD = utf8:"XDG_CONFIG_DIRS"
+@const VH = utf8:"/home/tester"
+@const VHS = utf8:"/home/tester/"
+@const VEMPTY = utf8:""
+@const VROOT = utf8:"/"
+@const VT1 = utf8:"/t1"
+@const VT2 = utf8:"/t2"
+@const VT3 = utf8:"/t3"
+@const VX = utf8:"/xdg/data"
+@const VXD = utf8:"/a:/b"
+@const PTMP = utf8:"/tmp"
+@const PNOPE = utf8:"/nonexistent-ruili-xyz"
+@const PNUL = hex:\x2f\x74\x6d\x70\x00\x78
+@const SP1 = utf8:"/a:/b::/c:"
+@const SP2 = utf8:""
+@const SP3 = utf8:":"
+@const SP4 = utf8:"a"
+@const SPQ = hex:\x61\x22\x62\x5c\x63\x3a\x01
+@const J1 = utf8:"[\"/a\",\"/b\"]"
+@const J2 = utf8:"[]"
+@const J3 = utf8:"[ \"/a\" , \"b\\u0041\" ]"
+@const J4 = utf8:"[\"/a\",]"
+@const J5 = utf8:"not json"
+@const J6 = utf8:"[\"/a\"] trailing"
+@const J7 = hex:\x5b\x22\x61\x5c\x75\x30\x30\x30\x30\x62\x22\x5d
+@const J8 = utf8:"[\"\\ud83d\\ude00\"]"
+@const J9 = utf8:"[\"\\ud83d\"]"
+@const J10 = utf8:"[\"\\u1_23\"]"
+@const J11 = utf8:"[\"a\\nb\"]"
+@extern sa_env_get(k: ptr, klen: u64) -> u64
+@extern sa_env_has(k: ptr, klen: u64) -> i32
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(k: ptr, klen: u64) -> i32
+@extern sa_env_vars_json() -> u64
+@extern sa_env_buffer_data(h: u64) -> ptr
+@extern sa_env_buffer_len(h: u64) -> u64
+@extern sa_env_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_string_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_env_home_dir() -> u64
+@extern sa_env_temp_dir() -> u64
+@extern sa_env_current_dir() -> u64
+@extern sa_env_set_current_dir(p: ptr, plen: u64) -> i32
+@extern sa_env_current_exe() -> u64
+@extern sa_env_xdg_data_home_dir() -> u64
+@extern sa_env_xdg_config_home_dir() -> u64
+@extern sa_env_xdg_state_home_dir() -> u64
+@extern sa_env_xdg_cache_home_dir() -> u64
+@extern sa_env_xdg_data_dirs() -> u64
+@extern sa_env_xdg_config_dirs() -> u64
+@extern sa_env_split_paths_json(p: ptr, plen: u64) -> u64
+@extern sa_env_join_paths_json(p: ptr, plen: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    slot1 = alloc 8
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_env_set_var(&KHOME, 4, &VH, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_home_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 12)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 10, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 11, 114)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_xdg_data_home_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 25)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 10, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 11, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 12, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 13, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 14, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 15, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 16, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 17, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 18, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 19, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 20, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 21, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 22, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 23, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 24, 101)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_xdg_config_home_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 20)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 10, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 11, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 12, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 13, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 14, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 15, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 16, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 17, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 18, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 19, 103)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_xdg_state_home_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 25)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 10, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 11, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 12, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 13, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 14, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 15, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 16, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 17, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 18, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 19, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 20, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 21, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 22, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 23, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 24, 101)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_xdg_cache_home_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 19)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 10, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 11, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 12, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 13, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 14, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 15, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 16, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 17, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 18, 101)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KHOME, 4, &VHS, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_xdg_config_home_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 20)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 10, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 11, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 12, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 13, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 14, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 15, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 16, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 17, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 18, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 19, 103)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KHOME, 4, &VEMPTY, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_home_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_xdg_cache_home_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 7)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 101)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KHOME, 4, &VROOT, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_xdg_data_home_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 10, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 11, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 12, 101)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_remove_var(&KHOME, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_home_dir()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_xdg_data_home_dir()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_xdg_cache_home_dir()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KXDH, 13, &VX, 9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_xdg_data_home_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 97)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KXDH, 13, &VEMPTY, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_xdg_data_home_dir()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_remove_var(&KXDH, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_remove_var(&KXDD, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_xdg_data_dirs()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 29)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 10, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 11, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 12, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 13, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 14, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 15, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 16, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 17, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 18, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 19, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 20, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 21, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 22, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 23, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 24, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 25, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 26, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 27, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 28, 47)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_remove_var(&KXCD, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_xdg_config_dirs()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 103)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KXDD, 13, &VXD, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_xdg_data_dirs()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 98)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KXDD, 13, &VEMPTY, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_xdg_data_dirs()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 29)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 10, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 11, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 12, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 13, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 14, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 15, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 16, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 17, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 18, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 19, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 20, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 21, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 22, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 23, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 24, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 25, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 26, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 27, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 28, 47)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_remove_var(&KTMPDIR, 6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_remove_var(&KTMP, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_remove_var(&KTEMP, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_temp_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 112)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KTEMP, 4, &VT3, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_temp_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 51)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KTMP, 3, &VT2, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_temp_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 50)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KTMPDIR, 6, &VT1, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_temp_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 49)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_var(&KTMPDIR, 6, &VEMPTY, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_temp_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 50)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_current_dir()
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chkge(l, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    memcpy buf, d, l
+    store slot+0, l as u64
+    r = call @sa_env_set_current_dir(&PTMP, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_current_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 112)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_current_dir(&PNOPE, 23)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_current_dir(&VEMPTY, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_current_dir(&PTMP, neg)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_set_current_dir(&PNUL, 6)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_current_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 112)
+    cnt = add cnt, c
+    !c
+    l = load slot+0 as u64
+    r = call @sa_env_set_current_dir(buf, l)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_current_exe()
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chkge(l, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_split_paths_json(&SP1, 10)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 22)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 10, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 11, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 12, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 13, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 14, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 15, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 16, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 17, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 18, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 19, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 20, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 21, 93)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_split_paths_json(&SP2, 0)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 93)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_split_paths_json(&SP3, 1)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 7)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 93)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_split_paths_json(&SP4, 1)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 93)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_split_paths_json(&SPQ, 7)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 20)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 92)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 5, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 6, 92)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 7, 92)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 9, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 10, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 11, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 12, 92)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 13, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 14, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 15, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 16, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 17, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 18, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 19, 93)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_split_paths_json(&SP1, neg)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 93)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_join_paths_json(&J1, 11)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 98)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_join_paths_json(&J2, 2)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_join_paths_json(&J3, 20)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 4, 65)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_join_paths_json(&J4, 7)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 97)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_join_paths_json(&J5, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_join_paths_json(&J6, 16)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 97)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_join_paths_json(&J7, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_join_paths_json(&J8, 16)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 240)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 159)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 152)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 3, 128)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_join_paths_json(&J9, 10)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 237)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 160)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 189)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_join_paths_json(&J10, 11)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 196)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 163)
+    cnt = add cnt, c
+    !c
+    h = call @sa_env_join_paths_json(&J11, 9)
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chk(l, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 2, 98)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_join_paths_json(&J1, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !buf
+    !slot
+    !slot1
+    !neg
+    !zp
+    done = eq cnt, 441
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_env_os" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PABS = utf8:"/x"
+@const PREL = utf8:"x/y"
+@const PEMPTY = utf8:""
+@const PA = utf8:"abc"
+@const PB = utf8:"abd"
+@const PC = utf8:"abcd"
+@const PNUL1 = hex:\x61\x00\x62
+@const PNUL2 = hex:\x61\x00\x63
+@extern sa_env_get(k: ptr, klen: u64) -> u64
+@extern sa_env_has(k: ptr, klen: u64) -> i32
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(k: ptr, klen: u64) -> i32
+@extern sa_env_vars_json() -> u64
+@extern sa_env_buffer_data(h: u64) -> ptr
+@extern sa_env_buffer_len(h: u64) -> u64
+@extern sa_env_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_string_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_env_argc() -> i64
+@extern sa_env_args_json() -> u64
+@extern npm_isabs(p: ptr, len: u64) -> i32
+@extern npm_ns_isabs(p: ptr, len: u64) -> i32
+@extern npm_iseq(a: ptr, alen: u64, b: ptr, blen: u64) -> i32
+@extern npm_ns_iseq(a: ptr, alen: u64, b: ptr, blen: u64) -> i32
+@extern npm_totalmem() -> i64
+@extern npm_parallelism() -> i64
+@extern os_user_info() -> u64
+@extern ui_username(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_host_is_bun() -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    slot1 = alloc 8
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_host_is_bun()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @npm_isabs(&PABS, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @npm_isabs(&PREL, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @npm_isabs(&PEMPTY, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @npm_isabs(&PABS, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @npm_isabs(zp, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @npm_ns_isabs(&PABS, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @npm_ns_isabs(&PREL, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @npm_iseq(&PA, 3, &PA, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @npm_iseq(&PA, 3, &PB, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @npm_iseq(&PA, 3, &PC, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @npm_iseq(&PEMPTY, 0, &PEMPTY, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @npm_iseq(&PA, neg, &PEMPTY, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @npm_iseq(&PA, neg, &PB, neg)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @npm_iseq(&PNUL1, 3, &PNUL1, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @npm_iseq(&PNUL1, 3, &PNUL2, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @npm_ns_iseq(&PA, 3, &PA, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @npm_ns_iseq(&PA, 3, &PB, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_env_argc()
+    c = call @chkge(r, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, r as u64
+    h = call @sa_env_args_json()
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    c = call @chkge(l, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 34)
+    cnt = add cnt, c
+    !c
+    q = add d, l
+    q = sub q, 1
+    v = load q+0 as u8
+    c = call @chk(v, 93)
+    cnt = add cnt, c
+    !c
+    r = call @npm_totalmem()
+    c = call @chkge(r, 1073741824)
+    cnt = add cnt, c
+    !c
+    m = and r, 1023
+    c = call @chk(m, 0)
+    cnt = add cnt, c
+    !c
+    r = call @npm_parallelism()
+    c = call @chkge(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(4096, r)
+    cnt = add cnt, c
+    !c
+    r = call @os_user_info()
+    c = call @chk(r, 100000)
+    cnt = add cnt, c
+    !c
+    r = call @os_user_info()
+    c = call @chk(r, 100001)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as u64
+    r = call @ui_username(100000, buf, 512, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    l = load slot+0 as u64
+    c = call @chkge(l, 1)
+    cnt = add cnt, c
+    !c
+    store slot1+0, l as u64
+    store slot+0, 777 as u64
+    r = call @ui_username(100000, buf, 0, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    l = load slot+0 as u64
+    l2 = load slot1+0 as u64
+    c = call @chk(l, l2)
+    cnt = add cnt, c
+    !c
+    r = call @ui_username(100000, buf, l2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @ui_username(424242, buf, 512, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    l = load slot+0 as u64
+    c = call @chk(l, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 0, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 114)
+    cnt = add cnt, c
+    !c
+    r = call @ui_username(424242, zp, 512, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    l = load slot+0 as u64
+    c = call @chk(l, 4)
+    cnt = add cnt, c
+    !c
+    !buf
+    !slot
+    !slot1
+    !neg
+    !zp
+    done = eq cnt, 42
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
