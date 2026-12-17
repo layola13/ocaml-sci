@@ -1,0 +1,83 @@
+// fallible try + release free-list probe (wasm unit 3)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@h_ok() -> i64!:
+L_E:
+    return 9
+@h_err() -> i64!:
+L_E:
+    r = call @h_ok()
+    v = ? r
+    !r
+    bad = add v, 100
+    !v
+    return bad
+@mid() -> i64!:
+L_E:
+    r = call @h_err()
+    v = ? r
+    !r
+    return v
+@plain() -> i32:
+L_E:
+    r = call @h_err()
+    v = ? r
+    !r
+    !v
+    return 0
+@main() -> i32:
+L_E:
+    r = call @h_ok()
+    v = ? r
+    c1 = eq v, 9
+    !v
+    st = load r+0 as i64
+    c2 = eq st, 0
+    !st
+    !r
+    m = call @mid()
+    mst = load m+0 as i64
+    mp = load m+8 as i64
+    c3 = eq mp, 109
+    !mst
+    !mp
+    !m
+    pc = call @plain()
+    c5 = eq pc, 0
+    !pc
+    a = alloc 64
+    store a+0, 77 as i64
+    a_addr = add a, 0
+    !a
+    b = alloc 64
+    reused = eq b, a_addr
+    !a_addr
+    kept = load b+0 as i64
+    c4 = eq kept, 77
+    !kept
+    !b
+    ok1 = and c1, c2
+    !c1
+    !c2
+    ok2 = and c3, reused
+    !c3
+    !reused
+    ok3 = and ok1, ok2
+    !ok1
+    !ok2
+    ok4 = and ok3, c4
+    !ok3
+    !c4
+    ok = and ok4, c5
+    !ok4
+    !c5
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

@@ -131,6 +131,30 @@ L_ERR:
     return 1
 |}
 
+let try_release =
+  {|
+@h() -> i64!:
+L_E:
+    return 9
+@main() -> i32:
+L_E:
+    r = call @h()
+    v = ? r
+    ok = eq v, 9
+    !r
+    !v
+    buf = alloc 64
+    store buf+0, 1 as i64
+    !buf
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+
 let () =
   let h = emit hello in
   check "wasm hello magic" (has_magic h);
@@ -155,5 +179,8 @@ let () =
   check "wasm host externs imported"
     (contains th "sa_std_println" && contains th "sa_time_unix_ms");
   check "wasm text emit deterministic" (emit text_host = th);
+  let tr = emit try_release in
+  check "wasm try/release magic" (has_magic tr);
+  check "wasm try emit deterministic" (emit try_release = tr);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

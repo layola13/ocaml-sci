@@ -1,4 +1,4 @@
-# WASM 后端（xiaohuoche-wasm 分支，单元 1-2）
+# WASM 后端（xiaohuoche-wasm 分支，单元 1-3）
 
 `sa build-wasm prog.sa -o prog.wasm` 直接把 SA IR 发射为
 WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
@@ -27,8 +27,19 @@ WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
   （utf8/hex/struct/repeat；vtable 槽存被调函数 index 的 i64）。
   文本字面量值（`"..."` 操作数）去重 intern 在 @const 之后同一
   data segment 区，值为其地址（单元 2）。
-- `alloc`/`stack_alloc` 由可变 i64 heap global bump 分配，
-  不足时 `memory.grow`；本单元 `release` 为 no-op（只分配不回收）。
+- `alloc`/`stack_alloc`：16 字节头块（[size][magic/next] 在用户
+  指针前），first-fit free-list 优先回收块，不足时 heap global
+  bump + `memory.grow`。`release` 保守 provenance（与 bear F4
+  对齐）：仅静态拥有 alloc 块的寄存器（alloc/assign 链）回收，
+  且校验 heap 范围+头 magic；借用/内部指针、浮点寄存器、重复
+  release 均为 no-op。call 返回的指针暂不回收（泄漏，不误放）。
+- fallible 函数多值返回 (i64 status, payload)；fallible 调用
+  结果寄存器带 companion status local，`load r+0`=status、
+  `load r+8`=payload。`try`（`v = ? r`）status 非零时：fallible
+  调用者传播 (status,payload)，普通调用者返回裸 status（asm
+  rax/rdx 约定）。`early_return`：fallible 返回 (1,0)，普通
+  整数返回 1（注：early_return 行形当前 flattener 不接受，
+  既有问题，非 wasm 面）。
 - 标签/跳转是任意 CFG，降为 dispatch loop（pc local + br_table
   分发到逐标签 block），referee 接受的标签图都如实发射。
 - `call_indirect` 经 funcref 表（表 index = 函数 index，
@@ -36,7 +47,7 @@ WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
 
 ## 已覆盖指令
 
-alloc/stack_alloc、load/store（各宽度符号/零扩展）、原子
+alloc/stack_alloc/release、try、load/store（各宽度符号/零扩展）、原子
 load/store/cmpxchg/rmw（单线程降级）、fence、borrow/move/release/
 assign/raw_cast/assume_*/transfer、整数与浮点 op 全族（除 v128 与
 ctsel）、ptr_add、jmp/br/br_null、call/call_indirect、return/
@@ -45,15 +56,15 @@ memset（memory.copy/fill）。
 
 ## 响亮报错（未覆盖，不静默误编译）
 
-- fallible `try`、native 逃逸、va_*、rdtsc、v128/ctsel op；
+- native 逃逸、va_*、rdtsc、v128/ctsel op；
 - `@sys_exit` 调用（与 sci build-wasm 一致，报 UnsupportedSysExit）。
 
 ## 验证
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 12 项
-for e in hello fib vtable loop_mem host_text; do
+./_build/default/test/test_wasm.exe          # 结构测试 14 项
+for e in hello fib vtable loop_mem host_text try_release; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
 done

@@ -16,13 +16,20 @@
    label graph the referee accepted is emitted faithfully.
 
    Memory: exported "memory".  @const bytes live in active data
-   segments from offset 1024; a mutable i64 heap global bump-allocates
-   alloc/stack_alloc (release is a no-op in this unit: memory is
-   leaked, never reused; memory.grow on demand).  @extern functions
+   segments from offset 1024; text literals intern after them.
+   alloc/stack_alloc use a first-fit free list over 16-byte-header
+   blocks ([size][magic/next] before the user pointer), falling back
+   to bump allocation from a mutable i64 heap global (memory.grow on
+   demand); release validates heap range + header magic before
+   recycling, so double-release / const-pointer release are no-ops.
+   Fallible functions return multi-value (i64 status, payload);
+   a fallible call result register carries a companion status local,
+   try propagates (status,payload) in a fallible caller and the bare
+   status in a plain caller (asm rax/rdx convention).  @extern functions
    import from module "env".  call_indirect goes through a funcref
    table holding every defined function; vtable const slots store the
    callee's function index as i64.  Unsupported instructions
-   (try/native/va_*/rdtsc/v128 ops, @sys_exit) raise Emit_error
+   (native/va_*/rdtsc/v128 ops, @sys_exit) raise Emit_error
    loudly instead of silently miscompiling. *)
 
 open Sa_types
@@ -82,6 +89,12 @@ let wty_of_prim = function
   | _ -> WI64
 
 let result_wtys ty = if ty = Void then [] else [ wty_of_prim ty ]
+
+(* fallible sig: multi-value (status, payload); void payload is i64 0 *)
+let sig_result_wtys (s : func_sig) =
+  if s.return_fallible then
+    [ WI64; (if s.return_ty = Void then WI64 else wty_of_prim s.return_ty) ]
+  else result_wtys s.return_ty
 
 (* ---------- module layout ---------- *)
 
@@ -216,6 +229,10 @@ type fctx = {
   pc_local : int;
   tmp_local : int;
   tmp32_local : int;
+  aux_local : int; (* 3 i64 scratch: cur, prev, blk *)
+  status_index : (string, int) Hashtbl.t;
+  fallible_regs : (string, bool) Hashtbl.t;
+  owning_regs : (string, bool) Hashtbl.t;
   n_segments : int;
   segment_of_label : (string, int) Hashtbl.t;
   type_index_of : (wty list * wty list, int) Hashtbl.t;
@@ -242,8 +259,8 @@ let emit_convert b from_w to_w =
   | WI64, WF32 ->
       byte b 0xb9;
       byte b 0xb6
-  | WF64, WI64 -> byte b 0xaa (* i64.trunc_f64_s *)
-  | WF32, WI64 -> byte b 0xa8 (* i64.trunc_f32_s *)
+  | WF64, WI64 -> byte b 0xb0 (* i64.trunc_f64_s *)
+  | WF32, WI64 -> byte b 0xae (* i64.trunc_f32_s *)
   | WI32, WF64 ->
       byte b 0xad;
       byte b 0xb9
@@ -252,10 +269,10 @@ let emit_convert b from_w to_w =
       byte b 0xb9;
       byte b 0xb6
   | WF64, WI32 ->
-      byte b 0xaa;
+      byte b 0xb0;
       byte b 0xa7
   | WF32, WI32 ->
-      byte b 0xa8;
+      byte b 0xae;
       byte b 0xa7
 
 let emit_value ctx b v =
@@ -502,7 +519,7 @@ let emit_op ctx b dst op a bop _cop target_ty =
       set_reg ctx b dst
   | Op_fptosi ->
       emit_value_as ctx b a WF64;
-      byte b 0xaa;
+      byte b 0xb0;
       emit_target_trunc b target_ty;
       set_reg ctx b dst
   | Op_sitofp ->
@@ -558,54 +575,127 @@ let segment_of ctx label =
   | Some i -> i
   | None -> error "wasm: unknown label %s in @%s" label ctx.sig_.fname
 
+let heap_magic = 0x5a17f00d12345678L
+
+let global_get b i = byte b 0x23; uleb_int b i
+let global_set b i = byte b 0x24; uleb_int b i
+
+(* load i64 at [local]+off (off may be negative) *)
+let load_i64_at b local off =
+  get_local b local;
+  if off <> 0 then begin i64_const b (Int64.of_int off); byte b 0x7c end;
+  byte b 0xa7;
+  byte b 0x29; uleb_int b 3; uleb_int b 0
+
+(* push address local+off as i32 *)
+let addr_of b local off =
+  get_local b local;
+  if off <> 0 then begin i64_const b (Int64.of_int off); byte b 0x7c end;
+  byte b 0xa7
+
+let emit_alloc ctx b dst size =
+  let cur = ctx.aux_local and prev = ctx.aux_local + 1 and blk = ctx.aux_local + 2 in
+  (* tmp = align16(max(size,16)) *)
+  emit_value_as ctx b size WI64;
+  set_local b ctx.tmp_local;
+  get_local b ctx.tmp_local;
+  i64_const b 16L;
+  byte b 0x53 (* i64.lt_s *);
+  byte b 0x04; byte b 0x40;
+  i64_const b 16L; set_local b ctx.tmp_local;
+  byte b 0x0b;
+  get_local b ctx.tmp_local;
+  i64_const b 15L; byte b 0x7c;
+  i64_const b (-16L); byte b 0x83;
+  set_local b ctx.tmp_local;
+  i64_const b 0L; set_reg ctx b dst;
+  global_get b 1; set_local b cur;
+  i64_const b 0L; set_local b prev;
+  (* block search_done / loop search *)
+  byte b 0x02; byte b 0x40;
+  byte b 0x03; byte b 0x40;
+  get_local b cur; byte b 0x50 (* eqz *); byte b 0x0d; uleb_int b 1;
+  load_i64_at b cur 0;
+  get_local b ctx.tmp_local;
+  byte b 0x59 (* i64.ge_s *);
+  byte b 0x04; byte b 0x40;
+  (* unlink: prev=0 ? head=next : store(prev+8,next) *)
+  get_local b prev; byte b 0x50;
+  byte b 0x04; byte b 0x40;
+  load_i64_at b cur 8; global_set b 1;
+  byte b 0x05 (* else *);
+  addr_of b prev 8; load_i64_at b cur 8;
+  byte b 0x37; uleb_int b 3; uleb_int b 0;
+  byte b 0x0b;
+  addr_of b cur 8; i64_const b heap_magic;
+  byte b 0x37; uleb_int b 3; uleb_int b 0;
+  get_local b cur; i64_const b 16L; byte b 0x7c; set_reg ctx b dst;
+  byte b 0x0c; uleb_int b 2 (* br search_done *);
+  byte b 0x0b (* end if fit *);
+  get_local b cur; set_local b prev;
+  load_i64_at b cur 8; set_local b cur;
+  byte b 0x0c; uleb_int b 0 (* br search *);
+  byte b 0x0b (* end loop *);
+  byte b 0x0b (* end block *);
+  (* dst=0 -> bump *)
+  emit_reg_as ctx b dst WI64; byte b 0x50;
+  byte b 0x04; byte b 0x40;
+  global_get b 0; set_local b blk;
+  global_get b 0; i64_const b 16L; byte b 0x7c;
+  get_local b ctx.tmp_local; byte b 0x7c;
+  global_set b 0;
+  (* grow if heap > memory.size*65536 *)
+  global_get b 0;
+  byte b 0x3f; byte b 0x00; byte b 0xad;
+  i64_const b 16L; byte b 0x86;
+  byte b 0x55 (* gt_s *);
+  byte b 0x04; byte b 0x40;
+  global_get b 0;
+  byte b 0x3f; byte b 0x00; byte b 0xad;
+  i64_const b 16L; byte b 0x86;
+  byte b 0x7d;
+  i64_const b 65535L; byte b 0x7c;
+  i64_const b 16L; byte b 0x88;
+  byte b 0xa7;
+  byte b 0x40; byte b 0x00; byte b 0x1a;
+  byte b 0x0b;
+  addr_of b blk 0; get_local b ctx.tmp_local;
+  byte b 0x37; uleb_int b 3; uleb_int b 0;
+  addr_of b blk 8; i64_const b heap_magic;
+  byte b 0x37; uleb_int b 3; uleb_int b 0;
+  get_local b blk; i64_const b 16L; byte b 0x7c; set_reg ctx b dst;
+  byte b 0x0b (* end if bump *)
+
+let emit_release ctx b r =
+  let blk = ctx.aux_local + 2 in
+  byte b 0x02; byte b 0x40; (* block done *)
+  emit_reg_as ctx b r WI64; byte b 0x50; byte b 0x0d; uleb_int b 0;
+  emit_reg_as ctx b r WI64; i64_const b 16L; byte b 0x7d; set_local b blk;
+  get_local b blk; i64_const b (Int64.of_int ctx.lay.heap_base);
+  byte b 0x54 (* lt_u *); byte b 0x0d; uleb_int b 0;
+  get_local b blk; global_get b 0;
+  byte b 0x5a (* ge_u *); byte b 0x0d; uleb_int b 0;
+  load_i64_at b blk 8; i64_const b heap_magic;
+  byte b 0x52 (* ne *); byte b 0x0d; uleb_int b 0;
+  addr_of b blk 8; global_get b 1;
+  byte b 0x37; uleb_int b 3; uleb_int b 0;
+  get_local b blk; global_set b 1;
+  byte b 0x0b
+
 let emit_inst ctx b seg_idx (inst : instruction) =
   match inst.body with
-  | Alloc { dst; size; stack = _ } ->
-      (* tmp = align8(size); dst = heap; heap += tmp; grow if needed *)
-      emit_value_as ctx b size WI64;
-      i64_const b 7L;
-      byte b 0x7c;
-      i64_const b (-8L);
-      byte b 0x83;
-      set_local b ctx.tmp_local;
-      byte b 0x23 (* global.get *);
-      uleb_int b 0;
-      set_reg ctx b dst;
-      byte b 0x23;
-      uleb_int b 0;
-      get_local b ctx.tmp_local;
-      byte b 0x7c;
-      byte b 0x24 (* global.set *);
-      uleb_int b 0;
-      (* if heap > memory.size * 65536: grow ceil((heap-mem)/65536) *)
-      byte b 0x23;
-      uleb_int b 0;
-      byte b 0x3f (* memory.size *);
-      byte b 0x00;
-      byte b 0xad;
-      i64_const b 16L;
-      byte b 0x86;
-      byte b 0x55 (* i64.gt_s *);
-      byte b 0x04 (* if *);
-      byte b 0x40;
-      byte b 0x23;
-      uleb_int b 0;
-      byte b 0x3f;
-      byte b 0x00;
-      byte b 0xad;
-      i64_const b 16L;
-      byte b 0x86;
-      byte b 0x7d;
-      i64_const b 65535L;
-      byte b 0x7c;
-      i64_const b 16L;
-      byte b 0x88;
-      byte b 0xa7;
-      byte b 0x40 (* memory.grow *);
-      byte b 0x00;
-      byte b 0x1a (* drop *);
-      byte b 0x0b (* end if *)
-  | Load { dst; base; offset; ty; is_take = _ } -> emit_load ctx b dst base offset ty
+  | Alloc { dst; size; stack = _ } -> emit_alloc ctx b dst size
+  | Load { dst; base; offset; ty; is_take = _ } ->
+      if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
+        get_local b (Hashtbl.find ctx.status_index base);
+        emit_convert b WI64 (wty_of_prim ty);
+        set_reg ctx b dst
+      end
+      else if Hashtbl.mem ctx.fallible_regs base && offset = 8L then begin
+        emit_reg_as ctx b base (wty_of_prim ty);
+        set_reg ctx b dst
+      end
+      else emit_load ctx b dst base offset ty
   | Store { base; offset; value; ty } ->
       emit_store ctx b base offset value (match ty with Some t -> t | None -> I64)
   | Atomic_load { dst; base; offset; ty; ordering = _ } ->
@@ -666,11 +756,27 @@ let emit_inst ctx b seg_idx (inst : instruction) =
   | Fence _ -> ()
   | Borrow { dst; src; mut = _ } ->
       emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst));
-      set_reg ctx b dst
-  | Move_inst _ | Release _ | Transfer _ -> ()
+      set_reg ctx b dst;
+      (match (Hashtbl.find_opt ctx.status_index src, Hashtbl.find_opt ctx.status_index dst) with
+       | Some si, Some di -> get_local b si; set_local b di
+       | _ -> ())
+  | Release r ->
+      (* conservative provenance (bear F4 parity): only registers
+         statically owning an alloc block recycle; borrowed/interior
+         pointers (ptr_add, borrow, load) release as no-op *)
+      if is_float (prim_of_reg ctx r) || not (Hashtbl.mem ctx.owning_regs r)
+      then ()
+      else emit_release ctx b r
+  | Move_inst _ | Transfer _ -> ()
   | Assign { dst; src } ->
       emit_value_as ctx b src (wty_of_prim (prim_of_reg ctx dst));
-      set_reg ctx b dst
+      set_reg ctx b dst;
+      (match src with
+       | Reg r ->
+           (match (Hashtbl.find_opt ctx.status_index r, Hashtbl.find_opt ctx.status_index dst) with
+            | Some si, Some di -> get_local b si; set_local b di
+            | _ -> ())
+       | _ -> ())
   | Op { dst; op; a; b = bop; c = cop; target_ty } ->
       emit_op ctx b dst op a bop cop target_ty
   | Ptr_add { dst; base; off } ->
@@ -722,16 +828,38 @@ let emit_inst ctx b seg_idx (inst : instruction) =
       byte b 0x10 (* call *);
       uleb_int b idx;
       let result_ty = match callee with Some s -> s.return_ty | None -> I64 in
-      (match dst with
-       | Some r ->
-           if result_ty = Void then i64_const b 0L;
-           set_reg ctx b r
-       | None -> if result_ty <> Void then byte b 0x1a)
-  | Call_indirect { dst; fn; args; carried_sig = _ } ->
+      let fallible = match callee with Some s -> s.return_fallible | None -> false in
+      if fallible then
+        (* stack: status, payload *)
+        (match dst with
+         | Some r ->
+             set_reg ctx b r;
+             (match Hashtbl.find_opt ctx.status_index r with
+              | Some si -> set_local b si
+              | None -> byte b 0x1a)
+         | None -> byte b 0x1a; byte b 0x1a)
+      else
+        (match dst with
+         | Some r ->
+             if result_ty = Void then i64_const b 0L;
+             set_reg ctx b r
+         | None -> if result_ty <> Void then byte b 0x1a)
+  | Call_indirect { dst; fn; args; carried_sig } ->
       List.iter (fun arg -> emit_value_as ctx b arg.aval WI64) args;
       emit_value_as ctx b fn WI32;
       let params = List.map (fun _ -> WI64) args in
-      let results = match dst with Some _ -> [ WI64 ] | None -> [] in
+      let fallible =
+        match carried_sig with
+        | Some nm ->
+            (match Hashtbl.find_opt ctx.lay.sig_of nm with
+             | Some cs -> cs.return_fallible
+             | None -> false)
+        | None -> false
+      in
+      let results =
+        if fallible then [ WI64; WI64 ]
+        else match dst with Some _ -> [ WI64 ] | None -> []
+      in
       let tidx =
         match Hashtbl.find_opt ctx.type_index_of (params, results) with
         | Some i -> i
@@ -740,21 +868,83 @@ let emit_inst ctx b seg_idx (inst : instruction) =
       byte b 0x11 (* call_indirect *);
       uleb_int b tidx;
       uleb_int b 0;
-      (match dst with Some r -> set_reg ctx b r | None -> ())
-  | Try_op _ | Try_bare _ ->
-      error "wasm: fallible try not supported yet in @%s" ctx.sig_.fname
+      if fallible then
+        (match dst with
+         | Some r ->
+             set_reg ctx b r;
+             (match Hashtbl.find_opt ctx.status_index r with
+              | Some si -> set_local b si
+              | None -> byte b 0x1a)
+         | None -> byte b 0x1a; byte b 0x1a)
+      else (match dst with Some r -> set_reg ctx b r | None -> ())
+  | Try_op { dst = _; src } | Try_bare src as try_inst ->
+      let si =
+        match Hashtbl.find_opt ctx.status_index src with
+        | Some si -> si
+        | None ->
+            error "wasm: try on non-fallible register %s in @%s" src ctx.sig_.fname
+      in
+      get_local b si;
+      byte b 0x50 (* i64.eqz *);
+      byte b 0x45 (* i32.eqz *);
+      byte b 0x04; byte b 0x40; (* if status <> 0 *)
+      if ctx.sig_.return_fallible then begin
+        get_local b si;
+        let payload_w =
+          if ctx.sig_.return_ty = Void then WI64
+          else wty_of_prim ctx.sig_.return_ty
+        in
+        emit_reg_as ctx b src payload_w
+      end
+      else
+        (match result_wtys ctx.sig_.return_ty with
+         | [] -> ()
+         | [ w ] -> get_local b si; emit_convert b WI64 w
+         | _ -> ());
+      byte b 0x0f (* return *);
+      byte b 0x0b;
+      (match try_inst with
+       | Try_op { dst; src } ->
+           emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst));
+           set_reg ctx b dst
+       | _ -> ())
   | Early_return ->
-      (match result_wtys ctx.sig_.return_ty with
-       | [] -> ()
-       | [ WF64 ] ->
-           byte b 0x44;
-           for _ = 1 to 8 do byte b 0 done
-       | [ WF32 ] ->
-           byte b 0x43;
-           for _ = 1 to 4 do byte b 0 done
-       | _ -> i64_const b 0L);
+      if ctx.sig_.return_fallible then begin
+        i64_const b 1L;
+        (match sig_result_wtys ctx.sig_ with
+         | [ _; WF64 ] -> byte b 0x44; for _ = 1 to 8 do byte b 0 done
+         | [ _; WF32 ] -> byte b 0x43; for _ = 1 to 4 do byte b 0 done
+         | _ -> i64_const b 0L)
+      end
+      else
+        (match result_wtys ctx.sig_.return_ty with
+         | [] -> ()
+         | [ WF64 ] ->
+             byte b 0x44;
+             for _ = 1 to 8 do byte b 0 done
+         | [ WF32 ] ->
+             byte b 0x43;
+             for _ = 1 to 4 do byte b 0 done
+         | _ -> i64_const b 1L);
       byte b 0x0f
   | Panic _ | Panic_msg _ -> byte b 0x00 (* unreachable *)
+  | Return v when ctx.sig_.return_fallible ->
+      let payload_w =
+        if ctx.sig_.return_ty = Void then WI64
+        else wty_of_prim ctx.sig_.return_ty
+      in
+      (match v with
+       | Some (Reg r) when Hashtbl.mem ctx.fallible_regs r ->
+           get_local b (Hashtbl.find ctx.status_index r);
+           emit_reg_as ctx b r payload_w
+       | Some value -> i64_const b 0L; emit_value_as ctx b value payload_w
+       | None ->
+           i64_const b 0L;
+           (match payload_w with
+            | WF64 -> byte b 0x44; for _ = 1 to 8 do byte b 0 done
+            | WF32 -> byte b 0x43; for _ = 1 to 4 do byte b 0 done
+            | _ -> i64_const b 0L));
+      byte b 0x0f
   | Return v ->
       (match (v, result_wtys ctx.sig_.return_ty) with
        | Some value, [ to_w ] -> emit_value_as ctx b value to_w
@@ -773,7 +963,10 @@ let emit_inst ctx b seg_idx (inst : instruction) =
       byte b 0x0f
   | Raw_cast { dst; src } | Assume_safe { dst; src } ->
       emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst));
-      set_reg ctx b dst
+      set_reg ctx b dst;
+      (match (Hashtbl.find_opt ctx.status_index src, Hashtbl.find_opt ctx.status_index dst) with
+       | Some si, Some di -> get_local b si; set_local b di
+       | _ -> ())
   | Assume_borrow { dst; src; mut = _ } ->
       emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst));
       set_reg ctx b dst
@@ -950,29 +1143,80 @@ let emit_function m lay type_index_of (sig_ : func_sig) : Buffer.t =
   let regs = collect_regs sig_ insts in
   let local_index = Hashtbl.create 64 in
   List.iteri (fun i r -> Hashtbl.add local_index r i) regs;
+  (* fallible result registers: dst of fallible call, propagated
+     through assign/borrow/raw_cast/assume *)
+  let fallible_regs = Hashtbl.create 8 in
+  let mark r = Hashtbl.replace fallible_regs r true in
+  for _pass = 1 to 4 do
+    List.iter
+      (fun inst ->
+         match inst.body with
+         | Call { dst = Some r; func; _ } ->
+             (match Hashtbl.find_opt lay.sig_of func with
+              | Some cs when cs.return_fallible -> mark r
+              | _ -> ())
+         | Call_indirect { dst = Some r; carried_sig = Some nm; _ } ->
+             (match Hashtbl.find_opt lay.sig_of nm with
+              | Some cs when cs.return_fallible -> mark r
+              | _ -> ())
+         | Assign { dst; src = Reg r } ->
+             if Hashtbl.mem fallible_regs r then mark dst
+         | Borrow { dst; src; _ } | Raw_cast { dst; src }
+         | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
+             if Hashtbl.mem fallible_regs src then mark dst
+         | _ -> ())
+      insts
+  done;
+  let owning_regs = Hashtbl.create 8 in
+  for _pass = 1 to 4 do
+    List.iter
+      (fun inst ->
+         match inst.body with
+         | Alloc { dst; _ } -> Hashtbl.replace owning_regs dst true
+         | Assign { dst; src = Reg r } ->
+             if Hashtbl.mem owning_regs r then
+               Hashtbl.replace owning_regs dst true
+         | _ -> ())
+      insts
+  done;
+  let status_regs =
+    List.filter (fun r -> Hashtbl.mem fallible_regs r) regs
+  in
   let n_params = List.length sig_.params in
-  let pc_local = List.length regs in
+  let status_base = List.length regs in
+  let status_index = Hashtbl.create 8 in
+  List.iteri (fun i r -> Hashtbl.add status_index r (status_base + i)) status_regs;
+  let pc_local = status_base + List.length status_regs in
   let tmp_local = pc_local + 1 in
   let tmp32_local = tmp_local + 1 in
+  let aux_local = tmp32_local + 1 in
   let ctx =
-    { m; lay; sig_; local_index; reg_prim; pc_local; tmp_local; tmp32_local; n_segments;
+    { m; lay; sig_; local_index; reg_prim; pc_local; tmp_local; tmp32_local;
+      aux_local; status_index; fallible_regs; owning_regs; n_segments;
       segment_of_label; type_index_of }
   in
   let body = Buffer.create 1024 in
   (* locals: regs beyond params, then pc (i32), tmp (i64) *)
   let extra_regs = List.filteri (fun i _ -> i >= n_params) regs in
-  vec_len body (List.length extra_regs + 3);
+  vec_len body (List.length extra_regs + List.length status_regs + 6);
   List.iter
     (fun r ->
        uleb_int body 1;
        byte body (wty_byte (wty_of_prim (prim_of_reg ctx r))))
     extra_regs;
+  List.iter
+    (fun _ -> uleb_int body 1; byte body (wty_byte WI64))
+    status_regs;
   uleb_int body 1;
-  byte body (wty_byte WI32);
+  byte body (wty_byte WI32); (* pc *)
   uleb_int body 1;
-  byte body (wty_byte WI64);
+  byte body (wty_byte WI64); (* tmp *)
   uleb_int body 1;
-  byte body (wty_byte WI32);
+  byte body (wty_byte WI32); (* tmp32 *)
+  for _ = 1 to 3 do
+    uleb_int body 1;
+    byte body (wty_byte WI64) (* aux cur/prev/blk *)
+  done;
   (* dispatch loop *)
   byte body 0x03 (* loop *);
   byte body 0x40;
@@ -995,7 +1239,9 @@ let emit_function m lay type_index_of (sig_ : func_sig) : Buffer.t =
   done;
   byte body 0x0b (* end loop *);
   (* fallthrough epilogue: default result *)
+  if sig_.return_fallible then i64_const body 0L;
   (match result_wtys sig_.return_ty with
+   | [] when sig_.return_fallible -> i64_const body 0L
    | [] -> ()
    | [ WF64 ] ->
        byte body 0x44;
@@ -1027,7 +1273,7 @@ let emit_wasm (m : module_) : string =
         i
   in
   let sig_type s =
-    (List.map (fun p -> wty_of_prim p.pty) s.params, result_wtys s.return_ty)
+    (List.map (fun p -> wty_of_prim p.pty) s.params, sig_result_wtys s)
   in
   List.iter
     (fun s ->
@@ -1038,11 +1284,20 @@ let emit_wasm (m : module_) : string =
   Array.iter
     (fun inst ->
        match inst.body with
-       | Call_indirect { dst; args; _ } ->
+       | Call_indirect { dst; args; carried_sig; _ } ->
+           let fallible =
+             match carried_sig with
+             | Some nm ->
+                 (match Hashtbl.find_opt lay.sig_of nm with
+                  | Some cs -> cs.return_fallible
+                  | None -> false)
+             | None -> false
+           in
            ignore
              (register_type
                 (List.map (fun _ -> WI64) args)
-                (match dst with Some _ -> [ WI64 ] | None -> []))
+                (if fallible then [ WI64; WI64 ]
+                 else match dst with Some _ -> [ WI64 ] | None -> []))
        | _ -> ())
     m.insts;
   let types = Array.of_list (List.rev !types) in
@@ -1098,12 +1353,16 @@ let emit_wasm (m : module_) : string =
   byte sec 0x00;
   uleb_int sec lay.memory_pages;
   section out 5 sec;
-  (* global section: heap pointer *)
+  (* global section: heap pointer, free-list head *)
   let sec = Buffer.create 32 in
-  vec_len sec 1;
+  vec_len sec 2;
   byte sec (wty_byte WI64);
   byte sec 0x01 (* mutable *);
   i64_const sec (Int64.of_int lay.heap_base);
+  byte sec 0x0b;
+  byte sec (wty_byte WI64);
+  byte sec 0x01;
+  i64_const sec 0L;
   byte sec 0x0b;
   section out 6 sec;
   (* export section *)
