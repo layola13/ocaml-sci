@@ -4989,6 +4989,7 @@ let emit_builtins m buf =
     List.exists (fun s -> s.fname = name) m.sigs
   in
   let needs_native_helper name = declared name && not (defined name) in
+  let native_bytes_buffer = Emit_bytes_buffer.enabled ~needs:needs_native_helper in
   let native_unicode =
     needs_native_helper unicode_normalization_name &&
     uses_native_unicode (find_sig m unicode_normalization_name)
@@ -33214,6 +33215,7 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_std_close" && not (defined "sa_std_close") then begin
     e "sa_std_close:";
+    if native_bytes_buffer then Emit_bytes_buffer.emit_close_dispatch e;
     e "    cmp rdi, 1100000";
     e "    jb .Lsfsc_orig";
     e "    cmp rdi, 34000000";
@@ -37494,7 +37496,7 @@ e ".Lmp_fin_fail1:";
          "sa_net_addr_family"; "sa_net_addr_scope_id";
          "sa_std_net_addr_format"; "sa_net_addr_free";
          "sa_std_net_hostname"; "sa_std_last_error";
-         "sa_std_ws_accept_key"; "sa_bytes_buffer_new"; "sa_regex_compile"; "sa_json_stream_new"; "sa_json_scanner_new"; "sa_std_tls_client_config_new"; "sa_std_quic_supported"; "sa_std_quic_endpoint_create"; "sa_std_tls_client_connect"; "sa_fs_dir_entries_bulk"; "sa_std_ssh_buffer_data"; "sa_ts_available" ] || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || List.exists (fun n -> declared n && not (defined n)) [ "sa_http_server_set_max_body_bytes"; "sa_http_server_stop_serving"; "sa_http_server_serve_threaded" ]
+         "sa_std_ws_accept_key"; "sa_regex_compile"; "sa_json_stream_new"; "sa_json_scanner_new"; "sa_std_tls_client_config_new"; "sa_std_quic_supported"; "sa_std_quic_endpoint_create"; "sa_std_tls_client_connect"; "sa_fs_dir_entries_bulk"; "sa_std_ssh_buffer_data"; "sa_ts_available" ] || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || List.exists (fun n -> declared n && not (defined n)) [ "sa_http_server_set_max_body_bytes"; "sa_http_server_stop_serving"; "sa_http_server_serve_threaded" ]
   then begin
     e ".Lsa_net_alloc:";
     e "    mov r8, r11";
@@ -58603,120 +58605,8 @@ end;
     e "    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255";
     e "    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255";
     e "    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255";
-  if declared "sa_bytes_buffer_new" && not (defined "sa_bytes_buffer_new") then begin
-    e "sa_bytes_buffer_new:";
-    e "    mov r11, 65536";
-    e "    call .Lsa_net_alloc";
-    e "    test rax, rax";
-    e "    jz .Lbb_new_zero";
-    e "    mov qword ptr [rax], 0";
-    e "    ret";
-    e ".Lbb_new_zero:";
-    e "    xor eax, eax";
-    e "    ret";
-end;
-  if declared "sa_bytes_buffer_append" && not (defined "sa_bytes_buffer_append") then begin
-    e "sa_bytes_buffer_append:";
-    e "    test rdi, rdi";
-    e "    jz .Lbb_bad2";
-    e "    test rdx, rdx";
-    e "    jz .Lbb_noincheck";
-    e "    test rsi, rsi";
-    e "    jz .Lbb_bad1";
-    e ".Lbb_noincheck:";
-    e "    sub rsp, 40";
-    e "    mov [rsp], rdi";
-    e "    mov [rsp+8], rsi";
-    e "    mov [rsp+16], rdx";
-    e "    mov rax, [rdi]";
-    e "    add rax, rdx";
-    e "    cmp rax, 65528";
-    e "    ja .Lbb_nomem";
-    e "    lea rdi, [rdi+rax]";
-    e "    sub rdi, rdx";
-    e "    add rdi, 8";
-    e "    mov rsi, [rsp+8]";
-    e "    mov rcx, [rsp+16]";
-    e "    cld";
-    e "    rep movsb";
-    e "    mov rax, [rsp]";
-    e "    mov rcx, [rsp+16]";
-    e "    add [rax], rcx";
-    e "    xor eax, eax";
-    e "    add rsp, 40";
-    e "    ret";
-    e ".Lbb_nomem:";
-    e "    mov eax, 5";
-    e "    add rsp, 40";
-    e "    ret";
-    e ".Lbb_bad1:";
-    e "    mov eax, 1";
-    e "    ret";
-    e ".Lbb_bad2:";
-    e "    mov eax, 2";
-    e "    ret";
-end;
-  if declared "sa_bytes_buffer_append_byte" && not (defined "sa_bytes_buffer_append_byte") then begin
-    e "sa_bytes_buffer_append_byte:";
-    e "    test rdi, rdi";
-    e "    jz .Lbbab_bad2";
-    e "    mov rax, [rdi]";
-    e "    cmp rax, 65528";
-    e "    jae .Lbbab_nomem";
-    e "    mov [rdi+rax+8], sil";
-    e "    inc qword ptr [rdi]";
-    e "    xor eax, eax";
-    e "    ret";
-    e ".Lbbab_bad2:";
-    e "    mov eax, 2";
-    e "    ret";
-    e ".Lbbab_nomem:";
-    e "    mov eax, 5";
-    e "    ret";
-end;
-  if declared "sa_bytes_buffer_data" && not (defined "sa_bytes_buffer_data") then begin
-    e "sa_bytes_buffer_data:";
-    e "    test rdi, rdi";
-    e "    jz .Lbb_data_null";
-    e "    cmp qword ptr [rdi], 0";
-    e "    je .Lbb_data_null";
-    e "    lea rax, [rdi+8]";
-    e "    ret";
-    e ".Lbb_data_null:";
-    e "    xor eax, eax";
-    e "    ret";
-end;
-  if declared "sa_bytes_buffer_len" && not (defined "sa_bytes_buffer_len") then begin
-    e "sa_bytes_buffer_len:";
-    e "    test rdi, rdi";
-    e "    jz .Lbb_len_zero";
-    e "    mov rax, [rdi]";
-    e "    ret";
-    e ".Lbb_len_zero:";
-    e "    xor eax, eax";
-    e "    ret";
-end;
-  if declared "sa_bytes_buffer_clear" && not (defined "sa_bytes_buffer_clear") then begin
-    e "sa_bytes_buffer_clear:";
-    e "    test rdi, rdi";
-    e "    jz .Lbbc_bad2";
-    e "    mov qword ptr [rdi], 0";
-    e "    xor eax, eax";
-    e "    ret";
-    e ".Lbbc_bad2:";
-    e "    mov eax, 2";
-    e "    ret";
-end;
-  if declared "sa_bytes_buffer_free" && not (defined "sa_bytes_buffer_free") then begin
-    e "sa_bytes_buffer_free:";
-    e "    test rdi, rdi";
-    e "    jz .Lbbf_bad2";
-    e "    xor eax, eax";
-    e "    ret";
-    e ".Lbbf_bad2:";
-    e "    mov eax, 2";
-    e "    ret";
-end;
+  Emit_bytes_buffer.emit e ~needs:needs_native_helper
+    ~generic_close:(needs_native_helper "sa_std_close");
   if declared "sa_fmt_buffer_write_to" && not (defined "sa_fmt_buffer_write_to") then begin
     e "sa_fmt_buffer_write_to:";
     e "    sub rsp, 48";

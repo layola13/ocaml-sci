@@ -1,0 +1,86 @@
+// The published sa_std/bytes_buffer.sai signatures; both inputs are immutable.
+@extern sa_bytes_buffer_new() -> u64
+@extern sa_bytes_buffer_append(buffer: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_bytes_buffer_append_byte(buffer: u64, byte: u8) -> i32
+@extern sa_bytes_buffer_data(buffer: u64) -> &ptr
+@extern sa_bytes_buffer_len(buffer: u64) -> u64
+@extern sa_bytes_buffer_clear(buffer: u64) -> i32
+@extern sa_bytes_buffer_free(^buffer: u64) -> i32
+@const HEAD = utf8:"abcdef"
+@const TAIL = utf8:"0123456789ABCDE"
+
+@main() -> i32:
+entry:
+    first = call @sa_bytes_buffer_new()
+    second = call @sa_bytes_buffer_new()
+    first_live = ne first, 0
+    second_live = ne second, 0
+    distinct = ne first, second
+    live = and first_live, second_live
+    can_fill = and live, distinct
+    br can_fill -> fill, mismatch
+fill:
+    start = call @sa_bytes_buffer_len(first)
+    a = call @sa_bytes_buffer_append(first, &HEAD, 6)
+    b = call @sa_bytes_buffer_append_byte(first, 33)
+    c = call @sa_bytes_buffer_append_byte(second, 77)
+    d = call @sa_bytes_buffer_append(first, &TAIL, 15)
+    n = call @sa_bytes_buffer_len(first)
+    m = call @sa_bytes_buffer_len(second)
+    s1 = or a, b
+    s2 = or c, d
+    statuses = or s1, s2
+    success = eq statuses, 0
+    was_empty = eq start, 0
+    first_length = eq n, 22
+    second_length = eq m, 1
+    lengths = and first_length, second_length
+    initialized = and success, was_empty
+    can_read = and initialized, lengths
+    br can_read -> read, mismatch
+read:
+    view = call @sa_bytes_buffer_data(first)
+    left = load view+0 as u64
+    middle = load view+8 as u64
+    right = load view+14 as u64
+    !view
+    left_ok = eq left, 0x3021666564636261
+    middle_ok = eq middle, 0x3837363534333231
+    right_ok = eq right, 0x4544434241393837
+    prefix_ok = and left_ok, middle_ok
+    contents = and prefix_ok, right_ok
+    cleared = call @sa_bytes_buffer_clear(first)
+    empty = call @sa_bytes_buffer_len(first)
+    e = call @sa_bytes_buffer_append_byte(first, 90)
+    one = call @sa_bytes_buffer_len(first)
+    s3 = or cleared, e
+    clear_ok = eq s3, 0
+    empty_ok = eq empty, 0
+    one_ok = eq one, 1
+    counts_ok = and empty_ok, one_ok
+    reset_ok = and counts_ok, clear_ok
+    can_reuse = and contents, reset_ok
+    br can_reuse -> reuse, mismatch
+reuse:
+    reset_view = call @sa_bytes_buffer_data(first)
+    z = load reset_view+0 as u8
+    !reset_view
+    f = call @sa_bytes_buffer_free(^first)
+    remaining = call @sa_bytes_buffer_len(second)
+    remain_ok = eq remaining, 1
+    br remain_ok -> read_second, mismatch
+read_second:
+    other = call @sa_bytes_buffer_data(second)
+    letter = load other+0 as u8
+    !other
+    g = call @sa_bytes_buffer_free(^second)
+    s4 = or f, g
+    release_ok = eq s4, 0
+    reset_byte_ok = eq z, 90
+    second_byte_ok = eq letter, 77
+    bytes_ok = and reset_byte_ok, second_byte_ok
+    ok = and bytes_ok, release_ok
+    bad = sub 1, ok
+    return bad
+mismatch:
+    return 1

@@ -1804,6 +1804,29 @@ let native_bounded_byte_replacement () =
   if equal_length_reuse lines <> 2 || not (check_span lines) then
     failwith "an equal-length live replacement can reuse only a checked, nonoverlapping committed span"
 
+let native_growable_bytes_buffer () =
+  let path = "test/fixtures/native_growable_bytes_buffer/main.sa" in
+  let m = Flattener.parse_file path in
+  let _, proof = Compile.verify_asm m in
+  let asm = Emit_asm.emit_asm ~asm_calls:proof m in
+  List.iter (fun name ->
+    if not (Util.contains asm ("\n" ^ name ^ ":\n")) ||
+       not (Util.contains asm ("    call " ^ name ^ "\n")) then
+      failwith ("missing native byte-buffer operation: " ^ name))
+    Emit_bytes_buffer.public_names;
+  if not (Util.contains asm ".Lsa_bb_append_grow:\n") ||
+     not (Util.contains asm "    jnz .Lsa_bb_append_discard\n") ||
+     not (Util.contains asm ".Lsa_bb_close:\n    sub rsp, 24\n") ||
+     Util.contains asm "65528" || Util.contains asm ".Lsa_net_alloc:" then
+    failwith "the private buffer must grow and close independently of the fixed network arena";
+  let close_m = parse
+    "@extern sa_bytes_buffer_new() -> u64\n@extern sa_std_close(^handle: u64) -> i32\n" in
+  let dispatch = Emit_asm.emit_asm close_m in
+  if not (Util.contains dispatch
+      "sa_std_close:\n    mov rax, rdi\n    shr rax, 40\n    cmp eax, 0x424246\n    je .Lsa_bb_close\n") ||
+     not (Util.contains dispatch ".Lsa_bb_close:\n") then
+    failwith "the standard close must route the opaque buffer kind before interpreting fd handles"
+
 let decimal_exponent_in_mixed_call () =
   let source price = {|#def e1 = 2
 @remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
@@ -2923,6 +2946,7 @@ let () =
     | [_; "native-complete-bytes-copy-out"] -> ("native-complete-bytes-copy-out", native_complete_bytes_copy_out)
     | [_; "native-shared-bytes-reservation"] -> ("native-shared-bytes-reservation", native_shared_bytes_reservation)
     | [_; "native-bounded-byte-replacement"] -> ("native-bounded-byte-replacement", native_bounded_byte_replacement)
+    | [_; "native-growable-bytes-buffer"] -> ("native-growable-bytes-buffer", native_growable_bytes_buffer)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "signed-to-f32-rounds-at-conversion"] ->
