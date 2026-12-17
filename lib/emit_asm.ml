@@ -11720,73 +11720,100 @@ let emit_builtins m buf =
     e "    add rsp, 64";
     e "    ret"
   end;
-  if declared "sa_fmt_bool_into" && not (defined "sa_fmt_bool_into") then begin
+  let bool_into_layout =
+    if not (needs_native_helper "sa_fmt_bool_into") then None
+    else
+      match find_sig m "sa_fmt_bool_into" with
+      | Some { fkind = External;
+               params = [{ pty = I1; pcap = By_value; pnominal = None; _ };
+                         { pty = Ptr; pcap = By_value; pnominal = None; _ };
+                         { pty = U64; pcap = By_value; pnominal = None; _ };
+                         { pty = Ptr; pcap = Borrow; pnominal = None; _ }];
+               return_ty = I32; return_cap = None; return_nominal = None;
+               return_fallible = false; is_variadic = false; _ } ->
+          Some `Canonical
+      | Some { params = [{ pty = flag; pcap = By_value; _ };
+                         { pty = Ptr; pcap = Borrow; _ };
+                         { pty = U64; pcap = By_value; _ };
+                         { pty = Ptr; pcap = Borrow; _ }];
+               return_ty = I32; return_fallible = false; is_variadic = false; _ }
+          when is_integer flag -> Some `Legacy_four
+      | _ -> Some `Legacy_other
+  in
+  Option.iter (fun layout ->
     e "sa_fmt_bool_into:";
-    (* The boolean form has no base/precision argument. Normalize its
-       declared four-argument buffer positions to the copy body below.
-       Other declarations keep their existing native layout. *)
-    (match find_sig m "sa_fmt_bool_into" with
-     | Some { params = [{ pty = flag; pcap = By_value; _ };
-                        { pty = Ptr; pcap = Borrow; _ };
-                        { pty = U64; pcap = By_value; _ };
-                        { pty = Ptr; pcap = Borrow; _ }];
-              return_ty = I32; return_fallible = false; is_variadic = false; _ }
-         when is_integer flag ->
-         e "    mov r8, rcx";
-         e "    mov rcx, rdx";
-         e "    mov rdx, rsi"
-     | _ -> ());
+    (* The public signature and the historical four-argument borrow
+       signature both omit a base argument. Only the public signature
+       adopts the canonical status and buffer contract. *)
+    if layout <> `Legacy_other then begin
+      e "    mov r8, rcx";
+      e "    mov rcx, rdx";
+      e "    mov rdx, rsi"
+    end;
+    let canonical = layout = `Canonical in
+    let source_reg, len_reg, copy_label =
+      if canonical then "rdi", "esi", ".Lfmt_checked_into"
+      else "r10", "r11d", ".Lfmt_into_copy"
+    in
+    let literal name length =
+      e (Printf.sprintf "    lea %s, [rip + sa_fmt_%s_str]" source_reg name);
+      e (Printf.sprintf "    mov %s, %d" len_reg length)
+    in
     e "    test rdi, rdi";
     e "    jnz .Lfmt_bool_into_true";
-    e "    lea r10, [rip + sa_fmt_false_str]";
-    e "    mov r11d, 5";
-    e "    jmp .Lfmt_into_copy";
+    literal "false" 5;
+    e ("    jmp " ^ copy_label);
     e ".Lfmt_bool_into_true:";
-    e "    lea r10, [rip + sa_fmt_true_str]";
-    e "    mov r11d, 4";
-    e ".Lfmt_into_copy:";
-    e "    mov [r8], r11";
-    e "    cmp rcx, r11";
-    e "    cmovae rcx, r11";
-    e "    mov rsi, r10";
-    e "    mov rdi, rdx";
-    e "    cld";
-    e "    rep movsb";
-    e "    xor eax, eax";
-    e "    ret"
-  end;
-  if declared "sa_fmt_bytes_into" && not (defined "sa_fmt_bytes_into") then begin
-    (* As in sa_std's writeFormattedInto, a zero capacity is a size
-       query. For a copy the whole payload must fit; the optional length
-       reports the required bytes, never the extent of a partial copy. *)
+    literal "true" 4;
+    if canonical then e ("    jmp " ^ copy_label)
+    else begin
+      e ".Lfmt_into_copy:";
+      e "    mov [r8], r11";
+      e "    cmp rcx, r11";
+      e "    cmovae rcx, r11";
+      e "    mov rsi, r10";
+      e "    mov rdi, rdx";
+      e "    cld";
+      e "    rep movsb";
+      e "    xor eax, eax";
+      e "    ret"
+    end
+  ) bool_into_layout;
+  let bytes_into = needs_native_helper "sa_fmt_bytes_into" in
+  if bytes_into then begin
     e "sa_fmt_bytes_into:";
     e "    test rsi, rsi";
-    e "    jz .Lfmt_bytes_input_ok";
+    e "    jz .Lfmt_checked_into";
     e "    test rdi, rdi";
-    e "    jz .Lfmt_bytes_invalid";
-    e ".Lfmt_bytes_input_ok:";
+    e "    jz .Lfmt_checked_into_invalid"
+  end;
+  if bytes_into || bool_into_layout = Some `Canonical then begin
+    (* RDI/RSI hold the completed bytes, RDX/RCX describe the output,
+       and R8 is the optional size result. Like writeFormattedInto,
+       this returns the required size even when no payload is copied. *)
+    e ".Lfmt_checked_into:";
     e "    test r8, r8";
-    e "    jz .Lfmt_bytes_check_output";
+    e "    jz .Lfmt_checked_into_output";
     e "    mov [r8], rsi";
-    e ".Lfmt_bytes_check_output:";
+    e ".Lfmt_checked_into_output:";
     e "    test rcx, rcx";
-    e "    jz .Lfmt_bytes_ok";
+    e "    jz .Lfmt_checked_into_ok";
     e "    test rdx, rdx";
-    e "    jz .Lfmt_bytes_invalid";
+    e "    jz .Lfmt_checked_into_invalid";
     e "    cmp rcx, rsi";
-    e "    jb .Lfmt_bytes_truncated";
+    e "    jb .Lfmt_checked_into_truncated";
     e "    mov rcx, rsi";
     e "    mov rsi, rdi";
     e "    mov rdi, rdx";
     e "    cld";
     e "    rep movsb";
-    e ".Lfmt_bytes_ok:";
+    e ".Lfmt_checked_into_ok:";
     e "    xor eax, eax";
     e "    ret";
-    e ".Lfmt_bytes_invalid:";
+    e ".Lfmt_checked_into_invalid:";
     e "    mov eax, 1"; (* SA_STD_ERR_INVALID_ARGUMENT *)
     e "    ret";
-    e ".Lfmt_bytes_truncated:";
+    e ".Lfmt_checked_into_truncated:";
     e "    mov eax, 9"; (* SA_STD_ERR_TRUNCATED *)
     e "    ret"
   end;

@@ -1716,6 +1716,28 @@ let native_fmt_bool_into () =
     failwith "the four-argument boolean formatter must use its declared output slots"
 
 
+let native_std_fmt_bool_contract () =
+  let m = parse {|@extern sa_fmt_bool_into(value: i1, out: ptr, out_cap: u64, &out_len: ptr) -> i32
+@main() -> i32:
+entry:
+    return 0
+|} in
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  let rec check_entry = function
+    | "sa_fmt_bool_into:" :: "mov r8, rcx" :: "mov rcx, rdx" :: "mov rdx, rsi" ::
+      "test rdi, rdi" :: "jnz .Lfmt_bool_into_true" ::
+      "lea rdi, [rip + sa_fmt_false_str]" :: "mov esi, 5" :: "jmp .Lfmt_checked_into" ::
+      ".Lfmt_bool_into_true:" :: "lea rdi, [rip + sa_fmt_true_str]" ::
+      "mov esi, 4" :: "jmp .Lfmt_checked_into" :: _ -> true
+    | _ :: rest -> check_entry rest
+    | [] -> false
+  in
+  if not (check_entry lines && List.mem ".Lfmt_checked_into:" lines)
+     || List.mem ".Lfmt_into_copy:" lines ||
+        List.mem "sa_fmt_bytes_into:" lines
+  then failwith "the public boolean layout alone needs the checked caller buffer copy"
+
+
 let native_fmt_bytes_sizing () =
   let m = Flattener.parse_file "test/fixtures/native_fmt_bytes_sizing/main.sa" in
   ignore (Compile.verify m);
@@ -1732,13 +1754,13 @@ let native_fmt_bytes_sizing () =
   in
   if List.length (List.filter (String.equal "call sa_fmt_bytes_into") lines) <> 2
      || not (includes [
-         "test r8, r8"; "jz .Lfmt_bytes_check_output"; "mov [r8], rsi";
-         ".Lfmt_bytes_check_output:"; "test rcx, rcx"; "jz .Lfmt_bytes_ok";
-         "test rdx, rdx"; "jz .Lfmt_bytes_invalid"; "cmp rcx, rsi";
-         "jb .Lfmt_bytes_truncated"; "mov rcx, rsi"; "mov rsi, rdi";
+         "test r8, r8"; "jz .Lfmt_checked_into_output"; "mov [r8], rsi";
+         ".Lfmt_checked_into_output:"; "test rcx, rcx"; "jz .Lfmt_checked_into_ok";
+         "test rdx, rdx"; "jz .Lfmt_checked_into_invalid"; "cmp rcx, rsi";
+         "jb .Lfmt_checked_into_truncated"; "mov rcx, rsi"; "mov rsi, rdi";
          "mov rdi, rdx"; "cld"; "rep movsb"
        ] lines)
-     || not (includes [".Lfmt_bytes_truncated:"; "mov eax, 9"; "ret"] lines)
+     || not (includes [".Lfmt_checked_into_truncated:"; "mov eax, 9"; "ret"] lines)
   then failwith "the byte format copy must size first and reject partial output"
 
 
@@ -2347,6 +2369,8 @@ let () =
     | [_; "native-format-module-dependencies"] ->
         ("native-format-module-dependencies", native_format_module_dependencies)
     | [_; "native-fmt-bool-into"] -> ("native-fmt-bool-into", native_fmt_bool_into)
+    | [_; "native-std-fmt-bool-contract"] ->
+        ("native-std-fmt-bool-contract", native_std_fmt_bool_contract)
     | [_; "native-fmt-bytes-sizing"] ->
         ("native-fmt-bytes-sizing", native_fmt_bytes_sizing)
     | [_; "native-fmt-uppercase-hex"] -> ("native-fmt-uppercase-hex", native_fmt_uppercase_hex)
