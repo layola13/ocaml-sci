@@ -1,0 +1,44 @@
+@extern sa_print_bytes(&msg: ptr, len: u64) -> i32!
+
+@const OKM = utf8:"RATCHET_OK\n"
+
+@main() -> i32!:
+L_ENTRY:
+    i = 0 as u64
+    acc = 0 as u64
+    jmp L_HEAD
+L_HEAD:
+    lt = lt i, 3000000
+    br lt -> L_BODY, L_DONE
+L_BODY:
+    buf = stack_alloc 16
+    v = add i, 7
+    store buf+0, v
+    store buf+8, i
+    w = load buf+0 as u64
+    acc = add acc, w
+    !w
+    !v
+    !buf
+    i = add i, 1
+    jmp L_HEAD
+L_DONE:
+    want = 4500019500000 as u64
+    ok = eq acc, want
+    br ok -> L_OK, L_BAD
+L_OK:
+    pr = call @sa_print_bytes(&OKM, 11)
+    !pr
+    !i
+    !acc
+    !ok
+    !want
+    !lt
+    return 0
+L_BAD:
+    !i
+    !acc
+    !ok
+    !want
+    !lt
+    return 1

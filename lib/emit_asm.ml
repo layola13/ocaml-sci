@@ -9,8 +9,9 @@
    - every SA register lives in a fixed [rbp]-relative stack slot;
    - the heap is a static 16 MiB .bss arena with a bump cursor
      ([alloc] never frees; [Release] is a no-op at machine level);
-   - [stack_alloc] subtracts from rsp (slots are rbp-relative, so
-     this is safe) and never returns the space until the epilogue;
+   - Imm-sized [stack_alloc] uses a fixed rbp-relative frame
+     region per dst register (dynamic sizes still subtract from
+     rsp and hold the space until the epilogue);
    - fallible results follow an ocaml-sci-local convention:
      status in eax, value in rdx (float values in xmm0);
    - a few externs are implemented inline (sa_print_bytes,
@@ -582,6 +583,34 @@ let emit_function m fsig texts =
          | _ -> ())
     | _ -> ()
   done;
+  (* Imm-sized [stack_alloc] gets a fixed frame region per dst
+     register (max size across its allocs, 16-aligned). The old
+     dynamic [sub rsp] per execution ratcheted rsp down on every
+     loop iteration until the task stack overwrote .bss below
+     sa_task_stacks (slanginx merged workers died ~140 s into an
+     idle run: sa_chan_closed[1] overwritten, supervisor reported
+     a closed results channel). Frame regions make repeated
+     execution reuse the same address, matching GT frame slots. *)
+  let stack_regions : (string, int) Hashtbl.t = Hashtbl.create 16 in
+  let stack_region_sizes : (string, int) Hashtbl.t = Hashtbl.create 16 in
+  for i = lo to hi - 1 do
+    match m.insts.(i).body with
+    | Alloc { dst; size = (Imm n | Imm_u n); stack = true } ->
+        let sz = max 16 (((Int64.to_int n + 15) / 16) * 16) in
+        let prev =
+          match Hashtbl.find_opt stack_region_sizes dst with
+          | Some p -> p
+          | None -> 0
+        in
+        if sz > prev then Hashtbl.replace stack_region_sizes dst sz
+    | _ -> ()
+  done;
+  Hashtbl.iter
+    (fun dst sz ->
+       next_slot := ((!next_slot + 15) / 16) * 16;
+       next_slot := !next_slot + sz;
+       Hashtbl.replace stack_regions dst (- !next_slot))
+    stack_region_sizes;
   let frame_size =
     let raw = !next_slot in
     max 16 (((raw + 15) / 16) * 16)
@@ -689,11 +718,12 @@ let emit_function m fsig texts =
          emit ctx (Printf.sprintf "%s:" l_done)
      | Alloc { dst; size; stack = true } ->
          (match size with
-          | Imm n | Imm_u n ->
-              let sz = ((Int64.to_int n + 15) / 16) * 16 in
-              emit ctx (Printf.sprintf "    sub rsp, %d" (max 8 sz));
-              emit ctx "    mov rax, rsp";
-              store_op ctx "rax" dst
+          | Imm _ | Imm_u _ ->
+              (match Hashtbl.find_opt stack_regions dst with
+               | Some off ->
+                   emit ctx (Printf.sprintf "    lea rax, [rbp%d]" off);
+                   store_op ctx "rax" dst
+               | None -> emit_error "stack_alloc region missing")
           | _ ->
               load_op ctx "rax" size;
               emit ctx "    add rax, 15";
