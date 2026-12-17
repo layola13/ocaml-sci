@@ -173,6 +173,41 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "RPUSHX"::_, _::k::vs -> (match Hashtbl.find_opt lists k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some r->r:=!r@vs; Resp.Int (Int64.of_int (List.length !r)))
  | "LSET"::_, _::k::i::v::_ -> (match Hashtbl.find_opt lists k with None->if exists k then Resp.Error wrong else Resp.Error "ERR no such key" | Some r->let n=List.length !r in let i=(try int_of_string i with _->n) in let i=if i<0 then n+i else i in if i<0||i>=n then Resp.Error "ERR index out of range" else (r:=List.mapi (fun j x->if j=i then v else x) !r; Resp.Simple "OK"))
  | "LTRIM"::_, _::k::s::e::_ -> (match Hashtbl.find_opt lists k with None->if exists k then Resp.Error wrong else Resp.Simple "OK" | Some r->let n=List.length !r in let norm i=if i<0 then n+i else i in let s=max 0 (norm (int_of_string s)) and e=min (n-1) (norm (int_of_string e)) in let kept=List.mapi (fun i v->(i,v)) !r |> List.filter (fun (i,_)->i>=s&&i<=e) |> List.map snd in if kept=[] then remove_all k else r:=kept; Resp.Simple "OK")
+ | "LINSERT"::_, _::k::pos::pivot::v::_ ->
+   (match Hashtbl.find_opt lists k with
+    | None -> if exists k then Resp.Error wrong else Resp.Int 0L
+    | Some r ->
+      let pos=String.uppercase_ascii pos in
+      if pos<>"BEFORE" && pos<>"AFTER" then Resp.Error "ERR syntax error"
+      else if not (List.mem pivot !r) then Resp.Int (-1L)
+      else
+        let rec go=function
+          | [] -> []
+          | x::xs when x=pivot -> if pos="BEFORE" then v::x::xs else x::v::xs
+          | x::xs -> x::go xs in
+        r:=go !r; Resp.Int (Int64.of_int (List.length !r)))
+ | "LPOS"::_, _::k::v::rest ->
+   (match Hashtbl.find_opt lists k with
+    | None -> if exists k then Resp.Error wrong else if List.exists (fun x->String.uppercase_ascii x="COUNT") rest then Resp.Array (Some []) else Resp.Bulk None
+    | Some r ->
+      let rec opts rank count maxlen = function
+        | [] -> Some (rank,count,maxlen)
+        | x::y::tl when String.uppercase_ascii x="RANK" -> (match (try Some (int_of_string y) with _->None) with Some n when n<>0->opts n count maxlen tl|_->None)
+        | x::y::tl when String.uppercase_ascii x="COUNT" -> (match (try Some (int_of_string y) with _->None) with Some n when n>=0->opts rank (Some n) maxlen tl|_->None)
+        | x::y::tl when String.uppercase_ascii x="MAXLEN" -> (match (try Some (int_of_string y) with _->None) with Some n when n>=0->opts rank count n tl|_->None)
+        | _ -> None in
+      (match opts 1 None 0 rest with
+       | None -> Resp.Error "ERR syntax error"
+       | Some (rank,count,maxlen) ->
+         let xs=if maxlen>0 then List.mapi (fun i x->(i,x)) !r |> List.filter (fun (i,_)->i<maxlen) else List.mapi (fun i x->(i,x)) !r in
+         let hits=List.filter_map (fun (i,x)->if x=v then Some i else None) xs in
+         let hits=if rank<0 then List.rev hits else hits in
+         let start=abs rank-1 in
+         let hits=List.mapi (fun i x->(i,x)) hits |> List.filter (fun (i,_)->i>=start) |> List.map snd in
+         (match count with
+          | None -> (match hits with i::_ -> Resp.Int (Int64.of_int i) | [] -> Resp.Bulk None)
+          | Some 0 -> Resp.Array (Some (List.map (fun i->Resp.Int (Int64.of_int i)) hits))
+          | Some c -> let rec take i=function []->[]|x::tl->if i<=0 then [] else x::take (i-1) tl in Resp.Array (Some (List.map (fun i->Resp.Int (Int64.of_int i)) (take c hits))))))
  | "SETNX"::_, _::k::v::_ -> if exists k then Resp.Int 0L else (Hashtbl.replace tbl k v; Resp.Int 1L)
  | "GETDEL"::_, _::k::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match Hashtbl.find_opt tbl k with Some v->remove_all k; Resp.Bulk (Some v)|None->Resp.Bulk None)
  | "HSETNX"::_, _::k::f::v::_ -> (match Hashtbl.find_opt hashes k with Some h->if Hashtbl.mem h f then Resp.Int 0L else (Hashtbl.replace h f v; Resp.Int 1L) | None->if exists k then Resp.Error wrong else let h=Hashtbl.create 16 in Hashtbl.replace h f v; Hashtbl.replace hashes k h; Resp.Int 1L)
