@@ -342,6 +342,32 @@ static __attribute__((unused)) int32_t sa_fmt_into(const char *data, uint64_t le
   if (out && n) memcpy(out, data, (size_t)n);
   return 0;
 }
+static __attribute__((unused)) char *sa_fmt_f64_text(double v, int64_t prec, uint64_t *out_len) {
+  /* Mirror interpreter Printf "%.*f" prec v: OCaml takes abs of a
+     negative precision (C would treat it as omitted, i.e. 6), and
+     the buffer is sized from snprintf so large precision or large
+     magnitude never truncates.  Precision magnitude above INT_MAX
+     saturates; the interpreter would attempt a multi-GB string. */
+  uint64_t aprec = prec < 0 ? (uint64_t)(-(prec + 1)) + 1 : (uint64_t)prec;
+  int p = aprec > 2147483647ULL ? 2147483647 : (int)aprec;
+  int need = snprintf(0, 0, "%.*f", p, v);
+  char *buf = malloc((size_t)need + 1);
+  snprintf(buf, (size_t)need + 1, "%.*f", p, v);
+  *out_len = (uint64_t)need;
+  return buf;
+}
+static __attribute__((unused)) uint64_t sa_fmt_f64_handle(double v, int64_t prec) {
+  uint64_t len; char *text = sa_fmt_f64_text(v, prec, &len);
+  uint64_t h = sa_fmt_new(text, len);
+  free(text);
+  return h;
+}
+static __attribute__((unused)) int32_t sa_fmt_f64_into_cap(double v, int64_t prec, void *out, uint64_t cap, void *out_len) {
+  uint64_t len; char *text = sa_fmt_f64_text(v, prec, &len);
+  int32_t rc = sa_fmt_into(text, len, out, cap, out_len);
+  free(text);
+  return rc;
+}
 static __attribute__((unused)) int sa_fmt_shortest(char *buf, size_t cap, double v) {
   /* Mirror the interpreter f64_shortest_text byte for byte: shortest
      round-trip digits via %.*e, fixed for -4 <= exp10 < 16 else
@@ -422,11 +448,20 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
       (* (prelude lines, text expr, length expr) for fmt producers *)
       match s.fname with
       | "sa_fmt_i64" | "sa_fmt_i64_into" ->
-          ( [ "char sa_tmp[128]; int sa_tl;";
-              Printf.sprintf
-                "if ((int64_t)%s == 16) sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%llx\", (unsigned long long)%s); else if ((int64_t)%s == 8) sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%llo\", (unsigned long long)%s); else sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%lld\", (long long)%s);"
-                base (p 0) base (p 0) (p 0) ],
-            "sa_tmp", "(uint64_t)sa_tl" )
+          (* Interpreter producer: base 16 hex, base 8 octal, else
+             decimal.  The _into variant has no octal branch. *)
+          if s.fname = "sa_fmt_i64_into" then
+            ( [ "char sa_tmp[128]; int sa_tl;";
+                Printf.sprintf
+                  "if ((int64_t)%s == 16) sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%llx\", (unsigned long long)%s); else sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%lld\", (long long)%s);"
+                  base (p 0) (p 0) ],
+              "sa_tmp", "(uint64_t)sa_tl" )
+          else
+            ( [ "char sa_tmp[128]; int sa_tl;";
+                Printf.sprintf
+                  "if ((int64_t)%s == 16) sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%llx\", (unsigned long long)%s); else if ((int64_t)%s == 8) sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%llo\", (unsigned long long)%s); else sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%lld\", (long long)%s);"
+                  base (p 0) base (p 0) (p 0) ],
+              "sa_tmp", "(uint64_t)sa_tl" )
       | "sa_fmt_u64" | "sa_fmt_u64_into" ->
           ( [ "char sa_tmp[128]; int sa_tl;";
               Printf.sprintf
@@ -434,12 +469,10 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
                 base (p 0) (p 0) ],
             "sa_tmp", "(uint64_t)sa_tl" )
       | "sa_fmt_f64" | "sa_fmt_f64_into" ->
-          let prec = if n >= 2 then p 1 else "6" in
-          ( [ "char sa_tmp[512]; int sa_tl;";
-              Printf.sprintf
-                "sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%.*f\", (int)%s, %s);"
-                prec (float_p 0) ],
-            "sa_tmp", "(uint64_t)sa_tl" )
+          (* Handled in body via sa_fmt_f64_handle / _into_cap: the
+             text length is unbounded (precision), so no fixed
+             stack buffer. *)
+          ([], "0", "0")
       | "sa_fmt_f64_shortest" | "sa_fmt_f64_shortest_into" ->
           ( [ "char sa_tmp[128]; int sa_tl;";
               Printf.sprintf "sa_tl = sa_fmt_shortest(sa_tmp, sizeof sa_tmp, %s);"
@@ -471,7 +504,13 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
             ( [],
               Printf.sprintf "sa_modstate_set((uint64_t)%s, (uint64_t)%s)"
                 (p 0) (p 1) )
-      | "sa_fmt_i64" | "sa_fmt_u64" | "sa_fmt_f64" | "sa_fmt_f64_shortest"
+      | "sa_fmt_f64" when n >= 1 ->
+          let prec = if n >= 2 then p 1 else "6" in
+          Some
+            ( [],
+              Printf.sprintf "sa_fmt_f64_handle(%s, (int64_t)%s)"
+                (float_p 0) prec )
+      | "sa_fmt_i64" | "sa_fmt_u64" | "sa_fmt_f64_shortest"
       | "sa_fmt_bool" when n >= 1 ->
           let (pre, text, len) = fmt_text in
           Some (pre, Printf.sprintf "sa_fmt_new(%s, %s)" text len)
@@ -484,7 +523,13 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
           Some ([], Printf.sprintf "sa_fmt_len((uint64_t)%s)" (p 0))
       | "sa_fmt_buffer_free" when n >= 1 ->
           Some ([], Printf.sprintf "sa_fmt_free((uint64_t)%s)" (p 0))
-      | "sa_fmt_i64_into" | "sa_fmt_u64_into" | "sa_fmt_f64_into"
+      | "sa_fmt_f64_into" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_fmt_f64_into_cap(%s, (int64_t)%s, %s, (uint64_t)%s, %s)"
+                (float_p 0) (p 1) (p 2) (p 3) (p 4) )
+      | "sa_fmt_i64_into" | "sa_fmt_u64_into"
         when n >= 5 ->
           let (pre, text, len) = fmt_text in
           Some
