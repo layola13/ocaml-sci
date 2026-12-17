@@ -123,6 +123,27 @@ L_ENTRY:
     return 0
 |}
 
+let native_empty =
+  {|
+@main() -> i32:
+L_ENTRY:
+    value = alloc 4
+    store value+0, 7 as i32
+    $call void asm sideeffect "", ""()$
+    result = load value+0 as i32
+    !result
+    !value
+    return 0
+|}
+
+let native_nonempty =
+  {|
+@main() -> i32:
+L_ENTRY:
+    $call void asm sideeffect "nop", ""()$
+    return 0
+|}
+
 let text_host =
   {|
 @extern sa_std_println(&msg: ptr, len: u64) -> i64
@@ -527,5 +548,14 @@ let () =
      && contains h2 "sa_std_http2_get_packed_settings"
      && contains h2 "sa_std_http2_perform_server_handshake");
   check "wasm http2 emit deterministic" (emit http2_host = h2);
+  let ne = emit native_empty in
+  check "wasm empty-template native escape is no-op" (has_magic ne);
+  check "wasm native empty emit deterministic" (emit native_empty = ne);
+  (try
+     ignore (emit native_nonempty);
+     check "wasm non-empty native asm rejected loudly" false
+   with Emit_wasm.Emit_error msg ->
+     check "wasm non-empty native asm rejected loudly"
+       (contains msg "non-empty inline asm"));
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

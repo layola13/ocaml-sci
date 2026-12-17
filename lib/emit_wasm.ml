@@ -39,8 +39,10 @@
    import from module "env".  call_indirect goes through a funcref
    table holding every defined function; vtable const slots store the
    callee's function index as i64.  Unsupported instructions
-   (native/va_*/rdtsc/v128 ops, @sys_exit) raise Emit_error
-   loudly instead of silently miscompiling. *)
+   (non-empty native asm/va_*/rdtsc/v128 ops, @sys_exit) raise
+   Emit_error loudly instead of silently miscompiling; an
+   empty-template native escape is a no-op, as in the interpreter
+   and the asm backend. *)
 
 open Sa_types
 open Syntax
@@ -1121,7 +1123,24 @@ let emit_inst ctx b seg_idx (inst : instruction) =
       error "wasm: %s not supported yet in @%s" what ctx.sig_.fname
   | Rdtsc _ -> error "wasm: rdtsc not supported yet in @%s" ctx.sig_.fname
   | Label _ -> ()
-  | Native _ -> error "wasm: native escape not supported in @%s" ctx.sig_.fname
+  | Native text ->
+      (* LLVM-style inline asm escape: an empty template is a no-op,
+         matching the interpreter and the asm backend; anything else
+         has no wasm translation and must fail loudly instead of
+         silently dropping the instruction. *)
+      let trimmed = String.trim text in
+      let empty_template =
+        trimmed = ""
+        || (try
+              let i = String.index trimmed '"' in
+              let j = String.index_from trimmed (i + 1) '"' in
+              j = i + 1
+            with Not_found -> false)
+      in
+      if empty_template then ()
+      else
+        error "wasm: native escape with non-empty inline asm not supported \
+               in @%s: %s" ctx.sig_.fname trimmed
 
 (* register prim-type inference, iterated to a fixpoint *)
 let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
