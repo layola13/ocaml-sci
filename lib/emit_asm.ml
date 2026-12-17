@@ -653,7 +653,9 @@ let emit_function m fsig texts =
   done;
   (* F4 Release provenance: reg defined exactly once, by heap Alloc,
      and not a param -> Release frees; borrow/scalar/stack/assign
-     results stay no-op (leak but safe). *)
+     results stay no-op (leak but safe).  arena_alloc roots are
+     excluded: ownership already transferred to the arena/GC, so
+     !p on them is a machine no-op and never recycles the block. *)
   let alloc_roots : (string, unit) Hashtbl.t = Hashtbl.create 16 in
   begin
     let defs : (string, int) Hashtbl.t = Hashtbl.create 32 in
@@ -678,7 +680,7 @@ let emit_function m fsig texts =
     done;
     for i = lo to hi - 1 do
       match m.insts.(i).body with
-      | Alloc { dst; stack = false; _ }
+      | Alloc { dst; stack = false; arena = false; _ }
         when Hashtbl.find_opt defs dst = Some 1 ->
           Hashtbl.replace alloc_roots dst ()
       | _ -> ()
@@ -706,7 +708,7 @@ let emit_function m fsig texts =
   for i = lo to hi - 1 do
     let inst = m.insts.(i) in
     (match inst.body with
-     | Alloc { dst; size; stack = false } ->
+     | Alloc { dst; size; stack = false; arena = _ } ->
          (* F4 core allocator: 16B header, [ptr-8]=req size *)
          load_op ctx "rdi" size;
          emit ctx "    call .Lsa_heap_alloc";
@@ -721,7 +723,7 @@ let emit_function m fsig texts =
          emit ctx "    mov eax, 60";
          emit ctx "    syscall";
          emit ctx (Printf.sprintf "%s:" l_done)
-     | Alloc { dst; size; stack = true } ->
+     | Alloc { dst; size; stack = true; arena = _ } ->
          (match size with
           | Imm n | Imm_u n ->
               let sz = ((Int64.to_int n + 15) / 16) * 16 in
@@ -108388,7 +108390,7 @@ end;
     e "sa_std_quic_capabilities_json:";
     e "    mov esi, 1128879441";
     e "    lea rdx, [rip + .Lpf_quic_caps]";
-    e "    mov ecx, 237";
+    e "    mov ecx, 248";
     e "    jmp .Lpf_make_json";
     e "sa_std_quic_constants_json:";
     e "    mov esi, 1128879441";
@@ -111905,7 +111907,7 @@ end;
     e "    mov esi, 1279480663";
     e "    jmp .Lpf_buf_free";
     e "    ret";
-    e ".Lpf_quic_caps: .ascii \"{\\\"module\\\":\\\"quic\\\",\\\"supported\\\":false,\\\"ngtcp2\\\":false,\\\"nghttp3\\\":false,\\\"gnutls\\\":true,\\\"openssl\\\":false,\\\"alpn\\\":[\\\"h3\\\"],\\\"protocolMachine\\\":false,\\\"reason\\\":\\\"libngtcp2, libngtcp2_crypto_gnutls, libgnutls and libnghttp3 are required for QUIC sessions\\\"}\"";
+    e ".Lpf_quic_caps: .ascii \"{\\\"module\\\":\\\"quic\\\",\\\"supported\\\":false,\\\"ngtcp2\\\":false,\\\"nghttp3\\\":false,\\\"gnutls\\\":false,\\\"openssl\\\":false,\\\"alpn\\\":[\\\"h3\\\"],\\\"protocolMachine\\\":false,\\\"reason\\\":\\\"ASM probe: install libngtcp2-9 libngtcp2-crypto-gnutls2 libgnutls30t64 libnghttp3-3 for QUIC sessions\\\"}\"";
     e ".Lpf_quic_consts: .ascii \"{\\\"cc\\\":{\\\"RENO\\\":\\\"reno\\\",\\\"CUBIC\\\":\\\"cubic\\\",\\\"BBR\\\":\\\"bbr\\\"},\\\"DEFAULT_CIPHERS\\\":\\\"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256\\\",\\\"DEFAULT_GROUPS\\\":\\\"X25519:P-256:P-384:P-521\\\",\\\"ALPN_H3\\\":\\\"h3\\\",\\\"STREAM_DIRECTION_BIDIRECTIONAL\\\":0,\\\"STREAM_DIRECTION_UNIDIRECTIONAL\\\":1}\"";
     e ".Lpf_h3_consts: .ascii \"{\\\"ALPN_H3\\\":\\\"h3\\\",\\\"RFC_HTTP3\\\":9114,\\\"RFC_QPACK\\\":9204,\\\"RFC_HTTP_DATAGRAM\\\":9297,\\\"RFC_WEBSOCKETS_OVER_HTTP3\\\":9220}\"";
     e ".Lpf_dtls_status: .ascii \"{\\\"module\\\":\\\"dtls\\\",\\\"backend\\\":\\\"native-ocaml\\\",\\\"supported\\\":true,\\\"protocolMachine\\\":true}\"";
