@@ -119,6 +119,14 @@ sqlite INSERT 列清单 + 多行 VALUES（单元 10，interp 与 ASM
 按出现顺序跨行绑定；整批原子——任一行坏、列清单未知/重复
 列、arity 不符、超过 8 行均报错 1 且一行不插，批次使表
 超过 16 行报错 13 且一行不插；无列清单旧形保持）、
+sqlite SELECT ORDER BY + LIMIT/OFFSET（单元 11，interp 与 ASM
+同语义：ORDER BY 单列 [ASC|DESC]，未知排序列 prepare 即
+报错 1，排序按 SQLite 类型序数值 < text < blob、NULL/NaN
+最小（ASC 首、DESC 尾），同值稳定保插入序；LIMIT n
+[OFFSET m]，n/m 为非负整数字面量或 ? 参数，负数/实数/
+文本/未绑参数报错 1，LIMIT 0 空结果，OFFSET 无 LIMIT
+报错 1；WHERE+ORDER BY+LIMIT 组合，query_json/step_json
+均按序产行；UPDATE/DELETE 带 ORDER BY/LIMIT 报错 1）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

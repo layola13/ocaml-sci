@@ -405,7 +405,12 @@ type my_result = {
    SQLite type order numeric (int/real, compared
    numerically) < text < blob, text/blob bytewise within
    their own class; NULL or NaN on either side never
-   matches any operator, including !=.  A third table, a
+   matches any operator, including !=.  SELECT may add
+   ORDER BY col [ASC|DESC] (single column; NULL/NaN smallest,
+   so ASC puts NULLs first, DESC last; stable for equal keys)
+   and LIMIT n [OFFSET m] (non-negative integer literal or ?
+   parameter; a parameter must bind a non-negative integer).
+   A third table, a
    third AND condition, and anything else (OR, BETWEEN,
    IN, LIKE, JOIN, ...) is SQLITE_ERROR (1);
    a full table is SQLITE_FULL (13); lifecycle misuse stays
@@ -433,10 +438,16 @@ type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
 (* 0, 1, or 2 comparison conditions joined by AND. *)
 type sqlite_where = (string * sqlite_op * sqlite_value) list
 
+(* ORDER BY: (column, descending).  LIMIT/OFFSET values are
+   non-negative integer literals or ? parameters. *)
+type sqlite_order = (string * bool) option
+type sqlite_limit = sqlite_value option
+
 type sqlite_parsed =
   | Sq_create of bool * string * string list
   | Sq_insert of string * string list option * sqlite_value list list
   | Sq_select of string * string list option * sqlite_where
+                 * sqlite_order * sqlite_limit * sqlite_limit
   | Sq_update of string * (string * sqlite_value) list * sqlite_where
   | Sq_delete of string * sqlite_where
   | Sq_drop of bool * string
@@ -581,6 +592,45 @@ let sq_parse (sql : string) : sqlite_parsed =
       if accept_kw "AND" then [ first; cond () ] else [ first ]
     end else []
   in
+  let limit_value () =
+    skip ();
+    if !pos >= n then err ();
+    let c = sql.[!pos] in
+    if c = '?' then begin
+      incr pos; incr params; Sq_param !params
+    end else if c >= '0' && c <= '9' then begin
+      let start = !pos in
+      while !pos < n && sql.[!pos] >= '0' && sql.[!pos] <= '9' do
+        incr pos
+      done;
+      let t = String.sub sql start (!pos - start) in
+      (try Sq_lit (Sq_int (Int64.of_string t)) with _ -> err ())
+    end else err ()
+  in
+  let opt_order_limit () =
+    let order =
+      if accept_kw "ORDER" then begin
+        expect_kw "BY";
+        let col = name () in
+        let desc =
+          if accept_kw "DESC" then true
+          else begin ignore (accept_kw "ASC"); false end
+        in
+        Some (col, desc)
+      end else None
+    in
+    let limit =
+      if accept_kw "LIMIT" then Some (limit_value ()) else None
+    in
+    let offset =
+      match limit with
+      | Some _ ->
+          if accept_kw "OFFSET" then Some (limit_value ())
+          else None
+      | None -> None
+    in
+    (order, limit, offset)
+  in
   let stmt =
     let kw = sq_upper (ident ()) in
     if kw = "CREATE" then begin
@@ -673,7 +723,8 @@ let sq_parse (sql : string) : sqlite_parsed =
       expect_kw "FROM";
       let tname = name () in
       let where = opt_where () in
-      Sq_select (tname, cols, where)
+      let (order, limit, offset) = opt_order_limit () in
+      Sq_select (tname, cols, where, order, limit, offset)
     end else if kw = "UPDATE" then begin
       let tname = name () in
       expect_kw "SET";
@@ -801,7 +852,7 @@ let sq_validate db = function
                 if List.length vals <> arity then
                   raise (Sq_error 1))
              rows)
-  | Sq_select (tname, cols, where) ->
+  | Sq_select (tname, cols, where, order, _, _) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
@@ -813,7 +864,12 @@ let sq_validate db = function
                      if sq_col_index t c = None then
                        raise (Sq_error 1))
                   cs);
-           sq_validate_where t where)
+           sq_validate_where t where;
+           (match order with
+            | None -> ()
+            | Some (c, _) ->
+                if sq_col_index t c = None then
+                  raise (Sq_error 1)))
   | Sq_update (tname, sets, where) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
@@ -897,10 +953,38 @@ let sq_execute db binds = function
           t.sq_rows
   | Sq_select _ -> raise (Sq_error 1)
 
-(* SELECT result: (column names, rows of cells) in table order,
-   WHERE-filtered. *)
+(* Sort comparison: NULL (and NaN, stored like NULL) is the
+   smallest value, so ASC puts NULLs first and DESC puts them
+   last (SQLite order); otherwise the WHERE type order. *)
+let sq_sort_cmp a b =
+  let rank = function
+    | Sq_null -> 0
+    | Sq_real x when x <> x -> 0
+    | c -> sq_cell_rank c
+  in
+  let ra = rank a and rb = rank b in
+  if ra = 0 && rb = 0 then 0
+  else if ra = 0 then -1
+  else if rb = 0 then 1
+  else Option.get (sq_cell_cmp a b)
+
+(* LIMIT/OFFSET resolve: a non-negative integer (literal already
+   checked at parse; a ? parameter must bind one, unbound/NULL/
+   real/text/blob/negative is SQLITE_ERROR).  Values above the
+   row bound simply clamp by the take/drop below. *)
+let sq_limit_of binds = function
+  | None -> None
+  | Some v ->
+      (match sq_resolve binds v with
+       | Sq_int x when x >= 0L ->
+           Some (if x > 1000000L then 1000000 else Int64.to_int x)
+       | _ -> raise (Sq_error 1))
+
+(* SELECT result: (column names, rows of cells), WHERE-filtered,
+   ORDER BY sorted (stable: equal keys keep insertion order),
+   then OFFSET/LIMIT applied. *)
 let sq_select db binds = function
-  | Sq_select (tname, cols, where) as stmt ->
+  | Sq_select (tname, cols, where, order, limit, offset) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
       let idxs =
@@ -909,10 +993,47 @@ let sq_select db binds = function
         | Some cs -> List.map (fun c -> Option.get (sq_col_index t c)) cs
       in
       let names = List.map (fun i -> List.nth t.sq_cols i) idxs in
+      let filtered =
+        List.filter (sq_where_matches t binds where) t.sq_rows
+      in
+      let sorted =
+        match order with
+        | None -> filtered
+        | Some (col, desc) ->
+            let i = Option.get (sq_col_index t col) in
+            List.stable_sort
+              (fun a b ->
+                 let c =
+                   sq_sort_cmp (List.nth a i) (List.nth b i)
+                 in
+                 if desc then -c else c)
+              filtered
+      in
+      let dropped =
+        match sq_limit_of binds offset with
+        | None -> sorted
+        | Some m ->
+            let rec drop n = function
+              | [] -> []
+              | _ :: rest when n > 0 -> drop (n - 1) rest
+              | rows -> rows
+            in
+            drop m sorted
+      in
+      let taken =
+        match sq_limit_of binds limit with
+        | None -> dropped
+        | Some m ->
+            let rec take n = function
+              | [] -> []
+              | _ when n <= 0 -> []
+              | row :: rest -> row :: take (n - 1) rest
+            in
+            take m dropped
+      in
       let rows =
-        t.sq_rows
-        |> List.filter (sq_where_matches t binds where)
-        |> List.map (fun row -> List.map (fun i -> List.nth row i) idxs)
+        List.map (fun row -> List.map (fun i -> List.nth row i) idxs)
+          taken
       in
       (names, rows)
   | _ -> raise (Sq_error 1)
