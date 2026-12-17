@@ -1,0 +1,78 @@
+B3 dune start 22:09:56
+B3 dune rc=0 22:10:34
+B3 build-asm rc=0 22:10:36
+B3 link rc=0 22:10:36
+f6b0a5d04d6abf2ad59ce390789b87fa  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-w1B3
+B3 stallrepro1 start 22:10:36
+B3 stallrepro1 rc=0 END counts=[40224, 40199, 40274, 40228, 40127, 40210, 40211, 39268] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+B3 stallrepro2 start 22:12:07
+B3 stallrepro2 rc=0 END counts=[39658, 39890, 39456, 39714, 39723, 39466, 39885, 39812] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+B3 stallrepro3 start 22:13:37
+B3 stallrepro3 rc=0 END counts=[38843, 39190, 38931, 39104, 38940, 39304, 38833, 39660] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+B3 test_sci start 22:15:08
+B3 test_sci rc=0 ok   tls shaped bun asm  456 passed; 0 failed; 0 skipped 
+cp: cannot create regular file '/home/hatch/workspace/ocaml-nginx/slanginx/slanginx': Text file busy
+B3 acceptance start 22:20:35
+B3 acceptance rc=0 pass=49 fail=0
+B3 gtdiff start 22:20:48
+B3 gtdiff rc=0 pass=10 fail=0
+B3 silent start 22:20:51
+B3 silent rc=0 22:20:53
+SILENT arm=ours normal st=200 ok=True wait=0.0s
+SILENT arm=ours silent_closed=20/20 alive=True
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+B3 counter ours start 22:20:53
+B3 counter ours rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+B3 counter gt start 22:20:53
+B3 counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=gt conn65 class=served wall=0.0s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+B3 w1 start 22:20:53 load=1.05 2.15 2.51
+B3 w1 rc=0 22:22:34
+{"rps": 3426.3721019609284, "ok": 27416, "err": 0, "bad": 0, "wall": 8.001466035842896, "arm": "ours", "wl": "W1_ka_small_c8", "rss0_kb": 11580, "rss1_kb": 11604, "load0": [1.0478515625, 2.150390625, 2.5146484375], "load1": [1.71044921875, 2.259765625, 2.54638671875], "server_alive": true, "rss_abort": false, "pair": 0, "ts": "22:21:04"}
+{"rps": 4114.801859168125, "ok": 32927, "err": 0, "bad": 0, "wall": 8.002086400985718, "arm": "gt", "wl": "W1_ka_small_c8", "rss0_kb": 15872, "rss1_kb": 18464, "load0": [1.71044921875, 2.259765625, 2.54638671875], "load1": [1.6748046875, 2.234375, 2.53466796875], "server_alive": true, "rss_abort": false, "pair": 0, "ts": "22:21:14"}
+{"rps": 4146.115900419131, "ok": 33176, "err": 0, "bad": 0, "wall": 8.001705884933472, "arm": "gt", "wl": "W1_ka_small_c8", "rss0_kb": 15612, "rss1_kb": 18252, "load0": [1.6748046875, 2.234375, 2.53466796875], "load1": [2.26025390625, 2.34228515625, 2.56689453125], "server_alive": true, "rss_abort": false, "pair": 1, "ts": "22:21:24"}
+{"rps": 3394.8168770207867, "ok": 27164, "err": 0, "bad": 0, "wall": 8.001609802246094, "arm": "ours", "wl": "W1_ka_small_c8", "rss0_kb": 11584, "rss1_kb": 11604, "load0": [2.26025390625, 2.34228515625, 2.56689453125], "load1": [3.33154296875, 2.57666015625, 2.64111328125], "server_alive": true, "rss_abort": false, "pair": 1, "ts": "22:21:34"}
+{"rps": 3529.044340056357, "ok": 28241, "err": 0, "bad": 0, "wall": 8.002449750900269, "arm": "ours", "wl": "W1_ka_small_c8", "rss0_kb": 11592, "rss1_kb": 11608, "load0": [3.33154296875, 2.57666015625, 2.64111328125], "load1": [3.84765625, 2.70703125, 2.68212890625], "server_alive": true, "rss_abort": false, "pair": 2, "ts": "22:21:44"}
+{"rps": 4389.757692572529, "ok": 35126, "err": 0, "bad": 0, "wall": 8.001808404922485, "arm": "gt", "wl": "W1_ka_small_c8", "rss0_kb": 15824, "rss1_kb": 18584, "load0": [3.84765625, 2.70703125, 2.68212890625], "load1": [4.42529296875, 2.86572265625, 2.734375], "server_alive": true, "rss_abort": false, "pair": 2, "ts": "22:21:54"}
+{"rps": 4551.271291568603, "ok": 36417, "err": 0, "bad": 0, "wall": 8.001500606536865, "arm": "gt", "wl": "W1_ka_small_c8", "rss0_kb": 15808, "rss1_kb": 18704, "load0": [4.42529296875, 2.86572265625, 2.734375], "load1": [4.4208984375, 2.9189453125, 2.7529296875], "server_alive": true, "rss_abort": false, "pair": 3, "ts": "22:22:04"}
+{"rps": 3387.1012681954885, "ok": 27103, "err": 0, "bad": 0, "wall": 8.001827478408813, "arm": "ours", "wl": "W1_ka_small_c8", "rss0_kb": 11596, "rss1_kb": 11612, "load0": [4.4208984375, 2.9189453125, 2.7529296875], "load1": [5.4072265625, 3.18408203125, 2.84130859375], "server_alive": true, "rss_abort": false, "pair": 3, "ts": "22:22:14"}
+{"rps": 3692.1489936461917, "ok": 29546, "err": 0, "bad": 0, "wall": 8.00238561630249, "arm": "ours", "wl": "W1_ka_small_c8", "rss0_kb": 11580, "rss1_kb": 11604, "load0": [5.4072265625, 3.18408203125, 2.84130859375], "load1": [6.6259765625, 3.509765625, 2.95068359375], "server_alive": true, "rss_abort": false, "pair": 4, "ts": "22:22:24"}
+{"rps": 4334.032234396739, "ok": 34678, "err": 0, "bad": 0, "wall": 8.001324892044067, "arm": "gt", "wl": "W1_ka_small_c8", "rss0_kb": 15680, "rss1_kb": 18404, "load0": [6.6259765625, 3.509765625, 2.95068359375], "load1": [6.6162109375, 3.60888671875, 2.9892578125], "server_alive": true, "rss_abort": false, "pair": 4, "ts": "22:22:34"}
+B3 w3 start 22:22:34
+B3 w3 rc=0
+{"cps": 1422.7888936507557, "ok": 3994, "err": 6, "bad": 0, "wall": 2.8071627616882324, "arm": "ours", "wl": "W3_newconn", "rss0_kb": 11608, "rss1_kb": 11608, "load0": [6.6162109375, 3.60888671875, 2.9892578125], "load1": [6.6162109375, 3.60888671875, 2.9892578125], "server_alive": true, "rss_abort": false, "pair": 0, "ts": "22:22:38"}
+{"cps": 1848.8465878216168, "ok": 4000, "err": 0, "bad": 0, "wall": 2.163511037826538, "arm": "gt", "wl": "W3_newconn", "rss0_kb": 14720, "rss1_kb": 15040, "load0": [6.6162109375, 3.60888671875, 2.9892578125], "load1": [6.88720703125, 3.71533203125, 3.02734375], "server_alive": true, "rss_abort": false, "pair": 0, "ts": "22:22:40"}
+{"cps": 1806.250364022061, "ok": 3998, "err": 2, "bad": 0, "wall": 2.2134251594543457, "arm": "gt", "wl": "W3_newconn", "rss0_kb": 14872, "rss1_kb": 15224, "load0": [6.88720703125, 3.71533203125, 3.02734375], "load1": [6.88720703125, 3.71533203125, 3.02734375], "server_alive": true, "rss_abort": false, "pair": 1, "ts": "22:22:43"}
+{"cps": 1502.336709286501, "ok": 4000, "err": 0, "bad": 0, "wall": 2.6625189781188965, "arm": "ours", "wl": "W3_newconn", "rss0_kb": 11596, "rss1_kb": 11600, "load0": [6.88720703125, 3.71533203125, 3.02734375], "load1": [6.57568359375, 3.703125, 3.02685546875], "server_alive": true, "rss_abort": false, "pair": 1, "ts": "22:22:46"}
+B3 w5 start 22:22:46
+B3 w5 rc=0
+{"mbps": 0.05394796905046776, "ok": 2900, "err": 6, "bad": 0, "wall": 1.1288654804229736, "arm": "ours", "wl": "W5_conc_c64", "rss0_kb": 11600, "rss1_kb": 11608, "load0": [6.57568359375, 3.703125, 3.02685546875], "load1": [6.57568359375, 3.703125, 3.02685546875], "server_alive": true, "rss_abort": false, "pair": 0, "ts": "22:22:47"}
+{"mbps": 0.07005857988340272, "ok": 2631, "err": 27, "bad": 0, "wall": 0.788640022277832, "arm": "gt", "wl": "W5_conc_c64", "rss0_kb": 14796, "rss1_kb": 15308, "load0": [6.57568359375, 3.703125, 3.02685546875], "load1": [6.57568359375, 3.703125, 3.02685546875], "server_alive": true, "rss_abort": false, "pair": 0, "ts": "22:22:48"}
+{"mbps": 0.07871267475755465, "ok": 2621, "err": 27, "bad": 0, "wall": 0.6992647647857666, "arm": "gt", "wl": "W5_conc_c64", "rss0_kb": 14720, "rss1_kb": 15144, "load0": [6.048828125, 3.6416015625, 3.01025390625], "load1": [6.048828125, 3.6416015625, 3.01025390625], "server_alive": true, "rss_abort": false, "pair": 1, "ts": "22:22:49"}
+{"mbps": 0.05886403309232321, "ok": 2900, "err": 6, "bad": 0, "wall": 1.0345876216888428, "arm": "ours", "wl": "W5_conc_c64", "rss0_kb": 11596, "rss1_kb": 11600, "load0": [6.048828125, 3.6416015625, 3.01025390625], "load1": [6.048828125, 3.6416015625, 3.01025390625], "server_alive": true, "rss_abort": false, "pair": 1, "ts": "22:22:50"}
+B3 price start 22:22:50
+B3 price rc=0 22:24:39
+gt c32_small: ok=30968 bad=0 err=23 rps=3564 cpu_s/1k=0.1815 ctxt/1k=1845
+ours strace: ok=4000 bad=0 per1k={'nanosleep': 753.5, 'futex': 144.2, 'accept4': 53.8}
+gt strace: ok=4000 bad=0 per1k={'read': 2783.5, 'openat': 1005.0, 'nanosleep': 797.0, 'futex': 76.2, 'newfstatat': 2.0, 'accept4': 1.5, 'access': 0.2}
+PRICE DONE /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/w1recB_price.json md5=efc568cffacaf598355ef066d845279e
+  ours c8_small: cpu_s/1k=0.2338 ctxt/1k=4936 rps=3324 ok=24000 bad=0
+  gt c8_small: cpu_s/1k=0.1595 ctxt/1k=1813 rps=4532 ok=23643 bad=0
+  gt c8_small_r2: cpu_s/1k=0.1612 ctxt/1k=1664 rps=4523 ok=23879 bad=0
+  ours c8_small_r2: cpu_s/1k=0.2325 ctxt/1k=3749 rps=3791 ok=24000 bad=0
+  ours c8_bighead: cpu_s/1k=0.2375 ctxt/1k=4080 rps=3679 ok=24000 bad=0
+  gt c8_bighead: cpu_s/1k=0.1589 ctxt/1k=1640 rps=4540 ok=23920 bad=0
+  ours c1_small: cpu_s/1k=0.1783 ctxt/1k=1853 rps=5459 ok=6000 bad=0
+  gt c1_small: cpu_s/1k=0.1750 ctxt/1k=3982 rps=6127 ok=6000 bad=0
+  ours c32_small: cpu_s/1k=0.2709 ctxt/1k=5223 rps=2969 ok=32000 bad=0
+  gt c32_small: cpu_s/1k=0.1815 ctxt/1k=1845 rps=3564 ok=30968 bad=0
+B3 BUILD+VERIFY DONE 22:24:39

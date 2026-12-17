@@ -29016,7 +29016,7 @@ e ".Lws2c_utf8_valid:";
       e "    push r13";
       e "    push r14";
       e "    push r15";
-      e "    sub rsp, 1024";
+      e "    sub rsp, 1536";
       e "    mov [rsp+848], rdx";
       e "    mov [rsp+8], rsi";
       e "    mov qword ptr [rsp+16], -1";
@@ -29047,55 +29047,76 @@ e ".Lws2c_utf8_valid:";
       e "    mov r15, rcx";
       e "    shl r15, 6";
       e ".Lh_acc_scanpool:";
+      (* W1 recovery segment B step B2 (muse 61685): one
+         poll array scan per pass. The build claims
+         carry-pending slots inline (pipelined bytes are
+         already buffered; same-index parking makes the
+         check O(1)), collects the other parked fds with
+         their slot indices ([rsp+856] parallel array),
+         and a single zero-timeout poll claims a ready
+         slot. Claims are verified after the cmpxchg
+         (carry or poll on the owned slot) so an fd-number
+         ABA repark between probe and claim cannot hand
+         this worker an unready fd: a failed verify
+         reparks the slot and the scan continues. The
+         bounded 10ms pollwait on the same snapshot and
+         the try-path would_block exits are unchanged. *)
+      e "    mov rcx, [rsp+240]";
+      e "    shl rcx, 4";
+      e "    lea rdx, [rip + sa_hs_servers]";
+      e "    add rdx, rcx";
+      e "    mov rax, [rdx]";
+      e "    mov dword ptr [rsp+320], eax";
+      e "    mov word ptr [rsp+324], 1";
+      e "    mov word ptr [rsp+326], 0";
+      e "    mov qword ptr [rsp+856], -1";
+      e "    mov r13, 1";
       e "    xor r14d, r14d";
-      e "    xor r13d, r13d";
-      e ".Lh_acc_recscan:";
+      e ".Lh_acc_build:";
       e "    cmp r14, 64";
-      e "    jae .Lh_acc_scanend";
+      e "    jae .Lh_acc_poll0";
       e "    mov rcx, r15";
       e "    add rcx, r14";
       e "    lea rax, [rip + sa_hs_recycled]";
       e "    mov rax, [rax+rcx*8]";
       e "    test rax, rax";
-      e "    jle .Lh_acc_recnext";
-      e "    mov r13d, 1";
+      e "    jle .Lh_acc_buildnext";
       e "    dec rax";
       e "    mov [rsp+296], rax";
-      (* W1 recovery segment B (muse 61658): same-index
-         parking makes carry state an O(1) slot read.
-         Carry-pending slots claim without a poll; other
-         parked fds get one readiness poll. The claim is
-         verified after the cmpxchg (carry or poll on the
-         owned slot) so an fd-number ABA repark between
-         probe and claim cannot hand this worker an
-         unready fd: a failed verify reparks the slot and
-         the scan continues. *)
       e "    lea rdx, [rip + sa_hs_carry_len]";
       e "    cmp qword ptr [rdx+rcx*8], 0";
-      e "    jne .Lh_acc_claim";
-      e "    mov dword ptr [rsp+304], eax";
-      e "    mov word ptr [rsp+308], 1";
-      e "    mov word ptr [rsp+310], 0";
-      e "    lea rdi, [rsp+304]";
-      e "    mov esi, 1";
-      e "    xor edx, edx";
-      e "    mov eax, 7";
-      e "    syscall";
-      e "    test rax, rax";
-      e "    jg .Lh_acc_claim";
-      e ".Lh_acc_recnext:";
+      e "    jne .Lh_acc_claimb";
+      e "    mov rcx, r13";
+      e "    shl rcx, 3";
+      e "    lea rdx, [rsp+320]";
+      e "    add rdx, rcx";
+      e "    mov dword ptr [rdx], eax";
+      e "    mov word ptr [rdx+4], 1";
+      e "    mov word ptr [rdx+6], 0";
+      e "    lea rdx, [rsp+856]";
+      e "    mov [rdx+rcx], r14";
+      e "    inc r13";
+      e ".Lh_acc_buildnext:";
       e "    inc r14";
-      e "    jmp .Lh_acc_recscan";
-      e ".Lh_acc_claim:";
+      e "    jmp .Lh_acc_build";
+      e ".Lh_acc_claimb:";
+      (* claim stores -3 (claimed sentinel), not 0: a
+         parker sentinel-claims only 0 slots, so a claimed
+         slot's carry fields stay owned until carrytake
+         frees the slot. Storing 0 let a parker claim the
+         slot mid-verify and the blind repark store then
+         overwrote its publish, leaking one fd (W1 stall
+         repro 2026-12-18: fd with 44B request unread,
+         absent from every slot). *)
       e "    mov rcx, r15";
       e "    add rcx, r14";
       e "    lea rdx, [rip + sa_hs_recycled]";
       e "    lea rdx, [rdx+rcx*8]";
       e "    mov rax, [rsp+296]";
       e "    inc rax";
-      e "    xor r10d, r10d";
+      e "    mov r10, -3";
       e "    lock cmpxchg [rdx], r10";
-      e "    jne .Lh_acc_recnext";
+      e "    jne .Lh_acc_buildnext";
       e "    lea rax, [rip + sa_hs_carry_len]";
       e "    cmp qword ptr [rax+rcx*8], 0";
       e "    jne .Lh_acc_claimed";
@@ -29112,15 +29133,93 @@ e ".Lws2c_utf8_valid:";
       e "    jg .Lh_acc_claimed";
       e "    mov rcx, r15";
       e "    add rcx, r14";
-      e "    lea rax, [rip + sa_hs_recycled]";
+      e "    lea rdx, [rip + sa_hs_recycled]";
+      e "    lea rdx, [rdx+rcx*8]";
+      e "    mov rax, -3";
       e "    mov r10, [rsp+296]";
       e "    inc r10";
-      e "    mov [rax+rcx*8], r10";
-      e "    jmp .Lh_acc_recnext";
+      e "    lock cmpxchg [rdx], r10";
+      e "    je .Lh_acc_buildnext";
+      e "    mov rdi, [rsp+296]";
+      e "    mov eax, 3";
+      e "    syscall";
+      e "    jmp .Lh_acc_buildnext";
+      e ".Lh_acc_poll0:";
+      e "    cmp r13, 1";
+      e "    je .Lh_acc_fresh";
+      e "    lea rdi, [rsp+320]";
+      e "    mov rsi, r13";
+      e "    xor edx, edx";
+      e "    mov eax, 7";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    jg .Lh_acc_ready";
+      e "    jl .Lh_acc_fresh";
+      e "    jmp .Lh_acc_pollwait";
+      e ".Lh_acc_ready:";
+      e "    mov r12, 1";
+      e ".Lh_acc_readyloop:";
+      e "    cmp r12, r13";
+      e "    jae .Lh_acc_readyend";
+      e "    mov rcx, r12";
+      e "    shl rcx, 3";
+      e "    lea rdx, [rsp+320]";
+      e "    movzx eax, word ptr [rdx+rcx+6]";
+      e "    test eax, eax";
+      e "    jz .Lh_acc_readynext";
+      e "    lea rdx, [rsp+856]";
+      e "    mov r14, [rdx+rcx]";
+      e "    lea rdx, [rsp+320]";
+      e "    mov eax, dword ptr [rdx+rcx]";
+      e "    mov [rsp+296], rax";
+      e "    mov rcx, r15";
+      e "    add rcx, r14";
+      e "    lea rdx, [rip + sa_hs_recycled]";
+      e "    lea rdx, [rdx+rcx*8]";
+      e "    mov rax, [rsp+296]";
+      e "    inc rax";
+      e "    mov r10, -3";
+      e "    lock cmpxchg [rdx], r10";
+      e "    jne .Lh_acc_readynext";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    cmp qword ptr [rax+rcx*8], 0";
+      e "    jne .Lh_acc_claimed";
+      e "    mov rax, [rsp+296]";
+      e "    mov dword ptr [rsp+304], eax";
+      e "    mov word ptr [rsp+308], 1";
+      e "    mov word ptr [rsp+310], 0";
+      e "    lea rdi, [rsp+304]";
+      e "    mov esi, 1";
+      e "    xor edx, edx";
+      e "    mov eax, 7";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    jg .Lh_acc_claimed";
+      e "    mov rcx, r15";
+      e "    add rcx, r14";
+      e "    lea rdx, [rip + sa_hs_recycled]";
+      e "    lea rdx, [rdx+rcx*8]";
+      e "    mov rax, -3";
+      e "    mov r10, [rsp+296]";
+      e "    inc r10";
+      e "    lock cmpxchg [rdx], r10";
+      e "    je .Lh_acc_readynext";
+      e "    mov rdi, [rsp+296]";
+      e "    mov eax, 3";
+      e "    syscall";
+      e ".Lh_acc_readynext:";
+      e "    inc r12";
+      e "    jmp .Lh_acc_readyloop";
+      e ".Lh_acc_readyend:";
+      e "    movzx eax, word ptr [rsp+326]";
+      e "    test eax, eax";
+      e "    jnz .Lh_acc_fresh";
+      e "    jmp .Lh_acc_pollwait";
       e ".Lh_acc_claimed:";
       e "    mov rax, [rsp+296]";
       e "    mov [rsp+16], rax";
       e "    mov qword ptr [rsp+248], 1";
+      e "    mov [rsp+1384], r14";
       (* W1 recovery (muse 61465 ruling a): no per-claim
          setsockopt on recycled claims. TCP_NODELAY was set
          at fresh accept and persists on the fd; the head
@@ -29131,40 +29230,6 @@ e ".Lws2c_utf8_valid:";
          old RCVTIMEO without two setsockopt syscalls per
          claim. *)
       e "    jmp .Lh_acc_carrytake";
-      e ".Lh_acc_scanend:";
-      e "    test r13d, r13d";
-      e "    jz .Lh_acc_fresh";
-      e "    mov rcx, [rsp+240]";
-      e "    shl rcx, 4";
-      e "    lea rdx, [rip + sa_hs_servers]";
-      e "    add rdx, rcx";
-      e "    mov rax, [rdx]";
-      e "    mov dword ptr [rsp+320], eax";
-      e "    mov word ptr [rsp+324], 1";
-      e "    mov word ptr [rsp+326], 0";
-      e "    mov r13, 1";
-      e "    xor r14d, r14d";
-      e ".Lh_acc_pollbuild:";
-      e "    cmp r14, 64";
-      e "    jae .Lh_acc_pollwait";
-      e "    mov rcx, r15";
-      e "    add rcx, r14";
-      e "    lea rax, [rip + sa_hs_recycled]";
-      e "    mov rax, [rax+rcx*8]";
-      e "    test rax, rax";
-      e "    jle .Lh_acc_pollbuildnext";
-      e "    dec rax";
-      e "    mov rcx, r13";
-      e "    shl rcx, 3";
-      e "    lea rdx, [rsp+320]";
-      e "    add rdx, rcx";
-      e "    mov dword ptr [rdx], eax";
-      e "    mov word ptr [rdx+4], 1";
-      e "    mov word ptr [rdx+6], 0";
-      e "    inc r13";
-      e ".Lh_acc_pollbuildnext:";
-      e "    inc r14";
-      e "    jmp .Lh_acc_pollbuild";
       e ".Lh_acc_pollwait:";
       e "    lea rdi, [rsp+320]";
       e "    mov rsi, r13";
@@ -29222,6 +29287,10 @@ e ".Lws2c_utf8_valid:";
       e "    mov qword ptr [rax+rcx*8], 0";
       e "    test rdx, rdx";
       e "    jz .Lh_acc_allocbuf";
+      (* carry consumed: free the claimed slot (rcx still
+         holds its global index) for parker reuse *)
+      e "    lea rax, [rip + sa_hs_recycled]";
+      e "    mov qword ptr [rax+rcx*8], 0";
       e "    mov r12, rdx";
       e "    mov rax, [rsp+288]";
       e "    mov [rsp+32], rax";
@@ -29256,6 +29325,10 @@ e ".Lws2c_utf8_valid:";
       e "    mov qword ptr [rax+rcx*8], 0";
       e "    test rdx, rdx";
       e "    jz .Lh_acc_allocbuf";
+      e "    mov rcx, r15";
+      e "    add rcx, [rsp+1384]";
+      e "    lea rax, [rip + sa_hs_recycled]";
+      e "    mov qword ptr [rax+rcx*8], 0";
       e "    mov r12, rdx";
       e "    mov rax, [rsp+288]";
       e "    mov [rsp+32], rax";
@@ -29333,7 +29406,7 @@ e ".Lws2c_utf8_valid:";
       e "    jmp .Lh_acc_would";
       e ".Lh_acc_would:";
       e "    mov eax, 1";
-      e "    add rsp, 1024";
+      e "    add rsp, 1536";
       e "    pop r15";
       e "    pop r14";
       e "    pop r13";
@@ -29380,6 +29453,15 @@ e ".Lws2c_utf8_valid:";
       e "    mov eax, 54";
       e "    syscall";
       e ".Lh_acc_allocbuf:";
+      (* recycled claim: carrytake is done (no carry taken
+         on this path), free the claimed slot for reuse *)
+      e "    cmp qword ptr [rsp+248], 1";
+      e "    jne .Lh_acc_allocbuf2";
+      e "    mov rcx, r15";
+      e "    add rcx, [rsp+1384]";
+      e "    lea rax, [rip + sa_hs_recycled]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e ".Lh_acc_allocbuf2:";
       e "    mov rax, [rsp+24]";
       e "    test rax, rax";
       e "    jnz .Lh_acc_gotbuf";
@@ -29883,7 +29965,7 @@ e ".Lws2c_utf8_valid:";
       e "    mov rax, [rsp+168]";
       e "    mov [rcx], rax";
       e "    xor eax, eax";
-      e "    add rsp, 1024";
+      e "    add rsp, 1536";
       e "    pop r15";
       e "    pop r14";
       e "    pop r13";
@@ -29923,7 +30005,7 @@ e ".Lws2c_utf8_valid:";
       e "    syscall";
       e ".Lh_acc_fail2:";
       e "    mov eax, 2";
-      e "    add rsp, 1024";
+      e "    add rsp, 1536";
       e "    pop r15";
       e "    pop r14";
       e "    pop r13";
@@ -31009,68 +31091,34 @@ e ".Lws2c_utf8_valid:";
       e "    and ecx, 31";
       e "    mov r9, rcx";
       e "    shl r9, 6";
-      e "    xor r8d, r8d";
-      e ".Lsv2_acc_recscan:";
-      e "    cmp r8, 64";
-      e "    jae .Lsv2_acc_listenpoll";
-      e "    mov rcx, r9";
-      e "    add rcx, r8";
-      e "    lea rax, [rip + sa_hs_recycled]";
-      e "    mov rax, [rax+rcx*8]";
-      e "    test rax, rax";
-      e "    jle .Lsv2_acc_recnext";
-      e "    dec rax";
-      e "    mov rdx, rax";
-      (* pipelined bytes already buffered for this connection:
-         no fd readiness to wait for. Segment B same-index
-         parking: carry state is the slot's own carry_len. *)
-      e "    lea rax, [rip + sa_hs_carry_len]";
-      e "    cmp qword ptr [rax+rcx*8], 0";
-      e "    jne .Lsv2_acc_go";
-      e ".Lsv2_acc_recpoll:";
-      e "    mov dword ptr [rsp+8], edx";
-      e "    mov word ptr [rsp+12], 1";
-      e "    mov word ptr [rsp+14], 0";
-      e "    lea rdi, [rsp+8]";
-      e "    mov esi, 1";
-      e "    xor edx, edx";
-      e "    mov eax, 7";
-      e "    syscall";
-      e "    test rax, rax";
-      e "    jg .Lsv2_acc_go";
-      e ".Lsv2_acc_recnext:";
-      e "    inc r8";
-      e "    jmp .Lsv2_acc_recscan";
-      e ".Lsv2_acc_listenpoll:";
-      e "    cmp r14, 1";
-      e "    jne .Lsv2_acc_listenonly";
-      (* W1 recovery option A (muse 61564): try_ready
-         poll-blocks on listen+parked for up to
-         min(parse_ms,50) instead of returning would_block
-         into the caller's nanosleep+scan cycle. GT workers
-         block in poll(50ms) on claimed fds and wake on
-         readability (step3 sampling); the old zero-timeout
-         listen poll quantized wakeup latency by the caller
-         sleep. Readiness goes to accept_try, which rescans
-         and claims; timeout returns would_block. The poll
-         set is a snapshot, bounded by the 50ms cap, so a fd
-         parked after the snapshot is picked up next call. *)
+      (* W1 recovery segment B step B2 (muse 61685): one
+         build + one zero-timeout poll decides readiness,
+         replacing the per-fd poll scan and the separate
+         poll-block array rebuild. Carry-pending slots go
+         straight to accept_try (pipelined bytes already
+         buffered; same-index parking makes the check
+         O(1)). The try path then poll-blocks on the same
+         snapshot (option A bound, muse 61564); the plain
+         path keeps its listen-only wait. *)
       e "    mov eax, dword ptr [rsp]";
       e "    mov dword ptr [rsp+16], eax";
       e "    mov word ptr [rsp+20], 1";
       e "    mov word ptr [rsp+22], 0";
       e "    mov r10, 1";
       e "    xor r8d, r8d";
-      e ".Lsv2_acc_pb:";
+      e ".Lsv2_acc_build:";
       e "    cmp r8, 64";
-      e "    jae .Lsv2_acc_pbwait";
+      e "    jae .Lsv2_acc_poll0";
       e "    mov rcx, r9";
       e "    add rcx, r8";
       e "    lea rax, [rip + sa_hs_recycled]";
       e "    mov rax, [rax+rcx*8]";
       e "    test rax, rax";
-      e "    jle .Lsv2_acc_pbnext";
+      e "    jle .Lsv2_acc_buildnext";
       e "    dec rax";
+      e "    lea rdx, [rip + sa_hs_carry_len]";
+      e "    cmp qword ptr [rdx+rcx*8], 0";
+      e "    jne .Lsv2_acc_go";
       e "    mov rcx, r10";
       e "    shl rcx, 3";
       e "    lea rdx, [rsp+16]";
@@ -31079,9 +31127,19 @@ e ".Lws2c_utf8_valid:";
       e "    mov word ptr [rdx+4], 1";
       e "    mov word ptr [rdx+6], 0";
       e "    inc r10";
-      e ".Lsv2_acc_pbnext:";
+      e ".Lsv2_acc_buildnext:";
       e "    inc r8";
-      e "    jmp .Lsv2_acc_pb";
+      e "    jmp .Lsv2_acc_build";
+      e ".Lsv2_acc_poll0:";
+      e "    lea rdi, [rsp+16]";
+      e "    mov rsi, r10";
+      e "    xor edx, edx";
+      e "    mov eax, 7";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    jg .Lsv2_acc_go";
+      e "    cmp r14, 1";
+      e "    jne .Lsv2_acc_listenonly";
       e ".Lsv2_acc_pbwait:";
       (* poll-blocking is a first block for task settle: mark
          it here, mirroring the accept body entry, so spawn
