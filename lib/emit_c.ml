@@ -252,7 +252,12 @@ let core_externs =
     "sa_x509_subject"; "sa_x509_subject_cn"; "sa_x509_public_key";
     (* B-class AES-GCM expansion (muse 60335, order 2):
        AES-128/256-GCM mirrored from lib/interp.ml *)
-    "sa_aes_gcm_encrypt"; "sa_aes_gcm_decrypt" ]
+    "sa_aes_gcm_encrypt"; "sa_aes_gcm_decrypt";
+    (* B-class Ed25519 expansion (muse 60335, order 3):
+       public_key/sign/verify mirrored from lib/interp.ml over
+       a generic-modulus field core plus SHA-512 *)
+    "sa_ed25519_public_key"; "sa_ed25519_sign";
+    "sa_ed25519_verify" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -265,6 +270,11 @@ let der_externs =
 (* B-class AES-GCM names whose core definition needs the
    sa_cx_aes_*/sa_cx_ghash* helper block *)
 let aes_externs = [ "sa_aes_gcm_encrypt"; "sa_aes_gcm_decrypt" ]
+
+(* B-class Ed25519 names whose core definition needs the
+   sa_cx_fe_*/sa_cx_sha512*/sa_cx_ed_* helper block *)
+let ed_externs =
+  [ "sa_ed25519_public_key"; "sa_ed25519_sign"; "sa_ed25519_verify" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -2552,6 +2562,478 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
   return 0;
 }
 |};
+  let ed_present =
+    List.exists (fun s -> List.mem s.fname ed_externs) externs
+  in
+  if ed_present then emit {|/* B-class Ed25519 core helpers (muse 60335, order 3):
+   sa_ed25519_public_key/sign/verify mirrored from lib/interp.ml
+   over a generic-modulus 8x32-limb field core (sa_cx_fe_*,
+   the interpreter's p256_*_m double-and-add shape, shared with
+   the ECDSA order) plus SHA-512.  Guard order mirrors the
+   interpreter: public_key/sign null seed/out (and negative or
+   null msg) return 1 with out untouched; verify clears
+   out_valid (u32) before its guards, decode failure returns 1,
+   s >= L or a failed equation returns 0 with valid=0, success
+   returns 0 with valid=1.  Inputs are snapshotted before any
+   out write, so out may alias seed/msg.  No dependency beyond
+   libc malloc/free/memcpy/memcmp/memset. */
+typedef uint32_t sa_cx_fe[8];
+static SA_UNUSED const sa_cx_fe sa_cx_ed_p = {
+  0xffffffedu, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+  0xffffffffu, 0xffffffffu, 0xffffffffu, 0x7fffffffu };
+static SA_UNUSED const sa_cx_fe sa_cx_ed_d = {
+  0x135978a3u, 0x75eb4dcau, 0x4141d8abu, 0x00700a4du,
+  0x7779e898u, 0x8cc74079u, 0x2b6ffe73u, 0x52036ceeu };
+static SA_UNUSED const sa_cx_fe sa_cx_ed_i = {
+  0x4a0ea0b0u, 0xc4ee1b27u, 0xad2fe478u, 0x2f431806u,
+  0x3dfbd7a7u, 0x2b4d0099u, 0x4fc1df0bu, 0x2b832480u };
+static SA_UNUSED const sa_cx_fe sa_cx_ed_l = {
+  0x5cf5d3edu, 0x5812631au, 0xa2f79cd6u, 0x14def9deu,
+  0x00000000u, 0x00000000u, 0x00000000u, 0x10000000u };
+static SA_UNUSED const sa_cx_fe sa_cx_ed_bx = {
+  0x8f25d51au, 0xc9562d60u, 0x9525a7b2u, 0x692cc760u,
+  0xfdd6dc5cu, 0xc0a4e231u, 0xcd6e53feu, 0x216936d3u };
+static SA_UNUSED const sa_cx_fe sa_cx_ed_by = {
+  0x66666658u, 0x66666666u, 0x66666666u, 0x66666666u,
+  0x66666666u, 0x66666666u, 0x66666666u, 0x66666666u };
+static SA_UNUSED const sa_cx_fe sa_cx_ed_p_minus_2 = {
+  0xffffffebu, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+  0xffffffffu, 0xffffffffu, 0xffffffffu, 0x7fffffffu };
+static SA_UNUSED const sa_cx_fe sa_cx_ed_sqrt_exp = {
+  0xfffffffeu, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+  0xffffffffu, 0xffffffffu, 0xffffffffu, 0x0fffffffu };
+static SA_UNUSED int sa_cx_fe_cmp(const sa_cx_fe a, const sa_cx_fe b) {
+  for (int i = 7; i >= 0; i--) {
+    if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+  }
+  return 0;
+}
+static SA_UNUSED int sa_cx_fe_is_zero(const sa_cx_fe a) {
+  uint32_t v = 0;
+  for (int i = 0; i < 8; i++) v |= a[i];
+  return v == 0;
+}
+static SA_UNUSED void sa_cx_fe_copy(sa_cx_fe r, const sa_cx_fe a) {
+  for (int i = 0; i < 8; i++) r[i] = a[i];
+}
+static SA_UNUSED uint32_t sa_cx_fe_add_raw(sa_cx_fe r, const sa_cx_fe a,
+                                           const sa_cx_fe b) {
+  uint64_t carry = 0;
+  for (int i = 0; i < 8; i++) {
+    uint64_t v = (uint64_t)a[i] + (uint64_t)b[i] + carry;
+    r[i] = (uint32_t)v;
+    carry = v >> 32;
+  }
+  return (uint32_t)carry;
+}
+static SA_UNUSED uint32_t sa_cx_fe_sub_raw(sa_cx_fe r, const sa_cx_fe a,
+                                           const sa_cx_fe b) {
+  uint64_t borrow = 0;
+  for (int i = 0; i < 8; i++) {
+    uint64_t v = (uint64_t)a[i] - (uint64_t)b[i] - borrow;
+    r[i] = (uint32_t)v;
+    borrow = (v >> 63) & 1u;
+  }
+  return (uint32_t)borrow;
+}
+static SA_UNUSED void sa_cx_fe_addmod(sa_cx_fe r, const sa_cx_fe m,
+                                      const sa_cx_fe a, const sa_cx_fe b) {
+  sa_cx_fe t;
+  uint32_t carry = sa_cx_fe_add_raw(t, a, b);
+  if (carry || sa_cx_fe_cmp(t, m) >= 0) sa_cx_fe_sub_raw(r, t, m);
+  else sa_cx_fe_copy(r, t);
+}
+static SA_UNUSED void sa_cx_fe_submod(sa_cx_fe r, const sa_cx_fe m,
+                                      const sa_cx_fe a, const sa_cx_fe b) {
+  sa_cx_fe t;
+  uint32_t borrow = sa_cx_fe_sub_raw(t, a, b);
+  if (borrow) sa_cx_fe_add_raw(r, t, m);
+  else sa_cx_fe_copy(r, t);
+}
+static SA_UNUSED void sa_cx_fe_mulmod(sa_cx_fe r, const sa_cx_fe m,
+                                      const sa_cx_fe a, const sa_cx_fe b) {
+  sa_cx_fe aa, bb, result = { 0, 0, 0, 0, 0, 0, 0, 0 };
+  sa_cx_fe_copy(aa, a);
+  sa_cx_fe_copy(bb, b);
+  for (int i = 255; i >= 0; i--) {
+    sa_cx_fe_addmod(result, m, result, result);
+    if ((bb[i / 32] >> (i % 32)) & 1u)
+      sa_cx_fe_addmod(result, m, result, aa);
+  }
+  sa_cx_fe_copy(r, result);
+}
+static SA_UNUSED void sa_cx_fe_powmod(sa_cx_fe r, const sa_cx_fe m,
+                                      const sa_cx_fe base,
+                                      const sa_cx_fe exp) {
+  sa_cx_fe bb, ee, result = { 1, 0, 0, 0, 0, 0, 0, 0 };
+  sa_cx_fe_copy(bb, base);
+  sa_cx_fe_copy(ee, exp);
+  for (int i = 255; i >= 0; i--) {
+    sa_cx_fe_mulmod(result, m, result, result);
+    if ((ee[i / 32] >> (i % 32)) & 1u)
+      sa_cx_fe_mulmod(result, m, result, bb);
+  }
+  sa_cx_fe_copy(r, result);
+}
+static SA_UNUSED const uint64_t sa_cx_sha512_k[80] = {
+  0x428a2f98d728ae22ULL, 0x7137449123ef65cdULL, 0xb5c0fbcfec4d3b2fULL,
+  0xe9b5dba58189dbbcULL, 0x3956c25bf348b538ULL, 0x59f111f1b605d019ULL,
+  0x923f82a4af194f9bULL, 0xab1c5ed5da6d8118ULL, 0xd807aa98a3030242ULL,
+  0x12835b0145706fbeULL, 0x243185be4ee4b28cULL, 0x550c7dc3d5ffb4e2ULL,
+  0x72be5d74f27b896fULL, 0x80deb1fe3b1696b1ULL, 0x9bdc06a725c71235ULL,
+  0xc19bf174cf692694ULL, 0xe49b69c19ef14ad2ULL, 0xefbe4786384f25e3ULL,
+  0x0fc19dc68b8cd5b5ULL, 0x240ca1cc77ac9c65ULL, 0x2de92c6f592b0275ULL,
+  0x4a7484aa6ea6e483ULL, 0x5cb0a9dcbd41fbd4ULL, 0x76f988da831153b5ULL,
+  0x983e5152ee66dfabULL, 0xa831c66d2db43210ULL, 0xb00327c898fb213fULL,
+  0xbf597fc7beef0ee4ULL, 0xc6e00bf33da88fc2ULL, 0xd5a79147930aa725ULL,
+  0x06ca6351e003826fULL, 0x142929670a0e6e70ULL, 0x27b70a8546d22ffcULL,
+  0x2e1b21385c26c926ULL, 0x4d2c6dfc5ac42aedULL, 0x53380d139d95b3dfULL,
+  0x650a73548baf63deULL, 0x766a0abb3c77b2a8ULL, 0x81c2c92e47edaee6ULL,
+  0x92722c851482353bULL, 0xa2bfe8a14cf10364ULL, 0xa81a664bbc423001ULL,
+  0xc24b8b70d0f89791ULL, 0xc76c51a30654be30ULL, 0xd192e819d6ef5218ULL,
+  0xd69906245565a910ULL, 0xf40e35855771202aULL, 0x106aa07032bbd1b8ULL,
+  0x19a4c116b8d2d0c8ULL, 0x1e376c085141ab53ULL, 0x2748774cdf8eeb99ULL,
+  0x34b0bcb5e19b48a8ULL, 0x391c0cb3c5c95a63ULL, 0x4ed8aa4ae3418acbULL,
+  0x5b9cca4f7763e373ULL, 0x682e6ff3d6b2b8a3ULL, 0x748f82ee5defb2fcULL,
+  0x78a5636f43172f60ULL, 0x84c87814a1f0ab72ULL, 0x8cc702081a6439ecULL,
+  0x90befffa23631e28ULL, 0xa4506cebde82bde9ULL, 0xbef9a3f7b2c67915ULL,
+  0xc67178f2e372532bULL, 0xca273eceea26619cULL, 0xd186b8c721c0c207ULL,
+  0xeada7dd6cde0eb1eULL, 0xf57d4f7fee6ed178ULL, 0x06f067aa72176fbaULL,
+  0x0a637dc5a2c898a6ULL, 0x113f9804bef90daeULL, 0x1b710b35131c471bULL,
+  0x28db77f523047d84ULL, 0x32caab7b40c72493ULL, 0x3c9ebe0a15c9bebcULL,
+  0x431d67c49c100d4cULL, 0x4cc5d4becb3e42b6ULL, 0x597f299cfc657e2aULL,
+  0x5fcb6fab3ad6faecULL, 0x6c44198c4a475817ULL
+};
+typedef struct {
+  uint64_t h[8];
+  unsigned char buf[128];
+  size_t buflen;
+  uint64_t total;
+} sa_cx_sha512_ctx;
+static SA_UNUSED uint64_t sa_cx_rotr64(uint64_t x, int n) {
+  return (x >> n) | (x << (64 - n));
+}
+static SA_UNUSED void sa_cx_sha512_block(sa_cx_sha512_ctx *c,
+                                         const unsigned char *p) {
+  uint64_t w[80];
+  for (int t = 0; t < 16; t++) {
+    uint64_t v = 0;
+    for (int j = 0; j < 8; j++) v = (v << 8) | (uint64_t)p[t * 8 + j];
+    w[t] = v;
+  }
+  for (int t = 16; t < 80; t++) {
+    uint64_t x = w[t - 15], y = w[t - 2];
+    uint64_t s0 = sa_cx_rotr64(x, 1) ^ sa_cx_rotr64(x, 8) ^ (x >> 7);
+    uint64_t s1 = sa_cx_rotr64(y, 19) ^ sa_cx_rotr64(y, 61) ^ (y >> 6);
+    w[t] = w[t - 16] + s0 + w[t - 7] + s1;
+  }
+  uint64_t a = c->h[0], b = c->h[1], cc = c->h[2], d = c->h[3];
+  uint64_t e = c->h[4], f = c->h[5], g = c->h[6], hh = c->h[7];
+  for (int t = 0; t < 80; t++) {
+    uint64_t s1 = sa_cx_rotr64(e, 14) ^ sa_cx_rotr64(e, 18)
+                ^ sa_cx_rotr64(e, 41);
+    uint64_t ch = (e & f) ^ (~e & g);
+    uint64_t t1 = hh + s1 + ch + sa_cx_sha512_k[t] + w[t];
+    uint64_t s0 = sa_cx_rotr64(a, 28) ^ sa_cx_rotr64(a, 34)
+                ^ sa_cx_rotr64(a, 39);
+    uint64_t maj = (a & b) ^ (a & cc) ^ (b & cc);
+    uint64_t t2 = s0 + maj;
+    hh = g; g = f; f = e; e = d + t1;
+    d = cc; cc = b; b = a; a = t1 + t2;
+  }
+  c->h[0] += a; c->h[1] += b; c->h[2] += cc; c->h[3] += d;
+  c->h[4] += e; c->h[5] += f; c->h[6] += g; c->h[7] += hh;
+}
+static SA_UNUSED void sa_cx_sha512_init(sa_cx_sha512_ctx *c) {
+  c->h[0] = 0x6a09e667f3bcc908ULL; c->h[1] = 0xbb67ae8584caa73bULL;
+  c->h[2] = 0x3c6ef372fe94f82bULL; c->h[3] = 0xa54ff53a5f1d36f1ULL;
+  c->h[4] = 0x510e527fade682d1ULL; c->h[5] = 0x9b05688c2b3e6c1fULL;
+  c->h[6] = 0x1f83d9abfb41bd6bULL; c->h[7] = 0x5be0cd19137e2179ULL;
+  c->buflen = 0;
+  c->total = 0;
+}
+static SA_UNUSED void sa_cx_sha512_update(sa_cx_sha512_ctx *c,
+                                          const unsigned char *data,
+                                          size_t len) {
+  c->total += (uint64_t)len;
+  while (len > 0) {
+    size_t take = 128 - c->buflen;
+    if (take > len) take = len;
+    memcpy(c->buf + c->buflen, data, take);
+    c->buflen += take;
+    data += take;
+    len -= take;
+    if (c->buflen == 128) {
+      sa_cx_sha512_block(c, c->buf);
+      c->buflen = 0;
+    }
+  }
+}
+static SA_UNUSED void sa_cx_sha512_final(sa_cx_sha512_ctx *c,
+                                         unsigned char *out) {
+  uint64_t bitlen = c->total * 8;
+  unsigned char pad = 0x80;
+  size_t saved = c->buflen;
+  (void)saved;
+  c->buf[c->buflen++] = pad;
+  if (c->buflen > 112) {
+    while (c->buflen < 128) c->buf[c->buflen++] = 0;
+    sa_cx_sha512_block(c, c->buf);
+    c->buflen = 0;
+  }
+  while (c->buflen < 112) c->buf[c->buflen++] = 0;
+  for (int i = 0; i < 8; i++) c->buf[112 + i] = 0;
+  for (int i = 0; i < 8; i++)
+    c->buf[120 + i] = (unsigned char)(bitlen >> (8 * (7 - i)));
+  sa_cx_sha512_block(c, c->buf);
+  for (int i = 0; i < 8; i++)
+    for (int j = 0; j < 8; j++)
+      out[i * 8 + j] = (unsigned char)(c->h[i] >> (8 * (7 - j)));
+}
+static SA_UNUSED void sa_cx_ed_of_le(sa_cx_fe a, const unsigned char *bytes) {
+  for (int i = 0; i < 8; i++) {
+    uint32_t v = 0;
+    for (int j = 3; j >= 0; j--)
+      v = (v << 8) | (uint32_t)bytes[4 * i + j];
+    a[i] = v;
+  }
+}
+static SA_UNUSED void sa_cx_ed_to_le(unsigned char *bytes, const sa_cx_fe a) {
+  for (int i = 0; i < 8; i++)
+    for (int j = 0; j < 4; j++)
+      bytes[4 * i + j] = (unsigned char)(a[i] >> (8 * j));
+}
+typedef struct { sa_cx_fe x, y, z, t; } sa_cx_ed_pt;
+static SA_UNUSED void sa_cx_ed_pt_add(sa_cx_ed_pt *r, const sa_cx_ed_pt *a,
+                                      const sa_cx_ed_pt *b) {
+  sa_cx_fe a_, b_, c_, d_, e_, f_, g_, h_, t1, t2;
+  sa_cx_fe_submod(t1, sa_cx_ed_p, a->y, a->x);
+  sa_cx_fe_submod(t2, sa_cx_ed_p, b->y, b->x);
+  sa_cx_fe_mulmod(a_, sa_cx_ed_p, t1, t2);
+  sa_cx_fe_addmod(t1, sa_cx_ed_p, a->y, a->x);
+  sa_cx_fe_addmod(t2, sa_cx_ed_p, b->y, b->x);
+  sa_cx_fe_mulmod(b_, sa_cx_ed_p, t1, t2);
+  sa_cx_fe_addmod(t1, sa_cx_ed_p, sa_cx_ed_d, sa_cx_ed_d);
+  sa_cx_fe_mulmod(t2, sa_cx_ed_p, a->t, b->t);
+  sa_cx_fe_mulmod(c_, sa_cx_ed_p, t1, t2);
+  sa_cx_fe_addmod(t1, sa_cx_ed_p, a->z, a->z);
+  sa_cx_fe_mulmod(d_, sa_cx_ed_p, t1, b->z);
+  sa_cx_fe_submod(e_, sa_cx_ed_p, b_, a_);
+  sa_cx_fe_submod(f_, sa_cx_ed_p, d_, c_);
+  sa_cx_fe_addmod(g_, sa_cx_ed_p, d_, c_);
+  sa_cx_fe_addmod(h_, sa_cx_ed_p, b_, a_);
+  sa_cx_ed_pt out;
+  sa_cx_fe_mulmod(out.x, sa_cx_ed_p, e_, f_);
+  sa_cx_fe_mulmod(out.y, sa_cx_ed_p, g_, h_);
+  sa_cx_fe_mulmod(out.z, sa_cx_ed_p, f_, g_);
+  sa_cx_fe_mulmod(out.t, sa_cx_ed_p, e_, h_);
+  *r = out;
+}
+static SA_UNUSED void sa_cx_ed_base(sa_cx_ed_pt *pt) {
+  sa_cx_fe_copy(pt->x, sa_cx_ed_bx);
+  sa_cx_fe_copy(pt->y, sa_cx_ed_by);
+  memset(pt->z, 0, sizeof(pt->z));
+  pt->z[0] = 1;
+  sa_cx_fe_mulmod(pt->t, sa_cx_ed_p, sa_cx_ed_bx, sa_cx_ed_by);
+}
+static SA_UNUSED void sa_cx_ed_pt_mul(sa_cx_ed_pt *r, const sa_cx_fe scalar,
+                                      const sa_cx_ed_pt *pt) {
+  sa_cx_ed_pt result, base = *pt;
+  memset(result.x, 0, sizeof(result.x));
+  memset(result.y, 0, sizeof(result.y));
+  result.y[0] = 1;
+  memset(result.z, 0, sizeof(result.z));
+  result.z[0] = 1;
+  memset(result.t, 0, sizeof(result.t));
+  for (int i = 255; i >= 0; i--) {
+    sa_cx_ed_pt_add(&result, &result, &result);
+    if ((scalar[i / 32] >> (i % 32)) & 1u)
+      sa_cx_ed_pt_add(&result, &result, &base);
+  }
+  *r = result;
+}
+static SA_UNUSED void sa_cx_ed_encode(unsigned char *out,
+                                      const sa_cx_ed_pt *pt) {
+  sa_cx_fe zinv, xa, ya;
+  sa_cx_fe_powmod(zinv, sa_cx_ed_p, pt->z, sa_cx_ed_p_minus_2);
+  sa_cx_fe_mulmod(xa, sa_cx_ed_p, pt->x, zinv);
+  sa_cx_fe_mulmod(ya, sa_cx_ed_p, pt->y, zinv);
+  sa_cx_ed_to_le(out, ya);
+  if (xa[0] & 1u) out[31] = (unsigned char)(out[31] | 0x80);
+}
+static SA_UNUSED int sa_cx_ed_decode(sa_cx_ed_pt *pt,
+                                     const unsigned char *bytes) {
+  int sign = bytes[31] >> 7;
+  unsigned char yb[32];
+  memcpy(yb, bytes, 32);
+  yb[31] = (unsigned char)(yb[31] & 0x7f);
+  sa_cx_fe y;
+  sa_cx_ed_of_le(y, yb);
+  if (sa_cx_fe_cmp(y, sa_cx_ed_p) >= 0) return 0;
+  sa_cx_fe y2, u, v, xx, x0, x, t1, one = { 1, 0, 0, 0, 0, 0, 0, 0 };
+  sa_cx_fe zero = { 0, 0, 0, 0, 0, 0, 0, 0 };
+  sa_cx_fe_mulmod(y2, sa_cx_ed_p, y, y);
+  sa_cx_fe_submod(u, sa_cx_ed_p, y2, one);
+  sa_cx_fe_mulmod(t1, sa_cx_ed_p, sa_cx_ed_d, y2);
+  sa_cx_fe_addmod(v, sa_cx_ed_p, t1, one);
+  sa_cx_fe_powmod(t1, sa_cx_ed_p, v, sa_cx_ed_p_minus_2);
+  sa_cx_fe_mulmod(xx, sa_cx_ed_p, u, t1);
+  sa_cx_fe_powmod(x0, sa_cx_ed_p, xx, sa_cx_ed_sqrt_exp);
+  sa_cx_fe_mulmod(t1, sa_cx_ed_p, x0, x0);
+  if (sa_cx_fe_cmp(t1, xx) == 0) {
+    sa_cx_fe_copy(x, x0);
+  } else {
+    sa_cx_fe_mulmod(x, sa_cx_ed_p, x0, sa_cx_ed_i);
+    sa_cx_fe_mulmod(t1, sa_cx_ed_p, x, x);
+    if (sa_cx_fe_cmp(t1, xx) != 0) return 0;
+  }
+  if (sa_cx_fe_is_zero(x) && sign == 1) return 0;
+  if ((int)(x[0] & 1u) != sign) sa_cx_fe_submod(x, sa_cx_ed_p, zero, x);
+  sa_cx_fe_copy(pt->x, x);
+  sa_cx_fe_copy(pt->y, y);
+  memset(pt->z, 0, sizeof(pt->z));
+  pt->z[0] = 1;
+  sa_cx_fe_mulmod(pt->t, sa_cx_ed_p, x, y);
+  return 1;
+}
+static SA_UNUSED void sa_cx_ed_scalar_reduce512(sa_cx_fe r,
+                                                const unsigned char *hash) {
+  sa_cx_fe result = { 0, 0, 0, 0, 0, 0, 0, 0 };
+  sa_cx_fe one = { 1, 0, 0, 0, 0, 0, 0, 0 };
+  for (int i = 511; i >= 0; i--) {
+    sa_cx_fe_addmod(result, sa_cx_ed_l, result, result);
+    if ((hash[i / 8] >> (i % 8)) & 1) 
+      sa_cx_fe_addmod(result, sa_cx_ed_l, result, one);
+  }
+  sa_cx_fe_copy(r, result);
+}
+static SA_UNUSED void sa_cx_ed_clamp(sa_cx_fe a, const unsigned char *hash) {
+  unsigned char b[32];
+  memcpy(b, hash, 32);
+  b[0] = (unsigned char)(b[0] & 248);
+  b[31] = (unsigned char)((b[31] & 127) | 64);
+  sa_cx_ed_of_le(a, b);
+}
+static SA_UNUSED void sa_cx_ed_public_key_bytes(const unsigned char *seed,
+                                                unsigned char *out) {
+  sa_cx_sha512_ctx c;
+  unsigned char h[64];
+  sa_cx_sha512_init(&c);
+  sa_cx_sha512_update(&c, seed, 32);
+  sa_cx_sha512_final(&c, h);
+  sa_cx_fe a;
+  sa_cx_ed_clamp(a, h);
+  sa_cx_ed_pt base, pt;
+  sa_cx_ed_base(&base);
+  sa_cx_ed_pt_mul(&pt, a, &base);
+  sa_cx_ed_encode(out, &pt);
+}
+static SA_UNUSED int32_t sa_cx_ed_public_key(void *seed, void *out) {
+  if (seed == NULL || out == NULL) return 1;
+  unsigned char seedb[32], pkb[32];
+  memcpy(seedb, seed, 32);
+  sa_cx_ed_public_key_bytes(seedb, pkb);
+  memcpy(out, pkb, 32);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_ed_sign(void *seed, void *msg, int64_t mlen,
+                                       void *out) {
+  if (seed == NULL || out == NULL || mlen < 0
+      || (mlen > 0 && msg == NULL))
+    return 1;
+  unsigned char seedb[32];
+  memcpy(seedb, seed, 32);
+  unsigned char *msgb = NULL;
+  if (mlen > 0) {
+    msgb = (unsigned char *)malloc((size_t)mlen);
+    if (msgb == NULL) return 1;
+    memcpy(msgb, msg, (size_t)mlen);
+  }
+  sa_cx_sha512_ctx c;
+  unsigned char h[64], hash[64], pk[32], r_enc[32];
+  sa_cx_sha512_init(&c);
+  sa_cx_sha512_update(&c, seedb, 32);
+  sa_cx_sha512_final(&c, h);
+  sa_cx_fe a, r, k, s, t;
+  sa_cx_ed_clamp(a, h);
+  sa_cx_ed_pt base, pt;
+  sa_cx_ed_base(&base);
+  sa_cx_ed_pt_mul(&pt, a, &base);
+  sa_cx_ed_encode(pk, &pt);
+  sa_cx_sha512_init(&c);
+  sa_cx_sha512_update(&c, h + 32, 32);
+  if (mlen > 0) sa_cx_sha512_update(&c, msgb, (size_t)mlen);
+  sa_cx_sha512_final(&c, hash);
+  sa_cx_ed_scalar_reduce512(r, hash);
+  sa_cx_ed_pt_mul(&pt, r, &base);
+  sa_cx_ed_encode(r_enc, &pt);
+  sa_cx_sha512_init(&c);
+  sa_cx_sha512_update(&c, r_enc, 32);
+  sa_cx_sha512_update(&c, pk, 32);
+  if (mlen > 0) sa_cx_sha512_update(&c, msgb, (size_t)mlen);
+  sa_cx_sha512_final(&c, hash);
+  sa_cx_ed_scalar_reduce512(k, hash);
+  sa_cx_fe_mulmod(t, sa_cx_ed_l, k, a);
+  sa_cx_fe_addmod(s, sa_cx_ed_l, r, t);
+  unsigned char sig[64];
+  memcpy(sig, r_enc, 32);
+  sa_cx_ed_to_le(sig + 32, s);
+  memcpy(out, sig, 64);
+  free(msgb);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_ed_verify(void *pk, void *msg, int64_t mlen,
+                                         void *sig, void *out_valid) {
+  if (out_valid == NULL) return 1;
+  *(uint32_t *)out_valid = 0;
+  if (pk == NULL || sig == NULL || mlen < 0
+      || (mlen > 0 && msg == NULL))
+    return 1;
+  unsigned char pkb[32], sigb[64];
+  memcpy(pkb, pk, 32);
+  memcpy(sigb, sig, 64);
+  unsigned char *msgb = NULL;
+  if (mlen > 0) {
+    msgb = (unsigned char *)malloc((size_t)mlen);
+    if (msgb == NULL) return 1;
+    memcpy(msgb, msg, (size_t)mlen);
+  }
+  sa_cx_ed_pt a_pt, r_pt;
+  int32_t rc;
+  if (!sa_cx_ed_decode(&a_pt, pkb) || !sa_cx_ed_decode(&r_pt, sigb)) {
+    rc = 1;
+  } else {
+    sa_cx_fe s;
+    sa_cx_ed_of_le(s, sigb + 32);
+    if (sa_cx_fe_cmp(s, sa_cx_ed_l) >= 0) {
+      rc = 0;
+    } else {
+      sa_cx_sha512_ctx c;
+      unsigned char hash[64];
+      sa_cx_sha512_init(&c);
+      sa_cx_sha512_update(&c, sigb, 32);
+      sa_cx_sha512_update(&c, pkb, 32);
+      if (mlen > 0) sa_cx_sha512_update(&c, msgb, (size_t)mlen);
+      sa_cx_sha512_final(&c, hash);
+      sa_cx_fe k;
+      sa_cx_ed_scalar_reduce512(k, hash);
+      sa_cx_ed_pt base, lhs, ka, rhs;
+      sa_cx_ed_base(&base);
+      sa_cx_ed_pt_mul(&lhs, s, &base);
+      sa_cx_ed_pt_mul(&ka, k, &a_pt);
+      sa_cx_ed_pt_add(&rhs, &r_pt, &ka);
+      unsigned char lhs_enc[32], rhs_enc[32];
+      sa_cx_ed_encode(lhs_enc, &lhs);
+      sa_cx_ed_encode(rhs_enc, &rhs);
+      if (memcmp(lhs_enc, rhs_enc, 32) == 0)
+        *(uint32_t *)out_valid = 1;
+      rc = 0;
+    }
+  }
+  free(msgb);
+  return rc;
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -2867,6 +3349,23 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
                 "sa_cx_aes_gcm(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0)"
                 (ptr_p 0) (int_p 1) (ptr_p 2) (ptr_p 3) (int_p 4)
                 (ptr_p 5) (int_p 6) (ptr_p 7) (int_p 8) (ptr_p 9) )
+      (* B-class Ed25519 (muse 60335): helper calls mirror
+         lib/interp.ml argument order and failure codes *)
+      | "sa_ed25519_public_key" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_ed_public_key(%s, %s)"
+                (ptr_p 0) (ptr_p 1) )
+      | "sa_ed25519_sign" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_ed_sign(%s, %s, %s, %s)"
+                (ptr_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_ed25519_verify" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_ed_verify(%s, %s, %s, %s, %s)"
+                (ptr_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (ptr_p 4) )
       | name when List.mem_assoc name math_direct_externs ->
           let libm = List.assoc name math_direct_externs in
           (match name with
@@ -2963,6 +3462,22 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
          [ "sa_cx_aes_sbox"; "sa_cx_aes_xtime"; "sa_cx_aes_expand";
            "sa_cx_aes_block"; "sa_cx_ghash_mul"; "sa_cx_ghash";
            "sa_cx_aes_gcm_crypt"; "sa_cx_aes_gcm" ]
+       else [])
+    @ (if ed_present then
+         [ "sa_cx_fe"; "sa_cx_ed_p"; "sa_cx_ed_d"; "sa_cx_ed_i";
+           "sa_cx_ed_l"; "sa_cx_ed_bx"; "sa_cx_ed_by";
+           "sa_cx_ed_p_minus_2"; "sa_cx_ed_sqrt_exp"; "sa_cx_fe_cmp";
+           "sa_cx_fe_is_zero"; "sa_cx_fe_copy"; "sa_cx_fe_add_raw";
+           "sa_cx_fe_sub_raw"; "sa_cx_fe_addmod"; "sa_cx_fe_submod";
+           "sa_cx_fe_mulmod"; "sa_cx_fe_powmod"; "sa_cx_sha512_k";
+           "sa_cx_sha512_ctx"; "sa_cx_rotr64"; "sa_cx_sha512_block";
+           "sa_cx_sha512_init"; "sa_cx_sha512_update";
+           "sa_cx_sha512_final"; "sa_cx_ed_of_le"; "sa_cx_ed_to_le";
+           "sa_cx_ed_pt"; "sa_cx_ed_pt_add"; "sa_cx_ed_base";
+           "sa_cx_ed_pt_mul"; "sa_cx_ed_encode"; "sa_cx_ed_decode";
+           "sa_cx_ed_scalar_reduce512"; "sa_cx_ed_clamp";
+           "sa_cx_ed_public_key_bytes"; "sa_cx_ed_public_key";
+           "sa_cx_ed_sign"; "sa_cx_ed_verify" ]
        else [])
     @ (if core_present then
          [ "sa_fmt_bufs"; "sa_fmt_lens"; "sa_fmt_n"; "sa_fmt_new";
