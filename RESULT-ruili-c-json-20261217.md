@@ -108,7 +108,7 @@ Four core_json_* cases replace the stub_e_json pin; expected
 values verified against the interpreter (sa run ok x4) before
 encoding:
 
-- core_json_node (150 checks): parse/kind/get/get_string/
+- core_json_node (155 checks): parse/kind/get/get_string/
   bool/i64/f64/as_*/key_at/value_count/set_*/push_*/remove/
   string_ptr/len/free, errors, handle sequence, cross-table
   misuse (quic buffer, regex compile sharing fs_next),
@@ -153,7 +153,13 @@ pre-existing tls mtls flaky -- before the probe encoding fix).
   whole-family probes fail-before (E-class json, muse 60634)
 - 1c0375f317f67722b2a38af4e9e0d0e312228e58 feat(emit_c): json whole family in core surface
   (64 names, fs_next, shared jparse core)
-- (this commit) docs: RESULT json whole-family segment
+- 171f15f356a51ee8c2ddf247015a35dc1ae0cd7e docs: RESULT json
+  whole-family segment
+- (this commit) fix(emit_c): json negative klen is the empty
+  key, not a reject (bytes_of_ptr mirror; klen 0 still rejects
+  in object_get/get_string/set/remove, negative klen looks up,
+  sets and removes the empty key; +5 probe checks, full suite
+  re-run 589 passed; 0 failed)
 
 Bundle ~/workspace/ocaml-sci-ruili-c.bundle updated and
 verified (prerequisite 30b3d93): b1cc4148eccf0eaaa41fb9e6339b76d3 (pre-RESULT-commit; final md5 in the completion report).

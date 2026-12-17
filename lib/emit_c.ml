@@ -10865,7 +10865,7 @@ static SA_UNUSED int32_t sa_cx_json_object_get(uint64_t h, void *key,
   uint64_t kn;
   char *k = sa_cx_json_bytes(key, klen, &kn);
   if (!k) return 1;
-  if (kn == 0) { free(k); return 1; }
+  if (klen == 0) { free(k); return 1; }
   int64_t at = sa_cx_json_assoc_at(v, k, kn);
   free(k);
   if (at < 0) return 3;
@@ -10907,7 +10907,7 @@ static SA_UNUSED sa_cx_jval *sa_cx_json_obj_child(uint64_t h, void *key,
                                                   int32_t *code) {
   uint64_t kn;
   char *k = sa_cx_json_bytes(key, klen, &kn);
-  if (!k || kn == 0) {
+  if (!k || klen == 0) {
     free(k);
     *code = empty_code;
     return 0;
@@ -11137,7 +11137,7 @@ static SA_UNUSED int32_t sa_cx_json_object_set(int kind, uint64_t h,
                                                uint64_t child_h) {
   uint64_t kn;
   char *k = sa_cx_json_bytes(key, klen, &kn);
-  if (!k || kn == 0) { free(k); return 1; }
+  if (!k || klen == 0) { free(k); return 1; }
   sa_cx_jval *root = sa_cx_json_find_node(h);
   if (!root || root->jk != 7) { free(k); return 2; }
   int32_t code;
@@ -11166,7 +11166,7 @@ static SA_UNUSED int32_t sa_cx_json_object_remove(uint64_t h, void *key,
                                                   int64_t klen) {
   uint64_t kn;
   char *k = sa_cx_json_bytes(key, klen, &kn);
-  if (!k || kn == 0) { free(k); return 1; }
+  if (!k || klen == 0) { free(k); return 1; }
   sa_cx_jval *root = sa_cx_json_find_node(h);
   if (!root || root->jk != 7) { free(k); return 2; }
   int64_t at = sa_cx_json_assoc_at(root, k, kn);
