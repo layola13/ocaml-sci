@@ -429,7 +429,44 @@ let core_externs =
     "sa_toml_array_push_bool";
     "sa_toml_array_push_table";
     "sa_toml_remove";
-    "sa_toml_stringify" ]
+    "sa_toml_stringify";
+    (* E-class yaml whole-family expansion (muse 60634,
+       fifth and last of multipart/regex/json/toml/yaml, ts
+       not mirrored): 31 names over the shared next_handle
+       counter (base 100000, shared with multipart/toml),
+       YAML 1.2 config subset with anchors/merge keys and
+       multi-document streams *)
+    "sa_yaml_parse";
+    "sa_yaml_parse_at";
+    "sa_yaml_count_documents";
+    "sa_yaml_free";
+    "sa_yaml_last_error";
+    "sa_yaml_kind";
+    "sa_yaml_get_string";
+    "sa_yaml_get_i64";
+    "sa_yaml_get_f64";
+    "sa_yaml_get_bool";
+    "sa_yaml_array_len";
+    "sa_yaml_table_len";
+    "sa_yaml_array_get_string";
+    "sa_yaml_array_get_i64";
+    "sa_yaml_table_key_at";
+    "sa_yaml_new";
+    "sa_yaml_set_string";
+    "sa_yaml_set_i64";
+    "sa_yaml_set_f64";
+    "sa_yaml_set_bool";
+    "sa_yaml_set_null";
+    "sa_yaml_set_table";
+    "sa_yaml_remove";
+    "sa_yaml_array_push_string";
+    "sa_yaml_array_push_i64";
+    "sa_yaml_array_push_f64";
+    "sa_yaml_array_push_bool";
+    "sa_yaml_array_push_null";
+    "sa_yaml_array_push_table";
+    "sa_yaml_stringify";
+    "sa_yaml_to_json" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -625,6 +662,41 @@ let toml_externs =
     "sa_toml_array_push_table";
     "sa_toml_remove";
     "sa_toml_stringify" ]
+
+(* E-class yaml names whose core definition needs the
+   sa_cx_y*/sa_cx_yaml_*/sa_nh_* helper block *)
+let yaml_externs =
+  [ "sa_yaml_parse";
+    "sa_yaml_parse_at";
+    "sa_yaml_count_documents";
+    "sa_yaml_free";
+    "sa_yaml_last_error";
+    "sa_yaml_kind";
+    "sa_yaml_get_string";
+    "sa_yaml_get_i64";
+    "sa_yaml_get_f64";
+    "sa_yaml_get_bool";
+    "sa_yaml_array_len";
+    "sa_yaml_table_len";
+    "sa_yaml_array_get_string";
+    "sa_yaml_array_get_i64";
+    "sa_yaml_table_key_at";
+    "sa_yaml_new";
+    "sa_yaml_set_string";
+    "sa_yaml_set_i64";
+    "sa_yaml_set_f64";
+    "sa_yaml_set_bool";
+    "sa_yaml_set_null";
+    "sa_yaml_set_table";
+    "sa_yaml_remove";
+    "sa_yaml_array_push_string";
+    "sa_yaml_array_push_i64";
+    "sa_yaml_array_push_f64";
+    "sa_yaml_array_push_bool";
+    "sa_yaml_array_push_null";
+    "sa_yaml_array_push_table";
+    "sa_yaml_stringify";
+    "sa_yaml_to_json" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -7456,9 +7528,12 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
   let toml_present =
     List.exists (fun s -> List.mem s.fname toml_externs) externs
   in
-  if multipart_present || toml_present then
+  let yaml_present =
+    List.exists (fun s -> List.mem s.fname yaml_externs) externs
+  in
+  if multipart_present || toml_present || yaml_present then
     emit {|/* Shared next_handle counter (base 100000, append-only,
-   never reused): the E-class multipart and toml families
+   never reused): the E-class multipart, toml and yaml families
    allocate from the same sequence as the interpreter
    next_handle, so interleaved handles keep the interpreter
    numbering; distinct from the fs_next counter (base
@@ -13830,6 +13905,2904 @@ static SA_UNUSED int32_t sa_cx_toml_stringify(uint64_t h, void *out_ptr,
   return 0;
 }
 |};
+  if yaml_present then emit {|/* E-class yaml whole-family core helpers (muse 60634, fifth
+   and last of multipart/regex/json/toml/yaml; ts not
+   mirrored): all 31 sa_yaml_* names mirrored from
+   lib/interp.ml (YAML 1.2 config subset, tval kind 1 null/
+   2 bool/3 int/4 float/5 string/6 array/7 table, block and
+   flow collections, plain/single/double scalars,
+   literal/folded block scalars, comments, multi-document
+   streams, anchors/aliases as deep copies, merge keys;
+   tags, complex keys, tab indentation and duplicate keys
+   are hard errors reported through sa_yaml_last_error with
+   line/column; read out slots cleared before lookup with
+   codes 0 ok/1 invalid/2 bad doc/3 missing; set/push/
+   remove/stringify/to_json write side).  Handles come from
+   the shared next_handle counter (base 100000) that
+   multipart and toml also allocate from; the doc table is
+   separate, so a multipart/toml handle misses here and
+   vice versa.  Free marks the entry dead and retains the
+   tree and interned texts: the interpreter intern_text
+   pointers from get_string/stringify/last_error survive
+   free, and the intern cache keeps same-text pointer
+   identity.  Parser failures unwind with longjmp (code 1
+   carries the formatted last_error text, code 2 is the
+   unterminated-quoted signal the interpreter raises as a
+   separate exception).  No dependency beyond libc. */
+#include <setjmp.h>
+typedef struct {
+  char *s;
+  uint64_t n;
+  uint64_t cap;
+} sa_cx_ybuf;
+static SA_UNUSED void sa_cx_ybuf_putn(sa_cx_ybuf *b, const char *s,
+                                      uint64_t n) {
+  if (b->n + n + 1 > b->cap) {
+    uint64_t cap = b->cap ? b->cap : 32;
+    while (cap < b->n + n + 1) cap *= 2;
+    b->s = realloc(b->s, (size_t)cap);
+    b->cap = cap;
+  }
+  if (n) memcpy(b->s + b->n, s, (size_t)n);
+  b->n += n;
+  b->s[b->n] = 0;
+}
+static SA_UNUSED void sa_cx_ybuf_putc(sa_cx_ybuf *b, char c) {
+  sa_cx_ybuf_putn(b, &c, 1);
+}
+static SA_UNUSED void sa_cx_ybuf_puts(sa_cx_ybuf *b, const char *s) {
+  sa_cx_ybuf_putn(b, s, strlen(s));
+}
+static SA_UNUSED char *sa_cx_ydup(const char *s, uint64_t n) {
+  char *copy = malloc((size_t)n + 1);
+  if (n) memcpy(copy, s, (size_t)n);
+  copy[n] = 0;
+  return copy;
+}
+typedef struct {
+  char *s;
+  uint64_t n;
+} sa_cx_ystr;
+static SA_UNUSED sa_cx_ystr sa_cx_ystr_of(const char *s, uint64_t n) {
+  sa_cx_ystr r;
+  r.s = sa_cx_ydup(s, n);
+  r.n = n;
+  return r;
+}
+static SA_UNUSED sa_cx_ystr sa_cx_ystr_lit(const char *s) {
+  return sa_cx_ystr_of(s, strlen(s));
+}
+static SA_UNUSED int sa_cx_ystr_eq(sa_cx_ystr a, const char *b) {
+  uint64_t n = strlen(b);
+  return a.n == n && (n == 0 || memcmp(a.s, b, (size_t)n) == 0);
+}
+static SA_UNUSED int sa_cx_ystr_eq2(sa_cx_ystr a, sa_cx_ystr b) {
+  return a.n == b.n && (a.n == 0 || memcmp(a.s, b.s, (size_t)a.n) == 0);
+}
+typedef struct sa_cx_yval {
+  int k;
+  int b;
+  int64_t i;
+  double f;
+  char *s;
+  uint64_t s_len;
+  struct sa_cx_yval **a;
+  uint64_t a_n;
+  uint64_t a_cap;
+  char **keys;
+  uint64_t *key_lens;
+  struct sa_cx_yval **vals;
+  uint64_t t_n;
+  uint64_t t_cap;
+} sa_cx_yval;
+typedef struct {
+  uint64_t h;
+  int alive;
+  sa_cx_yval *root;
+} sa_cx_yaml_doc;
+static sa_cx_yaml_doc *sa_cx_yaml_docs SA_UNUSED;
+static uint64_t sa_cx_yaml_docs_n SA_UNUSED;
+static char *sa_cx_yaml_err SA_UNUSED;
+static uint64_t sa_cx_yaml_err_len SA_UNUSED;
+typedef struct {
+  char *s;
+  uint64_t n;
+} sa_cx_yaml_intern_ent;
+static sa_cx_yaml_intern_ent *sa_cx_yaml_interns SA_UNUSED;
+static uint64_t sa_cx_yaml_interns_n SA_UNUSED;
+static SA_UNUSED char *sa_cx_yaml_intern(const char *s, uint64_t n) {
+  for (uint64_t i = 0; i < sa_cx_yaml_interns_n; i++)
+    if (sa_cx_yaml_interns[i].n == n &&
+        (n == 0 || memcmp(sa_cx_yaml_interns[i].s, s, (size_t)n) == 0))
+      return sa_cx_yaml_interns[i].s;
+  sa_cx_yaml_interns = realloc(
+      sa_cx_yaml_interns,
+      (sa_cx_yaml_interns_n + 1) * sizeof(sa_cx_yaml_intern_ent));
+  char *copy = sa_cx_ydup(s, n);
+  sa_cx_yaml_interns[sa_cx_yaml_interns_n].s = copy;
+  sa_cx_yaml_interns[sa_cx_yaml_interns_n].n = n;
+  sa_cx_yaml_interns_n++;
+  return copy;
+}
+static SA_UNUSED void sa_cx_yaml_out_str(void *out_ptr, void *out_len,
+                                         const char *s, uint64_t n) {
+  *(void **)out_ptr = sa_cx_yaml_intern(s, n);
+  *(uint64_t *)out_len = n;
+}
+static SA_UNUSED void sa_cx_yaml_set_err(const char *s, uint64_t n) {
+  free(sa_cx_yaml_err);
+  sa_cx_yaml_err = sa_cx_ydup(s, n);
+  sa_cx_yaml_err_len = n;
+}
+static SA_UNUSED sa_cx_yval *sa_cx_ynew(int k) {
+  sa_cx_yval *v = calloc(1, sizeof(sa_cx_yval));
+  v->k = k;
+  return v;
+}
+static SA_UNUSED sa_cx_yval *sa_cx_ynull(void) { return sa_cx_ynew(1); }
+static SA_UNUSED sa_cx_yval *sa_cx_ystring(sa_cx_ystr s) {
+  sa_cx_yval *v = sa_cx_ynew(5);
+  v->s = s.s;
+  v->s_len = s.n;
+  return v;
+}
+static SA_UNUSED int64_t sa_cx_yfind(sa_cx_yval *table, const char *key,
+                                     uint64_t klen) {
+  for (uint64_t i = 0; i < table->t_n; i++)
+    if (table->key_lens[i] == klen &&
+        (klen == 0 || memcmp(table->keys[i], key, (size_t)klen) == 0))
+      return (int64_t)i;
+  return -1;
+}
+static SA_UNUSED void sa_cx_ytappend(sa_cx_yval *table, const char *key,
+                                     uint64_t klen, sa_cx_yval *value) {
+  if (table->t_n == table->t_cap) {
+    table->t_cap = table->t_cap ? table->t_cap * 2 : 8;
+    table->keys = realloc(table->keys, table->t_cap * sizeof(char *));
+    table->key_lens =
+        realloc(table->key_lens, table->t_cap * sizeof(uint64_t));
+    table->vals =
+        realloc(table->vals, table->t_cap * sizeof(sa_cx_yval *));
+  }
+  table->keys[table->t_n] = sa_cx_ydup(key, klen);
+  table->key_lens[table->t_n] = klen;
+  table->vals[table->t_n] = value;
+  table->t_n++;
+}
+static SA_UNUSED void sa_cx_ya_push(sa_cx_yval *arr, sa_cx_yval *value) {
+  if (arr->a_n == arr->a_cap) {
+    arr->a_cap = arr->a_cap ? arr->a_cap * 2 : 8;
+    arr->a = realloc(arr->a, arr->a_cap * sizeof(sa_cx_yval *));
+  }
+  arr->a[arr->a_n++] = value;
+}
+static SA_UNUSED sa_cx_yval *sa_cx_yclone(sa_cx_yval *v) {
+  sa_cx_yval *out = sa_cx_ynew(v->k);
+  out->b = v->b;
+  out->i = v->i;
+  out->f = v->f;
+  out->s = sa_cx_ydup(v->s ? v->s : "", v->s_len);
+  out->s_len = v->s_len;
+  for (uint64_t i = 0; i < v->a_n; i++)
+    sa_cx_ya_push(out, sa_cx_yclone(v->a[i]));
+  for (uint64_t i = 0; i < v->t_n; i++)
+    sa_cx_ytappend(out, v->keys[i], v->key_lens[i],
+                   sa_cx_yclone(v->vals[i]));
+  return out;
+}
+/* parser state; failures longjmp to the innermost catch */
+typedef struct sa_cx_yjmp {
+  jmp_buf buf;
+  struct sa_cx_yjmp *prev;
+} sa_cx_yjmp;
+typedef struct {
+  int no;
+  char *raw;
+  uint64_t raw_len;
+  int col0;
+} sa_cx_yline;
+typedef struct {
+  int no;
+  int64_t ind;
+  sa_cx_ystr content;
+  int col;
+  int physical;
+} sa_cx_yview;
+typedef struct {
+  sa_cx_yline *lines;
+  uint64_t nlines;
+  uint64_t end;
+  uint64_t pos;
+  char **anchor_names;
+  uint64_t *anchor_lens;
+  sa_cx_yval **anchor_vals;
+  uint64_t anchors_n;
+  uint64_t anchors_cap;
+  int has_pending;
+  sa_cx_yview pending;
+  sa_cx_yjmp *jmp;
+} sa_cx_yparser;
+static sa_cx_yparser *sa_cx_y_cur SA_UNUSED;
+static SA_UNUSED void sa_cx_y_throw(int code) {
+  if (sa_cx_y_cur && sa_cx_y_cur->jmp)
+    longjmp(sa_cx_y_cur->jmp->buf, code);
+  sa_panic(100);
+}
+static SA_UNUSED void sa_cx_y_fail_msg(int kind, const char *key,
+                                       uint64_t klen, const char *msg,
+                                       int line, int col) {
+  sa_cx_ybuf b = {0, 0, 0};
+  char tmp[96];
+  sa_cx_ybuf_puts(&b, "yaml: ");
+  if (kind == 0) sa_cx_ybuf_puts(&b, "syntax error");
+  else if (kind == 1) sa_cx_ybuf_puts(&b, "unsupported");
+  else if (kind == 2) sa_cx_ybuf_puts(&b, "duplicate key");
+  else sa_cx_ybuf_puts(&b, "unknown alias");
+  sa_cx_ybuf_puts(&b, " (");
+  if (key) sa_cx_ybuf_putn(&b, key, klen);
+  else sa_cx_ybuf_puts(&b, msg);
+  snprintf(tmp, sizeof tmp, ") at line %d, col %d", line, col);
+  sa_cx_ybuf_puts(&b, tmp);
+  sa_cx_yaml_set_err(b.s ? b.s : "", b.n);
+  free(b.s);
+  sa_cx_y_throw(1);
+}
+static SA_UNUSED void sa_cx_y_fail_at(int line, int col,
+                                      const char *msg) {
+  sa_cx_y_fail_msg(0, 0, 0, msg, line, col);
+}
+static SA_UNUSED void sa_cx_y_fail_unsupported(int line, int col,
+                                               const char *msg) {
+  sa_cx_y_fail_msg(1, 0, 0, msg, line, col);
+}
+static SA_UNUSED void sa_cx_y_fail_dup(sa_cx_ystr key, int line,
+                                       int col) {
+  sa_cx_y_fail_msg(2, key.s, key.n, 0, line, col);
+}
+static SA_UNUSED void sa_cx_y_fail_alias(sa_cx_ystr name, int line,
+                                         int col) {
+  sa_cx_y_fail_msg(3, name.s, name.n, 0, line, col);
+}
+static SA_UNUSED int sa_cx_y_starts(sa_cx_ystr s, const char *prefix) {
+  uint64_t n = strlen(prefix);
+  return s.n >= n && memcmp(s.s, prefix, (size_t)n) == 0;
+}
+static SA_UNUSED sa_cx_ystr sa_cx_y_rtrim(sa_cx_ystr s) {
+  uint64_t e = s.n;
+  while (e > 0 &&
+         (s.s[e - 1] == ' ' || s.s[e - 1] == '\t' || s.s[e - 1] == '\r'))
+    e--;
+  return sa_cx_ystr_of(s.s, e);
+}
+static SA_UNUSED sa_cx_ystr sa_cx_y_trim(sa_cx_ystr s) {
+  uint64_t i = 0;
+  while (i < s.n && (s.s[i] == ' ' || s.s[i] == '\t')) i++;
+  return sa_cx_y_rtrim(sa_cx_ystr_of(s.s + i, s.n - i));
+}
+static SA_UNUSED int sa_cx_y_is_blank(sa_cx_ystr s) {
+  for (uint64_t i = 0; i < s.n; i++)
+    if (s.s[i] != ' ' && s.s[i] != '\t') return 0;
+  return 1;
+}
+static SA_UNUSED int sa_cx_y_is_comment(sa_cx_ystr s) {
+  uint64_t i = 0;
+  while (i < s.n && (s.s[i] == ' ' || s.s[i] == '\t')) i++;
+  return i < s.n && s.s[i] == '#';
+}
+static SA_UNUSED sa_cx_ystr sa_cx_y_strip_comment(sa_cx_ystr s) {
+  uint64_t n = s.n;
+  uint64_t i = 0;
+  int quote = 0;
+  while (i < n) {
+    char c = s.s[i];
+    if (quote == '\'') {
+      if (c == '\'') {
+        if (i + 1 < n && s.s[i + 1] == '\'') i += 2;
+        else { quote = 0; i++; }
+      } else i++;
+    } else if (quote == '"') {
+      if (c == '\\') i += 2;
+      else {
+        if (c == '"') quote = 0;
+        i++;
+      }
+    } else if (c == '#' && (i == 0 || s.s[i - 1] == ' ' ||
+                            s.s[i - 1] == '\t')) {
+      return sa_cx_y_rtrim(sa_cx_ystr_of(s.s, i));
+    } else {
+      if ((c == '\'' || c == '"') &&
+          (i == 0 || s.s[i - 1] == ' ' || s.s[i - 1] == '\t' ||
+           s.s[i - 1] == ':' || s.s[i - 1] == '[' ||
+           s.s[i - 1] == '{' || s.s[i - 1] == ','))
+        quote = c;
+      i++;
+    }
+  }
+  return sa_cx_y_rtrim(s);
+}
+typedef struct {
+  char *buf;
+  uint64_t n;
+  uint64_t i;
+  int line;
+  int col;
+} sa_cx_ycursor;
+static SA_UNUSED int sa_cx_y_peek(sa_cx_ycursor *cur) {
+  return cur->i < cur->n ? (unsigned char)cur->buf[cur->i] : -1;
+}
+static SA_UNUSED int sa_cx_y_peek_at(sa_cx_ycursor *cur, uint64_t off) {
+  uint64_t j = cur->i + off;
+  return j < cur->n ? (unsigned char)cur->buf[j] : -1;
+}
+static SA_UNUSED int sa_cx_y_bump(sa_cx_ycursor *cur) {
+  int c = sa_cx_y_peek(cur);
+  if (c < 0) return -1;
+  cur->i++;
+  if (c == '\n') { cur->line++; cur->col = 1; }
+  else cur->col++;
+  return c;
+}
+static SA_UNUSED int sa_cx_y_consume_newline_run(sa_cx_ycursor *cur) {
+  int n = 0;
+  while (sa_cx_y_peek(cur) == '\n') {
+    sa_cx_y_bump(cur);
+    n++;
+    while (sa_cx_y_peek(cur) == ' ' || sa_cx_y_peek(cur) == '\t')
+      sa_cx_y_bump(cur);
+  }
+  return n;
+}
+static SA_UNUSED void sa_cx_y_append_folded(sa_cx_ybuf *b, int newlines) {
+  if (newlines <= 1) sa_cx_ybuf_putc(b, ' ');
+  else
+    for (int i = 1; i < newlines; i++) sa_cx_ybuf_putc(b, '\n');
+}
+static SA_UNUSED int sa_cx_y_spaces_before_newline(sa_cx_ycursor *cur) {
+  uint64_t j = cur->i;
+  while (j < cur->n && (cur->buf[j] == ' ' || cur->buf[j] == '\t')) j++;
+  return j < cur->n && cur->buf[j] == '\n';
+}
+static SA_UNUSED sa_cx_ystr sa_cx_y_parse_single(sa_cx_ycursor *cur) {
+  sa_cx_y_bump(cur);
+  sa_cx_ybuf b = {0, 0, 0};
+  for (;;) {
+    int c = sa_cx_y_peek(cur);
+    if (c < 0) sa_cx_y_throw(2);
+    if (c == '\'') {
+      if (sa_cx_y_peek_at(cur, 1) == '\'') {
+        sa_cx_y_bump(cur);
+        sa_cx_y_bump(cur);
+        sa_cx_ybuf_putc(&b, '\'');
+      } else {
+        sa_cx_y_bump(cur);
+        sa_cx_ystr r;
+        r.s = b.s ? b.s : sa_cx_ydup("", 0);
+        r.n = b.n;
+        return r;
+      }
+    } else if (c == '\n') {
+      int n = sa_cx_y_consume_newline_run(cur);
+      int next = sa_cx_y_peek(cur);
+      if (next >= 0 && next != '\'' && b.n > 0)
+        sa_cx_y_append_folded(&b, n);
+    } else if ((c == ' ' || c == '\t') &&
+               sa_cx_y_spaces_before_newline(cur)) {
+      while (sa_cx_y_peek(cur) == ' ' || sa_cx_y_peek(cur) == '\t')
+        sa_cx_y_bump(cur);
+    } else {
+      sa_cx_ybuf_putc(&b, (char)c);
+      sa_cx_y_bump(cur);
+    }
+  }
+}
+static SA_UNUSED void sa_cx_y_append_codepoint(sa_cx_ybuf *b,
+                                               uint32_t cp, int line,
+                                               int col) {
+  if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+    sa_cx_y_fail_at(line, col,
+                    "escape sequence is not a valid unicode codepoint");
+  if (cp < 0x80) {
+    sa_cx_ybuf_putc(b, (char)cp);
+  } else if (cp < 0x800) {
+    sa_cx_ybuf_putc(b, (char)(0xC0 | (cp >> 6)));
+    sa_cx_ybuf_putc(b, (char)(0x80 | (cp & 0x3F)));
+  } else if (cp < 0x10000) {
+    sa_cx_ybuf_putc(b, (char)(0xE0 | (cp >> 12)));
+    sa_cx_ybuf_putc(b, (char)(0x80 | ((cp >> 6) & 0x3F)));
+    sa_cx_ybuf_putc(b, (char)(0x80 | (cp & 0x3F)));
+  } else {
+    sa_cx_ybuf_putc(b, (char)(0xF0 | (cp >> 18)));
+    sa_cx_ybuf_putc(b, (char)(0x80 | ((cp >> 12) & 0x3F)));
+    sa_cx_ybuf_putc(b, (char)(0x80 | ((cp >> 6) & 0x3F)));
+    sa_cx_ybuf_putc(b, (char)(0x80 | (cp & 0x3F)));
+  }
+}
+static SA_UNUSED sa_cx_ystr sa_cx_y_parse_double(sa_cx_ycursor *cur) {
+  sa_cx_y_bump(cur);
+  sa_cx_ybuf b = {0, 0, 0};
+  for (;;) {
+    int c = sa_cx_y_peek(cur);
+    if (c < 0) sa_cx_y_throw(2);
+    if (c == '"') {
+      sa_cx_y_bump(cur);
+      sa_cx_ystr r;
+      r.s = b.s ? b.s : sa_cx_ydup("", 0);
+      r.n = b.n;
+      return r;
+    } else if (c == '\n') {
+      int n = sa_cx_y_consume_newline_run(cur);
+      int next = sa_cx_y_peek(cur);
+      if (next >= 0 && next != '"' && b.n > 0)
+        sa_cx_y_append_folded(&b, n);
+    } else if ((c == ' ' || c == '\t') &&
+               sa_cx_y_spaces_before_newline(cur)) {
+      while (sa_cx_y_peek(cur) == ' ' || sa_cx_y_peek(cur) == '\t')
+        sa_cx_y_bump(cur);
+    } else if (c == '\\') {
+      int esc_line = cur->line;
+      int esc_col = cur->col;
+      sa_cx_y_bump(cur);
+      int e = sa_cx_y_peek(cur);
+      if (e < 0) sa_cx_y_throw(2);
+      if (e == '\n') {
+        sa_cx_y_consume_newline_run(cur);
+      } else {
+        sa_cx_y_bump(cur);
+        switch (e) {
+          case '0': sa_cx_ybuf_putc(&b, '\0'); break;
+          case 'a': sa_cx_ybuf_putc(&b, '\a'); break;
+          case 'b': sa_cx_ybuf_putc(&b, '\b'); break;
+          case 't': case '\t': sa_cx_ybuf_putc(&b, '\t'); break;
+          case 'n': sa_cx_ybuf_putc(&b, '\n'); break;
+          case 'v': sa_cx_ybuf_putc(&b, '\v'); break;
+          case 'f': sa_cx_ybuf_putc(&b, '\f'); break;
+          case 'r': sa_cx_ybuf_putc(&b, '\r'); break;
+          case 'e': sa_cx_ybuf_putc(&b, '\x1b'); break;
+          case '"': sa_cx_ybuf_putc(&b, '"'); break;
+          case '/': sa_cx_ybuf_putc(&b, '/'); break;
+          case '\\': sa_cx_ybuf_putc(&b, '\\'); break;
+          case ' ': sa_cx_ybuf_putc(&b, ' '); break;
+          case 'N': sa_cx_y_append_codepoint(&b, 0x85, esc_line, esc_col); break;
+          case '_': sa_cx_y_append_codepoint(&b, 0xA0, esc_line, esc_col); break;
+          case 'L': sa_cx_y_append_codepoint(&b, 0x2028, esc_line, esc_col); break;
+          case 'P': sa_cx_y_append_codepoint(&b, 0x2029, esc_line, esc_col); break;
+          case 'x': case 'u': case 'U': {
+            int digits = e == 'x' ? 2 : e == 'u' ? 4 : 8;
+            uint32_t cp = 0;
+            for (int i = 0; i < digits; i++) {
+              int h = sa_cx_y_peek(cur);
+              if (h < 0) sa_cx_y_throw(2);
+              int d;
+              if (h >= '0' && h <= '9') d = h - '0';
+              else if (h >= 'a' && h <= 'f') d = h - 'a' + 10;
+              else if (h >= 'A' && h <= 'F') d = h - 'A' + 10;
+              else {
+                sa_cx_y_fail_at(esc_line, esc_col,
+                                "invalid hex digit in escape sequence");
+                d = 0;
+              }
+              cp = cp * 16 + (uint32_t)d;
+              sa_cx_y_bump(cur);
+            }
+            sa_cx_y_append_codepoint(&b, cp, esc_line, esc_col);
+            break;
+          }
+          default:
+            sa_cx_y_fail_at(esc_line, esc_col,
+                            "unknown escape character in double-quoted scalar");
+        }
+      }
+    } else {
+      sa_cx_ybuf_putc(&b, (char)c);
+      sa_cx_y_bump(cur);
+    }
+  }
+}
+static SA_UNUSED int sa_cx_y_is_null(sa_cx_ystr t) {
+  return t.n == 0 || sa_cx_ystr_eq(t, "~") || sa_cx_ystr_eq(t, "null") ||
+         sa_cx_ystr_eq(t, "Null") || sa_cx_ystr_eq(t, "NULL");
+}
+static SA_UNUSED int sa_cx_y_digit_val(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return 0;
+}
+static SA_UNUSED int sa_cx_y_is_digit_base(char c, int base) {
+  int v;
+  if (c >= '0' && c <= '9') v = c - '0';
+  else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
+  else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
+  else return 0;
+  return v < base;
+}
+static SA_UNUSED int sa_cx_y_valid_digit_run(sa_cx_ystr s, int base) {
+  if (s.n == 0 || s.s[0] == '_' || s.s[s.n - 1] == '_') return 0;
+  int prev_us = 0;
+  int ok = 1;
+  for (uint64_t i = 0; i < s.n; i++) {
+    char c = s.s[i];
+    if (c == '_') {
+      if (prev_us) ok = 0;
+      prev_us = 1;
+    } else {
+      if (!sa_cx_y_is_digit_base(c, base)) ok = 0;
+      prev_us = 0;
+    }
+  }
+  return ok;
+}
+typedef struct {
+  int ok;
+  int neg;
+  int base;
+  sa_cx_ystr digits;
+} sa_cx_yintsyn;
+static SA_UNUSED sa_cx_yintsyn sa_cx_y_int_syntax(sa_cx_ystr text) {
+  sa_cx_yintsyn r;
+  r.ok = 0;
+  r.neg = 0;
+  r.base = 10;
+  r.digits = sa_cx_ystr_lit("");
+  uint64_t start = 0;
+  if (text.n > 0 && (text.s[0] == '+' || text.s[0] == '-')) {
+    r.neg = text.s[0] == '-';
+    start = 1;
+  }
+  sa_cx_ystr s = sa_cx_ystr_of(text.s + start, text.n - start);
+  if (s.n == 0) return r;
+  if (s.n > 2 && s.s[0] == '0' && (s.s[1] == 'x' || s.s[1] == 'X')) {
+    sa_cx_ystr d = sa_cx_ystr_of(s.s + 2, s.n - 2);
+    if (sa_cx_y_valid_digit_run(d, 16)) {
+      r.ok = 1; r.base = 16; r.digits = d;
+    }
+    return r;
+  }
+  if (s.n > 2 && s.s[0] == '0' && (s.s[1] == 'o' || s.s[1] == 'O')) {
+    sa_cx_ystr d = sa_cx_ystr_of(s.s + 2, s.n - 2);
+    if (sa_cx_y_valid_digit_run(d, 8)) {
+      r.ok = 1; r.base = 8; r.digits = d;
+    }
+    return r;
+  }
+  if (s.n > 2 && s.s[0] == '0' && (s.s[1] == 'b' || s.s[1] == 'B')) {
+    sa_cx_ystr d = sa_cx_ystr_of(s.s + 2, s.n - 2);
+    if (sa_cx_y_valid_digit_run(d, 2)) {
+      r.ok = 1; r.base = 2; r.digits = d;
+    }
+    return r;
+  }
+  if (s.n > 1 && s.s[0] == '0' && sa_cx_y_valid_digit_run(s, 8)) {
+    r.ok = 1; r.base = 8; r.digits = s;
+    return r;
+  }
+  if (sa_cx_y_valid_digit_run(s, 10)) {
+    r.ok = 1; r.base = 10; r.digits = s;
+  }
+  return r;
+}
+static SA_UNUSED int sa_cx_y_parse_int_exact(sa_cx_yintsyn syn,
+                                             int64_t *out) {
+  uint64_t mag = 0;
+  int overflow = 0;
+  for (uint64_t i = 0; i < syn.digits.n; i++) {
+    char c = syn.digits.s[i];
+    if (c != '_' && !overflow) {
+      uint64_t d = (uint64_t)sa_cx_y_digit_val(c);
+      uint64_t b = (uint64_t)syn.base;
+      uint64_t limit = (0xFFFFFFFFFFFFFFFFULL - d) / b;
+      if (mag > limit) overflow = 1;
+      else mag = mag * b + d;
+    }
+  }
+  if (overflow) return 0;
+  if (syn.neg) {
+    if (mag > 9223372036854775808ULL) return 0;
+    if (mag == 9223372036854775808ULL) *out = INT64_MIN;
+    else *out = -(int64_t)mag;
+    return 1;
+  }
+  if (mag > 9223372036854775807ULL) return 0;
+  *out = (int64_t)mag;
+  return 1;
+}
+static SA_UNUSED double sa_cx_y_float_from_int(sa_cx_yintsyn syn) {
+  double v = 0.0;
+  for (uint64_t i = 0; i < syn.digits.n; i++) {
+    char c = syn.digits.s[i];
+    if (c != '_')
+      v = v * (double)syn.base + (double)sa_cx_y_digit_val(c);
+  }
+  return syn.neg ? -v : v;
+}
+static SA_UNUSED int sa_cx_y_parse_float(sa_cx_ystr text, double *out) {
+  int neg = 0;
+  uint64_t start = 0;
+  if (text.n > 0 && (text.s[0] == '+' || text.s[0] == '-')) {
+    neg = text.s[0] == '-';
+    start = 1;
+  }
+  sa_cx_ystr s = sa_cx_ystr_of(text.s + start, text.n - start);
+  if (sa_cx_ystr_eq(s, ".inf") || sa_cx_ystr_eq(s, ".Inf") ||
+      sa_cx_ystr_eq(s, ".INF")) {
+    uint64_t bits = neg ? 0xFFF0000000000000ULL : 0x7FF0000000000000ULL;
+    memcpy(out, &bits, sizeof bits);
+    return 1;
+  }
+  if (sa_cx_ystr_eq(s, ".nan") || sa_cx_ystr_eq(s, ".NaN") ||
+      sa_cx_ystr_eq(s, ".NAN")) {
+    uint64_t bits = 0x7FF8000000000000ULL;
+    memcpy(out, &bits, sizeof bits);
+    return 1;
+  }
+  int64_t ei = -1;
+  for (uint64_t i = 0; i < s.n; i++)
+    if (s.s[i] == 'e' || s.s[i] == 'E') { ei = (int64_t)i; break; }
+  sa_cx_ystr mant = ei >= 0 ? sa_cx_ystr_of(s.s, (uint64_t)ei) : s;
+  int exp_ok = 1;
+  if (ei >= 0) {
+    sa_cx_ystr e = sa_cx_ystr_of(s.s + ei + 1, s.n - (uint64_t)ei - 1);
+    if (e.n > 0 && (e.s[0] == '+' || e.s[0] == '-'))
+      e = sa_cx_ystr_of(e.s + 1, e.n - 1);
+    exp_ok = sa_cx_y_valid_digit_run(e, 10);
+  }
+  int64_t di = -1;
+  for (uint64_t i = 0; i < mant.n; i++)
+    if (mant.s[i] == '.') { di = (int64_t)i; break; }
+  int mant_ok;
+  if (di >= 0) {
+    sa_cx_ystr a = sa_cx_ystr_of(mant.s, (uint64_t)di);
+    sa_cx_ystr b =
+        sa_cx_ystr_of(mant.s + di + 1, mant.n - (uint64_t)di - 1);
+    mant_ok = !(a.n == 0 && b.n == 0) &&
+              (a.n == 0 || sa_cx_y_valid_digit_run(a, 10)) &&
+              (b.n == 0 || sa_cx_y_valid_digit_run(b, 10));
+  } else {
+    mant_ok = ei >= 0 && sa_cx_y_valid_digit_run(mant, 10);
+  }
+  if (!exp_ok || !mant_ok) return 0;
+  sa_cx_ybuf buf = {0, 0, 0};
+  if (neg) sa_cx_ybuf_putc(&buf, '-');
+  for (uint64_t i = 0; i < s.n; i++)
+    if (s.s[i] != '_') sa_cx_ybuf_putc(&buf, s.s[i]);
+  if (buf.n >= 128) { free(buf.s); return 0; }
+  /* insert 0 after a dot that ends the mantissa */
+  int64_t dot = -1;
+  for (uint64_t i = 0; i < buf.n; i++)
+    if (buf.s[i] == '.') { dot = (int64_t)i; break; }
+  sa_cx_ybuf cleaned = {0, 0, 0};
+  if (dot >= 0 &&
+      ((uint64_t)dot + 1 == buf.n || buf.s[dot + 1] == 'e' ||
+       buf.s[dot + 1] == 'E')) {
+    sa_cx_ybuf_putn(&cleaned, buf.s, (uint64_t)dot + 1);
+    sa_cx_ybuf_putc(&cleaned, '0');
+    sa_cx_ybuf_putn(&cleaned, buf.s + dot + 1,
+                    buf.n - (uint64_t)dot - 1);
+  } else {
+    sa_cx_ybuf_putn(&cleaned, buf.s ? buf.s : "", buf.n);
+  }
+  free(buf.s);
+  char *endp = 0;
+  double v = strtod(cleaned.s ? cleaned.s : "", &endp);
+  int ok = endp && *endp == 0 && endp != cleaned.s;
+  free(cleaned.s);
+  if (!ok) return 0;
+  *out = v;
+  return 1;
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_resolve_plain(sa_cx_ystr text) {
+  if (sa_cx_y_is_null(text)) return sa_cx_ynull();
+  if (sa_cx_ystr_eq(text, "true") || sa_cx_ystr_eq(text, "True") ||
+      sa_cx_ystr_eq(text, "TRUE")) {
+    sa_cx_yval *v = sa_cx_ynew(2);
+    v->b = 1;
+    return v;
+  }
+  if (sa_cx_ystr_eq(text, "false") || sa_cx_ystr_eq(text, "False") ||
+      sa_cx_ystr_eq(text, "FALSE"))
+    return sa_cx_ynew(2);
+  sa_cx_yintsyn syn = sa_cx_y_int_syntax(text);
+  if (syn.ok) {
+    int64_t i;
+    if (sa_cx_y_parse_int_exact(syn, &i)) {
+      sa_cx_yval *v = sa_cx_ynew(3);
+      v->i = i;
+      return v;
+    }
+    sa_cx_yval *v = sa_cx_ynew(4);
+    v->f = sa_cx_y_float_from_int(syn);
+    return v;
+  }
+  double f;
+  if (sa_cx_y_parse_float(text, &f)) {
+    sa_cx_yval *v = sa_cx_ynew(4);
+    v->f = f;
+    return v;
+  }
+  return sa_cx_ystring(text);
+}
+static SA_UNUSED int sa_cx_y_is_indicator(char c) {
+  switch (c) {
+    case '!': case '&': case '*': case '[': case ']': case '{':
+    case '}': case ',': case '#': case '|': case '>': case '@':
+    case '%': case '`':
+      return 1;
+    default:
+      return 0;
+  }
+}
+/* (key, colon index); returns 0 when no block key */
+static SA_UNUSED int sa_cx_y_scan_block_key(sa_cx_yparser *p,
+                                            sa_cx_ystr content,
+                                            int line_no,
+                                            sa_cx_ystr *key_out,
+                                            uint64_t *colon_out) {
+  if (content.n == 0) return 0;
+  char c0 = content.s[0];
+  if (c0 == '\'' || c0 == '"') {
+    sa_cx_ycursor cur;
+    cur.buf = content.s;
+    cur.n = content.n;
+    cur.i = 0;
+    cur.line = line_no;
+    cur.col = 1;
+    sa_cx_yjmp j;
+    j.prev = p->jmp;
+    p->jmp = &j;
+    int code = setjmp(j.buf);
+    if (code == 2) {
+      p->jmp = j.prev;
+      return 0;
+    }
+    if (code != 0) {
+      p->jmp = j.prev;
+      sa_cx_y_throw(code);
+    }
+    sa_cx_ystr key = c0 == '\'' ? sa_cx_y_parse_single(&cur)
+                                : sa_cx_y_parse_double(&cur);
+    p->jmp = j.prev;
+    uint64_t jj = cur.i;
+    while (jj < content.n && content.s[jj] == ' ') jj++;
+    if (jj < content.n && content.s[jj] == ':' &&
+        (jj + 1 == content.n || content.s[jj + 1] == ' ')) {
+      *key_out = key;
+      *colon_out = jj;
+      return 1;
+    }
+    return 0;
+  }
+  if (sa_cx_y_is_indicator(c0)) return 0;
+  uint64_t i = 0;
+  while (i < content.n) {
+    char c = content.s[i];
+    if (c == ':' && (i + 1 == content.n || content.s[i + 1] == ' ')) {
+      sa_cx_ystr key = sa_cx_y_rtrim(sa_cx_ystr_of(content.s, i));
+      if (key.n != 0) {
+        *key_out = key;
+        *colon_out = i;
+        return 1;
+      }
+      return 0;
+    } else if (c == '#' && i > 0 && content.s[i - 1] == ' ') {
+      return 0;
+    } else i++;
+  }
+  return 0;
+}
+static SA_UNUSED int sa_cx_y_marker_rest(sa_cx_ystr raw,
+                                         const char *marker,
+                                         sa_cx_ystr *rest_out) {
+  uint64_t m = strlen(marker);
+  if (!sa_cx_y_starts(raw, marker)) return 0;
+  if (raw.n == m) {
+    *rest_out = sa_cx_ystr_lit("");
+    return 1;
+  }
+  char c = raw.s[m];
+  if (c != ' ' && c != '\t') return 0;
+  *rest_out = sa_cx_ystr_of(raw.s + m + 1, raw.n - m - 1);
+  return 1;
+}
+typedef struct {
+  uint64_t start;
+  uint64_t end;
+} sa_cx_yrange;
+/* lines array + document ranges; fails via longjmp */
+static SA_UNUSED void sa_cx_y_split_documents(
+    sa_cx_yparser *p, const char *src, uint64_t src_len,
+    sa_cx_yline **lines_out, uint64_t *nlines_out,
+    sa_cx_yrange **ranges_out, uint64_t *nranges_out) {
+  sa_cx_yline *lines = 0;
+  uint64_t nlines = 0, lines_cap = 0;
+  sa_cx_yrange *ranges = 0;
+  uint64_t nranges = 0, ranges_cap = 0;
+  int doc_open = 0;
+  int after_end = 0;
+  uint64_t cur_start = 0;
+  uint64_t pos = 0;
+  int idx = 0;
+  for (;;) {
+    uint64_t eol = pos;
+    while (eol < src_len && src[eol] != '\n') eol++;
+    sa_cx_ystr raw = sa_cx_ystr_of(src + pos, eol - pos);
+    int line_no = idx + 1;
+    if (raw.n > 0 && raw.s[raw.n - 1] == '\r')
+      raw = sa_cx_ystr_of(raw.s, raw.n - 1);
+    int handled = 0;
+    if (!doc_open && raw.n > 0 && raw.s[0] == '%') {
+      handled = 1;
+      if (sa_cx_y_starts(raw, "%YAML")) {
+        sa_cx_ystr rest =
+            sa_cx_y_trim(sa_cx_ystr_of(raw.s + 5, raw.n - 5));
+        uint64_t tok_n = rest.n;
+        for (uint64_t i = 0; i < rest.n; i++)
+          if (rest.s[i] == ' ' || rest.s[i] == '\t') { tok_n = i; break; }
+        sa_cx_ystr tok = sa_cx_ystr_of(rest.s, tok_n);
+        int ok = 0;
+        int64_t dot = -1;
+        for (uint64_t i = 0; i < tok.n; i++)
+          if (tok.s[i] == '.') { dot = (int64_t)i; break; }
+        if (dot >= 0) {
+          sa_cx_ystr major = sa_cx_ystr_of(tok.s, (uint64_t)dot);
+          sa_cx_ystr minor =
+              sa_cx_ystr_of(tok.s + dot + 1, tok.n - (uint64_t)dot - 1);
+          int all = 1;
+          for (uint64_t i = 0; i < minor.n; i++)
+            if (minor.s[i] < '0' || minor.s[i] > '9') all = 0;
+          ok = sa_cx_ystr_eq(major, "1") && minor.n != 0 && all;
+        }
+        if (!ok)
+          sa_cx_y_fail_unsupported(
+              line_no, 1, "only %YAML 1.x documents are supported");
+      } else if (sa_cx_y_starts(raw, "%TAG")) {
+        sa_cx_y_fail_unsupported(line_no, 1, "%TAG directive");
+      } else {
+        sa_cx_y_fail_unsupported(line_no, 1, "unknown directive");
+      }
+    }
+    sa_cx_ystr rest;
+    if (!handled && sa_cx_y_marker_rest(raw, "---", &rest)) {
+      handled = 1;
+      if (doc_open) {
+        if (nranges == ranges_cap) {
+          ranges_cap = ranges_cap ? ranges_cap * 2 : 8;
+          ranges = realloc(ranges, ranges_cap * sizeof(sa_cx_yrange));
+        }
+        ranges[nranges].start = cur_start;
+        ranges[nranges].end = nlines;
+        nranges++;
+      }
+      doc_open = 1;
+      after_end = 0;
+      cur_start = nlines;
+      sa_cx_ystr trimmed = sa_cx_y_trim(rest);
+      if (trimmed.n != 0 && !sa_cx_y_is_comment(rest)) {
+        uint64_t off = 0;
+        while (off < rest.n && (rest.s[off] == ' ' || rest.s[off] == '\t'))
+          off++;
+        if (nlines == lines_cap) {
+          lines_cap = lines_cap ? lines_cap * 2 : 16;
+          lines = realloc(lines, lines_cap * sizeof(sa_cx_yline));
+        }
+        lines[nlines].no = line_no;
+        sa_cx_ystr raw2 = sa_cx_ystr_of(rest.s + off, rest.n - off);
+        lines[nlines].raw = raw2.s;
+        lines[nlines].raw_len = raw2.n;
+        lines[nlines].col0 = 4 + (int)off;
+        nlines++;
+      }
+    }
+    if (!handled && sa_cx_y_marker_rest(raw, "...", &rest)) {
+      handled = 1;
+      if (sa_cx_y_trim(rest).n != 0)
+        sa_cx_y_fail_at(line_no, 5,
+                        "unexpected content after document end marker");
+      if (doc_open) {
+        if (nranges == ranges_cap) {
+          ranges_cap = ranges_cap ? ranges_cap * 2 : 8;
+          ranges = realloc(ranges, ranges_cap * sizeof(sa_cx_yrange));
+        }
+        ranges[nranges].start = cur_start;
+        ranges[nranges].end = nlines;
+        nranges++;
+        doc_open = 0;
+      }
+      after_end = 1;
+    }
+    if (!handled) {
+      int significant =
+          !sa_cx_y_is_blank(raw) && !sa_cx_y_is_comment(raw);
+      if (significant && after_end)
+        sa_cx_y_fail_at(line_no, 1,
+                        "did not find expected <document start>");
+      if (!doc_open) {
+        if (significant) {
+          doc_open = 1;
+          after_end = 0;
+          cur_start = nlines;
+          if (nlines == lines_cap) {
+            lines_cap = lines_cap ? lines_cap * 2 : 16;
+            lines = realloc(lines, lines_cap * sizeof(sa_cx_yline));
+          }
+          lines[nlines].no = line_no;
+          lines[nlines].raw = raw.s;
+          lines[nlines].raw_len = raw.n;
+          lines[nlines].col0 = 0;
+          nlines++;
+        }
+      } else {
+        if (nlines == lines_cap) {
+          lines_cap = lines_cap ? lines_cap * 2 : 16;
+          lines = realloc(lines, lines_cap * sizeof(sa_cx_yline));
+        }
+        lines[nlines].no = line_no;
+        lines[nlines].raw = raw.s;
+        lines[nlines].raw_len = raw.n;
+        lines[nlines].col0 = 0;
+        nlines++;
+      }
+    }
+    (void)p;
+    if (eol >= src_len) break;
+    pos = eol + 1;
+    idx++;
+  }
+  if (doc_open) {
+    if (nranges == ranges_cap) {
+      ranges_cap = ranges_cap ? ranges_cap * 2 : 8;
+      ranges = realloc(ranges, ranges_cap * sizeof(sa_cx_yrange));
+    }
+    ranges[nranges].start = cur_start;
+    ranges[nranges].end = nlines;
+    nranges++;
+  }
+  *lines_out = lines;
+  *nlines_out = nlines;
+  *ranges_out = ranges;
+  *nranges_out = nranges;
+}
+typedef struct {
+  int is_merge;
+  sa_cx_ystr key;
+  sa_cx_yval *v;
+} sa_cx_ypart;
+typedef struct {
+  sa_cx_ypart *parts;
+  uint64_t n;
+  uint64_t cap;
+} sa_cx_ybuilder;
+static SA_UNUSED void sa_cx_y_builder_push(sa_cx_ybuilder *b,
+                                           int is_merge, sa_cx_ystr key,
+                                           sa_cx_yval *v) {
+  if (b->n == b->cap) {
+    b->cap = b->cap ? b->cap * 2 : 8;
+    b->parts = realloc(b->parts, b->cap * sizeof(sa_cx_ypart));
+  }
+  b->parts[b->n].is_merge = is_merge;
+  b->parts[b->n].key = key;
+  b->parts[b->n].v = v;
+  b->n++;
+}
+static SA_UNUSED void sa_cx_y_builder_add(sa_cx_ybuilder *b,
+                                          sa_cx_ystr key,
+                                          sa_cx_yval *value, int line,
+                                          int col) {
+  for (uint64_t i = 0; i < b->n; i++)
+    if (!b->parts[i].is_merge && sa_cx_ystr_eq2(b->parts[i].key, key))
+      sa_cx_y_fail_dup(key, line, col);
+  sa_cx_y_builder_push(b, 0, key, value);
+}
+static SA_UNUSED void sa_cx_y_builder_merge(sa_cx_ybuilder *b,
+                                            sa_cx_yval *value, int line,
+                                            int col) {
+  if (value->k == 7) {
+    sa_cx_y_builder_push(b, 1, sa_cx_ystr_lit(""), value);
+  } else if (value->k == 6) {
+    for (uint64_t i = 0; i < value->a_n; i++) {
+      if (value->a[i]->k != 7)
+        sa_cx_y_fail_at(
+            line, col,
+            "merge key value must be a mapping or a sequence of mappings");
+      sa_cx_y_builder_push(b, 1, sa_cx_ystr_lit(""), value->a[i]);
+    }
+  } else {
+    sa_cx_y_fail_at(
+        line, col,
+        "merge key value must be a mapping or a sequence of mappings");
+  }
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_builder_finish(sa_cx_ybuilder *b) {
+  sa_cx_yval *table = sa_cx_ynew(7);
+  for (uint64_t i = 0; i < b->n; i++) {
+    if (!b->parts[i].is_merge) {
+      sa_cx_ytappend(table, b->parts[i].key.s, b->parts[i].key.n,
+                     b->parts[i].v);
+    } else {
+      sa_cx_yval *m = b->parts[i].v;
+      for (uint64_t j = 0; j < m->t_n; j++) {
+        int has_explicit = 0;
+        for (uint64_t x = 0; x < b->n; x++)
+          if (!b->parts[x].is_merge &&
+              b->parts[x].key.n == m->key_lens[j] &&
+              (m->key_lens[j] == 0 ||
+               memcmp(b->parts[x].key.s, m->keys[j],
+                      (size_t)m->key_lens[j]) == 0))
+            has_explicit = 1;
+        if (sa_cx_yfind(table, m->keys[j], m->key_lens[j]) < 0 &&
+            !has_explicit)
+          sa_cx_ytappend(table, m->keys[j], m->key_lens[j], m->vals[j]);
+      }
+    }
+  }
+  return table;
+}
+static SA_UNUSED int64_t sa_cx_y_line_indent(sa_cx_yline *line) {
+  uint64_t i = 0;
+  int64_t first_tab = -1;
+  while (i < line->raw_len &&
+         (line->raw[i] == ' ' || line->raw[i] == '\t')) {
+    if (line->raw[i] == '\t' && first_tab < 0) first_tab = (int64_t)i;
+    i++;
+  }
+  if (i >= line->raw_len) return 0;
+  if (first_tab >= 0)
+    sa_cx_y_fail_at(line->no, line->col0 + (int)first_tab + 1,
+                    "tab character used for indentation");
+  return (int64_t)i;
+}
+static SA_UNUSED int sa_cx_y_is_seq_start(sa_cx_ystr content) {
+  return (content.n == 1 && content.s[0] == '-') ||
+         (content.n > 1 && content.s[0] == '-' && content.s[1] == ' ');
+}
+static SA_UNUSED int sa_cx_y_is_anchor_char(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+         (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+static SA_UNUSED int sa_cx_y_valid_anchor(sa_cx_ystr name) {
+  if (name.n == 0) return 0;
+  for (uint64_t i = 0; i < name.n; i++)
+    if (!sa_cx_y_is_anchor_char(name.s[i])) return 0;
+  return 1;
+}
+/* (anchor, rest, col); anchor in/out via has_anchor/anchor */
+static SA_UNUSED sa_cx_ystr sa_cx_y_strip_prefixes(
+    sa_cx_ystr text, int line_no, int col, int *has_anchor,
+    sa_cx_ystr *anchor, int *col_out) {
+  sa_cx_ystr rest = text;
+  int c = col;
+  for (;;) {
+    uint64_t k = 0;
+    while (k < rest.n && (rest.s[k] == ' ' || rest.s[k] == '\t')) k++;
+    rest = sa_cx_ystr_of(rest.s + k, rest.n - k);
+    c += (int)k;
+    if (rest.n == 0) break;
+    if (rest.s[0] == '&') {
+      if (*has_anchor)
+        sa_cx_y_fail_at(line_no, c, "duplicate anchor on the same node");
+      uint64_t e = 1;
+      while (e < rest.n && sa_cx_y_is_anchor_char(rest.s[e])) e++;
+      if (e == 1) sa_cx_y_fail_at(line_no, c, "empty anchor name");
+      *has_anchor = 1;
+      *anchor = sa_cx_ystr_of(rest.s + 1, e - 1);
+      rest = sa_cx_ystr_of(rest.s + e, rest.n - e);
+      c += (int)e;
+    } else if (rest.s[0] == '!') {
+      sa_cx_y_fail_unsupported(line_no, c,
+                               "explicit tags are not supported");
+      break;
+    } else break;
+  }
+  *col_out = c;
+  return rest;
+}
+static SA_UNUSED void sa_cx_y_skip_blank(sa_cx_yparser *p) {
+  while (p->pos < p->end) {
+    sa_cx_ystr raw = sa_cx_ystr_of(p->lines[p->pos].raw,
+                                   p->lines[p->pos].raw_len);
+    if (!sa_cx_y_is_blank(raw) && !sa_cx_y_is_comment(raw)) break;
+    p->pos++;
+  }
+}
+static SA_UNUSED sa_cx_yview sa_cx_y_peek_view(sa_cx_yparser *p) {
+  sa_cx_yline *line = &p->lines[p->pos];
+  int64_t ind = sa_cx_y_line_indent(line);
+  sa_cx_yview v;
+  v.no = line->no;
+  v.ind = ind;
+  v.content =
+      sa_cx_ystr_of(line->raw + ind, line->raw_len - (uint64_t)ind);
+  v.col = line->col0 + (int)ind + 1;
+  v.physical = 1;
+  return v;
+}
+static SA_UNUSED void sa_cx_y_register(sa_cx_yparser *p, int has_anchor,
+                                       sa_cx_ystr anchor,
+                                       sa_cx_yval *value) {
+  if (!has_anchor) return;
+  for (uint64_t i = 0; i < p->anchors_n; i++) {
+    if (p->anchor_lens[i] == anchor.n &&
+        (anchor.n == 0 ||
+         memcmp(p->anchor_names[i], anchor.s, (size_t)anchor.n) == 0)) {
+      p->anchor_vals[i] = value;
+      return;
+    }
+  }
+  if (p->anchors_n == p->anchors_cap) {
+    p->anchors_cap = p->anchors_cap ? p->anchors_cap * 2 : 8;
+    p->anchor_names =
+        realloc(p->anchor_names, p->anchors_cap * sizeof(char *));
+    p->anchor_lens =
+        realloc(p->anchor_lens, p->anchors_cap * sizeof(uint64_t));
+    p->anchor_vals =
+        realloc(p->anchor_vals, p->anchors_cap * sizeof(sa_cx_yval *));
+  }
+  p->anchor_names[p->anchors_n] = sa_cx_ydup(anchor.s, anchor.n);
+  p->anchor_lens[p->anchors_n] = anchor.n;
+  p->anchor_vals[p->anchors_n] = value;
+  p->anchors_n++;
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_anchor_find(sa_cx_yparser *p,
+                                                 sa_cx_ystr name) {
+  for (uint64_t i = 0; i < p->anchors_n; i++)
+    if (p->anchor_lens[i] == name.n &&
+        (name.n == 0 ||
+         memcmp(p->anchor_names[i], name.s, (size_t)name.n) == 0))
+      return p->anchor_vals[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_node(
+    sa_cx_yparser *p, int64_t min_indent, int has_anchor,
+    sa_cx_ystr anchor, int64_t parent_indent);
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_nested_value(
+    sa_cx_yparser *p, int64_t key_indent, int has_anchor,
+    sa_cx_ystr anchor, int allow_same_seq);
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_mapping(
+    sa_cx_yparser *p, int64_t indent, int has_anchor,
+    sa_cx_ystr anchor, sa_cx_yview first);
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_sequence(
+    sa_cx_yparser *p, int64_t indent, int has_anchor,
+    sa_cx_ystr anchor, sa_cx_yview first);
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_inline_node(
+    sa_cx_yparser *p, sa_cx_ystr text, int line_no, int col,
+    int64_t parent_indent, int has_anchor, sa_cx_ystr anchor);
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_node(
+    sa_cx_yparser *p, int64_t min_indent, int has_anchor,
+    sa_cx_ystr anchor, int64_t parent_indent) {
+  int has_first = 0;
+  sa_cx_yview first;
+  memset(&first, 0, sizeof first);
+  if (p->has_pending) {
+    first = p->pending;
+    p->has_pending = 0;
+    has_first = 1;
+  } else {
+    sa_cx_y_skip_blank(p);
+    if (p->pos < p->end) {
+      sa_cx_yview v = sa_cx_y_peek_view(p);
+      if (v.ind >= min_indent) {
+        first = v;
+        has_first = 1;
+      }
+    }
+  }
+  if (!has_first) return sa_cx_ynull();
+  sa_cx_ystr content = sa_cx_y_strip_comment(first.content);
+  int pfx_has = has_anchor;
+  sa_cx_ystr pfx_anchor = anchor;
+  int pfx_col;
+  sa_cx_ystr rest = sa_cx_y_strip_prefixes(content, first.no, first.col,
+                                           &pfx_has, &pfx_anchor,
+                                           &pfx_col);
+  if (rest.n == 0) {
+    if (first.physical) p->pos++;
+    sa_cx_y_skip_blank(p);
+    if (p->pos >= p->end) {
+      sa_cx_yval *nullv = sa_cx_ynull();
+      sa_cx_y_register(p, pfx_has, pfx_anchor, nullv);
+      return sa_cx_ynull();
+    }
+    sa_cx_yview nv = sa_cx_y_peek_view(p);
+    if (nv.ind < first.ind) {
+      sa_cx_yval *nullv = sa_cx_ynull();
+      sa_cx_y_register(p, pfx_has, pfx_anchor, nullv);
+      return sa_cx_ynull();
+    }
+    return sa_cx_y_parse_block_node(p, first.ind, pfx_has, pfx_anchor,
+                                    parent_indent);
+  }
+  if (sa_cx_y_is_seq_start(rest)) {
+    sa_cx_yview f = first;
+    f.content = rest;
+    f.col = pfx_col;
+    return sa_cx_y_parse_block_sequence(p, first.ind, pfx_has,
+                                        pfx_anchor, f);
+  }
+  sa_cx_ystr key;
+  uint64_t colon;
+  if (sa_cx_y_scan_block_key(p, rest, first.no, &key, &colon)) {
+    sa_cx_yview f = first;
+    f.content = rest;
+    f.col = pfx_col;
+    return sa_cx_y_parse_block_mapping(p, first.ind, pfx_has,
+                                       pfx_anchor, f);
+  }
+  if (first.physical) p->pos++;
+  return sa_cx_y_parse_inline_node(p, rest, first.no, pfx_col,
+                                   parent_indent, pfx_has, pfx_anchor);
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_nested_value(
+    sa_cx_yparser *p, int64_t key_indent, int has_anchor,
+    sa_cx_ystr anchor, int allow_same_seq) {
+  sa_cx_y_skip_blank(p);
+  if (p->pos >= p->end) {
+    sa_cx_yval *nullv = sa_cx_ynull();
+    sa_cx_y_register(p, has_anchor, anchor, nullv);
+    return sa_cx_ynull();
+  }
+  sa_cx_yview nv = sa_cx_y_peek_view(p);
+  if (nv.ind > key_indent)
+    return sa_cx_y_parse_block_node(p, key_indent + 1, has_anchor,
+                                    anchor, key_indent);
+  if (allow_same_seq && nv.ind == key_indent) {
+    sa_cx_ystr content = sa_cx_y_strip_comment(nv.content);
+    int pfx_has = has_anchor;
+    sa_cx_ystr pfx_anchor = anchor;
+    int pfx_col;
+    sa_cx_ystr rest = sa_cx_y_strip_prefixes(content, nv.no, nv.col,
+                                             &pfx_has, &pfx_anchor,
+                                             &pfx_col);
+    if (sa_cx_y_is_seq_start(rest)) {
+      sa_cx_yview f = nv;
+      f.content = rest;
+      f.col = pfx_col;
+      return sa_cx_y_parse_block_sequence(p, key_indent, pfx_has,
+                                          pfx_anchor, f);
+    }
+    sa_cx_yval *nullv = sa_cx_ynull();
+    sa_cx_y_register(p, has_anchor, anchor, nullv);
+    return sa_cx_ynull();
+  }
+  sa_cx_yval *nullv = sa_cx_ynull();
+  sa_cx_y_register(p, has_anchor, anchor, nullv);
+  return sa_cx_ynull();
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_value_after_key(
+    sa_cx_yparser *p, sa_cx_ystr rest_raw, int line_no, int rest_col,
+    int64_t key_indent) {
+  int has_anchor = 0;
+  sa_cx_ystr anchor = sa_cx_ystr_lit("");
+  int col;
+  sa_cx_ystr rest = sa_cx_y_strip_prefixes(rest_raw, line_no, rest_col,
+                                           &has_anchor, &anchor, &col);
+  if (rest.n == 0)
+    return sa_cx_y_parse_nested_value(p, key_indent, has_anchor, anchor,
+                                      1);
+  return sa_cx_y_parse_inline_node(p, rest, line_no, col, key_indent,
+                                   has_anchor, anchor);
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_mapping(
+    sa_cx_yparser *p, int64_t indent, int has_anchor,
+    sa_cx_ystr anchor, sa_cx_yview first) {
+  sa_cx_ybuilder parts;
+  memset(&parts, 0, sizeof parts);
+  int has_first = 1;
+  for (;;) {
+    int has_v = 0;
+    sa_cx_yview v;
+    memset(&v, 0, sizeof v);
+    if (has_first) {
+      v = first;
+      has_first = 0;
+      has_v = 1;
+    } else {
+      sa_cx_y_skip_blank(p);
+      if (p->pos < p->end) {
+        sa_cx_yview pv = sa_cx_y_peek_view(p);
+        if (pv.ind == indent) {
+          v = pv;
+          has_v = 1;
+        }
+      }
+    }
+    if (!has_v) break;
+    sa_cx_ystr content = sa_cx_y_strip_comment(v.content);
+    if (content.n == 0) {
+      if (v.physical) p->pos++;
+    } else if (sa_cx_y_is_seq_start(content)) {
+      if (!v.physical)
+        sa_cx_y_fail_at(v.no, v.col,
+                        "unexpected sequence entry inside a mapping");
+      break;
+    } else {
+      if (content.n >= 2 && content.s[0] == '?' && content.s[1] == ' ')
+        sa_cx_y_fail_unsupported(v.no, v.col, "explicit (complex) keys");
+      sa_cx_ystr key;
+      uint64_t colon;
+      if (!sa_cx_y_scan_block_key(p, content, v.no, &key, &colon))
+        sa_cx_y_fail_at(v.no, v.col, "could not find expected ':'");
+      if (v.physical) p->pos++;
+      sa_cx_ystr rest =
+          sa_cx_ystr_of(content.s + colon + 1, content.n - colon - 1);
+      sa_cx_yval *value = sa_cx_y_parse_value_after_key(
+          p, rest, v.no, v.col + (int)colon + 1, indent);
+      if (sa_cx_ystr_eq(key, "<<"))
+        sa_cx_y_builder_merge(&parts, value, v.no, v.col);
+      else
+        sa_cx_y_builder_add(&parts, key, value, v.no, v.col);
+    }
+  }
+  sa_cx_yval *result = sa_cx_y_builder_finish(&parts);
+  sa_cx_y_register(p, has_anchor, anchor, result);
+  return result;
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_sequence(
+    sa_cx_yparser *p, int64_t indent, int has_anchor,
+    sa_cx_ystr anchor, sa_cx_yview first) {
+  sa_cx_yval *result = sa_cx_ynew(6);
+  int has_first = 1;
+  for (;;) {
+    int has_v = 0;
+    sa_cx_yview v;
+    memset(&v, 0, sizeof v);
+    if (has_first) {
+      v = first;
+      has_first = 0;
+      has_v = 1;
+    } else {
+      sa_cx_y_skip_blank(p);
+      if (p->pos < p->end) {
+        sa_cx_yview pv = sa_cx_y_peek_view(p);
+        if (pv.ind == indent) {
+          v = pv;
+          has_v = 1;
+        }
+      }
+    }
+    if (!has_v) break;
+    sa_cx_ystr content = sa_cx_y_strip_comment(v.content);
+    if (!sa_cx_y_is_seq_start(content)) {
+      if (!v.physical)
+        sa_cx_y_fail_at(v.no, v.col, "expected a sequence entry");
+      break;
+    }
+    if (v.physical) p->pos++;
+    uint64_t idx = 1;
+    while (idx < content.n && content.s[idx] == ' ') idx++;
+    sa_cx_ystr rest = sa_cx_ystr_of(content.s + idx, content.n - idx);
+    sa_cx_yval *item;
+    if (rest.n == 0) {
+      item = sa_cx_y_parse_nested_value(p, indent, 0,
+                                        sa_cx_ystr_lit(""), 0);
+    } else {
+      p->has_pending = 1;
+      p->pending.no = v.no;
+      p->pending.ind = indent + (int64_t)idx;
+      p->pending.content = rest;
+      p->pending.col = v.col + (int)idx;
+      p->pending.physical = 0;
+      item = sa_cx_y_parse_block_node(p, indent + (int64_t)idx, 0,
+                                      sa_cx_ystr_lit(""), indent);
+    }
+    sa_cx_ya_push(result, item);
+  }
+  sa_cx_y_register(p, has_anchor, anchor, result);
+  return result;
+}
+static SA_UNUSED sa_cx_ystr sa_cx_y_parse_quoted_gathered(
+    sa_cx_yparser *p, sa_cx_ystr first_text, int line_no, int col,
+    char quote) {
+  sa_cx_ybuf buf = {0, 0, 0};
+  sa_cx_ybuf_putn(&buf, first_text.s, first_text.n);
+  for (;;) {
+    sa_cx_ycursor cur;
+    cur.buf = buf.s ? buf.s : (char *)"";
+    cur.n = buf.n;
+    cur.i = 0;
+    cur.line = line_no;
+    cur.col = col;
+    sa_cx_yjmp j;
+    j.prev = p->jmp;
+    p->jmp = &j;
+    int code = setjmp(j.buf);
+    if (code == 2) {
+      p->jmp = j.prev;
+      if (p->pos >= p->end)
+        sa_cx_y_fail_at(line_no, col, "unterminated quoted scalar");
+      sa_cx_ybuf_putc(&buf, '\n');
+      sa_cx_ybuf_putn(&buf, p->lines[p->pos].raw,
+                      p->lines[p->pos].raw_len);
+      p->pos++;
+      continue;
+    }
+    if (code != 0) {
+      p->jmp = j.prev;
+      sa_cx_y_throw(code);
+    }
+    sa_cx_ystr text = quote == '\'' ? sa_cx_y_parse_single(&cur)
+                                    : sa_cx_y_parse_double(&cur);
+    p->jmp = j.prev;
+    sa_cx_ystr rest = sa_cx_ystr_of(buf.s + cur.i, buf.n - cur.i);
+    for (uint64_t i = 0; i < rest.n; i++)
+      if (rest.s[i] == '\n') {
+        rest = sa_cx_ystr_of(rest.s, i);
+        break;
+      }
+    if (sa_cx_y_trim(sa_cx_y_strip_comment(rest)).n != 0)
+      sa_cx_y_fail_at(cur.line, cur.col,
+                      "unexpected content after quoted scalar");
+    return text;
+  }
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_plain_block(
+    sa_cx_yparser *p, sa_cx_ystr first_text, int line_no, int col,
+    int64_t parent_indent) {
+  if (first_text.n > 1 && first_text.s[0] == '-' &&
+      first_text.s[1] == ' ')
+    sa_cx_y_fail_at(line_no, col,
+                    "block sequence entries are not allowed in this context");
+  if (first_text.n > 1 && first_text.s[0] == '?' &&
+      first_text.s[1] == ' ')
+    sa_cx_y_fail_unsupported(line_no, col, "explicit (complex) keys");
+  int has_colon_space = 0;
+  for (uint64_t i = 0; i + 1 < first_text.n; i++)
+    if (first_text.s[i] == ':' && first_text.s[i + 1] == ' ')
+      has_colon_space = 1;
+  if (has_colon_space)
+    sa_cx_y_fail_at(line_no, col, "mapping values are not allowed here");
+  typedef struct {
+    sa_cx_ystr text;
+    int gap;
+  } sa_cx_ypart2;
+  sa_cx_ypart2 *parts = 0;
+  uint64_t nparts = 0, parts_cap = 0;
+  if (nparts == parts_cap) {
+    parts_cap = 8;
+    parts = realloc(parts, parts_cap * sizeof(sa_cx_ypart2));
+  }
+  parts[nparts].text = sa_cx_y_rtrim(first_text);
+  parts[nparts].gap = 0;
+  nparts++;
+  uint64_t scan = p->pos;
+  uint64_t consumed = p->pos;
+  int pending_blanks = 0;
+  while (scan < p->end) {
+    sa_cx_yline *line = &p->lines[scan];
+    sa_cx_ystr raw = sa_cx_ystr_of(line->raw, line->raw_len);
+    if (sa_cx_y_is_blank(raw) || sa_cx_y_is_comment(raw)) {
+      pending_blanks++;
+      scan++;
+    } else {
+      int64_t ind = sa_cx_y_line_indent(line);
+      if (ind <= parent_indent) break;
+      sa_cx_ystr content = sa_cx_y_strip_comment(
+          sa_cx_ystr_of(line->raw + ind, line->raw_len - (uint64_t)ind));
+      if (content.n == 0) {
+        pending_blanks++;
+        scan++;
+      } else if (sa_cx_y_is_seq_start(content)) {
+        sa_cx_y_fail_at(line->no, line->col0 + (int)ind + 1,
+                        "block sequence entries are not allowed in this context");
+      } else {
+        sa_cx_ystr key;
+        uint64_t colon;
+        if (sa_cx_y_scan_block_key(p, content, line->no, &key, &colon))
+          sa_cx_y_fail_at(line->no, line->col0 + (int)ind + 1,
+                          "mapping values are not allowed here");
+        if (nparts == parts_cap) {
+          parts_cap *= 2;
+          parts = realloc(parts, parts_cap * sizeof(sa_cx_ypart2));
+        }
+        parts[nparts].text = content;
+        parts[nparts].gap = pending_blanks + 1;
+        nparts++;
+        pending_blanks = 0;
+        scan++;
+        consumed = scan;
+      }
+    }
+  }
+  p->pos = consumed;
+  sa_cx_ybuf buf = {0, 0, 0};
+  for (uint64_t i = 0; i < nparts; i++) {
+    if (i > 0) sa_cx_y_append_folded(&buf, parts[i].gap);
+    sa_cx_ybuf_putn(&buf, parts[i].text.s, parts[i].text.n);
+  }
+  sa_cx_ystr text;
+  text.s = buf.s ? buf.s : sa_cx_ydup("", 0);
+  text.n = buf.n;
+  return sa_cx_y_resolve_plain(text);
+}
+static SA_UNUSED uint64_t sa_cx_y_count_spaces(sa_cx_yline *line) {
+  uint64_t k = 0;
+  while (k < line->raw_len && line->raw[k] == ' ') k++;
+  return k;
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_scalar(
+    sa_cx_yparser *p, sa_cx_ystr header, int line_no, int col,
+    int64_t parent_indent) {
+  int folded = header.s[0] == '>';
+  int chomp = 0;
+  int indicator = -1;
+  int seen_chomp = 0;
+  int seen_ind = 0;
+  uint64_t i = 1;
+  while (i < header.n) {
+    char c = header.s[i];
+    if (c == '+' || c == '-') {
+      if (seen_chomp)
+        sa_cx_y_fail_at(line_no, col + (int)i,
+                        "duplicate chomping indicator in block scalar header");
+      seen_chomp = 1;
+      chomp = c == '+' ? 2 : 1;
+      i++;
+    } else if (c >= '1' && c <= '9') {
+      if (seen_ind)
+        sa_cx_y_fail_at(line_no, col + (int)i,
+                        "duplicate indent indicator in block scalar header");
+      seen_ind = 1;
+      indicator = c - '0';
+      i++;
+    } else break;
+  }
+  if (sa_cx_y_trim(sa_cx_ystr_of(header.s + i, header.n - i)).n != 0)
+    sa_cx_y_fail_at(line_no, col + (int)i, "invalid block scalar header");
+  int64_t content_indent;
+  if (indicator >= 0) {
+    content_indent = parent_indent + indicator;
+  } else {
+    int64_t detected = -1;
+    uint64_t j = p->pos;
+    while (detected < 0 && j < p->end) {
+      sa_cx_yline *line = &p->lines[j];
+      sa_cx_ystr raw = sa_cx_ystr_of(line->raw, line->raw_len);
+      if (!sa_cx_y_is_blank(raw))
+        detected = (int64_t)sa_cx_y_count_spaces(line);
+      j++;
+    }
+    if (detected < 0 || detected <= parent_indent)
+      return sa_cx_ystring(sa_cx_ystr_lit(""));
+    content_indent = detected;
+  }
+  sa_cx_ystr *collected = 0;
+  uint64_t ncollected = 0, collected_cap = 0;
+  uint64_t j = p->pos;
+  while (j < p->end) {
+    sa_cx_yline *line = &p->lines[j];
+    sa_cx_ystr raw = sa_cx_ystr_of(line->raw, line->raw_len);
+    int take = 0;
+    sa_cx_ystr piece = sa_cx_ystr_lit("");
+    if (sa_cx_y_is_blank(raw)) {
+      take = 1;
+    } else if ((int64_t)sa_cx_y_count_spaces(line) >= content_indent) {
+      take = 1;
+      piece = sa_cx_ystr_of(line->raw + content_indent,
+                            line->raw_len - (uint64_t)content_indent);
+    }
+    if (!take) break;
+    if (ncollected == collected_cap) {
+      collected_cap = collected_cap ? collected_cap * 2 : 16;
+      collected =
+          realloc(collected, collected_cap * sizeof(sa_cx_ystr));
+    }
+    collected[ncollected++] = piece;
+    j++;
+  }
+  p->pos = j;
+  uint64_t trailing = 0;
+  uint64_t body_n = ncollected;
+  while (body_n > 0 && collected[body_n - 1].n == 0) {
+    trailing++;
+    body_n--;
+  }
+  sa_cx_ybuf buf = {0, 0, 0};
+  if (!folded) {
+    for (uint64_t x = 0; x < body_n; x++) {
+      if (x > 0) sa_cx_ybuf_putc(&buf, '\n');
+      sa_cx_ybuf_putn(&buf, collected[x].s, collected[x].n);
+    }
+  } else {
+    uint64_t idx = 0;
+    while (idx < body_n && collected[idx].n == 0) {
+      sa_cx_ybuf_putc(&buf, '\n');
+      idx++;
+    }
+    int have_prev = 0;
+    sa_cx_ystr prev = sa_cx_ystr_lit("");
+    int gap = 0;
+    while (idx < body_n) {
+      sa_cx_ystr l = collected[idx];
+      if (have_prev) {
+        if (gap == 1) {
+          if ((prev.n > 0 && prev.s[0] == ' ') ||
+              (l.n > 0 && l.s[0] == ' '))
+            sa_cx_ybuf_putc(&buf, '\n');
+          else
+            sa_cx_ybuf_putc(&buf, ' ');
+        } else {
+          for (int x = 1; x < gap; x++) sa_cx_ybuf_putc(&buf, '\n');
+        }
+      }
+      sa_cx_ybuf_putn(&buf, l.s, l.n);
+      prev = l;
+      have_prev = 1;
+      uint64_t blanks = 0;
+      uint64_t nxt = idx + 1;
+      while (nxt < body_n && collected[nxt].n == 0) {
+        blanks++;
+        nxt++;
+      }
+      gap = (int)blanks + 1;
+      idx = nxt;
+    }
+  }
+  if (body_n > 0) {
+    for (uint64_t x = 0; x <= trailing; x++) sa_cx_ybuf_putc(&buf, '\n');
+  } else {
+    for (uint64_t x = 1; x <= trailing; x++) sa_cx_ybuf_putc(&buf, '\n');
+  }
+  sa_cx_ystr text;
+  text.s = buf.s ? buf.s : sa_cx_ydup("", 0);
+  text.n = buf.n;
+  if (chomp == 1 || chomp == 0) {
+    uint64_t e = text.n;
+    while (e > 0 && text.s[e - 1] == '\n') e--;
+    if (chomp == 1) {
+      text = sa_cx_ystr_of(text.s, e);
+    } else if (e == 0) {
+      text = sa_cx_ystr_lit("");
+    } else {
+      sa_cx_ybuf b2 = {0, 0, 0};
+      sa_cx_ybuf_putn(&b2, text.s, e);
+      sa_cx_ybuf_putc(&b2, '\n');
+      text.s = b2.s;
+      text.n = b2.n;
+    }
+  }
+  return sa_cx_ystring(text);
+}
+static SA_UNUSED int sa_cx_y_flow_balanced(sa_cx_ybuf *buf) {
+  int depth = 0;
+  int quote = 0;
+  int comment = 0;
+  uint64_t i = 0;
+  uint64_t n = buf->n;
+  while (i < n) {
+    char c = buf->s[i];
+    if (comment) {
+      if (c == '\n') comment = 0;
+      i++;
+    } else if (quote == '\'') {
+      if (c == '\'') {
+        if (i + 1 < n && buf->s[i + 1] == '\'') i += 2;
+        else { quote = 0; i++; }
+      } else i++;
+    } else if (quote == '"') {
+      if (c == '\\') i += 2;
+      else {
+        if (c == '"') quote = 0;
+        i++;
+      }
+    } else if (c == '#' &&
+               (i == 0 || buf->s[i - 1] == ' ' || buf->s[i - 1] == '\t' ||
+                buf->s[i - 1] == '\n')) {
+      comment = 1;
+      i++;
+    } else {
+      if (c == '\'' || c == '"') quote = c;
+      if (c == '[' || c == '{') depth++;
+      if (c == ']' || c == '}') depth--;
+      i++;
+    }
+  }
+  return depth <= 0;
+}
+static SA_UNUSED sa_cx_ybuf sa_cx_y_gather_flow(sa_cx_yparser *p,
+                                                 sa_cx_ystr first_text,
+                                                 int line_no) {
+  sa_cx_ybuf buf = {0, 0, 0};
+  sa_cx_ybuf_putn(&buf, first_text.s, first_text.n);
+  while (!sa_cx_y_flow_balanced(&buf)) {
+    if (p->pos >= p->end)
+      sa_cx_y_fail_at(line_no, 1, "unterminated flow collection");
+    sa_cx_ybuf_putc(&buf, '\n');
+    sa_cx_ybuf_putn(&buf, p->lines[p->pos].raw,
+                    p->lines[p->pos].raw_len);
+    p->pos++;
+  }
+  return buf;
+}
+static SA_UNUSED void sa_cx_y_flow_skip_ws(sa_cx_ycursor *cur) {
+  for (;;) {
+    int c = sa_cx_y_peek(cur);
+    if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+      sa_cx_y_bump(cur);
+    } else if (c == '#') {
+      while (sa_cx_y_peek(cur) >= 0 && sa_cx_y_peek(cur) != '\n')
+        sa_cx_y_bump(cur);
+    } else break;
+  }
+}
+static SA_UNUSED sa_cx_ystr sa_cx_y_flow_read_anchor(
+    sa_cx_ycursor *cur) {
+  uint64_t start = cur->i;
+  for (;;) {
+    int c = sa_cx_y_peek(cur);
+    if (c >= 0 && sa_cx_y_is_anchor_char((char)c)) sa_cx_y_bump(cur);
+    else break;
+  }
+  if (cur->i == start)
+    sa_cx_y_fail_at(cur->line, cur->col, "empty anchor name");
+  return sa_cx_ystr_of(cur->buf + start, cur->i - start);
+}
+typedef struct {
+  sa_cx_yval *v;
+  int has_key;
+  sa_cx_ystr key;
+} sa_cx_yflow_node;
+static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_node_full(
+    sa_cx_yparser *p, sa_cx_ycursor *cur);
+static SA_UNUSED sa_cx_yval *sa_cx_y_flow_parse_node(
+    sa_cx_yparser *p, sa_cx_ycursor *cur) {
+  return sa_cx_y_flow_parse_node_full(p, cur).v;
+}
+static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_atom(
+    sa_cx_yparser *p, sa_cx_ycursor *cur);
+static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_node_full(
+    sa_cx_yparser *p, sa_cx_ycursor *cur) {
+  int has_anchor = 0;
+  sa_cx_ystr anchor = sa_cx_ystr_lit("");
+  for (;;) {
+    sa_cx_y_flow_skip_ws(cur);
+    int c = sa_cx_y_peek(cur);
+    if (c < 0)
+      sa_cx_y_fail_at(cur->line, cur->col,
+                      "unexpected end of flow collection");
+    if (c == '&') {
+      if (has_anchor)
+        sa_cx_y_fail_at(cur->line, cur->col,
+                        "duplicate anchor on the same node");
+      sa_cx_y_bump(cur);
+      anchor = sa_cx_y_flow_read_anchor(cur);
+      has_anchor = 1;
+    } else if (c == '!') {
+      sa_cx_y_fail_unsupported(cur->line, cur->col,
+                               "explicit tags are not supported");
+    } else break;
+  }
+  sa_cx_yflow_node node = sa_cx_y_flow_parse_atom(p, cur);
+  sa_cx_y_register(p, has_anchor, anchor, node.v);
+  return node;
+}
+static SA_UNUSED sa_cx_ystr sa_cx_y_fold_flow_plain(sa_cx_ystr raw) {
+  sa_cx_ybuf buf = {0, 0, 0};
+  int started = 0;
+  int pending = 0;
+  uint64_t pos = 0;
+  for (;;) {
+    uint64_t eol = pos;
+    while (eol < raw.n && raw.s[eol] != '\n') eol++;
+    sa_cx_ystr seg =
+        sa_cx_y_trim(sa_cx_ystr_of(raw.s + pos, eol - pos));
+    if (!started) {
+      if (seg.n != 0) {
+        sa_cx_ybuf_putn(&buf, seg.s, seg.n);
+        started = 1;
+      }
+    } else if (seg.n == 0) {
+      pending++;
+    } else {
+      sa_cx_y_append_folded(&buf, pending + 1);
+      sa_cx_ybuf_putn(&buf, seg.s, seg.n);
+      pending = 0;
+    }
+    if (eol >= raw.n) break;
+    pos = eol + 1;
+  }
+  sa_cx_ystr r;
+  r.s = buf.s ? buf.s : sa_cx_ydup("", 0);
+  r.n = buf.n;
+  return r;
+}
+static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_plain(
+    sa_cx_ycursor *cur) {
+  int start_line = cur->line;
+  int start_col = cur->col;
+  sa_cx_ybuf raw = {0, 0, 0};
+  int prev = -1;
+  for (;;) {
+    int c = sa_cx_y_peek(cur);
+    if (c < 0) break;
+    if (c == ',' || c == '[' || c == ']' || c == '{' || c == '}')
+      break;
+    if (c == ':') {
+      int n = sa_cx_y_peek_at(cur, 1);
+      if (n < 0 || n == ' ' || n == '\t' || n == '\n' || n == ',' ||
+          n == ']' || n == '}' || n == '[' || n == '{')
+        break;
+    }
+    if (c == '#' && (prev < 0 || prev == ' ' || prev == '\t' ||
+                     prev == '\n'))
+      break;
+    sa_cx_ybuf_putc(&raw, (char)c);
+    prev = c;
+    sa_cx_y_bump(cur);
+  }
+  sa_cx_ystr raw_str;
+  raw_str.s = raw.s ? raw.s : sa_cx_ydup("", 0);
+  raw_str.n = raw.n;
+  sa_cx_ystr text = sa_cx_y_fold_flow_plain(raw_str);
+  if (text.n == 0) sa_cx_y_fail_at(start_line, start_col, "expected a value");
+  sa_cx_yflow_node node;
+  node.v = sa_cx_y_resolve_plain(text);
+  node.has_key = 1;
+  node.key = text;
+  return node;
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_flow_parse_pair_value(
+    sa_cx_yparser *p, sa_cx_ycursor *cur) {
+  sa_cx_y_flow_skip_ws(cur);
+  int c = sa_cx_y_peek(cur);
+  if (c < 0 || c == ',' || c == '}' || c == ']') return sa_cx_ynull();
+  return sa_cx_y_flow_parse_node(p, cur);
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_flow_parse_entry(
+    sa_cx_yparser *p, sa_cx_ycursor *cur) {
+  sa_cx_yflow_node first = sa_cx_y_flow_parse_node_full(p, cur);
+  sa_cx_y_flow_skip_ws(cur);
+  if (sa_cx_y_peek(cur) == ':') {
+    if (!first.has_key)
+      sa_cx_y_fail_at(cur->line, cur->col,
+                      "mapping key in a flow sequence must be a scalar");
+    int key_line = cur->line;
+    int key_col = cur->col;
+    sa_cx_y_bump(cur);
+    sa_cx_ybuilder parts;
+    memset(&parts, 0, sizeof parts);
+    sa_cx_yval *value = sa_cx_y_flow_parse_pair_value(p, cur);
+    if (sa_cx_ystr_eq(first.key, "<<"))
+      sa_cx_y_builder_merge(&parts, value, key_line, key_col);
+    else
+      sa_cx_y_builder_add(&parts, first.key, value, key_line, key_col);
+    return sa_cx_y_builder_finish(&parts);
+  }
+  return first.v;
+}
+static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_sequence(
+    sa_cx_yparser *p, sa_cx_ycursor *cur) {
+  sa_cx_y_bump(cur);
+  sa_cx_yval *result = sa_cx_ynew(6);
+  sa_cx_yflow_node node;
+  node.v = result;
+  node.has_key = 0;
+  node.key = sa_cx_ystr_lit("");
+  sa_cx_y_flow_skip_ws(cur);
+  if (sa_cx_y_peek(cur) == ']') {
+    sa_cx_y_bump(cur);
+    return node;
+  }
+  for (;;) {
+    sa_cx_yval *entry = sa_cx_y_flow_parse_entry(p, cur);
+    sa_cx_ya_push(result, entry);
+    sa_cx_y_flow_skip_ws(cur);
+    int c = sa_cx_y_peek(cur);
+    if (c < 0)
+      sa_cx_y_fail_at(cur->line, cur->col, "unterminated flow sequence");
+    if (c == ',') {
+      sa_cx_y_bump(cur);
+      sa_cx_y_flow_skip_ws(cur);
+      if (sa_cx_y_peek(cur) == ']') {
+        sa_cx_y_bump(cur);
+        break;
+      }
+    } else if (c == ']') {
+      sa_cx_y_bump(cur);
+      break;
+    } else {
+      sa_cx_y_fail_at(cur->line, cur->col,
+                      "expected ',' or ']' in flow sequence");
+    }
+  }
+  return node;
+}
+static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_mapping(
+    sa_cx_yparser *p, sa_cx_ycursor *cur) {
+  sa_cx_y_bump(cur);
+  sa_cx_ybuilder parts;
+  memset(&parts, 0, sizeof parts);
+  sa_cx_yflow_node node;
+  node.has_key = 0;
+  node.key = sa_cx_ystr_lit("");
+  sa_cx_y_flow_skip_ws(cur);
+  if (sa_cx_y_peek(cur) == '}') {
+    sa_cx_y_bump(cur);
+    node.v = sa_cx_y_builder_finish(&parts);
+    return node;
+  }
+  for (;;) {
+    sa_cx_y_flow_skip_ws(cur);
+    if (sa_cx_y_peek(cur) == '?') {
+      int n = sa_cx_y_peek_at(cur, 1);
+      if (n < 0 || n == ' ' || n == '\t' || n == '\n' || n == ',' ||
+          n == '}')
+        sa_cx_y_fail_unsupported(cur->line, cur->col,
+                                 "explicit (complex) keys");
+    }
+    int key_line = cur->line;
+    int key_col = cur->col;
+    sa_cx_yflow_node kv = sa_cx_y_flow_parse_node_full(p, cur);
+    if (!kv.has_key)
+      sa_cx_y_fail_at(key_line, key_col,
+                      "mapping key must be a scalar (complex keys are unsupported)");
+    sa_cx_y_flow_skip_ws(cur);
+    sa_cx_yval *value;
+    if (sa_cx_y_peek(cur) == ':') {
+      sa_cx_y_bump(cur);
+      value = sa_cx_y_flow_parse_pair_value(p, cur);
+    } else {
+      value = sa_cx_ynull();
+    }
+    if (sa_cx_ystr_eq(kv.key, "<<"))
+      sa_cx_y_builder_merge(&parts, value, key_line, key_col);
+    else
+      sa_cx_y_builder_add(&parts, kv.key, value, key_line, key_col);
+    sa_cx_y_flow_skip_ws(cur);
+    int c = sa_cx_y_peek(cur);
+    if (c < 0)
+      sa_cx_y_fail_at(cur->line, cur->col, "unterminated flow mapping");
+    if (c == ',') {
+      sa_cx_y_bump(cur);
+      sa_cx_y_flow_skip_ws(cur);
+      if (sa_cx_y_peek(cur) == '}') {
+        sa_cx_y_bump(cur);
+        break;
+      }
+    } else if (c == '}') {
+      sa_cx_y_bump(cur);
+      break;
+    } else {
+      sa_cx_y_fail_at(cur->line, cur->col,
+                      "expected ',' or '}' in flow mapping");
+    }
+  }
+  node.v = sa_cx_y_builder_finish(&parts);
+  return node;
+}
+static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_atom(
+    sa_cx_yparser *p, sa_cx_ycursor *cur) {
+  int c = sa_cx_y_peek(cur);
+  if (c < 0)
+    sa_cx_y_fail_at(cur->line, cur->col,
+                    "unexpected end of flow collection");
+  if (c == '[') return sa_cx_y_flow_parse_sequence(p, cur);
+  if (c == '{') return sa_cx_y_flow_parse_mapping(p, cur);
+  if (c == '|' || c == '>')
+    sa_cx_y_fail_at(cur->line, cur->col,
+                    "block scalars are not allowed in flow collections");
+  if (c == '\'' || c == '"') {
+    sa_cx_yjmp j;
+    j.prev = p->jmp;
+    p->jmp = &j;
+    int code = setjmp(j.buf);
+    if (code == 2) {
+      p->jmp = j.prev;
+      sa_cx_y_fail_at(cur->line, cur->col, "unterminated quoted scalar");
+    }
+    if (code != 0) {
+      p->jmp = j.prev;
+      sa_cx_y_throw(code);
+    }
+    sa_cx_ystr text = c == '\'' ? sa_cx_y_parse_single(cur)
+                                : sa_cx_y_parse_double(cur);
+    p->jmp = j.prev;
+    sa_cx_yflow_node node;
+    node.v = sa_cx_ystring(text);
+    node.has_key = 1;
+    node.key = text;
+    return node;
+  }
+  if (c == '*') {
+    sa_cx_y_bump(cur);
+    sa_cx_ystr name = sa_cx_y_flow_read_anchor(cur);
+    sa_cx_yval *src = sa_cx_y_anchor_find(p, name);
+    if (!src) sa_cx_y_fail_alias(name, cur->line, cur->col);
+    sa_cx_yval *v = sa_cx_yclone(src);
+    sa_cx_yflow_node node;
+    node.v = v;
+    node.has_key = v->k == 5;
+    node.key = sa_cx_ystr_of(v->s ? v->s : "", v->s_len);
+    return node;
+  }
+  return sa_cx_y_flow_parse_plain(cur);
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_inline_node(
+    sa_cx_yparser *p, sa_cx_ystr text, int line_no, int col,
+    int64_t parent_indent, int has_anchor, sa_cx_ystr anchor) {
+  char c0 = text.s[0];
+  sa_cx_yval *value;
+  if (c0 == '|' || c0 == '>') {
+    value = sa_cx_y_parse_block_scalar(p, text, line_no, col,
+                                       parent_indent);
+  } else if (c0 == '[' || c0 == '{') {
+    sa_cx_ybuf buf = sa_cx_y_gather_flow(p, text, line_no);
+    sa_cx_ycursor cur;
+    cur.buf = buf.s ? buf.s : (char *)"";
+    cur.n = buf.n;
+    cur.i = 0;
+    cur.line = line_no;
+    cur.col = col;
+    value = sa_cx_y_flow_parse_node(p, &cur);
+    sa_cx_y_flow_skip_ws(&cur);
+    if (cur.i != buf.n)
+      sa_cx_y_fail_at(cur.line, cur.col,
+                      "unexpected content after flow collection");
+  } else if (c0 == '\'' || c0 == '"') {
+    value = sa_cx_ystring(
+        sa_cx_y_parse_quoted_gathered(p, text, line_no, col, c0));
+  } else if (c0 == '*') {
+    sa_cx_ystr name =
+        sa_cx_y_trim(sa_cx_ystr_of(text.s + 1, text.n - 1));
+    if (!sa_cx_y_valid_anchor(name))
+      sa_cx_y_fail_at(line_no, col, "invalid alias name");
+    sa_cx_yval *src = sa_cx_y_anchor_find(p, name);
+    if (!src) sa_cx_y_fail_alias(name, line_no, col + 1);
+    value = sa_cx_yclone(src);
+  } else {
+    value = sa_cx_y_parse_plain_block(p, text, line_no, col,
+                                      parent_indent);
+  }
+  sa_cx_y_register(p, has_anchor, anchor, value);
+  return value;
+}
+static SA_UNUSED sa_cx_yval *sa_cx_y_parse_root(sa_cx_yparser *p) {
+  sa_cx_y_skip_blank(p);
+  if (p->pos >= p->end) return sa_cx_ynull();
+  sa_cx_yval *v =
+      sa_cx_y_parse_block_node(p, 0, 0, sa_cx_ystr_lit(""), 0);
+  sa_cx_y_skip_blank(p);
+  if (p->pos < p->end) {
+    sa_cx_yline *line = &p->lines[p->pos];
+    sa_cx_y_fail_at(line->no, 1,
+                    "unexpected content after the document's root node");
+  }
+  return v;
+}
+/* ---- path resolution and write side ---- */
+static SA_UNUSED int sa_cx_yaml_parse_index(sa_cx_ystr seg,
+                                            int64_t *out) {
+  if (seg.n == 0) return 0;
+  for (uint64_t i = 0; i < seg.n; i++)
+    if (seg.s[i] < '0' || seg.s[i] > '9') return 0;
+  uint64_t v = 0;
+  for (uint64_t i = 0; i < seg.n; i++) {
+    uint64_t d = (uint64_t)(seg.s[i] - '0');
+    if (v > (9223372036854775807ULL - d) / 10) return 0;
+    v = v * 10 + d;
+  }
+  *out = (int64_t)v;
+  return 1;
+}
+typedef struct {
+  sa_cx_ystr *segs;
+  uint64_t n;
+} sa_cx_ysegs;
+static SA_UNUSED sa_cx_ysegs sa_cx_yaml_split_path(const char *path,
+                                                   uint64_t plen) {
+  sa_cx_ysegs g;
+  g.segs = 0;
+  g.n = 0;
+  uint64_t cap = 0;
+  uint64_t pos = 0;
+  for (;;) {
+    uint64_t e = pos;
+    while (e < plen && path[e] != '.') e++;
+    if (g.n == cap) {
+      cap = cap ? cap * 2 : 8;
+      g.segs = realloc(g.segs, cap * sizeof(sa_cx_ystr));
+    }
+    g.segs[g.n++] = sa_cx_ystr_of(path + pos, e - pos);
+    if (e >= plen) break;
+    pos = e + 1;
+  }
+  return g;
+}
+static SA_UNUSED sa_cx_yval *sa_cx_yaml_resolve(sa_cx_yval *root,
+                                                const char *path,
+                                                uint64_t plen) {
+  if (plen == 0) return root;
+  sa_cx_ysegs g = sa_cx_yaml_split_path(path, plen);
+  sa_cx_yval *cursor = root;
+  for (uint64_t i = 0; i < g.n && cursor; i++) {
+    if (cursor->k == 7) {
+      int64_t at = sa_cx_yfind(cursor, g.segs[i].s, g.segs[i].n);
+      cursor = at >= 0 ? cursor->vals[at] : 0;
+    } else if (cursor->k == 6) {
+      int64_t idx;
+      if (sa_cx_yaml_parse_index(g.segs[i], &idx) &&
+          idx < (int64_t)cursor->a_n)
+        cursor = cursor->a[idx];
+      else
+        cursor = 0;
+    } else {
+      cursor = 0;
+    }
+  }
+  return cursor;
+}
+/* walk parent segments creating tables; 0 ok (parent in out),
+   else error code 1/3 */
+static SA_UNUSED int32_t sa_cx_yaml_walk_parent(sa_cx_yval *root,
+                                                sa_cx_ysegs g,
+                                                uint64_t nsegs,
+                                                sa_cx_yval **out) {
+  sa_cx_yval *cursor = root;
+  for (uint64_t i = 0; i < nsegs; i++) {
+    if (cursor->k == 7) {
+      int64_t at = sa_cx_yfind(cursor, g.segs[i].s, g.segs[i].n);
+      if (at >= 0) {
+        cursor = cursor->vals[at];
+      } else {
+        sa_cx_yval *t = sa_cx_ynew(7);
+        sa_cx_ytappend(cursor, g.segs[i].s, g.segs[i].n, t);
+        cursor = t;
+      }
+    } else if (cursor->k == 6) {
+      int64_t idx;
+      if (!sa_cx_yaml_parse_index(g.segs[i], &idx)) return 1;
+      if (idx >= (int64_t)cursor->a_n) return 3;
+      cursor = cursor->a[idx];
+    } else {
+      return 1;
+    }
+  }
+  if (cursor->k != 7) return 1;
+  *out = cursor;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_yaml_set_value(sa_cx_yval *root,
+                                              const char *path,
+                                              uint64_t plen,
+                                              sa_cx_yval *value) {
+  if (plen == 0) return 1;
+  sa_cx_ysegs g = sa_cx_yaml_split_path(path, plen);
+  sa_cx_yval *parent;
+  int32_t st = sa_cx_yaml_walk_parent(root, g, g.n - 1, &parent);
+  if (st != 0) return st;
+  sa_cx_ystr key = g.segs[g.n - 1];
+  int64_t at = sa_cx_yfind(parent, key.s, key.n);
+  if (at >= 0) parent->vals[at] = value;
+  else sa_cx_ytappend(parent, key.s, key.n, value);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_yaml_push_value(sa_cx_yval *root,
+                                               const char *path,
+                                               uint64_t plen,
+                                               sa_cx_yval *value) {
+  if (plen == 0) return 1;
+  sa_cx_yval *existing = sa_cx_yaml_resolve(root, path, plen);
+  if (existing && existing->k != 6) return 1;
+  sa_cx_ysegs g = sa_cx_yaml_split_path(path, plen);
+  sa_cx_yval *parent;
+  int32_t st = sa_cx_yaml_walk_parent(root, g, g.n - 1, &parent);
+  if (st != 0) return st;
+  sa_cx_ystr key = g.segs[g.n - 1];
+  int64_t at = sa_cx_yfind(parent, key.s, key.n);
+  if (at >= 0) {
+    sa_cx_ya_push(parent->vals[at], value);
+  } else {
+    sa_cx_yval *arr = sa_cx_ynew(6);
+    sa_cx_ya_push(arr, value);
+    sa_cx_ytappend(parent, key.s, key.n, arr);
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_yaml_remove_at(sa_cx_yval *root,
+                                              const char *path,
+                                              uint64_t plen) {
+  if (plen == 0) return 1;
+  sa_cx_ysegs g = sa_cx_yaml_split_path(path, plen);
+  sa_cx_yval *cursor = root;
+  for (uint64_t i = 0; i + 1 < g.n; i++) {
+    if (cursor->k == 7) {
+      int64_t at = sa_cx_yfind(cursor, g.segs[i].s, g.segs[i].n);
+      if (at < 0) return 3;
+      cursor = cursor->vals[at];
+    } else if (cursor->k == 6) {
+      int64_t idx;
+      if (!sa_cx_yaml_parse_index(g.segs[i], &idx)) return 1;
+      if (idx >= (int64_t)cursor->a_n) return 3;
+      cursor = cursor->a[idx];
+    } else {
+      return 1;
+    }
+  }
+  sa_cx_ystr last = g.segs[g.n - 1];
+  if (cursor->k == 7) {
+    int64_t at = sa_cx_yfind(cursor, last.s, last.n);
+    if (at < 0) return 3;
+    for (uint64_t i = (uint64_t)at + 1; i < cursor->t_n; i++) {
+      cursor->keys[i - 1] = cursor->keys[i];
+      cursor->key_lens[i - 1] = cursor->key_lens[i];
+      cursor->vals[i - 1] = cursor->vals[i];
+    }
+    cursor->t_n--;
+    return 0;
+  }
+  if (cursor->k == 6) {
+    int64_t idx;
+    if (!sa_cx_yaml_parse_index(last, &idx)) return 1;
+    if (idx >= (int64_t)cursor->a_n) return 3;
+    for (uint64_t i = (uint64_t)idx + 1; i < cursor->a_n; i++)
+      cursor->a[i - 1] = cursor->a[i];
+    cursor->a_n--;
+    return 0;
+  }
+  return 1;
+}
+/* ---- stringify / to_json ---- */
+static SA_UNUSED int sa_cx_yaml_plain_safe(const char *s, uint64_t n,
+                                           int is_key) {
+  sa_cx_ystr t = sa_cx_ystr_of(s, n);
+  if (n == 0) return 0;
+  if (sa_cx_y_is_null(t)) return 0;
+  if (sa_cx_ystr_eq(t, "true") || sa_cx_ystr_eq(t, "True") ||
+      sa_cx_ystr_eq(t, "TRUE") || sa_cx_ystr_eq(t, "false") ||
+      sa_cx_ystr_eq(t, "False") || sa_cx_ystr_eq(t, "FALSE"))
+    return 0;
+  if (sa_cx_y_int_syntax(t).ok) return 0;
+  double f;
+  if (sa_cx_y_parse_float(t, &f)) return 0;
+  if (is_key && sa_cx_ystr_eq(t, "<<")) return 0;
+  char c0 = s[0];
+  if (sa_cx_y_is_indicator(c0) || c0 == '\'' || c0 == '"') return 0;
+  if ((c0 == '-' || c0 == '?') && (n == 1 || s[1] == ' ')) return 0;
+  if (c0 == ':') return 0;
+  if (s[0] == ' ' || s[n - 1] == ' ' || s[n - 1] == ':') return 0;
+  for (uint64_t i = 0; i < n; i++) {
+    unsigned char code = (unsigned char)s[i];
+    if (code < 0x20 || code == 0x7F || s[i] == '\t') return 0;
+  }
+  for (uint64_t i = 0; i + 1 < n; i++) {
+    if (s[i] == ':' && s[i + 1] == ' ') return 0;
+    if (s[i] == ' ' && s[i + 1] == '#') return 0;
+  }
+  if (is_key) {
+    for (uint64_t i = 0; i < n; i++)
+      if (s[i] == ':') return 0;
+  }
+  return 1;
+}
+static SA_UNUSED void sa_cx_yaml_write_string(sa_cx_ybuf *b,
+                                              const char *s, uint64_t n,
+                                              int is_key) {
+  if (sa_cx_yaml_plain_safe(s, n, is_key)) {
+    sa_cx_ybuf_putn(b, s, n);
+    return;
+  }
+  sa_cx_ybuf_putc(b, '"');
+  for (uint64_t i = 0; i < n; i++) {
+    char c = s[i];
+    unsigned char code = (unsigned char)c;
+    if (c == '"') sa_cx_ybuf_puts(b, "\\\"");
+    else if (c == '\\') sa_cx_ybuf_puts(b, "\\\\");
+    else if (c == '\n') sa_cx_ybuf_puts(b, "\\n");
+    else if (c == '\r') sa_cx_ybuf_puts(b, "\\r");
+    else if (c == '\t') sa_cx_ybuf_puts(b, "\\t");
+    else if (c == '\0') sa_cx_ybuf_puts(b, "\\0");
+    else if (code < 0x20 || code == 0x7F) {
+      char tmp[8];
+      snprintf(tmp, sizeof tmp, "\\x%02X", code);
+      sa_cx_ybuf_puts(b, tmp);
+    } else sa_cx_ybuf_putc(b, c);
+  }
+  sa_cx_ybuf_putc(b, '"');
+}
+static SA_UNUSED int sa_cx_yaml_f64_text(sa_cx_ybuf *b, double v) {
+  uint64_t bits;
+  memcpy(&bits, &v, sizeof bits);
+  uint64_t mag = bits & 0x7fffffffffffffffULL;
+  if (mag >= 0x7ff0000000000000ULL) return 0;
+  double av;
+  memcpy(&av, &mag, sizeof av);
+  char etxt[64];
+  int ndig = 17;
+  for (int d = 1; d <= 17; d++) {
+    snprintf(etxt, sizeof etxt, "%.*e", d - 1, av);
+    double back = strtod(etxt, 0);
+    uint64_t bb;
+    memcpy(&bb, &back, sizeof bb);
+    if (bb == mag) { ndig = d; break; }
+  }
+  if (ndig == 17) snprintf(etxt, sizeof etxt, "%.16e", av);
+  char digits[24];
+  int n = 0;
+  const char *p = etxt;
+  while (*p && *p != 'e') {
+    if (*p != '.') digits[n++] = *p;
+    p++;
+  }
+  int exp10 = atoi(p + 1);
+  while (n > 1 && digits[n - 1] == '0') n--;
+  if (bits >> 63) sa_cx_ybuf_putc(b, '-');
+  if (exp10 >= n - 1) {
+    for (int i = 0; i < n; i++) sa_cx_ybuf_putc(b, digits[i]);
+    for (int i = 0; i < exp10 - (n - 1); i++) sa_cx_ybuf_putc(b, '0');
+  } else if (exp10 >= 0) {
+    for (int i = 0; i <= exp10; i++) sa_cx_ybuf_putc(b, digits[i]);
+    sa_cx_ybuf_putc(b, '.');
+    for (int i = exp10 + 1; i < n; i++) sa_cx_ybuf_putc(b, digits[i]);
+  } else {
+    sa_cx_ybuf_puts(b, "0.");
+    for (int i = 0; i < -exp10 - 1; i++) sa_cx_ybuf_putc(b, '0');
+    for (int i = 0; i < n; i++) sa_cx_ybuf_putc(b, digits[i]);
+  }
+  return 1;
+}
+static SA_UNUSED void sa_cx_yaml_write_float(sa_cx_ybuf *b, double v) {
+  uint64_t bits;
+  memcpy(&bits, &v, sizeof bits);
+  uint64_t mag = bits & 0x7fffffffffffffffULL;
+  if (mag > 0x7ff0000000000000ULL) {
+    sa_cx_ybuf_puts(b, ".nan");
+  } else if (mag == 0x7ff0000000000000ULL) {
+    sa_cx_ybuf_puts(b, bits >> 63 ? "-.inf" : ".inf");
+  } else {
+    sa_cx_ybuf text = {0, 0, 0};
+    if (sa_cx_yaml_f64_text(&text, v)) {
+      int has_dot = 0;
+      for (uint64_t i = 0; i < text.n; i++)
+        if (text.s[i] == '.' || text.s[i] == 'e' || text.s[i] == 'E')
+          has_dot = 1;
+      sa_cx_ybuf_putn(b, text.s, text.n);
+      if (!has_dot) sa_cx_ybuf_puts(b, ".0");
+    } else {
+      sa_cx_ybuf_puts(b, ".nan");
+    }
+    free(text.s);
+  }
+}
+static SA_UNUSED void sa_cx_yaml_write_scalar(sa_cx_ybuf *b,
+                                              sa_cx_yval *v) {
+  char tmp[32];
+  switch (v->k) {
+    case 2: sa_cx_ybuf_puts(b, v->b ? "true" : "false"); break;
+    case 3:
+      snprintf(tmp, sizeof tmp, "%lld", (long long)v->i);
+      sa_cx_ybuf_puts(b, tmp);
+      break;
+    case 4: sa_cx_yaml_write_float(b, v->f); break;
+    case 5: sa_cx_yaml_write_string(b, v->s, v->s_len, 0); break;
+    case 6: sa_cx_ybuf_puts(b, "[]"); break;
+    case 7: sa_cx_ybuf_puts(b, "{}"); break;
+    default: sa_cx_ybuf_puts(b, "null"); break;
+  }
+}
+static SA_UNUSED void sa_cx_yaml_emit_mapping(sa_cx_ybuf *b,
+                                              sa_cx_yval *table,
+                                              int indent);
+static SA_UNUSED void sa_cx_yaml_emit_sequence(sa_cx_ybuf *b,
+                                               sa_cx_yval *arr,
+                                               int indent) {
+  for (uint64_t i = 0; i < arr->a_n; i++) {
+    sa_cx_yval *item = arr->a[i];
+    for (int x = 0; x < indent; x++) sa_cx_ybuf_putc(b, ' ');
+    if (item->k == 7) {
+      if (item->t_n == 0) {
+        sa_cx_ybuf_puts(b, "- {}\n");
+      } else {
+        sa_cx_ybuf_puts(b, "-\n");
+        sa_cx_yaml_emit_mapping(b, item, indent + 2);
+      }
+    } else if (item->k == 6) {
+      if (item->a_n == 0) {
+        sa_cx_ybuf_puts(b, "- []\n");
+      } else {
+        sa_cx_ybuf_puts(b, "-\n");
+        sa_cx_yaml_emit_sequence(b, item, indent + 2);
+      }
+    } else {
+      sa_cx_ybuf_puts(b, "- ");
+      sa_cx_yaml_write_scalar(b, item);
+      sa_cx_ybuf_putc(b, '\n');
+    }
+  }
+}
+static SA_UNUSED void sa_cx_yaml_emit_mapping(sa_cx_ybuf *b,
+                                              sa_cx_yval *table,
+                                              int indent) {
+  for (uint64_t i = 0; i < table->t_n; i++) {
+    sa_cx_yval *v = table->vals[i];
+    for (int x = 0; x < indent; x++) sa_cx_ybuf_putc(b, ' ');
+    sa_cx_yaml_write_string(b, table->keys[i], table->key_lens[i], 1);
+    sa_cx_ybuf_putc(b, ':');
+    if (v->k == 7) {
+      if (v->t_n == 0) {
+        sa_cx_ybuf_puts(b, " {}\n");
+      } else {
+        sa_cx_ybuf_putc(b, '\n');
+        sa_cx_yaml_emit_mapping(b, v, indent + 2);
+      }
+    } else if (v->k == 6) {
+      if (v->a_n == 0) {
+        sa_cx_ybuf_puts(b, " []\n");
+      } else {
+        sa_cx_ybuf_putc(b, '\n');
+        sa_cx_yaml_emit_sequence(b, v, indent + 2);
+      }
+    } else {
+      sa_cx_ybuf_putc(b, ' ');
+      sa_cx_yaml_write_scalar(b, v);
+      sa_cx_ybuf_putc(b, '\n');
+    }
+  }
+}
+static SA_UNUSED sa_cx_ybuf sa_cx_yaml_stringify_doc(sa_cx_yval *root) {
+  sa_cx_ybuf b = {0, 0, 0};
+  if (root->k == 7) {
+    if (root->t_n == 0) sa_cx_ybuf_puts(&b, "{}\n");
+    else sa_cx_yaml_emit_mapping(&b, root, 0);
+  } else if (root->k == 6) {
+    if (root->a_n == 0) sa_cx_ybuf_puts(&b, "[]\n");
+    else sa_cx_yaml_emit_sequence(&b, root, 0);
+  } else {
+    sa_cx_yaml_write_scalar(&b, root);
+    sa_cx_ybuf_putc(&b, '\n');
+  }
+  return b;
+}
+static SA_UNUSED void sa_cx_yaml_write_json_string(sa_cx_ybuf *b,
+                                                   const char *s,
+                                                   uint64_t n) {
+  sa_cx_ybuf_putc(b, '"');
+  for (uint64_t i = 0; i < n; i++) {
+    char c = s[i];
+    unsigned char code = (unsigned char)c;
+    if (c == '"') sa_cx_ybuf_puts(b, "\\\"");
+    else if (c == '\\') sa_cx_ybuf_puts(b, "\\\\");
+    else if (c == '\n') sa_cx_ybuf_puts(b, "\\n");
+    else if (c == '\r') sa_cx_ybuf_puts(b, "\\r");
+    else if (c == '\t') sa_cx_ybuf_puts(b, "\\t");
+    else if (c == '\b') sa_cx_ybuf_puts(b, "\\b");
+    else if (c == '\f') sa_cx_ybuf_puts(b, "\\f");
+    else if (code < 0x20) {
+      char tmp[8];
+      snprintf(tmp, sizeof tmp, "\\u%04X", code);
+      sa_cx_ybuf_puts(b, tmp);
+    } else sa_cx_ybuf_putc(b, c);
+  }
+  sa_cx_ybuf_putc(b, '"');
+}
+/* returns 0 on non-finite float */
+static SA_UNUSED int sa_cx_yaml_emit_json(sa_cx_ybuf *b,
+                                          sa_cx_yval *v) {
+  char tmp[32];
+  switch (v->k) {
+    case 1: sa_cx_ybuf_puts(b, "null"); return 1;
+    case 2: sa_cx_ybuf_puts(b, v->b ? "true" : "false"); return 1;
+    case 3:
+      snprintf(tmp, sizeof tmp, "%lld", (long long)v->i);
+      sa_cx_ybuf_puts(b, tmp);
+      return 1;
+    case 4: {
+      uint64_t bits;
+      memcpy(&bits, &v->f, sizeof bits);
+      if ((bits & 0x7fffffffffffffffULL) >= 0x7ff0000000000000ULL)
+        return 0;
+      sa_cx_yaml_write_float(b, v->f);
+      return 1;
+    }
+    case 5:
+      sa_cx_yaml_write_json_string(b, v->s, v->s_len);
+      return 1;
+    case 6:
+      sa_cx_ybuf_putc(b, '[');
+      for (uint64_t i = 0; i < v->a_n; i++) {
+        if (i > 0) sa_cx_ybuf_putc(b, ',');
+        if (!sa_cx_yaml_emit_json(b, v->a[i])) return 0;
+      }
+      sa_cx_ybuf_putc(b, ']');
+      return 1;
+    case 7:
+      sa_cx_ybuf_putc(b, '{');
+      for (uint64_t i = 0; i < v->t_n; i++) {
+        if (i > 0) sa_cx_ybuf_putc(b, ',');
+        sa_cx_yaml_write_json_string(b, v->keys[i], v->key_lens[i]);
+        sa_cx_ybuf_putc(b, ':');
+        if (!sa_cx_yaml_emit_json(b, v->vals[i])) return 0;
+      }
+      sa_cx_ybuf_putc(b, '}');
+      return 1;
+    default:
+      return 0;
+  }
+}
+/* ---- dispatch entry points ---- */
+static SA_UNUSED sa_cx_yaml_doc *sa_cx_yaml_find_doc(uint64_t h) {
+  for (uint64_t i = 0; i < sa_cx_yaml_docs_n; i++)
+    if (sa_cx_yaml_docs[i].alive && sa_cx_yaml_docs[i].h == h)
+      return &sa_cx_yaml_docs[i];
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_yaml_register(sa_cx_yval *root) {
+  sa_cx_yaml_docs = realloc(
+      sa_cx_yaml_docs, (sa_cx_yaml_docs_n + 1) * sizeof(sa_cx_yaml_doc));
+  uint64_t h = sa_nh_alloc();
+  sa_cx_yaml_docs[sa_cx_yaml_docs_n].h = h;
+  sa_cx_yaml_docs[sa_cx_yaml_docs_n].alive = 1;
+  sa_cx_yaml_docs[sa_cx_yaml_docs_n].root = root;
+  sa_cx_yaml_docs_n++;
+  return h;
+}
+static SA_UNUSED char *sa_cx_yaml_snapshot(void *ptr, int64_t len,
+                                           uint64_t *n_out) {
+  uint64_t n = len > 0 ? (uint64_t)len : 0;
+  *n_out = n;
+  return sa_cx_ydup(ptr ? (const char *)ptr : "", n);
+}
+/* parse one document; index_flag/index for parse_at.  Returns the
+   handle or 0 with sa_cx_yaml_err set (or cleared for the
+   negative-index exception path the interpreter swallows). */
+static SA_UNUSED uint64_t sa_cx_yaml_parse_common(void *bytes,
+                                                  uint64_t len_slot,
+                                                  int index_flag,
+                                                  int64_t index) {
+  sa_cx_yaml_set_err("", 0);
+  int64_t len = (int64_t)len_slot;
+  if (len < 0 || (len > 0 && !bytes)) {
+    sa_cx_yaml_set_err("yaml: invalid argument (null bytes)", 35);
+    return 0;
+  }
+  uint64_t n;
+  char *data = sa_cx_yaml_snapshot(bytes, len, &n);
+  sa_cx_yparser p;
+  memset(&p, 0, sizeof p);
+  sa_cx_yparser *saved = sa_cx_y_cur;
+  sa_cx_y_cur = &p;
+  sa_cx_yjmp j;
+  j.prev = 0;
+  p.jmp = &j;
+  int code = setjmp(j.buf);
+  if (code != 0) {
+    sa_cx_y_cur = saved;
+    if (code == 2) sa_cx_yaml_set_err("", 0);
+    free(data);
+    return 0;
+  }
+  sa_cx_yline *lines;
+  uint64_t nlines;
+  sa_cx_yrange *ranges;
+  uint64_t nranges;
+  sa_cx_y_split_documents(&p, data, n, &lines, &nlines, &ranges,
+                          &nranges);
+  if (index_flag && index >= (int64_t)nranges) {
+    char tmp[128];
+    int m = snprintf(
+        tmp, sizeof tmp,
+        "yaml: document index %lld out of range (%llu document(s) in stream)",
+        (long long)index, (unsigned long long)nranges);
+    sa_cx_yaml_set_err(tmp, (uint64_t)m);
+    sa_cx_y_cur = saved;
+    free(data);
+    return 0;
+  }
+  sa_cx_yval *root;
+  if (nranges == 0) {
+    root = sa_cx_ynull();
+  } else if (index_flag && index < 0) {
+    /* interpreter List.nth raises, dispatch swallows: 0, err "" */
+    sa_cx_y_cur = saved;
+    free(data);
+    return 0;
+  } else {
+    uint64_t which = index_flag ? (uint64_t)index : 0;
+    p.lines = lines;
+    p.nlines = nlines;
+    p.end = ranges[which].end;
+    p.pos = ranges[which].start;
+    root = sa_cx_y_parse_root(&p);
+  }
+  sa_cx_y_cur = saved;
+  free(data);
+  return sa_cx_yaml_register(root);
+}
+static SA_UNUSED uint64_t sa_cx_yaml_parse(void *bytes,
+                                           uint64_t len_slot) {
+  return sa_cx_yaml_parse_common(bytes, len_slot, 0, 0);
+}
+static SA_UNUSED uint64_t sa_cx_yaml_parse_at(void *bytes,
+                                              uint64_t len_slot,
+                                              uint64_t index_slot) {
+  return sa_cx_yaml_parse_common(bytes, len_slot, 1,
+                                 (int64_t)index_slot);
+}
+static SA_UNUSED int32_t sa_cx_yaml_count_documents(void *bytes,
+                                                    uint64_t len_slot,
+                                                    void *out) {
+  sa_cx_yaml_set_err("", 0);
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  int64_t len = (int64_t)len_slot;
+  if (len < 0 || (len > 0 && !bytes)) return 1;
+  uint64_t n;
+  char *data = sa_cx_yaml_snapshot(bytes, len, &n);
+  sa_cx_yparser p;
+  memset(&p, 0, sizeof p);
+  sa_cx_yparser *saved = sa_cx_y_cur;
+  sa_cx_y_cur = &p;
+  sa_cx_yjmp j;
+  j.prev = 0;
+  p.jmp = &j;
+  int code = setjmp(j.buf);
+  if (code != 0) {
+    sa_cx_y_cur = saved;
+    if (code == 2) sa_cx_yaml_set_err("", 0);
+    free(data);
+    return 1;
+  }
+  sa_cx_yline *lines;
+  uint64_t nlines;
+  sa_cx_yrange *ranges;
+  uint64_t nranges;
+  sa_cx_y_split_documents(&p, data, n, &lines, &nlines, &ranges,
+                          &nranges);
+  sa_cx_y_cur = saved;
+  free(data);
+  *(uint64_t *)out = nranges;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_yaml_free_doc(uint64_t h) {
+  sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
+  if (!d) return 2;
+  d->alive = 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_yaml_last_error(void *out_ptr,
+                                               void *out_len) {
+  if (!out_ptr || !out_len) return 1;
+  if (sa_cx_yaml_err_len == 0) {
+    *(void **)out_ptr = 0;
+    *(uint64_t *)out_len = 0;
+    return 3;
+  }
+  sa_cx_yaml_out_str(out_ptr, out_len, sa_cx_yaml_err,
+                     sa_cx_yaml_err_len);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_yaml_kind(uint64_t h, void *path,
+                                         uint64_t plen_slot,
+                                         void *out) {
+  if (!out) return 1;
+  uint32_t zero32 = 0;
+  memcpy(out, &zero32, 4);
+  sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
+  if (!d) return 2;
+  int64_t plen = (int64_t)plen_slot;
+  if (plen < 0 || (plen > 0 && !path)) return 1;
+  uint64_t n;
+  char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  sa_cx_yval *v = sa_cx_yaml_resolve(d->root, pcopy, n);
+  free(pcopy);
+  if (!v) return 3;
+  uint32_t kind = (uint32_t)v->k;
+  memcpy(out, &kind, 4);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_yaml_get_string(uint64_t h, void *path,
+                                               uint64_t plen_slot,
+                                               void *out_ptr,
+                                               void *out_len) {
+  if (!out_ptr || !out_len) return 1;
+  *(void **)out_ptr = 0;
+  *(uint64_t *)out_len = 0;
+  sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
+  if (!d) return 2;
+  int64_t plen = (int64_t)plen_slot;
+  if (plen < 0 || (plen > 0 && !path)) return 1;
+  uint64_t n;
+  char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  sa_cx_yval *v = sa_cx_yaml_resolve(d->root, pcopy, n);
+  free(pcopy);
+  if (!v) return 3;
+  if (v->k != 5) return 1;
+  sa_cx_yaml_out_str(out_ptr, out_len, v->s, v->s_len);
+  return 0;
+}
+/* which: 0 get_i64, 1 get_f64, 2 get_bool, 3 array_len,
+   4 table_len */
+static SA_UNUSED int32_t sa_cx_yaml_get_scalar(int which, uint64_t h,
+                                               void *path,
+                                               uint64_t plen_slot,
+                                               void *out) {
+  if (!out) return 1;
+  if (which == 1) {
+    double z = 0.0;
+    memcpy(out, &z, 8);
+  } else if (which == 2) {
+    uint32_t z = 0;
+    memcpy(out, &z, 4);
+  } else {
+    *(uint64_t *)out = 0;
+  }
+  sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
+  if (!d) return 2;
+  int64_t plen = (int64_t)plen_slot;
+  if (plen < 0 || (plen > 0 && !path)) return 1;
+  uint64_t n;
+  char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  sa_cx_yval *v = sa_cx_yaml_resolve(d->root, pcopy, n);
+  free(pcopy);
+  if (!v) return 3;
+  switch (which) {
+    case 0:
+      if (v->k != 3) return 1;
+      *(int64_t *)out = v->i;
+      return 0;
+    case 1:
+      if (v->k != 4) return 1;
+      memcpy(out, &v->f, 8);
+      return 0;
+    case 2: {
+      if (v->k != 2) return 1;
+      uint32_t b = v->b ? 1 : 0;
+      memcpy(out, &b, 4);
+      return 0;
+    }
+    case 3:
+      if (v->k != 6) return 1;
+      *(uint64_t *)out = v->a_n;
+      return 0;
+    default:
+      if (v->k != 7) return 1;
+      *(uint64_t *)out = v->t_n;
+      return 0;
+  }
+}
+/* which: 0 array_get_string, 1 table_key_at */
+static SA_UNUSED int32_t sa_cx_yaml_array_get_string(
+    int which, uint64_t h, void *path, uint64_t plen_slot,
+    uint64_t index_slot, void *out_ptr, void *out_len) {
+  if (!out_ptr || !out_len) return 1;
+  *(void **)out_ptr = 0;
+  *(uint64_t *)out_len = 0;
+  sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
+  if (!d) return 2;
+  int64_t plen = (int64_t)plen_slot;
+  if (plen < 0 || (plen > 0 && !path)) return 1;
+  uint64_t n;
+  char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  sa_cx_yval *v = sa_cx_yaml_resolve(d->root, pcopy, n);
+  free(pcopy);
+  if (!v) return 3;
+  int64_t idx = (int64_t)index_slot;
+  if (which == 1) {
+    if (v->k != 7) return 1;
+    if (idx < 0 || idx >= (int64_t)v->t_n) return 3;
+    sa_cx_yaml_out_str(out_ptr, out_len, v->keys[idx],
+                       v->key_lens[idx]);
+    return 0;
+  }
+  if (v->k != 6) return 1;
+  if (idx < 0 || idx >= (int64_t)v->a_n) return 3;
+  sa_cx_yval *item = v->a[idx];
+  if (item->k != 5) return 1;
+  sa_cx_yaml_out_str(out_ptr, out_len, item->s, item->s_len);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_yaml_array_get_i64(uint64_t h, void *path,
+                                                  uint64_t plen_slot,
+                                                  uint64_t index_slot,
+                                                  void *out) {
+  if (!out) return 1;
+  *(int64_t *)out = 0;
+  sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
+  if (!d) return 2;
+  int64_t plen = (int64_t)plen_slot;
+  if (plen < 0 || (plen > 0 && !path)) return 1;
+  uint64_t n;
+  char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  sa_cx_yval *v = sa_cx_yaml_resolve(d->root, pcopy, n);
+  free(pcopy);
+  if (!v) return 3;
+  if (v->k != 6) return 1;
+  int64_t idx = (int64_t)index_slot;
+  if (idx < 0 || idx >= (int64_t)v->a_n) return 3;
+  sa_cx_yval *item = v->a[idx];
+  if (item->k != 3) return 1;
+  *(int64_t *)out = item->i;
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_yaml_new_doc(void) {
+  sa_cx_yaml_set_err("", 0);
+  return sa_cx_yaml_register(sa_cx_ynew(7));
+}
+/* push: 0 set, 1 array_push */
+static SA_UNUSED int32_t sa_cx_yaml_set_text(int push, uint64_t h,
+                                             void *path,
+                                             uint64_t plen_slot,
+                                             void *value,
+                                             uint64_t vlen_slot) {
+  sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
+  if (!d) return 2;
+  int64_t plen = (int64_t)plen_slot;
+  int64_t vlen = (int64_t)vlen_slot;
+  if (plen < 0 || (plen > 0 && !path)) return 1;
+  if (vlen < 0 || (vlen > 0 && !value)) return 1;
+  uint64_t n, vn;
+  char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  char *vcopy = sa_cx_yaml_snapshot(value, vlen, &vn);
+  sa_cx_yval *v = sa_cx_ynew(5);
+  v->s = vcopy;
+  v->s_len = vn;
+  int32_t r = push ? sa_cx_yaml_push_value(d->root, pcopy, n, v)
+                   : sa_cx_yaml_set_value(d->root, pcopy, n, v);
+  free(pcopy);
+  return r;
+}
+/* which: 0 i64, 1 f64, 2 bool, 3 null, 4 table */
+static SA_UNUSED int32_t sa_cx_yaml_set_scalar(int push, int which,
+                                               uint64_t h, void *path,
+                                               uint64_t plen_slot,
+                                               int64_t iv, double fv) {
+  sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
+  if (!d) return 2;
+  int64_t plen = (int64_t)plen_slot;
+  if (plen < 0 || (plen > 0 && !path)) return 1;
+  uint64_t n;
+  char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  sa_cx_yval *v;
+  switch (which) {
+    case 0: v = sa_cx_ynew(3); v->i = iv; break;
+    case 1: v = sa_cx_ynew(4); v->f = fv; break;
+    case 2:
+      v = sa_cx_ynew(2);
+      v->b = ((uint64_t)iv & 0xFFFFFFFFULL) != 0;
+      break;
+    case 4: v = sa_cx_ynew(7); break;
+    default: v = sa_cx_ynew(1); break;
+  }
+  int32_t r = push ? sa_cx_yaml_push_value(d->root, pcopy, n, v)
+                   : sa_cx_yaml_set_value(d->root, pcopy, n, v);
+  free(pcopy);
+  return r;
+}
+static SA_UNUSED int32_t sa_cx_yaml_remove(uint64_t h, void *path,
+                                           uint64_t plen_slot) {
+  sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
+  if (!d) return 2;
+  int64_t plen = (int64_t)plen_slot;
+  if (plen < 0 || (plen > 0 && !path)) return 1;
+  uint64_t n;
+  char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  int32_t r = sa_cx_yaml_remove_at(d->root, pcopy, n);
+  free(pcopy);
+  return r;
+}
+/* which: 0 stringify, 1 to_json */
+static SA_UNUSED int32_t sa_cx_yaml_stringify(int which, uint64_t h,
+                                              void *out_ptr,
+                                              void *out_len) {
+  if (!out_ptr || !out_len) return 1;
+  *(void **)out_ptr = 0;
+  *(uint64_t *)out_len = 0;
+  sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
+  if (!d) return 2;
+  if (which == 0) {
+    sa_cx_ybuf b = sa_cx_yaml_stringify_doc(d->root);
+    sa_cx_yaml_out_str(out_ptr, out_len, b.s ? b.s : "", b.n);
+    free(b.s);
+    return 0;
+  }
+  sa_cx_ybuf b = {0, 0, 0};
+  if (!sa_cx_yaml_emit_json(&b, d->root)) {
+    free(b.s);
+    sa_cx_yaml_set_err(
+        "yaml: non-finite number cannot be represented in JSON", 53);
+    return 1;
+  }
+  sa_cx_yaml_out_str(out_ptr, out_len, b.s ? b.s : "", b.n);
+  free(b.s);
+  return 0;
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -15067,6 +18040,161 @@ static SA_UNUSED int32_t sa_cx_toml_stringify(uint64_t h, void *out_ptr,
             ( [],
               Printf.sprintf "sa_cx_toml_stringify(%s, %s, %s)" (u64_p 0)
                 (ptr_p 1) (ptr_p 2) )
+      (* E-class yaml whole-family expansion (muse 60634):
+         helper calls mirror lib/interp.ml argument order,
+         out-slot clearing and failure codes 0/1/2/3 *)
+      | "sa_yaml_parse" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_parse(%s, %s)"
+                (ptr_p 0) (u64_p 1) )
+      | "sa_yaml_parse_at" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_parse_at(%s, %s, %s)"
+                (ptr_p 0) (u64_p 1) (u64_p 2) )
+      | "sa_yaml_count_documents" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_count_documents(%s, %s, %s)"
+                (ptr_p 0) (u64_p 1) (ptr_p 2) )
+      | "sa_yaml_new" when n >= 0 ->
+          Some ([], "sa_cx_yaml_new_doc()")
+      | "sa_yaml_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_free_doc(%s)"
+                (u64_p 0) )
+      | "sa_yaml_last_error" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_last_error(%s, %s)"
+                (ptr_p 0) (ptr_p 1) )
+      | "sa_yaml_kind" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_kind(%s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) )
+      | "sa_yaml_get_string" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_get_string(%s, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) (ptr_p 4) )
+      | "sa_yaml_get_i64" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_get_scalar(0, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) )
+      | "sa_yaml_get_f64" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_get_scalar(1, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) )
+      | "sa_yaml_get_bool" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_get_scalar(2, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) )
+      | "sa_yaml_array_len" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_get_scalar(3, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) )
+      | "sa_yaml_table_len" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_get_scalar(4, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) )
+      | "sa_yaml_array_get_string" when n >= 6 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_array_get_string(0, %s, %s, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (u64_p 3) (ptr_p 4) (ptr_p 5) )
+      | "sa_yaml_table_key_at" when n >= 6 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_array_get_string(1, %s, %s, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (u64_p 3) (ptr_p 4) (ptr_p 5) )
+      | "sa_yaml_array_get_i64" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_array_get_i64(%s, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (u64_p 3) (ptr_p 4) )
+      | "sa_yaml_set_string" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_set_text(0, %s, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) (u64_p 4) )
+      | "sa_yaml_array_push_string" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_set_text(1, %s, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) (u64_p 4) )
+      | "sa_yaml_set_i64" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_set_scalar(0, 0, %s, %s, %s, %s, 0)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (int_p 3) )
+      | "sa_yaml_set_f64" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_set_scalar(0, 1, %s, %s, %s, 0, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (float_p 3) )
+      | "sa_yaml_set_bool" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_set_scalar(0, 2, %s, %s, %s, %s, 0)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (int_p 3) )
+      | "sa_yaml_array_push_i64" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_set_scalar(1, 0, %s, %s, %s, %s, 0)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (int_p 3) )
+      | "sa_yaml_array_push_f64" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_set_scalar(1, 1, %s, %s, %s, 0, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (float_p 3) )
+      | "sa_yaml_array_push_bool" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_set_scalar(1, 2, %s, %s, %s, %s, 0)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (int_p 3) )
+      | "sa_yaml_set_null" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_set_scalar(0, 3, %s, %s, %s, 0, 0)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) )
+      | "sa_yaml_set_table" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_set_scalar(0, 4, %s, %s, %s, 0, 0)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) )
+      | "sa_yaml_array_push_null" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_set_scalar(1, 3, %s, %s, %s, 0, 0)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) )
+      | "sa_yaml_array_push_table" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_set_scalar(1, 4, %s, %s, %s, 0, 0)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) )
+      | "sa_yaml_remove" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_remove(%s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) )
+      | "sa_yaml_stringify" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_stringify(0, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_yaml_to_json" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_yaml_stringify(1, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (ptr_p 2) )
       | _ -> None
     in
     match body with
@@ -15296,7 +18424,7 @@ static SA_UNUSED int32_t sa_cx_toml_stringify(uint64_t h, void *out_ptr,
            "sa_cx_json_writer_ent";
            "sa_cx_json_stream_ent" ]
        else [])
-    @ (if multipart_present || toml_present then
+    @ (if multipart_present || toml_present || yaml_present then
          [ "sa_nh_next"; "sa_nh_alloc" ]
        else [])
     @ (if multipart_present then
@@ -15437,6 +18565,157 @@ static SA_UNUSED int32_t sa_cx_toml_stringify(uint64_t h, void *out_ptr,
            "sa_cx_toml_push_table";
            "sa_cx_toml_remove";
            "sa_cx_toml_stringify" ]
+       else [])
+    @ (if yaml_present then
+         [ "sa_cx_y_anchor_find";
+           "sa_cx_y_append_codepoint";
+           "sa_cx_y_append_folded";
+           "sa_cx_y_builder_add";
+           "sa_cx_y_builder_finish";
+           "sa_cx_y_builder_merge";
+           "sa_cx_y_builder_push";
+           "sa_cx_y_bump";
+           "sa_cx_y_consume_newline_run";
+           "sa_cx_y_count_spaces";
+           "sa_cx_y_cur";
+           "sa_cx_y_digit_val";
+           "sa_cx_y_fail_alias";
+           "sa_cx_y_fail_at";
+           "sa_cx_y_fail_dup";
+           "sa_cx_y_fail_msg";
+           "sa_cx_y_fail_unsupported";
+           "sa_cx_y_float_from_int";
+           "sa_cx_y_flow_balanced";
+           "sa_cx_y_flow_parse_atom";
+           "sa_cx_y_flow_parse_entry";
+           "sa_cx_y_flow_parse_mapping";
+           "sa_cx_y_flow_parse_node";
+           "sa_cx_y_flow_parse_node_full";
+           "sa_cx_y_flow_parse_pair_value";
+           "sa_cx_y_flow_parse_plain";
+           "sa_cx_y_flow_parse_sequence";
+           "sa_cx_y_flow_read_anchor";
+           "sa_cx_y_flow_skip_ws";
+           "sa_cx_y_fold_flow_plain";
+           "sa_cx_y_gather_flow";
+           "sa_cx_y_int_syntax";
+           "sa_cx_y_is_anchor_char";
+           "sa_cx_y_is_blank";
+           "sa_cx_y_is_comment";
+           "sa_cx_y_is_digit_base";
+           "sa_cx_y_is_indicator";
+           "sa_cx_y_is_null";
+           "sa_cx_y_is_seq_start";
+           "sa_cx_y_line_indent";
+           "sa_cx_y_marker_rest";
+           "sa_cx_y_parse_block_mapping";
+           "sa_cx_y_parse_block_node";
+           "sa_cx_y_parse_block_scalar";
+           "sa_cx_y_parse_block_sequence";
+           "sa_cx_y_parse_double";
+           "sa_cx_y_parse_float";
+           "sa_cx_y_parse_inline_node";
+           "sa_cx_y_parse_int_exact";
+           "sa_cx_y_parse_nested_value";
+           "sa_cx_y_parse_plain_block";
+           "sa_cx_y_parse_quoted_gathered";
+           "sa_cx_y_parse_root";
+           "sa_cx_y_parse_single";
+           "sa_cx_y_parse_value_after_key";
+           "sa_cx_y_peek";
+           "sa_cx_y_peek_at";
+           "sa_cx_y_peek_view";
+           "sa_cx_y_register";
+           "sa_cx_y_resolve_plain";
+           "sa_cx_y_rtrim";
+           "sa_cx_y_scan_block_key";
+           "sa_cx_y_skip_blank";
+           "sa_cx_y_spaces_before_newline";
+           "sa_cx_y_split_documents";
+           "sa_cx_y_starts";
+           "sa_cx_y_strip_comment";
+           "sa_cx_y_strip_prefixes";
+           "sa_cx_y_throw";
+           "sa_cx_y_trim";
+           "sa_cx_y_valid_anchor";
+           "sa_cx_y_valid_digit_run";
+           "sa_cx_ya_push";
+           "sa_cx_yaml_array_get_i64";
+           "sa_cx_yaml_array_get_string";
+           "sa_cx_yaml_count_documents";
+           "sa_cx_yaml_doc";
+           "sa_cx_yaml_docs";
+           "sa_cx_yaml_docs_n";
+           "sa_cx_yaml_emit_json";
+           "sa_cx_yaml_emit_mapping";
+           "sa_cx_yaml_emit_sequence";
+           "sa_cx_yaml_err";
+           "sa_cx_yaml_err_len";
+           "sa_cx_yaml_f64_text";
+           "sa_cx_yaml_find_doc";
+           "sa_cx_yaml_free_doc";
+           "sa_cx_yaml_get_scalar";
+           "sa_cx_yaml_get_string";
+           "sa_cx_yaml_intern";
+           "sa_cx_yaml_intern_ent";
+           "sa_cx_yaml_interns";
+           "sa_cx_yaml_interns_n";
+           "sa_cx_yaml_kind";
+           "sa_cx_yaml_last_error";
+           "sa_cx_yaml_new_doc";
+           "sa_cx_yaml_out_str";
+           "sa_cx_yaml_parse";
+           "sa_cx_yaml_parse_at";
+           "sa_cx_yaml_parse_common";
+           "sa_cx_yaml_parse_index";
+           "sa_cx_yaml_plain_safe";
+           "sa_cx_yaml_push_value";
+           "sa_cx_yaml_register";
+           "sa_cx_yaml_remove";
+           "sa_cx_yaml_remove_at";
+           "sa_cx_yaml_resolve";
+           "sa_cx_yaml_set_err";
+           "sa_cx_yaml_set_scalar";
+           "sa_cx_yaml_set_text";
+           "sa_cx_yaml_set_value";
+           "sa_cx_yaml_snapshot";
+           "sa_cx_yaml_split_path";
+           "sa_cx_yaml_stringify";
+           "sa_cx_yaml_stringify_doc";
+           "sa_cx_yaml_walk_parent";
+           "sa_cx_yaml_write_float";
+           "sa_cx_yaml_write_json_string";
+           "sa_cx_yaml_write_scalar";
+           "sa_cx_yaml_write_string";
+           "sa_cx_ybuf";
+           "sa_cx_ybuf_putc";
+           "sa_cx_ybuf_putn";
+           "sa_cx_ybuf_puts";
+           "sa_cx_ybuilder";
+           "sa_cx_yclone";
+           "sa_cx_ycursor";
+           "sa_cx_ydup";
+           "sa_cx_yfind";
+           "sa_cx_yflow_node";
+           "sa_cx_yintsyn";
+           "sa_cx_yjmp";
+           "sa_cx_yline";
+           "sa_cx_ynew";
+           "sa_cx_ynull";
+           "sa_cx_yparser";
+           "sa_cx_ypart";
+           "sa_cx_ypart2";
+           "sa_cx_yrange";
+           "sa_cx_ysegs";
+           "sa_cx_ystr";
+           "sa_cx_ystr_eq";
+           "sa_cx_ystr_eq2";
+           "sa_cx_ystr_lit";
+           "sa_cx_ystr_of";
+           "sa_cx_ystring";
+           "sa_cx_ytappend";
+           "sa_cx_yval";
+           "sa_cx_yview" ]
        else [])
     @ (if regex_present then
          [ "SA_CX_RA_ALT";
