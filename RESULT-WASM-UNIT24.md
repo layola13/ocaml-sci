@@ -53,3 +53,9 @@ local peers in this run, agree-side wasm output ok).
 No wasm defect found, so no emitter/host change this
 unit; the remaining js-side list above is the evidence
 for Sunny's line.
+
+## 24b census rerun + close
+
+Census rerun **1942/1942 all pass** (jobs 4, 3m38s), all
+five failure classes 0, no regression. test_wasm
+55/55. No code change this unit beyond this RESULT.
