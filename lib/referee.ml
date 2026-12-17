@@ -1264,7 +1264,54 @@ let has_f64_return_lane m callee =
   in
   scan false lo
 
-let verified_local_f64_slot st fctx ~block_start idx =
+let known_block_f64 produced = function
+  | Float_lit _ -> true
+  | Reg r -> Hashtbl.mem produced r
+  | _ -> false
+
+let immutable_table_view st fctx r =
+  let id = Hashtbl.find fctx.reg_id r in
+  let expected = Cap.mask_active lor Cap.mask_borrow_view lor Cap.mask_immutable in
+  if mask_of st id <> expected || has_flag st id f_view_mut || not (is_const_origin st id)
+  then None
+  else
+    match List.nth_opt fctx.module_.consts (oid_of st id) with
+    | Some ({ ckind = VTable; _ } as table)
+      when is_const_name fctx table.cname && find_const fctx.module_ table.cname = Some table ->
+        Some (id, table)
+    | _ -> None
+
+(* Record only the physical f64 produces confirmed by the current worker
+   block. Literal/typed arithmetic and bit-preserving copies use the same
+   representation; no signature-only register, memory load, or earlier
+   edge is a source. The two read-only table operations preserve unrelated
+   facts, but do not themselves produce any floating evidence. *)
+let observe_block_f64 st fctx produced body =
+  let record dst known =
+    Hashtbl.remove produced dst;
+    if known then Hashtbl.replace produced dst ()
+  in
+  match body with
+  | Assign { dst; src = Float_lit _ } -> record dst true
+  | Assign { dst; src = Reg src } ->
+      let known = Hashtbl.mem produced src in
+      Hashtbl.remove produced src;
+      record dst known
+  | Op { dst; op = (Op_fadd | Op_fsub | Op_fmul | Op_fdiv); a; b = Some b;
+         c = None; target_ty = None } ->
+      record dst (known_block_f64 produced a && known_block_f64 produced b)
+  | Op { dst; op = Op_fneg; a; b = None; c = None; target_ty = None } ->
+      record dst (known_block_f64 produced a)
+  | Borrow { dst; mut = false; _ } when immutable_table_view st fctx dst <> None ->
+      Hashtbl.remove produced dst
+  | Load { dst; base; ty = Ptr; is_take = false; _ }
+    when immutable_table_view st fctx base <> None ->
+      Hashtbl.remove produced dst
+  | Release r -> Hashtbl.remove produced r
+  | Label _ -> ()
+  | _ -> Hashtbl.clear produced
+
+let verified_local_f64_slot st fctx ~produced ~block_start idx =
   if idx - block_start < 2 then false
   else
     let m = fctx.module_ in
@@ -1274,18 +1321,11 @@ let verified_local_f64_slot st fctx ~block_start idx =
        Call_indirect { dst = Some result; fn = Reg fn; args; carried_sig = None })
       when view = base && ptr = fn && view <> fn && result <> fn && result <> view &&
            offset >= 0L && Int64.rem offset 8L = 0L && is_const_name fctx table ->
-        let view_id = Hashtbl.find fctx.reg_id view in
         let fn_id = Hashtbl.find fctx.reg_id fn in
-        let view_mask = Cap.mask_active lor Cap.mask_borrow_view lor Cap.mask_immutable in
         let fn_mask = Cap.mask_active lor Cap.mask_interior_ptr in
-        if mask_of st view_id <> view_mask || has_flag st view_id f_view_mut ||
-           not (is_const_origin st view_id) ||
-           oid_of st view_id <> Hashtbl.find fctx.const_index table ||
-           mask_of st fn_id <> fn_mask || iparent_of st fn_id <> view_id
-        then false
-        else
-          (match find_const m table with
-           | Some { ckind = VTable; vtable_slots; _ } ->
+        (match immutable_table_view st fctx view with
+           | Some (view_id, { cname; vtable_slots; _ })
+             when table = cname && mask_of st fn_id = fn_mask && iparent_of st fn_id = view_id ->
                let slot = Int64.div offset 8L in
                if slot >= Int64.of_int (List.length vtable_slots) then false
                else
@@ -1297,7 +1337,7 @@ let verified_local_f64_slot st fctx ~block_start idx =
                     when List.length args = List.length params && List.length args <= 6 ->
                       List.for_all2 (fun p a -> match p, a with
                         | { pty = F64; pcap = By_value; pnominal = None; _ },
-                          { acap = By_value; aval = Float_lit _ } -> true
+                          { acap = By_value; aval } -> known_block_f64 produced aval
                         | _ -> false) params args &&
                       has_f64_return_lane m callee
                   | _ -> false)
@@ -1582,6 +1622,9 @@ let verify_func ?asm_f64_calls module_ fsig =
     end;
     top
   in
+  let native_produced =
+    Option.map (fun _ -> Hashtbl.create 8) asm_f64_calls
+  in
   if nblocks > 0 then enqueue 0;
   while Array.length !heap > 0 do
     let b = dequeue () in
@@ -1592,16 +1635,26 @@ let verify_func ?asm_f64_calls module_ fsig =
      | Some in_st ->
          let st = if in_chain.(b) then in_st else clone_state in_st in
          let start = block_starts.(b) and stop = block_end b in
+         Option.iter Hashtbl.clear native_produced;
          let bi = ref start in
          let stop_processing = ref false in
          let tp_ = if prof_on () then Unix.gettimeofday () else 0.0 in
          while !bi < stop && not !stop_processing do
            process_inst st fctx !bi;
-           (match asm_f64_calls, module_.insts.(!bi).body with
-            | Some sites, Call_indirect _ when verified_local_f64_slot st fctx ~block_start:start !bi ->
-                Hashtbl.replace sites !bi ()
+           let body = module_.insts.(!bi).body in
+           (match asm_f64_calls, native_produced with
+            | Some sites, Some produced ->
+                (match body with
+                 | Call_indirect _ ->
+                     let proved = verified_local_f64_slot st fctx ~produced ~block_start:start !bi in
+                     (* If a visited edge has no complete evidence, another
+                        visit must not turn it into an ASM certificate. *)
+                     let proved = proved && Hashtbl.find_opt sites !bi <> Some false in
+                     Hashtbl.replace sites !bi proved
+                 | _ -> ());
+                observe_block_f64 st fctx produced body
             | _ -> ());
-           (match module_.insts.(!bi).body with
+           (match body with
             | Panic _ | Panic_msg _ -> stop_processing := true
             | _ -> ());
            incr bi
@@ -1757,7 +1810,7 @@ module Asm_call_returns : sig
   val verify : module_ -> int * t
   val uses_f64_lane : t -> module_ -> int -> bool
 end = struct
-  type t = { source : module_; f64_calls : (int, unit) Hashtbl.t }
+  type t = { source : module_; f64_calls : (int, bool) Hashtbl.t }
 
   let verify source =
     let f64_calls = Hashtbl.create 4 in
@@ -1765,5 +1818,5 @@ end = struct
     gas, { source; f64_calls }
 
   let uses_f64_lane t source index =
-    t.source == source && Hashtbl.mem t.f64_calls index
+    t.source == source && Hashtbl.find_opt t.f64_calls index = Some true
 end

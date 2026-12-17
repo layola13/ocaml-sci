@@ -1,0 +1,23 @@
+// Current by-value f64 inputs produced in one verified block.
+@const HANDLERS = vtable { scale = @scale }
+
+@scale(input: f64, factor: f64) -> f64:
+entry:
+    adjusted = fmul input, factor
+    return adjusted
+
+@main() -> i32:
+entry:
+    measurement = fadd 3.0, 0.75
+    argument = measurement
+    factor = fsub 4.0, 2.0
+    table_view = &HANDLERS
+    handler = load table_view+0 as ptr
+    result = call_indirect handler(argument, factor)
+    !handler
+    !table_view
+    bits = bitcast result as u64
+    !result
+    expected = eq bits, 0x401e000000000000
+    status = sub 1, expected
+    return status

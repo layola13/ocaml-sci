@@ -2041,8 +2041,7 @@ let local_float_field_representation () =
     failwith "an ordinary binary32 field must retain its width until the current bitcast"
 
 
-let verified_local_f64_vtable () =
-  let path = "test/fixtures/verified_local_f64_vtable/main.sa" in
+let check_verified_local_f64_vtable path target =
   let m = Flattener.parse_file path in
   let _, asm_calls = Compile.verify_asm m in
   let calls = Array.to_list m.Syntax.insts |> List.mapi (fun i inst -> i, inst) |>
@@ -2061,8 +2060,16 @@ let verified_local_f64_vtable () =
     | _ :: rest -> takes_xmm0 rest
     | [] -> false
   in
-  if not (takes_xmm0 lines && List.mem ".quad sa_f_scale" lines) then
+  if not (takes_xmm0 lines && List.mem (".quad " ^ target) lines) then
     failwith "the selected slot must use the existing floating return lane"
+
+
+let verified_local_f64_vtable () =
+  check_verified_local_f64_vtable "test/fixtures/verified_local_f64_vtable/main.sa" "sa_f_scale"
+
+
+let verified_local_f64_vtable_values () =
+  check_verified_local_f64_vtable "test/fixtures/verified_local_f64_vtable_values/main.sa" "sa_f_scale"
 
 
 let vtable_callable_symbols () =
@@ -2580,6 +2587,8 @@ let () =
     | [_; "local-float-field-representation"] ->
         ("local-float-field-representation", local_float_field_representation)
     | [_; "verified-local-f64-vtable"] -> ("verified-local-f64-vtable", verified_local_f64_vtable)
+    | [_; "verified-local-f64-vtable-values"] ->
+        ("verified-local-f64-vtable-values", verified_local_f64_vtable_values)
     | [_; "vtable-callable-symbols"] -> ("vtable-callable-symbols", vtable_callable_symbols)
     | [_; "combined-stdout-helpers"] -> ("combined-stdout-helpers", combined_stdout_helpers)
     | [_; "native-main-exit-status"] -> ("native-main-exit-status", native_main_exit_status)
