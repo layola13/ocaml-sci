@@ -34,9 +34,11 @@ const udps = new Map();    // id -> {sock, queue:[], waiters:[], peer}
 const addrOf = (a) => a && a.address !== undefined
   ? { address: a.address, port: a.port, family: a.family } : null;
 function wake(c) { const w = c.waiters.splice(0); for (const f of w) f(); }
-function addConn(sock) {
+function addConn(sock, paths = {}) {
   const id = nextId++;
-  const c = { sock, buf: Buffer.alloc(0), eof: false, err: null, waiters: [] };
+  const c = { sock, buf: Buffer.alloc(0), eof: false, err: null, waiters: [],
+              localPath: paths.localPath ?? null,
+              peerPath: paths.peerPath ?? null };
   conns.set(id, c);
   sock.on("data", (d) => { c.buf = Buffer.concat([c.buf, d]); wake(c); });
   sock.on("end", () => { c.eof = true; wake(c); });
@@ -58,6 +60,139 @@ function waitFor(c, pred, timeoutMs) {
   });
 }
 const errResp = (e) => ({ error: e.code || "EIO", message: String(e.message || e) });
+// Unix datagram: node has no unix dgram and no FFI, so a python3
+// helper subprocess owns those sockets (JSON lines, base64 paths).
+const UDGRAM_PY = \`
+import socket, sys, json, base64, select, os
+socks = {}
+def b64e(b):
+    return base64.b64encode(b).decode() if b is not None else None
+def b64d(s):
+    return base64.b64decode(s) if s is not None else None
+def addr_bytes(a):
+    if a is None: return None
+    if isinstance(a, bytes): return a
+    return os.fsencode(a)
+for line in sys.stdin:
+    req = json.loads(line)
+    op = req["op"]
+    try:
+        if op == "unbound":
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            socks[req["id"]] = s
+            out = {}
+        elif op == "bind":
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            s.bind(b64d(req["path"]))
+            socks[req["id"]] = s
+            out = {}
+        elif op == "pair":
+            a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+            socks[req["left"]] = a
+            socks[req["right"]] = b
+            out = {}
+        elif op == "connect":
+            socks[req["id"]].connect(b64d(req["path"]))
+            out = {}
+        elif op == "send":
+            data = b64d(req["data"])
+            if req.get("path") is not None:
+                n = socks[req["id"]].sendto(data, b64d(req["path"]))
+            else:
+                n = socks[req["id"]].send(data)
+            out = {"n": n}
+        elif op == "recv":
+            s = socks[req["id"]]
+            timeout = req["timeoutMs"] / 1000.0
+            r, _, _ = select.select([s], [], [], timeout)
+            if not r:
+                out = {"timeout": True}
+            else:
+                flags = socket.MSG_PEEK if req.get("peek") else 0
+                data, peer = s.recvfrom(req["max"], flags)
+                out = {"data": b64e(data), "peer": b64e(addr_bytes(peer))}
+        elif op == "recv_multi":
+            s = socks[req["id"]]
+            timeout = req["timeoutMs"] / 1000.0
+            r, _, _ = select.select([s], [], [], timeout)
+            if not r:
+                out = {"timeout": True, "msgs": []}
+            else:
+                msgs = []
+                while len(msgs) < req["maxMsgs"]:
+                    if msgs:
+                        r, _, _ = select.select([s], [], [], 0)
+                        if not r: break
+                    data, peer = s.recvfrom(req["slot"])
+                    msgs.append({"data": b64e(data),
+                                 "peer": b64e(addr_bytes(peer))})
+                out = {"msgs": msgs}
+        elif op == "poll":
+            ids = [it["id"] for it in req["items"]]
+            timeout = req["timeoutMs"] / 1000.0
+            r, w, _ = select.select([socks[i] for i in ids],
+                                    [socks[i] for i in ids], [], timeout)
+            events = []
+            for it in req["items"]:
+                ev = 0
+                if socks[it["id"]] in r: ev |= 1
+                if socks[it["id"]] in w: ev |= 2
+                events.append(ev & it["interests"])
+            out = {"events": events}
+        elif op == "shutdown":
+            how = {0: socket.SHUT_RD, 1: socket.SHUT_WR}.get(
+                req["how"], socket.SHUT_RDWR)
+            socks[req["id"]].shutdown(how)
+            out = {}
+        elif op == "local":
+            out = {"path": b64e(addr_bytes(socks[req["id"]].getsockname()))}
+        elif op == "peer":
+            out = {"path": b64e(addr_bytes(socks[req["id"]].getpeername()))}
+        elif op == "close":
+            s = socks.pop(req["id"], None)
+            if s is not None: s.close()
+            out = {}
+        else:
+            out = {"error": "EINVAL", "message": "unknown udgram op"}
+    except OSError as e:
+        out = {"error": e.errno and __import__("errno").errorcode.get(
+            e.errno, "EIO") or "EIO", "message": str(e)}
+    sys.stdout.write(json.dumps(out) + "\\\\n")
+    sys.stdout.flush()
+\`;
+let udgramProc = null;
+let udgramBuf = "";
+let udgramWaiters = [];
+let udgramChain = Promise.resolve();
+function udgramCall(req) {
+  const run = () => new Promise((resolve, reject) => {
+    if (!udgramProc) {
+      const { spawn } = require("node:child_process");
+      udgramProc = spawn("python3", ["-u", "-c", UDGRAM_PY],
+                         { stdio: ["pipe", "pipe", "inherit"] });
+      udgramProc.stdout.on("data", (d) => {
+        udgramBuf += d.toString("utf8");
+        let idx;
+        while ((idx = udgramBuf.indexOf("\\n")) >= 0) {
+          const line = udgramBuf.slice(0, idx);
+          udgramBuf = udgramBuf.slice(idx + 1);
+          const w = udgramWaiters.shift();
+          if (w) w(JSON.parse(line));
+        }
+      });
+      udgramProc.on("error", (e) => {
+        const w = udgramWaiters.shift();
+        if (w) w({ error: "EIO", message: "python3 helper: " + e.message });
+        udgramProc = null;
+      });
+      udgramProc.on("exit", () => { udgramProc = null; });
+    }
+    udgramWaiters.push(resolve);
+    udgramProc.stdin.write(JSON.stringify(req) + "\\n");
+  });
+  udgramChain = udgramChain.then(run, run);
+  return udgramChain;
+}
 async function handle(req) {
   switch (req.op) {
     case "connect": {
@@ -73,7 +208,8 @@ async function handle(req) {
         sock.once(req.tls ? "secureConnect" : "connect", () => { clearTimeout(t); resolve(); });
         sock.once("error", (e) => { clearTimeout(t); reject(e); });
       });
-      const id = addConn(sock);
+      const id = addConn(sock, req.path
+        ? { peerPath: req.path } : {});
       return { id, local: addrOf(sock.localAddress !== undefined
                  ? { address: sock.localAddress, port: sock.localPort, family: sock.localFamily } : null),
                peer: addrOf(sock.remoteAddress !== undefined
@@ -82,15 +218,37 @@ async function handle(req) {
     case "listen": {
       const srv = net.createServer();
       const id = nextId++;
-      const s = { srv, queue: [], waiters: [], err: null };
+      const s = { srv, queue: [], waiters: [], err: null,
+                  path: req.path ?? null };
       servers.set(id, s);
       srv.on("connection", (sock) => { s.queue.push(sock); wake(s); });
       srv.on("error", (e) => { s.err = e; wake(s); });
       await new Promise((resolve, reject) => {
         srv.once("error", reject);
-        srv.listen(req.port, req.host, resolve);
+        if (req.path !== undefined) srv.listen(req.path, resolve);
+        else srv.listen(req.port, req.host, resolve);
       });
-      return { id, local: addrOf(srv.address()) };
+      return { id, local: addrOf(srv.address()),
+               path: typeof srv.address() === "string"
+                 ? srv.address() : (req.path ?? null) };
+    }
+    case "unix_pair": {
+      const path = "\\0sa-wasm-pair-" + process.pid + "-" + (nextId++);
+      const srv = net.createServer();
+      const accepted = new Promise((resolve) =>
+        srv.once("connection", resolve));
+      await new Promise((resolve, reject) => {
+        srv.once("error", reject);
+        srv.listen(path, resolve);
+      });
+      const cli = net.connect(path);
+      await new Promise((resolve, reject) => {
+        cli.once("connect", resolve);
+        cli.once("error", reject);
+      });
+      const srvSock = await accepted;
+      srv.close();
+      return { left: addConn(cli), right: addConn(srvSock) };
     }
     case "accept": {
       const s = servers.get(req.id);
@@ -99,10 +257,11 @@ async function handle(req) {
       if (s.err && !s.queue.length) throw s.err;
       if (!ok || !s.queue.length) return { timeout: true };
       const sock = s.queue.shift();
-      const id = addConn(sock);
+      const id = addConn(sock, s.path ? { localPath: s.path } : {});
       return { id,
                local: addrOf({ address: sock.localAddress, port: sock.localPort, family: sock.localFamily }),
-               peer: addrOf({ address: sock.remoteAddress, port: sock.remotePort, family: sock.remoteFamily }) };
+               peer: addrOf({ address: sock.remoteAddress, port: sock.remotePort, family: sock.remoteFamily }),
+               peerPath: null };
     }
     case "read": case "peek": {
       const c = conns.get(req.id);
@@ -144,9 +303,12 @@ async function handle(req) {
       const c = conns.get(req.id);
       if (c) return { addr: req.which === "peer"
         ? addrOf({ address: c.sock.remoteAddress, port: c.sock.remotePort, family: c.sock.remoteFamily })
-        : addrOf({ address: c.sock.localAddress, port: c.sock.localPort, family: c.sock.localFamily }) };
+        : addrOf({ address: c.sock.localAddress, port: c.sock.localPort, family: c.sock.localFamily }),
+        path: req.which === "peer" ? c.peerPath : c.localPath };
       const s = servers.get(req.id);
-      if (s) return { addr: addrOf(s.srv.address()) };
+      if (s) return { addr: addrOf(s.srv.address()),
+                      path: s.path ?? (typeof s.srv.address() === "string"
+                        ? s.srv.address() : null) };
       const u = udps.get(req.id);
       if (u) return { addr: addrOf(u.sock.address()) };
       throw Object.assign(new Error("bad id"), { code: "EBADF" });
@@ -279,6 +441,27 @@ async function handle(req) {
       const names = await new Promise((resolve, reject) =>
         dns.reverse(req.address, (e, n) => e ? reject(e) : resolve(n)));
       return { name: names[0] ?? null };
+    }
+    case "udgram_unbound": case "udgram_bind": case "udgram_connect":
+    case "udgram_send": case "udgram_recv": case "udgram_shutdown":
+    case "udgram_local": case "udgram_peer": case "udgram_close":
+    case "udgram_poll": case "udgram_recv_multi": {
+      const sub = { ...req, op: req.op.slice("udgram_".length) };
+      if (sub.id === undefined && req.op !== "udgram_poll")
+        sub.id = nextId++;
+      const r = await udgramCall(sub);
+      if (r.error)
+        throw Object.assign(new Error(r.message || r.error),
+                            { code: r.error });
+      return { ...r, id: sub.id };
+    }
+    case "udgram_pair": {
+      const left = nextId++, right = nextId++;
+      const r = await udgramCall({ op: "pair", left, right });
+      if (r.error)
+        throw Object.assign(new Error(r.message || r.error),
+                            { code: r.error });
+      return { left, right };
     }
     default:
       throw Object.assign(new Error("unknown op " + req.op), { code: "EINVAL" });
@@ -2939,6 +3122,13 @@ export function makeNetEnv(H) {
   };
   const udpTimeout = (u) => u.nonblocking ? 0 : BLOCK_CAP_MS;
   const stdUdpSend = (u, data, dest) => {
+    if (u.kind === "unix-dgram") {
+      const r = rpc({ op: "udgram_send", id: u.id,
+                      data: data.toString("base64"),
+                      path: dest?.unixPathB64 ?? null }, BLOCK_CAP_MS);
+      if (r.error) throw new Error(r.error);
+      return r.n;
+    }
     const req = { op: "udp_send", id: u.id,
                   data: data.toString("base64") };
     if (dest) { req.host = dest.address; req.port = dest.port; }
@@ -2947,11 +3137,20 @@ export function makeNetEnv(H) {
     return r.n;
   };
   const stdUdpRecv = (u, cap, peek) => {
+    if (u.kind === "unix-dgram") {
+      const r = rpc({ op: "udgram_recv", id: u.id, max: cap,
+                      peek: !!peek }, udpTimeout(u));
+      if (r.error || r.timeout) throw new Error(r.error || "EAGAIN");
+      return { data: r.data, fullLen: Buffer.from(r.data, "base64").length,
+               peerB64: r.peer };
+    }
     const r = rpc({ op: "udp_recv", id: u.id, max: cap, peek: !!peek },
                   udpTimeout(u));
     if (r.error || r.timeout) throw new Error(r.error || "EAGAIN");
     return r;
   };
+  const allocPeer = (r) => r.peerB64 !== undefined
+    ? allocUnixAddrB64(r.peerB64) : allocAddr(r);
   optPair("sa_std_net_udp_set_read_timeout",
           "sa_std_net_udp_read_timeout", "rtime");
   optPair("sa_std_net_udp_set_write_timeout",
@@ -3066,7 +3265,7 @@ export function makeNetEnv(H) {
         const data = Buffer.from(r.data, "base64");
         if (data.length) H.writeMem(buf, data);
         storeOut(outRead, data.length);
-        storeOut(outAddr, allocAddr(r));
+        storeOut(outAddr, allocPeer(r));
         return 0n;
       } catch { return 6n; }
     },
@@ -3078,7 +3277,7 @@ export function makeNetEnv(H) {
         const data = Buffer.from(r.data, "base64");
         if (data.length) H.writeMem(buf, data);
         storeOut(outRead, data.length);
-        storeOut(outAddr, allocAddr(r));
+        storeOut(outAddr, allocPeer(r));
         return 0n;
       } catch { return 6n; }
     },
@@ -3124,7 +3323,7 @@ export function makeNetEnv(H) {
           if (data.length < blen) break;
         }
         storeOut(outRead, total);
-        if (peer) storeOut(outAddr, allocAddr(peer));
+        if (peer) storeOut(outAddr, allocPeer(peer));
         return 0n;
       } catch { return 6n; }
     },
@@ -3226,10 +3425,16 @@ export function makeNetEnv(H) {
           n = data.length;
         }
         storeU64(outRead, BigInt(n));
-        if (outAddr !== 0n) storeU64(outAddr, BigInt(allocAddr(peek)));
+        if (outAddr !== 0n) storeU64(outAddr, BigInt(allocPeer(peek)));
         if (outDest !== 0n) {
-          const r = rpc({ op: "udp_addr", id: u.id, which: "local" }, 5000);
-          if (!r.error) storeU64(outDest, BigInt(allocAddr(r.addr)));
+          if (u.kind === "unix-dgram") {
+            const r = rpc({ op: "udgram_local", id: u.id }, 5000);
+            if (!r.error)
+              storeU64(outDest, BigInt(allocUnixAddrB64(r.path)));
+          } else {
+            const r = rpc({ op: "udp_addr", id: u.id, which: "local" }, 5000);
+            if (!r.error) storeU64(outDest, BigInt(allocAddr(r.addr)));
+          }
         }
         storeOut32(outFlags, flags);
         return 0n;
@@ -3246,15 +3451,20 @@ export function makeNetEnv(H) {
       if (Number(bufCap) < sl * mm) return 1n;
       const u = udpEntry(h);
       if (!u) return 2n;
-      const r = rpc({ op: "udp_recv_multi", id: u.id, slot: sl,
-                      maxMsgs: mm }, udpTimeout(u));
+      const r = u.kind === "unix-dgram"
+        ? rpc({ op: "udgram_recv_multi", id: u.id, slot: sl,
+                maxMsgs: mm }, udpTimeout(u))
+        : rpc({ op: "udp_recv_multi", id: u.id, slot: sl,
+                maxMsgs: mm }, udpTimeout(u));
       if (r.error || r.timeout) return 6n;
       r.msgs.forEach((m, i) => {
         const data = Buffer.from(m.data, "base64");
         if (data.length) H.writeMem(buf + BigInt(i * sl), data);
         storeU64(outLens + BigInt(i * 8), BigInt(data.length));
         if (outAddrs !== 0n)
-          storeU64(outAddrs + BigInt(i * 8), BigInt(allocAddr(m)));
+          storeU64(outAddrs + BigInt(i * 8),
+                   BigInt(m.peer !== undefined
+                     ? allocUnixAddrB64(m.peer) : allocAddr(m)));
       });
       storeU64(outCount, BigInt(r.msgs.length));
       return 0n;
@@ -3298,6 +3508,319 @@ export function makeNetEnv(H) {
       if (typ !== 3 && typ !== 2) return 1n;
       if (proto < 0 || proto > 255) return 1n;
       return 4n;
+    },
+  });
+  // ---- 9e: unix stream + datagram ----
+  // interp kind: 0 unnamed, 1 pathname (bytes as-is, abstract peers
+  // come back kind1 with leading NUL), 2 abstract name (no NUL).
+  const allocUnixAddr = (kind, bytes) => {
+    const h = allocHandle();
+    unixAddrs.set(h, { kind, bytes: Buffer.from(bytes) });
+    return h;
+  };
+  const allocUnixAddrB64 = (b64) => {
+    const bytes = b64 ? Buffer.from(b64, "base64") : Buffer.alloc(0);
+    return allocUnixAddr(bytes.length === 0 ? 0 : 1, bytes);
+  };
+  const allocUnixAddrPath = (path) => {
+    if (!path) return allocUnixAddr(0, Buffer.alloc(0));
+    return allocUnixAddr(1, Buffer.from(path, "latin1"));
+  };
+  const unixPathOf = (addrHandle) => {
+    const a = unixAddrs.get(Number(addrHandle));
+    if (!a) return null;
+    return (a.kind === 2 ? "\0" : "") + a.bytes.toString("latin1");
+  };
+  const unixPathB64Of = (addrHandle) => {
+    const p = unixPathOf(addrHandle);
+    return p === null ? null
+      : Buffer.from(p, "latin1").toString("base64");
+  };
+  const newUdgram = (id) => {
+    const h = allocHandle();
+    udps.set(h, { id, kind: "unix-dgram", opts: {}, refs: 1,
+                  nonblocking: false });
+    return h;
+  };
+  const peerCred = (outPid, outUid, outGid) => {
+    storeOut(outPid, process.pid);
+    storeOut(outUid, process.getuid ? process.getuid() : 0);
+    storeOut(outGid, process.getgid ? process.getgid() : 0);
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_std_net_unix_listen(pathPtr, pathLen, outHandle) {
+      storeOut(outHandle, 0);
+      const path = memBytes(pathPtr, pathLen).toString("latin1");
+      const r = rpc({ op: "listen", path }, 10000);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      const h = allocHandle();
+      listeners.set(h, { id: r.id, opts: {}, refs: 1, nonblocking: false });
+      storeOut(outHandle, h);
+      return 0n;
+    },
+    sa_std_net_unix_listen_addr(addr, outHandle) {
+      storeOut(outHandle, 0);
+      const path = unixPathOf(addr);
+      if (path === null) return 2n;
+      const r = rpc({ op: "listen", path }, 10000);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      const h = allocHandle();
+      listeners.set(h, { id: r.id, opts: {}, refs: 1, nonblocking: false });
+      storeOut(outHandle, h);
+      return 0n;
+    },
+    sa_std_net_unix_accept(listener, outHandle) {
+      storeOut(outHandle, 0);
+      const l = listeners.get(Number(listener));
+      if (!l || l.rawFd !== undefined) return 2n;
+      const r = rpc({ op: "accept", id: l.id },
+                    l.nonblocking ? 0 : BLOCK_CAP_MS);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      if (r.timeout) return 6n;
+      storeOut(outHandle, newStream(r.id));
+      return 0n;
+    },
+    sa_std_net_unix_accept_addr(listener, outStream, outAddr) {
+      storeOut(outStream, 0);
+      storeOut(outAddr, 0);
+      const l = listeners.get(Number(listener));
+      if (!l || l.rawFd !== undefined) return 2n;
+      const r = rpc({ op: "accept", id: l.id },
+                    l.nonblocking ? 0 : BLOCK_CAP_MS);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      if (r.timeout) return 6n;
+      storeOut(outStream, newStream(r.id));
+      storeOut(outAddr, allocUnixAddrPath(r.peerPath));
+      return 0n;
+    },
+    sa_std_net_unix_connect(pathPtr, pathLen, outHandle) {
+      storeOut(outHandle, 0);
+      const path = memBytes(pathPtr, pathLen).toString("latin1");
+      const r = rpc({ op: "connect", path }, BLOCK_CAP_MS);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      storeOut(outHandle, newStream(r.id));
+      return 0n;
+    },
+    sa_std_net_unix_connect_addr(addr, outHandle) {
+      storeOut(outHandle, 0);
+      const path = unixPathOf(addr);
+      if (path === null) return 2n;
+      const r = rpc({ op: "connect", path }, BLOCK_CAP_MS);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      storeOut(outHandle, newStream(r.id));
+      return 0n;
+    },
+    sa_std_net_unix_pair(outLeft, outRight) {
+      storeOut(outLeft, 0);
+      storeOut(outRight, 0);
+      const r = rpc({ op: "unix_pair" }, 10000);
+      if (r.error) return 6n;
+      storeOut(outLeft, newStream(r.left));
+      storeOut(outRight, newStream(r.right));
+      return 0n;
+    },
+    sa_std_net_unix_addr_from_abstract_name(namePtr, nameLen, outHandle) {
+      storeOut(outHandle, 0);
+      storeOut(outHandle, allocUnixAddr(2, memBytes(namePtr, nameLen)));
+      return 0n;
+    },
+    sa_std_net_unix_addr_from_pathname(pathPtr, pathLen, outHandle) {
+      storeOut(outHandle, 0);
+      const bytes = memBytes(pathPtr, pathLen);
+      storeOut(outHandle,
+               allocUnixAddr(bytes.length === 0 ? 0 : 1, bytes));
+      return 0n;
+    },
+    sa_std_net_unix_listener_local_addr(listener, outHandle) {
+      storeOut(outHandle, 0);
+      const l = listeners.get(Number(listener));
+      if (!l || l.rawFd !== undefined) return 2n;
+      const r = rpc({ op: "addr", id: l.id, which: "local" }, 5000);
+      if (r.error) return 6n;
+      storeOut(outHandle, allocUnixAddrPath(r.path));
+      return 0n;
+    },
+    sa_std_net_unix_stream_local_addr(stream, outHandle) {
+      storeOut(outHandle, 0);
+      const s = streams.get(Number(stream));
+      if (!s || s.rawFd !== undefined) return 2n;
+      const r = rpc({ op: "addr", id: s.id, which: "local" }, 5000);
+      if (r.error) return 6n;
+      storeOut(outHandle, allocUnixAddrPath(r.path));
+      return 0n;
+    },
+    sa_std_net_unix_stream_peer_addr(stream, outHandle) {
+      storeOut(outHandle, 0);
+      const s = streams.get(Number(stream));
+      if (!s || s.rawFd !== undefined) return 2n;
+      const r = rpc({ op: "addr", id: s.id, which: "peer" }, 5000);
+      if (r.error) return 6n;
+      storeOut(outHandle, allocUnixAddrPath(r.path));
+      return 0n;
+    },
+    sa_std_net_unix_listener_try_clone(h, outHandle) {
+      return env.sa_std_net_tcp_listener_try_clone(h, outHandle);
+    },
+    sa_std_net_unix_stream_try_clone(h, outHandle) {
+      return env.sa_std_net_tcp_stream_try_clone(h, outHandle);
+    },
+    sa_std_net_unix_listener_from_raw_fd(fd, outHandle) {
+      return env.sa_std_net_tcp_listener_from_raw_fd(fd, outHandle);
+    },
+    sa_std_net_unix_stream_from_raw_fd(fd, outHandle) {
+      return env.sa_std_net_tcp_stream_from_raw_fd(fd, outHandle);
+    },
+    sa_std_net_unix_stream_set_passcred(h, v) {
+      optSet(h, "passcred", v); return 0n;
+    },
+    sa_std_net_unix_stream_passcred(h, out) {
+      storeOut(out, optGet(h, "passcred")); return 0n;
+    },
+    sa_std_net_unix_stream_set_mark(h, v) {
+      optSet(h, "mark", v); return 0n;
+    },
+    sa_std_net_unix_stream_peer_cred(h, outPid, outUid, outGid) {
+      return peerCred(outPid, outUid, outGid);
+    },
+    sa_std_net_unix_datagram_unbound(outHandle) {
+      storeOut(outHandle, 0);
+      const r = rpc({ op: "udgram_unbound" }, 10000);
+      if (r.error) return 6n;
+      storeOut(outHandle, newUdgram(r.id));
+      return 0n;
+    },
+    sa_std_net_unix_datagram_bind(pathPtr, pathLen, outHandle) {
+      storeOut(outHandle, 0);
+      const pathB64 = Buffer.from(memBytes(pathPtr, pathLen))
+        .toString("base64");
+      const r = rpc({ op: "udgram_bind", path: pathB64 }, 10000);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      storeOut(outHandle, newUdgram(r.id));
+      return 0n;
+    },
+    sa_std_net_unix_datagram_bind_addr(addr, outHandle) {
+      storeOut(outHandle, 0);
+      const pathB64 = unixPathB64Of(addr);
+      if (pathB64 === null) return 2n;
+      const r = rpc({ op: "udgram_bind", path: pathB64 }, 10000);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      storeOut(outHandle, newUdgram(r.id));
+      return 0n;
+    },
+    sa_std_net_unix_datagram_pair(outLeft, outRight) {
+      storeOut(outLeft, 0);
+      storeOut(outRight, 0);
+      const r = rpc({ op: "udgram_pair" }, 10000);
+      if (r.error) return 6n;
+      storeOut(outLeft, newUdgram(r.left));
+      storeOut(outRight, newUdgram(r.right));
+      return 0n;
+    },
+    sa_std_net_unix_datagram_connect(h, pathPtr, pathLen) {
+      const u = udpEntry(h);
+      if (!u || u.kind !== "unix-dgram") return 2n;
+      const pathB64 = Buffer.from(memBytes(pathPtr, pathLen))
+        .toString("base64");
+      const r = rpc({ op: "udgram_connect", id: u.id, path: pathB64 },
+                    10000);
+      return r.error ? BigInt(fsErrCode(r.error)) : 0n;
+    },
+    sa_std_net_unix_datagram_connect_addr(h, addr) {
+      const u = udpEntry(h);
+      const pathB64 = unixPathB64Of(addr);
+      if (!u || u.kind !== "unix-dgram" || pathB64 === null) return 2n;
+      const r = rpc({ op: "udgram_connect", id: u.id, path: pathB64 },
+                    10000);
+      return r.error ? BigInt(fsErrCode(r.error)) : 0n;
+    },
+    sa_std_net_unix_datagram_try_clone(h, outHandle) {
+      return env.sa_std_net_udp_try_clone(h, outHandle);
+    },
+    sa_std_net_unix_datagram_from_raw_fd(fd, outHandle) {
+      return env.sa_std_net_udp_from_raw_fd(fd, outHandle);
+    },
+    sa_std_net_unix_datagram_local_addr(h, outHandle) {
+      storeOut(outHandle, 0);
+      const u = udpEntry(h);
+      if (!u || u.kind !== "unix-dgram") return 2n;
+      const r = rpc({ op: "udgram_local", id: u.id }, 5000);
+      if (r.error) return 6n;
+      storeOut(outHandle, allocUnixAddrB64(r.path));
+      return 0n;
+    },
+    sa_std_net_unix_datagram_peer_addr(h, outHandle) {
+      storeOut(outHandle, 0);
+      const u = udpEntry(h);
+      if (!u || u.kind !== "unix-dgram") return 2n;
+      const r = rpc({ op: "udgram_peer", id: u.id }, 5000);
+      if (r.error) return 6n;
+      storeOut(outHandle, allocUnixAddrB64(r.path));
+      return 0n;
+    },
+    sa_std_net_unix_datagram_set_passcred(h, v) {
+      optSet(h, "passcred", v); return 0n;
+    },
+    sa_std_net_unix_datagram_passcred(h, out) {
+      storeOut(out, optGet(h, "passcred")); return 0n;
+    },
+    sa_std_net_unix_datagram_set_mark(h, v) {
+      optSet(h, "mark", v); return 0n;
+    },
+    sa_std_net_unix_datagram_shutdown(h, how) {
+      const u = udpEntry(h);
+      if (!u || u.kind !== "unix-dgram") return 2n;
+      const r = rpc({ op: "udgram_shutdown", id: u.id,
+                      how: Number(how) }, 5000);
+      return r.error ? 6n : 0n;
+    },
+    sa_std_net_unix_datagram_send_to(h, buf, len, pathPtr, pathLen,
+                                     outWritten) {
+      const u = udpEntry(h);
+      if (!u || u.kind !== "unix-dgram") return 2n;
+      try {
+        const dest = { unixPathB64: Buffer.from(
+          memBytes(pathPtr, pathLen)).toString("base64") };
+        storeOut(outWritten, stdUdpSend(u, memBytes(buf, len), dest));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_unix_datagram_send_to_addr(h, buf, len, addr, outWritten) {
+      const u = udpEntry(h);
+      const pathB64 = unixPathB64Of(addr);
+      if (!u || u.kind !== "unix-dgram" || pathB64 === null) return 2n;
+      try {
+        storeOut(outWritten, stdUdpSend(u, memBytes(buf, len),
+                                        { unixPathB64: pathB64 }));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_unix_datagram_recv_from(h, buf, cap, outRead, outAddr) {
+      const u = udpEntry(h);
+      if (!u || u.kind !== "unix-dgram") return 2n;
+      try {
+        const r = stdUdpRecv(u, Number(cap), false);
+        const data = Buffer.from(r.data, "base64");
+        if (data.length) H.writeMem(buf, data);
+        storeOut(outRead, data.length);
+        storeOut(outAddr, allocUnixAddrB64(r.peerB64));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_unix_datagram_peek_from(h, buf, cap, outRead, outAddr) {
+      const u = udpEntry(h);
+      if (!u || u.kind !== "unix-dgram") return 2n;
+      try {
+        const r = stdUdpRecv(u, Number(cap), true);
+        const data = Buffer.from(r.data, "base64");
+        if (data.length) H.writeMem(buf, data);
+        storeOut(outRead, data.length);
+        storeOut(outAddr, allocUnixAddrB64(r.peerB64));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_unix_datagram_peer_cred(h, outPid, outUid, outGid) {
+      return peerCred(outPid, outUid, outGid);
     },
   });
   function streamOpt(sh, key, v) {
