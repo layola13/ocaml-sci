@@ -55,6 +55,12 @@ exception Emit_error of string
 
 let error fmt = Printf.ksprintf (fun s -> raise (Emit_error s)) fmt
 
+(* unit 22 loop audit accumulator (SA_WASM_AUDIT): per module
+   funcs, segments, back edges, loop headers, single-entry loop
+   candidates, candidate segments, candidates needing forward
+   structuring (forward branch into the loop interior) *)
+let loop_audit = ref (0, 0, 0, 0, 0, 0, 0)
+
 (* ---------- binary encoding ---------- *)
 
 let byte b n = Buffer.add_char b (Char.chr (n land 0xff))
@@ -1718,6 +1724,84 @@ let use_counts (insts : instruction list) =
     insts;
   tbl
 
+(* branch target segments of one instruction (unit 22 audit /
+   structured regions); unknown labels resolve to [] here and
+   error loudly at emission *)
+let branch_targets segment_of_label (inst : instruction) : int list =
+  let seg label =
+    match Hashtbl.find_opt segment_of_label label with
+    | Some i -> [ i ]
+    | None -> []
+  in
+  match inst.body with
+  | Jmp label -> seg label
+  | Br { then_label; else_label; _ } -> seg then_label @ seg else_label
+  | Br_null { null_label; notnull_label; _ } ->
+      seg null_label @ seg notnull_label
+  | _ -> []
+
+(* unit 22 audit: classify loop headers of one function.
+   A header h (target of a branch from segment >= h, extent
+   b = furthest such segment) is a structured-loop candidate
+   when no branch from outside [h,b] targets the interior
+   (h,b] (single entry at h; fallthrough enters h only).
+   Candidates whose interior also has a forward branch to a
+   non-next interior segment need forward structuring too. *)
+let audit_loops segment_of_label segments =
+  let n = Array.length segments in
+  let targets =
+    Array.map
+      (fun seg ->
+         List.concat_map (branch_targets segment_of_label) seg)
+      segments
+  in
+  let back_edges = ref 0 in
+  let extent = Hashtbl.create 8 in
+  Array.iteri
+    (fun i ts ->
+       List.iter
+         (fun t ->
+            if t <= i then begin
+              incr back_edges;
+              let b =
+                match Hashtbl.find_opt extent t with
+                | Some b -> max b i
+                | None -> i
+              in
+              Hashtbl.replace extent t b
+            end)
+         ts)
+    targets;
+  let headers = Hashtbl.length extent in
+  let cand = ref 0 and cand_segs = ref 0 and cand_fwd = ref 0 in
+  Hashtbl.iter
+    (fun h b ->
+       let single_entry = ref true in
+       Array.iteri
+         (fun i ts ->
+            if i < h || i > b then
+              List.iter
+                (fun t -> if t > h && t <= b then single_entry := false)
+                ts)
+         targets;
+       if !single_entry then begin
+         incr cand;
+         cand_segs := !cand_segs + (b - h + 1);
+         let fwd = ref false in
+         for i = h to b do
+           List.iter
+             (fun t ->
+                if t > i + 1 && t <= b then fwd := true)
+             targets.(i)
+         done;
+         if !fwd then incr cand_fwd
+       end)
+    extent;
+  let (f, s, be, hd, c, cs, cf) = !loop_audit in
+  loop_audit :=
+    (f + 1, s + n, be + !back_edges, hd + headers, c + !cand,
+     cs + !cand_segs, cf + !cand_fwd)
+
 (* emit one segment with unit-21 peephole fusion:
    - cmp whose only use is the following br: compare straight
      into the branch condition (no extend/set/get/eqz/eqz)
@@ -1826,6 +1910,8 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   flush ();
   let segments = Array.of_list (List.rev !segments) in
   let n_segments = Array.length segments in
+  if Sys.getenv_opt "SA_WASM_AUDIT" <> None then
+    audit_loops segment_of_label segments;
   let reg_prim = infer_reg_prims lay sig_ insts in
   let regs = collect_regs sig_ insts in
   let local_index = Hashtbl.create 64 in
@@ -2058,6 +2144,7 @@ let emit_stub () : Buffer.t =
 (* ---------- module assembly ---------- *)
 
 let emit_wasm (m : module_) : string =
+  loop_audit := (0, 0, 0, 0, 0, 0, 0);
   let lay = build_layout m in
   let reachable = lay.reachable in
   let returns_owning = compute_returns_owning m lay in
@@ -2369,4 +2456,12 @@ let emit_wasm (m : module_) : string =
       data_segs;
     section out 11 sec
   end;
+  (match Sys.getenv_opt "SA_WASM_AUDIT" with
+   | None -> ()
+   | Some _ ->
+       let (f, s, be, hd, c, cs, cf) = !loop_audit in
+       Printf.eprintf
+         "WASM_LOOP_AUDIT funcs=%d segs=%d back_edges=%d headers=%d \
+          cand=%d cand_segs=%d cand_fwd=%d\n%!"
+         f s be hd c cs cf);
   Buffer.contents out
