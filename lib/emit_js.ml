@@ -25,6 +25,10 @@
      family, the [sa_fmt_*] buffer trio and [_into] forms, the
      [sa_str_*]/[sa_string_*] string surface (utf8/trim/search/build,
      results are fmt handles exactly as in the interpreter),
+     [sa_parse_float] (OCaml [float_of_string] grammar, correctly
+     rounded decimal and hex), [sa_unicode_normalize] (JS
+     [String.normalize], panic 1402 on bad form/UTF-8 as in the
+     interpreter), the [sa_bytes_buffer_*] byte-buffer family,
      [sa_mem_copy]/[sa_mem_free]/[sa_mem_realloc], C
      [malloc]/[free]/[realloc]/[memcpy]/[memmove]/[memset]/[memcmp]/
      [strlen], and [sa_num_*_checked] are provided with interpreter
@@ -606,6 +610,115 @@ function __str_from_code_point(code) {
              (code >= 0xd800 && code <= 0xdfff) ? 0xfffd : code;
   return __fmt_new(__utf8_encode(cp));
 }
+function __hex_float(sign, intPart, fracPart, expPart) {
+  const digits = intPart + fracPart;
+  let m = 0n;
+  for (const ch of digits) m = m * 16n + BigInt(parseInt(ch, 16));
+  if (m === 0n) return sign * 0;
+  let e = (expPart ? parseInt(expPart, 10) : 0) - 4 * fracPart.length;
+  if (!Number.isFinite(e)) return e > 0 ? sign * Infinity : sign * 0;
+  const bits = m.toString(2).length;
+  const mag = bits - 1 + e;
+  if (mag > 1024) return sign * Infinity;
+  if (mag < -1076) return sign * 0;
+  /* Round m * 2^e to the nearest double, ties to even, exactly. */
+  let shift = bits - 53;
+  if (mag < -1022) shift = bits - 53 + (-1022 - mag);
+  let kept, sticky = false;
+  if (shift > 0) {
+    const dropped = m & ((1n << BigInt(shift)) - 1n);
+    kept = m >> BigInt(shift);
+    const half = 1n << BigInt(shift - 1);
+    sticky = dropped > half || (dropped === half && (kept & 1n) === 1n);
+    if (sticky) kept += 1n;
+    e += shift;
+  } else {
+    kept = m << BigInt(-shift);
+    e += shift;
+  }
+  return sign * Number(kept) * 2 ** e;
+}
+function __parse_float(ptr, len) {
+  try {
+    const bytes = __bytes(ptr, len);
+    let s = "";
+    for (const b of bytes) {
+      if (b >= 0x80) return 0;
+      s += String.fromCharCode(b);
+    }
+    s = s.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "").replace(/_/g, "");
+    let m = /^([+-]?)(inf|infinity)$/i.exec(s);
+    if (m) return (m[1] === "-" ? -1 : 1) * Infinity;
+    m = /^([+-]?)nan(\([0-9a-zA-Z]*\))?$/i.exec(s);
+    if (m) return m[1] === "-" ? -NaN : NaN;
+    m = /^([+-]?)0[xX](?:([0-9a-fA-F]+)(?:\.([0-9a-fA-F]*))?|\.([0-9a-fA-F]+))(?:[pP]([+-]?[0-9]+))?$/.exec(s);
+    if (m) {
+      const sign = m[1] === "-" ? -1 : 1;
+      return __hex_float(sign, m[2] || "", m[3] !== undefined ? m[3] : (m[4] || ""), m[5]);
+    }
+    if (/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(s))
+      return Number(s);
+    return 0;
+  } catch (e) { return 0; }
+}
+function __unicode_normalize(ptr, len, form, out, cap) {
+  len = Math.trunc(len);
+  if (len <= 0) return 0;
+  const bytes = __bytes(ptr, len);
+  form = Math.trunc(form);
+  if (form < 0 || form > 3)
+    __panic(1402, "sa_unicode_normalize: invalid form code");
+  let s;
+  try {
+    s = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (e) {
+    __panic(1402, "sa_unicode_normalize: invalid UTF-8 input");
+  }
+  const encoded = __encoder.encode(
+    s.normalize(["NFC", "NFD", "NFKC", "NFKD"][form]));
+  if (Math.trunc(cap) >= encoded.length && Math.trunc(out) !== 0)
+    __mem.set(encoded, Math.trunc(out));
+  return encoded.length;
+}
+const __bytes_buffers = new Map();
+let __bytes_next = 1;
+function __bytes_buffer_new() {
+  const h = __bytes_next++;
+  __bytes_buffers.set(h, new Uint8Array(0));
+  return h;
+}
+function __bytes_buffer_append(h, ptr, len) {
+  const cur = __bytes_buffers.get(Math.trunc(h));
+  if (cur === undefined) return 2;
+  try {
+    __bytes_buffers.set(Math.trunc(h),
+                        __concat_bytes([cur, __bytes(ptr, len)]));
+    return 0;
+  } catch (e) { return 1; }
+}
+function __bytes_buffer_append_byte(h, b) {
+  const cur = __bytes_buffers.get(Math.trunc(h));
+  if (cur === undefined) return 2;
+  __bytes_buffers.set(Math.trunc(h),
+                      __concat_bytes([cur, new Uint8Array([Math.trunc(b) & 0xff])]));
+  return 0;
+}
+function __bytes_buffer_data(h) {
+  const cur = __bytes_buffers.get(Math.trunc(h));
+  return cur && cur.length > 0 ? __intern(cur) : 0;
+}
+function __bytes_buffer_len(h) {
+  const cur = __bytes_buffers.get(Math.trunc(h));
+  return cur ? cur.length : 0;
+}
+function __bytes_buffer_clear(h) {
+  if (!__bytes_buffers.has(Math.trunc(h))) return 2;
+  __bytes_buffers.set(Math.trunc(h), new Uint8Array(0));
+  return 0;
+}
+function __bytes_buffer_free(h) {
+  return __bytes_buffers.delete(Math.trunc(h)) ? 0 : 2;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -986,14 +1099,38 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__str_replace(%s, %s, %s, %s, %s, %s, %s !== 0)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_parse_float" ->
+           assign (Printf.sprintf "__parse_float(%s, %s)" (arg 0) (arg 1))
+       | "sa_unicode_normalize" ->
+           assign
+             (Printf.sprintf "__unicode_normalize(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_bytes_buffer_new" -> assign "__bytes_buffer_new()"
+       | "sa_bytes_buffer_append" ->
+           assign
+             (Printf.sprintf "__bytes_buffer_append(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_bytes_buffer_append_byte" ->
+           assign
+             (Printf.sprintf "__bytes_buffer_append_byte(%s, %s)" (arg 0)
+                (arg 1))
+       | "sa_bytes_buffer_data" ->
+           assign (Printf.sprintf "__bytes_buffer_data(%s)" (arg 0))
+       | "sa_bytes_buffer_len" ->
+           assign (Printf.sprintf "__bytes_buffer_len(%s)" (arg 0))
+       | "sa_bytes_buffer_clear" ->
+           assign (Printf.sprintf "__bytes_buffer_clear(%s)" (arg 0))
+       | "sa_bytes_buffer_free" ->
+           assign (Printf.sprintf "__bytes_buffer_free(%s)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
              (js_string
                 ("sa-js: unsupported extern '" ^ other
                  ^ "' (js provides print/exit/argv, sa_math_*, sa_fmt_*, \
-                    sa_str_*/sa_string_*, sa_mem_*, malloc/memcpy family, \
-                    sa_num_*_checked)")))
+                    sa_str_*/sa_string_*, sa_parse_float, \
+                    sa_unicode_normalize, sa_bytes_buffer_*, sa_mem_*, \
+                    malloc/memcpy family, sa_num_*_checked)")))
 
 (* One instruction -> JS statement(s).  [jump] maps a label to the
    block index assignment; terminators return [true]. *)

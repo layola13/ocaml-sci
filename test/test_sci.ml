@@ -23931,6 +23931,149 @@ let test_js_e2e () =
              "@emit_h(^h: u64) -> i64:\nL_E:\n    p = call @sa_fmt_buffer_data(h)\n    n = call @sa_fmt_buffer_len(h)\n    call @sa_print_bytes(&p, n)\n    call @sa_print_bytes(&NL, 1)\n    r = call @sa_fmt_buffer_free(^h)\n    !p\n    !n\n    return r\n\
               @emit_i(v: i64) -> i64:\nL_E:\n    h = call @sa_fmt_i64(v, 10)\n    r = call @emit_h(^h)\n    !v\n    return r\n\
               @main() -> i32:\nL_E:\n    h = call @sa_string_concat(&FOO, 3, &BAR, 3)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_to_lower_ascii(&MIX, 4)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_to_upper_ascii(&MIX2, 4)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_repeat(&AB, 2, 3)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_repeat(&AB, 2, 0)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_pad_start(&SEVEN, 1, 5, &ZERO, 1)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_pad_end(&SEVEN, 1, 5, &AB, 2)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_pad_start(&HELLO, 5, 2, &ZERO, 1)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_replace(&AAA, 3, &A1, 1, &B1, 1, 0)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_replace(&AAA, 3, &A1, 1, &B1, 1, 1)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_replace(&AB, 2, &EMPTY, 0, &DASH, 1, 1)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_replace(&AB, 2, &EMPTY, 0, &DASH, 1, 0)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_from_char_code(321)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_from_code_point(20013)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_from_code_point(55296)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_from_code_point(-1)\n    r = call @emit_h(^h)\n    !r\n    h = call @sa_string_from_bytes(&RAW, 3)\n    r = call @emit_h(^h)\n    !r\n    v = call @sa_string_code_point_at(&HELLO, 5, 1)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_string_code_point_at(&HELLO, 5, 99)\n    r = call @emit_i(v)\n    !r\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n");
+        ("parse_float",
+         "@extern sa_parse_float(s: ptr, len: u64) -> f64\n\
+          @extern sa_fmt_f64_shortest(v: f64) -> u64\n\
+          @extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n\
+          @extern sa_fmt_buffer_len(buffer: u64) -> u64\n\
+          @extern sa_fmt_buffer_free(^buffer: u64) -> i32\n\
+          @const P0 = utf8:\"1_000.5\"\n\
+          @const P1 = utf8:\"0x1.8p1\"\n\
+          @const P2 = utf8:\"0x10\"\n\
+          @const P3 = utf8:\"inf\"\n\
+          @const P4 = utf8:\"-infinity\"\n\
+          @const P5 = utf8:\"nan\"\n\
+          @const P6 = utf8:\"abc\"\n\
+          @const P7 = utf8:\"1e\"\n\
+          @const P8 = utf8:\".5\"\n\
+          @const P9 = utf8:\"1.\"\n\
+          @const P10 = utf8:\" 2.5 \"\n\
+          @const P11 = utf8:\"0b101\"\n\
+          @const P12 = utf8:\"1e999\"\n\
+          @const P13 = utf8:\"5e-324\"\n\
+          @const P14 = utf8:\"0.30000000000000004\"\n\
+          @const P15 = utf8:\"-0\"\n\
+          @const P16 = utf8:\"0x1p-1074\"\n\
+          @const P17 = utf8:\"0x1.fffffffffffffp1023\"\n\
+          @const P18 = utf8:\"0x1p1024\"\n\
+          @const P19 = utf8:\"2.2250738585072014e-308\"\n\
+          @const P20 = utf8:\"0x1.8p-1074\"\n\
+          @const P21 = utf8:\"0x1p-1075\"\n\
+          @const P22 = utf8:\"+.5e2\"\n\
+          @const P23 = utf8:\"nan(123)\"\n\
+          @const P24 = utf8:\"1_2.3_4e5_6\"\n\
+          @const P25 = utf8:\"0x1.00000000000008p0\"\n\
+          @const P26 = utf8:\"0x1.0000000000001p0\"\n\
+          @const NL = utf8:\"\\n\"\n"
+         ^ prog
+             "@emit_h(^h: u64) -> i64:\nL_E:\n    p = call @sa_fmt_buffer_data(h)\n    n = call @sa_fmt_buffer_len(h)\n    call @sa_print_bytes(&p, n)\n    call @sa_print_bytes(&NL, 1)\n    r = call @sa_fmt_buffer_free(^h)\n    !p\n    !n\n    return r\n\
+              @emit_f(v: f64) -> i64:\nL_E:\n    h = call @sa_fmt_f64_shortest(v)\n    r = call @emit_h(^h)\n    !v\n    return r\n\
+              @main() -> i32:\n\
+L_E:\n\
+    v = call @sa_parse_float(&P0, 7)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P1, 7)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P2, 4)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P3, 3)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P4, 9)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P5, 3)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P6, 3)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P7, 2)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P8, 2)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P9, 2)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P10, 5)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P11, 5)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P12, 5)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P13, 6)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P14, 19)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P15, 2)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P16, 9)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P17, 22)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P18, 8)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P19, 23)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P20, 11)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P21, 9)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P22, 5)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P23, 8)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P24, 11)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P25, 20)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    v = call @sa_parse_float(&P26, 19)\n\
+    r = call @emit_f(v)\n\
+    !r\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+");
+        ("unicode_norm", unicode_src);
+        ("bytes_buffer",
+         "@extern sa_bytes_buffer_new() -> u64\n\
+          @extern sa_bytes_buffer_append(h: u64, s: ptr, len: u64) -> i64\n\
+          @extern sa_bytes_buffer_append_byte(h: u64, b: i64) -> i64\n\
+          @extern sa_bytes_buffer_data(h: u64) -> &ptr\n\
+          @extern sa_bytes_buffer_len(h: u64) -> u64\n\
+          @extern sa_bytes_buffer_clear(h: u64) -> i64\n\
+          @extern sa_bytes_buffer_free(h: u64) -> i64\n\
+          @extern sa_fmt_i64(v: i64, base: i64) -> u64\n\
+          @extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n\
+          @extern sa_fmt_buffer_len(buffer: u64) -> u64\n\
+          @extern sa_fmt_buffer_free(^buffer: u64) -> i32\n\
+          @const HELLO = utf8:\"hello\"\n\
+          @const WORLD = utf8:\" world\"\n\
+          @const NL = utf8:\"\\n\"\n"
+         ^ prog
+             "@emit_h(^h: u64) -> i64:\nL_E:\n    p = call @sa_fmt_buffer_data(h)\n    n = call @sa_fmt_buffer_len(h)\n    call @sa_print_bytes(&p, n)\n    call @sa_print_bytes(&NL, 1)\n    r = call @sa_fmt_buffer_free(^h)\n    !p\n    !n\n    return r\n\
+              @emit_i(v: i64) -> i64:\nL_E:\n    h = call @sa_fmt_i64(v, 10)\n    r = call @emit_h(^h)\n    !v\n    return r\n\
+              @main() -> i32:\nL_E:\n    b = call @sa_bytes_buffer_new()\n    v = call @sa_bytes_buffer_len(b)\n    r = call @emit_i(v)\n    !r\n    p = call @sa_bytes_buffer_data(b)\n    v = eq p, 0\n    r = call @emit_i(v)\n    !r\n    !p\n    v = call @sa_bytes_buffer_append(b, &HELLO, 5)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_append(b, &WORLD, 6)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_append_byte(b, 33)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_append_byte(b, 321)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_len(b)\n    r = call @emit_i(v)\n    !r\n    p = call @sa_bytes_buffer_data(b)\n    call @sa_print_bytes(&p, 13)\n    call @sa_print_bytes(&NL, 1)\n    !p\n    v = call @sa_bytes_buffer_clear(b)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_len(b)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_append(b, &HELLO, 5)\n    r = call @emit_i(v)\n    !r\n    p = call @sa_bytes_buffer_data(b)\n    call @sa_print_bytes(&p, 5)\n    call @sa_print_bytes(&NL, 1)\n    !p\n    v = call @sa_bytes_buffer_append(999, &HELLO, 5)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_append_byte(999, 65)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_len(999)\n    r = call @emit_i(v)\n    !r\n    p = call @sa_bytes_buffer_data(999)\n    v = eq p, 0\n    r = call @emit_i(v)\n    !r\n    !p\n    v = call @sa_bytes_buffer_clear(999)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_free(999)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_free(b)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_free(b)\n    r = call @emit_i(v)\n    !r\n    !b\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n");
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
