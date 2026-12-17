@@ -1,0 +1,21 @@
+@main() -> i32:
+entry:
+    region = stack_alloc 16
+    store region+0, -21.75 as f64
+    store region+8, 9223372036854777856.0 as f64
+    value = load region+0 as f64
+    signed = value as i64
+    signed_ok = eq signed, -21
+    rounded = signed as f64
+    roundtrip_ok = fcmp_eq rounded, -21.0
+    value = load region+8 as f64
+    high = value as u64
+    low = 17.875 as u64
+    !region
+    high_ok = eq high, 0x8000000000000800
+    low_ok = eq low, 17
+    a = and signed_ok, roundtrip_ok
+    b = and high_ok, low_ok
+    all_ok = and a, b
+    status = sub 1, all_ok
+    return status

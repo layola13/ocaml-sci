@@ -703,6 +703,27 @@ let emit_op ctx ?lhs_at_use dst op a b c target_ty =
        emit_error
          (Printf.sprintf "op '%s' is not supported by the asm emitter" (op_kind_name op)))
 
+(* Truncating conversion for a binary64 operand and an unsigned
+   destination. Above the signed range, convert the distance from
+   2^63 and restore its high bit, as the native SA lowering does. *)
+let emit_f64_as_u64 ctx dst src =
+  let small = fresh_label ctx "as_u64_small" in
+  let done_ = fresh_label ctx "as_u64_done" in
+  load_op ctx "rax" src;
+  emit ctx "    movq xmm0, rax";
+  emit ctx "    mov rax, 0x43e0000000000000";
+  emit ctx "    movq xmm1, rax";
+  emit ctx "    ucomisd xmm0, xmm1";
+  emit ctx (Printf.sprintf "    jb %s" small);
+  emit ctx "    subsd xmm0, xmm1";
+  emit ctx "    cvttsd2si rax, xmm0";
+  emit ctx "    bts rax, 63";
+  emit ctx (Printf.sprintf "    jmp %s" done_);
+  emit ctx (Printf.sprintf "%s:" small);
+  emit ctx "    cvttsd2si rax, xmm0";
+  emit ctx (Printf.sprintf "%s:" done_);
+  store_op ctx "rax" dst
+
 let arg_regs = [| "rdi"; "rsi"; "rdx"; "rcx"; "r8"; "r9" |]
 
 let emit_push_stack_args ctx args =
@@ -923,7 +944,7 @@ let emit_function asm_calls m fsig texts =
       (string, [ `Direct of prim_type | `Local of prim_type | `Physical of prim_type ]) Hashtbl.t =
     Hashtbl.create 4
   in
-  let ordered_f64_casts = Hashtbl.create 4 in
+  let ordered_numeric_casts = Hashtbl.create 4 in
   let jump_widths = Hashtbl.create 4 in
   (* A direct, ordinary i64 leaf whose body only uses scalar frame slots
      cannot change another slot in its caller. A signature by itself, an
@@ -1060,23 +1081,24 @@ let emit_function asm_calls m fsig texts =
            last textual binding cannot authorize a numeric conversion. *)
         let source_width = match src with
           | Reg r -> Hashtbl.find_opt block_widths r
+          | Float_lit _ -> Some (`Physical F64)
           | _ -> None
         in
         let cast =
-          if m.insts.(i).asm_value_cast = Some F64 then
-            match source_width with
-            | Some (`Direct (I8 | I16 | I32 | I64) |
-                    `Physical (I8 | I16 | I32 | I64)) -> Some Op_sitofp
-            | Some (`Direct (U8 | U16 | U32 | U64) |
-                    `Physical (U8 | U16 | U32 | U64)) -> Some Op_uitofp
-            | _ -> None
-          else None
+          match m.insts.(i).asm_value_cast, source_width with
+          | Some F64, Some (`Direct (I8 | I16 | I32 | I64) |
+                           `Physical (I8 | I16 | I32 | I64)) -> Some (`Op Op_sitofp, F64)
+          | Some F64, Some (`Direct (U8 | U16 | U32 | U64) |
+                           `Physical (U8 | U16 | U32 | U64)) -> Some (`Op Op_uitofp, F64)
+          | Some I64, Some (`Physical F64) -> Some (`Op Op_fptosi, I64)
+          | Some U64, Some (`Physical F64) -> Some (`F64_to_u64, U64)
+          | _ -> None
         in
         (match cast with
-         | Some op ->
-             Hashtbl.replace ordered_f64_casts i op;
-             set_ty dst F64;
-             Hashtbl.replace block_widths dst (`Physical F64)
+         | Some (lowering, result_ty) ->
+             Hashtbl.replace ordered_numeric_casts i (lowering, result_ty);
+             set_ty dst result_ty;
+             Hashtbl.replace block_widths dst (`Physical result_ty)
          | None ->
              set_ty dst (value_ty_of src);
              (match source_width with
@@ -1154,6 +1176,8 @@ let emit_function asm_calls m fsig texts =
          | Op_trunc, Some ty when is_integer ty -> Hashtbl.replace block_widths dst (`Direct ty)
          (* The explicitly converted layout is known in this block only. *)
          | Op_fptrunc, Some F32 -> Hashtbl.replace block_widths dst (`Local F32)
+         | (Op_sitofp | Op_uitofp), Some F64 ->
+             Hashtbl.replace block_widths dst (`Physical F64)
          | Op_fptosi, Some I32 -> Hashtbl.replace block_widths dst (`Local I32)
          | Op_fpext, Some F64 ->
              (match a with
@@ -1384,8 +1408,9 @@ let emit_function asm_calls m fsig texts =
          store_op ctx "rax" dst
      | Move_inst _ | Release _ -> ()
      | Assign { dst; src } ->
-         (match Hashtbl.find_opt ordered_f64_casts i with
-          | Some op -> emit_op ctx dst op src None None (Some F64)
+         (match Hashtbl.find_opt ordered_numeric_casts i with
+          | Some (`Op op, ty) -> emit_op ctx dst op src None None (Some ty)
+          | Some (`F64_to_u64, _) -> emit_f64_as_u64 ctx dst src
           | None ->
               load_op ctx "rax" src;
               store_op ctx "rax" dst)

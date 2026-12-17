@@ -1565,6 +1565,10 @@ let classify_assignment ctx ln lhs rhs =
           | [ _; "as"; "f64" ], Reg _ when ctx.asm_text ->
               (* It is still an assignment for ownership checking. *)
               append_inst ~asm_value_cast:F64 ctx ln (Assign { dst; src }) ln.text
+          | [ _; "as"; (("i64" | "u64") as target) ], (Reg _ | Float_lit _)
+            when ctx.asm_text ->
+              let ty = if target = "i64" then I64 else U64 in
+              append_inst ~asm_value_cast:ty ctx ln (Assign { dst; src }) ln.text
           | _ -> append_inst ctx ln (Assign { dst; src }) ln.text))
 
 let classify_direct ctx ln t =

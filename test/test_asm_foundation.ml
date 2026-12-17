@@ -1709,6 +1709,19 @@ let native_f64_register_cast () =
      List.length (List.filter (String.equal "addsd xmm0, xmm0") lines) <> 1 then
     failwith "local signed and unsigned loads must select their conversion; an unknown carrier must not"
 
+let native_f64_to_integer_cast () =
+  let path = "test/fixtures/native_f64_to_integer_cast/main.sa" in
+  let portable = Flattener.parse_file path in
+  let m = Flattener.parse_file ~asm_text:true path in
+  let _, proof = Compile.verify_asm m in
+  if Array.exists (fun i -> i.Syntax.asm_value_cast <> None) portable.Syntax.insts then
+    failwith "native numeric casts must not alter non-ASM parsing";
+  let lines = Emit_asm.emit_asm ~asm_calls:proof m |> String.split_on_char '\n' |> List.map String.trim in
+  if List.length (List.filter (String.equal "bts rax, 63") lines) <> 2 ||
+     List.length (List.filter (String.equal "cvttsd2si rax, xmm0") lines) <> 5 ||
+     List.length (List.filter (String.equal "cvtsi2sd xmm0, rax") lines) <> 1 then
+    failwith "f64 assignment casts must truncate and preserve the full unsigned range"
+
 let decimal_exponent_in_mixed_call () =
   let source price = {|#def e1 = 2
 @remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
@@ -2824,6 +2837,7 @@ let () =
     | [_; "native-float-relations"] -> ("native-float-relations", native_float_relations)
     | [_; "native-f64-literal-cast"] -> ("native-f64-literal-cast", native_f64_literal_cast)
     | [_; "native-f64-register-cast"] -> ("native-f64-register-cast", native_f64_register_cast)
+    | [_; "native-f64-to-integer-cast"] -> ("native-f64-to-integer-cast", native_f64_to_integer_cast)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "signed-to-f32-rounds-at-conversion"] ->
