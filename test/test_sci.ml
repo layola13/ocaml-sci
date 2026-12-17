@@ -11567,6 +11567,503 @@ L_BAD:
     return 1
 |}
 
+let unixaddr_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const P0 = utf8:"/tmp/sa.sock"
+@const A0 = utf8:"sa-abs"
+@const EMPTY = utf8:""
+@const NULP = hex:\x2f\x74\x00\x62
+@const LONGP = utf8:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@extern sa_std_net_unix_addr_from_pathname(&path: ptr, path_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(&name: ptr, name_len: u64, &out_handle: ptr) -> i32
+@extern sa_net_unix_addr_kind(addr: u64) -> u32
+@extern sa_net_unix_addr_is_unnamed(addr: u64) -> u32
+@extern sa_net_unix_addr_path_ptr(addr: u64) -> &ptr
+@extern sa_net_unix_addr_path_len(addr: u64) -> u64
+@extern sa_net_unix_addr_abstract_ptr(addr: u64) -> &ptr
+@extern sa_net_unix_addr_abstract_len(addr: u64) -> u64
+@extern sa_net_unix_addr_free(addr: u64) -> i32!
+@extern sa_net_addr_port(addr: u64) -> u32
+@extern sa_std_last_error() -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    ok = ne v, 0
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    ah = alloc 8
+    np = 0 as ptr
+    v = call @sa_net_unix_addr_kind(0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_is_unnamed(0)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_ptr(0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_len(0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_ptr(0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_len(0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_kind(999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_is_unnamed(-1)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    t1 = call @sa_net_unix_addr_free(999)
+    v = load t1+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t1+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_port(999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_kind(999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    store ah+0, 777 as i64
+    v = call @sa_std_net_unix_addr_from_pathname(&P0, 12, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000000)
+    cnt = add cnt, c
+    !c
+    h0 = load ah+0 as i64
+    v = call @sa_net_unix_addr_kind(h0)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_is_unnamed(h0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_len(h0)
+    c = call @chk(v, 12)
+    cnt = add cnt, c
+    !c
+    pp = call @sa_net_unix_addr_path_ptr(h0)
+    v = pp
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pp, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pp, 1, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pp, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pp, 5, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pp, 11, 107)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_ptr(h0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_len(h0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_unix_addr_from_abstract_name(&A0, 6, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000001)
+    cnt = add cnt, c
+    !c
+    h1 = load ah+0 as i64
+    v = call @sa_net_unix_addr_kind(h1)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_is_unnamed(h1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_len(h1)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    pa = call @sa_net_unix_addr_abstract_ptr(h1)
+    v = pa
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pa, 0, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pa, 2, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pa, 5, 115)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_ptr(h1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_len(h1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_unix_addr_from_pathname(&EMPTY, 0, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000002)
+    cnt = add cnt, c
+    !c
+    h2 = load ah+0 as i64
+    v = call @sa_net_unix_addr_kind(h2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_is_unnamed(h2)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_ptr(h2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_len(h2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_ptr(h2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_len(h2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_unix_addr_from_abstract_name(&EMPTY, 0, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000003)
+    cnt = add cnt, c
+    !c
+    h3 = load ah+0 as i64
+    v = call @sa_net_unix_addr_kind(h3)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_is_unnamed(h3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_len(h3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_ptr(h3)
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_ptr(h3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_len(h3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_unix_addr_from_pathname(&P0, -1, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000004)
+    cnt = add cnt, c
+    !c
+    h4 = load ah+0 as i64
+    v = call @sa_net_unix_addr_kind(h4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_is_unnamed(h4)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_unix_addr_from_abstract_name(&A0, -5, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000005)
+    cnt = add cnt, c
+    !c
+    h5 = load ah+0 as i64
+    v = call @sa_net_unix_addr_kind(h5)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_len(h5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store ah+0, 777 as i64
+    v = call @sa_std_net_unix_addr_from_pathname(&np, 3, &ah)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store ah+0, 777 as i64
+    v = call @sa_std_net_unix_addr_from_abstract_name(&np, 1, &ah)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_unix_addr_from_pathname(&np, 0, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000006)
+    cnt = add cnt, c
+    !c
+    h6 = load ah+0 as i64
+    v = call @sa_net_unix_addr_kind(h6)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_is_unnamed(h6)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_unix_addr_from_pathname(&NULP, 4, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000007)
+    cnt = add cnt, c
+    !c
+    h7 = load ah+0 as i64
+    v = call @sa_net_unix_addr_kind(h7)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_len(h7)
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    pn = call @sa_net_unix_addr_path_ptr(h7)
+    c = call @chkb(&pn, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pn, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pn, 3, 98)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_unix_addr_from_pathname(&P0, 4, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000008)
+    cnt = add cnt, c
+    !c
+    h8 = load ah+0 as i64
+    v = call @sa_net_unix_addr_path_len(h8)
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    pt = call @sa_net_unix_addr_path_ptr(h8)
+    c = call @chkb(&pt, 3, 112)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_unix_addr_from_pathname(&LONGP, 200, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000009)
+    cnt = add cnt, c
+    !c
+    h9 = load ah+0 as i64
+    v = call @sa_net_unix_addr_kind(h9)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_len(h9)
+    c = call @chk(v, 200)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_unix_addr_from_abstract_name(&LONGP, 200, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000010)
+    cnt = add cnt, c
+    !c
+    h10 = load ah+0 as i64
+    v = call @sa_net_unix_addr_kind(h10)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_len(h10)
+    c = call @chk(v, 200)
+    cnt = add cnt, c
+    !c
+    t2 = call @sa_net_unix_addr_free(h0)
+    v = load t2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t2+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_kind(h0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_is_unnamed(h0)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_ptr(h0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_path_len(h0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    t3 = call @sa_net_unix_addr_free(h0)
+    v = load t3+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t3+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_kind(h1)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_len(h1)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    t4 = call @sa_net_unix_addr_free(h1)
+    v = load t4+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t4+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !t1
+    !t2
+    !t3
+    !t4
+    !ah
+    done = eq cnt, 104
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+
 let proc_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const TRUEB = utf8:"true"
@@ -47133,6 +47630,20 @@ L_N:\n\
         ("ipscope", scope_src);
         ("netbogus", bogus_src);
         ("netaddr", netaddr_src);
+        (* net unix address handles: pathname/abstract/
+           unnamed producers from the shared 1000000 counter
+           (empty pathname kind 0, empty abstract kind 2
+           with len 0 and a nonzero ptr, negative lengths
+           reading empty, null name positive length 6 with
+           the out slot zeroed and no handle consumed, null
+           zero-length unnamed, embedded-NUL pathname bytes
+           kept whole, overlong 200-byte names accepted),
+           kind/is_unnamed/path/abstract getters with
+           unknown handles kind 0 / is_unnamed 1 / null /
+           0, free fallible pair [0,0]/[2,0] with getters
+           unknown after free and double free 2, none of
+           the family touching sa_std_last_error; exact *)
+        ("unixaddr", unixaddr_src);
         (* process core: unknown-handle 2s with slots
            untouched or zeroed per name, spawn true/false/
            sleep/sh with handles from the shared 1000000
@@ -52138,6 +52649,29 @@ L_N:\n\
          (Printf.sprintf "codes=%d,%d,%d,%d,%d" c1 c2 c3 c4 c5)
      with Emit_js.Emit_error msg ->
        report "js proc panics" false ("emit: " ^ msg));
+    (* a null out slot in the unix addr producers throws
+       like the interpreter's store-to-non-pointer error
+       (the slot is zeroed before the name is read) *)
+    (try
+       let hdr =
+         "@extern sa_std_net_unix_addr_from_pathname(&path: ptr, path_len: u64, &out_handle: ptr) -> i32\n\
+          @extern sa_std_net_unix_addr_from_abstract_name(&name: ptr, name_len: u64, &out_handle: ptr) -> i32\n\
+          @const P0 = utf8:\"/tmp/sa.sock\"\n"
+       in
+       let path_src =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    np = 0 as ptr\n    st = call @sa_std_net_unix_addr_from_pathname(&P0, 12, &np)\n    !st\n    !np\n    return 0\n"
+       in
+       let abs_src =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    np = 0 as ptr\n    st = call @sa_std_net_unix_addr_from_abstract_name(&P0, 12, &np)\n    !st\n    !np\n    return 0\n"
+       in
+       let (c1, _) = run_node "unixpathnull" path_src `Esm in
+       let (c2, _) = run_node "unixabsnull" abs_src `Esm in
+       report "js unixaddr panics" (c1 <> 0 && c2 <> 0)
+         (Printf.sprintf "codes=%d,%d" c1 c2)
+     with Emit_js.Emit_error msg ->
+       report "js unixaddr panics" false ("emit: " ^ msg));
     (* unknown extern fails loudly at run time, never silently *)
     (try
        let src =

@@ -586,7 +586,23 @@
      1 with the out slot zeroed first, unresolvable 6,
      list next storing has/handle and 0/0 when exhausted,
      list free always 0, an empty host resolving as the
-     local host; without python3 a non-literal name is 6);
+     local host; without python3 a non-literal name is 6),
+     the net unix address handles
+     ([sa_net_unix_addr_kind]/[sa_net_unix_addr_is_unnamed]/
+     [sa_net_unix_addr_path_ptr]/[sa_net_unix_addr_path_len]/
+     [sa_net_unix_addr_abstract_ptr]/
+     [sa_net_unix_addr_abstract_len]/
+     [sa_net_unix_addr_free] as a native fallible pair, plus
+     the [sa_std_net_unix_addr_from_pathname]/
+     [sa_std_net_unix_addr_from_abstract_name] producers:
+     handles from the shared 1000000 counter, kind 0
+     unnamed (empty pathname) / 1 pathname / 2 abstract
+     with the name bytes as given, producers zeroing the
+     out slot before reading the name, null name with
+     positive length 6, negative length reading empty,
+     unknown handles kind 0 / is_unnamed 1 / null ptr /
+     len 0, free [0,0] known and [2,0] unknown, none of
+     the family touching [sa_std_last_error]);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -13325,6 +13341,54 @@ function __net_addr_list_free(lh) {
   __net_addr_lists.delete(Math.trunc(lh));
   return 0;
 }
+/* Net unix address handles (sa_net_unix_addr_* plus the
+   sa_std_net_unix_addr_from_pathname/from_abstract_name
+   producers), mirroring the interpreter: handles from the
+   shared 1000000 counter, kind 0 unnamed (empty pathname),
+   1 pathname, 2 abstract (the name bytes as given, without
+   the leading NUL the sockaddr form adds); the producers
+   zero the out slot before reading the name bytes, a null
+   name pointer with positive length is 6, a negative
+   length reads as empty; unknown handles report kind 0 /
+   is_unnamed 1 / null ptr / len 0, free is a native
+   fallible pair ([0,0] known, [2,0] unknown), and none of
+   the family touches sa_std_last_error. */
+const __net_unix_addrs = new Map();
+function __net_unix_from(ptr, len, out, abstract) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  ptr = Math.trunc(ptr);
+  len = Math.trunc(len);
+  if (ptr === 0 && len > 0) return 6;
+  let bytes;
+  try { bytes = __bytes(ptr, len); }
+  catch (e) { return 6; }
+  const kind = abstract ? 2 : (bytes.length === 0 ? 0 : 1);
+  const h = __fs_next++;
+  __net_unix_addrs.set(h, { kind: kind, bytes: bytes });
+  __store(out, "u64", h);
+  return 0;
+}
+function __net_unix_kind(h) {
+  const e = __net_unix_addrs.get(Math.trunc(h));
+  return e ? e.kind : 0;
+}
+function __net_unix_is_unnamed(h) {
+  const e = __net_unix_addrs.get(Math.trunc(h));
+  return !e || e.kind === 0 ? 1 : 0;
+}
+function __net_unix_ptr(h, kind) {
+  const e = __net_unix_addrs.get(Math.trunc(h));
+  return e && e.kind === kind ? __intern(e.bytes) : 0;
+}
+function __net_unix_len(h, kind) {
+  const e = __net_unix_addrs.get(Math.trunc(h));
+  return e && e.kind === kind ? e.bytes.length : 0;
+}
+function __net_unix_free(h) {
+  return __net_unix_addrs.delete(Math.trunc(h)) ? [0, 0] : [2, 0];
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -13481,6 +13545,7 @@ let call_js ctx dst func args =
     || func = "sa_fs_read_dir_json" || func = "sa_fs_read_dir_entries"
     || func = "sa_test_fallible_i32_value"
     || func = "sa_net_addr_free"
+    || func = "sa_net_unix_addr_free"
   in
   let declared_fallible =
     match find_sig ctx.m func with
@@ -15800,6 +15865,28 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__net_addr_list_reset(%s)" (arg 0))
        | "sa_std_net_addr_list_free" ->
            assign (Printf.sprintf "__net_addr_list_free(%s)" (arg 0))
+       | "sa_std_net_unix_addr_from_pathname" ->
+           assign
+             (Printf.sprintf "__net_unix_from(%s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_net_unix_addr_from_abstract_name" ->
+           assign
+             (Printf.sprintf "__net_unix_from(%s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_unix_addr_kind" ->
+           assign (Printf.sprintf "__net_unix_kind(%s)" (arg 0))
+       | "sa_net_unix_addr_is_unnamed" ->
+           assign (Printf.sprintf "__net_unix_is_unnamed(%s)" (arg 0))
+       | "sa_net_unix_addr_path_ptr" ->
+           assign (Printf.sprintf "__net_unix_ptr(%s, 1)" (arg 0))
+       | "sa_net_unix_addr_path_len" ->
+           assign (Printf.sprintf "__net_unix_len(%s, 1)" (arg 0))
+       | "sa_net_unix_addr_abstract_ptr" ->
+           assign (Printf.sprintf "__net_unix_ptr(%s, 2)" (arg 0))
+       | "sa_net_unix_addr_abstract_len" ->
+           assign (Printf.sprintf "__net_unix_len(%s, 2)" (arg 0))
+       | "sa_net_unix_addr_free" ->
+           assign (Printf.sprintf "__net_unix_free(%s)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -15838,7 +15925,9 @@ let call_js ctx dst func args =
                     ui_username/sa_pty_*/sa_net_ipv4_*/\
                     sa_net_ipv6_*/sa_net_socket_addr_*/\
                     sa_net_addr_*/sa_std_net_addr_*/\
-                    sa_std_net_to_socket_addr_*, \
+                    sa_std_net_to_socket_addr_*/\
+                    sa_net_unix_addr_*/\
+                    sa_std_net_unix_addr_from_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
