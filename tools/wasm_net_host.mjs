@@ -4558,5 +4558,197 @@ export function makeNetEnv(H) {
     if (a[3] < 0n) return -22n;
     return -22n;
   }
+  // ---- netx reactor surface (unit 10e; interp sa_netx_*) ----
+  const netx = { init: false, capacity: 0, reactors: 0, listener: null,
+                 listened: false, slots: new Map(), queue: [], nextSlot: 1 };
+  const netxClassify = (slot, data) => {
+    const lower = data.toString("latin1").toLowerCase();
+    const isHttp = ["GET ", "POST ", "PUT ", "DELETE ", "HEAD ",
+                    "OPTIONS ", "PATCH "]
+      .some((m) => data.subarray(0, m.length).toString("latin1") === m);
+    if (slot.proto === 2) {
+      if (data.length >= 2) {
+        const b1 = data[1];
+        const masked = (b1 & 0x80) !== 0;
+        const len0 = b1 & 0x7f;
+        let plen, hdr;
+        if (len0 < 126) { plen = len0; hdr = 2; }
+        else if (len0 === 126 && data.length >= 4) {
+          plen = (data[2] << 8) | data[3]; hdr = 4;
+        } else if (data.length >= 10) {
+          const raw = data.readBigUInt64BE(2);
+          if (raw > 16777216n) { plen = -1; hdr = 10; }
+          else { plen = Number(raw); hdr = 10; }
+        } else { plen = 0; hdr = data.length; }
+        if (masked) hdr += 4;
+        if (plen < 0)
+          return { proto: 2, op: 4, flags: masked ? 8 : 0,
+                   payload: Buffer.alloc(0), rest: Buffer.alloc(0) };
+        const avail = Math.max(0, Math.min(plen, data.length - hdr));
+        const payload = Buffer.from(data.subarray(hdr, hdr + avail));
+        if (masked)
+          for (let i = 0; i < avail; i++)
+            payload[i] ^= data[hdr - 4 + (i % 4)];
+        const rest = hdr + plen < data.length
+          ? data.subarray(hdr + plen) : Buffer.alloc(0);
+        return { proto: 2, op: 4, flags: masked ? 8 : 0, payload, rest };
+      }
+      return { proto: 2, op: 4, flags: 0, payload: data,
+               rest: Buffer.alloc(0) };
+    }
+    if (isHttp) {
+      const upgrade = lower.includes("upgrade: websocket")
+        || lower.includes("upgrade:websocket");
+      if (upgrade) {
+        slot.proto = 2;
+        return { proto: 2, op: 3, flags: 2, payload: data,
+                 rest: Buffer.alloc(0) };
+      }
+      return { proto: 1, op: 2, flags: 0, payload: data,
+               rest: Buffer.alloc(0) };
+    }
+    slot.proto = 3;
+    return { proto: 3, op: 5, flags: 0, payload: data,
+             rest: Buffer.alloc(0) };
+  };
+  Object.assign(env, {
+    sa_netx_init(cap, reactors) {
+      const r = Number(reactors);
+      if (cap === 0n || r === 0 || netx.init || cap > 4294967295n || cap < 0n)
+        return 1n;
+      netx.init = true;
+      netx.capacity = Number(cap);
+      netx.reactors = r;
+      netx.listener = null;
+      netx.listened = false;
+      netx.slots.clear();
+      netx.queue = [];
+      netx.nextSlot = 1;
+      return 0n;
+    },
+    sa_netx_listen(hostPtr, hostLen, port) {
+      if (!netx.init) return 2n;
+      if (netx.listened) return 1n;
+      const hlen = Number(hostLen);
+      const p = Number(port) & 0xffff;
+      if (hlen < 0 || (hlen > 0 && hostPtr === 0n)) return 1n;
+      const host = hlen === 0 ? "0.0.0.0" : memStr(hostPtr, hostLen);
+      if (host.includes("\0")) return 1n;
+      const r = rpc({ op: "listen", host, port: p }, 10000);
+      if (r.error) return 7n;
+      netx.listener = r.id;
+      netx.listened = true;
+      return 0n;
+    },
+    sa_netx_recv_ticket(reactor, out) {
+      const r = Number(reactor);
+      if (out === 0n) return 1n;
+      if (!netx.init || r < 0 || r >= netx.reactors) return 2n;
+      const deadline = Date.now() + BLOCK_CAP_MS;
+      for (;;) {
+        if (netx.queue.length) {
+          const t = netx.queue.shift();
+          const payload = t.payload.subarray(0, 4096);
+          const struct = Buffer.alloc(24);
+          struct.writeUInt32LE(t.slot, 0);
+          struct.writeUInt16LE(t.op, 4);
+          struct[6] = t.proto;
+          struct[7] = t.flags;
+          struct.writeBigUInt64LE(hostAlloc(payload), 8);
+          struct.writeUInt32LE(payload.length, 16);
+          struct.writeUInt32LE(0, 20);
+          H.writeMem(out, struct);
+          return 0n;
+        }
+        if (!netx.init) return 3n;
+        if (netx.listener === null && netx.slots.size === 0) return 3n;
+        if (Date.now() > deadline)
+          throw new Error("wasm_run netx recv_ticket timed out");
+        let progressed = false;
+        if (netx.listener !== null) {
+          const a = rpc({ op: "accept", id: netx.listener }, 20);
+          if (!a.error && !a.timeout) {
+            progressed = true;
+            if (netx.slots.size >= netx.capacity) {
+              rpc({ op: "close", id: a.id }, 5000);
+            } else {
+              const slot = netx.nextSlot++;
+              netx.slots.set(slot,
+                { id: a.id, proto: 1, buf: Buffer.alloc(0) });
+              netx.queue.push({ slot, op: 1, proto: 1, flags: 0,
+                                payload: Buffer.alloc(0) });
+            }
+          }
+        }
+        for (const [slot, s] of [...netx.slots]) {
+          const resp = rpc({ op: "read", id: s.id, max: 4096 }, 5);
+          if (resp.error) continue;
+          const data = Buffer.from(resp.data, "base64");
+          if (data.length === 0 && resp.eof) {
+            progressed = true;
+            netx.slots.delete(slot);
+            rpc({ op: "close", id: s.id }, 5000);
+            netx.queue.push({ slot, op: 6, proto: s.proto, flags: 4,
+                              payload: Buffer.alloc(0) });
+          } else if (data.length > 0) {
+            progressed = true;
+            const all = Buffer.concat([s.buf, data]);
+            const c = netxClassify(s, all);
+            s.buf = Buffer.from(c.rest);
+            netx.queue.push({ slot, op: c.op, proto: c.proto,
+                              flags: c.flags, payload: c.payload });
+          }
+        }
+        if (!progressed) sleepMs(5);
+      }
+    },
+    sa_netx_push_outbound(reactor, slot, msgPtr, msgLen) {
+      return netxSend(reactor, [Number(slot)], msgPtr, msgLen);
+    },
+    sa_netx_broadcast(reactor, idsPtr, count, msgPtr, msgLen) {
+      const n = Number(count);
+      let ids = [];
+      if (n > 0) {
+        const raw = memBytes(idsPtr, BigInt(n * 4));
+        ids = Array.from({ length: n }, (_, i) => raw.readUInt32LE(i * 4));
+      }
+      return netxSend(reactor, ids, msgPtr, msgLen);
+    },
+    sa_netx_close_slot(slot) {
+      if (!netx.init) return 2n;
+      const s = netx.slots.get(Number(slot));
+      if (!s) return 2n;
+      netx.slots.delete(Number(slot));
+      rpc({ op: "close", id: s.id }, 5000);
+      return 0n;
+    },
+    sa_netx_shutdown() {
+      if (!netx.init) return 0n;
+      if (netx.listener !== null)
+        rpc({ op: "close", id: netx.listener }, 5000);
+      for (const s of netx.slots.values())
+        rpc({ op: "close", id: s.id }, 5000);
+      netx.slots.clear();
+      netx.queue = [];
+      netx.listener = null;
+      netx.listened = false;
+      netx.init = false;
+      return 0n;
+    },
+  });
+  function netxSend(reactor, slots, msgPtr, msgLen) {
+    const r = Number(reactor);
+    if (!netx.init || r < 0 || r >= netx.reactors) return 2n;
+    const mlen = Number(msgLen);
+    if (mlen < 0 || (mlen > 0 && msgPtr === 0n)) return 1n;
+    const data = mlen === 0 ? Buffer.alloc(0) : memBytes(msgPtr, msgLen);
+    let bad = false;
+    for (const slot of slots) {
+      const s = netx.slots.get(slot);
+      if (!s) { bad = true; continue; }
+      try { streamWriteAll(s.id, data); } catch { bad = true; }
+    }
+    return bad ? 2n : 0n;
+  }
   return env;
 }

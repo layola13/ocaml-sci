@@ -1,0 +1,102 @@
+// sa_netx reactor probe (wasm unit 10e); client connects to 18083
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_netx_init(cap: u64, reactors: u32) -> i32
+@extern sa_netx_listen(&host: ptr, hlen: u64, port: u32) -> i32
+@extern sa_netx_recv_ticket(reactor: u32, &out: ptr) -> i32
+@extern sa_netx_push_outbound(reactor: u32, slot: u32, &msg: ptr, mlen: u64) -> i32
+@extern sa_netx_broadcast(reactor: u32, &ids: ptr, count: u64, &msg: ptr, mlen: u64) -> i32
+@extern sa_netx_close_slot(slot: u32) -> i32
+@extern sa_netx_shutdown() -> i32
+@const HOST = utf8:"127.0.0.1"
+@const RESP = utf8:"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nokx"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_ENTRY:
+    ticket = stack_alloc 24
+    ids = stack_alloc 4
+    ok = eq 1, 1
+    nullp = 0 as ptr
+    s0 = call @sa_netx_init(0, 1)
+    s1 = call @sa_netx_init(4, 1)
+    s2 = call @sa_netx_init(4, 1)
+    s3 = call @sa_netx_listen(&HOST, 9, 18083)
+    s4 = call @sa_netx_listen(&HOST, 9, 18084)
+    s5 = call @sa_netx_recv_ticket(1, &ticket)
+    s6 = call @sa_netx_recv_ticket(0, &ticket)
+    slot6 = load ticket+0 as u32
+    op6 = load ticket+4 as u16
+    proto6 = load ticket+6 as u8
+    s7 = call @sa_netx_recv_ticket(0, &ticket)
+    slot7 = load ticket+0 as u32
+    op7 = load ticket+4 as u16
+    proto7 = load ticket+6 as u8
+    pay7 = load ticket+8 as ptr
+    len7 = load ticket+16 as u32
+    b7 = load pay7+0 as u8
+    s8 = call @sa_netx_push_outbound(0, slot7, &RESP, 41)
+    store ids+0, slot7 as u32
+    s9 = call @sa_netx_broadcast(0, &ids, 1, &RESP, 0)
+    s10 = call @sa_netx_push_outbound(0, 99, &RESP, 41)
+    s11 = call @sa_netx_close_slot(99)
+    s12 = call @sa_netx_close_slot(slot7)
+    s13 = call @sa_netx_shutdown()
+    s14 = call @sa_netx_shutdown()
+    s15 = call @sa_netx_recv_ticket(0, &ticket)
+    k0 = eq s0, 1
+    ok = and ok, k0
+    k1 = eq s1, 0
+    ok = and ok, k1
+    k2 = eq s2, 1
+    ok = and ok, k2
+    k3 = eq s3, 0
+    ok = and ok, k3
+    k4 = eq s4, 1
+    ok = and ok, k4
+    k5 = eq s5, 2
+    ok = and ok, k5
+    k6 = eq s6, 0
+    ok = and ok, k6
+    k7 = eq slot6, 1
+    ok = and ok, k7
+    k8 = eq op6, 1
+    ok = and ok, k8
+    k9 = eq proto6, 1
+    ok = and ok, k9
+    k10 = eq s7, 0
+    ok = and ok, k10
+    k11 = eq slot7, 1
+    ok = and ok, k11
+    k12 = eq op7, 2
+    ok = and ok, k12
+    k13 = eq proto7, 1
+    ok = and ok, k13
+    k14 = sgt len7, 10
+    ok = and ok, k14
+    k15 = eq b7, 71
+    ok = and ok, k15
+    k16 = eq s8, 0
+    ok = and ok, k16
+    k17 = eq s9, 0
+    ok = and ok, k17
+    k18 = eq s10, 2
+    ok = and ok, k18
+    k19 = eq s11, 2
+    ok = and ok, k19
+    k20 = eq s12, 0
+    ok = and ok, k20
+    k21 = eq s13, 0
+    ok = and ok, k21
+    k22 = eq s14, 0
+    ok = and ok, k22
+    k23 = eq s15, 2
+    ok = and ok, k23
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
