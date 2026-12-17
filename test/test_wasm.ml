@@ -178,6 +178,24 @@ L_ENTRY:
     return 0
 |}
 
+(* unit 20 helper extraction: 4 alloc + 4 owning-release sites in
+   main share one $alloc (2 magic consts) and one $release
+   (1 magic const) instead of inlining both bodies per site *)
+let helper_extract =
+  {|
+@main() -> i32:
+L_ENTRY:
+    a = alloc 64
+    b = alloc 64
+    c = alloc 64
+    d = alloc 64
+    !a
+    !b
+    !c
+    !d
+    return 0
+|}
+
 let native_nonempty =
   {|
 @main() -> i32:
@@ -557,28 +575,31 @@ let () =
      && not (contains hh "sa_http_server_new")
      && not (contains hh "sa_net_tcp_connect"));
   check "wasm http emit deterministic" (emit http_host = hh);
+  (* unit 20: shared helpers collapse magic consts to 3
+     (alloc x2 + release x1); exact lengths pin call-site counts,
+     a wrongly-emitted release call would add 4B *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 6);
+    (count_occurrences oc magic_const = 3 && String.length oc = 805);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
-    (count_occurrences bc magic_const = 6);
+    (count_occurrences bc magic_const = 3 && String.length bc = 806);
   let ic = emit indirect_call in
   check "wasm call_indirect return release recycles"
     (count_occurrences ic magic_const = 3);
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 7);
+    (count_occurrences tc magic_const = 3 && String.length tc = 901);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 8);
+    (count_occurrences sa magic_const = 3 && String.length sa = 775);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 12);
+    (count_occurrences sp magic_const = 3 && String.length sp = 806);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 8);
+    (count_occurrences ec magic_const = 3 && String.length ec = 831);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"
@@ -614,5 +635,10 @@ let () =
   check "wasm import trim drops dead-only extern"
     (not (contains it "sa_dead_extern"));
   check "wasm import trim emit deterministic" (emit import_trim = it);
+  let he = emit helper_extract in
+  check "wasm alloc/release helpers shared"
+    (has_magic he && count_occurrences he magic_const = 3
+     && String.length he < 1200);
+  check "wasm helper emit deterministic" (emit helper_extract = he);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

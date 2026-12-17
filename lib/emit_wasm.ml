@@ -8,6 +8,10 @@
    blob values are i64 (addresses are i64 values wrapped to i32 at
    memory accesses, so the module stays wasm32 and hosts read pointers
    as BigInt), f32/f64 registers are f32/f64 locals.  Comparisons
+   (unit 20: with >= 2 alloc / owning-release sites in reachable
+   functions, the alloc/release bodies are emitted once as shared
+   helper functions appended after the defined functions and call
+   sites shrink to a call; a single site stays inline)
    produce i64 0/1.  Function results follow the same mapping
    (i32/u32/... results are i64; void is no result).
 
@@ -318,6 +322,8 @@ type fctx = {
   n_segments : int;
   segment_of_label : (string, int) Hashtbl.t;
   type_index_of : (wty list * wty list, int) Hashtbl.t;
+  alloc_helper : int option; (* shared $alloc func index, unit 20 *)
+  release_helper : int option;
 }
 
 let prim_of_reg ctx r =
@@ -889,7 +895,14 @@ let emit_release ctx b r =
 
 let emit_inst ctx b seg_idx (inst : instruction) =
   match inst.body with
-  | Alloc { dst; size; stack = _; arena = _ } -> emit_alloc ctx b dst size
+  | Alloc { dst; size; stack = _; arena = _ } ->
+      (match ctx.alloc_helper with
+       | Some idx ->
+           emit_value_as ctx b size WI64;
+           byte b 0x10 (* call $alloc *);
+           uleb_int b idx;
+           set_reg ctx b dst
+       | None -> emit_alloc ctx b dst size)
   | Load { dst; base; offset; ty; is_take = _ } ->
       if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
         get_local b (Hashtbl.find ctx.status_index base);
@@ -978,7 +991,13 @@ let emit_inst ctx b seg_idx (inst : instruction) =
          range+magic+size validation in emit_release *)
       if is_float (prim_of_reg ctx r) || not (Hashtbl.mem ctx.owning_regs r)
       then ()
-      else emit_release ctx b r
+      else
+        (match ctx.release_helper with
+         | Some idx ->
+             emit_reg_as ctx b r WI64;
+             byte b 0x10 (* call $release *);
+             uleb_int b idx
+         | None -> emit_release ctx b r)
   | Move_inst _ | Transfer _ -> ()
   | Assign { dst; src } ->
       emit_value_as ctx b src (wty_of_prim (prim_of_reg ctx dst));
@@ -1561,7 +1580,8 @@ let compute_returns_owning m lay =
   done;
   returns_owning
 
-let emit_function m lay type_index_of returns_owning (sig_ : func_sig) : Buffer.t =
+let emit_function m lay type_index_of returns_owning alloc_helper
+    release_helper (sig_ : func_sig) : Buffer.t =
   let (start, stop) = func_range m sig_ in
   let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
   (* split into label segments *)
@@ -1645,20 +1665,49 @@ let emit_function m lay type_index_of returns_owning (sig_ : func_sig) : Buffer.
   let status_base = List.length regs in
   let status_index = Hashtbl.create 8 in
   List.iteri (fun i r -> Hashtbl.add status_index r (status_base + i)) status_regs;
+  (* scratch locals only when this function emits the inline bodies
+     that use them (unit 20: helper call sites need none) *)
+  let has_alloc =
+    List.exists (fun inst -> match inst.body with Alloc _ -> true | _ -> false) insts
+  in
+  let has_inline_release =
+    release_helper = None
+    && List.exists
+         (fun inst ->
+            match inst.body with
+            | Release r ->
+                not (is_float (match Hashtbl.find_opt reg_prim r with
+                               | Some t -> t | None -> I64))
+                && Hashtbl.mem owning_regs r
+            | _ -> false)
+         insts
+  in
+  let has_cmpxchg_ok =
+    List.exists
+      (fun inst ->
+         match inst.body with Cmpxchg { ok = Some _; _ } -> true | _ -> false)
+      insts
+  in
+  let need_aux = (alloc_helper = None && has_alloc) || has_inline_release in
+  let need_tmp = (alloc_helper = None && has_alloc) || has_cmpxchg_ok in
+  let need_tmp32 = has_cmpxchg_ok in
   let pc_local = status_base + List.length status_regs in
   let tmp_local = pc_local + 1 in
-  let tmp32_local = tmp_local + 1 in
-  let aux_local = tmp32_local + 1 in
+  let tmp32_local = tmp_local + (if need_tmp then 1 else 0) in
+  let aux_local = tmp32_local + (if need_tmp32 then 1 else 0) in
   let ctx =
     { m; lay; sig_; local_index; reg_prim; pc_local; tmp_local; tmp32_local;
       aux_local; status_index; fallible_regs; owning_regs; defined_regs;
       n_segments;
-      segment_of_label; type_index_of }
+      segment_of_label; type_index_of; alloc_helper; release_helper }
   in
   let body = Buffer.create 1024 in
-  (* locals: regs beyond params, then pc (i32), tmp (i64) *)
+  (* locals: regs beyond params, status, pc (i32), scratch as needed *)
   let extra_regs = List.filteri (fun i _ -> i >= n_params) regs in
-  vec_len body (List.length extra_regs + List.length status_regs + 9);
+  vec_len body
+    (List.length extra_regs + List.length status_regs + 1
+     + (if need_tmp then 1 else 0) + (if need_tmp32 then 1 else 0)
+     + (if need_aux then 6 else 0));
   List.iter
     (fun r ->
        uleb_int body 1;
@@ -1669,14 +1718,19 @@ let emit_function m lay type_index_of returns_owning (sig_ : func_sig) : Buffer.
     status_regs;
   uleb_int body 1;
   byte body (wty_byte WI32); (* pc *)
-  uleb_int body 1;
-  byte body (wty_byte WI64); (* tmp *)
-  uleb_int body 1;
-  byte body (wty_byte WI32); (* tmp32 *)
-  for _ = 1 to 6 do
+  if need_tmp then begin
     uleb_int body 1;
-    byte body (wty_byte WI64) (* aux cur/prev/blk/rem/next/size *)
-  done;
+    byte body (wty_byte WI64) (* tmp *)
+  end;
+  if need_tmp32 then begin
+    uleb_int body 1;
+    byte body (wty_byte WI32) (* tmp32 *)
+  end;
+  if need_aux then
+    for _ = 1 to 6 do
+      uleb_int body 1;
+      byte body (wty_byte WI64) (* aux cur/prev/blk/rem/next/size *)
+    done;
   (* dispatch loop *)
   byte body 0x03 (* loop *);
   byte body 0x40;
@@ -1716,6 +1770,53 @@ let emit_function m lay type_index_of returns_owning (sig_ : func_sig) : Buffer.
   Buffer.add_buffer sized body;
   sized
 
+(* shared $alloc/$release helpers (unit 20): the inline bodies
+   emitted once with a synthetic ctx (param + scratch locals),
+   appended after the defined functions; not exported, table
+   slots stay null (only direct calls reach them) *)
+let helper_ctx m lay type_index_of sig_ local_index tmp_local tmp32_local
+    aux_local =
+  { m; lay; sig_; local_index; reg_prim = Hashtbl.create 4;
+    pc_local = 0; tmp_local; tmp32_local; aux_local;
+    status_index = Hashtbl.create 4; fallible_regs = Hashtbl.create 4;
+    owning_regs = Hashtbl.create 4; defined_regs = Hashtbl.create 4;
+    n_segments = 1; segment_of_label = Hashtbl.create 4;
+    type_index_of; alloc_helper = None; release_helper = None }
+
+let sized_body body =
+  let sized = Buffer.create (Buffer.length body + 8) in
+  uleb_int sized (Buffer.length body);
+  Buffer.add_buffer sized body;
+  sized
+
+let emit_alloc_helper m lay type_index_of sig_ : Buffer.t =
+  let local_index = Hashtbl.create 4 in
+  Hashtbl.add local_index "__size" 0;
+  Hashtbl.add local_index "__dst" 1;
+  (* locals 1..9: dst, tmp, tmp32, aux x6, all i64 one run *)
+  let ctx = helper_ctx m lay type_index_of sig_ local_index 2 3 4 in
+  let body = Buffer.create 512 in
+  vec_len body 1;
+  uleb_int body 9;
+  byte body (wty_byte WI64);
+  emit_alloc ctx body "__dst" (Reg "__size");
+  get_local body 1;
+  byte body 0x0b (* end function *);
+  sized_body body
+
+let emit_release_helper m lay type_index_of sig_ : Buffer.t =
+  let local_index = Hashtbl.create 4 in
+  Hashtbl.add local_index "__ptr" 0;
+  (* locals 1..6: aux x6, all i64 one run; tmp/tmp32 unused *)
+  let ctx = helper_ctx m lay type_index_of sig_ local_index 0 0 1 in
+  let body = Buffer.create 512 in
+  vec_len body 1;
+  uleb_int body 6;
+  byte body (wty_byte WI64);
+  emit_release ctx body "__ptr";
+  byte body 0x0b (* end function *);
+  sized_body body
+
 let emit_stub () : Buffer.t =
   let body = Buffer.create 4 in
   vec_len body 0 (* no locals *);
@@ -1752,6 +1853,57 @@ let emit_wasm (m : module_) : string =
        let (p, r) = sig_type s in
        ignore (register_type p r))
     (lay.externs @ lay.defined);
+  (* unit 20: shared alloc/release helpers when a body would be
+     inlined at >= 2 reachable sites (one site stays inline: the
+     helper body plus call overhead would grow the module) *)
+  let (alloc_sites, release_sites) =
+    List.fold_left
+      (fun (na, nr) s ->
+         if not (Hashtbl.mem reachable s.fname) then (na, nr)
+         else begin
+           let (start, stop) = func_range m s in
+           let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
+           let na =
+             na + List.length
+                    (List.filter
+                       (fun inst -> match inst.body with Alloc _ -> true | _ -> false)
+                       insts)
+           in
+           let reg_prim = infer_reg_prims lay s insts in
+           let owning = owning_regs_of lay returns_owning s insts in
+           Hashtbl.iter (fun r _ -> Hashtbl.remove owning r)
+             (escaped_regs_of insts);
+           let nr =
+             nr + List.length
+                    (List.filter
+                       (fun inst ->
+                          match inst.body with
+                          | Release r ->
+                              not (is_float (match Hashtbl.find_opt reg_prim r with
+                                             | Some t -> t | None -> I64))
+                              && Hashtbl.mem owning r
+                          | _ -> false)
+                       insts)
+           in
+           (na, nr)
+         end)
+      (0, 0) lay.defined
+  in
+  let helper_base = List.length lay.externs + List.length lay.defined in
+  let alloc_helper =
+    if alloc_sites >= 2 then Some helper_base else None
+  in
+  let release_helper =
+    if release_sites >= 2
+    then Some (helper_base + (if alloc_helper <> None then 1 else 0))
+    else None
+  in
+  let n_helpers =
+    (if alloc_helper <> None then 1 else 0)
+    + (if release_helper <> None then 1 else 0)
+  in
+  if alloc_helper <> None then ignore (register_type [ WI64 ] [ WI64 ]);
+  if release_helper <> None then ignore (register_type [ WI64 ] []);
   (* call_indirect types, typed like emission (float params/results);
      reachable functions only, dead bodies emit stubs (unit 17) *)
   List.iter
@@ -1839,12 +1991,16 @@ let emit_wasm (m : module_) : string =
   end;
   (* function section *)
   let sec = Buffer.create 256 in
-  vec_len sec (List.length lay.defined);
+  vec_len sec (List.length lay.defined + n_helpers);
   List.iter
     (fun s ->
        let (p, r) = sig_type s in
        uleb_int sec (Hashtbl.find type_index_of (p, r)))
     lay.defined;
+  if alloc_helper <> None then
+    uleb_int sec (Hashtbl.find type_index_of ([ WI64 ], [ WI64 ]));
+  if release_helper <> None then
+    uleb_int sec (Hashtbl.find type_index_of ([ WI64 ], []));
   section out 3 sec;
   (* table section: always, host callbacks (spawn/coop) need it *)
   begin
@@ -1852,7 +2008,8 @@ let emit_wasm (m : module_) : string =
     vec_len sec 1;
     byte sec 0x70 (* funcref *);
     byte sec 0x00 (* limits: min only *);
-    uleb_int sec (List.length lay.externs + List.length lay.defined);
+    uleb_int sec
+      (List.length lay.externs + List.length lay.defined + n_helpers);
     section out 4 sec
   end;
   (* memory section *)
@@ -1910,13 +2067,21 @@ let emit_wasm (m : module_) : string =
   end;
   (* code section *)
   let sec = Buffer.create 4096 in
-  vec_len sec (List.length lay.defined);
+  vec_len sec (List.length lay.defined + n_helpers);
   List.iter
     (fun s -> Buffer.add_buffer sec
        (if Hashtbl.mem reachable s.fname
-        then emit_function m lay type_index_of returns_owning s
+        then emit_function m lay type_index_of returns_owning
+               alloc_helper release_helper s
         else emit_stub ()))
     lay.defined;
+  (match lay.defined with
+   | dummy :: _ ->
+       if alloc_helper <> None then
+         Buffer.add_buffer sec (emit_alloc_helper m lay type_index_of dummy);
+       if release_helper <> None then
+         Buffer.add_buffer sec (emit_release_helper m lay type_index_of dummy)
+   | [] -> ());
   section out 10 sec;
   (* data section *)
   let data_segs =
