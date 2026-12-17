@@ -23,7 +23,9 @@
      getters/set_field/iso/format_utc; the B-class DER family:
      ecdsa/ed25519 spki, ed25519 pkcs8 seed, rsa jwk<->spki,
      x509 spki/subject/cn/public_key; the E-class multipart
-     whole family (18 names, next_handle base 100000);
+     whole family (18 names, next_handle base 100000) and
+     regex whole family (22 names, fs_next base 1000000,
+     self-written BRE/ERE VM);
      sa_math_* forward to libm
      except hypot/log2, which mirror the interpreter algorithm --
      link generated C using sa_math_* with -lm).
@@ -329,7 +331,34 @@ let core_externs =
     "sa_std_multipart_builder_finish";
     "sa_std_multipart_buffer_data";
     "sa_std_multipart_buffer_len";
-    "sa_std_multipart_buffer_free" ]
+    "sa_std_multipart_buffer_free";
+    (* E-class regex whole-family expansion (muse 60634,
+       second of multipart/regex/json/toml/yaml, ts not
+       mirrored): 22 names over the shared fs_next counter
+       (base 1000000, shared with the D-class probe family),
+       self-written BRE/ERE instruction VM *)
+    "sa_regex_compile";
+    "sa_regex_match";
+    "sa_regex_group_ptr";
+    "sa_regex_group_len";
+    "sa_regex_group_start";
+    "sa_regex_group_count";
+    "sa_regex_free";
+    "sa_regex_match_free";
+    "sa_regex_match_all";
+    "sa_regex_match_list_count";
+    "sa_regex_match_list_at";
+    "sa_regex_match_list_free";
+    "sa_regex_replace";
+    "sa_regex_replace_all";
+    "sa_regex_buffer_data";
+    "sa_regex_buffer_len";
+    "sa_regex_buffer_free";
+    "sa_regex_split";
+    "sa_regex_split_count";
+    "sa_regex_split_ptr";
+    "sa_regex_split_len";
+    "sa_regex_split_free" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -431,6 +460,32 @@ let multipart_externs =
     "sa_std_multipart_buffer_data";
     "sa_std_multipart_buffer_len";
     "sa_std_multipart_buffer_free" ]
+
+(* E-class regex names whose core definition needs the
+   sa_cx_rx_*/sa_fs_* helper block *)
+let regex_externs =
+  [ "sa_regex_compile";
+    "sa_regex_match";
+    "sa_regex_group_ptr";
+    "sa_regex_group_len";
+    "sa_regex_group_start";
+    "sa_regex_group_count";
+    "sa_regex_free";
+    "sa_regex_match_free";
+    "sa_regex_match_all";
+    "sa_regex_match_list_count";
+    "sa_regex_match_list_at";
+    "sa_regex_match_list_free";
+    "sa_regex_replace";
+    "sa_regex_replace_all";
+    "sa_regex_buffer_data";
+    "sa_regex_buffer_len";
+    "sa_regex_buffer_free";
+    "sa_regex_split";
+    "sa_regex_split_count";
+    "sa_regex_split_ptr";
+    "sa_regex_split_len";
+    "sa_regex_split_free" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -6521,6 +6576,17 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
   let probe_present =
     List.exists (fun s -> List.mem s.fname probe_externs) externs
   in
+  let regex_present =
+    List.exists (fun s -> List.mem s.fname regex_externs) externs
+  in
+  if probe_present || regex_present then emit {|/* Shared fs_next handle counter (base 1000000, append-only,
+   never reused): the D-class probe family and the E-class
+   regex family allocate from the same sequence as the
+   interpreter fs_next, so interleaved handles keep the
+   interpreter numbering. */
+static uint64_t sa_fs_next SA_UNUSED = 1000000;
+static SA_UNUSED uint64_t sa_fs_alloc(void) { return sa_fs_next++; }
+|};
   if probe_present then emit {|/* D-class whole-family core helpers (muse 60582, no split): constant
    producers, packed/unpacked settings and the buffer data/len/free
    arms of all eight probe families, mirrored from lib/interp.ml.
@@ -6529,8 +6595,6 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
    the same allocation sequence; the sa_probe table is separate from
    sa_fmt (different base, family tags, free codes).  Capability
    claim texts are mirrored verbatim per the no-split ruling. */
-static uint64_t sa_fs_next SA_UNUSED = 1000000;
-static SA_UNUSED uint64_t sa_fs_alloc(void) { return sa_fs_next++; }
 typedef struct {
   uint64_t h;
   int fam;
@@ -7830,6 +7894,1356 @@ static SA_UNUSED int32_t sa_cx_mp_buffer_free(uint64_t h) {
   sa_cx_mp_buf *b = sa_cx_mp_find_buf(h);
   if (!b) return 2;
   b->alive = 0;
+  return 0;
+}
+|};
+  if regex_present then emit {|/* E-class regex whole-family core helpers (muse 60634, second
+   of multipart/regex/json/toml/yaml; ts not mirrored): all 22
+   sa_regex_* names mirrored from lib/interp.ml.  The engine is
+   the interpreter's own BRE/ERE parser (flags bit0=ERE,
+   bit1=icase, bit2=newline; backref, word boundaries, POSIX
+   classes incl. the first-name-char-eaten quirk, interval
+   bounds 255) compiled to the same instruction VM (greedy
+   split preference, caps save/restore, 2000000 step cap per
+   start position); no POSIX regcomp.  Handles come from the
+   shared fs_next counter (base 1000000, shared with the
+   D-class probe family, append-only, never reused).
+   Regex/match/list/split/buffer are separate tables, so a
+   handle from one table misses in the others.  Free marks the
+   entry dead and retains its bytes: the interpreter intern_text
+   pointers from group_ptr/split_ptr/buffer_data survive free,
+   and the retained copy keeps that observable behaviour
+   (same-text pointer identity across handles still differs, as
+   with sa_fmt/D-class).  Pattern is truncated at the first
+   NUL; text containing NUL is rejected with the no-match
+   code 0.  The executor is the iterative form of the
+   interpreter recursive run (explicit backtrack stack), so
+   empty-loop patterns terminate at the step cap with
+   no-match instead of overflowing either stack; parser and
+   compiler recursion carry depth guards returning compile
+   failure where the interpreter catches Stack_overflow.
+   No dependency beyond libc. */
+enum {
+  SA_CX_RX_CHAR, SA_CX_RX_ANY, SA_CX_RX_CLASS, SA_CX_RX_BOL,
+  SA_CX_RX_EOL, SA_CX_RX_SAVE, SA_CX_RX_SPLIT, SA_CX_RX_JMP,
+  SA_CX_RX_MATCH, SA_CX_RX_BACKREF, SA_CX_RX_WB
+};
+typedef struct {
+  int op;
+  int a;
+  int b;
+  unsigned char ch;
+  unsigned char bm[32];
+} sa_cx_rx_inst;
+typedef struct {
+  uint64_t h;
+  int alive;
+  sa_cx_rx_inst *insts;
+  uint64_t n;
+  int ngroups;
+  int icase;
+  int newline;
+} sa_cx_rx_prog;
+static sa_cx_rx_prog *sa_cx_rx_progs SA_UNUSED;
+static uint64_t sa_cx_rx_progs_n SA_UNUSED;
+typedef struct {
+  uint64_t h;
+  int alive;
+  char *text;
+  uint64_t tlen;
+  int ngroups;
+  int64_t *gs;
+  int64_t *ge;
+  char **gptr;
+} sa_cx_rx_match;
+static sa_cx_rx_match *sa_cx_rx_matches SA_UNUSED;
+static uint64_t sa_cx_rx_matches_n SA_UNUSED;
+typedef struct {
+  uint64_t h;
+  int alive;
+  char *text;
+  uint64_t tlen;
+  int ngroups;
+  uint64_t n;
+  int64_t *gs;
+  int64_t *ge;
+} sa_cx_rx_list;
+static sa_cx_rx_list *sa_cx_rx_lists SA_UNUSED;
+static uint64_t sa_cx_rx_lists_n SA_UNUSED;
+typedef struct {
+  uint64_t h;
+  int alive;
+  char *text;
+  uint64_t tlen;
+  uint64_t n;
+  int64_t *ps;
+  int64_t *pe;
+  char **pptr;
+} sa_cx_rx_split;
+static sa_cx_rx_split *sa_cx_rx_splits SA_UNUSED;
+static uint64_t sa_cx_rx_splits_n SA_UNUSED;
+typedef struct {
+  uint64_t h;
+  int alive;
+  char *data;
+  uint64_t len;
+} sa_cx_rx_buf;
+static sa_cx_rx_buf *sa_cx_rx_bufs SA_UNUSED;
+static uint64_t sa_cx_rx_bufs_n SA_UNUSED;
+static SA_UNUSED sa_cx_rx_prog *sa_cx_rx_find_prog(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_rx_progs_n; i++)
+    if (sa_cx_rx_progs[i].alive && sa_cx_rx_progs[i].h == h)
+      return &sa_cx_rx_progs[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_rx_match *sa_cx_rx_find_match(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_rx_matches_n; i++)
+    if (sa_cx_rx_matches[i].alive && sa_cx_rx_matches[i].h == h)
+      return &sa_cx_rx_matches[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_rx_list *sa_cx_rx_find_list(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_rx_lists_n; i++)
+    if (sa_cx_rx_lists[i].alive && sa_cx_rx_lists[i].h == h)
+      return &sa_cx_rx_lists[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_rx_split *sa_cx_rx_find_split(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_rx_splits_n; i++)
+    if (sa_cx_rx_splits[i].alive && sa_cx_rx_splits[i].h == h)
+      return &sa_cx_rx_splits[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_rx_buf *sa_cx_rx_find_buf(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_rx_bufs_n; i++)
+    if (sa_cx_rx_bufs[i].alive && sa_cx_rx_bufs[i].h == h)
+      return &sa_cx_rx_bufs[i];
+  return 0;
+}
+/* Snapshot an input byte string like the interpreter
+   bytes_of_ptr: len <= 0 is empty (null pointer legal), len > 0
+   with a null pointer fails.  truncate_nul stops the pattern at
+   its first NUL; reject_nul fails text containing NUL. */
+static SA_UNUSED int sa_cx_rx_input(void *ptr, int64_t len,
+                                    int truncate_nul, int reject_nul,
+                                    char **out, uint64_t *out_len) {
+  *out = 0;
+  *out_len = 0;
+  if (len <= 0) {
+    *out = malloc(1);
+    if (!*out) return 0;
+    (*out)[0] = 0;
+    return 1;
+  }
+  if (!ptr || len > (int64_t)1 << 62) return 0;
+  const unsigned char *p = (const unsigned char *)ptr;
+  uint64_t n = (uint64_t)len;
+  if (truncate_nul || reject_nul) {
+    uint64_t i = 0;
+    while (i < n && p[i] != 0) i++;
+    if (i < n) {
+      if (reject_nul) return 0;
+      n = i;
+    }
+  }
+  char *copy = malloc((size_t)n + 1);
+  if (!copy) return 0;
+  if (n) memcpy(copy, p, (size_t)n);
+  copy[n] = 0;
+  *out = copy;
+  *out_len = n;
+  return 1;
+}
+/* --- parser: AST pool mirroring rx_parse_pattern --- */
+enum {
+  SA_CX_RA_EMPTY, SA_CX_RA_CHAR, SA_CX_RA_ANY, SA_CX_RA_CLASS,
+  SA_CX_RA_BOL, SA_CX_RA_EOL, SA_CX_RA_GROUP, SA_CX_RA_CONCAT,
+  SA_CX_RA_ALT, SA_CX_RA_REPEAT, SA_CX_RA_BACKREF, SA_CX_RA_WB
+};
+typedef struct {
+  int kind;
+  int a;
+  int b;
+  int64_t lo;
+  int64_t hi;
+  unsigned char ch;
+  unsigned char bm[32];
+} sa_cx_rx_ast;
+typedef struct {
+  const unsigned char *s;
+  uint64_t n;
+  uint64_t pos;
+  int ngroups;
+  int extended;
+  int newline;
+  int err;
+  int depth;
+  sa_cx_rx_ast *pool;
+  uint64_t pn;
+  uint64_t pcap;
+} sa_cx_rx_parser;
+static SA_UNUSED int sa_cx_rx_node(sa_cx_rx_parser *p, int kind) {
+  if (p->pn == p->pcap) {
+    p->pcap = p->pcap ? p->pcap * 2 : 64;
+    p->pool = realloc(p->pool, (size_t)p->pcap * sizeof(sa_cx_rx_ast));
+    if (!p->pool) { p->err = 1; return 0; }
+  }
+  int idx = (int)p->pn++;
+  memset(&p->pool[idx], 0, sizeof(sa_cx_rx_ast));
+  p->pool[idx].kind = kind;
+  return idx;
+}
+static SA_UNUSED int sa_cx_rx_peek(sa_cx_rx_parser *p) {
+  return p->pos < p->n ? p->s[p->pos] : -1;
+}
+static SA_UNUSED int sa_cx_rx_peek2(sa_cx_rx_parser *p) {
+  return p->pos + 1 < p->n ? p->s[p->pos + 1] : -1;
+}
+static SA_UNUSED int sa_cx_rx_bump(sa_cx_rx_parser *p) {
+  return p->pos < p->n ? p->s[p->pos++] : -1;
+}
+static SA_UNUSED int sa_cx_rx_is_alt_sep(sa_cx_rx_parser *p) {
+  int c = sa_cx_rx_peek(p);
+  if (p->extended) return c == '|';
+  return c == '\\' && sa_cx_rx_peek2(p) == '|';
+}
+static SA_UNUSED int sa_cx_rx_is_group_close(sa_cx_rx_parser *p) {
+  int c = sa_cx_rx_peek(p);
+  if (p->extended) return c == ')';
+  return c == '\\' && sa_cx_rx_peek2(p) == ')';
+}
+static SA_UNUSED int sa_cx_rx_class_pred(const unsigned char *name,
+                                         uint64_t nlen, int c) {
+  /* returns -1 for an unknown class name (compile error) */
+  struct { const char *name; int id; } tab[] = {
+    { "alpha", 0 }, { "digit", 1 }, { "alnum", 2 }, { "upper", 3 },
+    { "lower", 4 }, { "space", 5 }, { "blank", 6 }, { "punct", 7 },
+    { "cntrl", 8 }, { "xdigit", 9 }, { "graph", 10 }, { "print", 11 }
+  };
+  int id = -1;
+  for (uint64_t i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
+    uint64_t j = 0;
+    while (tab[i].name[j] && j < nlen && tab[i].name[j] == name[j]) j++;
+    if (j == nlen && tab[i].name[j] == 0) { id = tab[i].id; break; }
+  }
+  if (id < 0) return -1;
+  switch (id) {
+  case 0: return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+  case 1: return c >= '0' && c <= '9';
+  case 2: return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                 (c >= '0' && c <= '9');
+  case 3: return c >= 'A' && c <= 'Z';
+  case 4: return c >= 'a' && c <= 'z';
+  case 5: return c == ' ' || c == '\t' || c == '\n' || c == 12 || c == 13;
+  case 6: return c == ' ' || c == '\t';
+  case 7: return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) ||
+                 (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
+  case 8: return c < 32 || c == 127;
+  case 9: return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                 (c >= 'A' && c <= 'F');
+  case 10: return c >= 33 && c <= 126;
+  default: return c >= 32 && c <= 126;
+  }
+}
+static SA_UNUSED void sa_cx_rx_bm_set(unsigned char *bm, int code) {
+  bm[code / 8] |= (unsigned char)(1 << (code & 7));
+}
+static SA_UNUSED void sa_cx_rx_word_bm(unsigned char *bm, int neg) {
+  memset(bm, 0, 32);
+  for (int code = 0; code < 256; code++) {
+    int is = (code >= 'a' && code <= 'z') ||
+             (code >= 'A' && code <= 'Z') ||
+             (code >= '0' && code <= '9') || code == '_';
+    if (is != neg) sa_cx_rx_bm_set(bm, code);
+  }
+}
+static SA_UNUSED void sa_cx_rx_space_bm(unsigned char *bm, int neg) {
+  memset(bm, 0, 32);
+  for (int code = 0; code < 256; code++) {
+    int is = code == ' ' || code == '\t' || code == '\n' ||
+             code == 11 || code == 12 || code == 13;
+    if (is != neg) sa_cx_rx_bm_set(bm, code);
+  }
+}
+static SA_UNUSED int sa_cx_rx_parse_alt(sa_cx_rx_parser *p);
+static SA_UNUSED void sa_cx_rx_parse_class_item(sa_cx_rx_parser *p,
+                                                unsigned char *bm) {
+  int c1 = sa_cx_rx_bump(p);
+  if (c1 < 0) { p->err = 1; return; }
+  if (c1 == '[' && sa_cx_rx_peek(p) == ':') {
+    /* POSIX class [:name:]; the interpreter advances two past
+       the ':' position, eating the first name character, so
+       [[:digit:]] is an unknown class and [[:ddigit:]] is
+       digit.  Mirrored verbatim. */
+    p->pos += 2;
+    uint64_t start = p->pos;
+    uint64_t i = start;
+    for (;;) {
+      if (i + 1 >= p->n) { p->err = 1; return; }
+      if (p->s[i] == ':' && p->s[i + 1] == ']') break;
+      i++;
+    }
+    for (int code = 0; code < 256; code++) {
+      int r = sa_cx_rx_class_pred(p->s + start, i - start, code);
+      if (r < 0) { p->err = 1; return; }
+      if (r) sa_cx_rx_bm_set(bm, code);
+    }
+    p->pos = i + 2;
+  } else if (c1 == '[' &&
+             (sa_cx_rx_peek(p) == '.' || sa_cx_rx_peek(p) == '=')) {
+    p->pos++;
+    int x = sa_cx_rx_bump(p);
+    if (x < 0) { p->err = 1; return; }
+    sa_cx_rx_bm_set(bm, x);
+    if (sa_cx_rx_bump(p) < 0 || sa_cx_rx_bump(p) < 0) p->err = 1;
+  } else if (sa_cx_rx_peek(p) == '-') {
+    p->pos++;
+    int c2 = sa_cx_rx_peek(p);
+    if (c2 == ']') {
+      sa_cx_rx_bm_set(bm, c1);
+      sa_cx_rx_bm_set(bm, '-');
+    } else if (c2 >= 0) {
+      p->pos++;
+      if (c2 < c1) { p->err = 1; return; }
+      for (int code = c1; code <= c2; code++) sa_cx_rx_bm_set(bm, code);
+    } else p->err = 1;
+  } else sa_cx_rx_bm_set(bm, c1);
+}
+static SA_UNUSED int sa_cx_rx_parse_class(sa_cx_rx_parser *p) {
+  unsigned char bm[32];
+  memset(bm, 0, 32);
+  int negate = 0;
+  if (sa_cx_rx_peek(p) == '^') { negate = 1; p->pos++; }
+  int first = 1;
+  for (;;) {
+    int c = sa_cx_rx_peek(p);
+    if (c < 0) { p->err = 1; return 0; }
+    if (c == ']' && !first) { p->pos++; break; }
+    first = 0;
+    sa_cx_rx_parse_class_item(p, bm);
+    if (p->err) return 0;
+  }
+  if (negate) {
+    for (int i = 0; i < 32; i++) bm[i] = (unsigned char)(255 - bm[i]);
+    if (p->newline) bm[10 / 8] &= (unsigned char)(255 - (1 << (10 & 7)));
+  }
+  int node = sa_cx_rx_node(p, SA_CX_RA_CLASS);
+  memcpy(p->pool[node].bm, bm, 32);
+  return node;
+}
+static SA_UNUSED int sa_cx_rx_escape_node(sa_cx_rx_parser *p, int c2) {
+  int node;
+  if (c2 >= '1' && c2 <= '9') {
+    int g = c2 - '0';
+    if (g > p->ngroups) { p->err = 1; return 0; }
+    node = sa_cx_rx_node(p, SA_CX_RA_BACKREF);
+    p->pool[node].a = g;
+    return node;
+  }
+  switch (c2) {
+  case 'b': case 'B': case '<': case '>': {
+    node = sa_cx_rx_node(p, SA_CX_RA_WB);
+    p->pool[node].a = c2 == 'b' ? 0 : c2 == 'B' ? 1 : c2 == '<' ? 2 : 3;
+    return node;
+  }
+  case 'w': case 'W':
+    node = sa_cx_rx_node(p, SA_CX_RA_CLASS);
+    sa_cx_rx_word_bm(p->pool[node].bm, c2 == 'W');
+    return node;
+  case 's': case 'S':
+    node = sa_cx_rx_node(p, SA_CX_RA_CLASS);
+    sa_cx_rx_space_bm(p->pool[node].bm, c2 == 'S');
+    return node;
+  default:
+    node = sa_cx_rx_node(p, SA_CX_RA_CHAR);
+    p->pool[node].ch = (unsigned char)c2;
+    return node;
+  }
+}
+static SA_UNUSED int sa_cx_rx_parse_atom(sa_cx_rx_parser *p, int first) {
+  int c = sa_cx_rx_bump(p);
+  if (c < 0) return sa_cx_rx_node(p, SA_CX_RA_EMPTY);
+  if (c == '(' && p->extended) {
+    p->ngroups++;
+    int slot = p->ngroups;
+    int body = sa_cx_rx_parse_alt(p);
+    if (p->err) return 0;
+    if (!sa_cx_rx_is_group_close(p)) { p->err = 1; return 0; }
+    p->pos++;
+    int node = sa_cx_rx_node(p, SA_CX_RA_GROUP);
+    p->pool[node].a = slot;
+    p->pool[node].b = body;
+    return node;
+  }
+  if (c == '\\' && !p->extended) {
+    int c2 = sa_cx_rx_bump(p);
+    if (c2 < 0) { p->err = 1; return 0; }
+    if (c2 == '(') {
+      p->ngroups++;
+      int slot = p->ngroups;
+      int body = sa_cx_rx_parse_alt(p);
+      if (p->err) return 0;
+      if (!sa_cx_rx_is_group_close(p)) { p->err = 1; return 0; }
+      p->pos += 2;
+      int node = sa_cx_rx_node(p, SA_CX_RA_GROUP);
+      p->pool[node].a = slot;
+      p->pool[node].b = body;
+      return node;
+    }
+    return sa_cx_rx_escape_node(p, c2);
+  }
+  if (c == '\\') {
+    int c2 = sa_cx_rx_bump(p);
+    if (c2 < 0) { p->err = 1; return 0; }
+    return sa_cx_rx_escape_node(p, c2);
+  }
+  if (c == '.') {
+    int node = sa_cx_rx_node(p, SA_CX_RA_ANY);
+    p->pool[node].a = !p->newline;
+    return node;
+  }
+  if (c == '[') return sa_cx_rx_parse_class(p);
+  if (c == '^') {
+    if (p->extended || first) return sa_cx_rx_node(p, SA_CX_RA_BOL);
+    int node = sa_cx_rx_node(p, SA_CX_RA_CHAR);
+    p->pool[node].ch = '^';
+    return node;
+  }
+  if (c == '$') {
+    int at_end = p->pos >= p->n || sa_cx_rx_is_alt_sep(p) ||
+                 sa_cx_rx_is_group_close(p);
+    if (p->extended || at_end) return sa_cx_rx_node(p, SA_CX_RA_EOL);
+    int node = sa_cx_rx_node(p, SA_CX_RA_CHAR);
+    p->pool[node].ch = '$';
+    return node;
+  }
+  if ((c == '*' || c == '+' || c == '?') && p->extended) {
+    p->err = 1;
+    return 0;
+  }
+  int node = sa_cx_rx_node(p, SA_CX_RA_CHAR);
+  p->pool[node].ch = (unsigned char)c;
+  return node;
+}
+static SA_UNUSED int sa_cx_rx_read_uint(sa_cx_rx_parser *p,
+                                        int64_t *out) {
+  /* OCaml int arithmetic wraps at 63 bits */
+  uint64_t acc = 0;
+  int any = 0;
+  while (p->pos < p->n && p->s[p->pos] >= '0' && p->s[p->pos] <= '9') {
+    acc = (acc * 10 + (uint64_t)(p->s[p->pos] - '0')) &
+          (((uint64_t)1 << 63) - 1);
+    any = 1;
+    p->pos++;
+  }
+  if (!any) return 0;
+  *out = acc >= ((uint64_t)1 << 62)
+             ? (int64_t)(acc - ((uint64_t)1 << 63))
+             : (int64_t)acc;
+  return 1;
+}
+static SA_UNUSED int sa_cx_rx_parse_interval(sa_cx_rx_parser *p,
+                                             int node) {
+  int64_t lo, hi;
+  if (!sa_cx_rx_read_uint(p, &lo)) { p->err = 1; return 0; }
+  if (sa_cx_rx_peek(p) == ',') {
+    p->pos++;
+    if (!sa_cx_rx_read_uint(p, &hi)) hi = -1;
+  } else hi = lo;
+  int close_ok = p->extended
+                     ? sa_cx_rx_peek(p) == '}'
+                     : sa_cx_rx_peek(p) == '\\' &&
+                           sa_cx_rx_peek2(p) == '}';
+  if (!close_ok) { p->err = 1; return 0; }
+  p->pos += p->extended ? 1 : 2;
+  if (lo > 255 || hi > 255 || (hi >= 0 && hi < lo)) {
+    p->err = 1;
+    return 0;
+  }
+  int rep = sa_cx_rx_node(p, SA_CX_RA_REPEAT);
+  p->pool[rep].a = node;
+  p->pool[rep].lo = lo;
+  p->pool[rep].hi = hi;
+  return rep;
+}
+static SA_UNUSED int sa_cx_rx_quantifier_ahead(sa_cx_rx_parser *p) {
+  int c = sa_cx_rx_peek(p);
+  if (c == '*') return 1;
+  if (p->extended) return c == '+' || c == '?' || c == '{';
+  if (c == '\\') {
+    int c2 = sa_cx_rx_peek2(p);
+    return c2 == '+' || c2 == '?' || c2 == '{';
+  }
+  return 0;
+}
+static SA_UNUSED int sa_cx_rx_parse_repeat(sa_cx_rx_parser *p,
+                                           int first) {
+  int node = sa_cx_rx_parse_atom(p, first);
+  while (!p->err && sa_cx_rx_quantifier_ahead(p)) {
+    int c = sa_cx_rx_peek(p);
+    if (c == '*') {
+      p->pos++;
+      int rep = sa_cx_rx_node(p, SA_CX_RA_REPEAT);
+      p->pool[rep].a = node; p->pool[rep].lo = 0; p->pool[rep].hi = -1;
+      node = rep;
+    } else if (c == '+') {
+      p->pos++;
+      int rep = sa_cx_rx_node(p, SA_CX_RA_REPEAT);
+      p->pool[rep].a = node; p->pool[rep].lo = 1; p->pool[rep].hi = -1;
+      node = rep;
+    } else if (c == '?') {
+      p->pos++;
+      int rep = sa_cx_rx_node(p, SA_CX_RA_REPEAT);
+      p->pool[rep].a = node; p->pool[rep].lo = 0; p->pool[rep].hi = 1;
+      node = rep;
+    } else if (c == '{') {
+      p->pos++;
+      node = sa_cx_rx_parse_interval(p, node);
+    } else { /* '\\' BRE quantifier */
+      p->pos++;
+      int c2 = sa_cx_rx_bump(p);
+      if (c2 == '+') {
+        int rep = sa_cx_rx_node(p, SA_CX_RA_REPEAT);
+        p->pool[rep].a = node; p->pool[rep].lo = 1; p->pool[rep].hi = -1;
+        node = rep;
+      } else if (c2 == '?') {
+        int rep = sa_cx_rx_node(p, SA_CX_RA_REPEAT);
+        p->pool[rep].a = node; p->pool[rep].lo = 0; p->pool[rep].hi = 1;
+        node = rep;
+      } else if (c2 == '{') {
+        node = sa_cx_rx_parse_interval(p, node);
+      } else p->err = 1;
+    }
+  }
+  return node;
+}
+static SA_UNUSED int sa_cx_rx_parse_concat(sa_cx_rx_parser *p) {
+  int last = -1;
+  int any = 0;
+  while (!p->err && p->pos < p->n && !sa_cx_rx_is_alt_sep(p) &&
+         !sa_cx_rx_is_group_close(p)) {
+    int item = sa_cx_rx_parse_repeat(p, !any);
+    if (p->err) return 0;
+    any = 1;
+    if (last < 0) last = item;
+    else {
+      int node = sa_cx_rx_node(p, SA_CX_RA_CONCAT);
+      p->pool[node].a = last;
+      p->pool[node].b = item;
+      last = node;
+    }
+  }
+  if (last < 0) last = sa_cx_rx_node(p, SA_CX_RA_EMPTY);
+  return last;
+}
+static SA_UNUSED int sa_cx_rx_parse_alt_impl(sa_cx_rx_parser *p) {
+  int first = sa_cx_rx_parse_concat(p);
+  if (p->err) return 0;
+  if (sa_cx_rx_is_alt_sep(p)) {
+    p->pos += p->extended ? 1 : 2;
+    int rest = sa_cx_rx_parse_alt(p);
+    if (p->err) return 0;
+    int node = sa_cx_rx_node(p, SA_CX_RA_ALT);
+    p->pool[node].a = first;
+    p->pool[node].b = rest;
+    return node;
+  }
+  return first;
+}
+static SA_UNUSED int sa_cx_rx_parse_alt(sa_cx_rx_parser *p) {
+  /* depth guard: the interpreter catches Stack_overflow at the
+     dispatch and returns compile failure 0 */
+  if (++p->depth > 4000) { p->err = 1; p->depth--; return 0; }
+  int r = sa_cx_rx_parse_alt_impl(p);
+  p->depth--;
+  return r;
+}
+/* --- compiler: AST -> instruction VM, mirroring rx_compile_ast --- */
+typedef struct {
+  sa_cx_rx_parser *p;
+  sa_cx_rx_inst *insts;
+  uint64_t n;
+  uint64_t cap;
+  int err;
+  int depth;
+} sa_cx_rx_gen;
+static SA_UNUSED uint64_t sa_cx_rx_emit(sa_cx_rx_gen *g, int op,
+                                        int a, int b) {
+  if (g->n == g->cap) {
+    g->cap = g->cap ? g->cap * 2 : 64;
+    g->insts = realloc(g->insts, (size_t)g->cap * sizeof(sa_cx_rx_inst));
+    if (!g->insts) { g->err = 1; return 0; }
+  }
+  uint64_t idx = g->n++;
+  memset(&g->insts[idx], 0, sizeof(sa_cx_rx_inst));
+  g->insts[idx].op = op;
+  g->insts[idx].a = a;
+  g->insts[idx].b = b;
+  return idx;
+}
+static SA_UNUSED void sa_cx_rx_gen_node(sa_cx_rx_gen *g, int node);
+static SA_UNUSED void sa_cx_rx_gen_node_impl(sa_cx_rx_gen *g,
+                                             int node) {
+  if (g->err) return;
+  sa_cx_rx_ast nd = g->p->pool[node];
+  switch (nd.kind) {
+  case SA_CX_RA_EMPTY: break;
+  case SA_CX_RA_CHAR: {
+    uint64_t i = sa_cx_rx_emit(g, SA_CX_RX_CHAR, 0, 0);
+    g->insts[i].ch = nd.ch;
+    break;
+  }
+  case SA_CX_RA_ANY: sa_cx_rx_emit(g, SA_CX_RX_ANY, nd.a, 0); break;
+  case SA_CX_RA_CLASS: {
+    uint64_t i = sa_cx_rx_emit(g, SA_CX_RX_CLASS, 0, 0);
+    memcpy(g->insts[i].bm, nd.bm, 32);
+    break;
+  }
+  case SA_CX_RA_BOL: sa_cx_rx_emit(g, SA_CX_RX_BOL, 0, 0); break;
+  case SA_CX_RA_EOL: sa_cx_rx_emit(g, SA_CX_RX_EOL, 0, 0); break;
+  case SA_CX_RA_GROUP:
+    sa_cx_rx_emit(g, SA_CX_RX_SAVE, nd.a * 2, 0);
+    sa_cx_rx_gen_node(g, nd.b);
+    sa_cx_rx_emit(g, SA_CX_RX_SAVE, nd.a * 2 + 1, 0);
+    break;
+  case SA_CX_RA_CONCAT:
+    sa_cx_rx_gen_node(g, nd.a);
+    sa_cx_rx_gen_node(g, nd.b);
+    break;
+  case SA_CX_RA_ALT: {
+    uint64_t split_at = sa_cx_rx_emit(g, SA_CX_RX_SPLIT, 0, 0);
+    uint64_t branch_a = g->n;
+    sa_cx_rx_gen_node(g, nd.a);
+    uint64_t jmp_at = sa_cx_rx_emit(g, SA_CX_RX_JMP, 0, 0);
+    uint64_t branch_b = g->n;
+    g->insts[split_at].a = (int)branch_a;
+    g->insts[split_at].b = (int)branch_b;
+    sa_cx_rx_gen_node(g, nd.b);
+    g->insts[jmp_at].a = (int)g->n;
+    break;
+  }
+  case SA_CX_RA_REPEAT:
+    if (nd.hi < 0) {
+      if (nd.lo == 0) {
+        uint64_t split_at = sa_cx_rx_emit(g, SA_CX_RX_SPLIT, 0, 0);
+        uint64_t body_pc = g->n;
+        sa_cx_rx_gen_node(g, nd.a);
+        sa_cx_rx_emit(g, SA_CX_RX_JMP, (int)split_at, 0);
+        g->insts[split_at].a = (int)body_pc;
+        g->insts[split_at].b = (int)g->n;
+      } else {
+        for (int64_t i = 2; i <= nd.lo; i++) sa_cx_rx_gen_node(g, nd.a);
+        uint64_t body_pc = g->n;
+        sa_cx_rx_gen_node(g, nd.a);
+        uint64_t split_at =
+            sa_cx_rx_emit(g, SA_CX_RX_SPLIT, (int)body_pc, 0);
+        g->insts[split_at].b = (int)g->n;
+      }
+    } else {
+      for (int64_t i = 1; i <= nd.lo; i++) sa_cx_rx_gen_node(g, nd.a);
+      int64_t remaining = nd.hi - nd.lo;
+      uint64_t *patches = 0;
+      uint64_t np = 0;
+      for (int64_t i = 0; i < remaining; i++) {
+        uint64_t split_at = sa_cx_rx_emit(g, SA_CX_RX_SPLIT, 0, 0);
+        patches = realloc(patches, (size_t)(np + 1) * sizeof(uint64_t));
+        if (!patches) { g->err = 1; return; }
+        patches[np++] = split_at;
+        g->insts[split_at].a = (int)g->n;
+        sa_cx_rx_gen_node(g, nd.a);
+      }
+      for (uint64_t i = 0; i < np; i++)
+        g->insts[patches[i]].b = (int)g->n;
+      free(patches);
+    }
+    break;
+  case SA_CX_RA_BACKREF:
+    sa_cx_rx_emit(g, SA_CX_RX_BACKREF, nd.a, 0);
+    break;
+  case SA_CX_RA_WB: sa_cx_rx_emit(g, SA_CX_RX_WB, nd.a, 0); break;
+  }
+}
+static SA_UNUSED void sa_cx_rx_gen_node(sa_cx_rx_gen *g, int node) {
+  if (++g->depth > 20000) { g->err = 1; g->depth--; return; }
+  sa_cx_rx_gen_node_impl(g, node);
+  g->depth--;
+}
+/* --- executor: backtracking VM mirroring rx_exec --- */
+typedef struct {
+  int64_t pc;
+  int64_t sp;
+  int cap;
+  int64_t old;
+} sa_cx_rx_alt;
+typedef struct {
+  sa_cx_rx_prog *prog;
+  const unsigned char *text;
+  int64_t ntext;
+  int64_t rs;
+  int64_t re;
+  int64_t *caps;
+  uint64_t steps;
+  sa_cx_rx_alt *stack;
+  uint64_t sn;
+  uint64_t scap;
+} sa_cx_rx_ctx;
+static SA_UNUSED int sa_cx_rx_lower(int c) {
+  return c >= 'A' && c <= 'Z' ? c + 32 : c;
+}
+static SA_UNUSED int sa_cx_rx_upper(int c) {
+  return c >= 'a' && c <= 'z' ? c - 32 : c;
+}
+static SA_UNUSED int sa_cx_rx_char_eq(int icase, int a, int b) {
+  return icase ? sa_cx_rx_lower(a) == sa_cx_rx_lower(b) : a == b;
+}
+static SA_UNUSED int sa_cx_rx_class_match(const unsigned char *bm,
+                                          int icase, int c) {
+  int hit = (bm[c / 8] >> (c & 7)) & 1;
+  if (hit || !icase) return hit;
+  int u = sa_cx_rx_upper(c), l = sa_cx_rx_lower(c);
+  return ((bm[u / 8] >> (u & 7)) & 1) || ((bm[l / 8] >> (l & 7)) & 1);
+}
+static SA_UNUSED int sa_cx_rx_is_word(int c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+         (c >= '0' && c <= '9') || c == '_';
+}
+static SA_UNUSED void sa_cx_rx_push(sa_cx_rx_ctx *x, int64_t pc,
+                                    int64_t sp, int cap, int64_t old) {
+  if (x->sn == x->scap) {
+    x->scap = x->scap ? x->scap * 2 : 256;
+    x->stack = realloc(x->stack, (size_t)x->scap * sizeof(sa_cx_rx_alt));
+  }
+  x->stack[x->sn].pc = pc;
+  x->stack[x->sn].sp = sp;
+  x->stack[x->sn].cap = cap;
+  x->stack[x->sn].old = old;
+  x->sn++;
+}
+/* Iterative form of the interpreter recursive run: split pushes
+   its second branch, save pushes a caps-restore marker; on
+   failure markers restore caps while popping to the next
+   alternative, exactly the recursive save/restore order.  The
+   explicit heap stack removes the C recursion-depth limit the
+   interpreter bounds by Stack_overflow (caught as no-match);
+   empty-loop patterns still terminate at the step cap. */
+static SA_UNUSED int sa_cx_rx_run(sa_cx_rx_ctx *x, int64_t pc,
+                                  int64_t sp) {
+  for (;;) {
+    x->steps++;
+    if (x->steps > 2000000) return 0;
+    sa_cx_rx_inst *in = &x->prog->insts[pc];
+    int ok = 0;
+    switch (in->op) {
+    case SA_CX_RX_CHAR:
+      if (sp < x->re &&
+          sa_cx_rx_char_eq(x->prog->icase, x->text[sp], in->ch)) {
+        pc++;
+        sp++;
+        ok = 1;
+      }
+      break;
+    case SA_CX_RX_ANY:
+      if (sp < x->re && (in->a || x->text[sp] != '\n')) {
+        pc++;
+        sp++;
+        ok = 1;
+      }
+      break;
+    case SA_CX_RX_CLASS:
+      if (sp < x->re &&
+          sa_cx_rx_class_match(in->bm, x->prog->icase, x->text[sp])) {
+        pc++;
+        sp++;
+        ok = 1;
+      }
+      break;
+    case SA_CX_RX_BOL:
+      if (sp == x->rs ||
+          (x->prog->newline && sp > 0 && sp <= x->ntext &&
+           x->text[sp - 1] == '\n')) {
+        pc++;
+        ok = 1;
+      }
+      break;
+    case SA_CX_RX_EOL:
+      if (sp == x->re ||
+          (x->prog->newline && sp < x->re && x->text[sp] == '\n')) {
+        pc++;
+        ok = 1;
+      }
+      break;
+    case SA_CX_RX_SAVE:
+      sa_cx_rx_push(x, 0, 0, in->a, x->caps[in->a]);
+      x->caps[in->a] = sp;
+      pc++;
+      ok = 1;
+      break;
+    case SA_CX_RX_SPLIT:
+      sa_cx_rx_push(x, in->b, sp, -1, 0);
+      pc = in->a;
+      ok = 1;
+      break;
+    case SA_CX_RX_JMP:
+      pc = in->a;
+      ok = 1;
+      break;
+    case SA_CX_RX_MATCH:
+      return 1;
+    case SA_CX_RX_BACKREF: {
+      int64_t gs = x->caps[in->a * 2], ge = x->caps[in->a * 2 + 1];
+      if (gs >= 0 && ge >= 0) {
+        int64_t len = ge - gs;
+        if (sp + len <= x->re) {
+          int eq = 1;
+          for (int64_t i = 0; i < len; i++)
+            if (!sa_cx_rx_char_eq(x->prog->icase, x->text[sp + i],
+                                  x->text[gs + i]))
+              eq = 0;
+          if (eq) {
+            pc++;
+            sp += len;
+            ok = 1;
+          }
+        }
+      }
+      break;
+    }
+    case SA_CX_RX_WB: {
+      int before = sp - 1 >= 0 && sp - 1 < x->ntext &&
+                   sa_cx_rx_is_word(x->text[sp - 1]);
+      int after = sp >= 0 && sp < x->ntext &&
+                  sa_cx_rx_is_word(x->text[sp]);
+      int wb_ok = in->a == 0 ? before != after
+                  : in->a == 1 ? before == after
+                  : in->a == 2 ? !before && after
+                               : before && !after;
+      if (wb_ok) {
+        pc++;
+        ok = 1;
+      }
+      break;
+    }
+    }
+    if (ok) continue;
+    for (;;) {
+      if (x->sn == 0) return 0;
+      sa_cx_rx_alt e = x->stack[--x->sn];
+      if (e.cap >= 0) {
+        x->caps[e.cap] = e.old;
+        continue;
+      }
+      pc = e.pc;
+      sp = e.sp;
+      break;
+    }
+  }
+}
+/* caps_out has 2*(ngroups+1) slots; returns 1 on match */
+static SA_UNUSED int sa_cx_rx_exec(sa_cx_rx_prog *prog,
+                                   const unsigned char *text,
+                                   int64_t ntext, int64_t rs, int64_t re,
+                                   int64_t *caps_out) {
+  int nslots = 2 * (prog->ngroups + 1);
+  sa_cx_rx_ctx x;
+  memset(&x, 0, sizeof(x));
+  x.prog = prog;
+  x.text = text;
+  x.ntext = ntext;
+  x.rs = rs;
+  x.re = re;
+  x.caps = caps_out;
+  int found = 0;
+  for (int64_t start = rs; start <= re && !found; start++) {
+    for (int i = 0; i < nslots; i++) caps_out[i] = -1;
+    x.steps = 0;
+    x.sn = 0;
+    found = sa_cx_rx_run(&x, 0, start);
+  }
+  free(x.stack);
+  return found;
+}
+static SA_UNUSED void sa_cx_rx_caps_groups(const int64_t *caps,
+                                           int ngroups, int64_t *gs,
+                                           int64_t *ge) {
+  for (int i = 0; i <= ngroups; i++) {
+    int64_t so = caps[i * 2], eo = caps[i * 2 + 1];
+    if (so < 0 || eo < 0) { gs[i] = -1; ge[i] = -1; }
+    else { gs[i] = so; ge[i] = eo; }
+  }
+}
+/* collect all matches: gs/ge grown to n*(ngroups+1) entries */
+static SA_UNUSED uint64_t sa_cx_rx_collect(sa_cx_rx_prog *prog,
+                                           const unsigned char *text,
+                                           int64_t n, int64_t **gs_out,
+                                           int64_t **ge_out) {
+  int ng = prog->ngroups;
+  int64_t *caps = malloc((size_t)(2 * (ng + 1)) * sizeof(int64_t));
+  int64_t *gs = 0, *ge = 0;
+  uint64_t count = 0, cap = 0;
+  int64_t pos = 0;
+  while (pos <= n) {
+    if (!sa_cx_rx_exec(prog, text, n, pos, n, caps)) break;
+    if (count == cap) {
+      cap = cap ? cap * 2 : 8;
+      gs = realloc(gs, (size_t)cap * (ng + 1) * sizeof(int64_t));
+      ge = realloc(ge, (size_t)cap * (ng + 1) * sizeof(int64_t));
+    }
+    sa_cx_rx_caps_groups(caps, ng, gs + count * (ng + 1),
+                         ge + count * (ng + 1));
+    int64_t ms = gs[count * (ng + 1)], me = ge[count * (ng + 1)];
+    if (ms < 0) { ms = pos; me = pos; }
+    count++;
+    pos = me == ms ? me + 1 : me;
+  }
+  free(caps);
+  *gs_out = gs;
+  *ge_out = ge;
+  return count;
+}
+typedef struct {
+  char *data;
+  uint64_t len;
+  uint64_t cap;
+} sa_cx_rx_bufw;
+static SA_UNUSED void sa_cx_rx_bufw_put(sa_cx_rx_bufw *b,
+                                        const char *data, uint64_t len) {
+  if (b->len + len + 1 > b->cap) {
+    b->cap = (b->len + len + 1) * 2;
+    b->data = realloc(b->data, (size_t)b->cap);
+  }
+  if (len) memcpy(b->data + b->len, data, (size_t)len);
+  b->len += len;
+  b->data[b->len] = 0;
+}
+static SA_UNUSED void sa_cx_rx_expand(sa_cx_rx_bufw *buf,
+                                      const unsigned char *text,
+                                      int64_t n, const int64_t *gs,
+                                      const int64_t *ge, int ngroups,
+                                      const unsigned char *repl,
+                                      uint64_t rlen) {
+  int total = ngroups;
+  uint64_t i = 0;
+  while (i < rlen) {
+    unsigned char c = repl[i];
+    if (c != '$' || i + 1 >= rlen) {
+      sa_cx_rx_bufw_put(buf, (const char *)&c, 1);
+      i++;
+      continue;
+    }
+    unsigned char next = repl[i + 1];
+    if (next == '$') {
+      sa_cx_rx_bufw_put(buf, "$", 1);
+      i += 2;
+    } else if (next == '&') {
+      if (gs[0] >= 0)
+        sa_cx_rx_bufw_put(buf, (const char *)text + gs[0],
+                          (uint64_t)(ge[0] - gs[0]));
+      i += 2;
+    } else if (next == '`') {
+      if (gs[0] >= 0)
+        sa_cx_rx_bufw_put(buf, (const char *)text, (uint64_t)gs[0]);
+      i += 2;
+    } else if (next == '\'') {
+      if (ge[0] >= 0)
+        sa_cx_rx_bufw_put(buf, (const char *)text + ge[0],
+                          (uint64_t)(n - ge[0]));
+      i += 2;
+    } else if (next >= '1' && next <= '9') {
+      int d1 = next - '0';
+      uint64_t consumed = 0;
+      if (i + 2 < rlen && repl[i + 2] >= '0' && repl[i + 2] <= '9') {
+        int nn = d1 * 10 + (repl[i + 2] - '0');
+        if (nn >= 1 && nn <= total) {
+          if (gs[nn] >= 0)
+            sa_cx_rx_bufw_put(buf, (const char *)text + gs[nn],
+                              (uint64_t)(ge[nn] - gs[nn]));
+          consumed = 3;
+        }
+      }
+      if (!consumed && d1 <= total) {
+        if (gs[d1] >= 0)
+          sa_cx_rx_bufw_put(buf, (const char *)text + gs[d1],
+                            (uint64_t)(ge[d1] - gs[d1]));
+        consumed = 2;
+      }
+      if (!consumed) {
+        sa_cx_rx_bufw_put(buf, "$", 1);
+        i++;
+      } else i += consumed;
+    } else {
+      sa_cx_rx_bufw_put(buf, "$", 1);
+      i++;
+    }
+  }
+}
+/* --- dispatch arms --- */
+static SA_UNUSED uint64_t sa_cx_rx_compile(void *pat, int64_t plen,
+                                           int64_t cflags) {
+  char *raw;
+  uint64_t raw_len;
+  if (!sa_cx_rx_input(pat, plen, 1, 0, &raw, &raw_len)) return 0;
+  sa_cx_rx_parser p;
+  memset(&p, 0, sizeof(p));
+  p.s = (const unsigned char *)raw;
+  p.n = raw_len;
+  p.extended = (cflags & 1) != 0;
+  p.newline = (cflags & 4) != 0;
+  int ast = sa_cx_rx_parse_alt(&p);
+  if (!p.err && p.pos < p.n) p.err = 1;
+  if (p.err) {
+    free(p.pool);
+    free(raw);
+    return 0;
+  }
+  sa_cx_rx_gen g;
+  memset(&g, 0, sizeof(g));
+  g.p = &p;
+  sa_cx_rx_emit(&g, SA_CX_RX_SAVE, 0, 0);
+  sa_cx_rx_gen_node(&g, ast);
+  sa_cx_rx_emit(&g, SA_CX_RX_SAVE, 1, 0);
+  sa_cx_rx_emit(&g, SA_CX_RX_MATCH, 0, 0);
+  free(p.pool);
+  free(raw);
+  if (g.err) {
+    free(g.insts);
+    return 0;
+  }
+  sa_cx_rx_progs = realloc(sa_cx_rx_progs,
+                           (size_t)(sa_cx_rx_progs_n + 1) *
+                               sizeof(sa_cx_rx_prog));
+  sa_cx_rx_prog *e = &sa_cx_rx_progs[sa_cx_rx_progs_n++];
+  e->h = sa_fs_alloc();
+  e->alive = 1;
+  e->insts = g.insts;
+  e->n = g.n;
+  e->ngroups = p.ngroups;
+  e->icase = (cflags & 2) != 0;
+  e->newline = p.newline;
+  return e->h;
+}
+static SA_UNUSED uint64_t sa_cx_rx_new_match(char *text, uint64_t tlen,
+                                             int ngroups,
+                                             const int64_t *gs,
+                                             const int64_t *ge) {
+  sa_cx_rx_matches = realloc(sa_cx_rx_matches,
+                             (size_t)(sa_cx_rx_matches_n + 1) *
+                                 sizeof(sa_cx_rx_match));
+  sa_cx_rx_match *e = &sa_cx_rx_matches[sa_cx_rx_matches_n++];
+  e->h = sa_fs_alloc();
+  e->alive = 1;
+  e->text = text;
+  e->tlen = tlen;
+  e->ngroups = ngroups;
+  e->gs = malloc((size_t)(ngroups + 1) * sizeof(int64_t));
+  e->ge = malloc((size_t)(ngroups + 1) * sizeof(int64_t));
+  e->gptr = calloc((size_t)(ngroups + 1), sizeof(char *));
+  memcpy(e->gs, gs, (size_t)(ngroups + 1) * sizeof(int64_t));
+  memcpy(e->ge, ge, (size_t)(ngroups + 1) * sizeof(int64_t));
+  return e->h;
+}
+static SA_UNUSED uint64_t sa_cx_rx_do_match(uint64_t re, void *text,
+                                         int64_t tlen) {
+  sa_cx_rx_prog *prog = sa_cx_rx_find_prog(re);
+  if (!prog) return 0;
+  char *copy;
+  uint64_t n;
+  if (!sa_cx_rx_input(text, tlen, 0, 1, &copy, &n)) return 0;
+  int ng = prog->ngroups;
+  int64_t *caps = malloc((size_t)(2 * (ng + 1)) * sizeof(int64_t));
+  int ok = sa_cx_rx_exec(prog, (const unsigned char *)copy, (int64_t)n,
+                         0, (int64_t)n, caps);
+  if (!ok) {
+    free(caps);
+    free(copy);
+    return 0;
+  }
+  int64_t *gs = malloc((size_t)(ng + 1) * sizeof(int64_t));
+  int64_t *ge = malloc((size_t)(ng + 1) * sizeof(int64_t));
+  sa_cx_rx_caps_groups(caps, ng, gs, ge);
+  free(caps);
+  uint64_t h = sa_cx_rx_new_match(copy, n, ng, gs, ge);
+  free(gs);
+  free(ge);
+  return h;
+}
+static SA_UNUSED void *sa_cx_rx_group_ptr(uint64_t m, int64_t idx) {
+  sa_cx_rx_match *e = sa_cx_rx_find_match(m);
+  if (!e || idx < 0 || idx > e->ngroups || e->gs[idx] < 0) return 0;
+  if (!e->gptr[idx]) {
+    uint64_t len = (uint64_t)(e->ge[idx] - e->gs[idx]);
+    e->gptr[idx] = malloc((size_t)len + 1);
+    if (len) memcpy(e->gptr[idx], e->text + e->gs[idx], (size_t)len);
+    e->gptr[idx][len] = 0;
+  }
+  return e->gptr[idx];
+}
+static SA_UNUSED uint64_t sa_cx_rx_group_len(uint64_t m, int64_t idx) {
+  sa_cx_rx_match *e = sa_cx_rx_find_match(m);
+  if (!e || idx < 0 || idx > e->ngroups || e->gs[idx] < 0) return 0;
+  return (uint64_t)(e->ge[idx] - e->gs[idx]);
+}
+static SA_UNUSED uint64_t sa_cx_rx_group_start(uint64_t m, int64_t idx) {
+  sa_cx_rx_match *e = sa_cx_rx_find_match(m);
+  if (!e || idx < 0 || idx > e->ngroups || e->gs[idx] < 0) return 0;
+  return (uint64_t)e->gs[idx];
+}
+static SA_UNUSED uint64_t sa_cx_rx_group_count(uint64_t re) {
+  sa_cx_rx_prog *prog = sa_cx_rx_find_prog(re);
+  return prog ? (uint64_t)(prog->ngroups + 1) : 0;
+}
+static SA_UNUSED int32_t sa_cx_rx_free_prog(uint64_t h) {
+  sa_cx_rx_prog *e = sa_cx_rx_find_prog(h);
+  if (!e) return 2;
+  e->alive = 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_rx_free_match(uint64_t h) {
+  sa_cx_rx_match *e = sa_cx_rx_find_match(h);
+  if (!e) return 2;
+  e->alive = 0;
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_rx_match_all(uint64_t re, void *text,
+                                             int64_t tlen) {
+  sa_cx_rx_prog *prog = sa_cx_rx_find_prog(re);
+  if (!prog) return 0;
+  char *copy;
+  uint64_t n;
+  if (!sa_cx_rx_input(text, tlen, 0, 1, &copy, &n)) return 0;
+  int64_t *gs, *ge;
+  uint64_t count = sa_cx_rx_collect(prog, (const unsigned char *)copy,
+                                    (int64_t)n, &gs, &ge);
+  sa_cx_rx_lists = realloc(sa_cx_rx_lists,
+                           (size_t)(sa_cx_rx_lists_n + 1) *
+                               sizeof(sa_cx_rx_list));
+  sa_cx_rx_list *e = &sa_cx_rx_lists[sa_cx_rx_lists_n++];
+  e->h = sa_fs_alloc();
+  e->alive = 1;
+  e->text = copy;
+  e->tlen = n;
+  e->ngroups = prog->ngroups;
+  e->n = count;
+  e->gs = gs;
+  e->ge = ge;
+  return e->h;
+}
+static SA_UNUSED uint64_t sa_cx_rx_list_count(uint64_t l) {
+  sa_cx_rx_list *e = sa_cx_rx_find_list(l);
+  return e ? e->n : 0;
+}
+static SA_UNUSED uint64_t sa_cx_rx_list_at(uint64_t l, int64_t idx) {
+  sa_cx_rx_list *e = sa_cx_rx_find_list(l);
+  if (!e || idx < 0 || (uint64_t)idx >= e->n) return 0;
+  char *copy = malloc((size_t)e->tlen + 1);
+  if (e->tlen) memcpy(copy, e->text, (size_t)e->tlen);
+  copy[e->tlen] = 0;
+  int ng = e->ngroups;
+  return sa_cx_rx_new_match(copy, e->tlen, ng,
+                            e->gs + (uint64_t)idx * (ng + 1),
+                            e->ge + (uint64_t)idx * (ng + 1));
+}
+static SA_UNUSED int32_t sa_cx_rx_free_list(uint64_t h) {
+  sa_cx_rx_list *e = sa_cx_rx_find_list(h);
+  if (!e) return 2;
+  e->alive = 0;
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_rx_replace(uint64_t re, void *text,
+                                           int64_t tlen, void *repl,
+                                           int64_t rlen, int global) {
+  sa_cx_rx_prog *prog = sa_cx_rx_find_prog(re);
+  if (!prog) return 0;
+  if ((tlen > 0 && !text) || (rlen > 0 && !repl)) return 0;
+  char *tcopy, *rcopy;
+  uint64_t n, rn;
+  if (!sa_cx_rx_input(text, tlen, 0, 1, &tcopy, &n)) return 0;
+  if (!sa_cx_rx_input(repl, rlen, 0, 0, &rcopy, &rn)) {
+    free(tcopy);
+    return 0;
+  }
+  int ng = prog->ngroups;
+  sa_cx_rx_bufw buf;
+  memset(&buf, 0, sizeof(buf));
+  if (!global) {
+    int64_t *caps = malloc((size_t)(2 * (ng + 1)) * sizeof(int64_t));
+    if (!sa_cx_rx_exec(prog, (const unsigned char *)tcopy, (int64_t)n,
+                       0, (int64_t)n, caps)) {
+      sa_cx_rx_bufw_put(&buf, tcopy, n);
+    } else {
+      int64_t *gs = malloc((size_t)(ng + 1) * sizeof(int64_t));
+      int64_t *ge = malloc((size_t)(ng + 1) * sizeof(int64_t));
+      sa_cx_rx_caps_groups(caps, ng, gs, ge);
+      int64_t ms = gs[0] >= 0 ? gs[0] : 0;
+      int64_t me = ge[0] >= 0 ? ge[0] : 0;
+      sa_cx_rx_bufw_put(&buf, tcopy, (uint64_t)ms);
+      sa_cx_rx_expand(&buf, (const unsigned char *)tcopy, (int64_t)n,
+                      gs, ge, ng, (const unsigned char *)rcopy, rn);
+      sa_cx_rx_bufw_put(&buf, tcopy + me, n - (uint64_t)me);
+      free(gs);
+      free(ge);
+    }
+    free(caps);
+  } else {
+    int64_t *gs, *ge;
+    uint64_t count = sa_cx_rx_collect(prog,
+                                      (const unsigned char *)tcopy,
+                                      (int64_t)n, &gs, &ge);
+    int64_t last = 0;
+    for (uint64_t i = 0; i < count; i++) {
+      int64_t *mgs = gs + i * (ng + 1), *mge = ge + i * (ng + 1);
+      int64_t ms = mgs[0] >= 0 ? mgs[0] : last;
+      int64_t me = mge[0] >= 0 ? mge[0] : last;
+      sa_cx_rx_bufw_put(&buf, tcopy + last, (uint64_t)(ms - last));
+      sa_cx_rx_expand(&buf, (const unsigned char *)tcopy, (int64_t)n,
+                      mgs, mge, ng, (const unsigned char *)rcopy, rn);
+      last = me;
+    }
+    sa_cx_rx_bufw_put(&buf, tcopy + last, n - (uint64_t)last);
+    free(gs);
+    free(ge);
+  }
+  free(tcopy);
+  free(rcopy);
+  if (!buf.data) {
+    buf.data = malloc(1);
+    buf.data[0] = 0;
+    buf.len = 0;
+  }
+  sa_cx_rx_bufs = realloc(sa_cx_rx_bufs,
+                          (size_t)(sa_cx_rx_bufs_n + 1) *
+                              sizeof(sa_cx_rx_buf));
+  sa_cx_rx_buf *e = &sa_cx_rx_bufs[sa_cx_rx_bufs_n++];
+  e->h = sa_fs_alloc();
+  e->alive = 1;
+  e->data = buf.data;
+  e->len = buf.len;
+  return e->h;
+}
+static SA_UNUSED void *sa_cx_rx_buffer_data(uint64_t b) {
+  sa_cx_rx_buf *e = sa_cx_rx_find_buf(b);
+  return e ? (void *)e->data : (void *)0;
+}
+static SA_UNUSED uint64_t sa_cx_rx_buffer_len(uint64_t b) {
+  sa_cx_rx_buf *e = sa_cx_rx_find_buf(b);
+  return e ? e->len : 0;
+}
+static SA_UNUSED int32_t sa_cx_rx_free_buffer(uint64_t h) {
+  sa_cx_rx_buf *e = sa_cx_rx_find_buf(h);
+  if (!e) return 2;
+  e->alive = 0;
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_rx_do_split(uint64_t re, void *text,
+                                         int64_t tlen, int64_t limit) {
+  sa_cx_rx_prog *prog = sa_cx_rx_find_prog(re);
+  if (!prog) return 0;
+  char *copy;
+  uint64_t n64;
+  if (!sa_cx_rx_input(text, tlen, 0, 1, &copy, &n64)) return 0;
+  int64_t n = (int64_t)n64;
+  int ng = prog->ngroups;
+  int64_t limit_n = limit == 0 ? ((int64_t)0x7fffffffffffffffLL) : limit;
+  int64_t *ps = 0, *pe = 0;
+  uint64_t count = 0, cap = 0;
+  int64_t pushed = 0;
+  int done = 0;
+  int64_t *caps = malloc((size_t)(2 * (ng + 1)) * sizeof(int64_t));
+  int64_t *gs = malloc((size_t)(ng + 1) * sizeof(int64_t));
+  int64_t *ge = malloc((size_t)(ng + 1) * sizeof(int64_t));
+#define SA_CX_RX_PUSH(a, b)                                              \
+  do {                                                                   \
+    if (count == cap) {                                                  \
+      cap = cap ? cap * 2 : 8;                                           \
+      ps = realloc(ps, (size_t)cap * sizeof(int64_t));                   \
+      pe = realloc(pe, (size_t)cap * sizeof(int64_t));                   \
+    }                                                                    \
+    ps[count] = (a);                                                     \
+    pe[count] = (b);                                                     \
+    count++;                                                             \
+    pushed++;                                                            \
+  } while (0)
+  if (n == 0) {
+    if (!sa_cx_rx_exec(prog, (const unsigned char *)copy, 0, 0, 0, caps))
+      SA_CX_RX_PUSH(0, 0);
+  } else {
+    int64_t p = 0, q = 0;
+    while (!done && q <= n) {
+      if (!sa_cx_rx_exec(prog, (const unsigned char *)copy, n, q, n,
+                         caps)) {
+        q = n + 1;
+      } else {
+        sa_cx_rx_caps_groups(caps, ng, gs, ge);
+        int64_t ms = gs[0] >= 0 ? gs[0] : q;
+        int64_t me = ge[0] >= 0 ? ge[0] : q;
+        if (me == p) {
+          q = me + 1;
+        } else {
+          SA_CX_RX_PUSH(p, ms);
+          if (pushed >= limit_n) done = 1;
+          else {
+            for (int gi = 1; gi <= ng && !done; gi++) {
+              SA_CX_RX_PUSH(gs[gi], ge[gi]);
+              if (pushed >= limit_n) done = 1;
+            }
+            if (!done) {
+              p = me;
+              q = me;
+            }
+          }
+        }
+      }
+    }
+    if (!done) SA_CX_RX_PUSH(p, n);
+  }
+#undef SA_CX_RX_PUSH
+  free(caps);
+  free(gs);
+  free(ge);
+  sa_cx_rx_splits = realloc(sa_cx_rx_splits,
+                            (size_t)(sa_cx_rx_splits_n + 1) *
+                                sizeof(sa_cx_rx_split));
+  sa_cx_rx_split *e = &sa_cx_rx_splits[sa_cx_rx_splits_n++];
+  e->h = sa_fs_alloc();
+  e->alive = 1;
+  e->text = copy;
+  e->tlen = n64;
+  e->n = count;
+  e->ps = ps;
+  e->pe = pe;
+  e->pptr = calloc(count ? (size_t)count : 1, sizeof(char *));
+  return e->h;
+}
+static SA_UNUSED uint64_t sa_cx_rx_split_count(uint64_t s) {
+  sa_cx_rx_split *e = sa_cx_rx_find_split(s);
+  return e ? e->n : 0;
+}
+static SA_UNUSED void *sa_cx_rx_split_ptr(uint64_t s, int64_t idx) {
+  sa_cx_rx_split *e = sa_cx_rx_find_split(s);
+  if (!e || idx < 0 || (uint64_t)idx >= e->n || e->ps[idx] < 0)
+    return 0;
+  if (!e->pptr[idx]) {
+    uint64_t len = (uint64_t)(e->pe[idx] - e->ps[idx]);
+    e->pptr[idx] = malloc((size_t)len + 1);
+    if (len) memcpy(e->pptr[idx], e->text + e->ps[idx], (size_t)len);
+    e->pptr[idx][len] = 0;
+  }
+  return e->pptr[idx];
+}
+static SA_UNUSED uint64_t sa_cx_rx_split_len(uint64_t s, int64_t idx) {
+  sa_cx_rx_split *e = sa_cx_rx_find_split(s);
+  if (!e || idx < 0 || (uint64_t)idx >= e->n || e->ps[idx] < 0)
+    return 0;
+  return (uint64_t)(e->pe[idx] - e->ps[idx]);
+}
+static SA_UNUSED int32_t sa_cx_rx_free_split(uint64_t h) {
+  sa_cx_rx_split *e = sa_cx_rx_find_split(h);
+  if (!e) return 2;
+  e->alive = 0;
   return 0;
 }
 |};
@@ -9695,6 +11109,89 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
           Some ([], Printf.sprintf "sa_cx_mp_buffer_len(%s)" (u64_p 0))
       | "sa_std_multipart_buffer_free" when n >= 1 ->
           Some ([], Printf.sprintf "sa_cx_mp_buffer_free(%s)" (u64_p 0))
+      (* E-class regex whole-family expansion (muse 60634):
+         helper calls mirror lib/interp.ml argument order and
+         failure codes (0 handle/no-match, 2 free miss) *)
+      | "sa_regex_compile" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_rx_compile(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) )
+      | "sa_regex_match" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_rx_do_match(%s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_regex_group_ptr" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_rx_group_ptr(%s, %s)"
+                (u64_p 0) (int_p 1) )
+      | "sa_regex_group_len" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_rx_group_len(%s, %s)"
+                (u64_p 0) (int_p 1) )
+      | "sa_regex_group_start" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_rx_group_start(%s, %s)"
+                (u64_p 0) (int_p 1) )
+      | "sa_regex_group_count" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_rx_group_count(%s)" (u64_p 0))
+      | "sa_regex_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_rx_free_prog(%s)" (u64_p 0))
+      | "sa_regex_match_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_rx_free_match(%s)" (u64_p 0))
+      | "sa_regex_match_all" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_rx_match_all(%s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_regex_match_list_count" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_rx_list_count(%s)" (u64_p 0))
+      | "sa_regex_match_list_at" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_rx_list_at(%s, %s)"
+                (u64_p 0) (int_p 1) )
+      | "sa_regex_match_list_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_rx_free_list(%s)" (u64_p 0))
+      | "sa_regex_replace" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_rx_replace(%s, %s, %s, %s, %s, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (int_p 4) )
+      | "sa_regex_replace_all" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_rx_replace(%s, %s, %s, %s, %s, 1)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (int_p 4) )
+      | "sa_regex_buffer_data" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_rx_buffer_data(%s)" (u64_p 0))
+      | "sa_regex_buffer_len" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_rx_buffer_len(%s)" (u64_p 0))
+      | "sa_regex_buffer_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_rx_free_buffer(%s)" (u64_p 0))
+      | "sa_regex_split" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_rx_do_split(%s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (int_p 3) )
+      | "sa_regex_split_count" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_rx_split_count(%s)" (u64_p 0))
+      | "sa_regex_split_ptr" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_rx_split_ptr(%s, %s)"
+                (u64_p 0) (int_p 1) )
+      | "sa_regex_split_len" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_rx_split_len(%s, %s)"
+                (u64_p 0) (int_p 1) )
+      | "sa_regex_split_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_rx_free_split(%s)" (u64_p 0))
       | _ -> None
     in
     match body with
@@ -9800,10 +11297,11 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
            "sa_cx_uni_compose_pair"; "sa_cx_uni_encode_len";
            "sa_cx_uni_encode"; "sa_cx_unicode_normalize" ]
        else [])
+    @ (if probe_present || regex_present then
+         [ "sa_fs_next"; "sa_fs_alloc" ]
+       else [])
     @ (if probe_present then
-         [ "sa_fs_next";
-           "sa_fs_alloc";
-           "sa_probe_ent";
+         [ "sa_probe_ent";
            "sa_probe_ents";
            "sa_probe_n";
            "sa_cx_probe_find";
@@ -9880,6 +11378,115 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
            "sa_cx_mp_buffer_data";
            "sa_cx_mp_buffer_len";
            "sa_cx_mp_buffer_free" ]
+       else [])
+    @ (if regex_present then
+         [ "SA_CX_RA_ALT";
+           "SA_CX_RA_ANY";
+           "SA_CX_RA_BACKREF";
+           "SA_CX_RA_BOL";
+           "SA_CX_RA_CHAR";
+           "SA_CX_RA_CLASS";
+           "SA_CX_RA_CONCAT";
+           "SA_CX_RA_EMPTY";
+           "SA_CX_RA_EOL";
+           "SA_CX_RA_GROUP";
+           "SA_CX_RA_REPEAT";
+           "SA_CX_RA_WB";
+           "SA_CX_RX_ANY";
+           "SA_CX_RX_BACKREF";
+           "SA_CX_RX_BOL";
+           "SA_CX_RX_CHAR";
+           "SA_CX_RX_CLASS";
+           "SA_CX_RX_EOL";
+           "SA_CX_RX_JMP";
+           "SA_CX_RX_MATCH";
+           "SA_CX_RX_PUSH";
+           "SA_CX_RX_SAVE";
+           "SA_CX_RX_SPLIT";
+           "SA_CX_RX_WB";
+           "sa_cx_rx_ast";
+           "sa_cx_rx_push";
+           "sa_cx_rx_gen_node_impl";
+           "sa_cx_rx_parse_alt_impl";
+           "sa_cx_rx_alt";
+           "sa_cx_rx_bm_set";
+           "sa_cx_rx_buf";
+           "sa_cx_rx_buffer_data";
+           "sa_cx_rx_buffer_len";
+           "sa_cx_rx_bufs";
+           "sa_cx_rx_bufs_n";
+           "sa_cx_rx_bufw";
+           "sa_cx_rx_bufw_put";
+           "sa_cx_rx_bump";
+           "sa_cx_rx_caps_groups";
+           "sa_cx_rx_char_eq";
+           "sa_cx_rx_class_match";
+           "sa_cx_rx_class_pred";
+           "sa_cx_rx_collect";
+           "sa_cx_rx_compile";
+           "sa_cx_rx_ctx";
+           "sa_cx_rx_emit";
+           "sa_cx_rx_escape_node";
+           "sa_cx_rx_exec";
+           "sa_cx_rx_expand";
+           "sa_cx_rx_find_buf";
+           "sa_cx_rx_find_list";
+           "sa_cx_rx_find_match";
+           "sa_cx_rx_find_prog";
+           "sa_cx_rx_find_split";
+           "sa_cx_rx_free_buffer";
+           "sa_cx_rx_free_list";
+           "sa_cx_rx_free_match";
+           "sa_cx_rx_free_prog";
+           "sa_cx_rx_free_split";
+           "sa_cx_rx_gen";
+           "sa_cx_rx_gen_node";
+           "sa_cx_rx_group_count";
+           "sa_cx_rx_group_len";
+           "sa_cx_rx_group_ptr";
+           "sa_cx_rx_group_start";
+           "sa_cx_rx_input";
+           "sa_cx_rx_inst";
+           "sa_cx_rx_is_alt_sep";
+           "sa_cx_rx_is_group_close";
+           "sa_cx_rx_is_word";
+           "sa_cx_rx_list";
+           "sa_cx_rx_list_at";
+           "sa_cx_rx_list_count";
+           "sa_cx_rx_lists";
+           "sa_cx_rx_lists_n";
+           "sa_cx_rx_lower";
+           "sa_cx_rx_do_match";
+           "sa_cx_rx_match_all";
+           "sa_cx_rx_matches";
+           "sa_cx_rx_matches_n";
+           "sa_cx_rx_new_match";
+           "sa_cx_rx_node";
+           "sa_cx_rx_parse_alt";
+           "sa_cx_rx_parse_atom";
+           "sa_cx_rx_parse_class";
+           "sa_cx_rx_parse_class_item";
+           "sa_cx_rx_parse_concat";
+           "sa_cx_rx_parse_interval";
+           "sa_cx_rx_parse_repeat";
+           "sa_cx_rx_parser";
+           "sa_cx_rx_peek";
+           "sa_cx_rx_prog";
+           "sa_cx_rx_progs";
+           "sa_cx_rx_progs_n";
+           "sa_cx_rx_quantifier_ahead";
+           "sa_cx_rx_read_uint";
+           "sa_cx_rx_replace";
+           "sa_cx_rx_run";
+           "sa_cx_rx_space_bm";
+           "sa_cx_rx_do_split";
+           "sa_cx_rx_split_count";
+           "sa_cx_rx_split_len";
+           "sa_cx_rx_split_ptr";
+           "sa_cx_rx_splits";
+           "sa_cx_rx_splits_n";
+           "sa_cx_rx_upper";
+           "sa_cx_rx_word_bm" ]
        else [])
     @ (if aes_present then
          [ "sa_cx_aes_sbox"; "sa_cx_aes_xtime"; "sa_cx_aes_expand";
