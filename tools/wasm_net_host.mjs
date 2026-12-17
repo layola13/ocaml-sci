@@ -212,7 +212,32 @@ async function handle(req) {
       if (!ok || !u.queue.length) return { timeout: true, data: "" };
       const d = req.peek ? u.queue[0] : u.queue.shift();
       return { data: d.data.subarray(0, req.max).toString("base64"),
+               fullLen: d.data.length,
                address: d.address, port: d.port, family: d.family };
+    }
+    case "udp_recv_multi": {
+      const u = udps.get(req.id);
+      if (!u) throw Object.assign(new Error("bad udp"), { code: "EBADF" });
+      const ok = await waitFor(u, () => u.queue.length > 0, req.timeoutMs);
+      if (!ok || !u.queue.length) return { timeout: true, msgs: [] };
+      const msgs = [];
+      while (msgs.length < req.maxMsgs && u.queue.length > 0) {
+        const d = u.queue.shift();
+        msgs.push({ data: d.data.subarray(0, req.slot).toString("base64"),
+                    address: d.address, port: d.port, family: d.family });
+      }
+      return { msgs };
+    }
+    case "udp_addr": {
+      const u = udps.get(req.id);
+      if (!u) throw Object.assign(new Error("bad udp"), { code: "EBADF" });
+      if (req.which === "peer") {
+        if (!u.peer) throw Object.assign(new Error("not connected"),
+                                         { code: "ENOTCONN" });
+        return { addr: { address: u.peer.host, port: u.peer.port,
+                         family: u.peer.host.includes(":") ? "IPv6" : "IPv4" } };
+      }
+      return { addr: addrOf(u.sock.address()) };
     }
     case "poll_multi": {
       const readyOf = (it) => {
@@ -2905,6 +2930,374 @@ export function makeNetEnv(H) {
       storeU64(outSent, 0n);
       if (outNextOffset !== 0n) storeU64(outNextOffset, BigInt(offset));
       return 2n;
+    },
+  });
+  // ---- 9d: udp + sockopt passthrough + raw_socket ----
+  const udpEntry = (h) => {
+    const u = udps.get(Number(h));
+    return u && u.rawFd === undefined ? u : null;
+  };
+  const udpTimeout = (u) => u.nonblocking ? 0 : BLOCK_CAP_MS;
+  const stdUdpSend = (u, data, dest) => {
+    const req = { op: "udp_send", id: u.id,
+                  data: data.toString("base64") };
+    if (dest) { req.host = dest.address; req.port = dest.port; }
+    const r = rpc(req, BLOCK_CAP_MS);
+    if (r.error) throw new Error(r.error);
+    return r.n;
+  };
+  const stdUdpRecv = (u, cap, peek) => {
+    const r = rpc({ op: "udp_recv", id: u.id, max: cap, peek: !!peek },
+                  udpTimeout(u));
+    if (r.error || r.timeout) throw new Error(r.error || "EAGAIN");
+    return r;
+  };
+  optPair("sa_std_net_udp_set_read_timeout",
+          "sa_std_net_udp_read_timeout", "rtime");
+  optPair("sa_std_net_udp_set_write_timeout",
+          "sa_std_net_udp_write_timeout", "wtime");
+  optPair("sa_std_net_udp_set_broadcast",
+          "sa_std_net_udp_broadcast", "bcast");
+  optPair("sa_std_net_udp_set_ttl", "sa_std_net_udp_ttl", "ttl");
+  optPair("sa_std_net_udp_set_recv_buffer_size",
+          "sa_std_net_udp_recv_buffer_size", "rcvbuf");
+  optPair("sa_std_net_udp_set_send_buffer_size",
+          "sa_std_net_udp_send_buffer_size", "sndbuf");
+  optPair("sa_std_net_udp_set_multicast_loop_v4",
+          "sa_std_net_udp_multicast_loop_v4", "mloop4");
+  optPair("sa_std_net_udp_set_multicast_ttl_v4",
+          "sa_std_net_udp_multicast_ttl_v4", "mttl4");
+  optPair("sa_std_net_udp_set_multicast_loop_v6",
+          "sa_std_net_udp_multicast_loop_v6", "mloop6");
+  optPair("sa_std_net_udp_set_multicast_hops_v6",
+          "sa_std_net_udp_multicast_hops_v6", "mhops6");
+  optPair("sa_std_net_udp_set_only_v6",
+          "sa_std_net_udp_only_v6", "onlyv6");
+  Object.assign(env, {
+    sa_std_net_udp_bind(hostPtr, hostLen, port, outHandle) {
+      storeOut(outHandle, 0);
+      const host = memStr(hostPtr, hostLen);
+      let bindHost;
+      if (host === "" || host === "0.0.0.0") bindHost = "0.0.0.0";
+      else {
+        const a = resolveHost(host, Number(port));
+        if (!a) return 6n;
+        bindHost = a.address;
+      }
+      const r = rpc({ op: "udp_bind", host: bindHost, port: Number(port) },
+                    10000);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      const h = allocHandle();
+      udps.set(h, { id: r.id, opts: {}, refs: 1, nonblocking: false });
+      storeOut(outHandle, h);
+      return 0n;
+    },
+    sa_std_net_udp_connect(h, hostPtr, hostLen, port) {
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      const a = resolveHost(memStr(hostPtr, hostLen), Number(port));
+      if (!a) return 6n;
+      const r = rpc({ op: "udp_connect", id: u.id,
+                      host: a.address, port: a.port }, 10000);
+      return r.error ? 6n : 0n;
+    },
+    sa_std_net_udp_connect_addr(h, addr) {
+      const u = udpEntry(h);
+      const a = addrs.get(Number(addr));
+      if (!u || !a) return 2n;
+      const r = rpc({ op: "udp_connect", id: u.id,
+                      host: a.address, port: a.port }, 10000);
+      return r.error ? 6n : 0n;
+    },
+    sa_std_net_udp_send(h, buf, len, outWritten) {
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      try {
+        storeOut(outWritten, stdUdpSend(u, memBytes(buf, len), null));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_udp_send_to(h, buf, len, hostPtr, hostLen, port, outWritten) {
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      const a = resolveHost(memStr(hostPtr, hostLen), Number(port));
+      if (!a) return 6n;
+      try {
+        storeOut(outWritten, stdUdpSend(u, memBytes(buf, len), a));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_udp_send_to_addr(h, buf, len, addr, outWritten) {
+      const u = udpEntry(h);
+      const a = addrs.get(Number(addr));
+      if (!u || !a) return 2n;
+      try {
+        storeOut(outWritten, stdUdpSend(u, memBytes(buf, len), a));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_udp_recv(h, buf, cap, outRead) {
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      try {
+        const r = stdUdpRecv(u, Number(cap), false);
+        const data = Buffer.from(r.data, "base64");
+        if (data.length) H.writeMem(buf, data);
+        storeOut(outRead, data.length);
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_udp_peek(h, buf, cap, outRead) {
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      try {
+        const r = stdUdpRecv(u, Number(cap), true);
+        const data = Buffer.from(r.data, "base64");
+        if (data.length) H.writeMem(buf, data);
+        storeOut(outRead, data.length);
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_udp_recv_from(h, buf, cap, outRead, outAddr) {
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      try {
+        const r = stdUdpRecv(u, Number(cap), false);
+        const data = Buffer.from(r.data, "base64");
+        if (data.length) H.writeMem(buf, data);
+        storeOut(outRead, data.length);
+        storeOut(outAddr, allocAddr(r));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_udp_peek_from(h, buf, cap, outRead, outAddr) {
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      try {
+        const r = stdUdpRecv(u, Number(cap), true);
+        const data = Buffer.from(r.data, "base64");
+        if (data.length) H.writeMem(buf, data);
+        storeOut(outRead, data.length);
+        storeOut(outAddr, allocAddr(r));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_udp_send_vectored(h, iovs, count, outWritten) {
+      if (Number(count) === 0) { storeOut(outWritten, 0); return 1n; }
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      try {
+        let total = 0;
+        for (const [buf, blen] of iovsOf(iovs, Number(count)))
+          total += stdUdpSend(u, memBytes(buf, blen), null);
+        storeOut(outWritten, total);
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_udp_send_to_vectored(h, iovs, count, hostPtr, hostLen,
+                                    port, outWritten) {
+      if (Number(count) === 0) { storeOut(outWritten, 0); return 1n; }
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      const a = resolveHost(memStr(hostPtr, hostLen), Number(port));
+      if (!a) return 6n;
+      try {
+        let total = 0;
+        for (const [buf, blen] of iovsOf(iovs, Number(count)))
+          total += stdUdpSend(u, memBytes(buf, blen), a);
+        storeOut(outWritten, total);
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_udp_recv_from_vectored(h, iovs, count, outRead, outAddr) {
+      if (Number(count) === 0) { storeOut(outRead, 0); return 1n; }
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      try {
+        let total = 0, peer = null;
+        for (const [buf, blen] of iovsOf(iovs, Number(count))) {
+          const r = stdUdpRecv(u, blen, false);
+          const data = Buffer.from(r.data, "base64");
+          if (data.length) H.writeMem(buf, data);
+          peer = r;
+          total += data.length;
+          if (data.length < blen) break;
+        }
+        storeOut(outRead, total);
+        if (peer) storeOut(outAddr, allocAddr(peer));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_udp_local_addr(h, outHandle) {
+      storeOut(outHandle, 0);
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      const r = rpc({ op: "udp_addr", id: u.id, which: "local" }, 5000);
+      if (r.error) return 6n;
+      storeOut(outHandle, allocAddr(r.addr));
+      return 0n;
+    },
+    sa_std_net_udp_peer_addr(h, outHandle) {
+      storeOut(outHandle, 0);
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      const r = rpc({ op: "udp_addr", id: u.id, which: "peer" }, 5000);
+      if (r.error) return 6n;
+      storeOut(outHandle, allocAddr(r.addr));
+      return 0n;
+    },
+    sa_std_net_udp_set_nonblocking(h, enabled) {
+      const u = udps.get(Number(h));
+      if (!u) return 2n;
+      u.nonblocking = enabled !== 0n;
+      return 0n;
+    },
+    sa_std_net_udp_take_error(h, outError) {
+      if (!udps.has(Number(h))) return 2n;
+      storeOut(outError, 0);
+      return 0n;
+    },
+    sa_std_net_udp_try_clone(h, outHandle) {
+      storeOut(outHandle, 0);
+      const u = udps.get(Number(h));
+      if (!u) return 2n;
+      u.refs = (u.refs ?? 1) + 1;
+      const nh = allocHandle();
+      udps.set(nh, u);
+      storeOut(outHandle, nh);
+      return 0n;
+    },
+    sa_std_net_udp_from_raw_fd(fd, outHandle) {
+      storeOut(outHandle, 0);
+      if (Number(fd) < 0) return 2n;
+      const h = allocHandle();
+      udps.set(h, { rawFd: Number(fd), opts: {}, refs: 1,
+                    nonblocking: false });
+      storeOut(outHandle, h);
+      return 0n;
+    },
+    // interp join/leave multicast: always 0, no validation
+    sa_std_net_udp_join_multicast_v4: () => 0n,
+    sa_std_net_udp_leave_multicast_v4: () => 0n,
+    sa_std_net_udp_join_multicast_v6: () => 0n,
+    sa_std_net_udp_leave_multicast_v6: () => 0n,
+    sa_std_net_udp_set_multicast_if_v4(h, addrPtr) {
+      try {
+        const b = memBytes(addrPtr, 4);
+        let packed = 0n;
+        for (let i = 0; i < 4; i++) packed |= BigInt(b[i]) << BigInt(8 * i);
+        optSet(h, "mif4", packed);
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_udp_multicast_if_v4(h, outPtr) {
+      const packed = optGet(h, "mif4");
+      const b = Buffer.alloc(4);
+      for (let i = 0; i < 4; i++)
+        b[i] = Number((packed >> BigInt(8 * i)) & 0xffn);
+      H.writeMem(outPtr, b);
+      return 0n;
+    },
+    sa_std_net_udp_set_multicast_if_v6(h, index) {
+      optSet(h, "mif6", index);
+      return 0n;
+    },
+    sa_std_net_udp_multicast_if_v6(h, outIndex) {
+      storeOut32(outIndex, Number(optGet(h, "mif6")));
+      return 0n;
+    },
+    sa_std_net_udp_recv_msg(h, buf, cap, outRead, outAddr, outDest,
+                            outIfindex, outTimestamp, outFlags) {
+      if (outRead === 0n) return 1n;
+      storeU64(outRead, 0n);
+      storeOut32(outIfindex, 0);
+      storeOut(outTimestamp, 0);
+      storeOut32(outFlags, 0);
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      try {
+        const peek = stdUdpRecv(u, 70000, true);
+        const flags = peek.fullLen > Number(cap) ? 8 : 0;
+        let n = 0;
+        if (Number(cap) > 0) {
+          const r = stdUdpRecv(u, Number(cap), false);
+          const data = Buffer.from(r.data, "base64");
+          if (data.length) H.writeMem(buf, data);
+          n = data.length;
+        }
+        storeU64(outRead, BigInt(n));
+        if (outAddr !== 0n) storeU64(outAddr, BigInt(allocAddr(peek)));
+        if (outDest !== 0n) {
+          const r = rpc({ op: "udp_addr", id: u.id, which: "local" }, 5000);
+          if (!r.error) storeU64(outDest, BigInt(allocAddr(r.addr)));
+        }
+        storeOut32(outFlags, flags);
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_udp_recv_multi(h, buf, bufCap, slot, maxMsgs,
+                              outCount, outLens, outAddrs) {
+      if (outCount === 0n) return 1n;
+      storeU64(outCount, 0n);
+      if (outLens === 0n) return 1n;
+      const mm = Number(maxMsgs), sl = Number(slot);
+      if (mm <= 0 || mm > 64) return 1n;
+      if (sl <= 0) return 1n;
+      if (Number(bufCap) < sl * mm) return 1n;
+      const u = udpEntry(h);
+      if (!u) return 2n;
+      const r = rpc({ op: "udp_recv_multi", id: u.id, slot: sl,
+                      maxMsgs: mm }, udpTimeout(u));
+      if (r.error || r.timeout) return 6n;
+      r.msgs.forEach((m, i) => {
+        const data = Buffer.from(m.data, "base64");
+        if (data.length) H.writeMem(buf + BigInt(i * sl), data);
+        storeU64(outLens + BigInt(i * 8), BigInt(data.length));
+        if (outAddrs !== 0n)
+          storeU64(outAddrs + BigInt(i * 8), BigInt(allocAddr(m)));
+      });
+      storeU64(outCount, BigInt(r.msgs.length));
+      return 0n;
+    },
+    sa_std_net_socket_setsockopt(h, level, opt, valuePtr, valueLen) {
+      try {
+        sockoptBytes.set(`${Number(h)}:${Number(level)}:${Number(opt)}`,
+                         Buffer.from(memBytes(valuePtr, valueLen)));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_socket_getsockopt(h, level, opt, out, outCap, outLen) {
+      const data = sockoptBytes.get(
+        `${Number(h)}:${Number(level)}:${Number(opt)}`) ?? Buffer.alloc(0);
+      const n = Math.min(Number(outCap), data.length);
+      if (n > 0) H.writeMem(out, data.subarray(0, n));
+      storeOut(outLen, data.length);
+      return 0n;
+    },
+    sa_std_net_socket_setsockopt_int(h, level, opt, value) {
+      const b = Buffer.alloc(4);
+      b.writeInt32LE(Number(value), 0);
+      sockoptBytes.set(`${Number(h)}:${Number(level)}:${Number(opt)}`, b);
+      return 0n;
+    },
+    sa_std_net_socket_getsockopt_int(h, level, opt, outValue) {
+      const data = sockoptBytes.get(
+        `${Number(h)}:${Number(level)}:${Number(opt)}`);
+      const v = data && data.length >= 4 ? data.readInt32LE(0) : 0;
+      if (outValue !== 0n)
+        H.dataView().setInt32(Number(outValue), v, true);
+      return 0n;
+    },
+    // node cannot create raw sockets; interp would need privilege
+    // too. Validate in interp order, then loud permission status.
+    sa_std_net_raw_socket(domain, sockType, protocol, outHandle) {
+      storeOut(outHandle, 0);
+      const dom = Number(domain), typ = Number(sockType),
+            proto = Number(protocol);
+      if (dom !== 2 && dom !== 10) return 1n;
+      if (typ !== 3 && typ !== 2) return 1n;
+      if (proto < 0 || proto > 255) return 1n;
+      return 4n;
     },
   });
   function streamOpt(sh, key, v) {
