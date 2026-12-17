@@ -1,2 +1,711 @@
+(* SA -> C backend (ruili-c, 2026-12-17).
+
+   Minimal scalar/ptr subset, differential against the interpreter
+   and the ASM backend on the examples + probe cases in
+   test/test_sci.ml (test_emit_c):
+
+   - every SA register is a [uint64_t] slot; pointers ride in slots
+     via [uintptr_t] casts, floats as f64 bit patterns (the ASM
+     backend's internal convention);
+   - fallible functions return [struct sa_fallible { status; value }]
+     mirroring the ASM rax=status / rdx=payload convention; a call
+     result register [r] also gets a shadow status slot [r__status]
+     consumed by [?] (Try_op/Try_bare);
+   - [@const] globals become static byte arrays (vtable consts become
+     arrays of function pointers); [&NAME] is the array address;
+   - defined functions are [sa_<name>]; externs keep their C name and
+     are declared with their typed signature.  The builtin externs
+     sa_print_bytes/sys_print, sys_exit/sa_sys_exit, sys_argc and
+     sys_argv are implemented inline when declared but not defined;
+     any other extern is left for the link step (sa_std runtime);
+   - [@main] gets an [int main] wrapper (fallible main returns its
+     payload on success, status otherwise, matching the interpreter);
+   - panic exits 128 + (code & 127), division by zero panics 100,
+     matching the ASM backend;
+   - release/move/transfer are no-ops (allocations leak; ownership
+     was already proven by the Referee);
+   - anything outside the subset (native asm, va_*, v128 ops)
+     fails loudly with [Emit_error], never silently. *)
+
+open Sa_types
+open Syntax
+
 exception Emit_error of string
-let emit_c _m = raise (Emit_error "C backend is deferred in ocaml-sci (ASM-only direction; see docs/MIGRATION.md)")
+
+let emit_error msg = raise (Emit_error msg)
+
+let sanitize s =
+  let b = Buffer.create (String.length s + 4) in
+  String.iter
+    (fun c ->
+       if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+          || (c >= '0' && c <= '9') || c = '_'
+       then Buffer.add_char b c
+       else Buffer.add_char b '_')
+    s;
+  let r = Buffer.contents b in
+  if r = "" then "anon"
+  else if r.[0] >= '0' && r.[0] <= '9' then "r_" ^ r
+  else r
+
+let c_keywords =
+  [ "auto"; "break"; "case"; "char"; "const"; "continue"; "default";
+    "do"; "double"; "else"; "enum"; "extern"; "float"; "for"; "goto";
+    "if"; "inline"; "int"; "long"; "register"; "restrict"; "return";
+    "short"; "signed"; "sizeof"; "static"; "struct"; "switch";
+    "typedef"; "union"; "unsigned"; "void"; "volatile"; "while";
+    "main" ]
+
+let reg_name r =
+  let s = sanitize r in
+  if List.mem s c_keywords then "r_" ^ s else s
+
+let status_name r = reg_name r ^ "__status"
+let fn_name (s : func_sig) = "sa_" ^ sanitize s.fname
+let const_name (c : const_decl) = "sa_const_" ^ sanitize c.cname
+
+let c_type = function
+  | Void -> "void"
+  | I1 | I8 -> "int8_t"
+  | I16 -> "int16_t"
+  | I32 -> "int32_t"
+  | I64 -> "int64_t"
+  | U8 -> "uint8_t"
+  | U16 -> "uint16_t"
+  | U32 -> "uint32_t"
+  | U64 -> "uint64_t"
+  | F32 -> "float"
+  | F64 -> "double"
+  | Ptr | Blob_handle -> "void *"
+  | V128 -> "uint64_t"
+
+let is_signed = function
+  | I1 | I8 | I16 | I32 | I64 -> true
+  | _ -> false
+
+let escape_c_string s =
+  let b = Buffer.create (String.length s * 2) in
+  String.iter
+    (fun c ->
+       let n = Char.code c in
+       if c = '"' then Buffer.add_string b "\\\""
+       else if c = '\\' then Buffer.add_string b "\\\\"
+       else if n >= 32 && n < 127 then Buffer.add_char b c
+       else Buffer.add_string b (Printf.sprintf "\\%03o" n))
+    s;
+  Buffer.contents b
+
+let builtin_externs =
+  [ "sa_print_bytes"; "sys_print"; "sys_exit"; "sa_sys_exit";
+    "sys_argc"; "sys_argv" ]
+
+let emit_c (m : module_) : string =
+  let buf = Buffer.create 8192 in
+  let emit s =
+    Buffer.add_string buf s;
+    Buffer.add_char buf '\n'
+  in
+  let defined =
+    List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
+  in
+  let externs =
+    List.filter
+      (fun s ->
+         s.fkind = External
+         && not (List.exists (fun d -> d.fname = s.fname) defined))
+      m.sigs
+  in
+  let value_expr = function
+    | Reg r -> reg_name r
+    | Const_ref name ->
+        (match find_const m name with
+         | Some c ->
+             Printf.sprintf "((uint64_t)(uintptr_t)%s)" (const_name c)
+         | None ->
+             (match find_sig m name with
+              | Some s when has_body s ->
+                  Printf.sprintf "((uint64_t)(uintptr_t)%s)" (fn_name s)
+              | Some s ->
+                  Printf.sprintf "((uint64_t)(uintptr_t)%s)"
+                    (sanitize s.fname)
+              | None ->
+                  emit_error
+                    (Printf.sprintf
+                       "emit_c: unknown const/function reference &%s" name)))
+    | Imm n -> Printf.sprintf "((uint64_t)(%LdLL))" n
+    | Imm_u n -> Printf.sprintf "((uint64_t)(%LdLL))" n
+    | Float_lit f -> Printf.sprintf "sa_bits(%.17g)" f
+    | Text_lit t ->
+        Printf.sprintf "((uint64_t)(uintptr_t)\"%s\")" (escape_c_string t)
+  in
+  let arg_expr (a : call_arg) = value_expr a.aval in
+  let ret_c_type (s : func_sig) =
+    if s.return_fallible then "struct sa_fallible" else "uint64_t"
+  in
+  let params_decl (s : func_sig) =
+    match s.params with
+    | [] -> "void"
+    | ps ->
+        String.concat ", "
+          (List.map (fun p -> "uint64_t " ^ reg_name p.pname) ps)
+  in
+  emit "/* generated by ocaml-sci emit_c (ruili-c) */";
+  emit "#include <stdint.h>";
+  emit "#include <stddef.h>";
+  emit "#include <stdlib.h>";
+  emit "#include <string.h>";
+  emit "#include <stdio.h>";
+  emit "struct sa_fallible { uint64_t status; uint64_t value; };";
+  emit "static __attribute__((unused)) double sa_f64(uint64_t x) { double d; memcpy(&d, &x, 8); return d; }";
+  emit "static __attribute__((unused)) uint64_t sa_bits(double d) { uint64_t x; memcpy(&x, &d, 8); return x; }";
+  emit "static __attribute__((unused)) uint64_t sa_sext(uint64_t x, int bits) {";
+  emit "  if (bits >= 64) return x;";
+  emit "  uint64_t m = 1ULL << (bits - 1);";
+  emit "  x &= ((1ULL << bits) - 1ULL);";
+  emit "  return (x ^ m) - m;";
+  emit "}";
+  emit "static __attribute__((unused)) void sa_panic(uint64_t code) {";
+  emit "  fprintf(stderr, \"panic %llu\\n\", (unsigned long long)code);";
+  emit "  exit((int)(128 + (code & 127)));";
+  emit "}";
+  emit "static int sa_argc_g; static char **sa_argv_g;";
+  List.iter
+    (fun (s : func_sig) ->
+       if List.mem s.fname builtin_externs then
+         match s.fname with
+         | "sa_print_bytes" | "sys_print" ->
+             emit
+               (Printf.sprintf
+                  "static void %s(void *msg, uint64_t len) { fwrite(msg, 1, (size_t)len, stdout); fflush(stdout); }"
+                  (sanitize s.fname))
+         | "sys_exit" | "sa_sys_exit" ->
+             emit
+               (Printf.sprintf
+                  "static void %s(int64_t code) { exit((int)code); }"
+                  (sanitize s.fname))
+         | "sys_argc" ->
+             emit "static int64_t sys_argc(void) { return sa_argc_g; }"
+         | "sys_argv" ->
+             emit
+               "static void *sys_argv(int64_t i) { return (i >= 0 && i < sa_argc_g) ? (void *)sa_argv_g[i] : (void *)0; }"
+         | _ -> ())
+    externs;
+  List.iter
+    (fun (s : func_sig) ->
+       if not (List.mem s.fname builtin_externs) then begin
+         let ps =
+           match s.params with
+           | [] -> if s.is_variadic then "" else "void"
+           | ps ->
+               String.concat ", " (List.map (fun p -> c_type p.pty) ps)
+               ^ (if s.is_variadic then ", ..." else "")
+         in
+         emit
+           (Printf.sprintf "extern %s %s(%s);"
+              (if s.return_fallible then "struct sa_fallible"
+               else c_type s.return_ty)
+              (sanitize s.fname) ps)
+       end)
+    externs;
+  List.iter
+    (fun s ->
+       emit
+         (Printf.sprintf "static %s %s(%s);" (ret_c_type s) (fn_name s)
+            (params_decl s)))
+    defined;
+  List.iter
+    (fun (c : const_decl) ->
+       match c.ckind with
+       | VTable ->
+           let slots =
+             List.map
+               (fun (_slot, fname) ->
+                  match find_sig m fname with
+                  | Some s when has_body s ->
+                      Printf.sprintf "(uint64_t)(uintptr_t)%s" (fn_name s)
+                  | Some s ->
+                      Printf.sprintf "(uint64_t)(uintptr_t)%s"
+                        (sanitize s.fname)
+                  | None ->
+                      emit_error
+                        (Printf.sprintf
+                           "emit_c: vtable %s slot target @%s not found"
+                           c.cname fname))
+               c.vtable_slots
+           in
+           emit
+             (Printf.sprintf "static uint64_t %s[] = { %s };"
+                (const_name c)
+                (if slots = [] then "0" else String.concat ", " slots))
+       | Utf8 | Hex | Repeat | Struct_ ->
+           let bytes = c.cbytes in
+           if String.length bytes = 0 then
+             emit
+               (Printf.sprintf "static const unsigned char %s[1] = { 0 };"
+                  (const_name c))
+           else begin
+             let parts = ref [] in
+             String.iter
+               (fun ch ->
+                  parts := Printf.sprintf "%d" (Char.code ch) :: !parts)
+               bytes;
+             emit
+               (Printf.sprintf "static const unsigned char %s[] = { %s };"
+                  (const_name c)
+                  (String.concat ", " (List.rev !parts)))
+           end)
+    m.consts;
+  let collect_regs (s : func_sig) =
+    let regs = ref [] in
+    let add r = if not (List.mem r !regs) then regs := r :: !regs in
+    let addv = function Reg r -> add r | _ -> () in
+    List.iter (fun p -> add p.pname) s.params;
+    let (lo, hi) = func_range m s in
+    for i = lo to hi - 1 do
+      match m.insts.(i).body with
+      | Alloc { dst; size; _ } -> add dst; addv size
+      | Load { dst; base; _ } -> add dst; add base
+      | Store { base; value; _ } -> add base; addv value
+      | Atomic_load { dst; base; _ } -> add dst; add base
+      | Atomic_store { base; value; _ } -> add base; addv value
+      | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
+          add dst; Option.iter add ok; add base; addv expected;
+          addv new_value
+      | Atomic_rmw { dst; base; value; _ } -> add dst; add base; addv value
+      | Borrow { dst; src; _ } -> add dst; add src
+      | Move_inst r | Release r | Try_bare r -> add r
+      | Assign { dst; src } -> add dst; addv src
+      | Op { dst; a; b; c; _ } ->
+          add dst; addv a; Option.iter addv b; Option.iter addv c
+      | Ptr_add { dst; base; off } -> add dst; add base; addv off
+      | Br { cond; _ } -> add cond
+      | Br_null { reg; _ } -> add reg
+      | Call { dst; args; _ } ->
+          Option.iter add dst;
+          List.iter (fun a -> addv a.aval) args
+      | Call_indirect { dst; fn; args; _ } ->
+          Option.iter add dst; addv fn;
+          List.iter (fun a -> addv a.aval) args
+      | Try_op { dst; src } -> add dst; add src
+      | Return (Some v) -> addv v
+      | Panic v -> addv v
+      | Panic_msg { code; msg; len } ->
+          addv code; Option.iter addv msg; Option.iter addv len
+      | Raw_cast { dst; src } | Assume_safe { dst; src }
+      | Assume_borrow { dst; src; _ } -> add dst; add src
+      | Transfer { container; value_reg } -> add container; add value_reg
+      | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+          addv dst; addv src; addv n
+      | Memset { dst; val_byte; n } -> addv dst; addv val_byte; addv n
+      | Rdtsc dst -> add dst
+      | Va_op { operands; _ } -> List.iter add operands
+      | Fence _ | Jmp _ | Early_return | Label _ | Native _
+      | Return None -> ()
+    done;
+    List.rev !regs
+  in
+  let load_expr base offset ty =
+    let addr =
+      Printf.sprintf "((char *)(uintptr_t)%s + (%Ld))" (reg_name base) offset
+    in
+    match ty with
+    | Void -> emit_error "emit_c: load of void"
+    | V128 -> emit_error "emit_c: v128 load not in C subset"
+    | F32 -> Printf.sprintf "sa_bits((double)(*(float *)%s))" addr
+    | F64 -> Printf.sprintf "sa_bits(*(double *)%s)" addr
+    | Ptr | Blob_handle ->
+        Printf.sprintf "((uint64_t)(uintptr_t)(*(void **)%s))" addr
+    | I1 | I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 ->
+        if is_signed ty then
+          Printf.sprintf "((uint64_t)(int64_t)(*(%s *)%s))" (c_type ty) addr
+        else Printf.sprintf "((uint64_t)(*(%s *)%s))" (c_type ty) addr
+  in
+  let store_stmt base offset value ty_opt =
+    let ty = match ty_opt with Some t -> t | None -> I64 in
+    let addr =
+      Printf.sprintf "((char *)(uintptr_t)%s + (%Ld))" (reg_name base) offset
+    in
+    let v = value_expr value in
+    match ty with
+    | Void -> emit_error "emit_c: store of void"
+    | V128 -> emit_error "emit_c: v128 store not in C subset"
+    | F32 -> Printf.sprintf "*(float *)%s = (float)sa_f64(%s);" addr v
+    | F64 -> Printf.sprintf "*(double *)%s = sa_f64(%s);" addr v
+    | Ptr | Blob_handle ->
+        Printf.sprintf "*(void **)%s = (void *)(uintptr_t)(%s);" addr v
+    | I1 | I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 ->
+        Printf.sprintf "*(%s *)%s = (%s)(%s);" (c_type ty) addr (c_type ty) v
+  in
+  let op_expr dst op a b c target_ty =
+    let ea = value_expr a in
+    let eb = match b with Some v -> value_expr v | None -> "0" in
+    let ec = match c with Some v -> value_expr v | None -> "0" in
+    let sa = Printf.sprintf "((int64_t)%s)" ea in
+    let sb = Printf.sprintf "((int64_t)%s)" eb in
+    let fa = Printf.sprintf "sa_f64(%s)" ea in
+    let fb = Printf.sprintf "sa_f64(%s)" eb in
+    let bits = match target_ty with Some t -> prim_type_bits t | None -> 64 in
+    let e =
+      match op with
+      | Op_add -> Printf.sprintf "(%s + %s)" ea eb
+      | Op_sub -> Printf.sprintf "(%s - %s)" ea eb
+      | Op_mul -> Printf.sprintf "(%s * %s)" ea eb
+      | Op_sdiv | Op_div ->
+          Printf.sprintf
+            "(%s == 0 ? (sa_panic(100), 0ULL) : (uint64_t)(%s / %s))"
+            sb sa sb
+      | Op_udiv ->
+          Printf.sprintf "(%s == 0 ? (sa_panic(100), 0ULL) : (%s / %s))"
+            eb ea eb
+      | Op_srem | Op_rem ->
+          Printf.sprintf
+            "(%s == 0 ? (sa_panic(100), 0ULL) : (uint64_t)(%s %% %s))"
+            sb sa sb
+      | Op_urem ->
+          Printf.sprintf "(%s == 0 ? (sa_panic(100), 0ULL) : (%s %% %s))"
+            eb ea eb
+      | Op_neg -> Printf.sprintf "(0ULL - %s)" ea
+      | Op_and -> Printf.sprintf "(%s & %s)" ea eb
+      | Op_or -> Printf.sprintf "(%s | %s)" ea eb
+      | Op_xor -> Printf.sprintf "(%s ^ %s)" ea eb
+      | Op_shl -> Printf.sprintf "(%s << (%s & 63))" ea eb
+      | Op_lshr | Op_shr -> Printf.sprintf "(%s >> (%s & 63))" ea eb
+      | Op_ashr -> Printf.sprintf "((uint64_t)(%s >> (%s & 63)))" sa eb
+      | Op_not -> Printf.sprintf "(~%s)" ea
+      | Op_eq -> Printf.sprintf "(%s == %s ? 1ULL : 0ULL)" ea eb
+      | Op_ne -> Printf.sprintf "(%s != %s ? 1ULL : 0ULL)" ea eb
+      | Op_slt | Op_lt -> Printf.sprintf "(%s < %s ? 1ULL : 0ULL)" sa sb
+      | Op_sle -> Printf.sprintf "(%s <= %s ? 1ULL : 0ULL)" sa sb
+      | Op_sgt | Op_gt -> Printf.sprintf "(%s > %s ? 1ULL : 0ULL)" sa sb
+      | Op_sge -> Printf.sprintf "(%s >= %s ? 1ULL : 0ULL)" sa sb
+      | Op_ult -> Printf.sprintf "(%s < %s ? 1ULL : 0ULL)" ea eb
+      | Op_ule -> Printf.sprintf "(%s <= %s ? 1ULL : 0ULL)" ea eb
+      | Op_ugt -> Printf.sprintf "(%s > %s ? 1ULL : 0ULL)" ea eb
+      | Op_uge -> Printf.sprintf "(%s >= %s ? 1ULL : 0ULL)" ea eb
+      | Op_fadd -> Printf.sprintf "sa_bits(%s + %s)" fa fb
+      | Op_fsub -> Printf.sprintf "sa_bits(%s - %s)" fa fb
+      | Op_fmul -> Printf.sprintf "sa_bits(%s * %s)" fa fb
+      | Op_fdiv -> Printf.sprintf "sa_bits(%s / %s)" fa fb
+      | Op_fneg -> Printf.sprintf "sa_bits(-%s)" fa
+      | Op_fcmp_eq -> Printf.sprintf "(%s == %s ? 1ULL : 0ULL)" fa fb
+      | Op_fcmp_ne -> Printf.sprintf "(%s != %s ? 1ULL : 0ULL)" fa fb
+      | Op_fcmp_lt -> Printf.sprintf "(%s < %s ? 1ULL : 0ULL)" fa fb
+      | Op_fcmp_le -> Printf.sprintf "(%s <= %s ? 1ULL : 0ULL)" fa fb
+      | Op_fcmp_gt -> Printf.sprintf "(%s > %s ? 1ULL : 0ULL)" fa fb
+      | Op_fcmp_ge -> Printf.sprintf "(%s >= %s ? 1ULL : 0ULL)" fa fb
+      | Op_trunc ->
+          let signed =
+            match target_ty with Some t -> is_signed t | None -> false
+          in
+          if signed then Printf.sprintf "sa_sext(%s, %d)" ea bits
+          else if bits >= 64 then ea
+          else Printf.sprintf "(%s & ((1ULL << %d) - 1ULL))" ea bits
+      | Op_zext ->
+          (* interpreter masks to the lhs tracked source width; the C
+             subset masks to the target width when given *)
+          if bits >= 64 then ea
+          else Printf.sprintf "(%s & ((1ULL << %d) - 1ULL))" ea bits
+      | Op_sext -> Printf.sprintf "sa_sext(%s, %d)" ea bits
+      | Op_fptosi -> Printf.sprintf "((uint64_t)(int64_t)%s)" fa
+      | Op_sitofp -> Printf.sprintf "sa_bits((double)%s)" sa
+      | Op_uitofp -> Printf.sprintf "sa_bits((double)%s)" ea
+      | Op_fptrunc ->
+          if target_ty = Some F32 then
+            Printf.sprintf "sa_bits((double)(float)%s)" fa
+          else ea
+      | Op_fpext -> ea
+      | Op_bitcast ->
+          (match target_ty with
+           | Some F32 ->
+               Printf.sprintf
+                 "sa_bits((double)(*(float *)&(uint32_t){(uint32_t)%s}))" ea
+           | Some t when is_signed t ->
+               Printf.sprintf "sa_sext(%s, %d)" ea (prim_type_bits t)
+           | Some t when prim_type_bits t < 64 ->
+               Printf.sprintf "(%s & ((1ULL << %d) - 1ULL))" ea
+                 (prim_type_bits t)
+           | _ -> ea)
+      | Op_ctsel -> Printf.sprintf "(%s != 0 ? %s : %s)" ea ec eb
+      | Op_ctsel_mask ->
+          Printf.sprintf
+            "((%s & (%s != 0 ? ~0ULL : 0ULL)) | (%s & ~(%s != 0 ? ~0ULL : 0ULL)))"
+            ec ea eb ea
+      | Op_add_v128 | Op_sub_v128 | Op_mul_v128 | Op_shuffle_v128
+      | Op_extract_lane | Op_insert_lane ->
+          emit_error
+            (Printf.sprintf "emit_c: v128 op '%s' not in C subset"
+               (op_kind_name op))
+    in
+    Printf.sprintf "%s = %s;" (reg_name dst) e
+  in
+  let emit_function (s : func_sig) =
+    let (lo, hi) = func_range m s in
+    emit
+      (Printf.sprintf "static %s %s(%s) {" (ret_c_type s) (fn_name s)
+         (params_decl s));
+    let params = List.map (fun p -> p.pname) s.params in
+    List.iter
+      (fun r ->
+         if not (List.mem r params) then
+           emit
+             (Printf.sprintf "  uint64_t %s = 0; uint64_t __attribute__((unused)) %s = 0;"
+                (reg_name r) (status_name r))
+         else
+           emit (Printf.sprintf "  uint64_t __attribute__((unused)) %s = 0;" (status_name r)))
+      (collect_regs s);
+    let ret_stmt v_opt =
+      if s.return_fallible then
+        match v_opt with
+        | None -> "return (struct sa_fallible){ 0, 0 };"
+        | Some (Reg r) ->
+            Printf.sprintf "return (struct sa_fallible){ %s, %s };"
+              (status_name r) (reg_name r)
+        | Some v ->
+            Printf.sprintf "return (struct sa_fallible){ 0, %s };"
+              (value_expr v)
+      else
+        match v_opt with
+        | None -> "return 0;"
+        | Some v -> Printf.sprintf "return %s;" (value_expr v)
+    in
+    for i = lo to hi - 1 do
+      let inst = m.insts.(i) in
+      let line =
+        match inst.body with
+        | Alloc { dst; size; stack } ->
+            if stack then
+              Printf.sprintf
+                "%s = (uint64_t)(uintptr_t)alloca((size_t)(%s ? %s : 1));"
+                (reg_name dst) (value_expr size) (value_expr size)
+            else
+              Printf.sprintf
+                "%s = (uint64_t)(uintptr_t)calloc(1, (size_t)(%s ? %s : 1));"
+                (reg_name dst) (value_expr size) (value_expr size)
+        | Load { dst; base; offset; ty; _ } ->
+            Printf.sprintf "%s = %s;" (reg_name dst)
+              (load_expr base offset ty)
+        | Store { base; offset; value; ty } ->
+            store_stmt base offset value ty
+        | Atomic_load { dst; base; offset; ty; _ } ->
+            Printf.sprintf "%s = %s;" (reg_name dst)
+              (load_expr base offset ty)
+        | Atomic_store { base; offset; value; ty; _ } ->
+            store_stmt base offset value ty
+        | Cmpxchg { dst; ok; base; offset; expected; new_value; ty; _ } ->
+            let t = match ty with Some t -> t | None -> I64 in
+            let addr =
+              Printf.sprintf "((char *)(uintptr_t)%s + (%Ld))"
+                (reg_name base) offset
+            in
+            Printf.sprintf
+              "{ %s sa_exp = (%s)(%s); int sa_ok = __atomic_compare_exchange_n((%s *)%s, &sa_exp, (%s)(%s), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); %s = (uint64_t)sa_exp; %s }"
+              (c_type t) (c_type t) (value_expr expected) (c_type t) addr
+              (c_type t) (value_expr new_value) (reg_name dst)
+              (match ok with
+               | Some o ->
+                   Printf.sprintf "%s = sa_ok ? 1ULL : 0ULL;" (reg_name o)
+               | None -> "")
+        | Atomic_rmw { dst; base; offset; value; rmw_op; ty; _ } ->
+            let t = match ty with Some t -> t | None -> I64 in
+            let addr =
+              Printf.sprintf "((char *)(uintptr_t)%s + (%Ld))"
+                (reg_name base) offset
+            in
+            let builtin =
+              match rmw_op with
+              | Rmw_add -> "__atomic_fetch_add"
+              | Rmw_sub -> "__atomic_fetch_sub"
+              | Rmw_and -> "__atomic_fetch_and"
+              | Rmw_or -> "__atomic_fetch_or"
+              | Rmw_xor -> "__atomic_fetch_xor"
+              | Rmw_xchg -> "__atomic_exchange_n"
+              | Rmw_min | Rmw_max | Rmw_umin | Rmw_umax ->
+                  emit_error "emit_c: atomic min/max rmw not in C subset"
+            in
+            Printf.sprintf
+              "%s = (uint64_t)%s((%s *)%s, (%s)(%s), __ATOMIC_SEQ_CST);"
+              (reg_name dst) builtin (c_type t) addr (c_type t)
+              (value_expr value)
+        | Fence _ -> "__atomic_thread_fence(__ATOMIC_SEQ_CST);"
+        | Borrow { dst; src; _ } ->
+            Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src)
+        | Move_inst _ | Release _ | Transfer _ -> ";"
+        | Assign { dst; src } ->
+            Printf.sprintf "%s = %s;" (reg_name dst) (value_expr src)
+        | Op { dst; op; a; b; c; target_ty } ->
+            op_expr dst op a b c target_ty
+        | Ptr_add { dst; base; off } ->
+            Printf.sprintf "%s = %s + %s;" (reg_name dst) (reg_name base)
+              (value_expr off)
+        | Jmp label -> Printf.sprintf "goto %s;" (sanitize label)
+        | Br { cond; then_label; else_label } ->
+            Printf.sprintf "if (%s) goto %s; else goto %s;" (reg_name cond)
+              (sanitize then_label) (sanitize else_label)
+        | Br_null { reg; null_label; notnull_label } ->
+            Printf.sprintf "if (%s == 0) goto %s; else goto %s;"
+              (reg_name reg) (sanitize null_label) (sanitize notnull_label)
+        | Call { dst; func; args } ->
+            let callee = find_sig m func in
+            let arg_strs = List.map arg_expr args in
+            (match callee with
+             | Some cs when has_body cs ->
+                 let call =
+                   Printf.sprintf "%s(%s)" (fn_name cs)
+                     (String.concat ", " arg_strs)
+                 in
+                 (match dst with
+                  | None -> Printf.sprintf "(void)%s;" call
+                  | Some d ->
+                      if cs.return_fallible then
+                        Printf.sprintf
+                          "{ struct sa_fallible sa_r = %s; %s = sa_r.status; %s = sa_r.value; }"
+                          call (status_name d) (reg_name d)
+                      else Printf.sprintf "%s = %s;" (reg_name d) call)
+             | Some cs ->
+                 let cast_args =
+                   List.map2
+                     (fun (p : param) e ->
+                        match p.pty with
+                        | Ptr | Blob_handle ->
+                            Printf.sprintf "(void *)(uintptr_t)(%s)" e
+                        | F32 -> Printf.sprintf "(float)sa_f64(%s)" e
+                        | F64 -> Printf.sprintf "sa_f64(%s)" e
+                        | t -> Printf.sprintf "(%s)(%s)" (c_type t) e)
+                     cs.params
+                     (arg_strs
+                      @ List.init
+                          (max 0
+                             (List.length cs.params
+                              - List.length arg_strs))
+                          (fun _ -> "0"))
+                 in
+                 let extra =
+                   if List.length arg_strs > List.length cs.params then
+                     List.filteri
+                       (fun i _ -> i >= List.length cs.params)
+                       arg_strs
+                   else []
+                 in
+                 let call =
+                   Printf.sprintf "%s(%s)" (sanitize cs.fname)
+                     (String.concat ", " (cast_args @ extra))
+                 in
+                 (match dst with
+                  | None -> Printf.sprintf "(void)%s;" call
+                  | Some d ->
+                      if cs.return_fallible then
+                        Printf.sprintf
+                          "{ struct sa_fallible sa_r = %s; %s = sa_r.status; %s = sa_r.value; }"
+                          call (status_name d) (reg_name d)
+                      else
+                        (match cs.return_ty with
+                         | Void -> Printf.sprintf "(void)%s;" call
+                         | F32 ->
+                             Printf.sprintf "%s = sa_bits((double)%s);"
+                               (reg_name d) call
+                         | F64 ->
+                             Printf.sprintf "%s = sa_bits(%s);" (reg_name d)
+                               call
+                         | Ptr | Blob_handle ->
+                             Printf.sprintf "%s = (uint64_t)(uintptr_t)%s;"
+                               (reg_name d) call
+                         | t when is_signed t ->
+                             Printf.sprintf "%s = (uint64_t)(int64_t)%s;"
+                               (reg_name d) call
+                         | _ ->
+                             Printf.sprintf "%s = (uint64_t)%s;" (reg_name d)
+                               call))
+             | None ->
+                 emit_error
+                   (Printf.sprintf "emit_c: call to unknown @%s" func))
+        | Call_indirect { dst; fn; args; _ } ->
+            let n = List.length args in
+            let sig_str =
+              if n = 0 then "void"
+              else String.concat ", " (List.init n (fun _ -> "uint64_t"))
+            in
+            let call =
+              Printf.sprintf "((uint64_t (*)(%s))(uintptr_t)%s)(%s)" sig_str
+                (value_expr fn)
+                (String.concat ", " (List.map arg_expr args))
+            in
+            (match dst with
+             | None -> Printf.sprintf "(void)%s;" call
+             | Some d -> Printf.sprintf "%s = %s;" (reg_name d) call)
+        | Try_op { dst; src } ->
+            if s.return_fallible then
+              Printf.sprintf
+                "if (%s != 0) return (struct sa_fallible){ %s, %s }; %s = %s;"
+                (status_name src) (status_name src) (reg_name src)
+                (reg_name dst) (reg_name src)
+            else
+              Printf.sprintf "if (%s != 0) sa_panic(%s); %s = %s;"
+                (status_name src) (status_name src) (reg_name dst)
+                (reg_name src)
+        | Try_bare src ->
+            if s.return_fallible then
+              Printf.sprintf
+                "if (%s != 0) return (struct sa_fallible){ %s, %s };"
+                (status_name src) (status_name src) (reg_name src)
+            else
+              Printf.sprintf "if (%s != 0) sa_panic(%s);"
+                (status_name src) (status_name src)
+        | Early_return ->
+            if s.return_fallible then
+              "return (struct sa_fallible){ 1, 0 };"
+            else "return 0;"
+        | Panic code -> Printf.sprintf "sa_panic(%s);" (value_expr code)
+        | Panic_msg { code; msg; len } ->
+            (match (msg, len) with
+             | Some mv, Some lv ->
+                 Printf.sprintf
+                   "fwrite((void *)(uintptr_t)%s, 1, (size_t)%s, stderr); sa_panic(%s);"
+                   (value_expr mv) (value_expr lv) (value_expr code)
+             | _ -> Printf.sprintf "sa_panic(%s);" (value_expr code))
+        | Return v -> ret_stmt v
+        | Raw_cast { dst; src } | Assume_safe { dst; src }
+        | Assume_borrow { dst; src; _ } ->
+            Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src)
+        | Memcpy { dst; src; n } ->
+            Printf.sprintf
+              "memcpy((void *)(uintptr_t)%s, (void *)(uintptr_t)%s, (size_t)%s);"
+              (value_expr dst) (value_expr src) (value_expr n)
+        | Memmove { dst; src; n } ->
+            Printf.sprintf
+              "memmove((void *)(uintptr_t)%s, (void *)(uintptr_t)%s, (size_t)%s);"
+              (value_expr dst) (value_expr src) (value_expr n)
+        | Memset { dst; val_byte; n } ->
+            Printf.sprintf
+              "memset((void *)(uintptr_t)%s, (int)%s, (size_t)%s);"
+              (value_expr dst) (value_expr val_byte) (value_expr n)
+        | Rdtsc dst ->
+            Printf.sprintf "%s = (uint64_t)__builtin_ia32_rdtsc();"
+              (reg_name dst)
+        | Va_op { what; _ } ->
+            emit_error
+              (Printf.sprintf "emit_c: va op '%s' not in C subset" what)
+        | Label label -> Printf.sprintf "%s: ;" (sanitize label)
+        | Native text ->
+            if String.trim text = "" then ";"
+            else
+              emit_error "emit_c: native asm not in C subset (fails loudly)"
+      in
+      emit ("  " ^ line)
+    done;
+    emit ("  " ^ ret_stmt None);
+    emit "}"
+  in
+  List.iter emit_function defined;
+  (match List.find_opt (fun s -> s.fname = "main") defined with
+   | Some s ->
+       emit "int main(int argc, char **argv) {";
+       emit "  sa_argc_g = argc; sa_argv_g = argv;";
+       if s.return_fallible then begin
+         emit
+           (Printf.sprintf "  struct sa_fallible sa_r = %s();" (fn_name s));
+         emit "  return (int)(sa_r.status != 0 ? sa_r.status : sa_r.value);"
+       end
+       else emit (Printf.sprintf "  return (int)%s();" (fn_name s));
+       emit "}"
+   | None -> ());
+  Buffer.contents buf
