@@ -21,9 +21,12 @@
    - Ownership instructions ([borrow]/move/release/transfer) are
      no-ops: the Referee has already verified capabilities before
      emission, exactly as the interpreter treats them.
-   - Externals: [sa_print_bytes]/[sys_print], [sa_std_println] and
-     [sys_exit]/[sa_sys_exit] are provided (same small set the
-     interpreter supports first); any other extern, and any IR form
+   - Externals: print/exit, [sys_argc]/[sys_argv], the [sa_math_*]
+     family, the [sa_fmt_*] buffer trio and [_into] forms,
+     [sa_mem_copy]/[sa_mem_free]/[sa_mem_realloc], C
+     [malloc]/[free]/[realloc]/[memcpy]/[memmove]/[memset]/[memcmp]/
+     [strlen], and [sa_num_*_checked] are provided with interpreter
+     semantics; any other extern, and any IR form
      outside the supported set, fails loudly -- unsupported forms at
      emit time ([Emit_error] naming the instruction), unknown
      externs at run time -- never a silent fallback. *)
@@ -69,13 +72,13 @@ let runtime = {js|
 const __mem = new Uint8Array(16 * 1024 * 1024);
 const __dv = new DataView(__mem.buffer);
 let __heap = 1024;
-function __alloc(n) {
+let __alloc = function (n) {
   n = Math.max(8, (Math.trunc(n) + 7) & ~7);
   const p = __heap;
   __heap += n;
   if (__heap > __mem.length) throw new Error("sa-js: out of memory");
   return p;
-}
+};
 function __intern(bytes) {
   const p = __alloc(Math.max(1, bytes.length));
   __mem.set(bytes, p);
@@ -147,6 +150,115 @@ function __store(ptr, ty, v) {
     case "f64": __dv.setFloat64(ptr, v, true); return;
     default: throw new Error("sa-js: store of unsupported type " + ty);
   }
+}
+const __alloc_sizes = new Map();
+const __alloc0 = __alloc;
+__alloc = function (n) { const p = __alloc0(n); __alloc_sizes.set(p, Math.max(8, (Math.trunc(n) + 7) & ~7)); return p; };
+function __malloc(n) {
+  if (n < 0) __panic(107, "malloc size negative");
+  const p = __alloc(Math.max(1, n));
+  __mem.fill(0, p, p + Math.max(0, Math.trunc(n)));
+  return p;
+}
+function __realloc(ptr, n) {
+  if (n < 0) __panic(1704, "realloc size negative");
+  const p = __malloc(Math.max(1, n));
+  if (ptr) {
+    const old = __alloc_sizes.get(ptr) || 0;
+    __mem.copyWithin(p, ptr, ptr + Math.min(old, Math.trunc(n)));
+  }
+  return p;
+}
+function __memcmp(a, b, n) {
+  for (let i = 0; i < n; i++) { const d = __mem[a + i] - __mem[b + i]; if (d) return d; }
+  return 0;
+}
+function __strlen(ptr) { let n = 0; while (__mem[ptr + n]) n++; return n; }
+function __checked(op, a, b) {
+  const x = BigInt(Math.trunc(a)), y = BigInt(Math.trunc(b));
+  const r = op === 0 ? x + y : op === 1 ? x - y : x * y;
+  if (r > 9223372036854775807n || r < -9223372036854775808n)
+    __panic(9001, "arithmetic overflow");
+  return Number(r);
+}
+function __frexp(x, expPtr) {
+  if (x === 0 || !Number.isFinite(x)) { __store(expPtr, "i32", 0); return x; }
+  let e = Math.floor(Math.log2(Math.abs(x))) + 1;
+  let m = x / 2 ** e;
+  while (Math.abs(m) >= 1) { m /= 2; e++; }
+  while (Math.abs(m) < 0.5) { m *= 2; e--; }
+  __store(expPtr, "i32", e);
+  return m;
+}
+const __encoder = new TextEncoder();
+const __fmt_buffers = new Map();
+let __fmt_next = 1;
+function __fmt_new(bytes) { const h = __fmt_next++; __fmt_buffers.set(h, bytes); return h; }
+function __fmt_text(s) { return __fmt_new(__encoder.encode(s)); }
+function __fmt_data(h) { const b = __fmt_buffers.get(h); return b ? __intern(b) : 0; }
+function __fmt_len(h) { const b = __fmt_buffers.get(h); return b ? b.length : 0; }
+function __fmt_free(h) { __fmt_buffers.delete(h); return 0; }
+function __fmt_i64(v, base) {
+  const x = BigInt(Math.trunc(v));
+  if (base === 16) return BigInt.asUintN(64, x).toString(16);
+  if (base === 8) return BigInt.asUintN(64, x).toString(8);
+  return x.toString();
+}
+function __fmt_u64(v, base) {
+  const x = BigInt.asUintN(64, BigInt(Math.trunc(v)));
+  return base === 16 ? x.toString(16) : x.toString();
+}
+function __fmt_f64(v, prec) {
+  if (Number.isNaN(v)) return "nan";
+  if (v === Infinity) return "inf";
+  if (v === -Infinity) return "-inf";
+  return v.toFixed(Math.max(0, Math.min(100, Math.trunc(prec))));
+}
+function __fmt_f64_shortest(v) {
+  if (Number.isNaN(v)) return "nan";
+  if (v === Infinity) return "inf";
+  if (v === -Infinity) return "-inf";
+  const neg = Object.is(v, -0) || v < 0;
+  const av = Math.abs(v);
+  let etxt = av.toExponential(16);
+  for (let ndig = 1; ndig <= 17; ndig++) {
+    const t = av.toExponential(ndig - 1);
+    if (Number(t) === av) { etxt = t; break; }
+  }
+  const [mant, expS] = etxt.split("e");
+  const exp10 = parseInt(expS, 10);
+  let digits = mant.replace(".", "");
+  while (digits.length > 1 && digits.endsWith("0")) digits = digits.slice(0, -1);
+  const n = digits.length;
+  let body;
+  if (exp10 < -4 || exp10 >= 16) {
+    const frac = n > 1 ? "." + digits.slice(1) : "";
+    const esign = exp10 < 0 ? "-" : "+";
+    const eabs = Math.abs(exp10);
+    body = digits[0] + frac + "e" + esign + (eabs < 10 ? "0" + eabs : "" + eabs);
+  } else if (exp10 >= n - 1) {
+    body = digits + "0".repeat(exp10 - (n - 1));
+  } else if (exp10 >= 0) {
+    body = digits.slice(0, exp10 + 1) + "." + digits.slice(exp10 + 1);
+  } else {
+    body = "0." + "0".repeat(-exp10 - 1) + digits;
+  }
+  if (!body.includes(".") && !body.includes("e")) body += ".0";
+  return (neg ? "-" : "") + body;
+}
+function __fmt_into(bytes, out, cap, lenPtr) {
+  __store(lenPtr, "u64", bytes.length);
+  const n = Math.min(Math.trunc(cap), bytes.length);
+  if (n > 0) __mem.set(bytes.subarray(0, n), out);
+  return 0;
+}
+function __argv() {
+  return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
+}
+function __sys_argv(idx) {
+  const a = __argv();
+  if (idx < 0 || idx >= a.length) return 0;
+  return __intern(__encoder.encode(a[Math.trunc(idx)]));
 }
 |js}
 
@@ -301,13 +413,130 @@ let call_js ctx dst func args =
              (assign "0")
        | "sys_exit" | "sa_sys_exit" ->
            Printf.sprintf "__exit(%s);" (arg 0)
+       | "sys_argc" -> assign "__argv().length"
+       | "sys_argv" -> assign (Printf.sprintf "__sys_argv(%s)" (arg 0))
+       | "sa_math_floor" -> assign (Printf.sprintf "Math.floor(%s)" (arg 0))
+       | "sa_math_ceil" -> assign (Printf.sprintf "Math.ceil(%s)" (arg 0))
+       | "sa_math_sqrt" -> assign (Printf.sprintf "Math.sqrt(%s)" (arg 0))
+       | "sa_math_sin" -> assign (Printf.sprintf "Math.sin(%s)" (arg 0))
+       | "sa_math_cos" -> assign (Printf.sprintf "Math.cos(%s)" (arg 0))
+       | "sa_math_tan" -> assign (Printf.sprintf "Math.tan(%s)" (arg 0))
+       | "sa_math_asin" -> assign (Printf.sprintf "Math.asin(%s)" (arg 0))
+       | "sa_math_acos" -> assign (Printf.sprintf "Math.acos(%s)" (arg 0))
+       | "sa_math_atan" -> assign (Printf.sprintf "Math.atan(%s)" (arg 0))
+       | "sa_math_atan2" ->
+           assign (Printf.sprintf "Math.atan2(%s, %s)" (arg 0) (arg 1))
+       | "sa_math_hypot" ->
+           assign
+             (Printf.sprintf "Math.sqrt(%s * %s + %s * %s)" (arg 0) (arg 0)
+                (arg 1) (arg 1))
+       | "sa_math_sinh" -> assign (Printf.sprintf "Math.sinh(%s)" (arg 0))
+       | "sa_math_cosh" -> assign (Printf.sprintf "Math.cosh(%s)" (arg 0))
+       | "sa_math_tanh" -> assign (Printf.sprintf "Math.tanh(%s)" (arg 0))
+       | "sa_math_exp" -> assign (Printf.sprintf "Math.exp(%s)" (arg 0))
+       | "sa_math_log" -> assign (Printf.sprintf "Math.log(%s)" (arg 0))
+       | "sa_math_log10" -> assign (Printf.sprintf "Math.log10(%s)" (arg 0))
+       | "sa_math_log2" ->
+           assign (Printf.sprintf "(Math.log(%s) / Math.log(2))" (arg 0))
+       | "sa_math_expm1" -> assign (Printf.sprintf "Math.expm1(%s)" (arg 0))
+       | "sa_math_log1p" -> assign (Printf.sprintf "Math.log1p(%s)" (arg 0))
+       | "sa_math_pow" ->
+           assign (Printf.sprintf "Math.pow(%s, %s)" (arg 0) (arg 1))
+       | "sa_math_frexp" ->
+           assign (Printf.sprintf "__frexp(%s, %s)" (arg 0) (arg 1))
+       | "sa_math_random" -> assign "Math.random()"
+       | "sa_num_add_checked" ->
+           assign (Printf.sprintf "__checked(0, %s, %s)" (arg 0) (arg 1))
+       | "sa_num_sub_checked" ->
+           assign (Printf.sprintf "__checked(1, %s, %s)" (arg 0) (arg 1))
+       | "sa_num_mul_checked" ->
+           assign (Printf.sprintf "__checked(2, %s, %s)" (arg 0) (arg 1))
+       | "malloc" -> assign (Printf.sprintf "__malloc(%s)" (arg 0))
+       | "free" | "sa_mem_free" -> assign "0"
+       | "realloc" | "sa_mem_realloc" ->
+           assign (Printf.sprintf "__realloc(%s, %s)" (arg 0) (arg 1))
+       | "memcpy" | "memmove" ->
+           assign
+             (Printf.sprintf
+                "(__mem.copyWithin(%s, %s, %s + %s), %s)" (arg 0) (arg 1)
+                (arg 1) (arg 2) (arg 0))
+       | "sa_mem_copy" | "sa_mem_copy_nonoverlapping" ->
+           Printf.sprintf "__mem.copyWithin(%s, %s, %s + %s); %s" (arg 0)
+             (arg 1) (arg 1) (arg 2) (assign "0")
+       | "memset" ->
+           assign
+             (Printf.sprintf "(__mem.fill(%s, %s, %s + %s), %s)" (arg 1)
+                (arg 0) (arg 0) (arg 2) (arg 0))
+       | "memcmp" ->
+           assign
+             (Printf.sprintf "__memcmp(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "strlen" -> assign (Printf.sprintf "__strlen(%s)" (arg 0))
+       | "sa_fmt_i64" ->
+           let base = if List.length argv > 1 then arg 1 else "10" in
+           assign
+             (Printf.sprintf "__fmt_text(__fmt_i64(%s, %s))" (arg 0) base)
+       | "sa_fmt_u64" ->
+           let base = if List.length argv > 1 then arg 1 else "10" in
+           assign
+             (Printf.sprintf "__fmt_text(__fmt_u64(%s, %s))" (arg 0) base)
+       | "sa_fmt_f64" ->
+           let prec = if List.length argv > 1 then arg 1 else "6" in
+           assign
+             (Printf.sprintf "__fmt_text(__fmt_f64(%s, %s))" (arg 0) prec)
+       | "sa_fmt_f64_shortest" ->
+           assign
+             (Printf.sprintf "__fmt_text(__fmt_f64_shortest(%s))" (arg 0))
+       | "sa_fmt_bool" ->
+           assign
+             (Printf.sprintf "__fmt_text(%s ? \"true\" : \"false\")"
+                (arg 0))
+       | "sa_fmt_bytes" ->
+           assign
+             (Printf.sprintf "__fmt_new(__mem.slice(%s, %s + %s))" (arg 0)
+                (arg 0) (arg 1))
+       | "sa_fmt_buffer_data" ->
+           assign (Printf.sprintf "__fmt_data(%s)" (arg 0))
+       | "sa_fmt_buffer_len" ->
+           assign (Printf.sprintf "__fmt_len(%s)" (arg 0))
+       | "sa_fmt_buffer_free" ->
+           assign (Printf.sprintf "__fmt_free(%s)" (arg 0))
+       | "sa_fmt_i64_into" ->
+           assign
+             (Printf.sprintf
+                "__fmt_into(__encoder.encode(__fmt_i64(%s, %s)), %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_fmt_u64_into" ->
+           assign
+             (Printf.sprintf
+                "__fmt_into(__encoder.encode(__fmt_u64(%s, %s)), %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_fmt_f64_into" ->
+           assign
+             (Printf.sprintf
+                "__fmt_into(__encoder.encode(__fmt_f64(%s, %s)), %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_fmt_f64_shortest_into" ->
+           assign
+             (Printf.sprintf
+                "__fmt_into(__encoder.encode(__fmt_f64_shortest(%s)), %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_fmt_bool_into" ->
+           assign
+             (Printf.sprintf
+                "__fmt_into(__encoder.encode(%s ? \"true\" : \"false\"), %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_fmt_bytes_into" ->
+           assign
+             (Printf.sprintf
+                "__fmt_into(__mem.slice(%s, %s + %s), %s, %s, %s)" (arg 0)
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
              (js_string
                 ("sa-js: unsupported extern '" ^ other
-                 ^ "' (js first segment provides sa_print_bytes/sys_print, \
-                    sa_std_println, sys_exit)")))
+                 ^ "' (js provides print/exit/argv, sa_math_*, sa_fmt_*, \
+                    sa_mem_*, malloc/memcpy family, sa_num_*_checked)")))
 
 (* One instruction -> JS statement(s).  [jump] maps a label to the
    block index assignment; terminators return [true]. *)

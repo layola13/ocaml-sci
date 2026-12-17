@@ -23794,6 +23794,59 @@ let test_js_e2e () =
             @main() -> i32:\nL_E:\n    slot = alloc 16\n    store slot+0, 21 as i64\n    store slot+8, &VT as ptr\n    fnp = load slot+8 as ptr\n    fn = load fnp+0 as ptr\n    cellp = ptr_add slot, 0\n    v = call_indirect fn(&cellp)\n    ok = eq v, 42\n    !fn\n    !fnp\n    !cellp\n    !v\n    !slot\n    br ok -> L_Y, L_N\n\
             L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
             L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
+        ("math",
+         "@extern sa_math_sqrt(x: f64) -> f64\n\
+          @extern sa_math_pow(x: f64, y: f64) -> f64\n\
+          @extern sa_math_hypot(x: f64, y: f64) -> f64\n\
+          @extern sa_math_floor(x: f64) -> f64\n\
+          @extern sa_math_ceil(x: f64) -> f64\n\
+          @extern sa_math_sin(x: f64) -> f64\n\
+          @extern sa_math_exp(x: f64) -> f64\n\
+          @extern sa_math_log2(x: f64) -> f64\n\
+          @extern sa_math_atan2(y: f64, x: f64) -> f64\n\
+          @extern sa_math_frexp(x: f64, &e: ptr) -> f64\n\
+          @extern sa_math_tanh(x: f64) -> f64\n"
+         ^ prog
+             "@main() -> i32:\nL_E:\n    a = call @sa_math_sqrt(16.0)\n    b = call @sa_math_pow(2.0, 10.0)\n    c = call @sa_math_hypot(3.0, 4.0)\n    d = call @sa_math_floor(-1.5)\n    e = call @sa_math_ceil(-1.5)\n    f = call @sa_math_sin(0.0)\n    g = call @sa_math_exp(0.0)\n    h = call @sa_math_log2(8.0)\n    i = call @sa_math_atan2(0.0, 1.0)\n    slot = alloc 8\n    m = call @sa_math_frexp(12.0, &slot)\n    ex = load slot+0 as i32\n    t = call @sa_math_tanh(0.0)\n    s1 = fadd a, b\n    s2 = fadd c, d\n    s3 = fadd e, f\n    s4 = fadd g, h\n    s5 = fadd i, m\n    s6 = fadd s1, s2\n    s7 = fadd s3, s4\n    s8 = fadd s5, t\n    tot = fadd s6, s7\n    tot2 = fadd tot, s8\n    okf = fcmp_eq tot2, 1029.75\n    oki = eq ex, 4\n    ok = and okf, oki\n    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n    !g\n    !h\n    !i\n    !m\n    !ex\n    !t\n    !s1\n    !s2\n    !s3\n    !s4\n    !s5\n    !s6\n    !s7\n    !s8\n    !tot\n    !tot2\n    !okf\n    !oki\n    !slot\n    br ok -> L_Y, L_N\n\
+             L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+             L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
+        ("fmt",
+         "@extern sa_fmt_i64(v: i64, base: i64) -> u64\n\
+          @extern sa_fmt_u64(v: u64, base: i64) -> u64\n\
+          @extern sa_fmt_f64(v: f64, prec: i64) -> u64\n\
+          @extern sa_fmt_f64_shortest(v: f64) -> u64\n\
+          @extern sa_fmt_bool(v: i64) -> u64\n\
+          @extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n\
+          @extern sa_fmt_buffer_len(buffer: u64) -> u64\n\
+          @extern sa_fmt_buffer_free(^buffer: u64) -> i32\n\
+          @extern sa_fmt_i64_into(v: i64, base: i64, &out: ptr, cap: u64, &len: ptr) -> i32\n\
+          @const NL = utf8:\"\\n\"\n"
+         ^ prog
+             "@emit(^h: u64) -> i64:\nL_E:\n    p = call @sa_fmt_buffer_data(h)\n    n = call @sa_fmt_buffer_len(h)\n    call @sa_print_bytes(&p, n)\n    call @sa_print_bytes(&NL, 1)\n    r = call @sa_fmt_buffer_free(^h)\n    !p\n    !n\n    return r\n\
+              @main() -> i32:\nL_E:\n    h = call @sa_fmt_i64(-42, 10)\n    r = call @emit(^h)\n    !r\n    h = call @sa_fmt_i64(255, 16)\n    r = call @emit(^h)\n    !r\n    h = call @sa_fmt_i64(-1, 16)\n    r = call @emit(^h)\n    !r\n    h = call @sa_fmt_u64(-1, 10)\n    r = call @emit(^h)\n    !r\n    h = call @sa_fmt_f64(3.14159, 2)\n    r = call @emit(^h)\n    !r\n    h = call @sa_fmt_f64_shortest(0.1)\n    r = call @emit(^h)\n    !r\n    h = call @sa_fmt_f64_shortest(3.0)\n    r = call @emit(^h)\n    !r\n    h = call @sa_fmt_bool(1)\n    r = call @emit(^h)\n    !r\n    buf = alloc 32\n    slot = alloc 8\n    r = call @sa_fmt_i64_into(12345, 10, &buf, 32, &slot)\n    !r\n    n = load slot+0 as u64\n    call @sa_print_bytes(&buf, n)\n    call @sa_print_bytes(&NL, 1)\n    ok = eq n, 5\n    !n\n    !buf\n    !slot\n    br ok -> L_Y, L_N\n\
+             L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+             L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
+        ("mem_num",
+         "@extern malloc(n: u64) -> ptr\n\
+          @extern free(p: ptr) -> void\n\
+          @extern realloc(p: ptr, n: u64) -> ptr\n\
+          @extern memset(p: ptr, v: i64, n: u64) -> ptr\n\
+          @extern memcmp(a: ptr, b: ptr, n: u64) -> i64\n\
+          @extern strlen(p: ptr) -> u64\n\
+          @extern sa_mem_copy(dst: ptr, src: ptr, n: u64) -> void\n\
+          @extern sa_num_add_checked(a: i64, b: i64) -> i64\n\
+          @extern sa_num_mul_checked(a: i64, b: i64) -> i64\n\
+          @const WORD = utf8:\"hello\\0\"\n"
+         ^ prog
+             "@main() -> i32:\nL_E:\n    a = call @malloc(16)\n    q = call @memset(a, 65, 4)\n    !q\n    b = call @malloc(16)\n    call @sa_mem_copy(b, a, 4)\n    cmp = call @memcmp(a, b, 4)\n    b = call @realloc(b, 32)\n    v = load b+0 as u8\n    ln = call @strlen(&WORD)\n    s = call @sa_num_add_checked(40, 2)\n    pr = call @sa_num_mul_checked(6, 7)\n    c1 = eq cmp, 0\n    c2 = eq v, 65\n    c3 = eq ln, 5\n    c4 = eq s, 42\n    c5 = eq pr, 42\n    c12 = and c1, c2\n    c34 = and c3, c4\n    call @free(a)\n    call @free(b)\n    ok1 = and c12, c34\n    ok = and ok1, c5\n    !cmp\n    !v\n    !ln\n    !s\n    !pr\n    !c1\n    !c2\n    !c3\n    !c4\n    !c5\n    !c12\n    !c34\n    !ok1\n    br ok -> L_Y, L_N\n\
+             L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+             L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
+        ("argv_null",
+         "@extern sys_argv(idx: i64) -> ptr\n"
+         ^ prog
+             "@main() -> i32:\nL_E:\n    p = call @sys_argv(99)\n    ok = eq p, 0\n    !p\n    br ok -> L_Y, L_N\n\
+             L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+             L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
@@ -23830,6 +23883,17 @@ let test_js_e2e () =
          (Printf.sprintf "code=%d" ncode)
      with Emit_js.Emit_error msg ->
        report "js div-zero panic" false ("emit: " ^ msg));
+    (* checked arithmetic overflow panics loudly under node *)
+    (try
+       let src =
+         "@extern sa_num_add_checked(a: i64, b: i64) -> i64\n\
+          @main() -> i32:\nL_E:\n    r = call @sa_num_add_checked(9223372036854775807, 1)\n    !r\n    return 0\n"
+       in
+       let (ncode, _) = run_node "checkedovf" src `Esm in
+       report "js checked overflow panic" (ncode <> 0)
+         (Printf.sprintf "code=%d" ncode)
+     with Emit_js.Emit_error msg ->
+       report "js checked overflow panic" false ("emit: " ^ msg));
     (* unknown extern fails loudly at run time, never silently *)
     (try
        let src =
