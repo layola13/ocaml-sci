@@ -64,7 +64,17 @@
      (readdir OS order, "."/".." skipped, max-entries cap after
      opendir so a missing dir errors even at cap 0, kind codes
      reg 1/dir 2/lnk 3/other 255, entry handles from the same
-     1000000 counter, names kept as raw bytes),
+     1000000 counter, names kept as raw bytes), the
+     [sa_fs_remove_file]/[sa_fs_remove_path]/[sa_fs_rename]/
+     [sa_fs_make_dir]/[sa_fs_create_dir]/[sa_fs_mkdir_p]/
+     [sa_fs_remove_dir]/[sa_fs_remove_dir_all]/[sa_fs_copy_file]
+     mutation surface with [_mode] variants and the
+     [sa_std_fs_remove] alias (make_dir/mkdir_p create parents and
+     swallow EEXIST per component exactly as the interpreter's
+     [fs_mkdir_p], create_dir is single-level, remove_path/
+     remove_dir_all recurse on lstat so symlinks are unlinked not
+     followed, copy_file reads the whole source then
+     create/truncates the target 0o666),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -1794,6 +1804,108 @@ function __std_fs_dir_entries_get(eh, idx, out) {
   __store(out, "u64", h);
   return 0;
 }
+function __fs_path_buf(ptr, len) { return Buffer.from(__bytes(ptr, len)); }
+function __fs_unlink(ptr, len) {
+  try { __fs_need().unlinkSync(__fs_path_buf(ptr, len)); return 0; }
+  catch (e) { return __fs_err(e); }
+}
+function __fs_rm_tree(p) {
+  const fs = __fs_need();
+  const st = fs.lstatSync(p);
+  if (!st.isDirectory()) { fs.unlinkSync(p); return; }
+  const dh = fs.opendirSync(p, { encoding: "buffer" });
+  try {
+    let ent;
+    while ((ent = dh.readSync()) !== null) {
+      const s = ent.name.toString("latin1");
+      if (s !== "." && s !== "..")
+        __fs_rm_tree(Buffer.concat([p, Buffer.from("/"), ent.name]));
+    }
+  } finally { try { dh.closeSync(); } catch (e) {} }
+  fs.rmdirSync(p);
+}
+function __fs_remove_tree(ptr, len) {
+  try { __fs_rm_tree(__fs_path_buf(ptr, len)); return 0; }
+  catch (e) { return __fs_err(e); }
+}
+function __fs_rename(fromPtr, fromLen, toPtr, toLen) {
+  try {
+    __fs_need().renameSync(__fs_path_buf(fromPtr, fromLen),
+      __fs_path_buf(toPtr, toLen));
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __fs_mkdir_p_buf(path, mode) {
+  /* Interpreter fs_mkdir_p: split on '/', skip "" and ".", mkdir
+     each prefix swallowing only EEXIST (an existing file at the
+     final component is therefore success; a file mid-path fails
+     ENOTDIR on the next component).  Empty/"." /"/" succeed. */
+  const fs = __fs_need();
+  let cur = (path.length > 0 && path[0] === 47) ? Buffer.from("/") : null;
+  let start = 0;
+  for (let i = 0; i <= path.length; i++) {
+    if (i !== path.length && path[i] !== 47) continue;
+    const part = path.subarray(start, i);
+    start = i + 1;
+    if (part.length === 0) continue;
+    if (part.length === 1 && part[0] === 46) continue;
+    cur = cur === null ? Buffer.from(part)
+      : Buffer.concat([cur, Buffer.from("/"), part]);
+    try { fs.mkdirSync(cur, { mode: mode }); }
+    catch (e) { if (!e || e.code !== "EEXIST") throw e; }
+  }
+}
+function __fs_make_dir(ptr, len, mode) {
+  try {
+    __fs_mkdir_p_buf(__fs_path_buf(ptr, len), Math.trunc(mode) >>> 0);
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __fs_create_dir(ptr, len, mode) {
+  try {
+    __fs_need().mkdirSync(__fs_path_buf(ptr, len),
+      { mode: Math.trunc(mode) >>> 0 });
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __fs_remove_dir(ptr, len) {
+  try { __fs_need().rmdirSync(__fs_path_buf(ptr, len)); return 0; }
+  catch (e) { return __fs_err(e); }
+}
+function __fs_copy_file(fromPtr, fromLen, toPtr, toLen) {
+  const fs = __fs_need();
+  try {
+    const ifd = fs.openSync(__fs_path_buf(fromPtr, fromLen),
+      fs.constants.O_RDONLY, 0);
+    let data;
+    try {
+      const parts = [];
+      let total = 0;
+      while (total < 268435456) {
+        const want = Math.min(8192, 268435456 - total);
+        const buf = Buffer.alloc(want);
+        const n = fs.readSync(ifd, buf, 0, want, null);
+        if (n <= 0) break;
+        parts.push(buf.subarray(0, n));
+        total += n;
+      }
+      data = Buffer.concat(parts, total);
+    } finally { try { fs.closeSync(ifd); } catch (e) {} }
+    const ofd = fs.openSync(__fs_path_buf(toPtr, toLen),
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC,
+      0o666);
+    try {
+      let sent = 0;
+      while (sent < data.length) {
+        const n = fs.writeSync(ofd, data, sent, data.length - sent, null);
+        if (n <= 0) return 6;
+        sent += n;
+      }
+      return 0;
+    } catch (e) { return 6; }
+    finally { try { fs.closeSync(ofd); } catch (e) {} }
+  } catch (e) { return __fs_err(e); }
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -2521,6 +2633,38 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__std_fs_dir_entries_get(%s, %s, %s)"
                 (arg 0) (arg 1) (arg 2))
+       | "sa_fs_remove_file" | "sa_std_fs_remove" ->
+           assign (Printf.sprintf "__fs_unlink(%s, %s)" (arg 0) (arg 1))
+       | "sa_fs_remove_path" | "sa_fs_remove_dir_all" ->
+           assign
+             (Printf.sprintf "__fs_remove_tree(%s, %s)" (arg 0) (arg 1))
+       | "sa_fs_rename" ->
+           assign
+             (Printf.sprintf "__fs_rename(%s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_fs_make_dir" | "sa_fs_mkdir_p" ->
+           assign
+             (Printf.sprintf "__fs_make_dir(%s, %s, 511)" (arg 0)
+                (arg 1))
+       | "sa_fs_make_dir_mode" ->
+           assign
+             (Printf.sprintf "__fs_make_dir(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_fs_create_dir" ->
+           assign
+             (Printf.sprintf "__fs_create_dir(%s, %s, 511)" (arg 0)
+                (arg 1))
+       | "sa_fs_create_dir_mode" ->
+           assign
+             (Printf.sprintf "__fs_create_dir(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_fs_remove_dir" ->
+           assign
+             (Printf.sprintf "__fs_remove_dir(%s, %s)" (arg 0) (arg 1))
+       | "sa_fs_copy_file" ->
+           assign
+             (Printf.sprintf "__fs_copy_file(%s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -2531,7 +2675,9 @@ let call_js ctx dst func args =
                     sa_unicode_normalize, sa_bytes_buffer_*, sa_time_*, sa_env_*, \
                     sa_io_*, sa_fs_file_*/sa_fs_metadata*/\
                     sa_fs_read_*/sa_fs_write_*/sa_fs_dir_*/\
-                    sa_std_fs_read_dir_*, \
+                    sa_fs_remove_*/sa_fs_rename/sa_fs_make_dir*/\
+                    sa_fs_create_dir*/sa_fs_mkdir_p/sa_fs_copy_file/\
+                    sa_std_fs_read_dir_*/sa_std_fs_remove, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 

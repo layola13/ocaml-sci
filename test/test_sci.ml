@@ -27048,6 +27048,580 @@ L_N:\n\
          report "js diff fs3" false ("runtime: " ^ msg)
      | Interp.Panic_exn (c, m) ->
          report "js diff fs3" false (Printf.sprintf "panic %d %s" c m));
+    (* fs differential step 4: remove/rename/mkdir/copy mutation
+       surface + sa_std_fs_remove alias.  Host seeds ROOT with a
+       file symlink and a dir symlink (removal must unlink the
+       link, never follow it) and re-seeds between interp and
+       node; the program verifies post-state via read_file/
+       metadata and leaves ROOT absent.  Covers make_dir/
+       mkdir_p parent creation and the EEXIST-swallow quirks
+       (existing final file is success, file mid-path is 6),
+       create_dir single-level (existing 6, missing parent 3),
+       _mode 0o700, remove_dir nonempty/file 6, copy_file
+       (missing source 3 leaves no target, directory source 6
+       leaves no target), rename state, 70 checks. *)
+    (try
+       let root = Filename.concat dir "fs4" in
+       let link = Filename.concat root "link" in
+       let target = Filename.concat root "target.txt" in
+       let dlink = Filename.concat root "dlink" in
+       let realf = Filename.concat root "realdir/f.txt" in
+       let deep = Filename.concat root "x/y/z" in
+       let deepf = Filename.concat deep "f.txt" in
+       let deepfsub = Filename.concat deepf "sub" in
+       let one = Filename.concat root "one" in
+       let oneren = Filename.concat root "one_ren" in
+       let nopesub = Filename.concat root "nope/sub" in
+       let moded = Filename.concat root "moded" in
+       let mp = Filename.concat root "mp" in
+       let modep = Filename.concat mp "mq" in
+       let emptyd = Filename.concat root "empty" in
+       let miss = Filename.concat root "missing_xyz" in
+       let copy = Filename.concat root "copy.txt" in
+       let copy2 = Filename.concat root "copy2.txt" in
+       let copy3 = Filename.concat root "copy3.txt" in
+       let nodircopy = Filename.concat root "nope/c.txt" in
+       let ren = Filename.concat root "renamed.txt" in
+       let ren2 = Filename.concat root "renamed2.txt" in
+       let nodirren = Filename.concat root "nope/r.txt" in
+       let tree = Filename.concat root "tree" in
+       let treesub = Filename.concat tree "sub" in
+       let treef = Filename.concat treesub "f.txt" in
+       let treetop = Filename.concat tree "top.txt" in
+       let cleanup_fs4 () =
+         let rec rm p =
+           match (try Some (Unix.lstat p) with _ -> None) with
+           | None -> ()
+           | Some st when st.Unix.st_kind = Unix.S_DIR ->
+               Array.iter
+                 (fun n -> if n <> "." && n <> ".."
+                     then rm (Filename.concat p n))
+                 (try Sys.readdir p with _ -> [||]);
+               (try Unix.rmdir p with _ -> ())
+           | Some _ -> (try Sys.remove p with _ -> ())
+         in
+         rm root
+       in
+       let setup_fs4 () =
+         cleanup_fs4 ();
+         Unix.mkdir root 0o755;
+         Unix.mkdir (Filename.concat root "realdir") 0o755;
+         let write_small p text =
+           let oc = open_out_bin p in
+           output_string oc text;
+           close_out oc
+         in
+         write_small target "keep";
+         write_small realf "real";
+         Unix.symlink "target.txt" link;
+         Unix.symlink "realdir" dlink
+       in
+       let fs4_src =
+         Printf.sprintf
+           "@extern sa_fs_remove_file(&path: ptr, path_len: u64) -> i32\n\
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32\n\
+@extern sa_fs_remove_path(&path: ptr, path_len: u64) -> i32\n\
+@extern sa_fs_remove_dir_all(&path: ptr, path_len: u64) -> i32\n\
+@extern sa_fs_remove_dir(&path: ptr, path_len: u64) -> i32\n\
+@extern sa_fs_rename(&from: ptr, from_len: u64, &to: ptr, to_len: u64) -> i32\n\
+@extern sa_fs_make_dir(&path: ptr, path_len: u64) -> i32\n\
+@extern sa_fs_make_dir_mode(&path: ptr, path_len: u64, mode: i64) -> i32\n\
+@extern sa_fs_create_dir(&path: ptr, path_len: u64) -> i32\n\
+@extern sa_fs_create_dir_mode(&path: ptr, path_len: u64, mode: i64) -> i32\n\
+@extern sa_fs_mkdir_p(&path: ptr, path_len: u64) -> i32\n\
+@extern sa_fs_copy_file(&from: ptr, from_len: u64, &to: ptr, to_len: u64) -> i32\n\
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32\n\
+@extern sa_fs_read_file(&path: ptr, path_len: u64, max_bytes: i64) -> u64!\n\
+@extern sa_fs_read_buffer_data(buffer: u64) -> &ptr\n\
+@extern sa_fs_read_buffer_len(buffer: u64) -> u64\n\
+@extern sa_fs_read_buffer_free(^buffer: u64) -> i32\n\
+@extern sa_fs_metadata(&path: ptr, path_len: u64) -> u64!\n\
+@extern sa_fs_metadata_is_directory(m: u64) -> i64\n\
+@extern sa_fs_metadata_mode(m: u64) -> i64\n\
+@extern sa_fs_metadata_len(m: u64) -> i64\n\
+@extern sa_fs_metadata_free(^m: u64) -> i32\n\
+@const ROOT = utf8:\"%s\"\n\
+@const LINK = utf8:\"%s\"\n\
+@const TARGET = utf8:\"%s\"\n\
+@const DLINK = utf8:\"%s\"\n\
+@const REALF = utf8:\"%s\"\n\
+@const DEEP = utf8:\"%s\"\n\
+@const DEEPF = utf8:\"%s\"\n\
+@const DEEPFSUB = utf8:\"%s\"\n\
+@const ONE = utf8:\"%s\"\n\
+@const ONEREN = utf8:\"%s\"\n\
+@const NOPESUB = utf8:\"%s\"\n\
+@const MODED = utf8:\"%s\"\n\
+@const MP = utf8:\"%s\"\n\
+@const MODEP = utf8:\"%s\"\n\
+@const EMPTYD = utf8:\"%s\"\n\
+@const MISS = utf8:\"%s\"\n\
+@const COPY = utf8:\"%s\"\n\
+@const COPY2 = utf8:\"%s\"\n\
+@const COPY3 = utf8:\"%s\"\n\
+@const NODIRCOPY = utf8:\"%s\"\n\
+@const REN = utf8:\"%s\"\n\
+@const REN2 = utf8:\"%s\"\n\
+@const NODIRREN = utf8:\"%s\"\n\
+@const TREE = utf8:\"%s\"\n\
+@const TREESUB = utf8:\"%s\"\n\
+@const TREEF = utf8:\"%s\"\n\
+@const TREETOP = utf8:\"%s\"\n\
+@const DATA = utf8:\"data123\"\n\
+@const NL = utf8:\"\\n\"\n\
+@chk(v: i64, want: i64) -> i64:\n\
+L_E:\n\
+    ok = eq v, want\n\
+    !v\n\
+    !want\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@main() -> i32!:\n\
+L_E:\n\
+    cnt = 0 as i64\n\
+    v = call @sa_fs_remove_path(&LINK, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&TARGET, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 4)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_dir_all(&DLINK, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&REALF, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 4)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_make_dir(&DEEP, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_make_dir(&DEEP, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_mkdir_p(&DEEP, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_write_file(&DEEPF, %d, &DATA, 7)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_make_dir(&DEEPF, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_make_dir(&DEEPFSUB, %d)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_create_dir(&ONE, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_create_dir(&ONE, %d)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_create_dir(&NOPESUB, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_create_dir_mode(&MODED, %d, 448)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&MODED, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_is_directory(m)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&MODED, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_mode(m)\n\
+    c = call @chk(v, 448)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_make_dir_mode(&MODEP, %d, 448)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&MODEP, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_mode(m)\n\
+    c = call @chk(v, 448)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_create_dir(&EMPTYD, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_dir(&EMPTYD, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_dir(&EMPTYD, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_dir(&DEEP, %d)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_dir(&DEEPF, %d)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_copy_file(&DEEPF, %d, &COPY, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&COPY, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 7)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_copy_file(&MISS, %d, &COPY2, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&COPY2, %d, 100)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    v = call @sa_fs_copy_file(&DEEPF, %d, &NODIRCOPY, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_copy_file(&DEEP, %d, &COPY3, %d)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&COPY3, %d, 100)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    v = call @sa_fs_rename(&COPY, %d, &REN, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&REN, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&COPY, %d, 100)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    v = call @sa_fs_rename(&MISS, %d, &REN2, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_rename(&REN, %d, &NODIRREN, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&REN, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_len(m)\n\
+    c = call @chk(v, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_rename(&ONE, %d, &ONEREN, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&ONEREN, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_is_directory(m)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_file(&REN, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_file(&REN, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_file(&DEEP, %d)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_remove(&DEEPF, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_remove(&DEEPF, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_make_dir(&TREESUB, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_write_file(&TREEF, %d, &DATA, 7)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_write_file(&TREETOP, %d, &DATA, 7)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_dir_all(&TREE, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&TREEF, %d, 100)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    t = call @sa_fs_metadata(&TREE, %d)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    v = call @sa_fs_remove_dir_all(&TREE, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_path(&ONEREN, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_path(&MP, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_path(&ROOT, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_path(&ROOT, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&ROOT, %d)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    ok = eq cnt, 70\n\
+    !cnt\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+L_N:\n\
+    !ok\n\
+    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    return 1\n\
+           "
+           root link target dlink realf deep deepf deepfsub one oneren nopesub moded mp modep emptyd miss copy copy2 copy3 nodircopy ren ren2 nodirren tree treesub treef treetop (String.length link) (String.length target) (String.length dlink) (String.length realf) (String.length deep) (String.length deep) (String.length deep) (String.length deepf) (String.length deepf) (String.length deepfsub) (String.length one) (String.length one) (String.length nopesub) (String.length moded) (String.length moded) (String.length moded) (String.length modep) (String.length modep) (String.length emptyd) (String.length emptyd) (String.length emptyd) (String.length deep) (String.length deepf) (String.length deepf) (String.length copy) (String.length copy) (String.length miss) (String.length copy2) (String.length copy2) (String.length deepf) (String.length nodircopy) (String.length deep) (String.length copy3) (String.length copy3) (String.length copy) (String.length ren) (String.length ren) (String.length copy) (String.length miss) (String.length ren2) (String.length ren) (String.length nodirren) (String.length ren) (String.length one) (String.length oneren) (String.length oneren) (String.length ren) (String.length ren) (String.length deep) (String.length deepf) (String.length deepf) (String.length treesub) (String.length treef) (String.length treetop) (String.length tree) (String.length treef) (String.length tree) (String.length tree) (String.length oneren) (String.length mp) (String.length root) (String.length root) (String.length root)
+       in
+       let fs4_src = prog fs4_src in
+       let run_interp () =
+         let m = Compile.load_source ~filename:"<test>" fs4_src in
+         ignore (Compile.verify m);
+         let out = Buffer.create 256 in
+         let code =
+           Interp.run_module m ~argv:[] ~gas_limit:None
+             ~stdout:(Buffer.add_string out) ~stderr:(fun _ -> ())
+         in
+         (code, Buffer.contents out)
+       in
+       setup_fs4 ();
+       let (icode, iout) = run_interp () in
+       let iroot_gone = not (Sys.file_exists root) in
+       setup_fs4 ();
+       let (ncode, nout) = run_node "fs4" fs4_src `Esm in
+       let nroot_gone = not (Sys.file_exists root) in
+       cleanup_fs4 ();
+       report "js diff fs4"
+         (icode = ncode && iout = nout && icode = 0 && iroot_gone
+          && nroot_gone)
+         (Printf.sprintf "interp=(%d,[%s],gone=%b) node=(%d,[%s],gone=%b)"
+            icode iout iroot_gone ncode nout nroot_gone)
+     with
+     | Trap.Trap_exn r ->
+         report "js diff fs4" false ("trap " ^ Trap.name r.Trap.trap)
+     | Emit_js.Emit_error msg ->
+         report "js diff fs4" false ("emit: " ^ msg)
+     | Interp.Runtime_error msg ->
+         report "js diff fs4" false ("runtime: " ^ msg)
+     | Interp.Panic_exn (c, m) ->
+         report "js diff fs4" false (Printf.sprintf "panic %d %s" c m));
     (* handle-1 write goes to stdout, mirroring the interpreter *)
     (try
        let src =
