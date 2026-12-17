@@ -831,25 +831,56 @@ let store_i64_at b local off push =
   push ();
   byte b 0x37; uleb_int b 3; uleb_int b (if off < 0 then 0 else off)
 
+(* unit 27: align16(max(size,16)) folded at compile time for
+   immediate sizes (98% of sampled alloc sites); the $alloc
+   helper receives the folded size too (normalize is idempotent) *)
+let alloc_size_fold = function
+  | Imm n | Imm_u n ->
+      Some
+        (if n < 16L then 16L
+         else Int64.logand (Int64.add n 15L) (-16L))
+  | _ -> None
+
 let emit_alloc ctx b dst size =
   let cur = ctx.aux_local and prev = ctx.aux_local + 1
   and blk = ctx.aux_local + 2 and rem = ctx.aux_local + 3
   and sz = ctx.aux_local + 5 in
+  byte b 0x02; byte b 0x40; (* block done (unit 27 fast path) *)
   (* tmp = align16(max(size,16)) *)
-  emit_value_as ctx b size WI64;
-  set_local b ctx.tmp_local;
-  get_local b ctx.tmp_local;
-  i64_const b 16L;
-  byte b 0x53 (* i64.lt_s *);
-  byte b 0x04; byte b 0x40;
-  i64_const b 16L; set_local b ctx.tmp_local;
-  byte b 0x0b;
-  get_local b ctx.tmp_local;
-  i64_const b 15L; byte b 0x7c;
-  i64_const b (-16L); byte b 0x83;
-  set_local b ctx.tmp_local;
+  (match alloc_size_fold size with
+   | Some folded ->
+       i64_const b folded;
+       set_local b ctx.tmp_local
+   | None ->
+       emit_value_as ctx b size WI64;
+       set_local b ctx.tmp_local;
+       get_local b ctx.tmp_local;
+       i64_const b 16L;
+       byte b 0x53 (* i64.lt_s *);
+       byte b 0x04; byte b 0x40;
+       i64_const b 16L; set_local b ctx.tmp_local;
+       byte b 0x0b;
+       get_local b ctx.tmp_local;
+       i64_const b 15L; byte b 0x7c;
+       i64_const b (-16L); byte b 0x83;
+       set_local b ctx.tmp_local);
   i64_const b 0L; set_reg ctx b dst;
-  global_get b 1; set_local b cur;
+  (* unit 27 fast path: exact-fit head block (the alloc/release
+     churn pattern) pops without the search loop / split checks *)
+  global_get b 1;
+  byte b 0x22 (* local.tee *); uleb_int b cur;
+  byte b 0x50 (* i64.eqz *); byte b 0x45 (* i32.eqz *);
+  byte b 0x04; byte b 0x40; (* if freehead <> 0 *)
+  load_i64_at b cur 0;
+  get_local b ctx.tmp_local;
+  byte b 0x51 (* i64.eq *);
+  byte b 0x04; byte b 0x40; (* if exact fit *)
+  load_i64_at b cur 8; global_set b 1;
+  store_i64_at b cur 8 (fun () -> i64_const b heap_magic);
+  get_local b cur; i64_const b 16L; byte b 0x7c; set_reg ctx b dst;
+  byte b 0x0c; uleb_int b 2 (* br done *);
+  byte b 0x0b; (* end if exact fit *)
+  byte b 0x0b; (* end if freehead *)
   i64_const b 0L; set_local b prev;
   (* block search_done / loop search: first fit over the
      address-ordered free list *)
@@ -921,7 +952,8 @@ let emit_alloc ctx b dst size =
   store_i64_at b blk 0 (fun () -> get_local b ctx.tmp_local);
   store_i64_at b blk 8 (fun () -> i64_const b heap_magic);
   get_local b blk; i64_const b 16L; byte b 0x7c; set_reg ctx b dst;
-  byte b 0x0b (* end if bump *)
+  byte b 0x0b; (* end if bump *)
+  byte b 0x0b (* end block done *)
 
 let emit_release ctx b r =
   let cur = ctx.aux_local and prev = ctx.aux_local + 1
@@ -948,6 +980,16 @@ let emit_release ctx b r =
   global_get b 0; get_local b blk; byte b 0x7d;
   i64_const b 16L; byte b 0x7d;
   byte b 0x56 (* gt_u *); byte b 0x0d; uleb_int b 0;
+  (* unit 27 fast path: empty free list (alloc/release churn)
+     links straight as head, skipping the insertion walk and
+     coalesce checks *)
+  global_get b 1; byte b 0x50 (* eqz *);
+  byte b 0x04; byte b 0x40;
+  store_i64_at b blk 0 (fun () -> get_local b sz);
+  store_i64_at b blk 8 (fun () -> i64_const b 0L);
+  get_local b blk; global_set b 1;
+  byte b 0x0c; uleb_int b 1 (* br done *);
+  byte b 0x0b;
   (* address-ordered insertion point: prev < blk <= cur *)
   i64_const b 0L; set_local b prev;
   global_get b 1; set_local b cur;
@@ -1092,7 +1134,9 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
   | Alloc { dst; size; stack = _; arena = _ } ->
       (match ctx.alloc_helper with
        | Some idx ->
-           emit_value_as ctx b size WI64;
+           (match alloc_size_fold size with
+            | Some folded -> i64_const b folded
+            | None -> emit_value_as ctx b size WI64);
            byte b 0x10 (* call $alloc *);
            uleb_int b idx;
            set_reg ctx b dst

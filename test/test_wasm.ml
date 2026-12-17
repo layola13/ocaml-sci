@@ -660,16 +660,18 @@ let () =
      a wrongly-emitted release call would add 4B. unit 21
      straight-line/fallthrough shrank each by 12-25B; unit 26
      table/element omission shrank each by a further 23-24B;
-     unit 26 offset folding + tee/eqz peephole by 55-67B *)
+     unit 26 offset folding + tee/eqz peephole by 55-67B;
+     unit 27 alloc exact-fit fast path adds one magic store
+     (4 total) and +82B of fast-path bodies *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 3 && String.length oc = 694);
+    (count_occurrences oc magic_const = 4 && String.length oc = 776);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
-    (count_occurrences bc magic_const = 3 && String.length bc = 699);
+    (count_occurrences bc magic_const = 4 && String.length bc = 781);
   let ic = emit indirect_call in
   check "wasm call_indirect return release recycles"
-    (count_occurrences ic magic_const = 3);
+    (count_occurrences ic magic_const = 4);
   (* unit 26: no call_indirect / callback import / vtable -> no
      table section, element section or "table" export *)
   check "wasm table omitted without indirect/callback"
@@ -677,17 +679,17 @@ let () =
   check "wasm table kept for call_indirect" (contains ic "table");
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 3 && String.length tc = 747);
+    (count_occurrences tc magic_const = 4 && String.length tc = 829);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 3 && String.length sa = 677);
+    (count_occurrences sa magic_const = 4 && String.length sa = 759);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 3 && String.length sp = 706);
+    (count_occurrences sp magic_const = 4 && String.length sp = 788);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 3 && String.length ec = 716);
+    (count_occurrences ec magic_const = 4 && String.length ec = 798);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"
@@ -714,7 +716,7 @@ let () =
        (contains msg "non-empty inline asm"));
   let dd = emit dce_dead in
   check "wasm DCE dead function body stubbed"
-    (has_magic dd && count_occurrences dd magic_const = 3 (* live alloc x2 + release x1; dead alloc would add 3 more *));
+    (has_magic dd && count_occurrences dd magic_const = 4 (* live alloc x3 + release x1; dead alloc would add 4 more *));
   check "wasm DCE emit deterministic" (emit dce_dead = dd);
   let it = emit import_trim in
   check "wasm import trim keeps used extern" (contains it "sa_used_extern");
@@ -725,7 +727,7 @@ let () =
   check "wasm import trim emit deterministic" (emit import_trim = it);
   let he = emit helper_extract in
   check "wasm alloc/release helpers shared"
-    (has_magic he && count_occurrences he magic_const = 3
+    (has_magic he && count_occurrences he magic_const = 4
      && String.length he < 1200);
   check "wasm helper emit deterministic" (emit helper_extract = he);
   let ts = emit trunc_short in
@@ -841,6 +843,6 @@ L_ENTRY:
   in
   check "wasm borrow copy kept, release no-op"
     (contains (emit borrow_copy) "\x20\x00\x22\x01"
-     && count_occurrences (emit borrow_copy) magic_const = 3);
+     && count_occurrences (emit borrow_copy) magic_const = 4);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
