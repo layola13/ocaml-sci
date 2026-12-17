@@ -82,7 +82,14 @@ VALUES 单行、SELECT *|列名 FROM t、DROP TABLE [IF EXISTS]，
 query_json 产真行 JSON 数组、step_json 逐行 ready=1 至
 ready=0、sqlite3_step SELECT 逐行 ROW=100 后 DONE=101；
 坏 SQL/未知表列/arity=SQLITE_ERROR 1、行满=13、误用=21；
-无 WHERE/连接/索引/事务/持久化，open 仍不落盘）、
+无连接/索引/事务/持久化，open 仍不落盘）、
+sqlite WHERE 等值 + UPDATE/DELETE（单元 6，interp 与 ASM
+同语义：SELECT/UPDATE/DELETE 可带单列 WHERE col = v，
+UPDATE t SET col = v[, ...] 至多 4 个赋值、DELETE [FROM] t；
+等值口径 int/real 数值比、text/blob 同类字节比、NULL 永不
+相等，WHERE/SET 未知列 prepare 即报错 1，!=/</AND/OR/JOIN
+等不支持形明确报错 1；exec 真执行、query_json 带 WHERE 产
+过滤真行、prepare+bind+step 执行一次 ready=0）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

@@ -382,17 +382,22 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment unit 5), mirrored
-   exactly by the ASM runtime in emit_asm.ml: one table per db,
-   <= 4 columns, <= 16 rows, table/column names <= 15 bytes,
-   text/blob cells <= 31 bytes, SQL <= 255 bytes.  Statements:
-   CREATE TABLE [IF NOT EXISTS] t (col [type words], ...),
-   INSERT INTO t VALUES (v, ...), SELECT *|col,... FROM t,
-   DROP TABLE [IF EXISTS] t, optional trailing semicolon.
-   Values: integer, real, 'text' ('' escape), NULL, TRUE, FALSE,
-   ? parameters (unbound = NULL).  Anything else is SQLITE_ERROR
-   (1); a full table is SQLITE_FULL (13); lifecycle misuse stays
-   SQLITE_MISUSE (21).  No WHERE, joins, indexes, transactions,
+(* Bounded in-memory sqlite engine (db segment units 5/6),
+   mirrored exactly by the ASM runtime in emit_asm.ml: one table
+   per db, <= 4 columns, <= 16 rows, table/column names <= 15
+   bytes, text/blob cells <= 31 bytes, SQL <= 255 bytes.
+   Statements: CREATE TABLE [IF NOT EXISTS] t (col [type words],
+   ...), INSERT INTO t VALUES (v, ...), SELECT *|col,... FROM t
+   [WHERE col = v], UPDATE t SET col = v[, ...] [WHERE col = v],
+   DELETE FROM t [WHERE col = v], DROP TABLE [IF EXISTS] t,
+   optional trailing semicolon.  Values: integer, real, 'text'
+   ('' escape), NULL, TRUE, FALSE, ? parameters (unbound = NULL).
+   WHERE is single-column equality only: int/real compare
+   numerically, text/blob bytewise within their own class (text
+   never equals blob), NULL never equals anything.  Anything
+   else (!=, <, AND/OR, JOIN, ...) is SQLITE_ERROR (1); a full
+   table is SQLITE_FULL (13); lifecycle misuse stays
+   SQLITE_MISUSE (21).  No joins, indexes, transactions,
    persistence, or column-list INSERT in this slice. *)
 type sqlite_cell =
   | Sq_null
@@ -411,10 +416,14 @@ type sqlite_db = { mutable sq_table : sqlite_table option }
 
 type sqlite_value = Sq_lit of sqlite_cell | Sq_param of int
 
+type sqlite_where = (string * sqlite_value) option
+
 type sqlite_parsed =
   | Sq_create of bool * string * string list
   | Sq_insert of string * sqlite_value list
-  | Sq_select of string * string list option
+  | Sq_select of string * string list option * sqlite_where
+  | Sq_update of string * (string * sqlite_value) list * sqlite_where
+  | Sq_delete of string * sqlite_where
   | Sq_drop of bool * string
 
 type sqlite_stmt = {
@@ -528,6 +537,14 @@ let sq_parse (sql : string) : sqlite_parsed =
       else err ()
     end
   in
+  let opt_where () =
+    if accept_kw "WHERE" then begin
+      let col = name () in
+      expect_char '=';
+      let v = value () in
+      Some (col, v)
+    end else None
+  in
   let stmt =
     let kw = sq_upper (ident ()) in
     if kw = "CREATE" then begin
@@ -589,7 +606,27 @@ let sq_parse (sql : string) : sqlite_parsed =
       in
       expect_kw "FROM";
       let tname = name () in
-      Sq_select (tname, cols)
+      let where = opt_where () in
+      Sq_select (tname, cols, where)
+    end else if kw = "UPDATE" then begin
+      let tname = name () in
+      expect_kw "SET";
+      let rec assigns acc =
+        let col = name () in
+        expect_char '=';
+        let v = value () in
+        let acc = (col, v) :: acc in
+        if accept_char ',' then assigns acc else List.rev acc
+      in
+      let sets = assigns [] in
+      if List.length sets > 4 then err ();
+      let where = opt_where () in
+      Sq_update (tname, sets, where)
+    end else if kw = "DELETE" then begin
+      ignore (accept_kw "FROM");
+      let tname = name () in
+      let where = opt_where () in
+      Sq_delete (tname, where)
     end else if kw = "DROP" then begin
       expect_kw "TABLE";
       let if_exists =
@@ -617,8 +654,36 @@ let sq_col_index t col =
   in
   go 0 t.sq_cols
 
+let sq_resolve binds = function
+  | Sq_lit c -> c
+  | Sq_param i ->
+      (match Hashtbl.find_opt binds i with
+       | Some c -> c
+       | None -> Sq_null)
+
+(* WHERE equality: int/real numerically, text/blob bytewise
+   within their own class, NULL never equals anything. *)
+let sq_cell_eq a b =
+  match a, b with
+  | Sq_null, _ | _, Sq_null -> false
+  | Sq_int x, Sq_int y -> x = y
+  | Sq_int x, Sq_real y -> Int64.to_float x = y
+  | Sq_real x, Sq_int y -> x = Int64.to_float y
+  | Sq_real x, Sq_real y -> x = y
+  | Sq_text x, Sq_text y -> x = y
+  | Sq_blob x, Sq_blob y -> x = y
+  | _ -> false
+
+let sq_where_matches t binds where row =
+  match where with
+  | None -> true
+  | Some (col, v) ->
+      let i = Option.get (sq_col_index t col) in
+      sq_cell_eq (List.nth row i) (sq_resolve binds v)
+
 (* Reference validation shared by prepare/exec/query/step:
-   INSERT/SELECT need the table (and columns/arity) to exist. *)
+   INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
+   to exist, including WHERE and SET columns. *)
 let sq_validate db = function
   | Sq_create _ | Sq_drop _ -> ()
   | Sq_insert (tname, vals) ->
@@ -627,7 +692,7 @@ let sq_validate db = function
        | Some t ->
            if List.length vals <> List.length t.sq_cols then
              raise (Sq_error 1))
-  | Sq_select (tname, cols) ->
+  | Sq_select (tname, cols, where) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
@@ -638,7 +703,31 @@ let sq_validate db = function
                   (fun c ->
                      if sq_col_index t c = None then
                        raise (Sq_error 1))
-                  cs))
+                  cs);
+           (match where with
+            | Some (c, _) when sq_col_index t c = None ->
+                raise (Sq_error 1)
+            | _ -> ()))
+  | Sq_update (tname, sets, where) ->
+      (match sq_table_of db tname with
+       | None -> raise (Sq_error 1)
+       | Some t ->
+           List.iter
+             (fun (c, _) ->
+                if sq_col_index t c = None then raise (Sq_error 1))
+             sets;
+           (match where with
+            | Some (c, _) when sq_col_index t c = None ->
+                raise (Sq_error 1)
+            | _ -> ()))
+  | Sq_delete (tname, where) ->
+      (match sq_table_of db tname with
+       | None -> raise (Sq_error 1)
+       | Some t ->
+           (match where with
+            | Some (c, _) when sq_col_index t c = None ->
+                raise (Sq_error 1)
+            | _ -> ()))
 
 (* Execute a non-SELECT statement; returns unit or raises Sq_error. *)
 let sq_execute db binds = function
@@ -659,22 +748,39 @@ let sq_execute db binds = function
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
       if List.length t.sq_rows >= 16 then raise (Sq_error 13);
-      let row =
-        List.map
-          (function
-            | Sq_lit c -> c
-            | Sq_param i ->
-                (match Hashtbl.find_opt binds i with
-                 | Some c -> c
-                 | None -> Sq_null))
-          vals
-      in
+      let row = List.map (sq_resolve binds) vals in
       t.sq_rows <- t.sq_rows @ [ row ]
+  | Sq_update (tname, sets, where) as stmt ->
+      sq_validate db stmt;
+      let t = Option.get (sq_table_of db tname) in
+      (* WHERE is judged on the pre-update row; assignments then
+         apply in order (a repeated SET column keeps the last). *)
+      t.sq_rows <-
+        List.map
+          (fun row ->
+             if sq_where_matches t binds where row then
+               List.fold_left
+                 (fun row (col, v) ->
+                    let i = Option.get (sq_col_index t col) in
+                    List.mapi
+                      (fun j c -> if j = i then sq_resolve binds v else c)
+                      row)
+                 row sets
+             else row)
+          t.sq_rows
+  | Sq_delete (tname, where) as stmt ->
+      sq_validate db stmt;
+      let t = Option.get (sq_table_of db tname) in
+      t.sq_rows <-
+        List.filter
+          (fun row -> not (sq_where_matches t binds where row))
+          t.sq_rows
   | Sq_select _ -> raise (Sq_error 1)
 
-(* SELECT result: (column names, rows of cells) in table order. *)
-let sq_select db = function
-  | Sq_select (tname, cols) as stmt ->
+(* SELECT result: (column names, rows of cells) in table order,
+   WHERE-filtered. *)
+let sq_select db binds = function
+  | Sq_select (tname, cols, where) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
       let idxs =
@@ -684,8 +790,9 @@ let sq_select db = function
       in
       let names = List.map (fun i -> List.nth t.sq_cols i) idxs in
       let rows =
-        List.map (fun row -> List.map (fun i -> List.nth row i) idxs)
-          t.sq_rows
+        t.sq_rows
+        |> List.filter (sq_where_matches t binds where)
+        |> List.map (fun row -> List.map (fun i -> List.nth row i) idxs)
       in
       (names, rows)
   | _ -> raise (Sq_error 1)
@@ -19263,7 +19370,8 @@ and call_builtin it name args =
                 (try
                    match stmt.sq_parsed with
                    | Sq_select _ ->
-                       let (_, rows) = sq_select db stmt.sq_parsed in
+                       let (_, rows) =
+                         sq_select db stmt.sq_binds stmt.sq_parsed in
                        if stmt.sq_cursor < List.length rows then begin
                          stmt.sq_cursor <- stmt.sq_cursor + 1;
                          VInt 100L
@@ -19321,9 +19429,10 @@ and call_builtin it name args =
         else VInt 21L
       end
   | "sa_node_plugin_sqlite_exec" ->
-      (* exec(db, sql, sql_len) (engine unit 5): parses and really
-         executes CREATE/INSERT/DROP; SELECT is validated and its
-         rows discarded.  Unknown/closed db is misuse (21); empty
+      (* exec(db, sql, sql_len) (engine units 5/6): parses and
+         really executes CREATE/INSERT/UPDATE/DELETE/DROP; SELECT
+         is validated and its rows discarded.  Unknown/closed db
+         is misuse (21); empty
          SQL on a live db is a no-op SQLITE_OK; bad SQL, unknown
          table/column, or arity mismatch is SQLITE_ERROR (1). *)
       let h = Int64.to_int (to_int64 (need 0)) in
@@ -19346,7 +19455,8 @@ and call_builtin it name args =
                try
                  let parsed = sq_parse sql in
                  (match parsed with
-                  | Sq_select _ -> ignore (sq_select db parsed)
+                  | Sq_select _ ->
+                      ignore (sq_select db (Hashtbl.create 1) parsed)
                   | _ ->
                       sq_execute db (Hashtbl.create 1) parsed);
                  VInt 0L
@@ -19383,7 +19493,8 @@ and call_builtin it name args =
               else
                 try
                   let parsed = sq_parse sql in
-                  let (names, rows) = sq_select db parsed in
+                  let (names, rows) =
+                    sq_select db (Hashtbl.create 1) parsed in
                   let json = sq_rows_json names rows in
                   mem_store it (need 3) Ptr (intern_text it json);
                   mem_store it (need 4) U64
@@ -19454,7 +19565,7 @@ and call_builtin it name args =
                     match stmt.sq_parsed with
                     | Sq_select _ ->
                         let (names, rows) =
-                          sq_select db stmt.sq_parsed
+                          sq_select db stmt.sq_binds stmt.sq_parsed
                         in
                         if stmt.sq_cursor < List.length rows then begin
                           let json =
