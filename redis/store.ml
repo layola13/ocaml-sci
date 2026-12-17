@@ -5,11 +5,12 @@ let zsets:(string,(string,float)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
 let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove expiry k; true | _ -> false
+let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
 let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
  | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
  | "SET"::_, _::k::v::_ -> Hashtbl.replace tbl k v; Resp.Simple "OK"
- | "GET"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
+ | "GET"::_, _::k::_ -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
  | "DEL"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> if Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k then (Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; a+1) else a) 0 ks))
  | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> if Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k then a+1 else a) 0 ks))
  | "INCR"::_, _::k::_ ->
