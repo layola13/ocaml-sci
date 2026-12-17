@@ -202,6 +202,22 @@
      emitting the same layout, handles from the shared 1000000
      counter, status codes 1 invalid / 2 unknown handle /
      3 not found as there),
+     the [sa_cookie_*] value surface (parse_set_cookie/new/free/
+     last_error/name/value/domain/path/expires/max_age/flags/
+     same_site/is_host_only/set_domain/set_path/set_expires/
+     set_max_age/clear_expiry/set_secure/set_http_only/
+     set_partitioned/set_same_site/serialize/serialize_pair/
+     is_expired/domain_match/path_match/header_pair_count/
+     header_pair_at; the interpreter's RFC 6265 value layer
+     ported byte for byte over latin1 byte strings: strict
+     token name / cookie-octet value, quoted value unquoting,
+     bad attributes ignored, Expires via the 5.1.1 cookie-date
+     parser, Max-Age capped at 2^62, Domain dot-strip +
+     lowercase clearing host-only, IMF-fixdate serialization
+     in Domain/Path/Expires/Max-Age/Secure/HttpOnly/SameSite/
+     Partitioned order, handles from the shared 1000000
+     counter, status codes 1 invalid / 2 unknown handle /
+     3 absent as there; the jar layer is not in yet),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -7251,6 +7267,532 @@ function __yaml_stringify(is_json, h, out_ptr, out_len) {
     return 1;
   }
 }
+const __cookies = new Map();
+let __cookie_err = "";
+function __ck_str(ptr, len) {
+  const bytes = __bytes(ptr, len);
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 8192)
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  return s;
+}
+function __ck_bytes(s) {
+  const b = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 255;
+  return b;
+}
+function __ck_is_token(c) {
+  const n = c.charCodeAt(0);
+  return (n >= 48 && n <= 57) || (n >= 65 && n <= 90) ||
+    (n >= 97 && n <= 122) || "!#$%&'*+-.^_`|~".indexOf(c) >= 0;
+}
+function __ck_valid_name(s) {
+  if (s.length === 0) return false;
+  for (let i = 0; i < s.length; i++) if (!__ck_is_token(s[i])) return false;
+  return true;
+}
+function __ck_valid_value(s) {
+  for (let i = 0; i < s.length; i++) {
+    const n = s.charCodeAt(i);
+    if (!(n === 0x21 || (n >= 0x23 && n <= 0x2b) ||
+          (n >= 0x2d && n <= 0x3a) || (n >= 0x3c && n <= 0x5b) ||
+          (n >= 0x5d && n <= 0x7e))) return false;
+  }
+  return true;
+}
+function __ck_trim(s) {
+  let i = 0, j = s.length;
+  while (i < j && (s[i] === " " || s[i] === "\t")) i++;
+  while (j > i && (s[j - 1] === " " || s[j - 1] === "\t")) j--;
+  return s.slice(i, j);
+}
+function __ck_fold(s) {
+  let r = "";
+  for (let i = 0; i < s.length; i++) {
+    const n = s.charCodeAt(i);
+    r += String.fromCharCode(n >= 65 && n <= 90 ? n + 32 : n);
+  }
+  return r;
+}
+function __ck_eq_fold(a, b) {
+  return a.length === b.length && __ck_fold(a) === __ck_fold(b);
+}
+function __ck_is_ctl(c) {
+  const n = c.charCodeAt(0);
+  return n < 0x20 || n === 0x7f;
+}
+function __ck_normalize_domain(s) {
+  const d = s.length > 0 && s[0] === "." ? s.slice(1) : s;
+  if (d.length === 0) return null;
+  for (let i = 0; i < d.length; i++) {
+    const n = d.charCodeAt(i);
+    const alnum = (n >= 48 && n <= 57) || (n >= 65 && n <= 90) ||
+      (n >= 97 && n <= 122);
+    if (!alnum && d[i] !== "-" && d[i] !== "." && d[i] !== "_") return null;
+  }
+  return __ck_fold(d);
+}
+function __ck_days_from_civil(y0, m, d) {
+  const y = m <= 2 ? y0 - 1 : y0;
+  const era = Math.trunc((y >= 0 ? y : y - 399) / 400);
+  const yoe = y - era * 400;
+  const mp = m > 2 ? m - 3 : m + 9;
+  const doy = Math.trunc((153 * mp + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.trunc(yoe / 4) + doy - Math.trunc(yoe / 100);
+  return era * 146097 + doe - 719468;
+}
+function __ck_civil_from_days(z0) {
+  const z = z0 + 719468;
+  const era = Math.trunc((z >= 0 ? z : z - 146096) / 146097);
+  const doe = z - era * 146097;
+  const yoe = Math.trunc((doe - Math.trunc(doe / 1460) +
+    Math.trunc(doe / 36524) - Math.trunc(doe / 146096)) / 365);
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + Math.trunc(yoe / 4) - Math.trunc(yoe / 100));
+  const mp = Math.trunc((5 * doy + 2) / 153);
+  const d = doy - Math.trunc((153 * mp + 2) / 5) + 1;
+  const m = mp < 10 ? mp + 3 : mp - 9;
+  return [m <= 2 ? y + 1 : y, m, d];
+}
+const __ck_months = ["jan", "feb", "mar", "apr", "may", "jun", "jul",
+  "aug", "sep", "oct", "nov", "dec"];
+function __ck_is_date_delim(c) {
+  const n = c.charCodeAt(0);
+  return n === 0x09 || (n >= 0x20 && n <= 0x2f) ||
+    (n >= 0x3b && n <= 0x40) || (n >= 0x5b && n <= 0x60) ||
+    (n >= 0x7b && n <= 0x7e);
+}
+function __ck_leading_uint(tok, maxd) {
+  let v = 0, i = 0;
+  while (i < tok.length && i < maxd && tok[i] >= "0" && tok[i] <= "9") {
+    v = v * 10 + (tok.charCodeAt(i) - 48);
+    i++;
+  }
+  return i === 0 ? null : [v, i];
+}
+function __ck_token_time(tok) {
+  const h = __ck_leading_uint(tok, 2);
+  if (h === null) return null;
+  let rest = tok.slice(h[1]);
+  if (rest.length === 0 || rest[0] !== ":") return null;
+  rest = rest.slice(1);
+  const mi = __ck_leading_uint(rest, 2);
+  if (mi === null) return null;
+  rest = rest.slice(mi[1]);
+  if (rest.length === 0 || rest[0] !== ":") return null;
+  rest = rest.slice(1);
+  const sec = __ck_leading_uint(rest, 2);
+  if (sec === null) return null;
+  return [h[0], mi[0], sec[0]];
+}
+function __ck_parse_date(s) {
+  let time = null, day = null, month = null, year = null;
+  const n = s.length;
+  let i = 0;
+  while (i < n) {
+    while (i < n && __ck_is_date_delim(s[i])) i++;
+    if (i < n) {
+      const start = i;
+      while (i < n && !__ck_is_date_delim(s[i])) i++;
+      const tok = s.slice(start, i);
+      let consumed = false;
+      if (time === null) {
+        const t = __ck_token_time(tok);
+        if (t !== null) { time = t; consumed = true; }
+      }
+      if (!consumed && day === null) {
+        const r = __ck_leading_uint(tok, 2);
+        if (r !== null && (r[1] === tok.length ||
+            !(tok[r[1]] >= "0" && tok[r[1]] <= "9"))) {
+          day = r[0]; consumed = true;
+        }
+      }
+      if (!consumed && month === null && tok.length >= 3) {
+        const head = __ck_fold(tok.slice(0, 3));
+        const idx = __ck_months.indexOf(head);
+        if (idx >= 0) { month = idx + 1; consumed = true; }
+      }
+      if (!consumed && year === null) {
+        const r = __ck_leading_uint(tok, 4);
+        if (r !== null && r[1] >= 2 && (r[1] === tok.length ||
+            !(tok[r[1]] >= "0" && tok[r[1]] <= "9"))) {
+          year = r[1] === 2 ? (r[0] >= 70 ? r[0] + 1900 : r[0] + 2000)
+                             : r[0];
+        }
+      }
+    }
+  }
+  if (time === null || day === null || month === null || year === null)
+    return null;
+  if (day < 1 || day > 31 || year < 1601 || time[0] > 23 ||
+      time[1] > 59 || time[2] > 59) return null;
+  return __ck_days_from_civil(year, month, day) * 86400 +
+    time[0] * 3600 + time[1] * 60 + time[2];
+}
+const __ck_wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const __ck_mfull = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul",
+  "Aug", "Sep", "Oct", "Nov", "Dec"];
+function __ck_pad2(v) { return (v < 10 ? "0" : "") + v; }
+function __ck_format_imf(unix) {
+  unix = Math.trunc(unix);
+  const days = unix >= 0 ? Math.trunc(unix / 86400)
+                          : Math.trunc((unix - 86399) / 86400);
+  let rem = unix - days * 86400;
+  const c = __ck_civil_from_days(days);
+  let wd = (days + 4) % 7;
+  if (wd < 0) wd += 7;
+  const hh = Math.trunc(rem / 3600);
+  rem -= hh * 3600;
+  const mi = Math.trunc(rem / 60);
+  const sec = rem - mi * 60;
+  const ys = c[0] >= 0 && c[0] <= 9999
+    ? String(c[0]).padStart(4, "0") : String(c[0]);
+  return __ck_wd[wd] + ", " + __ck_pad2(c[2]) + " " + __ck_mfull[c[1] - 1] +
+    " " + ys + " " + __ck_pad2(hh) + ":" + __ck_pad2(mi) + ":" +
+    __ck_pad2(sec) + " GMT";
+}
+function __ck_parse_max_age(s) {
+  const n = s.length;
+  if (n === 0) return null;
+  const neg = s[0] === "-";
+  const start = neg ? 1 : 0;
+  if (start >= n) return null;
+  const cap = 1n << 62n;
+  let v = 0n;
+  for (let i = start; i < n; i++) {
+    const c = s[i];
+    if (c < "0" || c > "9") return null;
+    const digit = BigInt(s.charCodeAt(i) - 48);
+    if (v >= (cap - 9n) / 10n) v = cap;
+    else v = v * 10n + digit;
+  }
+  return Number(neg ? -v : v);
+}
+function __ck_new_cookie(name, value) {
+  return { name: name, value: value, domain: null, path: null,
+    expires: null, max_age: null, secure: false, http_only: false,
+    partitioned: false, same_site: 0, host_only: true };
+}
+function __ck_parse_pair(segment) {
+  const eq = segment.indexOf("=");
+  if (eq < 0) return null;
+  const name = __ck_trim(segment.slice(0, eq));
+  if (!__ck_valid_name(name)) return null;
+  let value = __ck_trim(segment.slice(eq + 1));
+  if (value.length >= 2 && value[0] === "\"" &&
+      value[value.length - 1] === "\"")
+    value = value.slice(1, value.length - 1);
+  if (!__ck_valid_value(value)) return null;
+  return __ck_new_cookie(name, value);
+}
+function __ck_parse_set_cookie(raw) {
+  let semi = raw.indexOf(";");
+  if (semi < 0) semi = raw.length;
+  const cookie = __ck_parse_pair(__ck_trim(raw.slice(0, semi)));
+  if (cookie === null) return null;
+  if (semi < raw.length) {
+    const segs = raw.slice(semi + 1).split(";");
+    for (let k = 0; k < segs.length; k++) {
+      const attr = __ck_trim(segs[k]);
+      if (attr === "") continue;
+      const e = attr.indexOf("=");
+      const aname = e >= 0 ? __ck_trim(attr.slice(0, e)) : attr;
+      const avalue = e >= 0 ? __ck_trim(attr.slice(e + 1)) : "";
+      if (__ck_eq_fold(aname, "expires")) {
+        const ts = __ck_parse_date(avalue);
+        if (ts !== null) cookie.expires = ts;
+      } else if (__ck_eq_fold(aname, "max-age")) {
+        const ma = __ck_parse_max_age(avalue);
+        if (ma !== null) cookie.max_age = ma;
+      } else if (__ck_eq_fold(aname, "domain")) {
+        const d = __ck_normalize_domain(avalue);
+        if (d !== null) { cookie.domain = d; cookie.host_only = false; }
+      } else if (__ck_eq_fold(aname, "path")) {
+        if (avalue.length > 0 && avalue[0] === "/") {
+          let bad = false;
+          for (let i = 0; i < avalue.length; i++)
+            if (__ck_is_ctl(avalue[i])) bad = true;
+          if (!bad) cookie.path = avalue;
+        }
+      } else if (__ck_eq_fold(aname, "secure")) cookie.secure = true;
+      else if (__ck_eq_fold(aname, "httponly")) cookie.http_only = true;
+      else if (__ck_eq_fold(aname, "partitioned"))
+        cookie.partitioned = true;
+      else if (__ck_eq_fold(aname, "samesite")) {
+        if (__ck_eq_fold(avalue, "lax")) cookie.same_site = 1;
+        else if (__ck_eq_fold(avalue, "strict")) cookie.same_site = 2;
+        else if (__ck_eq_fold(avalue, "none")) cookie.same_site = 3;
+      }
+    }
+  }
+  return cookie;
+}
+function __ck_serialize(c, pair_only) {
+  let out = c.name + "=" + c.value;
+  if (!pair_only) {
+    if (c.domain !== null) out += "; Domain=" + c.domain;
+    if (c.path !== null) out += "; Path=" + c.path;
+    if (c.expires !== null)
+      out += "; Expires=" + __ck_format_imf(c.expires);
+    if (c.max_age !== null)
+      out += "; Max-Age=" + BigInt(Math.trunc(c.max_age)).toString();
+    if (c.secure) out += "; Secure";
+    if (c.http_only) out += "; HttpOnly";
+    if (c.same_site === 1) out += "; SameSite=Lax";
+    else if (c.same_site === 2) out += "; SameSite=Strict";
+    else if (c.same_site === 3) out += "; SameSite=None";
+    if (c.partitioned) out += "; Partitioned";
+  }
+  return out;
+}
+function __ck_host_is_ip(host) {
+  if (host === "") return false;
+  if (host.indexOf(":") >= 0) return true;
+  const parts = host.split(".");
+  if (parts.length !== 4) return false;
+  for (let k = 0; k < 4; k++) {
+    const p = parts[k];
+    if (p.length < 1 || p.length > 3) return false;
+    for (let i = 0; i < p.length; i++)
+      if (p[i] < "0" || p[i] > "9") return false;
+  }
+  return true;
+}
+function __ck_domain_match(domain, host) {
+  if (domain === "" || host === "") return false;
+  if (__ck_eq_fold(domain, host)) return true;
+  if (__ck_host_is_ip(host)) return false;
+  const dl = domain.length, hl = host.length;
+  return hl > dl && host[hl - dl - 1] === "." &&
+    __ck_eq_fold(host.slice(hl - dl), domain);
+}
+function __ck_path_match(cookie_path, request_path) {
+  if (cookie_path === "") return false;
+  const rp = request_path === "" ? "/" : request_path;
+  if (cookie_path === rp) return true;
+  const cl = cookie_path.length, rl = rp.length;
+  return rl > cl && rp.slice(0, cl) === cookie_path &&
+    (cookie_path[cl - 1] === "/" || rp[cl] === "/");
+}
+function __ck_register(c) {
+  const h = __fs_next++;
+  __cookies.set(h, c);
+  return h;
+}
+function __ck_out_string(out_ptr, out_len, v) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  __store(out_ptr, "u64", 0);
+  __store(out_len, "u64", 0);
+  if (v === null) return 3;
+  if (v.length > 0) __store(out_ptr, "u64", __intern(__ck_bytes(v)));
+  __store(out_len, "u64", v.length);
+  return 0;
+}
+function __cookie_last_error(out_ptr, out_len) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__cookie_err === "") {
+    __store(out_ptr, "u64", 0);
+    __store(out_len, "u64", 0);
+    return 3;
+  }
+  __store(out_ptr, "u64", __intern(__ck_bytes(__cookie_err)));
+  __store(out_len, "u64", __cookie_err.length);
+  return 0;
+}
+function __cookie_parse(ptr, len) {
+  __cookie_err = "";
+  len = Math.trunc(len);
+  if (len > 0 && Math.trunc(ptr) === 0) {
+    __cookie_err = "cookie: null bytes with nonzero length";
+    return 0;
+  }
+  try {
+    const c = __ck_parse_set_cookie(__ck_str(ptr, len));
+    if (c === null) {
+      __cookie_err = "cookie: invalid Set-Cookie value";
+      return 0;
+    }
+    return __ck_register(c);
+  } catch (e) {
+    __cookie_err = "cookie: invalid Set-Cookie value";
+    return 0;
+  }
+}
+function __cookie_new(nptr, nlen, vptr, vlen) {
+  __cookie_err = "";
+  nlen = Math.trunc(nlen); vlen = Math.trunc(vlen);
+  if ((nlen > 0 && Math.trunc(nptr) === 0) ||
+      (vlen > 0 && Math.trunc(vptr) === 0)) return 0;
+  try {
+    const name = __ck_str(nptr, nlen);
+    const value = __ck_str(vptr, vlen);
+    if (!__ck_valid_name(name)) {
+      __cookie_err = "cookie: invalid cookie name";
+      return 0;
+    }
+    if (!__ck_valid_value(value)) {
+      __cookie_err = "cookie: invalid cookie value";
+      return 0;
+    }
+    return __ck_register(__ck_new_cookie(name, value));
+  } catch (e) { return 0; }
+}
+function __cookie_get_str(which, h, out_ptr, out_len) {
+  const c = __cookies.get(Math.trunc(h));
+  if (c === undefined) return 2;
+  let v;
+  if (which === 0) v = c.name;
+  else if (which === 1) v = c.value;
+  else if (which === 2) v = c.domain;
+  else if (which === 3) v = c.path;
+  else if (which === 4) v = __ck_serialize(c, false);
+  else v = __ck_serialize(c, true);
+  return __ck_out_string(out_ptr, out_len, v);
+}
+function __cookie_get_expiry(which, h, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "i64", 0);
+  const c = __cookies.get(Math.trunc(h));
+  if (c === undefined) return 2;
+  const v = which === 0 ? c.expires : c.max_age;
+  if (v === null) return 3;
+  __store(out, "i64", v);
+  return 0;
+}
+function __cookie_flags(h, o1, o2, o3) {
+  if (Math.trunc(o1) === 0 || Math.trunc(o2) === 0 ||
+      Math.trunc(o3) === 0) return 1;
+  const c = __cookies.get(Math.trunc(h));
+  if (c === undefined) return 2;
+  __store(o1, "i32", c.secure ? 1 : 0);
+  __store(o2, "i32", c.http_only ? 1 : 0);
+  __store(o3, "i32", c.partitioned ? 1 : 0);
+  return 0;
+}
+function __cookie_get_flag(which, h, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "i32", 0);
+  const c = __cookies.get(Math.trunc(h));
+  if (c === undefined) return 2;
+  __store(out, "i32",
+    which === 0 ? c.same_site : (c.host_only ? 1 : 0));
+  return 0;
+}
+function __cookie_set_domain(h, ptr, len) {
+  const c = __cookies.get(Math.trunc(h));
+  if (c === undefined) return 2;
+  len = Math.trunc(len);
+  if (len > 0 && Math.trunc(ptr) === 0) return 1;
+  try {
+    const d = __ck_normalize_domain(__ck_str(ptr, len));
+    if (d === null) return 1;
+    c.domain = d;
+    c.host_only = false;
+    return 0;
+  } catch (e) { return 1; }
+}
+function __cookie_set_path(h, ptr, len) {
+  const c = __cookies.get(Math.trunc(h));
+  if (c === undefined) return 2;
+  len = Math.trunc(len);
+  if (len > 0 && Math.trunc(ptr) === 0) return 1;
+  try {
+    const raw = __ck_str(ptr, len);
+    let bad = false;
+    for (let i = 0; i < raw.length; i++)
+      if (__ck_is_ctl(raw[i])) bad = true;
+    if (len === 0 || raw[0] !== "/" || bad) return 1;
+    c.path = raw;
+    return 0;
+  } catch (e) { return 1; }
+}
+function __cookie_set_num(which, h, v) {
+  const c = __cookies.get(Math.trunc(h));
+  if (c === undefined) return 2;
+  if (which === 0) c.expires = Math.trunc(v);
+  else if (which === 1) c.max_age = Math.trunc(v);
+  else if (which === 2) { c.expires = null; c.max_age = null; }
+  else if (which === 3) c.secure = Math.trunc(v) !== 0;
+  else if (which === 4) c.http_only = Math.trunc(v) !== 0;
+  else if (which === 5) c.partitioned = Math.trunc(v) !== 0;
+  else {
+    const mode = Math.trunc(v) >>> 0;
+    if (mode > 3) return 1;
+    c.same_site = mode;
+  }
+  return 0;
+}
+function __cookie_is_expired(h, now, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "i32", 0);
+  const c = __cookies.get(Math.trunc(h));
+  if (c === undefined) return 2;
+  if (c.expires !== null && c.expires <= Math.trunc(now))
+    __store(out, "i32", 1);
+  return 0;
+}
+function __cookie_match(which, aptr, alen, bptr, blen, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "i32", 0);
+  alen = Math.trunc(alen); blen = Math.trunc(blen);
+  if ((alen > 0 && Math.trunc(aptr) === 0) ||
+      (blen > 0 && Math.trunc(bptr) === 0)) return 1;
+  try {
+    const a = __ck_str(aptr, alen);
+    const b = __ck_str(bptr, blen);
+    let flag;
+    if (which === 0) {
+      const d = a.length > 0 && a[0] === "." ? a.slice(1) : a;
+      flag = __ck_domain_match(d, b);
+    } else flag = __ck_path_match(a, b);
+    __store(out, "i32", flag ? 1 : 0);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __cookie_header_count(ptr, len, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "u64", 0);
+  len = Math.trunc(len);
+  if (len > 0 && Math.trunc(ptr) === 0) return 1;
+  try {
+    const raw = __ck_str(ptr, len);
+    const segs = raw.split(";");
+    let count = 0;
+    for (let k = 0; k < segs.length; k++) {
+      const seg = __ck_trim(segs[k]);
+      if (seg !== "") {
+        if (__ck_parse_pair(seg) === null) return 1;
+        count++;
+      }
+    }
+    __store(out, "u64", count);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __cookie_header_at(ptr, len, index) {
+  __cookie_err = "";
+  len = Math.trunc(len);
+  if (len > 0 && Math.trunc(ptr) === 0) return 0;
+  try {
+    const raw = __ck_str(ptr, len);
+    const want = Math.trunc(index);
+    const segs = raw.split(";");
+    let idx = 0;
+    for (let k = 0; k < segs.length; k++) {
+      const seg = __ck_trim(segs[k]);
+      if (seg !== "") {
+        if (idx === want) {
+          const c = __ck_parse_pair(seg);
+          if (c !== null) return __ck_register(c);
+          __cookie_err = "cookie: invalid Cookie header pair";
+          return 0;
+        }
+        idx++;
+      }
+    }
+    return 0;
+  } catch (e) { return 0; }
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -8692,6 +9234,111 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__yaml_stringify(true, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2))
+       | "sa_cookie_parse_set_cookie" ->
+           assign
+             (Printf.sprintf "__cookie_parse(%s, %s)" (arg 0) (arg 1))
+       | "sa_cookie_last_error" ->
+           assign
+             (Printf.sprintf "__cookie_last_error(%s, %s)" (arg 0) (arg 1))
+       | "sa_cookie_free" ->
+           assign
+             (Printf.sprintf "(__cookies.delete(Math.trunc(%s)) ? 0 : 2)"
+                (arg 0))
+       | "sa_cookie_new" ->
+           assign
+             (Printf.sprintf "__cookie_new(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_cookie_name" ->
+           assign
+             (Printf.sprintf "__cookie_get_str(0, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_cookie_value" ->
+           assign
+             (Printf.sprintf "__cookie_get_str(1, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_cookie_domain" ->
+           assign
+             (Printf.sprintf "__cookie_get_str(2, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_cookie_path" ->
+           assign
+             (Printf.sprintf "__cookie_get_str(3, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_cookie_serialize" ->
+           assign
+             (Printf.sprintf "__cookie_get_str(4, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_cookie_serialize_pair" ->
+           assign
+             (Printf.sprintf "__cookie_get_str(5, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_cookie_expires" ->
+           assign
+             (Printf.sprintf "__cookie_get_expiry(0, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_cookie_max_age" ->
+           assign
+             (Printf.sprintf "__cookie_get_expiry(1, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_cookie_flags" ->
+           assign
+             (Printf.sprintf "__cookie_flags(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_cookie_same_site" ->
+           assign
+             (Printf.sprintf "__cookie_get_flag(0, %s, %s)" (arg 0) (arg 1))
+       | "sa_cookie_is_host_only" ->
+           assign
+             (Printf.sprintf "__cookie_get_flag(1, %s, %s)" (arg 0) (arg 1))
+       | "sa_cookie_set_domain" ->
+           assign
+             (Printf.sprintf "__cookie_set_domain(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_cookie_set_path" ->
+           assign
+             (Printf.sprintf "__cookie_set_path(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_cookie_set_expires" ->
+           assign
+             (Printf.sprintf "__cookie_set_num(0, %s, %s)" (arg 0) (arg 1))
+       | "sa_cookie_set_max_age" ->
+           assign
+             (Printf.sprintf "__cookie_set_num(1, %s, %s)" (arg 0) (arg 1))
+       | "sa_cookie_clear_expiry" ->
+           assign
+             (Printf.sprintf "__cookie_set_num(2, %s, 0)" (arg 0))
+       | "sa_cookie_set_secure" ->
+           assign
+             (Printf.sprintf "__cookie_set_num(3, %s, %s)" (arg 0) (arg 1))
+       | "sa_cookie_set_http_only" ->
+           assign
+             (Printf.sprintf "__cookie_set_num(4, %s, %s)" (arg 0) (arg 1))
+       | "sa_cookie_set_partitioned" ->
+           assign
+             (Printf.sprintf "__cookie_set_num(5, %s, %s)" (arg 0) (arg 1))
+       | "sa_cookie_set_same_site" ->
+           assign
+             (Printf.sprintf "__cookie_set_num(6, %s, %s)" (arg 0) (arg 1))
+       | "sa_cookie_is_expired" ->
+           assign
+             (Printf.sprintf "__cookie_is_expired(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_cookie_domain_match" ->
+           assign
+             (Printf.sprintf "__cookie_match(0, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_cookie_path_match" ->
+           assign
+             (Printf.sprintf "__cookie_match(1, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_cookie_header_pair_count" ->
+           assign
+             (Printf.sprintf "__cookie_header_count(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_cookie_header_pair_at" ->
+           assign
+             (Printf.sprintf "__cookie_header_at(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -8713,7 +9360,8 @@ let call_js ctx dst func args =
                     sa_json_stream_*, sa_regex_*, \
                     sa_idmap_*, sa_idset_*, sa_global_*, \
                     sa_json_stream_*, sa_regex_*, sa_toml_*, \
-                    sa_yaml_*, sa_std_last_error, sa_mem_*, \
+                    sa_yaml_*, sa_cookie_* value layer, \
+                    sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
 (* One instruction -> JS statement(s).  [jump] maps a label to the
