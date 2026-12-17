@@ -1,0 +1,118 @@
+// A normal small form with 18 fields uses both inline and extended records.
+@extern sa_std_multipart_parse(&body: ptr, body_len: u64, &content_type: ptr, content_type_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_multipart_free(^handle: u64) -> i32
+@extern sa_std_multipart_count(handle: u64) -> u64
+@extern sa_std_multipart_part_name(handle: u64, index: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_multipart_part_body(handle: u64, index: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@const BODY = utf8:"--ordinaryParts\r\nContent-Disposition: form-data; name=\"f000\"\r\n\r\nv000\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f001\"\r\n\r\nv001\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f002\"\r\n\r\nv002\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f003\"\r\n\r\nv003\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f004\"\r\n\r\nv004\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f005\"\r\n\r\nv005\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f006\"\r\n\r\nv006\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f007\"\r\n\r\nv007\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f008\"\r\n\r\nv008\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f009\"\r\n\r\nv009\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f010\"\r\n\r\nv010\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f011\"\r\n\r\nv011\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f012\"\r\n\r\nv012\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f013\"\r\n\r\nv013\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f014\"\r\n\r\nv014\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f015\"\r\n\r\nv015\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f016\"\r\n\r\nv016\r\n--ordinaryParts\r\nContent-Disposition: form-data; name=\"f017\"\r\n\r\nv017\r\n--ordinaryParts--\r\n"
+@const CT = utf8:"multipart/form-data; boundary=ordinaryParts"
+
+@check_body(handle: u64, index: u64, want: u8) -> i32:
+entry:
+    ptr_slot = alloc 8
+    len_slot = alloc 8
+    status = call @sa_std_multipart_part_body(handle, index, &ptr_slot, &len_slot)
+    has_part = eq status, 0
+    !status
+    br has_part -> got_part, fail_part
+fail_part:
+    !ptr_slot
+    !len_slot
+    return 0
+got_part:
+    len = load len_slot as u64
+    !len_slot
+    same_len = eq len, 4
+    !len
+    br same_len -> read_bytes, fail_len
+fail_len:
+    !ptr_slot
+    return 0
+read_bytes:
+    data = load ptr_slot as ptr
+    !ptr_slot
+    last = load data+3 as u8
+    !data
+    ok = eq last, want
+    !last
+    br ok -> good, mismatch
+good:
+    return 1
+mismatch:
+    return 0
+
+@check_name(handle: u64) -> i32:
+entry:
+    name = alloc 8
+    len_slot = alloc 8
+    status = call @sa_std_multipart_part_name(handle, 16, &name, 8, &len_slot)
+    has_name = eq status, 0
+    !status
+    br has_name -> got_name, fail_name
+fail_name:
+    !name
+    !len_slot
+    return 0
+got_name:
+    len = load len_slot as u64
+    !len_slot
+    last = load name+3 as u8
+    !name
+    same_len = eq len, 4
+    same_last = eq last, 54
+    !len
+    !last
+    ok = and same_len, same_last
+    br ok -> good, mismatch
+good:
+    return 1
+mismatch:
+    return 0
+
+@one_form() -> i32:
+entry:
+    hslot = alloc 8
+    status = call @sa_std_multipart_parse(&BODY, 1279, &CT, 43, &hslot)
+    parsed = eq status, 0
+    !status
+    br parsed -> got_handle, parse_error
+parse_error:
+    !hslot
+    return 0
+got_handle:
+    handle = load hslot as u64
+    !hslot
+    pieces = call @sa_std_multipart_count(handle)
+    count_ok = eq pieces, 18
+    !pieces
+    br count_ok -> check_fields, wrong_count
+wrong_count:
+    count_closed = call @sa_std_multipart_free(^handle)
+    !count_closed
+    return 0
+check_fields:
+    inline_ok = call @check_body(handle, 15, 53)
+    extra_ok = call @check_body(handle, 17, 55)
+    name_ok = call @check_name(handle)
+    closed = call @sa_std_multipart_free(^handle)
+    close_ok = eq closed, 0
+    !closed
+    both_bodies = and inline_ok, extra_ok
+    all_parts = and both_bodies, name_ok
+    ok = and all_parts, close_ok
+    br ok -> success, mismatch
+success:
+    return 1
+mismatch:
+    return 0
+
+@main() -> i32:
+entry:
+    first_form = call @one_form()
+    second_form = call @one_form()
+    both = and first_form, second_form
+    br both -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 1

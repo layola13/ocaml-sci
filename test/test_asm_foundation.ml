@@ -1289,6 +1289,17 @@ let native_fmt_uppercase_hex () =
   if not (divides_in_hex lines && chooses_case lines) then
     failwith "the documented selector must select both radix 16 and upper-case letters"
 
+let native_multipart_growing_records () =
+  let m = Flattener.parse_file "test/fixtures/native_multipart_growing_records/main.sa" in
+  ignore (Compile.verify m);
+  let asm = Emit_asm.emit_asm m in
+  if not (Util.contains asm "    call .Lmp_record_append\n    test rax, rax\n    jz .Lmp_parse_fail5\n") ||
+     not (Util.contains asm "    call .Lmp_record_at\n    test rax, rax\n    jz .Lmp_pb_notfound\n") ||
+     not (Util.contains asm "    call .Lmp_record_at\n    test rax, rax\n    jz .Lmp_pt_notfound_sa_std_multipart_part_name\n") ||
+     not (Util.contains asm "    call .Lmp_release_parsed\n    mov eax, r12d\n") ||
+     not (Util.contains asm "sa_std_multipart_free:\n    jmp .Lmp_release_parsed\n") then
+    failwith "parsed multipart records must share checked lookup, append, and release paths"
+
 let native_multipart_parse_admission () =
   let m = Flattener.parse_file "test/fixtures/native_multipart_admission/main.sa" in
   ignore (Compile.verify m);
@@ -2334,6 +2345,8 @@ let () =
         ("local-call-definition-argument", local_call_definition_argument)
     | [_; "native-multipart-parse-admission"] ->
         ("native-multipart-parse-admission", native_multipart_parse_admission)
+    | [_; "native-multipart-growing-records"] ->
+        ("native-multipart-growing-records", native_multipart_growing_records)
     | [_; "native-math-hypot"] -> ("native-math-hypot", native_math_hypot)
     | [_; "native-math-atan2"] -> ("native-math-atan2", native_math_atan2)
     | [_; "native-math-atan"] -> ("native-math-atan", native_math_atan)
