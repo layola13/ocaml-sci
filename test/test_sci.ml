@@ -22817,7 +22817,7 @@ let test_emit_c () =
   let dir = Filename.temp_file "ocaml_sci_c_" "" in
   Sys.remove dir;
   Unix.mkdir dir 0o755;
-  let run_case ?rt name src want_code want_out =
+  let run_case ?rt ?(wrap = false) name src want_code want_out =
     (try
        let m = Compile.load_source ~filename:"<c-test>" src in
        ignore (Compile.verify m);
@@ -22838,7 +22838,9 @@ let test_emit_c () =
        in
        let build =
          Sys.command
-           (Printf.sprintf "cc -std=c99 -O1 -o %s %s%s -lm 2>%s.err"
+           (Printf.sprintf "cc -std=c99 %s -o %s %s%s -lm 2>%s.err"
+              (if wrap then "-O0 -Wl,--wrap,calloc -Wl,--wrap,free"
+               else "-O1")
               (Filename.quote bpath) (Filename.quote cpath) rtpath
               (Filename.quote cpath))
        in
@@ -23244,6 +23246,120 @@ let test_emit_c () =
   in
   run_case "atomic_ordering_strengthen"
     (prelude ^ atomic_strengthen_src) 0 "ok\n";
+  (* release/free: the interpreter and ASM backend never free, and
+     the referee traps use-after-release and double release, but it
+     allows dereferencing an interior alias after the root release
+     and dereferencing a pointer loaded back from memory after the
+     root release.  emit_c may therefore free only a heap alloc root
+     that provably cannot be reached after its release: single
+     definition in the function, never stored to memory, never a
+     call argument, never returned/transferred, and no interior or
+     borrow alias used after the release.  Param, call-result,
+     assign-move, stack and escaped roots keep leaking (registered
+     residual), never guessed.  Probes count live calloc blocks via
+     --wrap at -O0 (at -O1 the C compiler deletes dead allocs). *)
+  let wrap_rt =
+    "#include <stdio.h>\n#include <stdlib.h>\n\
+     static long sa_live = 0;\n\
+     void *__real_calloc(size_t n, size_t s);\n\
+     void __real_free(void *p);\n\
+     static void sa_report(void) { printf(\"live=%ld\\n\", sa_live); }\n\
+     __attribute__((constructor)) static void sa_arm(void) {\n\
+     \  atexit(sa_report);\n}\n\
+     void *__wrap_calloc(size_t n, size_t s) {\n\
+     \  void *p = __real_calloc(n, s);\n\
+     \  if (p) sa_live++;\n  return p;\n}\n\
+     void __wrap_free(void *p) {\n\
+     \  if (p) sa_live--;\n  __real_free(p);\n}\n"
+  in
+  let ok_tail =
+    "    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    return 1\n"
+  in
+  run_case ~rt:wrap_rt ~wrap:true "release_free"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    a = alloc 16\n    b = alloc 16\n\
+        \    store a+0, 41 as i64\n    memset b, 0, 16\n    memcpy b, a, 8\n\
+        \    p = ptr_add b, 0\n    v = load p+0 as i64\n    w = add v, 1\n\
+        \    ok = eq w, 42\n    !a\n    !b\n    !p\n    !v\n    !w\n"
+     ^ ok_tail)
+    0 "ok\nlive=0\n";
+  run_case ~rt:wrap_rt ~wrap:true "release_free_loop"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    i = 0\nL_LOOP:\n    a = alloc 16\n\
+        \    store a+0, i as i64\n    v = load a+0 as i64\n    !a\n    !v\n\
+        \    i = add i, 1\n    done = eq i, 3\n    br done -> L_OUT, L_LOOP\n\
+        L_OUT:\n    !done\n    !i\n    call @sa_print_bytes(&OK_MSG, 3)\n\
+        \    return 0\n")
+    0 "ok\nlive=0\n";
+  run_case ~rt:wrap_rt ~wrap:true "release_free_cond"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    a = alloc 16\n\
+        \    store a+0, 41 as i64\n    c = eq 1, 1\n    br c -> L_Y, L_N\n\
+        L_Y:\n    !c\n    !a\n    jmp L_J\nL_N:\n    !c\n    !a\n\
+        L_J:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
+    0 "ok\nlive=0\n";
+  run_case ~rt:wrap_rt ~wrap:true "release_free_borrow_view"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    a = alloc 16\n\
+        \    store a+0, 41 as i64\n    w = &a\n    v = load w+0 as i64\n\
+        \    ok = eq v, 41\n    !w\n    !a\n    !v\n"
+     ^ ok_tail)
+    0 "ok\nlive=0\n";
+  run_case ~rt:wrap_rt ~wrap:true "release_no_free_interior_after"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    a = alloc 16\n\
+        \    store a+0, 41 as i64\n    p = ptr_add a, 0\n    !a\n\
+        \    v = load p+0 as i64\n    ok = eq v, 41\n    !p\n    !v\n"
+     ^ ok_tail)
+    0 "ok\nlive=1\n";
+  run_case ~rt:wrap_rt ~wrap:true "release_no_free_escape_store"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    slot = alloc 8\n    a = alloc 16\n\
+        \    store a+0, 41 as i64\n    store slot+0, a as ptr\n    !a\n\
+        \    q = load slot+0 as ptr\n    v = load q+0 as i64\n\
+        \    ok = eq v, 41\n    !q\n    !slot\n    !v\n"
+     ^ ok_tail)
+    0 "ok\nlive=1\n";
+  run_case ~rt:wrap_rt ~wrap:true "release_no_free_borrow_call"
+    (prelude
+     ^ "@h(&p: ptr) -> i64:\nL_E:\n    v = load p+0 as i64\n    !p\n\
+        \    return v\n@main() -> i32:\nL_E:\n    a = alloc 16\n\
+        \    store a+0, 41 as i64\n    r = call @h(&a)\n    ok = eq r, 41\n\
+        \    !a\n    !r\n"
+     ^ ok_tail)
+    0 "ok\nlive=1\n";
+  run_case ~rt:wrap_rt ~wrap:true "release_no_free_param"
+    (prelude
+     ^ "@f(^p: ptr) -> i64:\nL_E:\n    v = load p+0 as i64\n    !p\n\
+        \    return v\n@main() -> i32:\nL_E:\n    a = alloc 16\n\
+        \    store a+0, 41 as i64\n    r = call @f(^a)\n    ok = eq r, 41\n\
+        \    !r\n"
+     ^ ok_tail)
+    0 "ok\nlive=1\n";
+  run_case ~rt:wrap_rt ~wrap:true "release_no_free_call_result"
+    (prelude
+     ^ "@g() -> ptr:\nL_E:\n    a = alloc 16\n\
+        \    store a+0, 41 as i64\n    return a\n@main() -> i32:\nL_E:\n\
+        \    p = call @g()\n    v = load p+0 as i64\n    ok = eq v, 41\n\
+        \    !p\n    !v\n"
+     ^ ok_tail)
+    0 "ok\nlive=1\n";
+  run_case ~rt:wrap_rt ~wrap:true "release_no_free_assign_move"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    a = alloc 16\n\
+        \    store a+0, 41 as i64\n    q = a\n    v = load q+0 as i64\n\
+        \    ok = eq v, 41\n    !q\n    !v\n"
+     ^ ok_tail)
+    0 "ok\nlive=1\n";
+  run_case ~rt:wrap_rt ~wrap:true "release_no_free_stack"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    a = stack_alloc 16\n\
+        \    store a+0, 41 as i64\n    v = load a+0 as i64\n\
+        \    ok = eq v, 41\n    !a\n    !v\n"
+     ^ ok_tail)
+    0 "ok\nlive=0\n";
   let contains hay needle =
     let lh = String.length hay and ln = String.length needle in
     let rec go i =
@@ -23276,6 +23392,13 @@ let test_emit_c () =
      && not (contains str_c "__ATOMIC_RELEASE")
      && not (contains str_c "__ATOMIC_ACQUIRE")
      && not (contains str_c "__ATOMIC_ACQ_REL"));
+  (* labels no jump targets (entry labels) are not emitted, so the
+     generated C is clean under -Wall -Wextra -Wunused-label;
+     targeted labels stay *)
+  check "emit_c unused label omitted"
+    (not (contains str_c "L_E:")
+     && contains str_c "L_Y:"
+     && contains str_c "L_N:");
   (* unsupported instruction must fail loudly, never silently emit *)
   let loud =
     try
