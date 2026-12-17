@@ -64361,6 +64361,918 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* F-class io+time_rest whole-family expansion (muse 61117
+     order 6): 15 io + 10 time_rest names mirrored from
+     lib/interp.ml, plus sa_std_last_error (the finish_std
+     state the sleep/utc_now/time-buffer arms write).  Buffer
+     handles come from the shared sa_fmt table (next_fmt
+     base 1); io/env buffer_free always 0, time buffer_free
+     miss 2.  Differential vs interpreter: core_io_write
+     (55 checks) handle values, write/write_all/writev arms
+     and bad-handle codes, close/flush, buffer trio;
+     core_io_read (23 checks) bad-handle codes and the
+     zero-cap/zero-maxb shapes that never touch stdin (real
+     stdin reads are hand-diffed with piped input);
+     core_time_rest (55 checks) monotonic/wall-clock shape
+     and consistency, sleep bounds, utc_now layout, buffer
+     trio, last_error state.  Wall-clock values pin shape
+     and consistency only. *)
+  run_case "core_io_write" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const AB = utf8:"AB"
+@const CD = utf8:"CD"
+@const EF = utf8:"EF"
+@const GH = utf8:"GH"
+@const IJ = utf8:"IJ"
+@const KL = utf8:"KL"
+@const MN = utf8:"MN"
+@const OP = utf8:"OP"
+@const BASE = utf8:"0123456789"
+@extern sa_io_stdin() -> u64
+@extern sa_io_stdout() -> u64
+@extern sa_io_stderr() -> u64
+@extern sa_io_write(h: u64, p: ptr, len: u64, out_len: ptr) -> i32
+@extern sa_io_write_all(h: u64, p: ptr, len: u64) -> i32
+@extern sa_io_close(h: u64) -> i32
+@extern sa_io_flush() -> i32
+@extern sa_io_writev_all(h: u64, iov: ptr, count: u64, stride: u64) -> i32
+@extern sa_io_writev_pairs(h: u64, base: ptr, base_len: u64, pairs: ptr, count: u64) -> i32
+@extern sa_io_buffer_data(h: u64) -> ptr
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 256
+    slot = alloc 8
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_io_stdin()
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_stdout()
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_stderr()
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_write(0, &AB, 2, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_write(4, &AB, 2, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_write(neg, &AB, 2, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_write_all(9, &AB, 2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_io_write(2, &AB, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v1 = load slot+0 as i64
+    c = call @chk(v1, 2)
+    cnt = add cnt, c
+    !c
+    !v1
+    store slot+0, 777 as i64
+    r = call @sa_io_write(1, &CD, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v2 = load slot+0 as i64
+    c = call @chk(v2, 2)
+    cnt = add cnt, c
+    !c
+    !v2
+    r = call @sa_io_write(3, &EF, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_io_write(2, &AB, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v3 = load slot+0 as i64
+    c = call @chk(v3, 0)
+    cnt = add cnt, c
+    !c
+    !v3
+    store slot+0, 777 as i64
+    r = call @sa_io_write(2, &AB, neg, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v4 = load slot+0 as i64
+    c = call @chk(v4, -1)
+    cnt = add cnt, c
+    !c
+    !v4
+    r = call @sa_io_write_all(2, &GH, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_write_all(3, &IJ, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_write_all(2, &AB, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_close(1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_close(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_close(3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_close(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_close(4)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_close(neg)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_flush()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store buf+0, &KL as ptr
+    store buf+8, 2 as u64
+    store buf+16, &MN as ptr
+    store buf+24, 2 as u64
+    r = call @sa_io_writev_all(2, buf, 2, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_all(1, buf, 2, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_all(3, buf, 2, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_all(0, buf, 2, 16)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_all(2, buf, 2, 15)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_all(2, buf, 2, neg)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_all(2, buf, 0, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_all(2, buf, neg, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store buf+0, &OP as ptr
+    store buf+8, 2 as u64
+    store buf+24, &OP as ptr
+    store buf+32, 0 as u64
+    r = call @sa_io_writev_all(2, buf, 2, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store buf+0, 2 as u64
+    store buf+8, 5 as u64
+    store buf+16, 7 as u64
+    store buf+24, 99 as u64
+    r = call @sa_io_writev_pairs(2, &BASE, 10, buf, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_pairs(9, &BASE, 10, buf, 2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_pairs(0, &BASE, 10, buf, 2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_pairs(1, &BASE, 10, buf, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_pairs(3, &BASE, 10, buf, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_pairs(2, &BASE, 10, buf, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store buf+0, 8 as u64
+    store buf+8, 3 as u64
+    r = call @sa_io_writev_pairs(2, &BASE, 10, buf, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store buf+0, neg as u64
+    store buf+8, 3 as u64
+    r = call @sa_io_writev_pairs(2, &BASE, 10, buf, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store buf+0, 50 as u64
+    store buf+8, 60 as u64
+    r = call @sa_io_writev_pairs(2, &BASE, 10, buf, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store buf+0, 4 as u64
+    store buf+8, 4 as u64
+    r = call @sa_io_writev_pairs(2, &BASE, neg, buf, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h = call @sa_time_iso_from_unix_ms(0)
+    c = call @chk(h, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_io_buffer_len(h)
+    c = call @chk(r, 24)
+    cnt = add cnt, c
+    !c
+    !r
+    dp = call @sa_io_buffer_data(h)
+    c = call @chkne(dp, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(dp, 0, 49)
+    cnt = add cnt, c
+    !c
+    !dp
+    r = call @sa_io_buffer_len(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_buffer_data(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_buffer_free(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !h
+    !buf
+    !slot
+    !neg
+    !zp
+    done = eq cnt, 55
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ABCDGHKLMNOP234789012ok\n";
+  run_case "core_io_read" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_io_read_line(h: u64, maxb: u64, out_handle: ptr) -> i32
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 256
+    slot = alloc 8
+    neg = sub 0, 1
+    zp = 0
+    store slot+0, 777 as i64
+    r = call @sa_io_read(2, buf, 8, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v1 = load slot+0 as i64
+    c = call @chk(v1, 777)
+    cnt = add cnt, c
+    !c
+    !v1
+    r = call @sa_io_read(0, buf, 8, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_read_exact(3, buf, 8)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_read_exact(0, buf, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_io_read_line(2, 16, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v2 = load slot+0 as i64
+    c = call @chk(v2, 777)
+    cnt = add cnt, c
+    !c
+    !v2
+    store slot+0, 777 as i64
+    r = call @sa_io_read(1, buf, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v3 = load slot+0 as i64
+    c = call @chk(v3, 0)
+    cnt = add cnt, c
+    !c
+    !v3
+    store slot+0, 777 as i64
+    r = call @sa_io_read(1, zp, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v4 = load slot+0 as i64
+    c = call @chk(v4, 0)
+    cnt = add cnt, c
+    !c
+    !v4
+    r = call @sa_io_read_exact(1, buf, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_read_exact(1, zp, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_io_read_line(1, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v5 = load slot+0 as i64
+    c = call @chk(v5, 1)
+    cnt = add cnt, c
+    !c
+    !v5
+    r = call @sa_io_buffer_len(1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_io_read_line(1, neg, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v6 = load slot+0 as i64
+    c = call @chk(v6, 2)
+    cnt = add cnt, c
+    !c
+    !v6
+    r = call @sa_time_buffer_len(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_buffer_free(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_buffer_free(2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_buffer_free(1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_buffer_free(1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !buf
+    !slot
+    !neg
+    !zp
+    done = eq cnt, 23
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_time_rest" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_unix_s() -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_sleep_ns(ns: u64) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_time_utc_now(out: ptr) -> i32
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_std_last_error() -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_std_last_error()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    a = call @sa_time_instant_ns()
+    c = call @chkge(a, 1)
+    cnt = add cnt, c
+    !c
+    b = call @sa_time_instant_ns()
+    c = call @chkge(b, a)
+    cnt = add cnt, c
+    !c
+    s = call @sa_time_unix_s()
+    c = call @chkge(s, 1700000000)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(2100000000, s)
+    cnt = add cnt, c
+    !c
+    ms = call @sa_time_unix_ms()
+    c = call @chkge(ms, 1700000000000)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(2100000000000, ms)
+    cnt = add cnt, c
+    !c
+    s1000 = mul s, 1000
+    d = sub ms, s1000
+    !s1000
+    c = call @chkge(d, -2000)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(2000, d)
+    cnt = add cnt, c
+    !c
+    !d
+    ns = call @sa_time_unix_ns()
+    c = call @chkge(ns, 1700000000000000000)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(2100000000000000000, ns)
+    cnt = add cnt, c
+    !c
+    ms1m = mul ms, 1000000
+    d = sub ns, ms1m
+    !ms1m
+    c = call @chkge(d, -2000000000)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(2000000000, d)
+    cnt = add cnt, c
+    !c
+    !d
+    !s
+    !ms
+    !ns
+    r = call @sa_time_sleep_ms(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_last_error()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_sleep_ms(18446744073710)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_last_error()
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_sleep_ms(neg)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_sleep_ns(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_last_error()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_sleep_ns(1000000)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_sleep_ms(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    b = call @sa_time_instant_ns()
+    c = call @chkge(b, a)
+    cnt = add cnt, c
+    !c
+    !a
+    !b
+    r = call @sa_time_utc_now(buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    ms = load buf+0 as i64
+    c = call @chkge(ms, 1700000000000)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(2100000000000, ms)
+    cnt = add cnt, c
+    !c
+    ns = load buf+8 as i64
+    q = div ns, 1000000
+    c = call @chk(q, ms)
+    cnt = add cnt, c
+    !c
+    !q
+    !ns
+    !ms
+    v = load buf+16 as u16
+    c = call @chkge(v, 2024)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(2100, v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+18 as u8
+    c = call @chkge(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(12, v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+19 as u8
+    c = call @chkge(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(31, v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+20 as u8
+    c = call @chkge(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(23, v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+21 as u8
+    c = call @chkge(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(59, v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+22 as u8
+    c = call @chkge(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(59, v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+24 as u16
+    c = call @chkge(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(999, v)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_time_utc_now(zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_last_error()
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    h = call @sa_time_iso_from_unix_ms(0)
+    c = call @chk(h, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_time_buffer_len(h)
+    c = call @chk(r, 24)
+    cnt = add cnt, c
+    !c
+    !r
+    dp = call @sa_time_buffer_data(h)
+    c = call @chkne(dp, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(dp, 0, 49)
+    cnt = add cnt, c
+    !c
+    !dp
+    r = call @sa_time_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_last_error()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_buffer_free(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_last_error()
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_buffer_data(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_time_buffer_free(999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_buffer_free(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !h
+    !buf
+    !neg
+    !zp
+    done = eq cnt, 55
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
