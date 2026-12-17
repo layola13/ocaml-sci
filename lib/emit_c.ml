@@ -60,6 +60,12 @@
      rather than guess at their origin.  Labels no jump targets
      (entry labels) are omitted, keeping the output clean under
      -Wunused-label;
+   - tracked types (zext source width, printf variadic conversion)
+     are a flow-sensitive may-analysis over the CFG mirroring the
+     interpreter's frame_ty rules; at a branch merge where the
+     possible types disagree on mask width or float-vs-integer
+     argument form, emission fails loudly with [Emit_error]
+     instead of silently computing wrong on one path;
    - anything outside the subset (native asm, va_*, v128 ops)
      fails loudly with [Emit_error], never silently;
    - portability: generated C is ISO C99/C11 (clean under
@@ -78,6 +84,11 @@ open Syntax
 exception Emit_error of string
 
 let emit_error msg = raise (Emit_error msg)
+
+let dedup_types tys =
+  List.fold_left
+    (fun acc t -> if List.mem t acc then acc else t :: acc)
+    [] tys
 
 let sanitize s =
   let b = Buffer.create (String.length s + 4) in
@@ -1001,7 +1012,7 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
         Printf.sprintf "__atomic_store_n((%s *)%s, (%s)(%s), %s);"
           (c_type ty) addr (c_type ty) v ord
   in
-  let op_expr dst op a b c target_ty ~lhs_ty =
+  let op_expr dst op a b c target_ty ~lhs_tys =
     let ea = value_expr a in
     let eb = match b with Some v -> value_expr v | None -> "0" in
     let ec = match c with Some v -> value_expr v | None -> "0" in
@@ -1067,11 +1078,22 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
           else Printf.sprintf "(%s & ((1ULL << %d) - 1ULL))" ea bits
       | Op_zext ->
           (* interpreter masks to the lhs tracked source width, not
-             the target width (zext_i8/zext_param_u8/zext_track) *)
-          let src_bits = prim_type_bits lhs_ty in
-          if src_bits >= 64 then ea
-          else if src_bits <= 0 then "0ULL"
-          else Printf.sprintf "(%s & ((1ULL << %d) - 1ULL))" ea src_bits
+             the target width (zext_i8/zext_param_u8/zext_track).
+             At a branch merge the lhs may carry several tracked
+             types; one mask is correct on every path only when
+             they agree on width, otherwise fail loudly. *)
+          (match dedup_types (List.map prim_type_bits lhs_tys) with
+           | [ src_bits ] ->
+               if src_bits >= 64 then ea
+               else if src_bits <= 0 then "0ULL"
+               else
+                 Printf.sprintf "(%s & ((1ULL << %d) - 1ULL))" ea src_bits
+           | _ ->
+               emit_error
+                 (Printf.sprintf
+                    "emit_c: zext lhs tracked types conflict at branch merge (%s); no single mask width is correct on every path"
+                    (String.concat "/"
+                       (List.map prim_type_name lhs_tys))))
       | Op_sext -> Printf.sprintf "sa_sext(%s, %d)" ea bits
       | Op_fptosi -> Printf.sprintf "((uint64_t)(int64_t)%s)" fa
       | Op_sitofp -> Printf.sprintf "sa_bits((double)%s)" sa
@@ -1108,41 +1130,75 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
   let emit_function (s : func_sig) =
     let (lo, hi) = func_range m s in
     (* per-register tracked types, mirroring the interpreter's
-       frame_ty rules (zext source width depends on it).  Linear
-       text-order scan like emit_asm: a register redefined with
-       different types on merging branches takes the textually last
-       definition, where the interpreter follows the executed path. *)
-    let reg_ty : (string, prim_type) Hashtbl.t = Hashtbl.create 32 in
-    let fallible_payload : (string, prim_type) Hashtbl.t =
-      Hashtbl.create 8
+       frame_ty rules (zext source width and printf variadic
+       conversion depend on it).  Flow-sensitive may-analysis over
+       the CFG: env_in.(i - lo) maps a register to the set of
+       types it may carry on some path reaching i (join = union,
+       definition = strong update).  The interpreter follows the
+       executed path, so a consumer whose set disagrees on the
+       relevant projection (zext mask bits, printf conversion
+       class) has no single correct emission and fails loudly
+       instead of picking the textually last definition. *)
+    let n_inst = hi - lo in
+    let env_in : (string, prim_type list) Hashtbl.t array =
+      Array.init n_inst (fun _ -> Hashtbl.create 16)
     in
-    let set_ty n t = Hashtbl.replace reg_ty n t in
-    let ty_of_reg n =
-      match Hashtbl.find_opt reg_ty n with Some t -> t | None -> I64
+    let payload_in : (string, prim_type list) Hashtbl.t array =
+      Array.init n_inst (fun _ -> Hashtbl.create 4)
     in
-    let value_ty_of = function
-      | Reg r -> ty_of_reg r
-      | Const_ref _ | Text_lit _ -> Ptr
-      | Float_lit _ -> F64
-      | Imm _ | Imm_u _ -> I64
-    in
-    List.iter (fun p -> set_ty p.pname p.pty) s.params;
+    let label_idx : (string, int) Hashtbl.t = Hashtbl.create 16 in
     for i = lo to hi - 1 do
       match m.insts.(i).body with
-      | Alloc { dst; _ } -> set_ty dst Ptr
-      | Load { dst; ty; _ } -> set_ty dst ty
-      | Atomic_load { dst; ty; _ } -> set_ty dst ty
+      | Label l -> Hashtbl.replace label_idx l i
+      | _ -> ()
+    done;
+    let successors i =
+      let fall = if i + 1 < hi then [ i + 1 ] else [] in
+      let at l =
+        match Hashtbl.find_opt label_idx l with
+        | Some j -> [ j ]
+        | None -> []
+      in
+      match m.insts.(i).body with
+      | Jmp l -> at l
+      | Br { then_label; else_label; _ } -> at then_label @ at else_label
+      | Br_null { null_label; notnull_label; _ } ->
+          at null_label @ at notnull_label
+      | Return _ | Early_return | Panic _ | Panic_msg _ -> []
+      | _ -> fall
+    in
+    let value_tys env = function
+      | Reg r ->
+          (match Hashtbl.find_opt env r with
+           | Some tys -> tys
+           | None -> [ I64 ])
+      | Const_ref _ | Text_lit _ -> [ Ptr ]
+      | Float_lit _ -> [ F64 ]
+      | Imm _ | Imm_u _ -> [ I64 ]
+    in
+    (* strong updates one instruction makes to (tracked types,
+       fallible payloads), set-wise over the input environment *)
+    let updates_of i =
+      let env = env_in.(i - lo) in
+      let payload = payload_in.(i - lo) in
+      match m.insts.(i).body with
+      | Alloc { dst; _ } -> ([ (dst, [ Ptr ]) ], [])
+      | Load { dst; ty; _ } -> ([ (dst, [ ty ]) ], [])
+      | Atomic_load { dst; ty; _ } -> ([ (dst, [ ty ]) ], [])
       | Cmpxchg { dst; ok; ty; _ } ->
-          set_ty dst (match ty with Some t -> t | None -> U64);
-          (match ok with Some o -> set_ty o I1 | None -> ())
+          ( (dst, [ (match ty with Some t -> t | None -> U64) ])
+            :: (match ok with Some o -> [ (o, [ I1 ]) ] | None -> []),
+            [] )
       | Atomic_rmw { dst; ty; _ } ->
-          set_ty dst (match ty with Some t -> t | None -> U64)
+          ([ (dst, [ (match ty with Some t -> t | None -> U64) ]) ], [])
       | Borrow { dst; src; _ } ->
-          set_ty dst
-            (if find_const m src <> None then Ptr else ty_of_reg src)
-      | Assign { dst; src } -> set_ty dst (value_ty_of src)
+          ( [ ( dst,
+                if find_const m src <> None then [ Ptr ]
+                else value_tys env (Reg src) ) ],
+            [] )
+      | Assign { dst; src } -> ([ (dst, value_tys env src) ], [])
       | Op { dst; op; a; target_ty; _ } ->
-          let dst_ty =
+          let dst_ty_of lhs_ty =
             if op_is_float op && not (op_is_compare op) then
               (match op with
                | Op_fptrunc -> F32
@@ -1151,38 +1207,96 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
                    (match target_ty with Some t -> t | None -> F64)
                | Op_fptosi -> I64
                | Op_bitcast ->
-                   (match target_ty with
-                    | Some t -> t
-                    | None -> value_ty_of a)
+                   (match target_ty with Some t -> t | None -> lhs_ty)
                | _ -> F64)
             else if op_is_compare op then I1
             else if op_is_conversion op then
-              (match target_ty with Some t -> t | None -> value_ty_of a)
+              (match target_ty with Some t -> t | None -> lhs_ty)
             else
-              (match value_ty_of a with
+              (match lhs_ty with
                | U8 | U16 | U32 | U64 -> U64
                | _ -> I64)
           in
-          set_ty dst dst_ty
-      | Ptr_add { dst; _ } -> set_ty dst Ptr
+          ([ (dst, dedup_types (List.map dst_ty_of (value_tys env a))) ], [])
+      | Ptr_add { dst; _ } -> ([ (dst, [ Ptr ]) ], [])
       | Call { dst = Some d; func; _ } ->
           (match find_sig m func with
            | Some cs ->
-               set_ty d cs.return_ty;
-               if cs.return_fallible then
-                 Hashtbl.replace fallible_payload d cs.return_ty
-           | None -> set_ty d I64)
-      | Call_indirect { dst = Some d; _ } -> set_ty d I64
+               ( [ (d, [ cs.return_ty ]) ],
+                 if cs.return_fallible then [ (d, [ cs.return_ty ]) ]
+                 else [] )
+           | None -> ([ (d, [ I64 ]) ], []))
+      | Call_indirect { dst = Some d; _ } -> ([ (d, [ I64 ]) ], [])
       | Try_op { dst; src } ->
-          set_ty dst
-            (match Hashtbl.find_opt fallible_payload src with
-             | Some t -> t
-             | None -> I64)
+          ( [ ( dst,
+                match Hashtbl.find_opt payload src with
+                | Some tys -> tys
+                | None -> [ I64 ] ) ],
+            [] )
       | Raw_cast { dst; _ } | Assume_safe { dst; _ }
-      | Assume_borrow { dst; _ } -> set_ty dst Ptr
-      | Rdtsc dst -> set_ty dst U64
-      | _ -> ()
-    done;
+      | Assume_borrow { dst; _ } -> ([ (dst, [ Ptr ]) ], [])
+      | Rdtsc dst -> ([ (dst, [ U64 ]) ], [])
+      | _ -> ([], [])
+    in
+    if n_inst > 0 then begin
+      List.iter
+        (fun p -> Hashtbl.replace env_in.(0) p.pname [ p.pty ])
+        s.params;
+      let work = Queue.create () in
+      let in_work = Array.make n_inst false in
+      let push i =
+        if not in_work.(i - lo) then begin
+          in_work.(i - lo) <- true;
+          Queue.add i work
+        end
+      in
+      (* join (env_in.(i) with strong updates) into env_in.(j);
+         returns true when j grew *)
+      let join_into i j =
+        let (ty_upd, pay_upd) = updates_of i in
+        let grew = ref false in
+        let join_table src upd dst =
+          let merge reg tys =
+            match Hashtbl.find_opt dst reg with
+            | None ->
+                Hashtbl.replace dst reg tys;
+                grew := true
+            | Some old ->
+                let merged =
+                  List.fold_left
+                    (fun acc t -> if List.mem t acc then acc else t :: acc)
+                    old tys
+                in
+                if List.length merged <> List.length old then begin
+                  Hashtbl.replace dst reg merged;
+                  grew := true
+                end
+          in
+          Hashtbl.iter
+            (fun reg tys ->
+               if not (List.mem_assoc reg upd) then merge reg tys)
+            src;
+          List.iter (fun (reg, tys) -> merge reg tys) upd
+        in
+        join_table env_in.(i - lo) ty_upd env_in.(j - lo);
+        join_table payload_in.(i - lo) pay_upd payload_in.(j - lo);
+        !grew
+      in
+      let visited = Array.make n_inst false in
+      push lo;
+      while not (Queue.is_empty work) do
+        let i = Queue.take work in
+        in_work.(i - lo) <- false;
+        visited.(i - lo) <- true;
+        List.iter
+          (fun j ->
+             let grew = join_into i j in
+             if grew || not visited.(j - lo) then push j)
+          (successors i)
+      done
+    end;
+    let value_tys_at i v = value_tys env_in.(i - lo) v in
+
     emit
       (Printf.sprintf "static %s %s(%s) {" (ret_c_type s) (fn_name s)
          (params_decl s));
@@ -1495,7 +1609,7 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
         | Assign { dst; src } ->
             Printf.sprintf "%s = %s;" (reg_name dst) (value_expr src)
         | Op { dst; op; a; b; c; target_ty } ->
-            op_expr dst op a b c target_ty ~lhs_ty:(value_ty_of a)
+            op_expr dst op a b c target_ty ~lhs_tys:(value_tys_at i a)
         | Ptr_add { dst; base; off } ->
             Printf.sprintf "%s = %s + %s;" (reg_name dst) (reg_name base)
               (value_expr off)
@@ -1546,20 +1660,37 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
                     hold f64 bits) and ptrs cast to void*; integers
                     keep the uint64 slot (%d reads low 32 bits, %ld
                     the full slot, narrow slots are already
-                    sign/zero extended).  Tracked type is the linear
-                    text-order scan, same approximation as zext. *)
+                    sign/zero extended).  Tracked types are the
+                    flow-sensitive may-sets shared with zext; a
+                    float/integer merge conflict fails loudly, an
+                    integer/ptr mix keeps the slot (identical GP
+                    register bits). *)
                  let extra =
                    if List.length arg_strs > List.length cs.params then
                      List.filteri
                        (fun i _ -> i >= List.length cs.params)
                        (List.map2
                           (fun (a : call_arg) e ->
-                             match value_ty_of a.aval with
-                             | F32 | F64 ->
-                                 Printf.sprintf "sa_f64(%s)" e
-                             | Ptr | Blob_handle ->
-                                 Printf.sprintf "(void *)(uintptr_t)(%s)" e
-                             | _ -> e)
+                             let tys = value_tys_at i a.aval in
+                             let is_float t = t = F32 || t = F64 in
+                             if List.for_all is_float tys then
+                               Printf.sprintf "sa_f64(%s)" e
+                             else if List.exists is_float tys then
+                               (* float on one path, integer/ptr on
+                                  another: no single variadic form
+                                  is correct on every path *)
+                               emit_error
+                                 (Printf.sprintf
+                                    "emit_c: variadic extra tracked types conflict at branch merge (%s); no single argument form is correct on every path"
+                                    (String.concat "/"
+                                       (List.map prim_type_name tys)))
+                             else if
+                               List.for_all
+                                 (fun t -> t = Ptr || t = Blob_handle)
+                                 tys
+                             then
+                               Printf.sprintf "(void *)(uintptr_t)(%s)" e
+                             else e)
                           args arg_strs)
                    else []
                  in
