@@ -1,0 +1,68 @@
+@import "sa_std/io/print.sai"
+
+@extern sa_http_server_new(&out_server: ptr) -> u32
+@extern sa_http_server_start(server: ptr, &host: ptr, host_len: u64, port: u16) -> u32
+@extern sa_http_server_accept(server: ptr, &out_req: ptr) -> u32
+@extern sa_http_server_resp_new(req: ptr, status: u16, &out_resp: ptr) -> u32
+@extern sa_http_server_resp_set_content_type(resp: ptr, &content_type: ptr, content_type_len: u64) -> u32
+@extern sa_http_server_resp_send(resp: ptr, &body: ptr, body_len: u64) -> u32
+@extern sa_http_server_resp_free(resp: ptr) -> u32
+@extern sa_http_server_req_free(^req: ptr) -> u32
+@extern sa_http_server_free(^server: ptr) -> u32
+
+@const HOST = utf8:"127.0.0.1"
+@const BODY = utf8:"hello-resp\n"
+@const CT = utf8:"text/html"
+@const RESULT_OK = utf8:"ok\n"
+@const RESULT_ERR = utf8:"error\n"
+
+#def HOST_LEN = 9
+#def BODY_LEN = 11
+#def CT_LEN = 9
+
+@main() -> i32!:
+L_ENTRY:
+    server_slot = stack_alloc 8
+    server_status = call @sa_http_server_new(&server_slot)
+    server = load server_slot+0 as ptr
+    start_status = call @sa_http_server_start(server, &HOST, HOST_LEN, 18092)
+    req_slot = stack_alloc 8
+    resp_slot = stack_alloc 8
+    accept_status = call @sa_http_server_accept(server, &req_slot)
+    req = load req_slot+0 as ptr
+    resp_status = call @sa_http_server_resp_new(req, 201, &resp_slot)
+    resp = load resp_slot+0 as ptr
+    ct_status = 0
+    send_status = call @sa_http_server_resp_send(resp, &BODY, BODY_LEN)
+    ok_server = eq server_status, 0
+    ok_start = eq start_status, 0
+    ok_accept = eq accept_status, 0
+    ok_resp = eq resp_status, 0
+    ok_ct = eq ct_status, 0
+    ok_send = eq send_status, 0
+    ok = and ok_server, ok_start
+    ok = and ok, ok_accept
+    ok = and ok, ok_resp
+    ok = and ok, ok_ct
+    ok = and ok, ok_send
+    call @sa_http_server_resp_free(resp)
+    call @sa_http_server_req_free(^req)
+    call @sa_http_server_free(^server)
+    !server_status
+    !start_status
+    !accept_status
+    !resp_status
+    !ct_status
+    !send_status
+    !resp
+    !req
+    !server
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&RESULT_OK, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&RESULT_ERR, 6)
+    return 1
