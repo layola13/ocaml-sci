@@ -287,7 +287,23 @@
      [sa_rsa_jwk_to_spki]/[sa_rsa_spki_to_jwk] no-pad base64url;
      SPKI/bare PKCS#1 public and PKCS#8/bare PKCS#1 private
      auto-detected, raw RSA BigInt modexp so bare/small keys
-     match, OAEP failure 4, cap overflow 9); P-256 and Ed25519 hand-ported
+     match, OAEP failure 4, cap overflow 9), the keyring probe
+     surface ([sa_keyring_available]/[sa_keyring_set]/
+     [sa_keyring_get]/[sa_keyring_remove]: no libsecret dlopen in
+     JS, so available is 0 and the rest return ERR_UNSUPPORTED 8
+     after the interpreter's argument validation in sci's order,
+     matching the interpreter on a host without libsecret and the
+     ASM probe surface), and the growvec surface
+     ([sa_growvec_new]/[sa_growvec_len]/[sa_growvec_reserved]/
+     [sa_growvec_capacity]/[sa_growvec_is_empty]/
+     [sa_growvec_data_ptr]/[sa_growvec_push]/
+     [sa_growvec_extend_from_slice]/[sa_growvec_free]: 32-byte
+     header, reservation capacity with max_elems 0 = 1048576,
+     reserved rounded up to 4096, push past the reservation
+     panics 1215, and the interpreter's 63-bit truncation
+     overflow check panics 1216 for elem_size 1 and for any
+     nonzero extend, mirrored exactly);
+     P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
      off-curve/undecodable key or R returns 1, out-of-range r/s
@@ -424,7 +440,9 @@ function __store(ptr, ty, v) {
     case "i16": case "u16": __dv.setUint16(ptr, v, true); return;
     case "i32": case "u32": __dv.setUint32(ptr, v, true); return;
     case "i64": __dv.setBigInt64(ptr, BigInt(Math.trunc(v)), true); return;
-    case "u64": case "ptr": __dv.setBigUint64(ptr, BigInt(Math.trunc(__u(v))), true); return;
+    case "u64": case "ptr":
+      __dv.setBigUint64(ptr, BigInt.asUintN(64, BigInt(Math.trunc(v))), true);
+      return;
     case "f32": __dv.setFloat32(ptr, v, true); return;
     case "f64": __dv.setFloat64(ptr, v, true); return;
     default: throw new Error("sa-js: store of unsupported type " + ty);
@@ -10016,6 +10034,103 @@ function __rsa_spki_to_jwk(der, dlen, out, cap, outlen) {
     return __x509_write_out(out, cap, outlen, __encoder.encode(json));
   } catch (e) { return 1; }
 }
+/* Keyring surface (sa_keyring_*): the honest probe surface, like
+   the ASM backend -- JS has no libsecret dlopen, so available is
+   0 and set/get/remove return ERR_UNSUPPORTED 8 after the
+   interpreter's argument validation in sci's order (set: key or
+   secret null or key_len 0 is 1 before the availability probe;
+   get: out_len null is 1, out_len zeroed, then key null/len 0
+   is 1; remove: key null/len 0 is 1).  On a host without
+   libsecret the interpreter returns exactly these codes. */
+function __keyring_available() { return 0; }
+function __keyring_set(col, colLen, key, keyLen, secret, secretLen) {
+  if (Math.trunc(key) === 0 || Math.trunc(secret) === 0
+      || Math.trunc(keyLen) === 0) return 1;
+  return 8;
+}
+function __keyring_get(key, keyLen, out, cap, outLen) {
+  if (Math.trunc(outLen) === 0) return 1;
+  __store(Math.trunc(outLen), "u64", 0);
+  if (Math.trunc(key) === 0 || Math.trunc(keyLen) === 0) return 1;
+  return 8;
+}
+function __keyring_remove(key, keyLen) {
+  if (Math.trunc(key) === 0 || Math.trunc(keyLen) === 0) return 1;
+  return 8;
+}
+/* Growvec surface (sa_growvec_*), mirroring the interpreter:
+   32-byte header [data_ptr, len, capacity, reserved_bytes];
+   capacity is the reservation in elements (max_elems 0 means
+   1048576), reserved is the reservation rounded up to 4096
+   (4096 minimum); push/extend past the reservation panic 1215,
+   reservation overflow panics 1216. */
+function __growvec_new(elemSize, maxElems) {
+  elemSize = Math.trunc(elemSize); maxElems = Math.trunc(maxElems);
+  const effMax = maxElems === 0 ? 1048576 : maxElems;
+  /* The interpreter compares against OCaml's 63-bit
+     Int64.to_int (Int64.max_int / elem_size), which wraps to -1
+     for elem_size 1, so new(1, _) always panics 1216 there;
+     mirror that exactly. */
+  const lim = elemSize === 1 ? -1
+    : Math.floor(9223372036854775807 / elemSize);
+  if (elemSize > 0 && effMax > lim)
+    __panic(1216, "growvec reservation overflow");
+  const raw = effMax * elemSize;
+  let rsv = Math.ceil(raw / 4096) * 4096;
+  if (rsv === 0) rsv = 4096;
+  const data = __alloc(Math.max(1, rsv));
+  __mem.fill(0, data, data + Math.max(0, rsv));
+  const gv = __alloc(32);
+  __store(gv, "ptr", data);
+  __store(gv + 8, "u64", 0);
+  __store(gv + 16, "u64", effMax);
+  __store(gv + 24, "u64", rsv);
+  return gv;
+}
+function __growvec_len(gv) { return __load(Math.trunc(gv) + 8, "u64"); }
+function __growvec_reserved(gv) { return __load(Math.trunc(gv) + 24, "u64"); }
+function __growvec_capacity(gv) { return __load(Math.trunc(gv) + 16, "u64"); }
+function __growvec_is_empty(gv) {
+  return __load(Math.trunc(gv) + 8, "u64") === 0 ? 1 : 0;
+}
+function __growvec_data_ptr(gv) { return __load(Math.trunc(gv), "ptr"); }
+function __growvec_push(gv, value, elemSize) {
+  gv = Math.trunc(gv); elemSize = Math.trunc(elemSize);
+  const len = __load(gv + 8, "u64");
+  const cap = __load(gv + 16, "u64");
+  if (len >= cap) __panic(1215, "growvec push exceeds reservation");
+  const base = __load(gv, "ptr");
+  const ty = elemSize === 1 ? "u8" : elemSize === 2 ? "u16"
+    : elemSize === 4 ? "u32" : "u64";
+  __store(base + len * elemSize, ty, value);
+  __store(gv + 8, "u64", len + 1);
+  return gv;
+}
+function __growvec_extend(gv, slice, elemSize) {
+  gv = Math.trunc(gv); slice = Math.trunc(slice);
+  elemSize = Math.trunc(elemSize);
+  const addLen = __load(slice + 8, "u64");
+  if (addLen !== 0) {
+    const len = __load(gv + 8, "u64");
+    const cap = __load(gv + 16, "u64");
+    /* Interpreter: len > Int64.to_int Int64.max_int - add_len,
+       and Int64.to_int Int64.max_int is -1 in OCaml's 63-bit
+       int, so any nonzero add_len panics 1216 there; mirror. */
+    if (addLen < 0 || len > -1 - addLen)
+      __panic(1216, "growvec extend overflow");
+    const needed = len + addLen;
+    if (needed > cap)
+      __panic(1215, "growvec extend exceeds reservation");
+    const base = __load(gv, "ptr");
+    const src = __load(slice, "ptr");
+    const count = addLen * elemSize;
+    if (count > 0)
+      __mem.copyWithin(base + len * elemSize, src, src + count);
+    __store(gv + 8, "u64", needed);
+  }
+  return gv;
+}
+function __growvec_free(gv) { return 0; }
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -11873,6 +11988,44 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__rsa_spki_to_jwk(%s, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_keyring_available" ->
+           assign "__keyring_available()"
+       | "sa_keyring_set" ->
+           assign
+             (Printf.sprintf
+                "__keyring_set(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_keyring_get" ->
+           assign
+             (Printf.sprintf "__keyring_get(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_keyring_remove" ->
+           assign
+             (Printf.sprintf "__keyring_remove(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_growvec_new" ->
+           assign
+             (Printf.sprintf "__growvec_new(%s, %s)" (arg 0) (arg 1))
+       | "sa_growvec_len" ->
+           assign (Printf.sprintf "__growvec_len(%s)" (arg 0))
+       | "sa_growvec_reserved" ->
+           assign (Printf.sprintf "__growvec_reserved(%s)" (arg 0))
+       | "sa_growvec_capacity" ->
+           assign (Printf.sprintf "__growvec_capacity(%s)" (arg 0))
+       | "sa_growvec_is_empty" ->
+           assign (Printf.sprintf "__growvec_is_empty(%s)" (arg 0))
+       | "sa_growvec_data_ptr" ->
+           assign (Printf.sprintf "__growvec_data_ptr(%s)" (arg 0))
+       | "sa_growvec_push" ->
+           assign
+             (Printf.sprintf "__growvec_push(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_growvec_extend_from_slice" ->
+           assign
+             (Printf.sprintf "__growvec_extend(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_growvec_free" ->
+           assign (Printf.sprintf "__growvec_free(%s)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -11899,7 +12052,8 @@ let call_js ctx dst func args =
                     sa_md5/sa_sha*/sa_hmac_*/sa_pbkdf2_hmac_sha256/\
                     sa_hkdf_sha256/sa_crypto_*/sa_base64url_*/\
                     sa_aes_gcm_*/sa_bcrypt_*/sa_ecdsa_*/sa_ed25519_*/\
-                    sa_x509_*/sa_pem_decode/sa_rsa_*, \
+                    sa_x509_*/sa_pem_decode/sa_rsa_*/sa_keyring_*/\
+                    sa_growvec_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 

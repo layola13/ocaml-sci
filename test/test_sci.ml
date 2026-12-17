@@ -5235,6 +5235,269 @@ let unicode_src = "@const EDEC = hex:\\x65\\xcc\\x81\n@const FI = hex:\\xef\\xac
 let probe2_src = "@const CERT = utf8:\"cert.pem\"\n@const HOST = utf8:\"127.0.0.1\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_std_dtls_server_ctx_create(&cert_path: ptr, cert_path_len: u64, &key_path: ptr, key_path_len: u64, &out_ctx: ptr) -> i32\n@extern sa_std_dtls_server_ctx_free(ctx: u64) -> i32\n@extern sa_std_dtls_server_accept(ctx: u64, fd: i32, &out_ssl: ptr) -> i32\n@extern sa_std_dtls_server_read(ssl: u64, &out: ptr, cap: u64, &out_read: ptr) -> i32\n@extern sa_std_dtls_server_write(ssl: u64, &buf: ptr, len: u64, &out_written: ptr) -> i32\n@extern sa_std_dtls_server_close(ssl: u64) -> i32\n@extern sa_std_quic_endpoint_create(&out_handle: ptr) -> i32\n@extern sa_std_quic_endpoint_destroy(endpoint: u64) -> i32\n@extern sa_std_quic_client_connect(endpoint: u64, &host: ptr, host_len: u64, port: u32, &server_name: ptr, server_name_len: u64, &ca_file: ptr, ca_file_len: u64, &alpn: ptr, alpn_len: u64, &out_conn: ptr) -> i32\n@extern sa_std_quic_server_listen(endpoint: u64, port: u32, &cert_file: ptr, cert_file_len: u64, &key_file: ptr, key_file_len: u64) -> i32\n@extern sa_std_quic_server_poll(endpoint: u64, timeout_ms: u32) -> i32\n@extern sa_std_quic_server_accept(endpoint: u64, &out_conn: ptr) -> i32\n@extern sa_std_quic_conn_poll(conn: u64, timeout_ms: u32) -> i32\n@extern sa_std_quic_conn_handshake_completed(conn: u64, &out_done: ptr) -> i32\n@extern sa_std_quic_conn_close(conn: u64) -> i32\n@extern sa_std_quic_stream_open(conn: u64, &out_stream_id: ptr) -> i32\n@extern sa_std_quic_stream_write(conn: u64, stream_id: i64, &data: ptr, data_len: u64, fin: u32, &out_written: ptr) -> i32\n@extern sa_std_quic_stream_read(conn: u64, stream_id: i64, &out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32\n@extern sa_std_http3_session_create(&out_handle: ptr) -> i32\n@extern sa_std_http3_session_bind(session: u64, quic_conn: u64) -> i32\n@extern sa_std_http3_session_destroy(session: u64) -> i32\n@extern sa_std_http3_submit_request(session: u64, &method: ptr, method_len: u64, &authority: ptr, authority_len: u64, &path: ptr, path_len: u64, &body: ptr, body_len: u64, &out_stream_id: ptr) -> i32\n@extern sa_std_http3_server_next_request(session: u64, &out_stream_id: ptr) -> i32\n@extern sa_std_http3_request_field(session: u64, stream_id: i64, &name: ptr, name_len: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32\n@extern sa_std_http3_submit_response(session: u64, stream_id: i64, status: u32, &body: ptr, body_len: u64) -> i32\n@extern sa_std_http3_response_status(session: u64, stream_id: i64, &out_status: ptr) -> i32\n@extern sa_std_http3_stream_read(session: u64, stream_id: i64, &out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    slot = alloc 8\n    slot2 = alloc 8\n    buf = alloc 64\n    store slot+0, 77 as i64\n    r = call @sa_std_dtls_server_ctx_create(&CERT, 8, &CERT, 8, &slot)\n    c = call @chk(r, -5)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_std_dtls_server_ctx_free(0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_dtls_server_ctx_free(5)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_dtls_server_accept(0, 3, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_dtls_server_accept(5, 3, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_dtls_server_read(5, &buf, 64, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_std_dtls_server_write(0, &buf, 1, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_dtls_server_close(0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_endpoint_create(&slot)\n    c = call @chk(r, -1)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_std_quic_endpoint_destroy(0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_endpoint_destroy(5)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_client_connect(0, &HOST, 9, 443, &HOST, 0, &HOST, 0, &HOST, 0, &slot)\n    c = call @chk(r, -1)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_std_quic_server_listen(0, 443, &CERT, 8, &CERT, 8)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_server_listen(5, 0, &CERT, 8, &CERT, 8)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_server_listen(5, 443, &CERT, 8, &CERT, 8)\n    c = call @chk(r, -1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_server_poll(5, 0)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_server_accept(5, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_conn_poll(0, 0)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_conn_poll(5, 0)\n    c = call @chk(r, -1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_conn_handshake_completed(5, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_conn_close(0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_stream_open(5, &slot)\n    c = call @chk(r, -1)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, -1)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_std_quic_stream_write(5, 0, &buf, 1, 0, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n    store slot2+0, 9 as i64\n    r = call @sa_std_quic_stream_read(5, 0, &buf, 64, &slot, &slot2)\n    c = call @chk(r, -11)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n    v = load slot2+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_std_http3_session_create(&slot)\n    c = call @chk(r, -1)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_std_http3_session_bind(0, 5)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_http3_session_bind(5, 6)\n    c = call @chk(r, -1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_http3_session_destroy(0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_http3_submit_request(5, &CERT, 3, &HOST, 9, &CERT, 1, &buf, 0, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, -1)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_std_http3_server_next_request(5, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, -1)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_std_http3_request_field(5, 0, &CERT, 4, &buf, 64, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_http3_submit_response(5, 0, 200, &buf, 0)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    store slot+0, 0 as i64\n    r = call @sa_std_http3_response_status(5, 0, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_std_http3_stream_read(5, 0, &buf, 64, &slot, &slot2)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    neg = sub 0, 1\n    r = call @sa_std_quic_stream_read(0, 0, &buf, 64, &slot, &slot2)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_quic_server_listen(5, neg, &CERT, 8, &CERT, 8)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_http3_stream_read(0, 0, &buf, 64, &slot, &slot2)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !neg\n    !slot\n    !slot2\n    !buf\n    done = eq cnt, 49\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let bcrypt_src = "@const PW = utf8:\"hello-cxu\"\n@const BADPW = utf8:\"wrong\"\n@const HASH = utf8:\"$2b$12$l0qFXIqXQKrXFMWfD8IOVu2.nCr6QMIzWrhPXFuLt5LnCN1e6/QWe\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_bcrypt_hash(&pw: ptr, pw_len: u64, cost: u32, &out: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_bcrypt_verify(&pw: ptr, pw_len: u64, &hash: ptr, hash_len: u64, &out_match: ptr) -> i32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    slot = alloc 8\n    out = alloc 128\n    r = call @sa_bcrypt_verify(&PW, 9, &HASH, 60, &slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i32\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_bcrypt_verify(&BADPW, 5, &HASH, 60, &slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_bcrypt_hash(&PW, 9, 4, &out, 128, &slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, 60)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_bcrypt_verify(&PW, 9, &out, 60, &slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i32\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_bcrypt_hash(&PW, 9, 3, &out, 128, &slot)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_bcrypt_hash(&PW, 9, 4, &out, 10, &slot)\n    c = call @chk(r, 9)\n    cnt = add cnt, c\n    !c\n    v = load slot+0 as i64\n    c = call @chk(v, 60)\n    cnt = add cnt, c\n    !c\n    !v\n    r = call @sa_bcrypt_verify(&PW, 9, &HASH, 59, &slot)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !slot\n    !out\n    done = eq cnt, 12\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 
+(* keyring/growvec js differential sources.  Keyring caliber:
+   JS is the probe surface (available 0, set/get/remove 8 after
+   argument validation), matching the interpreter on a host
+   without libsecret -- the same assumption the interp small_src
+   keyring checks already make.  Growvec caliber: the working
+   subset (elem_size >= 2, empty extend); the interpreter's
+   63-bit Int64.to_int truncation makes new(1, _) and any
+   nonzero extend panic 1216, mirrored in JS and asserted
+   node-only below. *)
+let keyring_src = {|@const PW = utf8:"secret"
+@const KEY = utf8:"k1"
+@const COL = utf8:"session"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_keyring_available() -> u32
+@extern sa_keyring_set(&col: ptr, col_len: u64, &key: ptr, key_len: u64, &secret: ptr, secret_len: u64) -> i32
+@extern sa_keyring_get(&key: ptr, key_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_keyring_remove(&key: ptr, key_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    zero = 0
+    buf = alloc 128
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_keyring_available()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_keyring_set(&COL, 7, &KEY, 2, &PW, 6)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    r = call @sa_keyring_set(&COL, 0, &KEY, 2, &PW, 6)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    r = call @sa_keyring_set(&COL, 7, &KEY, 0, &PW, 6)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_keyring_set(&COL, 7, &zero, 2, &PW, 6)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_keyring_set(&COL, 7, &KEY, 2, &zero, 6)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_keyring_set(&zero, 7, &KEY, 2, &PW, 6)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    r = call @sa_keyring_get(&KEY, 2, &buf, 128, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_keyring_get(&KEY, 0, &buf, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_keyring_get(&zero, 2, &buf, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_keyring_get(&KEY, 2, &buf, 128, &zero)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_keyring_remove(&KEY, 2)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    r = call @sa_keyring_remove(&KEY, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_keyring_remove(&zero, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !buf
+    !slot
+    done = eq cnt, 16
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let growvec_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_growvec_new(elem_size: u64, max_elems: u64) -> ptr
+@extern sa_growvec_len(&gv: ptr) -> u64
+@extern sa_growvec_reserved(&gv: ptr) -> u64
+@extern sa_growvec_capacity(&gv: ptr) -> u64
+@extern sa_growvec_is_empty(&gv: ptr) -> u64
+@extern sa_growvec_data_ptr(&gv: ptr) -> ptr
+@extern sa_growvec_push(&gv: ptr, value: i64, elem_size: u64) -> ptr
+@extern sa_growvec_extend_from_slice(&gv: ptr, &slice: ptr, elem_size: u64) -> ptr
+@extern sa_growvec_free(&gv: ptr) -> void
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    gv = call @sa_growvec_new(8, 4)
+    v = call @sa_growvec_len(&gv)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_growvec_is_empty(&gv)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_growvec_capacity(&gv)
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    v = call @sa_growvec_reserved(&gv)
+    c = call @chk(v, 4096)
+    cnt = add cnt, c
+    !c
+    gv = call @sa_growvec_push(&gv, 111, 8)
+    gv = call @sa_growvec_push(&gv, -222, 8)
+    v = call @sa_growvec_len(&gv)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_growvec_is_empty(&gv)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_growvec_data_ptr(&gv)
+    v = load dp+0 as i64
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load dp+8 as i64
+    c = call @chk(v, -222)
+    cnt = add cnt, c
+    !c
+    !v
+    !dp
+    src = alloc 16
+    store src+0, 333 as i64
+    store src+8, 444 as i64
+    slice = alloc 16
+    store slice+0, &src as ptr
+    store slice+8, 0 as u64
+    gv = call @sa_growvec_extend_from_slice(&gv, &slice, 8)
+    v = call @sa_growvec_len(&gv)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    call @sa_growvec_free(&gv)
+    gv2 = call @sa_growvec_new(4, 5000)
+    v = call @sa_growvec_capacity(&gv2)
+    c = call @chk(v, 5000)
+    cnt = add cnt, c
+    !c
+    v = call @sa_growvec_reserved(&gv2)
+    c = call @chk(v, 20480)
+    cnt = add cnt, c
+    !c
+    gv2 = call @sa_growvec_push(&gv2, 65, 4)
+    gv2 = call @sa_growvec_push(&gv2, 300, 4)
+    dp = call @sa_growvec_data_ptr(&gv2)
+    v = load dp+0 as u32
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load dp+4 as u32
+    c = call @chk(v, 300)
+    cnt = add cnt, c
+    !c
+    !v
+    !dp
+    call @sa_growvec_free(&gv2)
+    gv3 = call @sa_growvec_new(2, 2)
+    gv3 = call @sa_growvec_push(&gv3, 70000, 2)
+    dp = call @sa_growvec_data_ptr(&gv3)
+    v = load dp+0 as u16
+    c = call @chk(v, 4464)
+    cnt = add cnt, c
+    !c
+    !v
+    !dp
+    call @sa_growvec_free(&gv3)
+    gv4 = call @sa_growvec_new(4, 1)
+    gv4 = call @sa_growvec_push(&gv4, -1, 4)
+    dp = call @sa_growvec_data_ptr(&gv4)
+    v = load dp+0 as u32
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    !dp
+    call @sa_growvec_free(&gv4)
+    gv5 = call @sa_growvec_new(8, 0)
+    v = call @sa_growvec_capacity(&gv5)
+    c = call @chk(v, 1048576)
+    cnt = add cnt, c
+    !c
+    v = call @sa_growvec_reserved(&gv5)
+    c = call @chk(v, 8388608)
+    cnt = add cnt, c
+    !c
+    call @sa_growvec_free(&gv5)
+    !src
+    !slice
+    done = eq cnt, 17
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let tlssrvctx_src = {|@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
 @const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
 @const EC2_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHj3UMzT0Hba8qsye\nQ+qCowRKqeNAj6vRAUZe9mZ9fxChRANCAARetewvXsX5zJp1bwDMVnpWc+iXf3yD\n8/JrDGrUDNj2BtLOojRVxgtGcC67cx0sZRJYbTJrJDuQ7qqw8yx6ZKL/\n-----END PRIVATE KEY-----\n"
@@ -37452,6 +37715,8 @@ L_N:\n\
         ("rsasign", rsasign_src);
         ("rsaoaep", rsaoaep_src);
         ("rsakeygen", rsakeygen_src);
+        ("keyring", keyring_src);
+        ("growvec", growvec_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
@@ -42191,6 +42456,34 @@ L_N:\n\
          (Printf.sprintf "code=%d" ncode)
      with Emit_js.Emit_error msg ->
        report "js checked overflow panic" false ("emit: " ^ msg));
+    (* growvec reservation panics loudly under node: push past
+       capacity (1215), elem_size 1 new and nonzero extend
+       (1216, interpreter 63-bit truncation mirrored) *)
+    (try
+       let hdr =
+         "@extern sa_growvec_new(elem_size: u64, max_elems: u64) -> ptr\n\
+          @extern sa_growvec_push(&gv: ptr, value: i64, elem_size: u64) -> ptr\n\
+          @extern sa_growvec_extend_from_slice(&gv: ptr, &slice: ptr, elem_size: u64) -> ptr\n"
+       in
+       let push_src =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    gv = call @sa_growvec_new(8, 1)\n    gv = call @sa_growvec_push(&gv, 1, 8)\n    gv = call @sa_growvec_push(&gv, 2, 8)\n    !gv\n    return 0\n"
+       in
+       let elem1_src =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    gv = call @sa_growvec_new(1, 10)\n    !gv\n    return 0\n"
+       in
+       let extend_src =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    gv = call @sa_growvec_new(8, 4)\n    src = alloc 16\n    slice = alloc 16\n    store slice+0, &src as ptr\n    store slice+8, 1 as u64\n    gv = call @sa_growvec_extend_from_slice(&gv, &slice, 8)\n    !gv\n    !src\n    !slice\n    return 0\n"
+       in
+       let (c1, _) = run_node "gvpush" push_src `Esm in
+       let (c2, _) = run_node "gvelem1" elem1_src `Esm in
+       let (c3, _) = run_node "gvextend" extend_src `Esm in
+       report "js growvec panics" (c1 <> 0 && c2 <> 0 && c3 <> 0)
+         (Printf.sprintf "codes=%d,%d,%d" c1 c2 c3)
+     with Emit_js.Emit_error msg ->
+       report "js growvec panics" false ("emit: " ^ msg));
     (* unknown extern fails loudly at run time, never silently *)
     (try
        let src =
