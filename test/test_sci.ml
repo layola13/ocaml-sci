@@ -24217,6 +24217,166 @@ L_N:
     !ok
     return 1
 |}) 0 "ok\n";
+  (* D-class constant JSON/buffer inventory pins (2026-12-17):
+     interpreter values hand-verified via sa run (constants r=0
+     handle=1000000 len=651, status len=260, default settings
+     len=201, packed {"headerTableSize":4096,"enablePush":true}
+     r=0 len=12, quic capabilities len=237, tls_server status
+     len=88; producers clear the out slot first, bad packed JSON
+     r=-22 slot=0; cross-family buffer_len=0/data=null).
+     Generated C weak-stubs every D name: producer r=-1 with the
+     out slot untouched (preset 77, sum 76), buffer_len u64
+     sentinel 0 (collides with invalid/empty), buffer_data null.
+     Inventory in RESULT-ruili-c-stub-d-20261217.md; no
+     expansion here. *)
+  run_case "stub_d_http2_constants" (prelude ^ {|@extern sa_std_http2_constants_json(&out: ptr) -> i32
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_constants_json(&slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 76
+    !r
+    !v
+    !s
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_d_http2_status_buffer" (prelude ^ {|@extern sa_std_http2_status_json(&out: ptr) -> i32
+@extern sa_std_http2_buffer_len(h: u64) -> u64
+@extern sa_std_http2_buffer_data(h: u64) -> ptr
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_status_json(&slot)
+    v = load slot+0 as u64
+    s = add r, v
+    l = call @sa_std_http2_buffer_len(77)
+    p = call @sa_std_http2_buffer_data(77)
+    t = add s, l
+    u = add t, p
+    ok = eq u, 76
+    !r
+    !v
+    !s
+    !l
+    !p
+    !t
+    !u
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_d_http2_default_settings" (prelude ^ {|@extern sa_std_http2_get_default_settings_json(&out: ptr) -> i32
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_default_settings_json(&slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 76
+    !r
+    !v
+    !s
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_d_http2_packed_settings" (prelude ^ {|@extern sa_std_http2_get_packed_settings(&j: ptr, jlen: u64, &out: ptr) -> i32
+@const SETJ = utf8:"{\"headerTableSize\":4096,\"enablePush\":true}"
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&SETJ, 42, &slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 76
+    !r
+    !v
+    !s
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_d_quic_capabilities" (prelude ^ {|@extern sa_std_quic_capabilities_json(&out: ptr) -> i32
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_std_quic_capabilities_json(&slot)
+    v = load slot+0 as u64
+    s = add r, v
+    l = call @sa_std_quic_buffer_len(77)
+    t = add s, l
+    ok = eq t, 76
+    !r
+    !v
+    !s
+    !l
+    !t
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_d_tls_server_status" (prelude ^ {|@extern sa_std_tls_server_status_json(&out: ptr) -> i32
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_std_tls_server_status_json(&slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 76
+    !r
+    !v
+    !s
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
   (* A-class core expansion (muse 60270 ruling): the 17 pure-small
      candidates + same-family neighbours from the stub inventory
      RESULT, sa_math libm-direct (link -lm) with hypot/log2 core
