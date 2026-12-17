@@ -5468,15 +5468,35 @@ let emit_builtins m buf =
     e "    ret"
   end;
   if called "sa_math_hypot" && uses_native_hypot (find_sig m "sa_math_hypot") then begin
-    (* Match the interpreter's expression, including the order of the
-       separately rounded operations. This is not a scaled libc hypot. *)
+    (* The squares and their sum fit in x87 extended precision for
+       every finite binary64 pair, including subnormals. Narrow only
+       after sqrt, so the intermediate range cannot corrupt the result. *)
     e (native_hypot_label ^ ":");
-    e "    movq xmm0, rdi";
-    e "    movq xmm1, rsi";
-    e "    mulsd xmm0, xmm0";
-    e "    mulsd xmm1, xmm1";
-    e "    addsd xmm0, xmm1";
-    e "    sqrtsd xmm0, xmm0";
+    e "    mov rax, rdi";
+    e "    btr rax, 63";
+    e "    mov rcx, rsi";
+    e "    btr rcx, 63";
+    e "    mov r8, 0x7ff0000000000000";
+    e "    cmp rax, r8";
+    e "    je .Lsa_math_hypot_inf";
+    e "    cmp rcx, r8";
+    e "    je .Lsa_math_hypot_inf";
+    e "    sub rsp, 16";
+    e "    mov [rsp], rdi";
+    e "    mov [rsp+8], rsi";
+    e "    fld qword ptr [rsp]";
+    e "    fmul st(0), st(0)";
+    e "    fld qword ptr [rsp+8]";
+    e "    fmul st(0), st(0)";
+    e "    faddp st(1), st(0)";
+    e "    fsqrt";
+    e "    fstp qword ptr [rsp]";
+    e "    movsd xmm0, qword ptr [rsp]";
+    e "    add rsp, 16";
+    e "    ret";
+    (* Infinity wins over NaN in hypot, regardless of argument order. *)
+    e ".Lsa_math_hypot_inf:";
+    e "    movq xmm0, r8";
     e "    ret"
   end;
   let emit_atan =

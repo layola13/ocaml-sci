@@ -4,11 +4,25 @@
 entry:
     integer_lengths = call @sa_math_hypot(3.0, 4.0)
     fractional_lengths = call @sa_math_hypot(-1.25, 3.0)
+    // The answers are normal binary64 numbers even though squaring
+    // either argument directly in binary64 would lose their range.
+    large = call @sa_math_hypot(3.0e200, 4.0e200)
+    small = call @sa_math_hypot(3.0e-200, 4.0e-200)
     integer_ok = fcmp_eq integer_lengths, 5.0
     fractional_ok = fcmp_eq fractional_lengths, 3.25
-    ok = and integer_ok, fractional_ok
+    large_low = fcmp_gt large, 4.9999999999999e200
+    large_high = fcmp_lt large, 5.0000000000001e200
+    small_low = fcmp_gt small, 4.9999999999999e-200
+    small_high = fcmp_lt small, 5.0000000000001e-200
+    ordinary_ok = and integer_ok, fractional_ok
+    large_ok = and large_low, large_high
+    small_ok = and small_low, small_high
+    scale_ok = and large_ok, small_ok
+    ok = and ordinary_ok, scale_ok
     !integer_lengths
     !fractional_lengths
+    !large
+    !small
     br ok -> pass, mismatch
 pass:
     return 0

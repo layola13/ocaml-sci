@@ -1305,14 +1305,14 @@ let native_math_hypot () =
     | [] -> 0
   in
   let rec body = function
-    | label :: "movq xmm0, rdi" :: "movq xmm1, rsi" ::
-      "mulsd xmm0, xmm0" :: "mulsd xmm1, xmm1" :: "addsd xmm0, xmm1" ::
-      "sqrtsd xmm0, xmm0" :: "ret" :: _ when label = direct ^ ":" -> true
+    | "fld qword ptr [rsp]" :: "fmul st(0), st(0)" ::
+      "fld qword ptr [rsp+8]" :: "fmul st(0), st(0)" :: "faddp st(1), st(0)" ::
+      "fsqrt" :: "fstp qword ptr [rsp]" :: "movsd xmm0, qword ptr [rsp]" :: _ -> true
     | _ :: rest -> body rest
     | [] -> false
   in
-  if checked_calls lines <> 2 || not (body lines) then
-    failwith "the native hypot must execute the same two squares, sum and square root"
+  if checked_calls lines <> 4 || not (body lines) then
+    failwith "native hypot must keep both squares and the square root extended until the binary64 return"
 
 
 let native_math_circular_inverse () =
