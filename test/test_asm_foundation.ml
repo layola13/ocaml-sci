@@ -1757,6 +1757,25 @@ entry:
   then failwith "the public boolean layout alone needs the checked caller buffer copy"
 
 
+let native_ipv6_fixed_ascii () =
+  let m = Flattener.parse_file "test/fixtures/native_ipv6_fixed_ascii/main.sa" in
+  ignore (Compile.verify m);
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  let rec socket_formatter = function
+    | "sa_net_socket_addr_v6_format_ascii:" :: rest -> scope_before_close false rest
+    | _ :: rest -> socket_formatter rest
+    | [] -> false
+  and scope_before_close saw_scope = function
+    | "mov byte ptr [rcx], 37" :: rest -> scope_before_close true rest
+    | "mov byte ptr [rcx], 93" :: _ -> saw_scope
+    | "ret" :: _ | [] -> false
+    | _ :: rest -> scope_before_close saw_scope rest
+  in
+  if List.length (List.filter (String.equal "call .Lsa_net_fmt6_segments") lines) <> 2
+     || not (List.mem ".Lsa_net_fmt6:" lines && socket_formatter lines) then
+    failwith "fixed IPv6 text needs hexadecimal segments and scope inside the brackets"
+
+
 let native_decimal_prefix_rounding () =
   let m = Flattener.parse_file "test/fixtures/native_parse_decimal/main.sa" in
   ignore (Compile.verify m);
@@ -2405,6 +2424,8 @@ let () =
         ("native-fmt-bytes-sizing", native_fmt_bytes_sizing)
     | [_; "native-decimal-prefix-rounding"] ->
         ("native-decimal-prefix-rounding", native_decimal_prefix_rounding)
+    | [_; "native-ipv6-fixed-ascii"] ->
+        ("native-ipv6-fixed-ascii", native_ipv6_fixed_ascii)
     | [_; "native-fmt-uppercase-hex"] -> ("native-fmt-uppercase-hex", native_fmt_uppercase_hex)
     | [_; "native-record-copy"] -> ("native-record-copy", native_record_copy)
     | [_; "native-container-module"] -> ("native-container-module", native_container_module)

@@ -1,0 +1,43 @@
+// Text formatting only: 192.0.2.7 lies in a documentation address block.
+@const ADDRESS = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\x00\xc0\x07\x02
+@const SOCKET_ADDRESS = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\x00\xc0\x07\x02\xfb\x20\x00\x00\x00\x00\x00\x00\x07\x00\x00\x00\x00\x00\x00\x00
+@const EXPECTED_ADDRESS = utf8:"::ffff:c000:207"
+@const EXPECTED_SOCKET = utf8:"[::ffff:c000:207%7]:8443"
+
+@extern sa_net_ipv6_format_ascii(&addr: ptr, &out: ptr, out_cap: u64, &out_len: ptr) -> i32
+@extern sa_net_socket_addr_v6_format_ascii(&addr: ptr, &out: ptr, out_cap: u64, &out_len: ptr) -> i32
+@extern memcmp(&left: ptr, &right: ptr, bytes: u64) -> i32
+
+@main() -> i32:
+entry:
+    address_out = stack_alloc 64
+    socket_out = stack_alloc 64
+    address_len = stack_alloc 8
+    socket_len = stack_alloc 8
+    memset address_out, 0, 64
+    memset socket_out, 0, 64
+    store address_len+0, 0 as u64
+    store socket_len+0, 0 as u64
+    address_status = call @sa_net_ipv6_format_ascii(&ADDRESS, &address_out, 64, &address_len)
+    socket_status = call @sa_net_socket_addr_v6_format_ascii(&SOCKET_ADDRESS, &socket_out, 64, &socket_len)
+    address_written = load address_len+0 as u64
+    socket_written = load socket_len+0 as u64
+    address_diff = call @memcmp(&address_out, &EXPECTED_ADDRESS, 15)
+    socket_diff = call @memcmp(&socket_out, &EXPECTED_SOCKET, 24)
+    !address_len
+    !socket_len
+    !address_out
+    !socket_out
+    ok_address_status = eq address_status, 1
+    ok_socket_status = eq socket_status, 1
+    ok_address_size = eq address_written, 15
+    ok_socket_size = eq socket_written, 24
+    ok_address_text = eq address_diff, 0
+    ok_socket_text = eq socket_diff, 0
+    statuses = and ok_address_status, ok_socket_status
+    sizes = and ok_address_size, ok_socket_size
+    texts = and ok_address_text, ok_socket_text
+    results = and sizes, texts
+    ok = and statuses, results
+    exit_status = sub 1, ok
+    return exit_status
