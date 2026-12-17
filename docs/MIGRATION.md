@@ -90,6 +90,15 @@ UPDATE t SET col = v[, ...] 至多 4 个赋值、DELETE [FROM] t；
 相等，WHERE/SET 未知列 prepare 即报错 1，!=/</AND/OR/JOIN
 等不支持形明确报错 1；exec 真执行、query_json 带 WHERE 产
 过滤真行、prepare+bind+step 执行一次 ready=0）、
+pg/mysql 边界加固（单元 7，interp 与 ASM 同语义：连接串
+host/user/password/database 各 ≤4096B、SQL ≤60000B、bind
+text/bytes ≤255B，超界/NULL 指针配非零长/port 与 pg
+timeout_ms 越 u32 范围均为 invalid argument（pg=1、
+mysql=-22），不截断、不越界读；未知/已关句柄与超大
+句柄/索引不别名活句柄（pg=2、mysql=-22，标量 getter
+回 0/哨兵）；pg 结果访问未知句柄=2、活连接无结果=3；
+mysql prepare SQL 含 NUL 与 query 同拒；ASM 槽满
+pg=5、mysql=-12（no memory））、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

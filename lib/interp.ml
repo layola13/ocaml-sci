@@ -13903,19 +13903,36 @@ and call_builtin it name args =
     | _ -> fmt_new it default
   in
   (* ---- MySQL/MariaDB client (wire protocol v10) ---- *)
-  let my_slice ptrv lenv =
-    let len = Int64.to_int (to_int64 lenv) in
-    if len < 0 || (len > 0 && to_int64 ptrv = 0L) then None
-    else Some (bytes_of_ptr it ptrv len)
+  (* db unit 7 boundary hardening: lengths are capped before any
+     Int64.to_int truncation (a u64 length above the cap is invalid
+     argument, never a wrapped small read); handles/indexes above
+     the OCaml int range never alias a live small handle/row. *)
+  let my_slice cap ptrv lenv =
+    let len64 = to_int64 lenv in
+    if len64 < 0L || len64 > Int64.of_int cap
+       || (len64 > 0L && to_int64 ptrv = 0L)
+    then None
+    else Some (bytes_of_ptr it ptrv (Int64.to_int len64))
+  in
+  let db_handle idx =
+    let h = to_int64 (need idx) in
+    if h < 0L || h > Int64.of_int max_int then None
+    else Some (Int64.to_int h)
   in
   let my_conn_of idx =
-    Hashtbl.find_opt it.my_conns (Int64.to_int (to_int64 (need idx)))
+    match db_handle idx with
+    | None -> None
+    | Some h -> Hashtbl.find_opt it.my_conns h
   in
   let my_stmt_of idx =
-    Hashtbl.find_opt it.my_stmts (Int64.to_int (to_int64 (need idx)))
+    match db_handle idx with
+    | None -> None
+    | Some h -> Hashtbl.find_opt it.my_stmts h
   in
   let my_result_of idx =
-    Hashtbl.find_opt it.my_results (Int64.to_int (to_int64 (need idx)))
+    match db_handle idx with
+    | None -> None
+    | Some h -> Hashtbl.find_opt it.my_results h
   in
   let my_out_str text ptrv lenv =
     if to_int64 ptrv = 0L || to_int64 lenv = 0L then VInt (-22L)
@@ -14553,7 +14570,9 @@ and call_builtin it name args =
   let pg_copy_out text outv capv lenv =
     if to_int64 lenv <> 0L then
       mem_store it lenv U64 (VInt (Int64.of_int (String.length text)));
-    if String.length text > Int64.to_int (to_int64 capv) then VInt 9L
+    if to_int64 capv >= 0L
+       && Int64.of_int (String.length text) > to_int64 capv
+    then VInt 9L
     else if String.length text = 0 then VInt 0L
     else if to_int64 outv = 0L then VInt 1L
     else begin
@@ -14562,24 +14581,39 @@ and call_builtin it name args =
     end
   in
   let pg_conn_of idx =
-    Hashtbl.find_opt it.pg_conns (Int64.to_int (to_int64 (need idx)))
+    match db_handle idx with
+    | None -> None
+    | Some h -> Hashtbl.find_opt it.pg_conns h
   in
-  let pg_slice ptrv lenv =
-    let len = Int64.to_int (to_int64 lenv) in
-    if len < 0 || (len > 0 && to_int64 ptrv = 0L) then None
-    else Some (bytes_of_ptr it ptrv len)
+  let pg_stmt_of idx =
+    match db_handle idx with
+    | None -> None
+    | Some h -> Hashtbl.find_opt it.pg_stmts h
+  in
+  let pg_slice cap ptrv lenv =
+    let len64 = to_int64 lenv in
+    if len64 < 0L || len64 > Int64.of_int cap
+       || (len64 > 0L && to_int64 ptrv = 0L)
+    then None
+    else Some (bytes_of_ptr it ptrv (Int64.to_int len64))
   in
   let pg_has_nul s = String.contains s '\000' in
+  (* Unknown handle is 2 (invalid handle); a live connection with
+     no result set yet is 3 (not found). *)
   let pg_result_conn idx =
     match pg_conn_of idx with
-    | Some c when c.pg_has_result -> Some c
-    | _ -> None
+    | None -> `Unknown
+    | Some c when c.pg_has_result -> `Conn c
+    | Some _ -> `No_result
   in
   let pg_cell c row col =
-    if row < 0 || col < 0 then None
+    if row < 0L || col < 0L
+       || row > Int64.of_int (List.length c.pg_rows)
+       || col > Int64.of_int (List.length c.pg_fields)
+    then None
     else
-      match List.nth_opt c.pg_rows row with
-      | Some r -> List.nth_opt r col
+      match List.nth_opt c.pg_rows (Int64.to_int row) with
+      | Some r -> List.nth_opt r (Int64.to_int col)
       | None -> None
   in
   let pg_xor a b =
@@ -16480,16 +16514,17 @@ and call_builtin it name args =
       if to_int64 (need 9) = 0L then VInt (-22L)
       else begin
         mem_store it (need 9) U64 (VInt 0L);
-        let port = Int64.to_int (to_int64 (need 2)) in
+        let port64 = to_int64 (need 2) in
+        let port = Int64.to_int port64 in
         match
-          ( my_slice (need 0) (need 1), my_slice (need 3) (need 4),
-            my_slice (need 5) (need 6), my_slice (need 7) (need 8) )
+          ( my_slice 4096 (need 0) (need 1), my_slice 4096 (need 3) (need 4),
+            my_slice 4096 (need 5) (need 6), my_slice 4096 (need 7) (need 8) )
         with
         | Some host, Some user, Some password, Some database ->
             if host = "" || user = "" || String.contains host '\000'
                || String.contains user '\000'
                || String.contains database '\000'
-               || port <= 0 || port > 65535
+               || port64 <= 0L || port64 > 65535L
             then VInt (-22L)
             else begin
               let c =
@@ -16747,7 +16782,7 @@ and call_builtin it name args =
         | Some c ->
             if c.my_dead then VInt (-102L)
             else
-              match my_slice (need 1) (need 2) with
+              match my_slice 60000 (need 1) (need 2) with
               | Some sql when sql <> "" && not (String.contains sql '\000') ->
                   (try
                      let h =
@@ -16774,8 +16809,8 @@ and call_builtin it name args =
         | Some c ->
             if c.my_dead then VInt (-102L)
             else
-              match my_slice (need 1) (need 2) with
-              | Some sql when sql <> "" ->
+              match my_slice 60000 (need 1) (need 2) with
+              | Some sql when sql <> "" && not (String.contains sql '\000') ->
                   (try
                      my_clear_error c;
                      c.my_seq <- 0;
@@ -16846,8 +16881,11 @@ and call_builtin it name args =
       (match my_stmt_of 0 with
        | None -> VInt (-22L)
        | Some st ->
-           let idx = Int64.to_int (to_int64 (need 1)) in
-           if idx < 0 || idx >= Array.length st.my_stmt_binds then
+           let idx64 = to_int64 (need 1) in
+           let idx = Int64.to_int idx64 in
+           if idx64 < 0L
+              || idx64 >= Int64.of_int (Array.length st.my_stmt_binds)
+           then
              VInt (-22L)
            else begin
              let binding =
@@ -16860,7 +16898,7 @@ and call_builtin it name args =
                | "sa_mysql_stmt_bind_f64" ->
                    Some (My_bind_f64 (to_float (need 2)))
                | _ ->
-                   (match my_slice (need 2) (need 3) with
+                   (match my_slice 255 (need 2) (need 3) with
                     | Some s -> Some (My_bind_bytes s)
                     | None -> None)
              in
@@ -17014,16 +17052,26 @@ and call_builtin it name args =
       (match my_result_of 0 with
        | None -> VInt (-22L)
        | Some r ->
-           let idx = Int64.to_int (to_int64 (need 1)) in
-           (match List.nth_opt r.my_res_cols idx with
+           let idx64 = to_int64 (need 1) in
+           (match
+              if idx64 < 0L
+                 || idx64 > Int64.of_int (List.length r.my_res_cols)
+              then None
+              else List.nth_opt r.my_res_cols (Int64.to_int idx64)
+            with
             | None -> VInt (-22L)
             | Some (name, _, _) -> my_out_str name (need 2) (need 3)))
   | "sa_mysql_result_column_type" ->
       (match my_result_of 0 with
        | None -> VInt 0xFFFFFFFFL
        | Some r ->
-           let idx = Int64.to_int (to_int64 (need 1)) in
-           (match List.nth_opt r.my_res_cols idx with
+           let idx64 = to_int64 (need 1) in
+           (match
+              if idx64 < 0L
+                 || idx64 > Int64.of_int (List.length r.my_res_cols)
+              then None
+              else List.nth_opt r.my_res_cols (Int64.to_int idx64)
+            with
             | None -> VInt 0xFFFFFFFFL
             | Some (_, t, _) -> VInt (Int64.of_int t)))
   | "sa_mysql_result_row_count" ->
@@ -17049,12 +17097,22 @@ and call_builtin it name args =
               || to_int64 (need 5) = 0L
            then VInt (-22L)
            else begin
-             let row = Int64.to_int (to_int64 (need 1)) in
-             let col = Int64.to_int (to_int64 (need 2)) in
-             match List.nth_opt r.my_res_rows row with
+             let row64 = to_int64 (need 1) in
+             let col64 = to_int64 (need 2) in
+             match
+               if row64 < 0L
+                  || row64 > Int64.of_int (List.length r.my_res_rows)
+               then None
+               else List.nth_opt r.my_res_rows (Int64.to_int row64)
+             with
              | None -> VInt (-22L)
              | Some rowv ->
-                 (match List.nth_opt rowv col with
+                 (match
+                    if col64 < 0L
+                       || col64 > Int64.of_int (List.length rowv)
+                    then None
+                    else List.nth_opt rowv (Int64.to_int col64)
+                  with
                   | None -> VInt (-22L)
                   | Some None ->
                       mem_store it (need 3) Ptr (intern_text it "");
@@ -17084,19 +17142,21 @@ and call_builtin it name args =
       if to_int64 (need 11) = 0L then VInt 1L
       else begin
         mem_store it (need 11) U64 (VInt 0L);
-        let port = Int64.to_int (to_int64 (need 2)) in
-        let ssl_mode = Int64.to_int (to_int64 (need 10)) in
-        if ssl_mode <> 0 then VInt 8L
+        let port64 = to_int64 (need 2) in
+        let port = Int64.to_int port64 in
+        if to_int64 (need 10) <> 0L then VInt 8L
         else
           match
-            ( pg_slice (need 0) (need 1), pg_slice (need 3) (need 4),
-              pg_slice (need 5) (need 6), pg_slice (need 7) (need 8) )
+            ( pg_slice 4096 (need 0) (need 1), pg_slice 4096 (need 3) (need 4),
+              pg_slice 4096 (need 5) (need 6), pg_slice 4096 (need 7) (need 8) )
           with
           | Some host, Some user, Some password, Some database ->
               if host = "" || user = "" || database = ""
                  || pg_has_nul host || pg_has_nul user
                  || pg_has_nul password || pg_has_nul database
-                 || port < 0 || port > 65535
+                 || port64 < 0L || port64 > 65535L
+                 || to_int64 (need 9) < 0L
+                 || to_int64 (need 9) > 4294967295L
               then VInt 1L
               else begin
                 let eff_port = if port = 0 then 5432 else port in
@@ -17187,7 +17247,7 @@ and call_builtin it name args =
           | _ -> VInt 1L
       end
   | "sa_pg_close" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h = match db_handle 0 with Some h -> h | None -> -1 in
       (match Hashtbl.find_opt it.pg_conns h with
        | None -> VInt 2L
        | Some c ->
@@ -17251,7 +17311,7 @@ and call_builtin it name args =
        | Some c ->
            if c.pg_dead then VInt 7L
            else
-             (match pg_slice (need 1) (need 2) with
+             (match pg_slice 60000 (need 1) (need 2) with
               | None -> VInt 1L
               | Some sql ->
                   if sql = "" || pg_has_nul sql then VInt 1L
@@ -17281,12 +17341,14 @@ and call_builtin it name args =
         | Some c ->
             if c.pg_dead then VInt 7L
             else
-              (match pg_slice (need 1) (need 2) with
+              (match pg_slice 60000 (need 1) (need 2) with
                | None -> VInt 1L
                | Some sql ->
                    if sql = "" || pg_has_nul sql then VInt 1L
                    else begin
-                     let h = Int64.to_int (to_int64 (need 0)) in
+                     let h =
+                       match db_handle 0 with Some h -> h | None -> -1
+                     in
                      c.pg_err <- None;
                      c.pg_stmt_counter <- c.pg_stmt_counter + 1;
                      let sname =
@@ -17346,10 +17408,7 @@ and call_builtin it name args =
                    end)
       end
   | "sa_pg_stmt_param_count" ->
-      (match
-         Hashtbl.find_opt it.pg_stmts
-           (Int64.to_int (to_int64 (need 0)))
-       with
+      (match pg_stmt_of 0 with
        | None -> VInt 2L
        | Some st ->
            if to_int64 (need 1) = 0L then VInt 1L
@@ -17359,7 +17418,9 @@ and call_builtin it name args =
              VInt 0L
            end)
   | "sa_pg_stmt_free" ->
-      let sid = Int64.to_int (to_int64 (need 0)) in
+      let sid =
+        match db_handle 0 with Some h -> h | None -> -1
+      in
       (match Hashtbl.find_opt it.pg_stmts sid with
        | None -> VInt 2L
        | Some st ->
@@ -17376,21 +17437,21 @@ and call_builtin it name args =
            VInt 0L)
   | "sa_pg_bind_null" | "sa_pg_bind_text" | "sa_pg_bind_i64"
   | "sa_pg_bind_f64" | "sa_pg_bind_bool" ->
-      (match
-         Hashtbl.find_opt it.pg_stmts
-           (Int64.to_int (to_int64 (need 0)))
-       with
+      (match pg_stmt_of 0 with
        | None -> VInt 2L
        | Some st ->
-           let index = Int64.to_int (to_int64 (need 1)) in
-           if index < 1 || index > Array.length st.pg_stmt_binds then
+           let index64 = to_int64 (need 1) in
+           let index = Int64.to_int index64 in
+           if index64 < 1L
+              || index64 > Int64.of_int (Array.length st.pg_stmt_binds)
+           then
              VInt 1L
            else begin
              let value =
                match name with
                | "sa_pg_bind_null" -> Some None
                | "sa_pg_bind_text" ->
-                   (match pg_slice (need 2) (need 3) with
+                   (match pg_slice 255 (need 2) (need 3) with
                     | Some v -> Some (Some v)
                     | None -> None)
                | "sa_pg_bind_i64" ->
@@ -17414,14 +17475,10 @@ and call_builtin it name args =
       (match pg_conn_of 0 with
        | None -> VInt 2L
        | Some c ->
-           (match
-              Hashtbl.find_opt it.pg_stmts
-                (Int64.to_int (to_int64 (need 1)))
-            with
+           (match pg_stmt_of 1 with
             | None -> VInt 2L
             | Some st ->
-                if st.pg_stmt_conn
-                   <> Int64.to_int (to_int64 (need 0))
+                if Int64.of_int st.pg_stmt_conn <> to_int64 (need 0)
                 then VInt 1L
                 else if c.pg_dead then VInt 7L
                 else begin
@@ -17464,8 +17521,9 @@ and call_builtin it name args =
                 end))
   | "sa_pg_result_rows" | "sa_pg_result_cols" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
            if to_int64 (need 1) = 0L then VInt 1L
            else begin
              let n =
@@ -17477,19 +17535,31 @@ and call_builtin it name args =
            end)
   | "sa_pg_col_name" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
-           let col = Int64.to_int (to_int64 (need 1)) in
-           (match List.nth_opt c.pg_fields col with
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
+           let col64 = to_int64 (need 1) in
+           (match
+              if col64 < 0L
+                 || col64 > Int64.of_int (List.length c.pg_fields)
+              then None
+              else List.nth_opt c.pg_fields (Int64.to_int col64)
+            with
             | None -> VInt 1L
             | Some (n, _) ->
                 pg_copy_out n (need 2) (need 3) (need 4)))
   | "sa_pg_col_type_oid" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
-           let col = Int64.to_int (to_int64 (need 1)) in
-           (match List.nth_opt c.pg_fields col with
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
+           let col64 = to_int64 (need 1) in
+           (match
+              if col64 < 0L
+                 || col64 > Int64.of_int (List.length c.pg_fields)
+              then None
+              else List.nth_opt c.pg_fields (Int64.to_int col64)
+            with
             | None -> VInt 1L
             | Some (_, oid) ->
                 if to_int64 (need 2) = 0L then VInt 1L
@@ -17499,11 +17569,10 @@ and call_builtin it name args =
                 end))
   | "sa_pg_cell_is_null" | "sa_pg_cell_len" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
-           let row = Int64.to_int (to_int64 (need 1)) in
-           let col = Int64.to_int (to_int64 (need 2)) in
-           (match pg_cell c row col with
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
+           (match pg_cell c (to_int64 (need 1)) (to_int64 (need 2)) with
             | None -> VInt 1L
             | Some cell ->
                 if to_int64 (need 3) = 0L then VInt 1L
@@ -17522,22 +17591,20 @@ and call_builtin it name args =
                 end))
   | "sa_pg_cell_copy" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
-           let row = Int64.to_int (to_int64 (need 1)) in
-           let col = Int64.to_int (to_int64 (need 2)) in
-           (match pg_cell c row col with
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
+           (match pg_cell c (to_int64 (need 1)) (to_int64 (need 2)) with
             | None -> VInt 1L
             | Some None -> VInt 3L
             | Some (Some s) ->
                 pg_copy_out s (need 3) (need 4) (need 5)))
   | "sa_pg_cell_i64" | "sa_pg_cell_f64" | "sa_pg_cell_bool" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
-           let row = Int64.to_int (to_int64 (need 1)) in
-           let col = Int64.to_int (to_int64 (need 2)) in
-           (match pg_cell c row col with
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
+           (match pg_cell c (to_int64 (need 1)) (to_int64 (need 2)) with
             | None -> VInt 1L
             | Some None -> VInt 3L
             | Some (Some s) ->
@@ -17577,8 +17644,9 @@ and call_builtin it name args =
                 end))
   | "sa_pg_rows_affected" ->
       (match pg_result_conn 0 with
-       | None -> VInt 3L
-       | Some c ->
+       | `Unknown -> VInt 2L
+       | `No_result -> VInt 3L
+       | `Conn c ->
            if to_int64 (need 1) = 0L then VInt 1L
            else begin
              let tag = String.trim c.pg_tag in

@@ -12028,6 +12028,22 @@ L_ENTRY:
     c = call @chk(r, 1)
     cnt = add cnt, c
     !c
+    r = call @sa_pg_bind_text(stmt, 1, &TXT, 256)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_bind_null(stmt, -1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(h, &SQL_SEL, 60001)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_prepare(h, &SQL_PREP, 60001, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
     r = call @sa_pg_execute(h, stmt)
     c = call @chk(r, 0)
     cnt = add cnt, c
@@ -12035,6 +12051,14 @@ L_ENTRY:
     r = call @sa_pg_result_rows(h, &slot)
     v = load slot+0 as u64
     c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_i64(h, -1, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_col_name(h, -1, &buf, 64, &slot)
+    c = call @chk(r, 1)
     cnt = add cnt, c
     !c
     r = call @sa_pg_cell_copy(h, 0, 0, &buf, 64, &slot)
@@ -12069,7 +12093,7 @@ L_ENTRY:
     c = call @chk(r, 8)
     cnt = add cnt, c
     !c
-    done = eq cnt, 33
+    done = eq cnt, 39
     br done -> L_OK, L_BAD
 L_OK:
     !done
@@ -13193,6 +13217,486 @@ let test_sqlite () =
       ("sqlite engine", sqlite_engine_src);
       ("sqlite where", sqlite_where_src) ]
 
+(* db segment unit 7: pg/mysql boundary hardening, interp + ASM,
+   no server.  Invalid connect arguments (NULL/overlong strings,
+   port/timeout out of range, ssl_mode) and unknown/closed handles
+   must return the documented status on both sides, never crash,
+   trap, or alias a live handle; pg result access on an unknown
+   handle is 2 (invalid handle), not 3. *)
+let db_boundary_src = {|
+@const HOST = utf8:"127.0.0.1"
+@const USER = utf8:"bear"
+@const PASS = utf8:"secret"
+@const DB = utf8:"appdb"
+@const SQL = utf8:"select 1"
+@const TXT = utf8:"hello"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_pg_connect(host: ptr, host_len: u64, port: u32, user: ptr, user_len: u64, password: ptr, password_len: u64, database: ptr, database_len: u64, timeout_ms: u32, ssl_mode: u32, out_handle: ptr) -> i32
+@extern sa_pg_close(handle: u64) -> i32
+@extern sa_pg_server_version(handle: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_pg_txn_status(handle: u64, out_status: ptr) -> i32
+@extern sa_pg_last_sqlstate(handle: u64, out: ptr) -> i32
+@extern sa_pg_last_error(handle: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_pg_last_error_detail(handle: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_pg_exec(handle: u64, sql: ptr, sql_len: u64) -> i32
+@extern sa_pg_prepare(handle: u64, sql: ptr, sql_len: u64, out_stmt: ptr) -> i32
+@extern sa_pg_stmt_param_count(stmt: u64, out_count: ptr) -> i32
+@extern sa_pg_stmt_free(stmt: u64) -> i32
+@extern sa_pg_bind_null(stmt: u64, index: u32) -> i32
+@extern sa_pg_bind_text(stmt: u64, index: u32, value: ptr, value_len: u64) -> i32
+@extern sa_pg_bind_i64(stmt: u64, index: u32, value: i64) -> i32
+@extern sa_pg_bind_f64(stmt: u64, index: u32, value: f64) -> i32
+@extern sa_pg_bind_bool(stmt: u64, index: u32, value: u32) -> i32
+@extern sa_pg_execute(handle: u64, stmt: u64) -> i32
+@extern sa_pg_result_rows(handle: u64, out_rows: ptr) -> i32
+@extern sa_pg_result_cols(handle: u64, out_cols: ptr) -> i32
+@extern sa_pg_col_name(handle: u64, col: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_pg_col_type_oid(handle: u64, col: u64, out_oid: ptr) -> i32
+@extern sa_pg_cell_is_null(handle: u64, row: u64, col: u64, out_is_null: ptr) -> i32
+@extern sa_pg_cell_len(handle: u64, row: u64, col: u64, out_len: ptr) -> i32
+@extern sa_pg_cell_copy(handle: u64, row: u64, col: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_pg_cell_i64(handle: u64, row: u64, col: u64, out_value: ptr) -> i32
+@extern sa_pg_cell_f64(handle: u64, row: u64, col: u64, out_value: ptr) -> i32
+@extern sa_pg_cell_bool(handle: u64, row: u64, col: u64, out_value: ptr) -> i32
+@extern sa_pg_rows_affected(handle: u64, out_count: ptr) -> i32
+@extern sa_mysql_supported(out_supported: ptr) -> i32
+@extern sa_mysql_connect(host: ptr, host_len: u64, port: u32, user: ptr, user_len: u64, pass: ptr, pass_len: u64, db: ptr, db_len: u64, out_conn: ptr) -> i32
+@extern sa_mysql_close(conn: u64) -> i32
+@extern sa_mysql_ping(conn: u64) -> i32
+@extern sa_mysql_query(conn: u64, sql: ptr, sql_len: u64, out_result: ptr) -> i32
+@extern sa_mysql_prepare(conn: u64, sql: ptr, sql_len: u64, out_stmt: ptr) -> i32
+@extern sa_mysql_stmt_bind_null(stmt: u64, idx: u64) -> i32
+@extern sa_mysql_stmt_bind_i64(stmt: u64, idx: u64, value: i64) -> i32
+@extern sa_mysql_stmt_bind_u64(stmt: u64, idx: u64, value: u64) -> i32
+@extern sa_mysql_stmt_bind_f64(stmt: u64, idx: u64, value: f64) -> i32
+@extern sa_mysql_stmt_bind_bytes(stmt: u64, idx: u64, data: ptr, data_len: u64) -> i32
+@extern sa_mysql_stmt_param_count(stmt: u64) -> u64
+@extern sa_mysql_stmt_execute(stmt: u64, out_result: ptr) -> i32
+@extern sa_mysql_stmt_close(stmt: u64) -> i32
+@extern sa_mysql_errno(conn: u64) -> u32
+@extern sa_mysql_sqlstate(conn: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_mysql_error_message(conn: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_mysql_server_version(conn: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_mysql_connection_id(conn: u64) -> u32
+@extern sa_mysql_result_free(result: u64) -> i32
+@extern sa_mysql_result_has_result_set(result: u64) -> u32
+@extern sa_mysql_result_column_count(result: u64) -> u64
+@extern sa_mysql_result_column_name(result: u64, idx: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_mysql_result_column_type(result: u64, idx: u64) -> u32
+@extern sa_mysql_result_row_count(result: u64) -> u64
+@extern sa_mysql_result_next(result: u64, out_row: ptr) -> i32
+@extern sa_mysql_result_value(result: u64, row_idx: u64, col_idx: u64, out_ptr: ptr, out_len: ptr, out_is_null: ptr) -> i32
+@extern sa_mysql_affected_rows(result: u64) -> u64
+@extern sa_mysql_last_insert_id(result: u64) -> u64
+@extern sa_mysql_result_warnings(result: u64) -> u32
+@extern sa_print_bytes(msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    buf = alloc 64
+    store slot+0, 77 as i64
+    r = call @sa_pg_connect(&HOST, 9, 5432, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(&HOST, 9, 5432, &USER, 4, &PASS, 6, &DB, 5, 5000, 1, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(&HOST, 9, 65536, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(&HOST, 9, -1, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(&HOST, 4097, 5432, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(0, 9, 5432, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(&HOST, 9, 5432, &USER, 0, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(&HOST, 9, 5432, &USER, 4, &PASS, 6, &DB, 0, 5000, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_connect(&HOST, 9, 5432, &USER, 4, &PASS, 6, &DB, 5, -1, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_close(4242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_close(-1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(4242, &SQL, 8)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_exec(-1, &SQL, 8)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_prepare(4242, &SQL, 8, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_stmt_param_count(4242, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_stmt_free(4242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_bind_null(4242, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_bind_text(4242, 1, &TXT, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_bind_i64(4242, 1, -99)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_bind_f64(4242, 1, 1.5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_bind_bool(4242, 1, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_execute(4242, 4243)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_rows(4242, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_result_cols(4242, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_col_name(4242, 0, &buf, 64, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_col_type_oid(4242, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_is_null(4242, 0, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_len(4242, 0, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_copy(4242, 0, 0, &buf, 64, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_i64(4242, 0, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_f64(4242, 0, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_cell_bool(4242, 0, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_rows_affected(4242, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_server_version(4242, &buf, 64, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_txn_status(4242, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_last_sqlstate(4242, &buf)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_last_error(4242, &buf, 64, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pg_last_error_detail(4242, &buf, 64, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_supported(0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_supported(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 9, 3306, &USER, 4, &PASS, 6, &DB, 5, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 9, 0, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 9, 65536, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 9, -1, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(0, 9, 3306, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 9, 3306, 0, 4, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 9, 3306, &USER, 4, 0, 6, &DB, 5, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 9, 3306, &USER, 4, &PASS, 6, 0, 5, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 4097, 3306, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connect(&HOST, 9, 3306, &USER, 0, &PASS, 6, &DB, 5, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_close(4242)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_close(-1)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_ping(4242)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_query(4242, &SQL, 8, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_query(-1, &SQL, 8, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_prepare(4242, &SQL, 8, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_bind_null(4242, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_bind_i64(4242, 0, -99)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_bind_u64(4242, 0, 99)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_bind_f64(4242, 0, 1.5)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_bind_bytes(4242, 0, &TXT, 5)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_param_count(4242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_execute(4242, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_close(4242)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_errno(4242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_sqlstate(4242, &slot, &slot2)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_error_message(4242, &slot, &slot2)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_server_version(4242, &slot, &slot2)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_connection_id(4242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_free(4242)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_has_result_set(4242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_column_count(4242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_column_name(4242, 0, &slot, &slot2)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_column_name(4242, -1, &slot, &slot2)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_column_type(4242, 0)
+    c = call @chk(r, 4294967295)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_row_count(4242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_next(4242, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_value(4242, 0, 0, &slot, &slot2, &slot3)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_value(4242, -1, -1, &slot, &slot2, &slot3)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_affected_rows(4242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_last_insert_id(4242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_result_warnings(4242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 86
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let test_db_boundary () =
+  expect_run "db boundary interp" db_boundary_src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<db-boundary-asm>" db_boundary_src in
+     ignore (Compile.verify m);
+     let dir = Filename.temp_file "dbboundary" "" in
+     Sys.remove dir;
+     Unix.mkdir dir 0o755;
+     let spath = Filename.concat dir "b.s" in
+     let opath = Filename.concat dir "b.o" in
+     let bpath = Filename.concat dir "b.bin" in
+     let oc = open_out spath in
+     output_string oc (Emit_asm.emit_asm m);
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+     in
+     if build <> 0 then report "db boundary asm" false "as/ld failed"
+     else begin
+       let ic = Unix.open_process_in (bpath ^ " 2>/dev/null") in
+       let buf = Buffer.create 64 in
+       (try while true do Buffer.add_channel buf ic 128 done
+        with End_of_file -> ());
+       let status = Unix.close_process_in ic in
+       let code = match status with Unix.WEXITED c -> c | _ -> -1 in
+       report "db boundary asm"
+         (code = 0 && Buffer.contents buf = "ok\n")
+         (Printf.sprintf "code=%d out=[%s]" code (Buffer.contents buf))
+     end
+   with e -> report "db boundary asm" false (Printexc.to_string e))
+
 let test_pg () =
   List.iter
     (fun mode ->
@@ -13579,6 +14083,23 @@ L_ENTRY:
     c = call @chk(r, -22)
     cnt = add cnt, c
     !c
+    r = call @sa_mysql_stmt_bind_bytes(stmt, 0, &TXT, 256)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_stmt_bind_null(stmt, -1)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_mysql_query(h, &SQL_SEL, 60001, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    store slot+0, 0 as i64
+    r = call @sa_mysql_prepare(h, &slot, 8, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
     r = call @sa_mysql_stmt_execute(stmt, &slot)
     c = call @chk(r, 0)
     cnt = add cnt, c
@@ -13613,7 +14134,7 @@ L_ENTRY:
     c = call @chk(r, -22)
     cnt = add cnt, c
     !c
-    done = eq cnt, 33
+    done = eq cnt, 37
     store slot+0, cnt as i64
     br done -> L_OK, L_BAD
 L_OK:
@@ -24734,6 +25255,7 @@ let () =
   test_pg ();
   test_mysql ();
   test_sqlite ();
+  test_db_boundary ();
   test_ws_frag ();
   test_http2_client ();
   test_http_retry ();
