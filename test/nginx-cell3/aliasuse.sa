@@ -1,0 +1,8 @@
+@import "sa_std/fmt/fmt.sai"
+@main() -> i32:
+    agg = alloc 72
+    aa = add agg, 0
+    call @sa_mem_free(^aa)
+    v = load agg+0 as u64
+    !v
+    return 0
