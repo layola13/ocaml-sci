@@ -17,6 +17,16 @@ open Sa_types
 
 let rand_state = Random.State.make [| 42; 2048 |]
 
+(* sa_math_random contract (demo 973, JS backend): draw in [0,1) on
+   the 53-bit grid, like Math.random().  Random.State.float is not
+   on that grid (seeded draw 2 fails the verdict), so draw 53 bits
+   directly: 30 high bits + 23 low bits, scaled by 2^-53. *)
+let rand53 () =
+  let hi = Int64.of_int (Random.State.bits rand_state) in
+  let lo = Int64.of_int (Random.State.bits rand_state lsr 7) in
+  Int64.to_float (Int64.logor (Int64.shift_left hi 23) lo)
+  /. 9007199254740992.0
+
 exception Runtime_error of string
 exception Panic_exn of int * string
 exception Exit_exn of int
@@ -19164,7 +19174,7 @@ and call_builtin it name args =
       mem_store it (need 1) I32 (VInt (Int64.of_int exponent));
       VFloat mantissa
   | "sa_math_pow" -> VFloat (to_float (need 0) ** to_float (need 1))
-  | "sa_math_random" -> VFloat (Random.State.float rand_state 1.0)
+  | "sa_math_random" -> VFloat (rand53 ())
   | "pthread_spawn" ->
       (* synchronous model: run the entry now; its writes through the
          shared arg block are visible to the joiner, as with a real
