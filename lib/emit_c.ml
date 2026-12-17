@@ -466,7 +466,18 @@ let core_externs =
     "sa_yaml_array_push_null";
     "sa_yaml_array_push_table";
     "sa_yaml_stringify";
-    "sa_yaml_to_json" ]
+    "sa_yaml_to_json";
+    (* F-class compress whole-family expansion (inventory
+       order 1): 6 names over the shared next_handle counter
+       (base 100000, shared with multipart/toml/yaml),
+       stored-block gzip/zlib/deflate mirrored from
+       lib/interp.ml, no -lz *)
+    "sa_std_compress_supported";
+    "sa_std_compress_encode";
+    "sa_std_compress_decode";
+    "sa_std_compress_buffer_data";
+    "sa_std_compress_buffer_len";
+    "sa_std_compress_buffer_free" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -697,6 +708,16 @@ let yaml_externs =
     "sa_yaml_array_push_table";
     "sa_yaml_stringify";
     "sa_yaml_to_json" ]
+
+(* F-class compress names whose core definition needs the
+   sa_cx_comp_*/sa_nh_* helper block *)
+let compress_externs =
+  [ "sa_std_compress_supported";
+    "sa_std_compress_encode";
+    "sa_std_compress_decode";
+    "sa_std_compress_buffer_data";
+    "sa_std_compress_buffer_len";
+    "sa_std_compress_buffer_free" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -7533,9 +7554,14 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
   let yaml_present =
     List.exists (fun s -> List.mem s.fname yaml_externs) externs
   in
-  if multipart_present || toml_present || yaml_present then
+  let compress_present =
+    List.exists (fun s -> List.mem s.fname compress_externs) externs
+  in
+  if multipart_present || toml_present || yaml_present
+     || compress_present then
     emit {|/* Shared next_handle counter (base 100000, append-only,
    never reused): the E-class multipart, toml and yaml families
+   and the F-class compress family
    allocate from the same sequence as the interpreter
    next_handle, so interleaved handles keep the interpreter
    numbering; distinct from the fs_next counter (base
@@ -16805,6 +16831,223 @@ static SA_UNUSED int32_t sa_cx_yaml_stringify(int which, uint64_t h,
   return 0;
 }
 |};
+  if compress_present then emit {|/* F-class compress whole-family core helpers (inventory order 1):
+   all 6 sa_std_compress_* names mirrored from lib/interp.ml
+   stored-block gzip/zlib/deflate (fmt 1/2/3, fmt 4 returns 8,
+   other fmt 1; no -lz, the byte form differs from zlib).
+   Buffer handles come from the shared next_handle counter
+   (base 100000, append-only, never reused) shared with
+   multipart/toml/yaml.  Free marks the entry dead and retains
+   its bytes (interpreter intern_text pointers survive free);
+   buffer_data on a miss or dead handle is null, buffer_len 0,
+   buffer_free 2.  The decoder mirrors the interpreter
+   leniency exactly: NLEN unchecked, header bits above BTYPE
+   ignored, trailing bytes after the final block ignored, zlib
+   header and adler unchecked, gzip crc/isize unchecked, and
+   Huffman (BTYPE != 0) streams rejected with 1. */
+typedef struct {
+  uint64_t h;
+  char *data;
+  uint64_t len;
+  int alive;
+} sa_cx_comp_buf;
+static sa_cx_comp_buf *sa_cx_comp_bufs SA_UNUSED;
+static uint64_t sa_cx_comp_bufs_n SA_UNUSED;
+static SA_UNUSED sa_cx_comp_buf *sa_cx_comp_find(uint64_t h) {
+  for (uint64_t i = 0; i < sa_cx_comp_bufs_n; i++)
+    if (sa_cx_comp_bufs[i].alive && sa_cx_comp_bufs[i].h == h)
+      return &sa_cx_comp_bufs[i];
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_comp_new(const char *data, uint64_t len) {
+  sa_cx_comp_bufs = realloc(sa_cx_comp_bufs,
+                            (size_t)(sa_cx_comp_bufs_n + 1) *
+                                sizeof *sa_cx_comp_bufs);
+  sa_cx_comp_buf *b = &sa_cx_comp_bufs[sa_cx_comp_bufs_n++];
+  b->h = sa_nh_alloc();
+  b->data = malloc((size_t)(len + 1));
+  if (len) memcpy(b->data, data, (size_t)len);
+  b->data[len] = 0;
+  b->len = len;
+  b->alive = 1;
+  return b->h;
+}
+static SA_UNUSED uint32_t sa_cx_comp_crc32(const unsigned char *data,
+                                           uint64_t len) {
+  uint32_t crc = 0xFFFFFFFFu;
+  for (uint64_t i = 0; i < len; i++) {
+    crc ^= data[i];
+    for (int k = 0; k < 8; k++)
+      crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(crc & 1u)));
+  }
+  return crc ^ 0xFFFFFFFFu;
+}
+static SA_UNUSED uint32_t sa_cx_comp_adler32(const unsigned char *data,
+                                             uint64_t len) {
+  uint32_t a = 1, b = 0;
+  for (uint64_t i = 0; i < len; i++) {
+    a = (a + data[i]) % 65521u;
+    b = (b + a) % 65521u;
+  }
+  return (b << 16) | a;
+}
+/* stored-block deflate; returns malloc'd bytes, length via out_len */
+static SA_UNUSED char *sa_cx_comp_stored(const char *data, uint64_t len,
+                                         uint64_t *out_len) {
+  uint64_t cap = len + 5 * (len / 65535 + 1);
+  char *buf = malloc((size_t)cap);
+  uint64_t pos = 0, o = 0;
+  for (;;) {
+    uint64_t chunk = len - pos > 65535 ? 65535 : len - pos;
+    int last = pos + chunk >= len;
+    buf[o++] = (char)(last ? 1 : 0);
+    buf[o++] = (char)(chunk & 0xFF);
+    buf[o++] = (char)((chunk >> 8) & 0xFF);
+    uint64_t nchunk = ~chunk;
+    buf[o++] = (char)(nchunk & 0xFF);
+    buf[o++] = (char)((nchunk >> 8) & 0xFF);
+    if (chunk) memcpy(buf + o, data + pos, (size_t)chunk);
+    o += chunk;
+    pos += chunk;
+    if (last) break;
+  }
+  *out_len = o;
+  return buf;
+}
+/* stored-block deflate decode from start; 0 ok (malloc'd bytes via
+   out/out_len), -1 on the interpreter Deflate_error conditions */
+static SA_UNUSED int sa_cx_comp_unstored(const unsigned char *data,
+                                         uint64_t len, uint64_t start,
+                                         char **out, uint64_t *out_len) {
+  uint64_t cap = len ? len : 1, o = 0, pos = start;
+  char *buf = malloc((size_t)cap);
+  for (;;) {
+    if (pos + 5 > len) { free(buf); return -1; }
+    unsigned hdr = data[pos];
+    if (((hdr >> 1) & 3) != 0) { free(buf); return -1; }
+    uint64_t blen = data[pos + 1] | ((uint64_t)data[pos + 2] << 8);
+    if (pos + 5 + blen > len) { free(buf); return -1; }
+    if (o + blen > cap) {
+      cap = (o + blen) * 2;
+      buf = realloc(buf, (size_t)cap);
+    }
+    if (blen) memcpy(buf + o, data + pos + 5, (size_t)blen);
+    o += blen;
+    pos += 5 + blen;
+    if (hdr & 1) break;
+  }
+  *out = buf;
+  *out_len = o;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_comp_supported(void *out) {
+  if (!out) return 1;
+  *(uint32_t *)out = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_comp_encode(int64_t fmt, void *data,
+                                           int64_t len, void *out) {
+  if (fmt == 4) return 8;
+  if (fmt < 1 || fmt > 3) return 1;
+  if (!out) return 1;
+  /* interpreter bytes_of_ptr: len <= 0 (as int64) is empty */
+  uint64_t n = len > 0 ? (uint64_t)len : 0;
+  if (n && !data) return 1;
+  const char *src = n ? (const char *)data : "";
+  uint64_t body_len;
+  char *body = sa_cx_comp_stored(src, n, &body_len);
+  char *full;
+  uint64_t full_len;
+  if (fmt == 3) {
+    full = body;
+    full_len = body_len;
+  } else if (fmt == 1) {
+    static const unsigned char hdr[10] = {0x1F, 0x8B, 8, 0, 0,
+                                          0,    0,    0, 0, 0xFF};
+    uint32_t crc = sa_cx_comp_crc32((const unsigned char *)src, n);
+    uint32_t isize = (uint32_t)n;
+    full_len = 10 + body_len + 8;
+    full = malloc((size_t)full_len);
+    memcpy(full, hdr, 10);
+    memcpy(full + 10, body, (size_t)body_len);
+    for (int i = 0; i < 4; i++) {
+      full[10 + body_len + i] = (char)((crc >> (8 * i)) & 0xFF);
+      full[10 + body_len + 4 + i] = (char)((isize >> (8 * i)) & 0xFF);
+    }
+    free(body);
+  } else {
+    uint32_t adler = sa_cx_comp_adler32((const unsigned char *)src, n);
+    full_len = 2 + body_len + 4;
+    full = malloc((size_t)full_len);
+    full[0] = 0x78;
+    full[1] = 0x01;
+    memcpy(full + 2, body, (size_t)body_len);
+    for (int i = 0; i < 4; i++)
+      full[2 + body_len + i] = (char)((adler >> (8 * (3 - i))) & 0xFF);
+    free(body);
+  }
+  *(uint64_t *)out = sa_cx_comp_new(full, full_len);
+  free(full);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_comp_decode(int64_t fmt, void *data,
+                                           int64_t len, void *out) {
+  if (fmt == 4) return 8;
+  if (fmt < 1 || fmt > 3) return 1;
+  if (!out) return 1;
+  uint64_t n = len > 0 ? (uint64_t)len : 0;
+  if (n && !data) return 1;
+  const unsigned char *src = (const unsigned char *)data;
+  char *plain = 0;
+  uint64_t plain_len = 0;
+  int rc;
+  if (fmt == 3) {
+    rc = sa_cx_comp_unstored(src, n, 0, &plain, &plain_len);
+  } else if (fmt == 2) {
+    if (n < 2) return 1;
+    rc = sa_cx_comp_unstored(src, n, 2, &plain, &plain_len);
+  } else {
+    if (n < 18 || src[0] != 0x1F || src[1] != 0x8B || src[2] != 8)
+      return 1;
+    unsigned flg = src[3];
+    uint64_t pos = 10;
+    if (flg & 4) {
+      if (pos + 2 > n) return 1;
+      uint64_t xlen = src[pos] | ((uint64_t)src[pos + 1] << 8);
+      pos += 2 + xlen;
+    }
+    if (flg & 8) {
+      while (pos < n && src[pos] != 0) pos++;
+      pos++;
+    }
+    if (flg & 16) {
+      while (pos < n && src[pos] != 0) pos++;
+      pos++;
+    }
+    if (flg & 2) pos += 2;
+    if (pos > n) return 1;
+    rc = sa_cx_comp_unstored(src, n, pos, &plain, &plain_len);
+  }
+  if (rc != 0) return 1;
+  *(uint64_t *)out = sa_cx_comp_new(plain, plain_len);
+  free(plain);
+  return 0;
+}
+static SA_UNUSED void *sa_cx_comp_buffer_data(uint64_t h) {
+  sa_cx_comp_buf *b = sa_cx_comp_find(h);
+  return b ? (void *)b->data : (void *)0;
+}
+static SA_UNUSED uint64_t sa_cx_comp_buffer_len(uint64_t h) {
+  sa_cx_comp_buf *b = sa_cx_comp_find(h);
+  return b ? b->len : 0;
+}
+static SA_UNUSED int32_t sa_cx_comp_buffer_free(uint64_t h) {
+  sa_cx_comp_buf *b = sa_cx_comp_find(h);
+  if (!b) return 2;
+  b->alive = 0;
+  return 0;
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -18197,6 +18440,32 @@ static SA_UNUSED int32_t sa_cx_yaml_stringify(int which, uint64_t h,
             ( [],
               Printf.sprintf "sa_cx_yaml_stringify(1, %s, %s, %s)"
                 (u64_p 0) (ptr_p 1) (ptr_p 2) )
+      (* F-class compress whole-family expansion (inventory
+         order 1): helper calls mirror lib/interp.ml argument
+         order and failure codes (0 ok, 1 invalid, 2 free
+         miss, 8 fmt 4 unsupported) *)
+      | "sa_std_compress_supported" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_comp_supported(%s)" (ptr_p 0))
+      | "sa_std_compress_encode" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_comp_encode(%s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_std_compress_decode" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_comp_decode(%s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_std_compress_buffer_data" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_comp_buffer_data(%s)" (u64_p 0))
+      | "sa_std_compress_buffer_len" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_comp_buffer_len(%s)" (u64_p 0))
+      | "sa_std_compress_buffer_free" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_comp_buffer_free(%s)" (u64_p 0))
       | _ -> None
     in
     match body with
