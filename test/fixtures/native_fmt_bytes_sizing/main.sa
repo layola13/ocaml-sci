@@ -1,0 +1,38 @@
+@const SOURCE = utf8:"plan"
+
+@extern sa_fmt_bytes_into(&buf: ptr, len: u64, out: ptr, out_cap: u64, &out_len: ptr) -> i32
+
+@main() -> i32:
+entry:
+    output = stack_alloc 8
+    reported = stack_alloc 8
+    store output+0, 0x1122334455667788 as u64
+    store reported+0, 0 as u64
+    sized = call @sa_fmt_bytes_into(&SOURCE, 4, &output, 0, &reported)
+    required = load reported+0 as u64
+    original = load output+0 as u64
+    store reported+0, 0 as u64
+    copied = call @sa_fmt_bytes_into(&SOURCE, 4, &output, 8, &reported)
+    written = load reported+0 as u64
+    prefix = load output+0 as u32
+    suffix = load output+4 as u32
+    !reported
+    !output
+    size_ok = eq sized, 0
+    copy_ok = eq copied, 0
+    statuses = and size_ok, copy_ok
+    need_ok = eq required, 4
+    written_ok = eq written, 4
+    lengths = and need_ok, written_ok
+    before_ok = eq original, 0x1122334455667788
+    prefix_ok = eq prefix, 0x6e616c70
+    suffix_ok = eq suffix, 0x11223344
+    payload = and prefix_ok, suffix_ok
+    memory = and before_ok, payload
+    valid = and statuses, lengths
+    correct = and valid, memory
+    br correct -> pass, mismatch
+pass:
+    return 0
+mismatch:
+    return 1

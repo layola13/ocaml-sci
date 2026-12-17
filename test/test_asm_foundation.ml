@@ -1716,6 +1716,32 @@ let native_fmt_bool_into () =
     failwith "the four-argument boolean formatter must use its declared output slots"
 
 
+let native_fmt_bytes_sizing () =
+  let m = Flattener.parse_file "test/fixtures/native_fmt_bytes_sizing/main.sa" in
+  ignore (Compile.verify m);
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  let rec starts_with expected actual =
+    match expected, actual with
+    | [], _ -> true
+    | first :: rest, head :: tail -> first = head && starts_with rest tail
+    | _, [] -> false
+  in
+  let rec includes expected = function
+    | [] -> false
+    | _ :: rest as lines -> starts_with expected lines || includes expected rest
+  in
+  if List.length (List.filter (String.equal "call sa_fmt_bytes_into") lines) <> 2
+     || not (includes [
+         "test r8, r8"; "jz .Lfmt_bytes_check_output"; "mov [r8], rsi";
+         ".Lfmt_bytes_check_output:"; "test rcx, rcx"; "jz .Lfmt_bytes_ok";
+         "test rdx, rdx"; "jz .Lfmt_bytes_invalid"; "cmp rcx, rsi";
+         "jb .Lfmt_bytes_truncated"; "mov rcx, rsi"; "mov rsi, rdi";
+         "mov rdi, rdx"; "cld"; "rep movsb"
+       ] lines)
+     || not (includes [".Lfmt_bytes_truncated:"; "mov eax, 9"; "ret"] lines)
+  then failwith "the byte format copy must size first and reject partial output"
+
+
 let native_record_copy () =
   let m = Flattener.parse_file "test/fixtures/native_record_copy/main.sa" in
   ignore (Compile.verify m);
@@ -2321,6 +2347,8 @@ let () =
     | [_; "native-format-module-dependencies"] ->
         ("native-format-module-dependencies", native_format_module_dependencies)
     | [_; "native-fmt-bool-into"] -> ("native-fmt-bool-into", native_fmt_bool_into)
+    | [_; "native-fmt-bytes-sizing"] ->
+        ("native-fmt-bytes-sizing", native_fmt_bytes_sizing)
     | [_; "native-fmt-uppercase-hex"] -> ("native-fmt-uppercase-hex", native_fmt_uppercase_hex)
     | [_; "native-record-copy"] -> ("native-record-copy", native_record_copy)
     | [_; "native-container-module"] -> ("native-container-module", native_container_module)

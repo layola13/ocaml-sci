@@ -11756,17 +11756,38 @@ let emit_builtins m buf =
     e "    ret"
   end;
   if declared "sa_fmt_bytes_into" && not (defined "sa_fmt_bytes_into") then begin
+    (* As in sa_std's writeFormattedInto, a zero capacity is a size
+       query. For a copy the whole payload must fit; the optional length
+       reports the required bytes, never the extent of a partial copy. *)
     e "sa_fmt_bytes_into:";
-    e "    mov r10, rdi";
-    e "    mov r11, rsi";
-    e "    mov [r8], r11";
-    e "    cmp rcx, r11";
-    e "    cmovae rcx, r11";
-    e "    mov rsi, r10";
+    e "    test rsi, rsi";
+    e "    jz .Lfmt_bytes_input_ok";
+    e "    test rdi, rdi";
+    e "    jz .Lfmt_bytes_invalid";
+    e ".Lfmt_bytes_input_ok:";
+    e "    test r8, r8";
+    e "    jz .Lfmt_bytes_check_output";
+    e "    mov [r8], rsi";
+    e ".Lfmt_bytes_check_output:";
+    e "    test rcx, rcx";
+    e "    jz .Lfmt_bytes_ok";
+    e "    test rdx, rdx";
+    e "    jz .Lfmt_bytes_invalid";
+    e "    cmp rcx, rsi";
+    e "    jb .Lfmt_bytes_truncated";
+    e "    mov rcx, rsi";
+    e "    mov rsi, rdi";
     e "    mov rdi, rdx";
     e "    cld";
     e "    rep movsb";
+    e ".Lfmt_bytes_ok:";
     e "    xor eax, eax";
+    e "    ret";
+    e ".Lfmt_bytes_invalid:";
+    e "    mov eax, 1"; (* SA_STD_ERR_INVALID_ARGUMENT *)
+    e "    ret";
+    e ".Lfmt_bytes_truncated:";
+    e "    mov eax, 9"; (* SA_STD_ERR_TRUNCATED *)
     e "    ret"
   end;
   (* ---- canned compat externs (mirroring sci runtime values) ---- *)
