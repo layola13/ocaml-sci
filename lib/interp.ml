@@ -413,7 +413,14 @@ type my_result = {
    condition with AND or OR on either side; three-valued
    as col >= v1 AND col <= v2, so a NULL/NaN bound is not
    true unless the other side is definitively false, in
-   which case NOT BETWEEN hits).
+   which case NOT BETWEEN hits), or
+   col [NOT] IN (v, ...) with at most 8 values (the empty
+   list is allowed: IN () never hits, NOT IN () always
+   hits; values are literals or ? parameters in written
+   order, no subquery).  IN is three-valued as an OR of
+   equalities: a hit needs an equal value; with no equal
+   value, a NULL/NaN cell or list value makes IN and
+   NOT IN both not true, otherwise NOT IN hits.
    Comparison follows the
    SQLite type order numeric (int/real, compared
    numerically) < text < blob, text/blob bytewise within
@@ -457,7 +464,7 @@ type my_result = {
    GROUP BY, or HAVING, COUNT(DISTINCT col), and ORDER BY
    a column outside the result are SQLITE_ERROR.
    A third table, a
-   third WHERE condition, and anything else (IN, LIKE,
+   third WHERE condition, and anything else (LIKE,
    JOIN, ...) is SQLITE_ERROR (1);
    a full table is SQLITE_FULL (13); lifecycle misuse stays
    SQLITE_MISUSE (21).  No joins, indexes, transactions,
@@ -483,12 +490,13 @@ type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
 
 (* One WHERE condition: a comparison, IS [NOT] NULL
    (the bool is true for IS NULL, false for IS NOT NULL),
-   or [NOT] BETWEEN lo AND hi (the bool is true for
-   NOT BETWEEN). *)
+   [NOT] BETWEEN lo AND hi, or [NOT] IN (values); for the
+   last two the bool is true for the NOT form. *)
 type sqlite_cond =
   | Sq_cond_cmp of string * sqlite_op * sqlite_value
   | Sq_cond_null of string * bool
   | Sq_cond_between of string * bool * sqlite_value * sqlite_value
+  | Sq_cond_in of string * bool * sqlite_value list
 
 (* 0, 1, or 2 conditions; the bool is true when two
    conditions are joined by OR instead of AND. *)
@@ -665,18 +673,35 @@ let sq_parse (sql : string) : sqlite_parsed =
         expect_kw "NULL";
         Sq_cond_null (col, is_null)
       end else begin
-        let neg =
+        let form =
           if accept_kw "NOT" then begin
-            expect_kw "BETWEEN"; Some true
-          end else if accept_kw "BETWEEN" then Some false
+            if accept_kw "BETWEEN" then Some (true, true)
+            else begin expect_kw "IN"; Some (true, false) end
+          end else if accept_kw "BETWEEN" then Some (false, true)
+          else if accept_kw "IN" then Some (false, false)
           else None
         in
-        match neg with
-        | Some neg ->
+        match form with
+        | Some (neg, true) ->
             let lo = value () in
             expect_kw "AND";
             let hi = value () in
             Sq_cond_between (col, neg, lo, hi)
+        | Some (neg, false) ->
+            expect_char '(';
+            let vals =
+              if accept_char ')' then []
+              else begin
+                let rec go acc =
+                  if List.length acc >= 8 then err ();
+                  let acc = value () :: acc in
+                  if accept_char ',' then go acc
+                  else begin expect_char ')'; List.rev acc end
+                in
+                go []
+              end
+            in
+            Sq_cond_in (col, neg, vals)
         | None ->
             let op = where_op () in
             let v = value () in
@@ -994,6 +1019,23 @@ let sq_where_matches t binds (is_or, conds) row =
          | Some false, _ | _, Some false -> neg
          | Some true, Some true -> not neg
          | _ -> false)
+    | Sq_cond_in (col, neg, vals) ->
+        let i = Option.get (sq_col_index t col) in
+        let cell = List.nth row i in
+        (* Three-valued, as an OR of equalities: an equal
+           value decides (IN hits, NOT IN misses); with no
+           equal value, any NULL/NaN comparison makes both
+           forms not true; otherwise NOT IN hits (including
+           the empty list, where IN never hits). *)
+        let rec go saw_null = function
+          | [] -> if saw_null then false else neg
+          | v :: rest ->
+              (match sq_cell_cmp cell (sq_resolve binds v) with
+               | Some 0 -> not neg
+               | Some _ -> go saw_null rest
+               | None -> go true rest)
+        in
+        go false vals
   in
   if is_or then List.exists one conds else List.for_all one conds
 
@@ -1005,6 +1047,7 @@ let sq_validate_where t (_, conds) =
          | Sq_cond_cmp (c, _, _) -> c
          | Sq_cond_null (c, _) -> c
          | Sq_cond_between (c, _, _, _) -> c
+         | Sq_cond_in (c, _, _) -> c
        in
        if sq_col_index t c = None then raise (Sq_error 1))
     conds

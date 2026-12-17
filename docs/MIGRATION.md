@@ -111,8 +111,8 @@ WHERE 条件算子 =/!=/<>/<、<=、>、>=，单条件与 AND
 两条件均可、字面量或 ? 参数；比较按 SQLite 类型序
 数值（int/real 数值比）< text < blob，text/blob 同类
 字节序比，异类按类型序；NULL 或 NaN 任一侧永不命中
-任何算子（含 !=，OR 时另一侧可命中，见单元 12）；IN/LIKE 等不支持形
-报错 1（BETWEEN 见单元 17），WHERE 未知列 prepare 即报错 1）、
+任何算子（含 !=，OR 时另一侧可命中，见单元 12）；LIKE 等不支持形
+报错 1（BETWEEN 见单元 17、IN 见单元 18），WHERE 未知列 prepare 即报错 1）、
 sqlite INSERT 列清单 + 多行 VALUES（单元 10，interp 与 ASM
 同语义：INSERT INTO t [(col, ...)] VALUES (v, ...)[, (v, ...)]，
 列清单可子集/乱序、未列列填 NULL，至多 8 行/语句，? 参数
@@ -187,7 +187,19 @@ SELECT/UPDATE/DELETE 全支持，界为字面量或 ? 参数按
 书写顺序绑定。三值逻辑同等价式：NULL/NaN 格或界
 一般不命中，但另一侧已确定为假时 NOT BETWEEN 命中
 （如 score NOT BETWEEN NULL AND 30 命中 score>30 的行）。
-缺内部 AND、NOT 后非 BETWEEN、未知列、第三条件均
+缺内部 AND、NOT 后非 BETWEEN/IN、未知列、第三条件均
+prepare/query/exec 报错 1 且 out 槽清零）、
+sqlite WHERE IN（单元 18，interp 与 ASM 同语义：
+col [NOT] IN (v, ...) 至多 8 个值、空表亦可（IN ()
+永不命中、NOT IN () 恒命中），值字面量或 ? 参数按
+书写顺序绑定，不支持子查询；与第二条件 AND/OR
+组合（两侧均可、双 IN 亦可，8 值表在第一侧亦可），
+SELECT/UPDATE/DELETE 全支持。三值逻辑同等值 OR：
+有等值则 IN 命中、NOT IN 不命中；无等值而格或表内
+有 NULL/NaN 时 IN 与 NOT IN 均不命中（如 score
+NOT IN (20, NULL) 零行）；否则 NOT IN 命中（NULL 格
+仍不命中）。缺括号/闭括号、尾逗号、子查询、9 值、
+NOT 后非 BETWEEN/IN、未知列、第三条件均
 prepare/query/exec 报错 1 且 out 槽清零）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
