@@ -387,8 +387,14 @@ type my_result = {
    two tables per db, each <= 4 columns, <= 16 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
    SQL <= 255 bytes.  Statements: CREATE TABLE [IF NOT
-   EXISTS] t (col [type words], ...), INSERT INTO t VALUES
-   (v, ...), SELECT *|col,... FROM t [WHERE col op v [AND
+   EXISTS] t (col [type words], ...), INSERT INTO t
+   [(col, ...)] VALUES (v, ...)[, (v, ...)] (column list
+   may be a reordered subset, unlisted columns NULL; at
+   most 8 rows per statement, inserted atomically: any
+   bad row / unknown or duplicate listed column / arity
+   mismatch is SQLITE_ERROR (1) with nothing inserted, and
+   a batch that would pass 16 rows is SQLITE_FULL (13)
+   with nothing inserted), SELECT *|col,... FROM t [WHERE col op v [AND
    col op v]], UPDATE t SET col = v[, ...] [WHERE ...],
    DELETE FROM t [WHERE ...], DROP TABLE [IF EXISTS] t,
    optional trailing semicolon.  Values: integer, real,
@@ -404,7 +410,7 @@ type my_result = {
    IN, LIKE, JOIN, ...) is SQLITE_ERROR (1);
    a full table is SQLITE_FULL (13); lifecycle misuse stays
    SQLITE_MISUSE (21).  No joins, indexes, transactions,
-   persistence, or column-list INSERT in this slice. *)
+   persistence in this slice. *)
 type sqlite_cell =
   | Sq_null
   | Sq_int of int64
@@ -429,7 +435,7 @@ type sqlite_where = (string * sqlite_op * sqlite_value) list
 
 type sqlite_parsed =
   | Sq_create of bool * string * string list
-  | Sq_insert of string * sqlite_value list
+  | Sq_insert of string * string list option * sqlite_value list list
   | Sq_select of string * string list option * sqlite_where
   | Sq_update of string * (string * sqlite_value) list * sqlite_where
   | Sq_delete of string * sqlite_where
@@ -613,15 +619,45 @@ let sq_parse (sql : string) : sqlite_parsed =
     end else if kw = "INSERT" then begin
       ignore (accept_kw "INTO");
       let tname = name () in
-      expect_kw "VALUES";
-      expect_char '(';
-      let rec vals acc =
-        let v = value () in
-        let acc = v :: acc in
-        if accept_char ',' then vals acc
-        else begin expect_char ')'; List.rev acc end
+      let cols =
+        if accept_char '(' then begin
+          let rec go acc =
+            let c = name () in
+            let acc = c :: acc in
+            if accept_char ',' then go acc
+            else begin expect_char ')'; List.rev acc end
+          in
+          let cs = go [] in
+          if List.length cs > 4 then err ();
+          let seen = Hashtbl.create 4 in
+          List.iter
+            (fun c ->
+               let u = sq_upper c in
+               if Hashtbl.mem seen u then err ();
+               Hashtbl.replace seen u ())
+            cs;
+          Some cs
+        end else None
       in
-      Sq_insert (tname, vals [])
+      expect_kw "VALUES";
+      let row () =
+        expect_char '(';
+        let rec vals acc =
+          let v = value () in
+          let acc = v :: acc in
+          if List.length acc > 4 then err ();
+          if accept_char ',' then vals acc
+          else begin expect_char ')'; List.rev acc end
+        in
+        vals []
+      in
+      let rec rows acc =
+        let r = row () in
+        let acc = r :: acc in
+        if List.length acc > 8 then err ();
+        if accept_char ',' then rows acc else List.rev acc
+      in
+      Sq_insert (tname, cols, rows [])
     end else if kw = "SELECT" then begin
       let cols =
         if accept_char '*' then None
@@ -745,12 +781,26 @@ let sq_validate_where t where =
    to exist, including WHERE and SET columns. *)
 let sq_validate db = function
   | Sq_create _ | Sq_drop _ -> ()
-  | Sq_insert (tname, vals) ->
+  | Sq_insert (tname, cols, rows) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
-           if List.length vals <> List.length t.sq_cols then
-             raise (Sq_error 1))
+           let arity =
+             match cols with
+             | None -> List.length t.sq_cols
+             | Some cs ->
+                 List.iter
+                   (fun c ->
+                      if sq_col_index t c = None then
+                        raise (Sq_error 1))
+                   cs;
+                 List.length cs
+           in
+           List.iter
+             (fun vals ->
+                if List.length vals <> arity then
+                  raise (Sq_error 1))
+             rows)
   | Sq_select (tname, cols, where) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
@@ -798,12 +848,28 @@ let sq_execute db binds = function
                (fun t -> sq_upper t.sq_name <> sq_upper tname)
                db.sq_tables
        | None -> if not if_exists then raise (Sq_error 1))
-  | Sq_insert (tname, vals) as stmt ->
+  | Sq_insert (tname, cols, rows) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
-      if List.length t.sq_rows >= 16 then raise (Sq_error 13);
-      let row = List.map (sq_resolve binds) vals in
-      t.sq_rows <- t.sq_rows @ [ row ]
+      if List.length t.sq_rows + List.length rows > 16 then
+        raise (Sq_error 13);
+      let idxs =
+        match cols with
+        | None -> List.mapi (fun i _ -> i) t.sq_cols
+        | Some cs ->
+            List.map (fun c -> Option.get (sq_col_index t c)) cs
+      in
+      let new_rows =
+        List.map
+          (fun vals ->
+             let row = Array.make (List.length t.sq_cols) Sq_null in
+             List.iter2
+               (fun i v -> row.(i) <- sq_resolve binds v)
+               idxs vals;
+             Array.to_list row)
+          rows
+      in
+      t.sq_rows <- t.sq_rows @ new_rows
   | Sq_update (tname, sets, where) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in

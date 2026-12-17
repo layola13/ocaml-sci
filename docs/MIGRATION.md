@@ -77,7 +77,7 @@ sqlite3_prepare 与门面 db 句柄打通（单元 4，interp 与 ASM
 sqlite 真引擎最小切片（单元 5，interp 与 ASM 同语义有界：
 每 db 一表（单元 8 起两表）、≤4 列、≤16 行、名 ≤15B、文本/blob ≤31B、
 SQL ≤255B；CREATE TABLE [IF NOT EXISTS]、INSERT INTO t
-VALUES 单行、SELECT *|列名 FROM t、DROP TABLE [IF EXISTS]，
+VALUES 单行（单元 10 起列清单 + 多行）、SELECT *|列名 FROM t、DROP TABLE [IF EXISTS]，
 值 int/real/'text'/NULL/TRUE/FALSE/? 绑定；exec 真执行、
 query_json 产真行 JSON 数组、step_json 逐行 ready=1 至
 ready=0、sqlite3_step SELECT 逐行 ROW=100 后 DONE=101；
@@ -113,6 +113,12 @@ WHERE 条件算子 =/!=/<>/<、<=、>、>=，单条件与 AND
 字节序比，异类按类型序；NULL 或 NaN 任一侧永不命中
 任何算子（含 !=）；OR/BETWEEN/IN/LIKE 等不支持形
 报错 1，WHERE 未知列 prepare 即报错 1）、
+sqlite INSERT 列清单 + 多行 VALUES（单元 10，interp 与 ASM
+同语义：INSERT INTO t [(col, ...)] VALUES (v, ...)[, (v, ...)]，
+列清单可子集/乱序、未列列填 NULL，至多 8 行/语句，? 参数
+按出现顺序跨行绑定；整批原子——任一行坏、列清单未知/重复
+列、arity 不符、超过 8 行均报错 1 且一行不插，批次使表
+超过 16 行报错 13 且一行不插；无列清单旧形保持）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
