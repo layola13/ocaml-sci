@@ -17,4 +17,7 @@ let () =
  check "zadd" (Store.exec ["ZADD";"z";"1.5";"m"] = Resp.Int 1L);
  check "zscore" (Store.exec ["ZSCORE";"z";"m"] = Resp.Bulk (Some "1.5"));
  check "decr" (Store.exec ["DECR";"n"] = Resp.Int 1L);
+ check "expire" (Store.exec ["EXPIRE";"n";"100"] = Resp.Int 1L);
+ check "ttl" (match Store.exec ["TTL";"n"] with Resp.Int n->n>0L&&n<=100L|_->false);
+ check "persist" (Store.exec ["PERSIST";"n"] = Resp.Int 1L);
  print_endline "redis tests OK"

@@ -2,6 +2,7 @@ let hashes:(string,(string,string)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let lists:(string,string list ref)Hashtbl.t=Hashtbl.create 64
 let sets:(string,(string,unit)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let zsets:(string,(string,float)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
+let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
 let exec args = match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
@@ -25,5 +26,8 @@ let exec args = match List.map String.uppercase_ascii args, args with
  | "ZSCORE"::_, _::k::m::_ -> Resp.Bulk (match Hashtbl.find_opt zsets k with Some h->(match Hashtbl.find_opt h m with Some f->Some (Printf.sprintf "%g" f)|None->None)|None->None)
  | "ZREM"::_, _::k::ms -> Resp.Int (Int64.of_int (match Hashtbl.find_opt zsets k with Some h->List.fold_left (fun a m->if Hashtbl.mem h m then (Hashtbl.remove h m;a+1) else a) 0 ms|None->0))
  | "DECR"::_, _::k::_ -> let cur=match Hashtbl.find_opt tbl k with None->0L|Some v->(try Int64.of_string v with _->0L) in let nv=Int64.sub cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv
+ | "EXPIRE"::_, _::k::sec::_ -> if Hashtbl.mem tbl k then (Hashtbl.replace expiry k (Unix.gettimeofday() +. float_of_string sec); Resp.Int 1L) else Resp.Int 0L
+ | "TTL"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t->Resp.Int (Int64.of_float (max 0. (t -. Unix.gettimeofday())))|None->Resp.Int (if Hashtbl.mem tbl k then -1L else -2L))
+ | "PERSIST"::_, _::k::_ -> if Hashtbl.mem expiry k then (Hashtbl.remove expiry k; Resp.Int 1L) else Resp.Int 0L
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"

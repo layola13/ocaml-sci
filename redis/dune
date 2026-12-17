@@ -1,2 +1,2 @@
-(library (name redis) (wrapped false) (modules resp store))
+(library (name redis) (wrapped false) (modules resp store) (libraries unix))
 (executable (name test_redis) (libraries redis) (modules test_redis))
