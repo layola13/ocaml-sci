@@ -22805,7 +22805,127 @@ let test_tui_pty () =
          (Filename.quote sapath))
   else report "tui pty interp" false "main.exe not found"
 
+(* C backend (ruili-c): emit_c -> cc -> run differential spot checks.
+   The generated C is self-contained for the scalar/ptr subset plus
+   the sa_print_bytes/sys_exit/sys_argc/sys_argv builtin externs;
+   anything outside the subset must fail loudly with Emit_error. *)
+let test_emit_c () =
+  let prelude =
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
+     @const OK_MSG = utf8:\"ok\\n\"\n"
+  in
+  let dir = Filename.temp_file "ocaml_sci_c_" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  let run_case name src want_code want_out =
+    (try
+       let m = Compile.load_source ~filename:"<c-test>" src in
+       ignore (Compile.verify m);
+       let cpath = Filename.concat dir (name ^ ".c") in
+       let bpath = Filename.concat dir (name ^ ".bin") in
+       let oc = open_out cpath in
+       output_string oc (Emit_c.emit_c m);
+       close_out oc;
+       let build =
+         Sys.command
+           (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.err"
+              (Filename.quote bpath) (Filename.quote cpath)
+              (Filename.quote cpath))
+       in
+       if build <> 0 then
+         report ("emit_c " ^ name) false "cc failed (see .c.err)"
+       else begin
+         let ic = Unix.open_process_in (Filename.quote bpath ^ " 2>/dev/null") in
+         let buf = Buffer.create 64 in
+         (try
+            while true do
+              Buffer.add_channel buf ic 128
+            done
+          with End_of_file -> ());
+         let status = Unix.close_process_in ic in
+         let code =
+           match status with Unix.WEXITED c -> c | _ -> -1
+         in
+         report ("emit_c " ^ name)
+           (code = want_code && Buffer.contents buf = want_out)
+           (Printf.sprintf "code=%d out=[%s]" code (Buffer.contents buf))
+       end
+     with
+     | Trap.Trap_exn r ->
+         report ("emit_c " ^ name) false ("trap " ^ Trap.name r.Trap.trap)
+     | Emit_c.Emit_error msg ->
+         report ("emit_c " ^ name) false ("emit_error " ^ msg))
+  in
+  run_case "hello"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
+    0 "ok\n";
+  run_case "fib"
+    (prelude
+     ^ "@fib(n: i64) -> i64:\nL_E:\n    small = slt n, 2\n    br small -> L_B, L_R\n\
+        L_B:\n    !small\n    return n\n\
+        L_R:\n    !small\n    n1 = sub n, 1\n    a = call @fib(n1)\n    !n1\n\
+        \    n2 = sub n, 2\n    b = call @fib(n2)\n    !n2\n    !n\n\
+        \    s = add a, b\n    !a\n    !b\n    return s\n\
+        @main() -> i32:\nL_E:\n    r = call @fib(10)\n    ok = eq r, 55\n    !r\n\
+        \    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "mem"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    a = alloc 16\n    b = alloc 16\n\
+        \    store a+0, 41 as i64\n    memset b, 0, 16\n    memcpy b, a, 8\n\
+        \    p = ptr_add b, 0\n    v = load p+0 as i64\n    w = add v, 1\n\
+        \    ok = eq w, 42\n    !a\n    !b\n    !p\n    !v\n    !w\n\
+        \    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "fallible"
+    (prelude
+     ^ "@h() -> i64!:\nL_E:\n    return 9\n\
+        @main() -> i32:\nL_E:\n    r = call @h()\n    v = ? r\n    ok = eq v, 9\n\
+        \    !r\n    !v\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "vtable"
+    (prelude
+     ^ "@const VT = vtable { call = @dbl }\n\
+        @dbl(&self: ptr) -> i64:\nL_E:\n    v = load self+0 as i64\n\
+        \    r = add v, v\n    !v\n    !self\n    return r\n\
+        @main() -> i32:\nL_E:\n    slot = alloc 16\n    store slot+0, 21 as i64\n\
+        \    store slot+8, &VT as ptr\n    fnp = load slot+8 as ptr\n\
+        \    fn = load fnp+0 as ptr\n    cellp = ptr_add slot, 0\n\
+        \    v = call_indirect fn(&cellp)\n    ok = eq v, 42\n\
+        \    !fn\n    !fnp\n    !cellp\n    !v\n    !slot\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "float"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    x = 1.5 as f64\n    y = fadd x, x\n\
+        \    ok = fcmp_eq y, 3.0\n    !x\n    !y\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* unsupported instruction must fail loudly, never silently emit *)
+  let loud =
+    try
+      let m =
+        Compile.load_source ~filename:"<c-test>"
+          "@main() -> i32:\nL_E:\n    $call void asm sideeffect \"nop\", \"\"()$\n    return 0\n"
+      in
+      ignore (Compile.verify m);
+      ignore (Emit_c.emit_c m);
+      false
+    with Emit_c.Emit_error _ -> true
+  in
+  check "emit_c native fails loudly" loud
+
 let () =
+  test_emit_c ();
   test_tui_pty ();
   test_shaped_profile ();
   test_tree_sitter ();
