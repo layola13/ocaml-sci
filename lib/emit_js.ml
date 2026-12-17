@@ -29,6 +29,12 @@
      rounded decimal and hex), [sa_unicode_normalize] (JS
      [String.normalize], panic 1402 on bad form/UTF-8 as in the
      interpreter), the [sa_bytes_buffer_*] byte-buffer family,
+     [sa_fmt_buffer_write_to] (stdout/stderr handles; other writer
+     handles are unknown here and return 2, as the interpreter does
+     for unknown net handles), the [sa_time_*] surface (civil/ISO
+     conversion and field access exact vs the interpreter; now/
+     instant/sleep are wall/monotonic shapes, not absolute values),
+     [sa_std_last_error] (set by the [finish_std] externs),
      [sa_mem_copy]/[sa_mem_free]/[sa_mem_realloc], C
      [malloc]/[free]/[realloc]/[memcpy]/[memmove]/[memset]/[memcmp]/
      [strlen], and [sa_num_*_checked] are provided with interpreter
@@ -719,6 +725,266 @@ function __bytes_buffer_clear(h) {
 function __bytes_buffer_free(h) {
   return __bytes_buffers.delete(Math.trunc(h)) ? 0 : 2;
 }
+let __last_error = 0;
+function __finish(c) { __last_error = c; return c; }
+function __fmt_write_to(h, wh) {
+  const b = __fmt_buffers.get(Math.trunc(h));
+  if (!b) return 2;
+  if (wh === 1 || wh === 2) {
+    const stream = (typeof process !== "undefined")
+      ? (wh === 1 ? process.stdout : process.stderr) : null;
+    if (stream) stream.write(b);
+    else console.log(__decoder.decode(b));
+    return 0;
+  }
+  return 2;
+}
+function __fdiv(a, b) { return Math.floor(a / b); }
+function __fmod(a, b) { return a - Math.floor(a / b) * b; }
+function __civil(ms) {
+  ms = Math.trunc(ms);
+  let days = __fdiv(ms, 86400000);
+  let dayMs = __fmod(ms, 86400000);
+  if (dayMs < 0) { dayMs += 86400000; days -= 1; }
+  const z = days + 719468;
+  const era = __fdiv(z, 146097);
+  const doe = z - era * 146097;
+  const yoe = __fdiv(doe - __fdiv(doe, 1460) + __fdiv(doe, 36524)
+                     - __fdiv(doe, 146096), 365);
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + __fdiv(yoe, 4) - __fdiv(yoe, 100));
+  const mp = __fdiv(5 * doy + 2, 153);
+  const day = doy - __fdiv(153 * mp + 2, 5) + 1;
+  const month = mp < 10 ? mp + 3 : mp - 9;
+  const year = month <= 2 ? y + 1 : y;
+  const hour = __fdiv(dayMs, 3600000);
+  const minute = __fdiv(__fmod(dayMs, 3600000), 60000);
+  const second = __fdiv(__fmod(dayMs, 60000), 1000);
+  const milli = __fmod(dayMs, 1000);
+  return [year, month, day, hour, minute, second, milli, days];
+}
+function __days_from_civil(yIn, mIn, d) {
+  const y = mIn <= 2 ? yIn - 1 : yIn;
+  const era = __fdiv(y, 400);
+  const yoe = y - era * 400;
+  const mp = __fmod(mIn - 3, 12);
+  const doy = __fdiv(153 * mp + 2, 5) + d - 1;
+  const doe = yoe * 365 + __fdiv(yoe, 4) - __fdiv(yoe, 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+function __pad_num(v, width) {
+  const neg = v < 0;
+  const digits = String(Math.abs(v));
+  const cur = digits.length + (neg ? 1 : 0);
+  const zeros = cur < width ? "0".repeat(width - cur) : "";
+  return neg ? "-" + zeros + digits : zeros + digits;
+}
+function __iso_from_ms(ms) {
+  const c = __civil(ms);
+  return __pad_num(c[0], 4) + "-" + __pad_num(c[1], 2) + "-"
+    + __pad_num(c[2], 2) + "T" + __pad_num(c[3], 2) + ":"
+    + __pad_num(c[4], 2) + ":" + __pad_num(c[5], 2) + "."
+    + __pad_num(c[6], 3) + "Z";
+}
+function __parse_iso(s) {
+  const n = s.length;
+  let pos = 0;
+  function take(k) {
+    if (pos + k > n) return null;
+    let v = 0;
+    for (let i = 0; i < k; i++) {
+      const c = s[pos + i];
+      if (c < "0" || c > "9") return null;
+      v = v * 10 + (c.charCodeAt(0) - 48);
+    }
+    pos += k;
+    return v;
+  }
+  function expect(ch) {
+    if (pos < n && s[pos] === ch) { pos++; return true; }
+    return false;
+  }
+  const year = take(4);
+  const month = expect("-") ? take(2) : null;
+  if (year === null || month === null) return null;
+  const day = expect("-") ? take(2) : null;
+  if (day === null) return null;
+  let hour = 0, minute = 0, second = 0, milli = 0, offsetMin = 0;
+  let bad = false;
+  if (pos < n) {
+    const c = s[pos];
+    if (c === "Z" || c === "z" || c === "+" || c === "-") { /* offset next */ }
+    else if (c !== "T" && c !== "t" && c !== " ") bad = true;
+    else {
+      pos++;
+      const h = take(2);
+      if (h !== null && expect(":")) {
+        hour = h;
+        const mi = take(2);
+        if (mi !== null && expect(":")) {
+          minute = mi;
+          const sec = take(2);
+          if (sec !== null) {
+            second = sec;
+            if (pos < n && s[pos] === ".") {
+              pos++;
+              const fstart = pos;
+              while (pos < n && s[pos] >= "0" && s[pos] <= "9") pos++;
+              const flen = pos - fstart;
+              if (flen === 0 || flen > 3) bad = true;
+              else {
+                let f = 0;
+                for (let i = fstart; i < pos; i++)
+                  f = f * 10 + (s[i].charCodeAt(0) - 48);
+                milli = flen === 1 ? f * 100 : flen === 2 ? f * 10 : f;
+              }
+            }
+          } else bad = true;
+        } else bad = true;
+      } else bad = true;
+    }
+  }
+  if (bad) return null;
+  if (pos < n) {
+    const c = s[pos];
+    if (c === "Z" || c === "z") pos++;
+    else if (c === "+" || c === "-") {
+      const neg = c === "-";
+      pos++;
+      const oh = take(2);
+      if (oh !== null && expect(":")) {
+        const om = take(2);
+        if (om !== null && oh <= 23 && om <= 59) {
+          const v = oh * 60 + om;
+          offsetMin = neg ? -v : v;
+        } else bad = true;
+      } else bad = true;
+    } else bad = true;
+    if (bad || pos !== n) return null;
+  }
+  if (month < 1 || month > 12) return null;
+  const leap = __fmod(year, 4) === 0
+    && (__fmod(year, 100) !== 0 || __fmod(year, 400) === 0);
+  const dim = [31, leap ? 29 : 28, 31, 30, 31, 30,
+               31, 31, 30, 31, 30, 31][month - 1];
+  if (day < 1 || day > dim || hour > 23 || minute > 59 || second > 59)
+    return null;
+  const days = __days_from_civil(year, month, day);
+  const total = ((days * 86400 + hour * 3600 + minute * 60 + second) * 1000)
+    + milli;
+  return total - offsetMin * 60000;
+}
+function __time_parse_iso(ptr, len, out) {
+  if (!out) return __finish(1);
+  __store(out, "i64", 0);
+  if (!ptr && len !== 0) return __finish(1);
+  const bytes = __bytes(ptr, len);
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  const ms = __parse_iso(s);
+  if (ms === null) { __store(out, "i64", 0); return __finish(1); }
+  __store(out, "i64", ms);
+  return __finish(0);
+}
+function __time_set_field(ms, field, value) {
+  ms = Math.trunc(ms); value = Math.trunc(value);
+  const c = __civil(ms);
+  let y = c[0], mo = c[1], d = c[2];
+  let tod = c[3] * 3600000 + c[4] * 60000 + c[5] * 1000 + c[6];
+  switch (Math.trunc(field)) {
+    case 0: y = value; break;
+    case 1: {
+      const tm = c[0] * 12 + value;
+      y = __fdiv(tm, 12); mo = __fmod(tm, 12) + 1;
+      break;
+    }
+    case 2: d = value; break;
+    case 3: tod = value * 3600000 + __fmod(tod, 3600000); break;
+    case 4:
+      tod = tod - __fmod(tod, 3600000) + value * 60000 + __fmod(tod, 60000);
+      break;
+    case 5:
+      tod = tod - __fmod(tod, 60000) + value * 1000 + __fmod(tod, 1000);
+      break;
+    case 6: tod = tod - __fmod(tod, 1000) + value; break;
+    default: return ms;
+  }
+  const tm = y * 12 + (mo - 1);
+  const y2 = __fdiv(tm, 12);
+  const m2 = __fmod(tm, 12) + 1;
+  const days = __days_from_civil(y2, m2, 1) + (d - 1);
+  const totalDays = days + __fdiv(tod, 86400000);
+  const todNorm = tod - __fdiv(tod, 86400000) * 86400000;
+  return totalDays * 86400000 + todNorm;
+}
+function __time_format_utc(ms, fmtId) {
+  const c = __civil(ms);
+  const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const wd = weekdays[__fmod(c[7] + 4, 7)];
+  const mon = months[c[1] - 1];
+  const p2 = (v) => __pad_num(v, 2);
+  const p4 = (v) => {
+    const str = String(v);
+    return str.length >= 4 ? str : "0".repeat(4 - str.length) + str;
+  };
+  switch (Math.trunc(fmtId)) {
+    case 0:
+      return wd + " " + mon + " " + p2(c[2]) + " " + p4(c[0]) + " "
+        + p2(c[3]) + ":" + p2(c[4]) + ":" + p2(c[5])
+        + " GMT+0000 (Coordinated Universal Time)";
+    case 1:
+      return wd + " " + mon + " " + p2(c[2]) + " " + p4(c[0]);
+    case 2:
+      return p2(c[3]) + ":" + p2(c[4]) + ":" + p2(c[5])
+        + " GMT+0000 (Coordinated Universal Time)";
+    case 3:
+      return wd + ", " + p2(c[2]) + " " + mon + " " + p4(c[0]) + " "
+        + p2(c[3]) + ":" + p2(c[4]) + ":" + p2(c[5]) + " GMT";
+    default: return "";
+  }
+}
+function __sleep_ms_total(ms) {
+  let remaining = ms;
+  while (remaining > 0) {
+    const chunk = Math.min(remaining, 3600000);
+    try {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, chunk);
+    } catch (e) {
+      const end = performance.now() + chunk;
+      while (performance.now() < end) { /* busy wait fallback */ }
+    }
+    remaining -= chunk;
+  }
+}
+function __time_sleep_ms(v) {
+  if (v < 0 || v > 18446744073709) return __finish(1);
+  __sleep_ms_total(v);
+  return __finish(0);
+}
+function __time_sleep_ns(v) {
+  __sleep_ms_total(__u(v) / 1000000);
+  return __finish(0);
+}
+function __time_utc_now(out) {
+  if (!out) return __finish(1);
+  const nowMs = Date.now();
+  const c = __civil(nowMs);
+  __store(out, "i64", nowMs);
+  __dv.setBigInt64(out + 8, BigInt(nowMs) * 1000000n, true);
+  __store(out + 16, "u16", c[0]);
+  __store(out + 18, "u8", c[1]);
+  __store(out + 19, "u8", c[2]);
+  __store(out + 20, "u8", c[3]);
+  __store(out + 21, "u8", c[4]);
+  __store(out + 22, "u8", c[5]);
+  __store(out + 24, "u16", c[6]);
+  return __finish(0);
+}
+function __time_buffer_free(h) {
+  return __finish(__fmt_buffers.delete(Math.trunc(h)) ? 0 : 2);
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -1122,6 +1388,57 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__bytes_buffer_clear(%s)" (arg 0))
        | "sa_bytes_buffer_free" ->
            assign (Printf.sprintf "__bytes_buffer_free(%s)" (arg 0))
+       | "sa_fmt_buffer_write_to" ->
+           assign
+             (Printf.sprintf "__fmt_write_to(%s, %s)" (arg 0) (arg 1))
+       | "sa_std_last_error" -> assign "__last_error"
+       | "sa_time_instant_ns" ->
+           assign "Math.trunc(performance.now() * 1000000)"
+       | "sa_time_unix_s" -> assign "Math.floor(Date.now() / 1000)"
+       | "sa_time_unix_ms" -> assign "Date.now()"
+       | "sa_time_unix_ns" -> assign "Date.now() * 1000000"
+       | "sa_time_sleep_ns" ->
+           assign (Printf.sprintf "__time_sleep_ns(%s)" (arg 0))
+       | "sa_time_sleep_ms" ->
+           assign (Printf.sprintf "__time_sleep_ms(%s)" (arg 0))
+       | "sa_time_iso_from_unix_ms" ->
+           assign (Printf.sprintf "__fmt_text(__iso_from_ms(%s))" (arg 0))
+       | "sa_time_parse_iso" ->
+           assign
+             (Printf.sprintf "__time_parse_iso(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_time_get_full_year" ->
+           assign (Printf.sprintf "__civil(%s)[0]" (arg 0))
+       | "sa_time_get_month" ->
+           assign (Printf.sprintf "(__civil(%s)[1] - 1)" (arg 0))
+       | "sa_time_get_date" ->
+           assign (Printf.sprintf "__civil(%s)[2]" (arg 0))
+       | "sa_time_get_hours" ->
+           assign (Printf.sprintf "__civil(%s)[3]" (arg 0))
+       | "sa_time_get_minutes" ->
+           assign (Printf.sprintf "__civil(%s)[4]" (arg 0))
+       | "sa_time_get_seconds" ->
+           assign (Printf.sprintf "__civil(%s)[5]" (arg 0))
+       | "sa_time_get_milliseconds" ->
+           assign (Printf.sprintf "__civil(%s)[6]" (arg 0))
+       | "sa_time_get_day" ->
+           assign (Printf.sprintf "__fmod(__civil(%s)[7] + 4, 7)" (arg 0))
+       | "sa_time_set_field" ->
+           assign
+             (Printf.sprintf "__time_set_field(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_time_format_utc" ->
+           assign
+             (Printf.sprintf "__fmt_text(__time_format_utc(%s, %s))" (arg 0)
+                (arg 1))
+       | "sa_time_utc_now" ->
+           assign (Printf.sprintf "__time_utc_now(%s)" (arg 0))
+       | "sa_time_buffer_data" ->
+           assign (Printf.sprintf "__fmt_data(%s)" (arg 0))
+       | "sa_time_buffer_len" ->
+           assign (Printf.sprintf "__fmt_len(%s)" (arg 0))
+       | "sa_time_buffer_free" ->
+           assign (Printf.sprintf "__time_buffer_free(%s)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -1129,7 +1446,8 @@ let call_js ctx dst func args =
                 ("sa-js: unsupported extern '" ^ other
                  ^ "' (js provides print/exit/argv, sa_math_*, sa_fmt_*, \
                     sa_str_*/sa_string_*, sa_parse_float, \
-                    sa_unicode_normalize, sa_bytes_buffer_*, sa_mem_*, \
+                    sa_unicode_normalize, sa_bytes_buffer_*, sa_time_*, \
+                    sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
 (* One instruction -> JS statement(s).  [jump] maps a label to the

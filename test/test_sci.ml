@@ -24074,6 +24074,656 @@ L_E:\n\
              "@emit_h(^h: u64) -> i64:\nL_E:\n    p = call @sa_fmt_buffer_data(h)\n    n = call @sa_fmt_buffer_len(h)\n    call @sa_print_bytes(&p, n)\n    call @sa_print_bytes(&NL, 1)\n    r = call @sa_fmt_buffer_free(^h)\n    !p\n    !n\n    return r\n\
               @emit_i(v: i64) -> i64:\nL_E:\n    h = call @sa_fmt_i64(v, 10)\n    r = call @emit_h(^h)\n    !v\n    return r\n\
               @main() -> i32:\nL_E:\n    b = call @sa_bytes_buffer_new()\n    v = call @sa_bytes_buffer_len(b)\n    r = call @emit_i(v)\n    !r\n    p = call @sa_bytes_buffer_data(b)\n    v = eq p, 0\n    r = call @emit_i(v)\n    !r\n    !p\n    v = call @sa_bytes_buffer_append(b, &HELLO, 5)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_append(b, &WORLD, 6)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_append_byte(b, 33)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_append_byte(b, 321)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_len(b)\n    r = call @emit_i(v)\n    !r\n    p = call @sa_bytes_buffer_data(b)\n    call @sa_print_bytes(&p, 13)\n    call @sa_print_bytes(&NL, 1)\n    !p\n    v = call @sa_bytes_buffer_clear(b)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_len(b)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_append(b, &HELLO, 5)\n    r = call @emit_i(v)\n    !r\n    p = call @sa_bytes_buffer_data(b)\n    call @sa_print_bytes(&p, 5)\n    call @sa_print_bytes(&NL, 1)\n    !p\n    v = call @sa_bytes_buffer_append(999, &HELLO, 5)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_append_byte(999, 65)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_len(999)\n    r = call @emit_i(v)\n    !r\n    p = call @sa_bytes_buffer_data(999)\n    v = eq p, 0\n    r = call @emit_i(v)\n    !r\n    !p\n    v = call @sa_bytes_buffer_clear(999)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_free(999)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_free(b)\n    r = call @emit_i(v)\n    !r\n    v = call @sa_bytes_buffer_free(b)\n    r = call @emit_i(v)\n    !r\n    !b\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n");
+        ("time",
+         "@extern sa_time_iso_from_unix_ms(ms: i64) -> u64\n\
+          @extern sa_time_parse_iso(&iso: ptr, len: u64, &out_ms: ptr) -> i32\n\
+          @extern sa_time_format_utc(ms: i64, fmt: u64) -> u64\n\
+          @extern sa_time_get_full_year(ms: i64) -> i64\n\
+          @extern sa_time_get_month(ms: i64) -> i64\n\
+          @extern sa_time_get_date(ms: i64) -> i64\n\
+          @extern sa_time_get_hours(ms: i64) -> i64\n\
+          @extern sa_time_get_minutes(ms: i64) -> i64\n\
+          @extern sa_time_get_seconds(ms: i64) -> i64\n\
+          @extern sa_time_get_milliseconds(ms: i64) -> i64\n\
+          @extern sa_time_get_day(ms: i64) -> i64\n\
+          @extern sa_time_set_field(ms: i64, field: u64, value: i64) -> i64\n\
+          @extern sa_time_buffer_data(h: u64) -> &ptr\n\
+          @extern sa_time_buffer_len(h: u64) -> u64\n\
+          @extern sa_time_buffer_free(h: u64) -> i32\n\
+          @extern sa_fmt_i64(v: i64, base: i64) -> u64\n\
+          @extern sa_fmt_buffer_write_to(h: u64, wh: u64) -> i32\n\
+          @extern sa_fmt_buffer_free(^buffer: u64) -> i32\n\
+          @extern sa_std_last_error() -> i32\n\
+          @const I0 = utf8:\"2020-01-01\"\n\
+          @const I1 = utf8:\"2020-01-01T00:00:00.123Z\"\n\
+          @const I2 = utf8:\"2020-02-29 12:30:45.5+05:30\"\n\
+          @const I3 = utf8:\"2019-02-29\"\n\
+          @const I4 = utf8:\"2020-13-01\"\n\
+          @const I5 = utf8:\"2020-01-01T24:00:00\"\n\
+          @const I6 = utf8:\"junk\"\n\
+          @const I7 = utf8:\"2020-01-01T00:00:00.1234Z\"\n\
+          @const I8 = utf8:\"2020-01-01+24:00\"\n\
+          @const I9 = utf8:\"0001-01-01\"\n\
+          @const NL = utf8:\"\\n\"\n"
+         ^ prog
+             "@emit_th(^h: u64) -> i64:\n\
+              L_E:\n\
+                  p = call @sa_time_buffer_data(h)\n\
+                  n = call @sa_time_buffer_len(h)\n\
+                  call @sa_print_bytes(&p, n)\n\
+                  call @sa_print_bytes(&NL, 1)\n\
+                  r = call @sa_time_buffer_free(h)\n\
+                  !p\n\
+                  !n\n\
+                  !h\n\
+                  return r\n\
+              @emit_i(v: i64) -> i64:\n\
+              L_E:\n\
+                  h = call @sa_fmt_i64(v, 10)\n\
+                  p = call @sa_time_buffer_data(h)\n\
+                  n = call @sa_time_buffer_len(h)\n\
+                  call @sa_print_bytes(&p, n)\n\
+                  call @sa_print_bytes(&NL, 1)\n\
+                  r = call @sa_time_buffer_free(h)\n\
+                  !p\n\
+                  !n\n\
+                  !h\n\
+                  !v\n\
+                  return r\n\
+              @main() -> i32:\n\
+              L_E:\n\
+                  h = call @sa_time_iso_from_unix_ms(0)\n\
+                  r = call @emit_th(^h)\n\
+                  !r\n\
+                  h = call @sa_time_iso_from_unix_ms(1577836800000)\n\
+                  r = call @emit_th(^h)\n\
+                  !r\n\
+                  h = call @sa_time_iso_from_unix_ms(-1)\n\
+                  r = call @emit_th(^h)\n\
+                  !r\n\
+                  h = call @sa_time_iso_from_unix_ms(4107542400000)\n\
+                  r = call @emit_th(^h)\n\
+                  !r\n\
+                  h = call @sa_time_iso_from_unix_ms(-62198755200000)\n\
+                  r = call @emit_th(^h)\n\
+                  !r\n\
+                  h = call @sa_time_format_utc(0, 0)\n\
+                  r = call @emit_th(^h)\n\
+                  !r\n\
+                  h = call @sa_time_format_utc(0, 1)\n\
+                  r = call @emit_th(^h)\n\
+                  !r\n\
+                  h = call @sa_time_format_utc(0, 2)\n\
+                  r = call @emit_th(^h)\n\
+                  !r\n\
+                  h = call @sa_time_format_utc(0, 3)\n\
+                  r = call @emit_th(^h)\n\
+                  !r\n\
+                  h = call @sa_time_format_utc(0, 9)\n\
+                  r = call @emit_th(^h)\n\
+                  !r\n\
+                  h = call @sa_time_format_utc(-62198755200000, 1)\n\
+                  r = call @emit_th(^h)\n\
+                  !r\n\
+                  h = call @sa_time_format_utc(1577934245000, 3)\n\
+                  r = call @emit_th(^h)\n\
+                  !r\n\
+                  out = alloc 8\n\
+                  np = 0 as ptr\n\
+                  store out+0, 777 as i64\n\
+                  v = call @sa_time_parse_iso(&I0, 10, &out)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = load out+0 as i64\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  store out+0, 777 as i64\n\
+                  v = call @sa_time_parse_iso(&I1, 24, &out)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = load out+0 as i64\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  store out+0, 777 as i64\n\
+                  v = call @sa_time_parse_iso(&I2, 27, &out)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = load out+0 as i64\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  store out+0, 777 as i64\n\
+                  v = call @sa_time_parse_iso(&I3, 10, &out)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = load out+0 as i64\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  store out+0, 777 as i64\n\
+                  v = call @sa_time_parse_iso(&I4, 10, &out)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = load out+0 as i64\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  store out+0, 777 as i64\n\
+                  v = call @sa_time_parse_iso(&I5, 19, &out)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = load out+0 as i64\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  store out+0, 777 as i64\n\
+                  v = call @sa_time_parse_iso(&I6, 4, &out)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = load out+0 as i64\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  store out+0, 777 as i64\n\
+                  v = call @sa_time_parse_iso(&I7, 25, &out)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = load out+0 as i64\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  store out+0, 777 as i64\n\
+                  v = call @sa_time_parse_iso(&I8, 16, &out)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = load out+0 as i64\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  store out+0, 777 as i64\n\
+                  v = call @sa_time_parse_iso(&I9, 10, &out)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = load out+0 as i64\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_parse_iso(&I0, 10, &np)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  store out+0, 777 as i64\n\
+                  v = call @sa_time_parse_iso(&np, 5, &out)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = load out+0 as i64\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_std_last_error()\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_parse_iso(&I0, 10, &out)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_std_last_error()\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_full_year(1577934245678)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_month(1577934245678)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_date(1577934245678)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_hours(1577934245678)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_minutes(1577934245678)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_seconds(1577934245678)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_milliseconds(1577934245678)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_day(1577934245678)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_full_year(-1)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_month(-1)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_date(-1)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_hours(-1)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_minutes(-1)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_seconds(-1)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_milliseconds(-1)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_get_day(-1)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_set_field(1577934245678, 0, 2021)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_set_field(1577934245678, 1, 1)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_set_field(1577934245678, 1, 13)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_set_field(1577934245678, 1, -1)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_set_field(1577934245678, 2, 31)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_set_field(1577934245678, 2, 32)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_set_field(1577934245678, 3, 25)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_set_field(1577934245678, 4, 90)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_set_field(1577934245678, 5, 90)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_set_field(1577934245678, 6, 1500)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_set_field(1577934245678, 9, 5)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  h = call @sa_time_iso_from_unix_ms(0)\n\
+                  v = call @sa_time_buffer_len(h)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  p = call @sa_time_buffer_data(h)\n\
+                  v = load p+0 as u8\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  !p\n\
+                  v = call @sa_time_buffer_free(h)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_buffer_free(h)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_std_last_error()\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_time_buffer_len(h)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  p = call @sa_time_buffer_data(h)\n\
+                  v = eq p, 0\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  !p\n\
+                  !h\n\
+                  h = call @sa_fmt_i64(4242, 10)\n\
+                  v = call @sa_fmt_buffer_write_to(h, 1)\n\
+                  call @sa_print_bytes(&NL, 1)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_fmt_buffer_write_to(h, 2)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_fmt_buffer_write_to(h, 0)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_fmt_buffer_write_to(h, 7)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  v = call @sa_fmt_buffer_write_to(999, 1)\n\
+                  r = call @emit_i(v)\n\
+                  !r\n\
+                  !v\n\
+                  r = call @sa_fmt_buffer_free(^h)\n\
+                  !r\n\
+                  !out\n\
+                  !np\n\
+                  call @sa_print_bytes(&OK_MSG, 3)\n\
+                  return 0\n");
+        (* time_now: wall/monotonic values are shapes only --
+           range/monotonic/bracket verdicts are printed, never
+           absolute values, so interp/node diff stays exact. *)
+        ("time_now",
+         "@extern sa_time_unix_s() -> i64\n\
+          @extern sa_time_unix_ms() -> i64\n\
+          @extern sa_time_unix_ns() -> i64\n\
+          @extern sa_time_instant_ns() -> i64\n\
+          @extern sa_time_sleep_ms(ms: u64) -> i32\n\
+          @extern sa_time_sleep_ns(ns: u64) -> i32\n\
+          @extern sa_time_utc_now(&out: ptr) -> i32\n\
+          @extern sa_std_last_error() -> i32\n\
+          @extern sa_fmt_i64(v: i64, base: i64) -> u64\n\
+          @extern sa_time_buffer_data(h: u64) -> &ptr\n\
+          @extern sa_time_buffer_len(h: u64) -> u64\n\
+          @extern sa_time_buffer_free(h: u64) -> i32\n\
+          @const NL = utf8:\"\\n\"\n"
+         ^ prog
+             "@chk(v: i64, want: i64) -> i64:\n\
+              L_E:\n\
+                  c = eq v, want\n\
+                  br c -> L_Y, L_N\n\
+              L_Y:\n\
+                  !c\n\
+                  return 1\n\
+              L_N:\n\
+                  !c\n\
+                  return 0\n\
+              @emit_i(v: i64) -> i64:\n\
+              L_E:\n\
+                  h = call @sa_fmt_i64(v, 10)\n\
+                  p = call @sa_time_buffer_data(h)\n\
+                  n = call @sa_time_buffer_len(h)\n\
+                  call @sa_print_bytes(&p, n)\n\
+                  call @sa_print_bytes(&NL, 1)\n\
+                  r = call @sa_time_buffer_free(h)\n\
+                  !p\n\
+                  !n\n\
+                  !h\n\
+                  !v\n\
+                  return r\n\
+              @main() -> i32:\n\
+              L_E:\n\
+                  cnt = 0 as i64\n\
+                  buf = alloc 64\n\
+                  np = 0 as ptr\n\
+                  s1 = call @sa_time_unix_s()\n\
+                  ms1 = call @sa_time_unix_ms()\n\
+                  ns1 = call @sa_time_unix_ns()\n\
+                  i1 = call @sa_time_instant_ns()\n\
+                  v = sgt s1, 1700000000\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sgt ms1, 1700000000000\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sgt ns1, 0\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sgt i1, 0\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  q = div ms1, 1000\n\
+                  d = sub q, s1\n\
+                  !q\n\
+                  v = slt d, 3\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sgt d, -3\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  !d\n\
+                  v = call @sa_time_sleep_ms(2)\n\
+                  c = call @chk(v, 0)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = call @sa_time_sleep_ns(1000000)\n\
+                  c = call @chk(v, 0)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  ms2 = call @sa_time_unix_ms()\n\
+                  i2 = call @sa_time_instant_ns()\n\
+                  v = sge ms2, ms1\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sge i2, i1\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  !s1\n\
+                  !ms1\n\
+                  !ns1\n\
+                  !i1\n\
+                  !ms2\n\
+                  !i2\n\
+                  v = call @sa_time_sleep_ms(18446744073710)\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = call @sa_std_last_error()\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = call @sa_time_sleep_ms(0)\n\
+                  c = call @chk(v, 0)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = call @sa_std_last_error()\n\
+                  c = call @chk(v, 0)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  t0 = call @sa_time_unix_ms()\n\
+                  v = call @sa_time_utc_now(&buf)\n\
+                  c = call @chk(v, 0)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  t1 = call @sa_time_unix_ms()\n\
+                  ms = load buf+0 as i64\n\
+                  v = sge ms, t0\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sle ms, t1\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  !t0\n\
+                  !t1\n\
+                  !ms\n\
+                  ns = load buf+8 as i64\n\
+                  v = sgt ns, 0\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  !ns\n\
+                  fv = load buf+16 as u16\n\
+                  v = sge fv, 2020\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sle fv, 2200\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  !fv\n\
+                  fv = load buf+18 as u8\n\
+                  v = sge fv, 1\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sle fv, 12\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  !fv\n\
+                  fv = load buf+19 as u8\n\
+                  v = sge fv, 1\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sle fv, 31\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  !fv\n\
+                  fv = load buf+20 as u8\n\
+                  v = sge fv, 0\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sle fv, 23\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  !fv\n\
+                  fv = load buf+21 as u8\n\
+                  v = sge fv, 0\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sle fv, 59\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  !fv\n\
+                  fv = load buf+22 as u8\n\
+                  v = sge fv, 0\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sle fv, 59\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  !fv\n\
+                  fv = load buf+24 as u16\n\
+                  v = sge fv, 0\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = sle fv, 999\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  !fv\n\
+                  v = call @sa_time_utc_now(&np)\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  v = call @sa_std_last_error()\n\
+                  c = call @chk(v, 1)\n\
+                  cnt = add cnt, c\n\
+                  !c\n\
+                  !v\n\
+                  !buf\n\
+                  !np\n\
+                  r = call @emit_i(cnt)\n\
+                  !r\n\
+                  ok = eq cnt, 34\n\
+                  !cnt\n\
+                  br ok -> L_Y, L_N\n\
+              L_Y:\n\
+                  !ok\n\
+                  call @sa_print_bytes(&OK_MSG, 3)\n\
+                  return 0\n\
+              L_N:\n\
+                  !ok\n\
+                  call @sa_print_bytes(&ERR_MSG, 4)\n\
+                  return 1\n");
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
