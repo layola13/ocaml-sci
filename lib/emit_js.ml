@@ -325,7 +325,29 @@
      len/cap/close/destroy, select taking the first ready
      case with send cases always ready and skipping the
      closed check, a default case storing index -1, and no
-     ready case without a default returning 1073741824);
+     ready case without a default returning 1073741824), and
+     the sync surface ([sa_sync_mutex_new]/[sa_sync_mutex_lock]/
+     [sa_sync_mutex_unlock]/[sa_sync_mutex_try_lock],
+     [sa_sync_rwlock_new]/[sa_sync_rwlock_rlock]/
+     [sa_sync_rwlock_runlock]/[sa_sync_rwlock_lock]/
+     [sa_sync_rwlock_unlock], [sa_sync_once_new]/
+     [sa_sync_once_do], [sa_sync_waitgroup_new]/
+     [sa_sync_waitgroup_add]/[sa_sync_waitgroup_done]/
+     [sa_sync_waitgroup_wait], [sa_sync_destroy]: handles from
+     the shared [next_handle] counter, mutex lock/unlock
+     auto-creating unknown handles and never blocking,
+     try_lock storing a u32 acquired flag, rwlock reader
+     count with -1 for the writer and unknown handles
+     returning 3 without creation, waitgroup counts flooring
+     at 0 with add auto-creating and wait never blocking,
+     once_do marking done before validating the entry so a
+     bad entry returns 2 and still consumes the once, destroy
+     returning 1 for handle 0 and removing the handle from
+     all four tables) and substring search ([sa_mfind_u8]/
+     [sa_mfind_u32]: first index or the haystack length/count
+     when absent, empty needle matching at 0, null haystack
+     or data returning the length/count, negative lengths
+     reading as empty);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -10410,6 +10432,177 @@ function __chan_select(cases, ops, slots, count, hasDefault, unused,
   }
   return 1073741824;
 }
+/* Sync surface (sa_sync_*) and substring search
+   (sa_mfind_u8/u32), mirroring the interpreter's
+   single-threaded semantics.  Handles come from the same
+   shared next_handle counter as channels.  Mutex lock/unlock
+   auto-create unknown handles and always return 0 (locking a
+   locked mutex is a no-op set, never a block); try_lock
+   stores a u32 acquired flag.  Rwlock state is a reader
+   count with -1 for the writer: rlock is a no-op under the
+   writer, runlock a no-op at 0 or under the writer, lock
+   forces -1 even with readers, unlock forces 0, and every
+   op on an unknown handle returns 3 without creating it.
+   Waitgroup counts floor at 0, add auto-creates an unknown
+   handle, done/wait on an unknown handle are no-ops (done
+   does not create), and wait never blocks.  Once_do marks
+   the once done before validating the entry, so a bad entry
+   returns 2 and still consumes the once; an unknown handle
+   returns 3 and an already-done once returns 0 without
+   looking at the entry.  Destroy returns 1 for handle 0
+   (even if an auto-created entry exists for it), removes
+   the handle from all four tables, and returns 3 when no
+   table holds it.  mfind_u8 returns the first index or the
+   haystack length when absent: an empty needle matches at
+   0, a needle longer than the haystack or a null needle
+   returns the haystack length, a null haystack with nonzero
+   length returns that length, and negative lengths read as
+   empty.  mfind_u32 is the same over little-endian u32
+   words with the needle masked to 32 bits; a null data
+   pointer with nonzero count returns the count and a
+   negative count returns itself. */
+const __mutexes = new Map();
+const __rwlocks = new Map();
+const __onces = new Map();
+const __waitgroups = new Map();
+function __sync_mutex_new(out) {
+  const h = __next_handle++;
+  __mutexes.set(h, false);
+  __store(Math.trunc(out), "u64", h);
+  return 0;
+}
+function __sync_mutex_lock(h) {
+  __mutexes.set(Math.trunc(h), true);
+  return 0;
+}
+function __sync_mutex_unlock(h) {
+  __mutexes.set(Math.trunc(h), false);
+  return 0;
+}
+function __sync_mutex_try_lock(h, out) {
+  h = Math.trunc(h);
+  if (__mutexes.get(h)) {
+    __store(Math.trunc(out), "u32", 0);
+    return 0;
+  }
+  __mutexes.set(h, true);
+  __store(Math.trunc(out), "u32", 1);
+  return 0;
+}
+function __sync_rwlock_new(out) {
+  const h = __next_handle++;
+  __rwlocks.set(h, 0);
+  __store(Math.trunc(out), "u64", h);
+  return 0;
+}
+function __sync_rwlock_rlock(h) {
+  h = Math.trunc(h);
+  if (!__rwlocks.has(h)) return 3;
+  const r = __rwlocks.get(h);
+  if (r >= 0) __rwlocks.set(h, r + 1);
+  return 0;
+}
+function __sync_rwlock_runlock(h) {
+  h = Math.trunc(h);
+  if (!__rwlocks.has(h)) return 3;
+  const r = __rwlocks.get(h);
+  if (r > 0) __rwlocks.set(h, r - 1);
+  return 0;
+}
+function __sync_rwlock_lock(h) {
+  h = Math.trunc(h);
+  if (!__rwlocks.has(h)) return 3;
+  __rwlocks.set(h, -1);
+  return 0;
+}
+function __sync_rwlock_unlock(h) {
+  h = Math.trunc(h);
+  if (!__rwlocks.has(h)) return 3;
+  __rwlocks.set(h, 0);
+  return 0;
+}
+function __sync_once_new(out) {
+  const h = __next_handle++;
+  __onces.set(h, false);
+  __store(Math.trunc(out), "u64", h);
+  return 0;
+}
+function __sync_once_do(h, entry, arg) {
+  h = Math.trunc(h);
+  if (!__onces.has(h)) return 3;
+  if (__onces.get(h)) return 0;
+  __onces.set(h, true);
+  const f = __fns[Math.trunc(entry) - 1];
+  if (!f) return 2;
+  f(arg);
+  return 0;
+}
+function __sync_waitgroup_new(out) {
+  const h = __next_handle++;
+  __waitgroups.set(h, 0);
+  __store(Math.trunc(out), "u64", h);
+  return 0;
+}
+function __sync_waitgroup_add(h, delta) {
+  h = Math.trunc(h);
+  const cur = __waitgroups.has(h) ? __waitgroups.get(h) : 0;
+  __waitgroups.set(h, Math.max(0, cur + Math.trunc(delta)));
+  return 0;
+}
+function __sync_waitgroup_done(h) {
+  h = Math.trunc(h);
+  if (__waitgroups.has(h))
+    __waitgroups.set(h, Math.max(0, __waitgroups.get(h) - 1));
+  return 0;
+}
+function __sync_waitgroup_wait(h) { return 0; }
+function __sync_destroy(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 1;
+  if (__mutexes.has(h) || __rwlocks.has(h) || __onces.has(h)
+      || __waitgroups.has(h)) {
+    __mutexes.delete(h);
+    __rwlocks.delete(h);
+    __onces.delete(h);
+    __waitgroups.delete(h);
+    return 0;
+  }
+  return 3;
+}
+function __mfind_u8(hay, hlen, ndl, nlen) {
+  hlen = Math.trunc(hlen);
+  nlen = Math.trunc(nlen);
+  try {
+    if (hlen > 0 && Math.trunc(hay) === 0) return hlen;
+    const h = __bytes(hay, hlen);
+    if (nlen === 0) return 0;
+    if (nlen > h.length) return h.length;
+    if (nlen > 0 && Math.trunc(ndl) === 0) return h.length;
+    const n = __bytes(ndl, nlen);
+    if (n.length === 0) return 0;
+    for (let i = 0; i + n.length <= h.length; i++) {
+      let ok = true;
+      for (let j = 0; j < n.length; j++)
+        if (h[i + j] !== n[j]) { ok = false; break; }
+      if (ok) return i;
+    }
+    return h.length;
+  } catch (e) { return hlen; }
+}
+function __mfind_u32(data, cnt, needle) {
+  cnt = Math.trunc(cnt);
+  needle = Math.trunc(needle) >>> 0;
+  try {
+    if (cnt > 0 && Math.trunc(data) === 0) return cnt;
+    const bytes = __bytes(data, cnt * 4);
+    for (let i = 0; i < cnt; i++) {
+      const w = (bytes[i * 4] | (bytes[i * 4 + 1] << 8)
+        | (bytes[i * 4 + 2] << 16) | (bytes[i * 4 + 3] << 24)) >>> 0;
+      if (w === needle) return i;
+    }
+    return cnt;
+  } catch (e) { return cnt; }
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -12350,6 +12543,52 @@ let call_js ctx dst func args =
                 "__chan_select(%s, %s, %s, %s, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5)
                 (arg 6) (arg 7))
+       | "sa_sync_mutex_new" ->
+           assign (Printf.sprintf "__sync_mutex_new(%s)" (arg 0))
+       | "sa_sync_mutex_lock" ->
+           assign (Printf.sprintf "__sync_mutex_lock(%s)" (arg 0))
+       | "sa_sync_mutex_unlock" ->
+           assign (Printf.sprintf "__sync_mutex_unlock(%s)" (arg 0))
+       | "sa_sync_mutex_try_lock" ->
+           assign
+             (Printf.sprintf "__sync_mutex_try_lock(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_sync_rwlock_new" ->
+           assign (Printf.sprintf "__sync_rwlock_new(%s)" (arg 0))
+       | "sa_sync_rwlock_rlock" ->
+           assign (Printf.sprintf "__sync_rwlock_rlock(%s)" (arg 0))
+       | "sa_sync_rwlock_runlock" ->
+           assign (Printf.sprintf "__sync_rwlock_runlock(%s)" (arg 0))
+       | "sa_sync_rwlock_lock" ->
+           assign (Printf.sprintf "__sync_rwlock_lock(%s)" (arg 0))
+       | "sa_sync_rwlock_unlock" ->
+           assign (Printf.sprintf "__sync_rwlock_unlock(%s)" (arg 0))
+       | "sa_sync_once_new" ->
+           assign (Printf.sprintf "__sync_once_new(%s)" (arg 0))
+       | "sa_sync_once_do" ->
+           assign
+             (Printf.sprintf "__sync_once_do(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_sync_waitgroup_new" ->
+           assign (Printf.sprintf "__sync_waitgroup_new(%s)" (arg 0))
+       | "sa_sync_waitgroup_add" ->
+           assign
+             (Printf.sprintf "__sync_waitgroup_add(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_sync_waitgroup_done" ->
+           assign (Printf.sprintf "__sync_waitgroup_done(%s)" (arg 0))
+       | "sa_sync_waitgroup_wait" ->
+           assign (Printf.sprintf "__sync_waitgroup_wait(%s)" (arg 0))
+       | "sa_sync_destroy" ->
+           assign (Printf.sprintf "__sync_destroy(%s)" (arg 0))
+       | "sa_mfind_u8" ->
+           assign
+             (Printf.sprintf "__mfind_u8(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_mfind_u32" ->
+           assign
+             (Printf.sprintf "__mfind_u32(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -12378,7 +12617,8 @@ let call_js ctx dst func args =
                     sa_aes_gcm_*/sa_bcrypt_*/sa_ecdsa_*/sa_ed25519_*/\
                     sa_x509_*/sa_pem_decode/sa_rsa_*/sa_keyring_*/\
                     sa_growvec_*/sa_assert_eq_i64*/sa_esc_html/\
-                    sa_deno_*/sa_b64dec*/sa_hexdec*/sa_chan_*, \
+                    sa_deno_*/sa_b64dec*/sa_hexdec*/sa_chan_*/\
+                    sa_sync_*/sa_mfind_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
@@ -12404,7 +12644,10 @@ let inst_js ctx jump body =
          (value_js ctx value),
        false)
   | Borrow { dst; src; mut = _ } ->
-      (Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src), false)
+      (* Borrowing an @const (e.g. [vt = &ONCE_VT]) yields the
+         const's address, same as a Reg reference to it. *)
+      (Printf.sprintf "%s = %s;" (reg_name dst) (value_js ctx (Reg src)),
+       false)
   | Move_inst _ | Release _ | Transfer _ -> ("", false)
   | Assign { dst; src } ->
       (Printf.sprintf "%s = %s;" (reg_name dst) (value_js ctx src), false)
