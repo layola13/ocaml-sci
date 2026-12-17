@@ -906,6 +906,44 @@ L_ERR:
     (emit fwd_form = emit fwd_form);
   check "wasm stack forwarding shrinks vs two-use"
     (String.length (emit fwd_form) < String.length (emit two_use_form));
+  (* unit 30 chain forwarding: a -> b -> eq/br, each single-use,
+     emits without set/get through locals; two-use b breaks it *)
+  let chain_form =
+    {|
+@main() -> i32:
+L_ENTRY:
+    a = add 40, 2
+    b = add a, 1
+    ok = eq b, 43
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+  in
+  let chain_two_use =
+    {|
+@main() -> i32:
+L_ENTRY:
+    a = add 40, 2
+    b = add a, 1
+    c = add b, b
+    ok = eq c, 86
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+  in
+  check "wasm chain forwarding shrinks vs two-use"
+    (String.length (emit chain_form)
+     < String.length (emit chain_two_use));
   (* bitcast operand must come from the forwarded slot, not a
      get of the never-written producer local (census 344) *)
   let bitcast_fwd =

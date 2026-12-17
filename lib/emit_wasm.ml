@@ -2463,23 +2463,28 @@ let emit_producer_stack ctx b (inst : instruction) =
 (* emit [consumer] with its operand [dst] supplied by [slot]
    (which pushes the producer value converted to the requested
    wty); false, emitting nothing, when there is no such slot *)
-let emit_consumer_slot ctx b seg_idx is_last consumer dst slot =
+(* unit 30: keep_stack leaves the consumer result on the stack
+   instead of setting its dst local (chain forwarding) *)
+let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
   match consumer.body with
   | Op { dst = c; op; a; b = bop; c = cop; target_ty } ->
+      let cdst = if keep_stack then None else Some c in
       if a = Reg dst then begin
-        emit_op_gen ctx b (Some c) op a (Some (slot b)) bop None cop target_ty;
+        emit_op_gen ctx b cdst op a (Some (slot b)) bop None cop target_ty;
         true
       end
       else if bop = Some (Reg dst) then begin
-        emit_op_gen ctx b (Some c) op a None bop (Some (slot b)) cop target_ty;
+        emit_op_gen ctx b cdst op a None bop (Some (slot b)) cop target_ty;
         true
       end
       else false
   | Load { dst = c; base; offset; ty; _ } when base = dst ->
-      emit_load_gen ctx b (Some c) (Some (slot b)) base offset ty;
+      emit_load_gen ctx b (if keep_stack then None else Some c)
+        (Some (slot b)) base offset ty;
       true
   | Atomic_load { dst = c; base; offset; ty; _ } when base = dst ->
-      emit_load_gen ctx b (Some c) (Some (slot b)) base offset ty;
+      emit_load_gen ctx b (if keep_stack then None else Some c)
+        (Some (slot b)) base offset ty;
       true
   | Store { base; offset; value; ty } ->
       let ty = match ty with Some t -> t | None -> I64 in
@@ -2545,7 +2550,7 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot =
           (match c with
            | Some r ->
                if result_ty = Void then i64_const b 0L;
-               set_reg ctx b r
+               if not keep_stack then set_reg ctx b r
            | None -> if result_ty <> Void then byte b 0x1a);
         true
       end
@@ -2582,7 +2587,9 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot =
                 | Some si -> set_local b si
                 | None -> byte b 0x1a)
            | None -> byte b 0x1a; byte b 0x1a)
-        else (match c with Some r -> set_reg ctx b r | None -> ());
+        else (match c with
+              | Some r -> if not keep_stack then set_reg ctx b r
+              | None -> ());
         true
       end
   | Return (Some (Reg r)) when r = dst ->
@@ -2628,14 +2635,14 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot =
         slot b WI64;
         emit_value_as ctx b off WI64;
         byte b 0x7c;
-        set_reg ctx b c;
+        if not keep_stack then set_reg ctx b c;
         true
       end
       else if off = Reg dst then begin
         emit_reg_as ctx b base WI64;
         slot b WI64;
         byte b 0x7c;
-        set_reg ctx b c;
+        if not keep_stack then set_reg ctx b c;
         true
       end
       else false
@@ -2711,10 +2718,20 @@ let emit_segment ctx b seg_idx uses seg =
       let dst_opt = producer_dst inst.body in
       let j = ref (!i + 1) in
       (match dst_opt with
-       | Some dst when uses_of dst = 1 && not (producer_traps inst) ->
+       | Some dst when uses_of dst = 1 ->
+           (* unit 30: a release that emits no code (float /
+              non-owning) may be skipped even for a trapping
+              producer -- evaluation order is unchanged; an
+              owning release emits validation code and may only
+              be skipped when the producer cannot trap *)
            while !j < n
                  && (match arr.(!j).body with
-                     | Release reg | Move_inst reg -> reg <> dst
+                     | Move_inst reg -> reg <> dst
+                     | Release reg ->
+                         reg <> dst
+                         && (is_float (prim_of_reg ctx reg)
+                             || not (Hashtbl.mem ctx.owning_regs reg)
+                             || not (producer_traps inst))
                      | _ -> false)
            do incr j done
        | _ -> ());
@@ -2745,33 +2762,88 @@ let emit_segment ctx b seg_idx uses seg =
       in
       if fused then i := !j + 1
       else begin
-        (* unit 27 single-use stack forwarding *)
+        (* unit 27 single-use stack forwarding; unit 30 chains
+           it: a consumer whose own dst is single-use forwards
+           into the next consumer in turn (ptr_add -> load -> op),
+           each link emitted at the final consumer's slot so
+           operand order is unchanged *)
+        let eligible r =
+          uses_of r = 1
+          && not (Hashtbl.mem ctx.owning_regs r)
+          && not (Hashtbl.mem ctx.fallible_regs r)
+          && not (Hashtbl.mem ctx.status_index r)
+        in
+        let skip_from idx producer dst =
+          let k = ref idx in
+          while !k < n
+                && (match arr.(!k).body with
+                    | Move_inst reg -> reg <> dst
+                    | Release reg ->
+                        reg <> dst
+                        && (is_float (prim_of_reg ctx reg)
+                            || not (Hashtbl.mem ctx.owning_regs reg)
+                            || not (producer_traps producer))
+                    | _ -> false)
+          do incr k done;
+          !k
+        in
+        let rec chain _producer pdst slot cidx gaps =
+          let consumer = arr.(cidx) in
+          let extended =
+            match producer_dst consumer.body with
+            | Some c when eligible c && producer_stackable ctx consumer ->
+                let probe = Buffer.create 256 in
+                if not (emit_consumer_slot ctx probe seg_idx false
+                          consumer pdst slot true)
+                then None
+                else begin
+                  let k = skip_from (cidx + 1) consumer c in
+                  if k >= n then None
+                  else begin
+                    let slot2 buf w =
+                      ignore (emit_consumer_slot ctx buf seg_idx false
+                                consumer pdst slot true);
+                      emit_convert buf
+                        (wty_of_prim (prim_of_reg ctx c)) w
+                    in
+                    chain consumer c slot2 k ((cidx + 1, k) :: gaps)
+                  end
+                end
+            | _ -> None
+          in
+          match extended with
+          | Some _ -> extended
+          | None ->
+              let scratch = Buffer.create 256 in
+              if emit_consumer_slot ctx scratch seg_idx (cidx = n - 1)
+                   consumer pdst slot false
+              then Some (cidx, scratch, gaps)
+              else None
+        in
         let forwarded =
           match dst_opt, next with
-          | Some dst, Some consumer
-            when uses_of dst = 1
-                 && not (Hashtbl.mem ctx.owning_regs dst)
-                 && not (Hashtbl.mem ctx.fallible_regs dst)
-                 && not (Hashtbl.mem ctx.status_index dst)
-                 && producer_stackable ctx inst ->
+          | Some dst, Some _consumer
+            when eligible dst && producer_stackable ctx inst ->
               let slot buf w =
                 emit_producer_stack ctx buf inst;
                 emit_convert buf (wty_of_prim (prim_of_reg ctx dst)) w
               in
-              (* probe with a scratch buffer first: no slot must
-                 emit nothing *)
-              let scratch = Buffer.create 256 in
-              if emit_consumer_slot ctx scratch seg_idx (!j = n - 1)
-                   consumer dst slot
-              then begin
-                emit_intervening ();
-                Buffer.add_buffer b scratch;
-                true
-              end
-              else false
+              (match chain inst dst slot !j [] with
+               | Some (end_idx, scratch, gaps) ->
+                   emit_intervening ();
+                   List.iter
+                     (fun (lo, hi) ->
+                        for k = lo to hi - 1 do
+                          emit_inst ctx b seg_idx false arr.(k)
+                        done)
+                     (List.rev gaps);
+                   Buffer.add_buffer b scratch;
+                   i := end_idx + 1;
+                   true
+               | None -> false)
           | _ -> false
         in
-        if forwarded then i := !j + 1
+        if forwarded then ()
         else begin
           emit_inst ctx b seg_idx (!i = n - 1) inst;
           incr i
