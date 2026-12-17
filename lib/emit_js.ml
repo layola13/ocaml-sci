@@ -645,7 +645,53 @@
      datagram and negative cap is 6, null receive buffer
      dropping the data but storing the count (and peer
      address), null send/recv out 6 after the
-     transfer, none touching [sa_std_last_error]);
+     transfer, none touching [sa_std_last_error]),
+     the rest of the net tcp family (connect_timeout/
+     connect_timeout_addr/connect_timeout_all, stream
+     peek/read_vectored/write_vectored/send_file,
+     stream/listener try_clone/from_raw_fd/
+     set_nonblocking, and every stream/listener option
+     getter/setter plus take_error, completing
+     [sa_std_net_tcp_*]): the options are the
+     interpreter's own bookkeeping table keyed by the
+     bare handle (setters always 0 and remember the
+     value even for unknown handles, getters store the
+     remembered value or 0 and always return 0, shared
+     across the stream/listener spellings and surviving
+     close; only listener take_error checks the table,
+     stream take_error always stores 0), connect_timeout
+     zeroing the out slot before the port > 65535 (1)
+     and timeout 0 (1) checks, unresolvable hosts 6,
+     unknown address handles 2, and every connect
+     failure (refused or timed out) flattened to 3 with
+     a successful stream left blocking, peek negative
+     cap 6 with the out slot untouched and cap 0
+     storing 0, vectored count 0 storing 0 and
+     returning 1 even for unknown handles, negative
+     counts storing 0, per-iovec single transfers
+     stopping at the first short read and write_all
+     per iovec, send_file null out_sent 1 before
+     anything, unknown stream/file 2 after zeroing,
+     chunked copy from the file offset restoring the
+     file position, from_raw_fd negative 2 and
+     otherwise wrapping unchecked (a real node fd is
+     read/written directly with its logical position
+     linked to any fs entry for it, peek/address
+     queries on it 6 and accept on it 2 for a bad fd
+     and 6 otherwise; a supervisor socket's raw form
+     is a synthetic fd number from 1048576 that
+     [sa_std_fd_as_raw]/[into_raw] hand out and
+     [from_raw_fd]/[sa_std_fd_from_raw]/
+     [sa_std_fs_file_from_raw_fd] rewrap onto the same
+     socket, [sa_std_fd_dup]/[dup_raw] duplicating it
+     into an fs handle backed by the supervisor),
+     set_nonblocking real on supervisor sockets and
+     raw fds alike (a nonblocking accept/read with
+     nothing ready is 6, and try_clone shares the
+     flag), try_clone duplicating the socket, none of
+     the family touching [sa_std_last_error];
+     without python3 connect_timeout reports 3 and
+     supervisor-socket operations 6);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -1984,6 +2030,7 @@ function __fs_file_close(h) {
   if (!e) return 2;
   __fs_files.delete(Math.trunc(h));
   if (e.proc) { __proc_stream_close_entry(e); return 0; }
+  if (e.netId !== undefined) { __net_cmd("close " + e.netId); return 0; }
   __fd_pos.delete(e.fd);
   try { __fs_need().closeSync(e.fd); } catch (err) {}
   return 0;
@@ -1992,6 +2039,16 @@ function __fs_file_read(h, ptr, cap) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
   if (e.proc) return __proc_stream_read(e, ptr, cap, -1, false);
+  if (e.netId !== undefined) {
+    cap = Math.trunc(cap);
+    if (cap <= 0) return 0;
+    const data = __net_entry_read(e.netId, cap);
+    if (data === null) return 6;
+    if (data.length > 0) {
+      try { __mem.set(data, Math.trunc(ptr)); } catch (err) { return 6; }
+    }
+    return 0;
+  }
   cap = Math.trunc(cap);
   if (cap <= 0) return 0;
   try {
@@ -2005,6 +2062,22 @@ function __fs_file_read_exact(h, ptr, len) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
   if (e.proc) return __proc_stream_read_exact(e, ptr, len);
+  if (e.netId !== undefined) {
+    len = Math.trunc(len);
+    if (len < 0) return 6;
+    const buf = Buffer.alloc(len);
+    let got = 0;
+    while (got < len) {
+      const data = __net_entry_read(e.netId, len - got);
+      if (data === null || data.length === 0) return 6;
+      buf.set(data, got);
+      got += data.length;
+    }
+    if (len > 0) {
+      try { __mem.set(buf, Math.trunc(ptr)); } catch (err) { return 6; }
+    }
+    return 0;
+  }
   len = Math.trunc(len);
   if (len < 0) return 6;
   try {
@@ -2024,6 +2097,13 @@ function __fs_file_write(h, ptr, len) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
   if (e.proc) return __proc_stream_write(e, ptr, len, -1, false);
+  if (e.netId !== undefined) {
+    len = Math.trunc(len);
+    if (len < 0) return 6;
+    let data;
+    try { data = __bytes(ptr, len); } catch (err) { return 6; }
+    return __net_entry_write_all(e.netId, data) === null ? 6 : 0;
+  }
   len = Math.trunc(len);
   if (len < 0) return 6;
   try {
@@ -2043,7 +2123,7 @@ function __fs_file_write(h, ptr, len) {
 function __fs_file_sync(h) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
-  if (e.proc) return 6;
+  if (e.proc || e.netId !== undefined) return 6;
   try { __fs_need().fsyncSync(e.fd); return 0; } catch (err) { return 6; }
 }
 function __fs_file_truncate(h, size) {
@@ -2056,7 +2136,7 @@ function __fs_file_truncate(h, size) {
 function __fs_file_seek(h, whence, offset) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
-  if (e.proc) {
+  if (e.proc || e.netId !== undefined) {
     whence = Math.trunc(whence);
     return whence >= 0 && whence <= 2 ? 6 : 1;
   }
@@ -2727,7 +2807,12 @@ function __std_fs_file_from_raw_fd(fdnum, out) {
   fdnum = Math.trunc(fdnum);
   if (fdnum < 0) return 1;
   const h = __fs_next++;
-  __fs_files.set(h, { fd: fdnum, path: "", pos: 0, append: false, raw: true });
+  if (__net_synth.has(fdnum)) {
+    __fs_files.set(h, { fd: fdnum, netId: __net_synth.get(fdnum),
+                        path: "", pos: 0, append: false });
+  } else {
+    __fs_files.set(h, { fd: fdnum, path: "", pos: 0, append: false, raw: true });
+  }
   __store(out, "u64", h);
   return 0;
 }
@@ -2735,6 +2820,20 @@ function __std_fs_file_read(h, ptr, cap, out) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
   if (e.proc) return __proc_stream_read(e, ptr, cap, out, true);
+  if (e.netId !== undefined) {
+    cap = Math.trunc(cap);
+    let n = 0;
+    if (cap > 0) {
+      const data = __net_entry_read(e.netId, cap);
+      if (data === null) return 6;
+      n = data.length;
+      if (n > 0) {
+        try { __mem.set(data, Math.trunc(ptr)); } catch (err) { return 6; }
+      }
+    }
+    if (out >= 0) __store(out, "u64", n);
+    return 0;
+  }
   cap = Math.trunc(cap);
   try {
     let n = 0;
@@ -2750,7 +2849,7 @@ function __std_fs_file_read(h, ptr, cap, out) {
 function __std_fs_file_read_at(h, ptr, cap, offset, out) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
-  if (e.proc) return 6;
+  if (e.proc || e.netId !== undefined) return 6;
   cap = Math.trunc(cap); offset = Math.trunc(offset);
   /* Interpreter lseeks to offset first (negative fails 6, position
      untouched), reads, restores. */
@@ -2769,7 +2868,7 @@ function __std_fs_file_read_at(h, ptr, cap, offset, out) {
 function __std_fs_file_read_exact_at(h, ptr, len, offset) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
-  if (e.proc) return 6;
+  if (e.proc || e.netId !== undefined) return 6;
   len = Math.trunc(len); offset = Math.trunc(offset);
   if (offset < 0) return 6;
   if (len < 0) { e.pos = offset; return 6; }
@@ -2789,6 +2888,18 @@ function __std_fs_file_write(h, ptr, len, out) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
   if (e.proc) return __proc_stream_write(e, ptr, len, out, true);
+  if (e.netId !== undefined) {
+    len = Math.trunc(len);
+    let n = 0;
+    if (len > 0) {
+      let data;
+      try { data = __bytes(ptr, len); } catch (err) { return 6; }
+      n = __net_entry_write(e.netId, data);
+      if (n === null) return 6;
+    }
+    if (out >= 0) __store(out, "u64", n);
+    return 0;
+  }
   len = Math.trunc(len);
   try {
     let n = 0;
@@ -2806,7 +2917,7 @@ function __std_fs_file_write(h, ptr, len, out) {
 function __std_fs_file_write_at(h, ptr, len, offset, out) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
-  if (e.proc) return 6;
+  if (e.proc || e.netId !== undefined) return 6;
   len = Math.trunc(len); offset = Math.trunc(offset);
   if (offset < 0) return 6;
   try {
@@ -2822,7 +2933,7 @@ function __std_fs_file_write_at(h, ptr, len, offset, out) {
 function __std_fs_file_write_all_at(h, ptr, len, offset) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
-  if (e.proc) return 6;
+  if (e.proc || e.netId !== undefined) return 6;
   len = Math.trunc(len); offset = Math.trunc(offset);
   if (offset < 0) return 6;
   let sent = 0;
@@ -2842,7 +2953,7 @@ function __std_fs_file_write_all_at(h, ptr, len, offset) {
 function __std_fs_file_seek(h, whence, offset, out) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
-  if (e.proc) {
+  if (e.proc || e.netId !== undefined) {
     whence = Math.trunc(whence);
     return whence >= 0 && whence <= 2 ? 6 : 1;
   }
@@ -2877,13 +2988,13 @@ function __std_close(h) {
   if (__net_streams.has(h)) {
     const id = __net_streams.get(h);
     __net_streams.delete(h);
-    __net_cmd("close " + id);
+    __net_entry_close(id);
     return 0;
   }
   if (__net_listeners.has(h)) {
     const id = __net_listeners.get(h);
     __net_listeners.delete(h);
-    __net_cmd("close " + id);
+    __net_entry_close(id);
     return 0;
   }
   if (__net_udps.has(h)) {
@@ -2896,6 +3007,8 @@ function __std_close(h) {
   if (e) {
     __fs_files.delete(h);
     if (e.proc) { __proc_stream_close_entry(e); return 0; }
+    if (e.netId !== undefined) { __net_cmd("close " + e.netId); return 0; }
+    __fd_pos.delete(e.fd);
     try { __fs_need().closeSync(e.fd); } catch (err) {}
     return 0;
   }
@@ -11406,8 +11519,11 @@ function __dup_fd(fd) {
   catch (e) { return -1; }
 }
 function __entry_for_fd(fd) {
-  for (const e of __fs_files.values()) if (e.fd === fd) return e;
-  return null;
+  /* latest entry wins: an fd number can be reused after
+     an earlier entry's fd was closed under it */
+  let found = null;
+  for (const e of __fs_files.values()) if (e.fd === fd) found = e;
+  return found;
 }
 function __alloc_fd_entry(fd, src) {
   const h = __fs_next++;
@@ -11437,6 +11553,16 @@ function __fd_dup_raw(fdnum, out) {
   fdnum = Math.trunc(fdnum);
   __store(Math.trunc(out), "u64", 0);
   if (fdnum < 0) return 2;
+  if (__net_synth.has(fdnum)) {
+    const resp = __net_cmd("dup " + __net_synth.get(fdnum));
+    if (!resp || !resp.startsWith("ok ")) return 6;
+    const id2 = parseInt(resp.split(" ")[1], 10);
+    const h = __fs_next++;
+    __fs_files.set(h, { fd: __net_synth_fd(id2), netId: id2,
+                        path: "", pos: 0, append: false });
+    __store(Math.trunc(out), "u64", h);
+    return 0;
+  }
   if (__pidfds.has(fdnum) || __procs.has(fdnum)) {
     const ph = __pidfds.has(fdnum) ? __pidfds.get(fdnum) : fdnum;
     const pf = __fs_next++;
@@ -11454,6 +11580,13 @@ function __fd_from_raw(fdnum, out) {
   fdnum = Math.trunc(fdnum);
   __store(Math.trunc(out), "u64", 0);
   if (fdnum < 0) return 2;
+  if (__net_synth.has(fdnum)) {
+    const h = __fs_next++;
+    __fs_files.set(h, { fd: fdnum, netId: __net_synth.get(fdnum),
+                        path: "", pos: 0, append: false });
+    __store(Math.trunc(out), "u64", h);
+    return 0;
+  }
   const h = __alloc_fd_entry(fdnum, __entry_for_fd(fdnum));
   if (__pidfds.has(fdnum)) __pidfds.set(h, __pidfds.get(fdnum));
   else if (__procs.has(fdnum)) __pidfds.set(h, fdnum);
@@ -11468,17 +11601,41 @@ function __fd_raw_common(h, out, remove) {
     return 0;
   }
   const e = __fs_files.get(h);
-  if (!e) return 2;
-  if (remove) {
-    __fs_files.delete(h);
-    __fd_pos.set(e.fd, { pos: e.pos });
+  if (e) {
+    if (remove) {
+      __fs_files.delete(h);
+      __net_streams.delete(h);
+      __net_listeners.delete(h);
+      __net_udps.delete(h);
+      if (e.netId === undefined) __fd_pos.set(e.fd, { pos: e.pos });
+    }
+    __store(Math.trunc(out), "i32", e.fd);
+    return 0;
   }
-  __store(Math.trunc(out), "i32", e.fd);
-  return 0;
+  for (const table of [__net_streams, __net_listeners, __net_udps]) {
+    if (table.has(h)) {
+      const entry = table.get(h);
+      if (remove) {
+        __fs_files.delete(h);
+        __net_streams.delete(h);
+        __net_listeners.delete(h);
+        __net_udps.delete(h);
+      }
+      __store(Math.trunc(out), "i32",
+              typeof entry === "number"
+                ? __net_synth_fd(entry) : entry.raw);
+      return 0;
+    }
+  }
+  return 2;
 }
 function __fd_close_raw(fdnum) {
   fdnum = Math.trunc(fdnum);
   if (fdnum < 0) return 1;
+  if (__net_synth.has(fdnum)) {
+    __net_cmd("close " + __net_synth.get(fdnum));
+    return 0;
+  }
   __fd_pos.delete(fdnum);
   const fs = __node_fs();
   if (fs) { try { fs.closeSync(fdnum); } catch (e) {} }
@@ -11493,7 +11650,38 @@ function __fd_is_terminal(h, out) {
 function __fd_dup(h, out) {
   __store(Math.trunc(out), "u64", 0);
   const e = __fs_files.get(Math.trunc(h));
-  if (!e) return 2;
+  if (!e) {
+    for (const table of [__net_streams, __net_listeners, __net_udps]) {
+      if (table.has(Math.trunc(h))) {
+        const entry = table.get(Math.trunc(h));
+        if (typeof entry === "number") {
+          const resp = __net_cmd("dup " + entry);
+          if (!resp || !resp.startsWith("ok ")) return 6;
+          const id2 = parseInt(resp.split(" ")[1], 10);
+          const h2 = __fs_next++;
+          __fs_files.set(h2, { fd: __net_synth_fd(id2), netId: id2,
+                               path: "", pos: 0, append: false });
+          __store(Math.trunc(out), "u64", h2);
+          return 0;
+        }
+        const fd2 = __dup_fd(entry.raw);
+        if (fd2 < 0) return 6;
+        __store(Math.trunc(out), "u64", __alloc_fd_entry(fd2, null));
+        return 0;
+      }
+    }
+    return 2;
+  }
+  if (e.netId !== undefined) {
+    const resp = __net_cmd("dup " + e.netId);
+    if (!resp || !resp.startsWith("ok ")) return 6;
+    const id2 = parseInt(resp.split(" ")[1], 10);
+    const h2 = __fs_next++;
+    __fs_files.set(h2, { fd: __net_synth_fd(id2), netId: id2,
+                         path: "", pos: 0, append: false });
+    __store(Math.trunc(out), "u64", h2);
+    return 0;
+  }
   if (e.proc) {
     if (__proc_stream_dead(e)) return 6;
     __store(Math.trunc(out), "u64",
@@ -13490,7 +13678,7 @@ const __net_listeners = new Map();
 const __net_streams = new Map();
 const __net_udps = new Map();
 const __NET_HELPER = [
-  "import base64,errno,os,socket",
+  "import base64,errno,os,select,socket",
   "def send(s):",
   "    data=(s+'\\n').encode()",
   "    while data:",
@@ -13520,6 +13708,8 @@ const __NET_HELPER = [
   "        break",
   "    cmd=parts[0]",
   "    try:",
+  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecv','addr','peek','nonblock','dup') and int(parts[1]) not in socks:",
+  "            raise OSError(9,'bad id')",
   "        if cmd=='listen' or cmd=='connect':",
   "            fam=socket.AF_INET6 if parts[1]=='6' else socket.AF_INET",
   "            ip=unb64(parts[2]).decode()",
@@ -13580,6 +13770,38 @@ const __NET_HELPER = [
   "            s=socks[int(parts[1])]",
   "            sa=s.getpeername() if parts[2]=='1' else s.getsockname()",
   "            send('ok '+addr_of(sa))",
+  "        elif cmd=='peek':",
+  "            data=socks[int(parts[1])].recv(int(parts[2]),socket.MSG_PEEK)",
+  "            send('ok %d %s'%(len(data),b64(data)))",
+  "        elif cmd=='nonblock':",
+  "            socks[int(parts[1])].setblocking(parts[2]=='0')",
+  "            send('ok')",
+  "        elif cmd=='dup':",
+  "            send('ok %d'%alloc(socks[int(parts[1])].dup()))",
+  "        elif cmd=='connect_timeout':",
+  "            fam=socket.AF_INET6 if parts[1]=='6' else socket.AF_INET",
+  "            ip=unb64(parts[2]).decode()",
+  "            port=int(parts[3]); scope=int(parts[4]); tns=int(parts[5])",
+  "            addr=(ip,port,0,scope) if fam==socket.AF_INET6 else (ip,port)",
+  "            s=socket.socket(fam,socket.SOCK_STREAM)",
+  "            ok=False",
+  "            try:",
+  "                s.setblocking(False)",
+  "                err=s.connect_ex(addr)",
+  "                if err==0:",
+  "                    ok=True",
+  "                elif err in (errno.EINPROGRESS,errno.EALREADY,errno.EWOULDBLOCK):",
+  "                    t=tns/1000000000.0 if tns>0 else 0.0",
+  "                    _r,w,_x=select.select([],[s],[],t)",
+  "                    ok=bool(w) and s.getsockopt(socket.SOL_SOCKET,socket.SO_ERROR)==0",
+  "            except Exception:",
+  "                ok=False",
+  "            if ok:",
+  "                s.setblocking(True)",
+  "                send('ok %d'%alloc(s))",
+  "            else:",
+  "                s.close()",
+  "                send('fail')",
   "        elif cmd=='close':",
   "            s=socks.pop(int(parts[1]),None)",
   "            if s is not None:",
@@ -13704,6 +13926,17 @@ function __net_tcp_accept(lh, out, addrOut) {
   }
   const id = __net_listeners.get(Math.trunc(lh));
   if (id === undefined) return 2;
+  if (typeof id !== "number") {
+    /* raw fd listener: accept on a bad fd is EBADF (2),
+       on a non-socket ENOTSOCK (6); a socket fd owned by
+       node cannot be accepted synchronously (6) */
+    const fs = __node_fs();
+    if (fs) {
+      try { fs.fstatSync(id.raw); }
+      catch (e) { return e && e.code === "EBADF" ? 2 : 6; }
+    }
+    return 6;
+  }
   const resp = __net_cmd("accept " + id);
   if (!resp || !resp.startsWith("ok ")) return __net_err_resp(resp);
   const parts = resp.split(" ");
@@ -13723,6 +13956,7 @@ function __net_tcp_addr(table, h, out, which) {
   __store(out, "u64", 0);
   const id = table.get(Math.trunc(h));
   if (id === undefined) return 2;
+  if (typeof id !== "number") return 6;
   const resp = __net_cmd("addr " + id + " " + which);
   if (!resp || !resp.startsWith("ok ")) return 6;
   const parts = resp.split(" ");
@@ -13741,16 +13975,14 @@ function __net_tcp_read(sh, buf, cap, out) {
     __store(out, "u64", 0);
     return 0;
   }
-  const resp = __net_cmd("read " + id + " " + cap);
-  if (!resp || !resp.startsWith("ok ")) return 6;
-  const parts = resp.split(" ");
-  const data = Buffer.from(parts[2] || "", "base64");
+  const data = __net_entry_read(id, cap);
+  if (data === null) return 6;
   buf = Math.trunc(buf);
   if (buf !== 0 && data.length > 0) {
     try { __mem.set(data, buf); } catch (e) { return 6; }
   }
   if (out === 0) return 6;
-  __store(out, "u64", parseInt(parts[1], 10));
+  __store(out, "u64", data.length);
   return 0;
 }
 function __net_tcp_write(sh, buf, len, out) {
@@ -13768,10 +14000,10 @@ function __net_tcp_write(sh, buf, len, out) {
   if (buf === 0) return 6;
   let data;
   try { data = __bytes(buf, len); } catch (e) { return 6; }
-  const resp = __net_cmd("write " + id + " " + __pty_b64(data));
-  if (!resp || !resp.startsWith("ok ")) return 6;
+  const n = __net_entry_write(id, data);
+  if (n === null) return 6;
   if (out === 0) return 6;
-  __store(out, "u64", parseInt(resp.split(" ")[1], 10));
+  __store(out, "u64", n);
   return 0;
 }
 
@@ -13963,6 +14195,396 @@ function __net_udp_recv_from(sh, buf, cap, out, addrOut) {
   __store(addrOut, "u64", ah);
   return 0;
 }
+/* Net tcp step3: the rest of sa_std_net_tcp_* (connect
+   timeout forms, peek, vectored read/write, send_file,
+   try_clone, from_raw_fd, set_nonblocking and every
+   option getter/setter plus take_error), mirroring the
+   interpreter.  The options are its bookkeeping table
+   keyed by the bare handle: setters always return 0 and
+   remember the value even for unknown handles, getters
+   store the remembered value or 0 and always return 0,
+   the stream/listener spellings share keys, and entries
+   survive close; listener take_error alone checks the
+   listener table (unknown 2, slot untouched) while
+   stream take_error always stores 0.  connect_timeout
+   zeroes the out slot before the port > 65535 (1) and
+   timeout 0 (1) checks, an unresolvable host is 6, an
+   unknown address handle 2, and every connect failure
+   (refused or timed out, negative timeout polling
+   once) is flattened to 3; a successful stream is left
+   blocking.  peek with a negative cap is 6 with the
+   out slot untouched, cap 0 stores 0, a null buffer
+   drops the peeked bytes and a null out is 6 after the
+   peek.  Vectored count 0 stores 0 and returns 1 even
+   for unknown handles (a null out there throws),
+   negative counts store 0 and return 0, reads are one
+   transfer per iovec stopping at the first short read,
+   writes write_all per iovec, a null iovec buffer
+   drops read data but fails a write with 6 after the
+   earlier iovecs went out.  send_file with a null
+   out_sent is 1 before anything, unknown stream/file
+   is 2 after zeroing out_sent and storing the offset,
+   the copy runs in chunks from the file offset
+   without moving the file position, EOF ends it
+   short, a negative offset is 1 and a nonpositive
+   count succeeds sending 0.  from_raw_fd wraps
+   unchecked (negative 2): a real node fd is read and
+   written directly, its logical position linked to
+   any fs entry for the same fd, peek/address queries
+   on it are 6 and accept on it is 2 for a bad fd and
+   6 otherwise; a supervisor socket's raw form is a
+   synthetic fd number from 1048576, handed out by
+   sa_std_fd_as_raw/into_raw and rewrapped by
+   from_raw_fd (and the fd/fs from_raw forms) onto the
+   same socket, with sa_std_fd_dup/dup_raw duplicating
+   it into a supervisor-backed fs handle.
+   set_nonblocking is real (a nonblocking accept/read
+   with nothing ready is 6, try_clone shares the flag)
+   and try_clone duplicates the socket; none of the
+   family touches sa_std_last_error.  Without python3
+   connect_timeout reports 3 and supervisor-socket
+   operations 6 where the interpreter would succeed. */
+const __net_opts = new Map();
+const __net_synth = new Map();
+const __net_synth_by_id = new Map();
+let __net_synth_next = 1048576;
+function __net_synth_fd(id) {
+  let fd = __net_synth_by_id.get(id);
+  if (fd === undefined) {
+    fd = __net_synth_next++;
+    __net_synth.set(fd, id);
+    __net_synth_by_id.set(id, fd);
+  }
+  return fd;
+}
+function __net_opt_set(h, key, v) {
+  h = Math.trunc(h);
+  let m = __net_opts.get(h);
+  if (!m) { m = new Map(); __net_opts.set(h, m); }
+  m.set(key, Math.trunc(v));
+  return 0;
+}
+function __net_opt_get(h, key, out) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  const m = __net_opts.get(Math.trunc(h));
+  __store(out, "u64", m && m.has(key) ? m.get(key) : 0);
+  return 0;
+}
+function __net_listener_take_error(lh, out) {
+  if (!__net_listeners.has(Math.trunc(lh))) return 2;
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  return 0;
+}
+function __net_stream_take_error(sh, out) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  return 0;
+}
+function __net_entry_close(entry) {
+  if (typeof entry === "number") { __net_cmd("close " + entry); return; }
+  __fd_pos.delete(entry.raw);
+  const fs = __node_fs();
+  if (fs) { try { fs.closeSync(entry.raw); } catch (e) {} }
+}
+function __net_entry_read(entry, cap) {
+  if (typeof entry === "number") {
+    const resp = __net_cmd("read " + entry + " " + cap);
+    if (!resp || !resp.startsWith("ok ")) return null;
+    return Buffer.from(resp.split(" ")[2] || "", "base64");
+  }
+  const fs = __node_fs();
+  if (!fs) return null;
+  try {
+    const buf = Buffer.alloc(cap);
+    const n = fs.readSync(entry.raw, buf, 0, cap,
+                          entry.isFile ? entry.posRef.pos : null);
+    if (entry.isFile && n > 0) entry.posRef.pos += n;
+    return buf.subarray(0, n);
+  } catch (e) { return null; }
+}
+function __net_entry_write(entry, data) {
+  if (typeof entry === "number") {
+    const resp = __net_cmd("write " + entry + " " + __pty_b64(data));
+    if (!resp || !resp.startsWith("ok ")) return null;
+    return parseInt(resp.split(" ")[1], 10);
+  }
+  const fs = __node_fs();
+  if (!fs) return null;
+  try {
+    const n = fs.writeSync(entry.raw, data, 0, data.length,
+                           entry.isFile && !entry.append
+                             ? entry.posRef.pos : null);
+    if (entry.isFile && n > 0) entry.posRef.pos += n;
+    return n;
+  } catch (e) { return null; }
+}
+function __net_entry_write_all(entry, data) {
+  let sent = 0;
+  while (sent < data.length) {
+    const n = __net_entry_write(entry, data.subarray(sent));
+    if (n === null || n <= 0) return null;
+    sent += n;
+  }
+  return sent;
+}
+function __net_connect_timeout_na(na, timeoutNs, out) {
+  const wire = __net_na_wire(na);
+  if (wire === null) return 3;
+  const resp = __net_cmd("connect_timeout " + wire + " "
+                         + Math.trunc(timeoutNs));
+  if (!resp || !resp.startsWith("ok ")) return 3;
+  const h = __fs_next++;
+  __net_streams.set(h, parseInt(resp.split(" ")[1], 10));
+  __store(out, "u64", h);
+  return 0;
+}
+function __net_tcp_connect_timeout(hostPtr, hostLen, port, timeoutNs, out) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  port = Math.trunc(port);
+  if (port > 65535) return 1;
+  if (Math.trunc(timeoutNs) === 0) return 1;
+  hostPtr = Math.trunc(hostPtr);
+  hostLen = Math.trunc(hostLen);
+  let hostBytes;
+  if (hostLen <= 0) hostBytes = new Uint8Array(0);
+  else {
+    if (hostPtr === 0) return 6;
+    try { hostBytes = __bytes(hostPtr, hostLen); }
+    catch (e) { return 6; }
+  }
+  const na = __net_resolve(hostBytes, port);
+  if (!na) return 6;
+  return __net_connect_timeout_na(na, timeoutNs, out);
+}
+function __net_tcp_connect_timeout_addr(ah, timeoutNs, out) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  if (Math.trunc(timeoutNs) === 0) return 1;
+  const na = __net_addrs.get(Math.trunc(ah));
+  if (!na) return 2;
+  return __net_connect_timeout_na(na, timeoutNs, out);
+}
+function __net_tcp_peek(sh, buf, cap, out) {
+  const entry = __net_streams.get(Math.trunc(sh));
+  if (entry === undefined) return 2;
+  cap = Math.trunc(cap);
+  out = Math.trunc(out);
+  if (cap < 0) return 6;
+  if (cap === 0) {
+    if (out === 0) return 6;
+    __store(out, "u64", 0);
+    return 0;
+  }
+  if (typeof entry !== "number") return 6;
+  const resp = __net_cmd("peek " + entry + " " + cap);
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  const parts = resp.split(" ");
+  const data = Buffer.from(parts[2] || "", "base64");
+  buf = Math.trunc(buf);
+  if (buf !== 0 && data.length > 0) {
+    try { __mem.set(data, buf); } catch (e) { return 6; }
+  }
+  if (out === 0) return 6;
+  __store(out, "u64", parseInt(parts[1], 10));
+  return 0;
+}
+function __net_tcp_read_vectored(sh, iovs, count, out) {
+  count = Math.trunc(count);
+  out = Math.trunc(out);
+  if (count === 0) {
+    if (out === 0) throw new Error("sa-js: store to non-pointer");
+    __store(out, "u64", 0);
+    return 1;
+  }
+  const entry = __net_streams.get(Math.trunc(sh));
+  if (entry === undefined) return 2;
+  if (count < 0) {
+    if (out === 0) return 6;
+    __store(out, "u64", 0);
+    return 0;
+  }
+  iovs = Math.trunc(iovs);
+  if (iovs === 0) return 6;
+  let total = 0;
+  for (let i = 0; i < count; i++) {
+    let buf, blen;
+    try {
+      buf = Math.trunc(__load(iovs + i * 16, "ptr"));
+      blen = Math.trunc(__load(iovs + i * 16 + 8, "i64"));
+    } catch (e) { return 6; }
+    if (blen <= 0) continue;
+    const data = __net_entry_read(entry, blen);
+    if (data === null) return 6;
+    if (buf !== 0 && data.length > 0) {
+      try { __mem.set(data, buf); } catch (e) { return 6; }
+    }
+    total += data.length;
+    if (data.length < blen) break;
+  }
+  if (out === 0) return 6;
+  __store(out, "u64", total);
+  return 0;
+}
+function __net_tcp_write_vectored(sh, iovs, count, out) {
+  count = Math.trunc(count);
+  out = Math.trunc(out);
+  if (count === 0) {
+    if (out === 0) throw new Error("sa-js: store to non-pointer");
+    __store(out, "u64", 0);
+    return 1;
+  }
+  const entry = __net_streams.get(Math.trunc(sh));
+  if (entry === undefined) return 2;
+  if (count < 0) {
+    if (out === 0) return 6;
+    __store(out, "u64", 0);
+    return 0;
+  }
+  iovs = Math.trunc(iovs);
+  if (iovs === 0) return 6;
+  let total = 0;
+  for (let i = 0; i < count; i++) {
+    let buf, blen;
+    try {
+      buf = Math.trunc(__load(iovs + i * 16, "ptr"));
+      blen = Math.trunc(__load(iovs + i * 16 + 8, "i64"));
+    } catch (e) { return 6; }
+    if (blen <= 0) continue;
+    if (buf === 0) return 6;
+    let data;
+    try { data = __bytes(buf, blen); } catch (e) { return 6; }
+    const n = __net_entry_write_all(entry, data);
+    if (n === null) return 6;
+    total += n;
+  }
+  if (out === 0) return 6;
+  __store(out, "u64", total);
+  return 0;
+}
+function __net_tcp_try_clone(table, h, out) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  const entry = table.get(Math.trunc(h));
+  if (entry === undefined) return 2;
+  let entry2;
+  if (typeof entry === "number") {
+    const resp = __net_cmd("dup " + entry);
+    if (!resp || !resp.startsWith("ok ")) return 6;
+    entry2 = parseInt(resp.split(" ")[1], 10);
+  } else {
+    const fd2 = __dup_fd(entry.raw);
+    if (fd2 < 0) return 6;
+    entry2 = { raw: fd2, posRef: entry.posRef,
+               isFile: entry.isFile, append: entry.append };
+  }
+  const h2 = __fs_next++;
+  table.set(h2, entry2);
+  __store(out, "u64", h2);
+  return 0;
+}
+function __net_raw_entry(fdnum) {
+  const fs = __node_fs();
+  let isFile = false;
+  let append = false;
+  if (fs) {
+    try { isFile = fs.fstatSync(fdnum).isFile(); } catch (e) {}
+  }
+  const info = __fdinfo(fdnum);
+  if (info) append = (info.flags & 1024) !== 0;
+  const src = __entry_for_fd(fdnum);
+  let posRef;
+  if (src && src.netId === undefined && !src.proc) {
+    posRef = {};
+    Object.defineProperty(posRef, "pos", {
+      get: function () { return src.pos; },
+      set: function (v) { src.pos = v; },
+      enumerable: true, configurable: true });
+  } else {
+    const held = __fd_pos.get(fdnum);
+    posRef = { pos: held ? held.pos : info ? info.pos : 0 };
+  }
+  return { raw: fdnum, posRef: posRef, isFile: isFile, append: append };
+}
+function __net_tcp_from_raw_fd(table, fdnum, out) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  fdnum = Math.trunc(fdnum);
+  if (fdnum < 0) return 2;
+  const entry = __net_synth.has(fdnum)
+    ? __net_synth.get(fdnum) : __net_raw_entry(fdnum);
+  const h = __fs_next++;
+  table.set(h, entry);
+  __store(out, "u64", h);
+  return 0;
+}
+function __set_nonblock_fd(fd, enabled) {
+  const cp = __node_cp();
+  if (!cp || !cp.spawnSync) return false;
+  const script = "import fcntl,os\n"
+    + "fl=fcntl.fcntl(3,fcntl.F_GETFL)\n"
+    + (enabled
+       ? "fcntl.fcntl(3,fcntl.F_SETFL,fl|os.O_NONBLOCK)\n"
+       : "fcntl.fcntl(3,fcntl.F_SETFL,fl&~os.O_NONBLOCK)\n");
+  try {
+    const r = cp.spawnSync("python3", ["-c", script],
+      { stdio: ["ignore", "ignore", "ignore", fd] });
+    return !r.error && r.status === 0;
+  } catch (e) { return false; }
+}
+function __net_set_nonblocking(table, h, enabled) {
+  const entry = table.get(Math.trunc(h));
+  if (entry === undefined) return 2;
+  const en = Math.trunc(enabled) !== 0;
+  if (typeof entry === "number") {
+    const resp = __net_cmd("nonblock " + entry + " " + (en ? 1 : 0));
+    return resp && resp.startsWith("ok") ? 0 : 6;
+  }
+  return __set_nonblock_fd(entry.raw, en) ? 0 : 6;
+}
+function __net_tcp_send_file(sh, fh, offset, count, outSent, outOffset) {
+  outSent = Math.trunc(outSent);
+  if (outSent === 0) return 1;
+  __store(outSent, "u64", 0);
+  offset = Math.trunc(offset);
+  count = Math.trunc(count);
+  outOffset = Math.trunc(outOffset);
+  if (outOffset !== 0) __store(outOffset, "u64", offset);
+  const entry = __net_streams.get(Math.trunc(sh));
+  const e = __fs_files.get(Math.trunc(fh));
+  if (entry === undefined || !e) return 2;
+  let sent = 0;
+  const finish = function (code) {
+    __store(outSent, "u64", sent);
+    if (outOffset !== 0) __store(outOffset, "u64", offset + sent);
+    return code;
+  };
+  if (e.proc || e.netId !== undefined) return finish(6);
+  if (offset < 0) return finish(1);
+  const fs = __node_fs();
+  if (!fs) return finish(6);
+  while (sent < count) {
+    const want = Math.min(8192, count - sent);
+    const buf = Buffer.alloc(want);
+    let n;
+    try { n = fs.readSync(e.fd, buf, 0, want, offset + sent); }
+    catch (err) { return finish(__fs_err(err)); }
+    if (n === 0) break;
+    const w = __net_entry_write_all(entry, buf.subarray(0, n));
+    if (w === null) return finish(6);
+    sent += n;
+  }
+  return finish(0);
+}
+
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -16497,6 +17119,177 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__net_tcp_write(%s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_tcp_connect_timeout" ->
+           assign
+             (Printf.sprintf "__net_tcp_connect_timeout(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_net_tcp_connect_timeout_all" ->
+           assign
+             (Printf.sprintf "__net_tcp_connect_timeout(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_net_tcp_connect_timeout_addr" ->
+           assign
+             (Printf.sprintf "__net_tcp_connect_timeout_addr(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_net_tcp_stream_peek" ->
+           assign
+             (Printf.sprintf "__net_tcp_peek(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_tcp_stream_read_vectored" ->
+           assign
+             (Printf.sprintf "__net_tcp_read_vectored(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_tcp_stream_write_vectored" ->
+           assign
+             (Printf.sprintf "__net_tcp_write_vectored(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_tcp_stream_send_file" ->
+           assign
+             (Printf.sprintf "__net_tcp_send_file(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_std_net_tcp_stream_try_clone" ->
+           assign
+             (Printf.sprintf "__net_tcp_try_clone(__net_streams, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_listener_try_clone" ->
+           assign
+             (Printf.sprintf "__net_tcp_try_clone(__net_listeners, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_from_raw_fd" ->
+           assign
+             (Printf.sprintf "__net_tcp_from_raw_fd(__net_streams, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_listener_from_raw_fd" ->
+           assign
+             (Printf.sprintf "__net_tcp_from_raw_fd(__net_listeners, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_set_nonblocking" ->
+           assign
+             (Printf.sprintf "__net_set_nonblocking(__net_streams, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_listener_set_nonblocking" ->
+           assign
+             (Printf.sprintf "__net_set_nonblocking(__net_listeners, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_listener_take_error" ->
+           assign
+             (Printf.sprintf "__net_listener_take_error(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_take_error" ->
+           assign
+             (Printf.sprintf "__net_stream_take_error(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_listener_set_reuseaddr" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"reuseaddr\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_listener_set_reuseport" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"reuseport\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_listener_set_only_v6" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"onlyv6\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_listener_only_v6" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"onlyv6\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_listener_set_ttl" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"ttl\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_listener_ttl" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"ttl\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_set_read_timeout" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"rtime\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_read_timeout" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"rtime\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_set_write_timeout" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"wtime\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_write_timeout" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"wtime\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_set_nodelay" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"nodelay\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_nodelay" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"nodelay\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_set_ttl" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"ttl\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_ttl" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"ttl\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_set_recv_buffer_size" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"rcvbuf\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_recv_buffer_size" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"rcvbuf\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_set_send_buffer_size" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"sndbuf\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_send_buffer_size" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"sndbuf\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_set_quickack" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"quickack\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_quickack" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"quickack\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_set_deferaccept" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"deferaccept\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_deferaccept" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"deferaccept\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_set_keepalive" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"keepalive\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_keepalive" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"keepalive\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_set_linger" ->
+           assign
+             (Printf.sprintf
+                "(__net_opt_set(%s, \"linger_on\", %s), __net_opt_set(%s, \"linger_ns\", %s))"
+                (arg 0) (arg 1) (arg 0) (arg 2))
+       | "sa_std_net_tcp_stream_linger" ->
+           assign
+             (Printf.sprintf
+                "(__net_opt_get(%s, \"linger_on\", %s), __net_opt_get(%s, \"linger_ns\", %s))"
+                (arg 0) (arg 1) (arg 0) (arg 2))
+       | "sa_std_net_tcp_stream_set_keepalive_params" ->
+           assign
+             (Printf.sprintf
+                "(__net_opt_set(%s, \"ka_idle\", %s), __net_opt_set(%s, \"ka_intvl\", %s), __net_opt_set(%s, \"ka_cnt\", %s))"
+                (arg 0) (arg 1) (arg 0) (arg 2) (arg 0) (arg 3))
        | "sa_std_net_udp_bind" ->
            assign
              (Printf.sprintf "__net_udp_bind(%s, %s, %s, %s)"
@@ -16578,13 +17371,11 @@ let call_js ctx dst func args =
                     sa_std_net_to_socket_addr_*/\
                     sa_net_unix_addr_*/\
                     sa_std_net_unix_addr_from_*/\
-                    sa_std_net_tcp_listen/sa_std_net_tcp_accept*/\
-                    sa_std_net_tcp_connect/\
-                    sa_std_net_tcp_stream_read/\
-                    sa_std_net_tcp_stream_write/\
-                    sa_std_net_tcp_listener_local_addr/\
-                    sa_std_net_tcp_stream_local_addr/\
-                    sa_std_net_tcp_stream_peer_addr, \
+                    sa_std_net_tcp_*/\
+                    sa_std_net_udp_bind/sa_std_net_udp_connect*/\
+                    sa_std_net_udp_send*/sa_std_net_udp_recv*/\
+                    sa_std_net_udp_local_addr/\
+                    sa_std_net_udp_peer_addr, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
