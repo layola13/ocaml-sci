@@ -22,7 +22,16 @@
      Every other extern gets a weak stub definition returning an
      error sentinel with a stderr diagnostic, so generated C links
      standalone and a real sa_std runtime strong symbol overrides
-     the stub at link time;
+     the stub at link time.  That covers 1271 extern names the
+     interpreter implements (of 1300 in its dispatch) plus any
+     unknown name, where the interpreter traps (exit 1) and
+     emit_asm stubs exit 99: a program ignoring the sentinel
+     computes on wrongly after the diagnostic.  Abort-vs-sentinel
+     is a registered semantic ruling, not decided here.  Libc
+     names the generated C itself calls resolve against libc,
+     never stub (a stub exit/calloc/fprintf would hijack the
+     whole program), and extern/defined/const names colliding
+     with emitted C symbols fail loudly with Emit_error;
    - [@main] gets an [int main] wrapper (fallible main returns its
      payload on success, status otherwise, matching the interpreter);
    - panic exits 128 + (code & 127), division by zero panics 100,
@@ -163,10 +172,18 @@ let core_externs =
 
 (* Externs provided by libc itself: no declaration or stub is emitted
    (a typed redeclaration would conflict with the libc prototype, and
-   the link step resolves them against libc). *)
+   the link step resolves them against libc).  This must include
+   every libc name the generated C itself calls (exit, calloc,
+   fprintf, fwrite, fflush, putchar, snprintf, atoi, strtod):
+   a weak stub for one of those would override libc for the whole
+   program, hijacking sa_panic's exit, SA alloc's calloc and the
+   stub diagnostic's own fprintf.  The noreturn terminators
+   abort/_exit/_Exit are the same hijack class. *)
 let libc_externs =
   [ "malloc"; "realloc"; "free"; "memcpy"; "memmove"; "memset";
-    "memcmp"; "strlen"; "printf" ]
+    "memcmp"; "strlen"; "printf"; "exit"; "_exit"; "_Exit"; "abort";
+    "calloc"; "putchar"; "fprintf"; "fwrite"; "fflush"; "snprintf";
+    "atoi"; "strtod" ]
 
 let emit_c (m : module_) : string =
   let buf = Buffer.create 8192 in
@@ -573,6 +590,43 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
         emit "}";
         true
   in
+  (* Every top-level C symbol about to be emitted must be unique:
+     an extern named like a static helper (sa_panic), a defined
+     function (sa_<name>) or a const (sa_const_<name>), or two
+     names that sanitize to the same symbol, would otherwise
+     produce C that cc rejects with a redefinition error.  Fail
+     loudly here instead.  Libc externs emit no symbol. *)
+  let emitted_symbols =
+    [ "main"; "sa_f64"; "sa_bits"; "sa_sext"; "sa_panic";
+      "sa_argc_g"; "sa_argv_g" ]
+    @ (if core_present then
+         [ "sa_fmt_bufs"; "sa_fmt_lens"; "sa_fmt_n"; "sa_fmt_new";
+           "sa_fmt_valid"; "sa_fmt_data"; "sa_fmt_len"; "sa_fmt_free";
+           "sa_fmt_into"; "sa_fmt_f64_text"; "sa_fmt_f64_handle";
+           "sa_fmt_f64_into_cap"; "sa_fmt_shortest"; "sa_mod_keys";
+           "sa_mod_vals"; "sa_mod_n"; "sa_modstate_get";
+           "sa_modstate_set" ]
+       else [])
+    @ List.filter_map
+        (fun (s : func_sig) ->
+           if List.mem s.fname libc_externs then None
+           else Some (sanitize s.fname))
+        externs
+    @ List.map fn_name defined
+    @ List.map const_name m.consts
+  in
+  let rec check_symbols seen = function
+    | [] -> ()
+    | sym :: rest ->
+        if List.mem sym seen then
+          emit_error
+            (Printf.sprintf
+               "emit_c: C symbol %s would be emitted more than once \
+                (extern/defined/const/helper name collision)"
+               sym)
+        else check_symbols (sym :: seen) rest
+  in
+  check_symbols [] emitted_symbols;
   List.iter
     (fun (s : func_sig) ->
        if List.mem s.fname builtin_externs
