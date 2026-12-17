@@ -169,7 +169,33 @@ let escape_c_string s =
 
 let builtin_externs =
   [ "sa_print_bytes"; "sys_print"; "sys_exit"; "sa_sys_exit";
-    "sys_argc"; "sys_argv" ]
+    "sys_argc"; "sys_argv"; "sys_write_file"; "sys_read_file" ]
+
+(* Sys intrinsics the interpreter and emit_asm accept without an
+   @extern declaration (called-or-declared).  emit_c synthesizes the
+   declaration so the builtin definition below links; signatures
+   match lib/interp.ml native_sys semantics. *)
+let intrinsic_sigs =
+  let param pname pty = { pname; pty; pcap = Borrow; pnominal = None } in
+  let sig_ fname params return_ty =
+    { fid = -1; fname; params; fkind = External; return_cap = None;
+      return_ty; return_nominal = None; return_fallible = false;
+      entry = -1; is_variadic = false; ignored = false;
+      should_panic = false }
+  in
+  [ sig_ "sa_print_bytes" [ param "msg" Ptr; param "len" U64 ] Void;
+    sig_ "sys_print" [ param "msg" Ptr; param "len" U64 ] Void;
+    sig_ "sys_exit" [ param "code" I64 ] Void;
+    sig_ "sa_sys_exit" [ param "code" I64 ] Void;
+    sig_ "sys_argc" [] I64;
+    sig_ "sys_argv" [ param "i" I64 ] Ptr;
+    sig_ "sys_write_file"
+      [ param "path" Ptr; param "path_len" U64; param "data" Ptr;
+        param "data_len" U64 ]
+      I64;
+    sig_ "sys_read_file"
+      [ param "path" Ptr; param "path_len" U64; param "out_len" Ptr ]
+      Ptr ]
 
 (* Core extern surface implemented inline with interpreter semantics
    (lib/interp.ml): println, module state, and the sa_fmt_* buffer
@@ -200,6 +226,25 @@ let libc_externs =
     "atoi"; "strtod" ]
 
 let emit_c (m : module_) : string =
+  (* synthesize declarations for called-but-undeclared sys intrinsics *)
+  let m =
+    let called = ref [] in
+    Array.iter
+      (fun inst ->
+         match inst.body with
+         | Call { func; _ } ->
+             if not (List.mem func !called) then called := func :: !called
+         | _ -> ())
+      m.insts;
+    let synth =
+      List.filter
+        (fun s ->
+           List.mem s.fname !called
+           && not (List.exists (fun d -> d.fname = s.fname) m.sigs))
+        intrinsic_sigs
+    in
+    if synth = [] then m else { m with sigs = m.sigs @ synth }
+  in
   let buf = Buffer.create 8192 in
   let emit s =
     Buffer.add_string buf s;
@@ -237,7 +282,14 @@ let emit_c (m : module_) : string =
                        "emit_c: unknown const/function reference &%s" name)))
     | Imm n -> Printf.sprintf "((uint64_t)(%LdLL))" n
     | Imm_u n -> Printf.sprintf "((uint64_t)(%LdLL))" n
-    | Float_lit f -> Printf.sprintf "sa_bits(%.17g)" f
+    | Float_lit f ->
+        (* %.17g spells non-finite values inf/-inf/nan, which C99
+           does not declare; emit the exact bit pattern instead *)
+        (match classify_float f with
+         | FP_infinite | FP_nan ->
+             Printf.sprintf "((uint64_t)0x%LxULL)" (Int64.bits_of_float f)
+         | FP_normal | FP_subnormal | FP_zero ->
+             Printf.sprintf "sa_bits(%.17g)" f)
     | Text_lit t ->
         Printf.sprintf "((uint64_t)(uintptr_t)\"%s\")" (escape_c_string t)
   in
@@ -369,6 +421,43 @@ let emit_c (m : module_) : string =
          | "sys_argv" ->
              emit
                "static void *sys_argv(int64_t i) { return (i >= 0 && i < sa_argc_g) ? (void *)sa_argv_g[i] : (void *)0; }"
+         | "sys_write_file" ->
+             (* interp native_sys: create/truncate, bytes written
+                or -1 on any failure; path is length-delimited *)
+             emit "static int64_t sys_write_file(void *path, uint64_t plen, void *data, uint64_t dlen) {";
+             emit "  char *p = (char *)malloc((size_t)plen + 1);";
+             emit "  if (!p) return -1;";
+             emit "  memcpy(p, path, (size_t)plen); p[plen] = 0;";
+             emit "  FILE *f = fopen(p, \"wb\"); free(p);";
+             emit "  if (!f) return -1;";
+             emit "  size_t w = dlen ? fwrite(data, 1, (size_t)dlen, f) : 0;";
+             emit "  int bad = (w != (size_t)dlen) || fclose(f) != 0;";
+             emit "  return bad ? -1 : (int64_t)dlen;";
+             emit "}"
+         | "sys_read_file" ->
+             (* interp native_sys: whole file into a fresh buffer,
+                length via out slot (zeroed first), null on failure *)
+             emit "static void *sys_read_file(void *path, uint64_t plen, void *out_len) {";
+             emit "  *(uint64_t *)out_len = 0;";
+             emit "  char *p = (char *)malloc((size_t)plen + 1);";
+             emit "  if (!p) return (void *)0;";
+             emit "  memcpy(p, path, (size_t)plen); p[plen] = 0;";
+             emit "  FILE *f = fopen(p, \"rb\"); free(p);";
+             emit "  if (!f) return (void *)0;";
+             emit "  size_t cap = 8192, len = 0;";
+             emit "  char *buf = (char *)malloc(cap);";
+             emit "  if (!buf) { fclose(f); return (void *)0; }";
+             emit "  for (;;) {";
+             emit "    if (len == cap) { char *nb = (char *)realloc(buf, cap * 2); if (!nb) { free(buf); fclose(f); return (void *)0; } buf = nb; cap *= 2; }";
+             emit "    size_t n = fread(buf + len, 1, cap - len, f);";
+             emit "    len += n;";
+             emit "    if (n == 0) break;";
+             emit "  }";
+             emit "  int bad = ferror(f); fclose(f);";
+             emit "  if (bad) { free(buf); return (void *)0; }";
+             emit "  *(uint64_t *)out_len = (uint64_t)len;";
+             emit "  return buf;";
+             emit "}"
          | _ -> ())
     externs;
   (* Extern runtime linking: core externs get SA_CORE_LINK
@@ -1390,7 +1479,14 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
               (atomic_order
                  (match ordering with Some o -> o | None -> (Seq_cst : atomic_ordering)))
         | Borrow { dst; src; _ } ->
-            Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src)
+            (* &CONST borrows the const array itself; src names a
+               @const, not a local register slot *)
+            (match find_const m src with
+             | Some c ->
+                 Printf.sprintf "%s = ((uint64_t)(uintptr_t)%s);"
+                   (reg_name dst) (const_name c)
+             | None ->
+                 Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src))
         | Release r ->
             if Hashtbl.mem free_sites i then
               Printf.sprintf "free((void *)(uintptr_t)%s);" (reg_name r)
