@@ -710,7 +710,24 @@
      and ready-only after with a null buffer 6 after
      consuming, raw file fds reading/writing through
      recv/send_vectored and 6 elsewhere, none touching
-     [sa_std_last_error]);
+     [sa_std_last_error]),
+     the net unix stream/datagram family (the rest of
+     [sa_std_net_unix_*]: listen/accept/connect/pair and
+     _addr forms, listener/stream/datagram local/peer
+     address, try_clone/from_raw_fd, passcred/mark
+     bookkeeping options, peer_cred storing the own
+     pid/uid/gid, datagram unbound/bind/connect/
+     shutdown/send_to/recv_from/peek_from): handles in
+     the tcp stream/listener and udp tables so the
+     tcp/udp spellings and [sa_std_close] cross over,
+     abstract names returning as kind 1 pathname bytes
+     with the leading NUL, sockaddr bytes with a first
+     NUL past offset 0 reporting ENOENT, errno through
+     [fs_err_code] for listen/connect/bind/accept and
+     6 elsewhere, recv_from cap 0 consuming and
+     peek_from cap 0 waiting, none touching
+     [sa_std_last_error]; without python3 the creating
+     calls report 6);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -13718,7 +13735,17 @@ const __NET_HELPER = [
   "nextid=[1]",
   "def alloc(s):",
   "    i=nextid[0]; nextid[0]+=1; socks[i]=s; return i",
+  "def unix_bytes(sa):",
+  "    if sa is None:",
+  "        return b''",
+  "    if isinstance(sa,bytes):",
+  "        return sa",
+  "    if isinstance(sa,str):",
+  "        return os.fsencode(sa)",
+  "    return None",
   "def addr_of(sa):",
+  "    if unix_bytes(sa) is not None:",
+  "        return '4 %s 0'%b64(b'0.0.0.0')",
   "    fam=6 if len(sa)>2 else 4",
   "    return '%d %s %d'%(fam,b64(sa[0].encode()),sa[1])",
   "while True:",
@@ -13727,7 +13754,7 @@ const __NET_HELPER = [
   "        break",
   "    cmd=parts[0]",
   "    try:",
-  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup') and int(parts[1]) not in socks:",
+  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown') and int(parts[1]) not in socks:",
   "            raise OSError(9,'bad id')",
   "        if cmd=='listen' or cmd=='connect':",
   "            fam=socket.AF_INET6 if parts[1]=='6' else socket.AF_INET",
@@ -13827,6 +13854,49 @@ const __NET_HELPER = [
   "            else:",
   "                s.close()",
   "                send('fail')",
+  "        elif cmd in ('xlisten','xconnect','xbind'):",
+  "            typ=socket.SOCK_DGRAM if cmd=='xbind' else socket.SOCK_STREAM",
+  "            s=socket.socket(socket.AF_UNIX,typ)",
+  "            try:",
+  "                if cmd=='xlisten':",
+  "                    s.bind(unb64(parts[1]))",
+  "                    s.listen(128)",
+  "                elif cmd=='xconnect':",
+  "                    s.connect(unb64(parts[1]))",
+  "                else:",
+  "                    s.bind(unb64(parts[1]))",
+  "                send('ok %d'%alloc(s))",
+  "            except BaseException:",
+  "                s.close()",
+  "                raise",
+  "        elif cmd=='xaccept':",
+  "            c,peer=socks[int(parts[1])].accept()",
+  "            pb=unix_bytes(peer)",
+  "            send('ok %d %s'%(alloc(c),b64(pb if pb is not None else b'')))",
+  "        elif cmd=='xpair':",
+  "            typ=socket.SOCK_DGRAM if parts[1]=='2' else socket.SOCK_STREAM",
+  "            a,b=socket.socketpair(socket.AF_UNIX,typ)",
+  "            send('ok %d %d'%(alloc(a),alloc(b)))",
+  "        elif cmd=='xdgram':",
+  "            send('ok %d'%alloc(socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM)))",
+  "        elif cmd=='xdconnect':",
+  "            socks[int(parts[1])].connect(unb64(parts[2]))",
+  "            send('ok')",
+  "        elif cmd=='xsendto':",
+  "            send('ok %d'%socks[int(parts[1])].sendto(unb64(parts[3]),unb64(parts[2])))",
+  "        elif cmd=='xrecvfrom':",
+  "            flags=socket.MSG_PEEK if parts[3]=='1' else 0",
+  "            data,peer=socks[int(parts[1])].recvfrom(int(parts[2]),flags)",
+  "            pb=unix_bytes(peer)",
+  "            send('ok %d %s %s'%(len(data),b64(data),b64(pb if pb is not None else b'')))",
+  "        elif cmd=='xaddr':",
+  "            s=socks[int(parts[1])]",
+  "            sa=s.getpeername() if parts[2]=='1' else s.getsockname()",
+  "            pb=unix_bytes(sa)",
+  "            send('ok '+b64(pb if pb is not None else b''))",
+  "        elif cmd=='xshutdown':",
+  "            socks[int(parts[1])].shutdown(int(parts[2]))",
+  "            send('ok')",
   "        elif cmd=='close':",
   "            s=socks.pop(int(parts[1]),None)",
   "            if s is not None:",
@@ -14968,6 +15038,305 @@ function __net_udp_mif4(sh, ptr) {
                  Math.floor(v / 16777216) & 255], ptr);
     } catch (e) {}
   }
+  return 0;
+}
+
+/* Net unix stream/datagram (the rest of
+   sa_std_net_unix_*: listen/accept/accept_addr/connect/
+   pair and the _addr forms, listener/stream local/peer
+   address, try_clone, from_raw_fd, set_passcred/
+   passcred, set_mark, peer_cred, and the datagram
+   unbound/bind/bind_addr/pair/connect/connect_addr/
+   try_clone/from_raw_fd/local/peer address/passcred/
+   mark/shutdown/send_to/send_to_addr/recv_from/
+   peek_from/peer_cred forms), mirroring the
+   interpreter: stream handles live in the tcp stream
+   table, listeners in the listener table and datagrams
+   in the udp table (so the tcp stream read/write and
+   udp send/recv spellings and sa_std_close work on
+   them, and the unix spellings work on tcp/udp
+   handles), all from the shared 1000000 counter, out
+   slots zeroed before the path is read or the handle
+   looked up (null out throws), unknown handles and
+   unknown address handles 2, a null path pointer with
+   positive length 6 and a negative length reading as
+   the empty path (autobind on listen/bind, EINVAL on
+   connect), sockaddr bytes whose first NUL is not at
+   offset 0 reporting ENOENT (3, or 6 in the flattened
+   send_to family) exactly as the interpreter's
+   full-length sockaddr does, abstract names carrying
+   the leading NUL in the sockaddr and coming back
+   from local/peer/recv_from as kind 1 pathname bytes
+   including that NUL (net_unix_of_sockaddr has no
+   abstract case), unnamed peers kind 0, errno through
+   fs_err_code for listen/connect/bind/datagram
+   connect/accept and flattened to 6 for address
+   queries, shutdown, send_to and recv_from, datagram
+   send_to reading the path before the payload, a
+   negative send length 6, a zero length sending an
+   empty datagram, recv_from cap 0 consuming and
+   peek_from cap 0 waiting, a negative cap 6 with
+   slots untouched, a null receive buffer dropping
+   the data but storing count and peer, a null out 6
+   after the transfer with no address allocated and a
+   null address out 6 after allocating it, passcred
+   and mark the shared bookkeeping options (setters
+   always 0 even for unknown handles), peer_cred
+   storing the process's own pid/uid/gid whatever the
+   handle, try_clone/from_raw_fd sharing the tcp
+   forms (synthetic supervisor fds roundtrip, a real
+   node fd's address queries 6, accept on a bad raw
+   fd 2), cross-family address queries flattening an
+   inet peer to unnamed here and a unix peer to
+   0.0.0.0:0 in the tcp/udp forms, none of the family
+   touching sa_std_last_error.  Sockets live in the
+   same python3 supervisor as tcp/udp; without
+   python3 the creating calls report 6 where the
+   interpreter would succeed. */
+function __net_unix_sa_path(ptr, len) {
+  ptr = Math.trunc(ptr);
+  len = Math.trunc(len);
+  if (ptr === 0 && len > 0) return null;
+  try { return __bytes(ptr, len); } catch (e) { return null; }
+}
+function __net_unix_sa_bad(sa) {
+  return sa.indexOf(0) > 0;
+}
+function __net_unix_addr_sa(ah) {
+  const e = __net_unix_addrs.get(Math.trunc(ah));
+  if (!e) return null;
+  if (e.kind === 2) {
+    const b = new Uint8Array(e.bytes.length + 1);
+    b.set(e.bytes, 1);
+    return b;
+  }
+  return e.bytes;
+}
+function __net_unix_alloc_sa(bytes) {
+  const h = __fs_next++;
+  __net_unix_addrs.set(h, { kind: bytes.length === 0 ? 0 : 1,
+                            bytes: bytes });
+  return h;
+}
+function __net_unix_zero_out(out) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  return out;
+}
+function __net_unix_open(cmd, table, sa, out) {
+  if (__net_unix_sa_bad(sa)) return 3;
+  const resp = __net_cmd(cmd + " " + __pty_b64(sa));
+  if (!resp || !resp.startsWith("ok ")) return __net_err_resp(resp);
+  const h = __fs_next++;
+  table.set(h, parseInt(resp.split(" ")[1], 10));
+  __store(out, "u64", h);
+  return 0;
+}
+function __net_unix_listen(ptr, len, out) {
+  out = __net_unix_zero_out(out);
+  const sa = __net_unix_sa_path(ptr, len);
+  if (sa === null) return 6;
+  return __net_unix_open("xlisten", __net_listeners, sa, out);
+}
+function __net_unix_connect(ptr, len, out) {
+  out = __net_unix_zero_out(out);
+  const sa = __net_unix_sa_path(ptr, len);
+  if (sa === null) return 6;
+  return __net_unix_open("xconnect", __net_streams, sa, out);
+}
+function __net_unix_listen_addr(ah, out) {
+  out = __net_unix_zero_out(out);
+  const sa = __net_unix_addr_sa(ah);
+  if (sa === null) return 2;
+  return __net_unix_open("xlisten", __net_listeners, sa, out);
+}
+function __net_unix_connect_addr(ah, out) {
+  out = __net_unix_zero_out(out);
+  const sa = __net_unix_addr_sa(ah);
+  if (sa === null) return 2;
+  return __net_unix_open("xconnect", __net_streams, sa, out);
+}
+function __net_unix_accept(lh, out, addrOut) {
+  out = __net_unix_zero_out(out);
+  if (addrOut >= 0) addrOut = __net_unix_zero_out(addrOut);
+  const id = __net_listeners.get(Math.trunc(lh));
+  if (id === undefined) return 2;
+  if (typeof id !== "number") {
+    const fs = __node_fs();
+    if (fs) {
+      try { fs.fstatSync(id.raw); }
+      catch (e) { return e && e.code === "EBADF" ? 2 : 6; }
+    }
+    return 6;
+  }
+  const resp = __net_cmd("xaccept " + id);
+  if (!resp || !resp.startsWith("ok ")) return __net_err_resp(resp);
+  const parts = resp.split(" ");
+  const h = __fs_next++;
+  __net_streams.set(h, parseInt(parts[1], 10));
+  __store(out, "u64", h);
+  if (addrOut >= 0) {
+    const peer = Buffer.from(parts[2] || "", "base64");
+    __store(addrOut, "u64", __net_unix_alloc_sa(peer));
+  }
+  return 0;
+}
+function __net_unix_pair(table, type, out1, out2) {
+  out1 = __net_unix_zero_out(out1);
+  out2 = __net_unix_zero_out(out2);
+  const resp = __net_cmd("xpair " + type);
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  const parts = resp.split(" ");
+  const h1 = __fs_next++;
+  table.set(h1, parseInt(parts[1], 10));
+  const h2 = __fs_next++;
+  table.set(h2, parseInt(parts[2], 10));
+  __store(out1, "u64", h1);
+  __store(out2, "u64", h2);
+  return 0;
+}
+function __net_unix_addr(table, h, out, which) {
+  out = __net_unix_zero_out(out);
+  const id = table.get(Math.trunc(h));
+  if (id === undefined) return 2;
+  if (typeof id !== "number") return 6;
+  const resp = __net_cmd("xaddr " + id + " " + which);
+  if (!resp || !resp.startsWith("ok")) return 6;
+  const peer = Buffer.from(resp.split(" ")[1] || "", "base64");
+  __store(out, "u64", __net_unix_alloc_sa(peer));
+  return 0;
+}
+function __net_unix_peer_cred(h, pidOut, uidOut, gidOut) {
+  pidOut = Math.trunc(pidOut);
+  if (pidOut === 0) throw new Error("sa-js: store to non-pointer");
+  __store(pidOut, "u64",
+          typeof process !== "undefined" ? process.pid : 0);
+  uidOut = Math.trunc(uidOut);
+  if (uidOut === 0) throw new Error("sa-js: store to non-pointer");
+  __store(uidOut, "u64",
+          typeof process !== "undefined" && process.getuid
+            ? process.getuid() : 0);
+  gidOut = Math.trunc(gidOut);
+  if (gidOut === 0) throw new Error("sa-js: store to non-pointer");
+  __store(gidOut, "u64",
+          typeof process !== "undefined" && process.getgid
+            ? process.getgid() : 0);
+  return 0;
+}
+function __net_unix_dgram_unbound(out) {
+  out = __net_unix_zero_out(out);
+  const resp = __net_cmd("xdgram");
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  const h = __fs_next++;
+  __net_udps.set(h, parseInt(resp.split(" ")[1], 10));
+  __store(out, "u64", h);
+  return 0;
+}
+function __net_unix_dgram_bind(ptr, len, out) {
+  out = __net_unix_zero_out(out);
+  const sa = __net_unix_sa_path(ptr, len);
+  if (sa === null) return 6;
+  return __net_unix_open("xbind", __net_udps, sa, out);
+}
+function __net_unix_dgram_bind_addr(ah, out) {
+  out = __net_unix_zero_out(out);
+  const sa = __net_unix_addr_sa(ah);
+  if (sa === null) return 2;
+  return __net_unix_open("xbind", __net_udps, sa, out);
+}
+function __net_unix_dgram_connect_sa(id, sa) {
+  if (__net_unix_sa_bad(sa)) return 3;
+  if (typeof id !== "number") {
+    const fs = __node_fs();
+    if (fs) {
+      try { fs.fstatSync(id.raw); }
+      catch (e) { return e && e.code === "EBADF" ? 2 : 6; }
+    }
+    return 6;
+  }
+  const resp = __net_cmd("xdconnect " + id + " " + __pty_b64(sa));
+  if (!resp || !resp.startsWith("ok")) return __net_err_resp(resp);
+  return 0;
+}
+function __net_unix_dgram_connect(sh, ptr, len) {
+  const id = __net_udps.get(Math.trunc(sh));
+  if (id === undefined) return 2;
+  const sa = __net_unix_sa_path(ptr, len);
+  if (sa === null) return 6;
+  return __net_unix_dgram_connect_sa(id, sa);
+}
+function __net_unix_dgram_connect_addr(sh, ah) {
+  const id = __net_udps.get(Math.trunc(sh));
+  const sa = __net_unix_addr_sa(ah);
+  if (id === undefined || sa === null) return 2;
+  return __net_unix_dgram_connect_sa(id, sa);
+}
+function __net_unix_dgram_shutdown(sh, how) {
+  const id = __net_udps.get(Math.trunc(sh));
+  if (id === undefined) return 2;
+  if (typeof id !== "number") return 6;
+  how = Math.trunc(how);
+  const sd = how === 0 ? 0 : how === 1 ? 1 : 2;
+  const resp = __net_cmd("xshutdown " + id + " " + sd);
+  return resp && resp.startsWith("ok") ? 0 : 6;
+}
+function __net_unix_dgram_send_sa(id, buf, len, sa, out) {
+  if (__net_unix_sa_bad(sa)) return 6;
+  len = Math.trunc(len);
+  if (len < 0) return 6;
+  let data;
+  if (len === 0) data = new Uint8Array(0);
+  else {
+    buf = Math.trunc(buf);
+    if (buf === 0) return 6;
+    try { data = __bytes(buf, len); } catch (e) { return 6; }
+  }
+  if (typeof id !== "number") return 6;
+  const resp = __net_cmd("xsendto " + id + " " + __pty_b64(sa)
+                         + " " + __pty_b64(data));
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  out = Math.trunc(out);
+  if (out === 0) return 6;
+  __store(out, "u64", parseInt(resp.split(" ")[1], 10));
+  return 0;
+}
+function __net_unix_dgram_send_to(sh, buf, len, ptr, plen, out) {
+  const id = __net_udps.get(Math.trunc(sh));
+  if (id === undefined) return 2;
+  const sa = __net_unix_sa_path(ptr, plen);
+  if (sa === null) return 6;
+  return __net_unix_dgram_send_sa(id, buf, len, sa, out);
+}
+function __net_unix_dgram_send_to_addr(sh, buf, len, ah, out) {
+  const id = __net_udps.get(Math.trunc(sh));
+  const sa = __net_unix_addr_sa(ah);
+  if (id === undefined || sa === null) return 2;
+  return __net_unix_dgram_send_sa(id, buf, len, sa, out);
+}
+function __net_unix_dgram_recv_from(sh, buf, cap, out, addrOut, peek) {
+  const id = __net_udps.get(Math.trunc(sh));
+  if (id === undefined) return 2;
+  cap = Math.trunc(cap);
+  if (cap < 0) return 6;
+  if (typeof id !== "number") return 6;
+  const resp = __net_cmd("xrecvfrom " + id + " " + cap
+                         + " " + (peek ? 1 : 0));
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  const parts = resp.split(" ");
+  const data = Buffer.from(parts[2] || "", "base64");
+  buf = Math.trunc(buf);
+  if (data.length > 0 && buf !== 0) {
+    try { __mem.set(data, buf); } catch (e) { return 6; }
+  }
+  out = Math.trunc(out);
+  if (out === 0) return 6;
+  __store(out, "u64", parseInt(parts[1], 10));
+  const peer = Buffer.from(parts[3] || "", "base64");
+  const ah = __net_unix_alloc_sa(peer);
+  addrOut = Math.trunc(addrOut);
+  if (addrOut === 0) return 6;
+  __store(addrOut, "u64", ah);
   return 0;
 }
 
@@ -17868,6 +18237,154 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__net_udp_mif4(%s, %s)"
                 (arg 0) (arg 1))
+       | "sa_std_net_unix_listen" ->
+           assign
+             (Printf.sprintf "__net_unix_listen(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_net_unix_accept" ->
+           assign
+             (Printf.sprintf "__net_unix_accept(%s, %s, -1)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_accept_addr" ->
+           assign
+             (Printf.sprintf "__net_unix_accept(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_net_unix_connect" ->
+           assign
+             (Printf.sprintf "__net_unix_connect(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_net_unix_pair" ->
+           assign
+             (Printf.sprintf "__net_unix_pair(__net_streams, 1, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_listen_addr" ->
+           assign
+             (Printf.sprintf "__net_unix_listen_addr(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_connect_addr" ->
+           assign
+             (Printf.sprintf "__net_unix_connect_addr(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_listener_local_addr" ->
+           assign
+             (Printf.sprintf "__net_unix_addr(__net_listeners, %s, %s, 0)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_listener_try_clone" ->
+           assign
+             (Printf.sprintf "__net_tcp_try_clone(__net_listeners, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_listener_from_raw_fd" ->
+           assign
+             (Printf.sprintf "__net_tcp_from_raw_fd(__net_listeners, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_stream_local_addr" ->
+           assign
+             (Printf.sprintf "__net_unix_addr(__net_streams, %s, %s, 0)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_stream_peer_addr" ->
+           assign
+             (Printf.sprintf "__net_unix_addr(__net_streams, %s, %s, 1)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_stream_try_clone" ->
+           assign
+             (Printf.sprintf "__net_tcp_try_clone(__net_streams, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_stream_from_raw_fd" ->
+           assign
+             (Printf.sprintf "__net_tcp_from_raw_fd(__net_streams, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_stream_set_passcred" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"passcred\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_stream_passcred" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"passcred\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_stream_set_mark" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"mark\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_stream_peer_cred" ->
+           assign
+             (Printf.sprintf "__net_unix_peer_cred(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_unix_datagram_unbound" ->
+           assign
+             (Printf.sprintf "__net_unix_dgram_unbound(%s)"
+                (arg 0))
+       | "sa_std_net_unix_datagram_bind" ->
+           assign
+             (Printf.sprintf "__net_unix_dgram_bind(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_net_unix_datagram_bind_addr" ->
+           assign
+             (Printf.sprintf "__net_unix_dgram_bind_addr(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_datagram_pair" ->
+           assign
+             (Printf.sprintf "__net_unix_pair(__net_udps, 2, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_datagram_connect" ->
+           assign
+             (Printf.sprintf "__net_unix_dgram_connect(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_net_unix_datagram_connect_addr" ->
+           assign
+             (Printf.sprintf "__net_unix_dgram_connect_addr(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_datagram_try_clone" ->
+           assign
+             (Printf.sprintf "__net_tcp_try_clone(__net_udps, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_datagram_from_raw_fd" ->
+           assign
+             (Printf.sprintf "__net_tcp_from_raw_fd(__net_udps, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_datagram_local_addr" ->
+           assign
+             (Printf.sprintf "__net_unix_addr(__net_udps, %s, %s, 0)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_datagram_peer_addr" ->
+           assign
+             (Printf.sprintf "__net_unix_addr(__net_udps, %s, %s, 1)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_datagram_set_passcred" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"passcred\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_datagram_passcred" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"passcred\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_datagram_set_mark" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"mark\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_datagram_shutdown" ->
+           assign
+             (Printf.sprintf "__net_unix_dgram_shutdown(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_unix_datagram_send_to" ->
+           assign
+             (Printf.sprintf "__net_unix_dgram_send_to(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_std_net_unix_datagram_send_to_addr" ->
+           assign
+             (Printf.sprintf "__net_unix_dgram_send_to_addr(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_net_unix_datagram_recv_from" ->
+           assign
+             (Printf.sprintf "__net_unix_dgram_recv_from(%s, %s, %s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_net_unix_datagram_peek_from" ->
+           assign
+             (Printf.sprintf "__net_unix_dgram_recv_from(%s, %s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_net_unix_datagram_peer_cred" ->
+           assign
+             (Printf.sprintf "__net_unix_peer_cred(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -17908,7 +18425,7 @@ let call_js ctx dst func args =
                     sa_net_addr_*/sa_std_net_addr_*/\
                     sa_std_net_to_socket_addr_*/\
                     sa_net_unix_addr_*/\
-                    sa_std_net_unix_addr_from_*/\
+                    sa_std_net_unix_*/\
                     sa_std_net_tcp_*/\
                     sa_std_net_udp_*, \
                     sa_std_last_error, sa_mem_*, \

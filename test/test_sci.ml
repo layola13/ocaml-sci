@@ -16414,6 +16414,2458 @@ L_BAD:
     return 1
 |}
 
+let unix_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const P1 = utf8:"/tmp/sa-js-unix-a.sock"
+@const P2 = utf8:"/tmp/sa-js-unix-b.sock"
+@const P3 = utf8:"/tmp/sa-js-unix-c.sock"
+@const NOPE = utf8:"/tmp/sa-js-unix-nope.sock"
+@const ABS1 = utf8:"sa-js-unix-abs1"
+@const ABS2 = utf8:"sa-js-unix-abs2"
+@const HOST4 = utf8:"127.0.0.1"
+@const HELLO = utf8:"hello"
+@const XY = utf8:"xy"
+@const LONGP = utf8:"/tmp/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+@const LONGA = utf8:"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+@extern sa_std_net_unix_listen(&path: ptr, plen: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_accept(lh: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(lh: u64, &out: ptr, &addr: ptr) -> i32
+@extern sa_std_net_unix_connect(&path: ptr, plen: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_pair(&out1: ptr, &out2: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(ah: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(ah: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(&path: ptr, plen: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(&name: ptr, nlen: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(lh: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_listener_try_clone(lh: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_listener_from_raw_fd(fd: i64, &out: ptr) -> i32
+@extern sa_std_net_unix_stream_local_addr(sh: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(sh: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_stream_try_clone(sh: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_stream_from_raw_fd(fd: i64, &out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(sh: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_passcred(sh: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(sh: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_peer_cred(sh: u64, &pid: ptr, &uid: ptr, &gid: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(&out: ptr) -> i32
+@extern sa_std_net_unix_datagram_bind(&path: ptr, plen: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_bind_addr(ah: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_pair(&out1: ptr, &out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_connect(sh: u64, &path: ptr, plen: u64) -> i32
+@extern sa_std_net_unix_datagram_connect_addr(sh: u64, ah: u64) -> i32
+@extern sa_std_net_unix_datagram_try_clone(sh: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_from_raw_fd(fd: i64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_local_addr(sh: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_peer_addr(sh: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_set_passcred(sh: u64, v: i64) -> i32
+@extern sa_std_net_unix_datagram_passcred(sh: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_set_mark(sh: u64, v: i64) -> i32
+@extern sa_std_net_unix_datagram_shutdown(sh: u64, how: i64) -> i32
+@extern sa_std_net_unix_datagram_send_to(sh: u64, &buf: ptr, len: u64, &path: ptr, plen: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_send_to_addr(sh: u64, &buf: ptr, len: u64, ah: u64, &out: ptr) -> i32
+@extern sa_std_net_unix_datagram_recv_from(sh: u64, &buf: ptr, cap: u64, &out: ptr, &addr: ptr) -> i32
+@extern sa_std_net_unix_datagram_peek_from(sh: u64, &buf: ptr, cap: u64, &out: ptr, &addr: ptr) -> i32
+@extern sa_std_net_unix_datagram_peer_cred(sh: u64, &pid: ptr, &uid: ptr, &gid: ptr) -> i32
+@extern sa_net_unix_addr_kind(ah: u64) -> u32
+@extern sa_net_unix_addr_path_ptr(ah: u64) -> &ptr
+@extern sa_net_unix_addr_path_len(ah: u64) -> u64
+@extern sa_net_unix_addr_abstract_len(ah: u64) -> u64
+@extern sa_std_net_tcp_listen(&host: ptr, hlen: u64, port: u32, &out: ptr, &out_port: ptr) -> i32
+@extern sa_std_net_tcp_connect(&host: ptr, hlen: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(sh: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(sh: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_send(sh: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_recv_from(sh: u64, &buf: ptr, cap: u64, &out: ptr, &addr: ptr) -> i32
+@extern sa_net_addr_host_len(ah: u64) -> u64
+@extern sa_net_addr_port(ah: u64) -> u32
+@extern sa_net_addr_family(ah: u64) -> u32
+@extern sa_std_fs_remove(&path: ptr, plen: u64) -> i32
+@extern sa_std_fd_as_raw(handle: u64, &out: ptr) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    ok = ne v, 0
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    ok = sge v, want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    ah = alloc 8
+    ah2 = alloc 8
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    lh = alloc 8
+    ch = alloc 8
+    sh = alloc 8
+    dh = alloc 8
+    dh2 = alloc 8
+    buf = alloc 256
+    np = 0 as ptr
+    v1 = call @sa_net_addr_port(999)
+    c2 = call @chk(v1, 0)
+    cnt = add cnt, c2
+    !c2
+    !v1
+    v3 = call @sa_std_last_error()
+    c4 = call @chk(v3, 2)
+    cnt = add cnt, c4
+    !c4
+    !v3
+    store slot+0, 777 as i64
+    v5 = call @sa_std_net_unix_accept(999, &slot)
+    c6 = call @chk(v5, 2)
+    cnt = add cnt, c6
+    !c6
+    !v5
+    v7 = load slot+0 as i64
+    c8 = call @chk(v7, 0)
+    cnt = add cnt, c8
+    !c8
+    store slot+0, 777 as i64
+    store ah2+0, 777 as i64
+    v9 = call @sa_std_net_unix_accept_addr(999, &slot, &ah2)
+    c10 = call @chk(v9, 2)
+    cnt = add cnt, c10
+    !c10
+    !v9
+    v11 = load slot+0 as i64
+    c12 = call @chk(v11, 0)
+    cnt = add cnt, c12
+    !c12
+    v13 = load ah2+0 as i64
+    c14 = call @chk(v13, 0)
+    cnt = add cnt, c14
+    !c14
+    store slot+0, 777 as i64
+    v15 = call @sa_std_net_unix_listener_local_addr(999, &slot)
+    c16 = call @chk(v15, 2)
+    cnt = add cnt, c16
+    !c16
+    !v15
+    v17 = load slot+0 as i64
+    c18 = call @chk(v17, 0)
+    cnt = add cnt, c18
+    !c18
+    store slot+0, 777 as i64
+    v19 = call @sa_std_net_unix_listener_try_clone(999, &slot)
+    c20 = call @chk(v19, 2)
+    cnt = add cnt, c20
+    !c20
+    !v19
+    v21 = load slot+0 as i64
+    c22 = call @chk(v21, 0)
+    cnt = add cnt, c22
+    !c22
+    store slot+0, 777 as i64
+    v23 = call @sa_std_net_unix_stream_local_addr(999, &slot)
+    c24 = call @chk(v23, 2)
+    cnt = add cnt, c24
+    !c24
+    !v23
+    v25 = load slot+0 as i64
+    c26 = call @chk(v25, 0)
+    cnt = add cnt, c26
+    !c26
+    store slot+0, 777 as i64
+    v27 = call @sa_std_net_unix_stream_peer_addr(999, &slot)
+    c28 = call @chk(v27, 2)
+    cnt = add cnt, c28
+    !c28
+    !v27
+    v29 = load slot+0 as i64
+    c30 = call @chk(v29, 0)
+    cnt = add cnt, c30
+    !c30
+    store slot+0, 777 as i64
+    v31 = call @sa_std_net_unix_stream_try_clone(999, &slot)
+    c32 = call @chk(v31, 2)
+    cnt = add cnt, c32
+    !c32
+    !v31
+    v33 = load slot+0 as i64
+    c34 = call @chk(v33, 0)
+    cnt = add cnt, c34
+    !c34
+    store slot+0, 777 as i64
+    v35 = call @sa_std_net_unix_datagram_try_clone(999, &slot)
+    c36 = call @chk(v35, 2)
+    cnt = add cnt, c36
+    !c36
+    !v35
+    v37 = load slot+0 as i64
+    c38 = call @chk(v37, 0)
+    cnt = add cnt, c38
+    !c38
+    store slot+0, 777 as i64
+    v39 = call @sa_std_net_unix_datagram_local_addr(999, &slot)
+    c40 = call @chk(v39, 2)
+    cnt = add cnt, c40
+    !c40
+    !v39
+    v41 = load slot+0 as i64
+    c42 = call @chk(v41, 0)
+    cnt = add cnt, c42
+    !c42
+    store slot+0, 777 as i64
+    v43 = call @sa_std_net_unix_datagram_peer_addr(999, &slot)
+    c44 = call @chk(v43, 2)
+    cnt = add cnt, c44
+    !c44
+    !v43
+    v45 = load slot+0 as i64
+    c46 = call @chk(v45, 0)
+    cnt = add cnt, c46
+    !c46
+    v47 = call @sa_std_net_unix_datagram_shutdown(999, 0)
+    c48 = call @chk(v47, 2)
+    cnt = add cnt, c48
+    !c48
+    !v47
+    v49 = call @sa_std_net_unix_datagram_connect(999, &P1, 22)
+    c50 = call @chk(v49, 2)
+    cnt = add cnt, c50
+    !c50
+    !v49
+    v51 = call @sa_std_net_unix_datagram_connect_addr(999, 999)
+    c52 = call @chk(v51, 2)
+    cnt = add cnt, c52
+    !c52
+    !v51
+    store slot+0, 777 as i64
+    v53 = call @sa_std_net_unix_datagram_send_to(999, &HELLO, 5, &P1, 22, &slot)
+    c54 = call @chk(v53, 2)
+    cnt = add cnt, c54
+    !c54
+    !v53
+    v55 = load slot+0 as i64
+    c56 = call @chk(v55, 777)
+    cnt = add cnt, c56
+    !c56
+    store slot+0, 777 as i64
+    v57 = call @sa_std_net_unix_datagram_send_to_addr(999, &HELLO, 5, 999, &slot)
+    c58 = call @chk(v57, 2)
+    cnt = add cnt, c58
+    !c58
+    !v57
+    v59 = load slot+0 as i64
+    c60 = call @chk(v59, 777)
+    cnt = add cnt, c60
+    !c60
+    store slot+0, 777 as i64
+    store ah2+0, 777 as i64
+    v61 = call @sa_std_net_unix_datagram_recv_from(999, &buf, 64, &slot, &ah2)
+    c62 = call @chk(v61, 2)
+    cnt = add cnt, c62
+    !c62
+    !v61
+    v63 = load slot+0 as i64
+    c64 = call @chk(v63, 777)
+    cnt = add cnt, c64
+    !c64
+    v65 = load ah2+0 as i64
+    c66 = call @chk(v65, 777)
+    cnt = add cnt, c66
+    !c66
+    store slot+0, 777 as i64
+    store ah2+0, 777 as i64
+    v67 = call @sa_std_net_unix_datagram_peek_from(999, &buf, 64, &slot, &ah2)
+    c68 = call @chk(v67, 2)
+    cnt = add cnt, c68
+    !c68
+    !v67
+    v69 = load slot+0 as i64
+    c70 = call @chk(v69, 777)
+    cnt = add cnt, c70
+    !c70
+    v71 = load ah2+0 as i64
+    c72 = call @chk(v71, 777)
+    cnt = add cnt, c72
+    !c72
+    store slot+0, 777 as i64
+    v73 = call @sa_std_net_unix_listen_addr(999, &slot)
+    c74 = call @chk(v73, 2)
+    cnt = add cnt, c74
+    !c74
+    !v73
+    v75 = load slot+0 as i64
+    c76 = call @chk(v75, 0)
+    cnt = add cnt, c76
+    !c76
+    store slot+0, 777 as i64
+    v77 = call @sa_std_net_unix_connect_addr(999, &slot)
+    c78 = call @chk(v77, 2)
+    cnt = add cnt, c78
+    !c78
+    !v77
+    v79 = load slot+0 as i64
+    c80 = call @chk(v79, 0)
+    cnt = add cnt, c80
+    !c80
+    store slot+0, 777 as i64
+    v81 = call @sa_std_net_unix_datagram_bind_addr(999, &slot)
+    c82 = call @chk(v81, 2)
+    cnt = add cnt, c82
+    !c82
+    !v81
+    v83 = load slot+0 as i64
+    c84 = call @chk(v83, 0)
+    cnt = add cnt, c84
+    !c84
+    v85 = call @sa_std_net_unix_stream_set_passcred(999, 7)
+    c86 = call @chk(v85, 0)
+    cnt = add cnt, c86
+    !c86
+    !v85
+    v87 = call @sa_std_net_unix_stream_passcred(999, &slot)
+    c88 = call @chk(v87, 0)
+    cnt = add cnt, c88
+    !c88
+    !v87
+    v89 = load slot+0 as i64
+    c90 = call @chk(v89, 7)
+    cnt = add cnt, c90
+    !c90
+    v91 = call @sa_std_net_unix_datagram_passcred(999, &slot)
+    c92 = call @chk(v91, 0)
+    cnt = add cnt, c92
+    !c92
+    !v91
+    v93 = load slot+0 as i64
+    c94 = call @chk(v93, 7)
+    cnt = add cnt, c94
+    !c94
+    v95 = call @sa_std_net_unix_stream_set_mark(999, 9)
+    c96 = call @chk(v95, 0)
+    cnt = add cnt, c96
+    !c96
+    !v95
+    v97 = call @sa_std_net_unix_datagram_set_mark(999, 10)
+    c98 = call @chk(v97, 0)
+    cnt = add cnt, c98
+    !c98
+    !v97
+    v99 = call @sa_std_net_unix_datagram_set_passcred(999, 8)
+    c100 = call @chk(v99, 0)
+    cnt = add cnt, c100
+    !c100
+    !v99
+    v101 = call @sa_std_net_unix_stream_passcred(999, &slot)
+    c102 = call @chk(v101, 0)
+    cnt = add cnt, c102
+    !c102
+    !v101
+    v103 = load slot+0 as i64
+    c104 = call @chk(v103, 8)
+    cnt = add cnt, c104
+    !c104
+    v105 = call @sa_std_net_unix_stream_peer_cred(999, &slot, &slot2, &slot3)
+    c106 = call @chk(v105, 0)
+    cnt = add cnt, c106
+    !c106
+    !v105
+    v107 = load slot+0 as i64
+    c108 = call @chkge(v107, 1)
+    cnt = add cnt, c108
+    !c108
+    v109 = load slot2+0 as i64
+    c110 = call @chkge(v109, 0)
+    cnt = add cnt, c110
+    !c110
+    v111 = load slot3+0 as i64
+    c112 = call @chkge(v111, 0)
+    cnt = add cnt, c112
+    !c112
+    v113 = call @sa_std_net_unix_datagram_peer_cred(999, &slot, &slot2, &slot3)
+    c114 = call @chk(v113, 0)
+    cnt = add cnt, c114
+    !c114
+    !v113
+    v115 = load slot+0 as i64
+    c116 = call @chkge(v115, 1)
+    cnt = add cnt, c116
+    !c116
+    v117 = call @sa_std_last_error()
+    c118 = call @chk(v117, 2)
+    cnt = add cnt, c118
+    !c118
+    !v117
+    v119 = call @sa_std_net_unix_addr_from_abstract_name(&ABS1, 15, &ah)
+    c120 = call @chk(v119, 0)
+    cnt = add cnt, c120
+    !c120
+    !v119
+    v121 = load ah+0 as i64
+    c122 = call @chk(v121, 1000000)
+    cnt = add cnt, c122
+    !c122
+    v123 = call @sa_std_net_unix_listen_addr(v121, &lh)
+    c124 = call @chk(v123, 0)
+    cnt = add cnt, c124
+    !c124
+    !v123
+    v125 = load lh+0 as i64
+    c126 = call @chk(v125, 1000001)
+    cnt = add cnt, c126
+    !c126
+    v127 = call @sa_std_net_unix_listener_local_addr(v125, &ah2)
+    c128 = call @chk(v127, 0)
+    cnt = add cnt, c128
+    !c128
+    !v127
+    v129 = load ah2+0 as i64
+    c130 = call @chk(v129, 1000002)
+    cnt = add cnt, c130
+    !c130
+    v131 = call @sa_net_unix_addr_kind(v129)
+    c132 = call @chk(v131, 1)
+    cnt = add cnt, c132
+    !c132
+    !v131
+    v133 = call @sa_net_unix_addr_path_len(v129)
+    c134 = call @chk(v133, 16)
+    cnt = add cnt, c134
+    !c134
+    !v133
+    v135 = call @sa_net_unix_addr_abstract_len(v129)
+    c136 = call @chk(v135, 0)
+    cnt = add cnt, c136
+    !c136
+    !v135
+    v137 = call @sa_net_unix_addr_path_ptr(v129)
+    c138 = call @chkb(&v137, 0, 0)
+    cnt = add cnt, c138
+    !c138
+    c139 = call @chkb(&v137, 1, 115)
+    cnt = add cnt, c139
+    !c139
+    c140 = call @chkb(&v137, 15, 49)
+    cnt = add cnt, c140
+    !c140
+    !v137
+    v141 = call @sa_std_net_unix_connect_addr(v121, &ch)
+    c142 = call @chk(v141, 0)
+    cnt = add cnt, c142
+    !c142
+    !v141
+    v143 = load ch+0 as i64
+    c144 = call @chk(v143, 1000003)
+    cnt = add cnt, c144
+    !c144
+    v145 = call @sa_std_net_unix_accept_addr(v125, &sh, &ah2)
+    c146 = call @chk(v145, 0)
+    cnt = add cnt, c146
+    !c146
+    !v145
+    v147 = load sh+0 as i64
+    c148 = call @chk(v147, 1000004)
+    cnt = add cnt, c148
+    !c148
+    v149 = load ah2+0 as i64
+    c150 = call @chk(v149, 1000005)
+    cnt = add cnt, c150
+    !c150
+    v151 = call @sa_net_unix_addr_kind(v149)
+    c152 = call @chk(v151, 0)
+    cnt = add cnt, c152
+    !c152
+    !v151
+    v153 = call @sa_net_unix_addr_path_len(v149)
+    c154 = call @chk(v153, 0)
+    cnt = add cnt, c154
+    !c154
+    !v153
+    v155 = call @sa_net_unix_addr_abstract_len(v149)
+    c156 = call @chk(v155, 0)
+    cnt = add cnt, c156
+    !c156
+    !v155
+    v157 = call @sa_std_net_unix_stream_peer_addr(v143, &ah2)
+    c158 = call @chk(v157, 0)
+    cnt = add cnt, c158
+    !c158
+    !v157
+    v159 = load ah2+0 as i64
+    c160 = call @chk(v159, 1000006)
+    cnt = add cnt, c160
+    !c160
+    v161 = call @sa_net_unix_addr_kind(v159)
+    c162 = call @chk(v161, 1)
+    cnt = add cnt, c162
+    !c162
+    !v161
+    v163 = call @sa_net_unix_addr_path_len(v159)
+    c164 = call @chk(v163, 16)
+    cnt = add cnt, c164
+    !c164
+    !v163
+    v165 = call @sa_net_unix_addr_abstract_len(v159)
+    c166 = call @chk(v165, 0)
+    cnt = add cnt, c166
+    !c166
+    !v165
+    v167 = call @sa_net_unix_addr_path_ptr(v159)
+    c168 = call @chkb(&v167, 0, 0)
+    cnt = add cnt, c168
+    !c168
+    c169 = call @chkb(&v167, 1, 115)
+    cnt = add cnt, c169
+    !c169
+    !v167
+    v170 = call @sa_std_net_unix_stream_local_addr(v143, &ah2)
+    c171 = call @chk(v170, 0)
+    cnt = add cnt, c171
+    !c171
+    !v170
+    v172 = load ah2+0 as i64
+    c173 = call @chk(v172, 1000007)
+    cnt = add cnt, c173
+    !c173
+    v174 = call @sa_net_unix_addr_kind(v172)
+    c175 = call @chk(v174, 0)
+    cnt = add cnt, c175
+    !c175
+    !v174
+    v176 = call @sa_net_unix_addr_path_len(v172)
+    c177 = call @chk(v176, 0)
+    cnt = add cnt, c177
+    !c177
+    !v176
+    v178 = call @sa_net_unix_addr_abstract_len(v172)
+    c179 = call @chk(v178, 0)
+    cnt = add cnt, c179
+    !c179
+    !v178
+    v180 = call @sa_std_net_unix_stream_peer_addr(v147, &ah2)
+    c181 = call @chk(v180, 0)
+    cnt = add cnt, c181
+    !c181
+    !v180
+    v182 = load ah2+0 as i64
+    c183 = call @chk(v182, 1000008)
+    cnt = add cnt, c183
+    !c183
+    v184 = call @sa_net_unix_addr_kind(v182)
+    c185 = call @chk(v184, 0)
+    cnt = add cnt, c185
+    !c185
+    !v184
+    v186 = call @sa_net_unix_addr_path_len(v182)
+    c187 = call @chk(v186, 0)
+    cnt = add cnt, c187
+    !c187
+    !v186
+    v188 = call @sa_net_unix_addr_abstract_len(v182)
+    c189 = call @chk(v188, 0)
+    cnt = add cnt, c189
+    !c189
+    !v188
+    v190 = call @sa_std_net_tcp_stream_write(v143, &HELLO, 5, &slot)
+    c191 = call @chk(v190, 0)
+    cnt = add cnt, c191
+    !c191
+    !v190
+    v192 = load slot+0 as i64
+    c193 = call @chk(v192, 5)
+    cnt = add cnt, c193
+    !c193
+    v194 = call @sa_std_net_tcp_stream_read(v147, &buf, 64, &slot)
+    c195 = call @chk(v194, 0)
+    cnt = add cnt, c195
+    !c195
+    !v194
+    v196 = load slot+0 as i64
+    c197 = call @chk(v196, 5)
+    cnt = add cnt, c197
+    !c197
+    c198 = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c198
+    !c198
+    c199 = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c199
+    !c199
+    v200 = call @sa_std_net_tcp_stream_write(v147, &XY, 2, &slot)
+    c201 = call @chk(v200, 0)
+    cnt = add cnt, c201
+    !c201
+    !v200
+    v202 = load slot+0 as i64
+    c203 = call @chk(v202, 2)
+    cnt = add cnt, c203
+    !c203
+    v204 = call @sa_std_net_tcp_stream_read(v143, &buf, 64, &slot)
+    c205 = call @chk(v204, 0)
+    cnt = add cnt, c205
+    !c205
+    !v204
+    v206 = load slot+0 as i64
+    c207 = call @chk(v206, 2)
+    cnt = add cnt, c207
+    !c207
+    c208 = call @chkb(&buf, 0, 120)
+    cnt = add cnt, c208
+    !c208
+    c209 = call @chkb(&buf, 1, 121)
+    cnt = add cnt, c209
+    !c209
+    v210 = call @sa_std_net_unix_stream_try_clone(v143, &slot)
+    c211 = call @chk(v210, 0)
+    cnt = add cnt, c211
+    !c211
+    !v210
+    v212 = load slot+0 as i64
+    c213 = call @chk(v212, 1000009)
+    cnt = add cnt, c213
+    !c213
+    v214 = call @sa_std_net_unix_listener_try_clone(v125, &slot)
+    c215 = call @chk(v214, 0)
+    cnt = add cnt, c215
+    !c215
+    !v214
+    v216 = load slot+0 as i64
+    c217 = call @chk(v216, 1000010)
+    cnt = add cnt, c217
+    !c217
+    v218 = call @sa_std_close(v125)
+    c219 = call @chk(v218, 0)
+    cnt = add cnt, c219
+    !c219
+    !v218
+    v220 = call @sa_std_net_unix_connect_addr(v121, &ch)
+    c221 = call @chk(v220, 0)
+    cnt = add cnt, c221
+    !c221
+    !v220
+    v222 = load ch+0 as i64
+    c223 = call @chk(v222, 1000011)
+    cnt = add cnt, c223
+    !c223
+    v224 = call @sa_std_net_unix_accept(v216, &sh)
+    c225 = call @chk(v224, 0)
+    cnt = add cnt, c225
+    !c225
+    !v224
+    v226 = load sh+0 as i64
+    c227 = call @chk(v226, 1000012)
+    cnt = add cnt, c227
+    !c227
+    v228 = call @sa_std_close(v143)
+    c229 = call @chk(v228, 0)
+    cnt = add cnt, c229
+    !c229
+    !v228
+    v230 = call @sa_std_close(v147)
+    c231 = call @chk(v230, 0)
+    cnt = add cnt, c231
+    !c231
+    !v230
+    v232 = call @sa_std_close(v212)
+    c233 = call @chk(v232, 0)
+    cnt = add cnt, c233
+    !c233
+    !v232
+    v234 = call @sa_std_close(v222)
+    c235 = call @chk(v234, 0)
+    cnt = add cnt, c235
+    !c235
+    !v234
+    v236 = call @sa_std_close(v226)
+    c237 = call @chk(v236, 0)
+    cnt = add cnt, c237
+    !c237
+    !v236
+    v238 = call @sa_std_close(v216)
+    c239 = call @chk(v238, 0)
+    cnt = add cnt, c239
+    !c239
+    !v238
+    v240 = call @sa_std_net_unix_listen_addr(v121, &lh)
+    c241 = call @chk(v240, 0)
+    cnt = add cnt, c241
+    !c241
+    !v240
+    v242 = load lh+0 as i64
+    c243 = call @chk(v242, 1000013)
+    cnt = add cnt, c243
+    !c243
+    v244 = call @sa_std_close(v242)
+    c245 = call @chk(v244, 0)
+    cnt = add cnt, c245
+    !c245
+    !v244
+    v246 = call @sa_std_fs_remove(&P1, 22)
+    !v246
+    v247 = call @sa_std_net_unix_listen(&P1, 22, &lh)
+    c248 = call @chk(v247, 0)
+    cnt = add cnt, c248
+    !c248
+    !v247
+    v249 = load lh+0 as i64
+    c250 = call @chk(v249, 1000014)
+    cnt = add cnt, c250
+    !c250
+    v251 = call @sa_std_net_unix_listener_local_addr(v249, &ah2)
+    c252 = call @chk(v251, 0)
+    cnt = add cnt, c252
+    !c252
+    !v251
+    v253 = load ah2+0 as i64
+    c254 = call @chk(v253, 1000015)
+    cnt = add cnt, c254
+    !c254
+    v255 = call @sa_net_unix_addr_kind(v253)
+    c256 = call @chk(v255, 1)
+    cnt = add cnt, c256
+    !c256
+    !v255
+    v257 = call @sa_net_unix_addr_path_len(v253)
+    c258 = call @chk(v257, 22)
+    cnt = add cnt, c258
+    !c258
+    !v257
+    v259 = call @sa_net_unix_addr_abstract_len(v253)
+    c260 = call @chk(v259, 0)
+    cnt = add cnt, c260
+    !c260
+    !v259
+    v261 = call @sa_net_unix_addr_path_ptr(v253)
+    c262 = call @chkb(&v261, 0, 47)
+    cnt = add cnt, c262
+    !c262
+    c263 = call @chkb(&v261, 21, 107)
+    cnt = add cnt, c263
+    !c263
+    !v261
+    v264 = call @sa_std_net_unix_connect(&P1, 22, &ch)
+    c265 = call @chk(v264, 0)
+    cnt = add cnt, c265
+    !c265
+    !v264
+    v266 = load ch+0 as i64
+    c267 = call @chk(v266, 1000016)
+    cnt = add cnt, c267
+    !c267
+    v268 = call @sa_std_net_unix_accept_addr(v249, &sh, &ah2)
+    c269 = call @chk(v268, 0)
+    cnt = add cnt, c269
+    !c269
+    !v268
+    v270 = load sh+0 as i64
+    c271 = call @chk(v270, 1000017)
+    cnt = add cnt, c271
+    !c271
+    v272 = load ah2+0 as i64
+    c273 = call @chk(v272, 1000018)
+    cnt = add cnt, c273
+    !c273
+    v274 = call @sa_net_unix_addr_kind(v272)
+    c275 = call @chk(v274, 0)
+    cnt = add cnt, c275
+    !c275
+    !v274
+    v276 = call @sa_net_unix_addr_path_len(v272)
+    c277 = call @chk(v276, 0)
+    cnt = add cnt, c277
+    !c277
+    !v276
+    v278 = call @sa_net_unix_addr_abstract_len(v272)
+    c279 = call @chk(v278, 0)
+    cnt = add cnt, c279
+    !c279
+    !v278
+    v280 = call @sa_std_net_unix_stream_peer_addr(v266, &ah2)
+    c281 = call @chk(v280, 0)
+    cnt = add cnt, c281
+    !c281
+    !v280
+    v282 = load ah2+0 as i64
+    c283 = call @chk(v282, 1000019)
+    cnt = add cnt, c283
+    !c283
+    v284 = call @sa_net_unix_addr_kind(v282)
+    c285 = call @chk(v284, 1)
+    cnt = add cnt, c285
+    !c285
+    !v284
+    v286 = call @sa_net_unix_addr_path_len(v282)
+    c287 = call @chk(v286, 22)
+    cnt = add cnt, c287
+    !c287
+    !v286
+    v288 = call @sa_net_unix_addr_abstract_len(v282)
+    c289 = call @chk(v288, 0)
+    cnt = add cnt, c289
+    !c289
+    !v288
+    v290 = call @sa_net_unix_addr_path_ptr(v282)
+    c291 = call @chkb(&v290, 0, 47)
+    cnt = add cnt, c291
+    !c291
+    !v290
+    store slot+0, 777 as i64
+    v292 = call @sa_std_net_unix_listen(&P1, 22, &slot)
+    c293 = call @chk(v292, 6)
+    cnt = add cnt, c293
+    !c293
+    !v292
+    v294 = load slot+0 as i64
+    c295 = call @chk(v294, 0)
+    cnt = add cnt, c295
+    !c295
+    store slot+0, 777 as i64
+    v296 = call @sa_std_net_unix_connect(&NOPE, 25, &slot)
+    c297 = call @chk(v296, 3)
+    cnt = add cnt, c297
+    !c297
+    !v296
+    v298 = load slot+0 as i64
+    c299 = call @chk(v298, 0)
+    cnt = add cnt, c299
+    !c299
+    store slot+0, 777 as i64
+    v300 = call @sa_std_net_unix_datagram_bind(&P1, 22, &slot)
+    c301 = call @chk(v300, 6)
+    cnt = add cnt, c301
+    !c301
+    !v300
+    v302 = load slot+0 as i64
+    c303 = call @chk(v302, 0)
+    cnt = add cnt, c303
+    !c303
+    v304 = call @sa_std_close(v266)
+    c305 = call @chk(v304, 0)
+    cnt = add cnt, c305
+    !c305
+    !v304
+    v306 = call @sa_std_close(v270)
+    c307 = call @chk(v306, 0)
+    cnt = add cnt, c307
+    !c307
+    !v306
+    v308 = call @sa_std_close(v249)
+    c309 = call @chk(v308, 0)
+    cnt = add cnt, c309
+    !c309
+    !v308
+    v310 = call @sa_std_fs_remove(&P1, 22)
+    c311 = call @chk(v310, 0)
+    cnt = add cnt, c311
+    !c311
+    !v310
+    v312 = call @sa_std_net_unix_connect(&P1, 22, &slot)
+    c313 = call @chk(v312, 3)
+    cnt = add cnt, c313
+    !c313
+    !v312
+    v314 = load slot+0 as i64
+    c315 = call @chk(v314, 0)
+    cnt = add cnt, c315
+    !c315
+    store buf+0, 47 as u8
+    store buf+1, 116 as u8
+    store buf+2, 109 as u8
+    store buf+3, 112 as u8
+    store buf+4, 47 as u8
+    store buf+5, 115 as u8
+    store buf+6, 97 as u8
+    store buf+7, 0 as u8
+    store buf+8, 122 as u8
+    store buf+9, 122 as u8
+    store slot+0, 777 as i64
+    v316 = call @sa_std_net_unix_listen(&buf, 10, &slot)
+    c317 = call @chk(v316, 3)
+    cnt = add cnt, c317
+    !c317
+    !v316
+    v318 = load slot+0 as i64
+    c319 = call @chk(v318, 0)
+    cnt = add cnt, c319
+    !c319
+    store buf+0, 47 as u8
+    store buf+1, 116 as u8
+    store buf+2, 109 as u8
+    store buf+3, 112 as u8
+    store buf+4, 47 as u8
+    store buf+5, 115 as u8
+    store buf+6, 97 as u8
+    store buf+7, 45 as u8
+    store buf+8, 116 as u8
+    store buf+9, 46 as u8
+    store buf+10, 115 as u8
+    store buf+11, 0 as u8
+    store slot+0, 777 as i64
+    v320 = call @sa_std_net_unix_listen(&buf, 12, &slot)
+    c321 = call @chk(v320, 3)
+    cnt = add cnt, c321
+    !c321
+    !v320
+    v322 = load slot+0 as i64
+    c323 = call @chk(v322, 0)
+    cnt = add cnt, c323
+    !c323
+    store buf+0, 0 as u8
+    store buf+1, 115 as u8
+    store buf+2, 97 as u8
+    store buf+3, 45 as u8
+    store buf+4, 106 as u8
+    store buf+5, 115 as u8
+    store buf+6, 45 as u8
+    store buf+7, 120 as u8
+    v324 = call @sa_std_net_unix_listen(&buf, 8, &lh)
+    c325 = call @chk(v324, 0)
+    cnt = add cnt, c325
+    !c325
+    !v324
+    v326 = load lh+0 as i64
+    c327 = call @chk(v326, 1000020)
+    cnt = add cnt, c327
+    !c327
+    v328 = call @sa_std_net_unix_listener_local_addr(v326, &ah2)
+    c329 = call @chk(v328, 0)
+    cnt = add cnt, c329
+    !c329
+    !v328
+    v330 = load ah2+0 as i64
+    c331 = call @chk(v330, 1000021)
+    cnt = add cnt, c331
+    !c331
+    v332 = call @sa_net_unix_addr_kind(v330)
+    c333 = call @chk(v332, 1)
+    cnt = add cnt, c333
+    !c333
+    !v332
+    v334 = call @sa_net_unix_addr_path_len(v330)
+    c335 = call @chk(v334, 8)
+    cnt = add cnt, c335
+    !c335
+    !v334
+    v336 = call @sa_net_unix_addr_abstract_len(v330)
+    c337 = call @chk(v336, 0)
+    cnt = add cnt, c337
+    !c337
+    !v336
+    v338 = call @sa_net_unix_addr_path_ptr(v330)
+    c339 = call @chkb(&v338, 0, 0)
+    cnt = add cnt, c339
+    !c339
+    c340 = call @chkb(&v338, 1, 115)
+    cnt = add cnt, c340
+    !c340
+    !v338
+    v341 = call @sa_std_close(v326)
+    c342 = call @chk(v341, 0)
+    cnt = add cnt, c342
+    !c342
+    !v341
+    v343 = call @sa_std_net_unix_listen(&P1, 0, &lh)
+    c344 = call @chk(v343, 0)
+    cnt = add cnt, c344
+    !c344
+    !v343
+    v345 = load lh+0 as i64
+    c346 = call @chk(v345, 1000022)
+    cnt = add cnt, c346
+    !c346
+    v347 = call @sa_std_net_unix_listener_local_addr(v345, &ah2)
+    c348 = call @chk(v347, 0)
+    cnt = add cnt, c348
+    !c348
+    !v347
+    v349 = load ah2+0 as i64
+    c350 = call @chk(v349, 1000023)
+    cnt = add cnt, c350
+    !c350
+    v351 = call @sa_net_unix_addr_kind(v349)
+    c352 = call @chk(v351, 1)
+    cnt = add cnt, c352
+    !c352
+    !v351
+    v353 = call @sa_net_unix_addr_path_len(v349)
+    c354 = call @chk(v353, 6)
+    cnt = add cnt, c354
+    !c354
+    !v353
+    v355 = call @sa_net_unix_addr_abstract_len(v349)
+    c356 = call @chk(v355, 0)
+    cnt = add cnt, c356
+    !c356
+    !v355
+    v357 = call @sa_net_unix_addr_path_ptr(v349)
+    c358 = call @chkb(&v357, 0, 0)
+    cnt = add cnt, c358
+    !c358
+    !v357
+    v359 = call @sa_std_close(v345)
+    c360 = call @chk(v359, 0)
+    cnt = add cnt, c360
+    !c360
+    !v359
+    store slot+0, 777 as i64
+    v361 = call @sa_std_net_unix_connect(&P1, 0, &slot)
+    c362 = call @chk(v361, 1)
+    cnt = add cnt, c362
+    !c362
+    !v361
+    v363 = load slot+0 as i64
+    c364 = call @chk(v363, 0)
+    cnt = add cnt, c364
+    !c364
+    store slot+0, 777 as i64
+    v365 = call @sa_std_net_unix_listen(&np, 3, &slot)
+    c366 = call @chk(v365, 6)
+    cnt = add cnt, c366
+    !c366
+    !v365
+    v367 = load slot+0 as i64
+    c368 = call @chk(v367, 0)
+    cnt = add cnt, c368
+    !c368
+    v369 = call @sa_std_net_unix_listen(&np, 0, &lh)
+    c370 = call @chk(v369, 0)
+    cnt = add cnt, c370
+    !c370
+    !v369
+    v371 = load lh+0 as i64
+    c372 = call @chk(v371, 1000024)
+    cnt = add cnt, c372
+    !c372
+    v373 = call @sa_std_close(v371)
+    c374 = call @chk(v373, 0)
+    cnt = add cnt, c374
+    !c374
+    !v373
+    v375 = call @sa_std_net_unix_listen(&P1, -1, &lh)
+    c376 = call @chk(v375, 0)
+    cnt = add cnt, c376
+    !c376
+    !v375
+    v377 = load lh+0 as i64
+    c378 = call @chk(v377, 1000025)
+    cnt = add cnt, c378
+    !c378
+    v379 = call @sa_std_close(v377)
+    c380 = call @chk(v379, 0)
+    cnt = add cnt, c380
+    !c380
+    !v379
+    store slot+0, 777 as i64
+    v381 = call @sa_std_net_unix_listen(&LONGP, 205, &slot)
+    c382 = call @chk(v381, 6)
+    cnt = add cnt, c382
+    !c382
+    !v381
+    v383 = load slot+0 as i64
+    c384 = call @chk(v383, 0)
+    cnt = add cnt, c384
+    !c384
+    v385 = call @sa_std_net_unix_addr_from_abstract_name(&LONGA, 200, &ah)
+    c386 = call @chk(v385, 0)
+    cnt = add cnt, c386
+    !c386
+    !v385
+    v387 = load ah+0 as i64
+    c388 = call @chk(v387, 1000026)
+    cnt = add cnt, c388
+    !c388
+    store slot+0, 777 as i64
+    v389 = call @sa_std_net_unix_listen_addr(v387, &slot)
+    c390 = call @chk(v389, 6)
+    cnt = add cnt, c390
+    !c390
+    !v389
+    v391 = load slot+0 as i64
+    c392 = call @chk(v391, 0)
+    cnt = add cnt, c392
+    !c392
+    v393 = call @sa_std_fs_remove(&P2, 22)
+    !v393
+    v394 = call @sa_std_fs_remove(&P3, 22)
+    !v394
+    v395 = call @sa_std_net_unix_datagram_bind(&P2, 22, &dh)
+    c396 = call @chk(v395, 0)
+    cnt = add cnt, c396
+    !c396
+    !v395
+    v397 = load dh+0 as i64
+    c398 = call @chk(v397, 1000027)
+    cnt = add cnt, c398
+    !c398
+    v399 = call @sa_std_net_unix_datagram_bind(&P3, 22, &dh2)
+    c400 = call @chk(v399, 0)
+    cnt = add cnt, c400
+    !c400
+    !v399
+    v401 = load dh2+0 as i64
+    c402 = call @chk(v401, 1000028)
+    cnt = add cnt, c402
+    !c402
+    store slot+0, 777 as i64
+    v403 = call @sa_std_net_unix_datagram_bind(&P2, 22, &slot)
+    c404 = call @chk(v403, 6)
+    cnt = add cnt, c404
+    !c404
+    !v403
+    v405 = load slot+0 as i64
+    c406 = call @chk(v405, 0)
+    cnt = add cnt, c406
+    !c406
+    v407 = call @sa_std_net_unix_datagram_local_addr(v397, &ah2)
+    c408 = call @chk(v407, 0)
+    cnt = add cnt, c408
+    !c408
+    !v407
+    v409 = load ah2+0 as i64
+    c410 = call @chk(v409, 1000029)
+    cnt = add cnt, c410
+    !c410
+    v411 = call @sa_net_unix_addr_kind(v409)
+    c412 = call @chk(v411, 1)
+    cnt = add cnt, c412
+    !c412
+    !v411
+    v413 = call @sa_net_unix_addr_path_len(v409)
+    c414 = call @chk(v413, 22)
+    cnt = add cnt, c414
+    !c414
+    !v413
+    v415 = call @sa_net_unix_addr_abstract_len(v409)
+    c416 = call @chk(v415, 0)
+    cnt = add cnt, c416
+    !c416
+    !v415
+    v417 = call @sa_net_unix_addr_path_ptr(v409)
+    c418 = call @chkb(&v417, 0, 47)
+    cnt = add cnt, c418
+    !c418
+    c419 = call @chkb(&v417, 16, 98)
+    cnt = add cnt, c419
+    !c419
+    !v417
+    store ah2+0, 777 as i64
+    v420 = call @sa_std_net_unix_datagram_peer_addr(v397, &ah2)
+    c421 = call @chk(v420, 6)
+    cnt = add cnt, c421
+    !c421
+    !v420
+    v422 = load ah2+0 as i64
+    c423 = call @chk(v422, 0)
+    cnt = add cnt, c423
+    !c423
+    v424 = call @sa_std_net_unix_datagram_send_to(v401, &HELLO, 5, &P2, 22, &slot)
+    c425 = call @chk(v424, 0)
+    cnt = add cnt, c425
+    !c425
+    !v424
+    v426 = load slot+0 as i64
+    c427 = call @chk(v426, 5)
+    cnt = add cnt, c427
+    !c427
+    v428 = call @sa_std_net_unix_datagram_peek_from(v397, &buf, 3, &slot, &ah2)
+    c429 = call @chk(v428, 0)
+    cnt = add cnt, c429
+    !c429
+    !v428
+    v430 = load slot+0 as i64
+    c431 = call @chk(v430, 3)
+    cnt = add cnt, c431
+    !c431
+    v432 = load ah2+0 as i64
+    c433 = call @chk(v432, 1000030)
+    cnt = add cnt, c433
+    !c433
+    v434 = call @sa_net_unix_addr_kind(v432)
+    c435 = call @chk(v434, 1)
+    cnt = add cnt, c435
+    !c435
+    !v434
+    v436 = call @sa_net_unix_addr_path_len(v432)
+    c437 = call @chk(v436, 22)
+    cnt = add cnt, c437
+    !c437
+    !v436
+    v438 = call @sa_net_unix_addr_abstract_len(v432)
+    c439 = call @chk(v438, 0)
+    cnt = add cnt, c439
+    !c439
+    !v438
+    v440 = call @sa_net_unix_addr_path_ptr(v432)
+    c441 = call @chkb(&v440, 16, 99)
+    cnt = add cnt, c441
+    !c441
+    !v440
+    c442 = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c442
+    !c442
+    c443 = call @chkb(&buf, 2, 108)
+    cnt = add cnt, c443
+    !c443
+    v444 = call @sa_std_net_unix_datagram_recv_from(v397, &buf, 64, &slot, &ah2)
+    c445 = call @chk(v444, 0)
+    cnt = add cnt, c445
+    !c445
+    !v444
+    v446 = load slot+0 as i64
+    c447 = call @chk(v446, 5)
+    cnt = add cnt, c447
+    !c447
+    v448 = load ah2+0 as i64
+    c449 = call @chk(v448, 1000031)
+    cnt = add cnt, c449
+    !c449
+    v450 = call @sa_net_unix_addr_kind(v448)
+    c451 = call @chk(v450, 1)
+    cnt = add cnt, c451
+    !c451
+    !v450
+    v452 = call @sa_net_unix_addr_path_len(v448)
+    c453 = call @chk(v452, 22)
+    cnt = add cnt, c453
+    !c453
+    !v452
+    v454 = call @sa_net_unix_addr_abstract_len(v448)
+    c455 = call @chk(v454, 0)
+    cnt = add cnt, c455
+    !c455
+    !v454
+    c456 = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c456
+    !c456
+    v457 = call @sa_std_net_unix_datagram_send_to(v401, &HELLO, 5, &P2, 22, &slot)
+    c458 = call @chk(v457, 0)
+    cnt = add cnt, c458
+    !c458
+    !v457
+    v459 = load slot+0 as i64
+    c460 = call @chk(v459, 5)
+    cnt = add cnt, c460
+    !c460
+    v461 = call @sa_std_net_udp_recv_from(v397, &buf, 64, &slot, &ah2)
+    c462 = call @chk(v461, 0)
+    cnt = add cnt, c462
+    !c462
+    !v461
+    v463 = load slot+0 as i64
+    c464 = call @chk(v463, 5)
+    cnt = add cnt, c464
+    !c464
+    v465 = load ah2+0 as i64
+    c466 = call @chk(v465, 1000032)
+    cnt = add cnt, c466
+    !c466
+    v467 = call @sa_net_addr_host_len(v465)
+    c468 = call @chk(v467, 7)
+    cnt = add cnt, c468
+    !c468
+    !v467
+    v469 = call @sa_net_addr_family(v465)
+    c470 = call @chk(v469, 2)
+    cnt = add cnt, c470
+    !c470
+    !v469
+    v471 = call @sa_net_addr_port(v465)
+    c472 = call @chk(v471, 0)
+    cnt = add cnt, c472
+    !c472
+    !v471
+    v473 = call @sa_std_net_unix_addr_from_abstract_name(&ABS2, 15, &ah)
+    c474 = call @chk(v473, 0)
+    cnt = add cnt, c474
+    !c474
+    !v473
+    v475 = load ah+0 as i64
+    c476 = call @chk(v475, 1000033)
+    cnt = add cnt, c476
+    !c476
+    v477 = call @sa_std_net_unix_datagram_bind_addr(v475, &dh2)
+    c478 = call @chk(v477, 0)
+    cnt = add cnt, c478
+    !c478
+    !v477
+    v479 = load dh2+0 as i64
+    c480 = call @chk(v479, 1000034)
+    cnt = add cnt, c480
+    !c480
+    v481 = call @sa_std_net_unix_datagram_local_addr(v479, &ah2)
+    c482 = call @chk(v481, 0)
+    cnt = add cnt, c482
+    !c482
+    !v481
+    v483 = load ah2+0 as i64
+    c484 = call @chk(v483, 1000035)
+    cnt = add cnt, c484
+    !c484
+    v485 = call @sa_net_unix_addr_kind(v483)
+    c486 = call @chk(v485, 1)
+    cnt = add cnt, c486
+    !c486
+    !v485
+    v487 = call @sa_net_unix_addr_path_len(v483)
+    c488 = call @chk(v487, 16)
+    cnt = add cnt, c488
+    !c488
+    !v487
+    v489 = call @sa_net_unix_addr_abstract_len(v483)
+    c490 = call @chk(v489, 0)
+    cnt = add cnt, c490
+    !c490
+    !v489
+    v491 = call @sa_net_unix_addr_path_ptr(v483)
+    c492 = call @chkb(&v491, 0, 0)
+    cnt = add cnt, c492
+    !c492
+    c493 = call @chkb(&v491, 1, 115)
+    cnt = add cnt, c493
+    !c493
+    !v491
+    v494 = call @sa_std_net_unix_datagram_send_to(v479, &HELLO, 5, &P2, 22, &slot)
+    c495 = call @chk(v494, 0)
+    cnt = add cnt, c495
+    !c495
+    !v494
+    v496 = load slot+0 as i64
+    c497 = call @chk(v496, 5)
+    cnt = add cnt, c497
+    !c497
+    v498 = call @sa_std_net_unix_datagram_recv_from(v397, &buf, 64, &slot, &ah2)
+    c499 = call @chk(v498, 0)
+    cnt = add cnt, c499
+    !c499
+    !v498
+    v500 = load slot+0 as i64
+    c501 = call @chk(v500, 5)
+    cnt = add cnt, c501
+    !c501
+    v502 = load ah2+0 as i64
+    c503 = call @chk(v502, 1000036)
+    cnt = add cnt, c503
+    !c503
+    v504 = call @sa_net_unix_addr_kind(v502)
+    c505 = call @chk(v504, 1)
+    cnt = add cnt, c505
+    !c505
+    !v504
+    v506 = call @sa_net_unix_addr_path_len(v502)
+    c507 = call @chk(v506, 16)
+    cnt = add cnt, c507
+    !c507
+    !v506
+    v508 = call @sa_net_unix_addr_abstract_len(v502)
+    c509 = call @chk(v508, 0)
+    cnt = add cnt, c509
+    !c509
+    !v508
+    v510 = call @sa_net_unix_addr_path_ptr(v502)
+    c511 = call @chkb(&v510, 0, 0)
+    cnt = add cnt, c511
+    !c511
+    c512 = call @chkb(&v510, 1, 115)
+    cnt = add cnt, c512
+    !c512
+    !v510
+    v513 = call @sa_std_net_unix_addr_from_pathname(&P2, 22, &ah)
+    c514 = call @chk(v513, 0)
+    cnt = add cnt, c514
+    !c514
+    !v513
+    v515 = load ah+0 as i64
+    c516 = call @chk(v515, 1000037)
+    cnt = add cnt, c516
+    !c516
+    v517 = call @sa_std_net_unix_datagram_connect_addr(v401, v515)
+    c518 = call @chk(v517, 0)
+    cnt = add cnt, c518
+    !c518
+    !v517
+    v519 = call @sa_std_net_unix_datagram_peer_addr(v401, &ah2)
+    c520 = call @chk(v519, 0)
+    cnt = add cnt, c520
+    !c520
+    !v519
+    v521 = load ah2+0 as i64
+    c522 = call @chk(v521, 1000038)
+    cnt = add cnt, c522
+    !c522
+    v523 = call @sa_net_unix_addr_kind(v521)
+    c524 = call @chk(v523, 1)
+    cnt = add cnt, c524
+    !c524
+    !v523
+    v525 = call @sa_net_unix_addr_path_len(v521)
+    c526 = call @chk(v525, 22)
+    cnt = add cnt, c526
+    !c526
+    !v525
+    v527 = call @sa_net_unix_addr_abstract_len(v521)
+    c528 = call @chk(v527, 0)
+    cnt = add cnt, c528
+    !c528
+    !v527
+    v529 = call @sa_net_unix_addr_path_ptr(v521)
+    c530 = call @chkb(&v529, 16, 98)
+    cnt = add cnt, c530
+    !c530
+    !v529
+    v531 = call @sa_std_net_udp_send(v401, &HELLO, 5, &slot)
+    c532 = call @chk(v531, 0)
+    cnt = add cnt, c532
+    !c532
+    !v531
+    v533 = load slot+0 as i64
+    c534 = call @chk(v533, 5)
+    cnt = add cnt, c534
+    !c534
+    v535 = call @sa_std_net_unix_datagram_recv_from(v397, &buf, 64, &slot, &ah2)
+    c536 = call @chk(v535, 0)
+    cnt = add cnt, c536
+    !c536
+    !v535
+    v537 = load slot+0 as i64
+    c538 = call @chk(v537, 5)
+    cnt = add cnt, c538
+    !c538
+    v539 = load ah2+0 as i64
+    c540 = call @chk(v539, 1000039)
+    cnt = add cnt, c540
+    !c540
+    v541 = call @sa_net_unix_addr_kind(v539)
+    c542 = call @chk(v541, 1)
+    cnt = add cnt, c542
+    !c542
+    !v541
+    v543 = call @sa_net_unix_addr_path_len(v539)
+    c544 = call @chk(v543, 22)
+    cnt = add cnt, c544
+    !c544
+    !v543
+    v545 = call @sa_net_unix_addr_abstract_len(v539)
+    c546 = call @chk(v545, 0)
+    cnt = add cnt, c546
+    !c546
+    !v545
+    v547 = call @sa_std_net_unix_datagram_send_to_addr(v479, &HELLO, 5, v515, &slot)
+    c548 = call @chk(v547, 0)
+    cnt = add cnt, c548
+    !c548
+    !v547
+    v549 = load slot+0 as i64
+    c550 = call @chk(v549, 5)
+    cnt = add cnt, c550
+    !c550
+    v551 = call @sa_std_net_unix_datagram_recv_from(v397, &buf, 64, &slot, &ah2)
+    c552 = call @chk(v551, 0)
+    cnt = add cnt, c552
+    !c552
+    !v551
+    v553 = load slot+0 as i64
+    c554 = call @chk(v553, 5)
+    cnt = add cnt, c554
+    !c554
+    v555 = load ah2+0 as i64
+    c556 = call @chk(v555, 1000040)
+    cnt = add cnt, c556
+    !c556
+    v557 = call @sa_net_unix_addr_kind(v555)
+    c558 = call @chk(v557, 1)
+    cnt = add cnt, c558
+    !c558
+    !v557
+    v559 = call @sa_net_unix_addr_path_len(v555)
+    c560 = call @chk(v559, 16)
+    cnt = add cnt, c560
+    !c560
+    !v559
+    v561 = call @sa_net_unix_addr_abstract_len(v555)
+    c562 = call @chk(v561, 0)
+    cnt = add cnt, c562
+    !c562
+    !v561
+    v563 = call @sa_std_net_unix_datagram_connect(v401, &P2, 22)
+    c564 = call @chk(v563, 0)
+    cnt = add cnt, c564
+    !c564
+    !v563
+    store slot+0, 777 as i64
+    v565 = call @sa_std_net_unix_datagram_send_to(v401, &HELLO, -1, &P2, 22, &slot)
+    c566 = call @chk(v565, 6)
+    cnt = add cnt, c566
+    !c566
+    !v565
+    v567 = load slot+0 as i64
+    c568 = call @chk(v567, 777)
+    cnt = add cnt, c568
+    !c568
+    v569 = call @sa_std_net_unix_datagram_send_to(v401, &HELLO, 0, &P2, 22, &slot)
+    c570 = call @chk(v569, 0)
+    cnt = add cnt, c570
+    !c570
+    !v569
+    v571 = load slot+0 as i64
+    c572 = call @chk(v571, 0)
+    cnt = add cnt, c572
+    !c572
+    v573 = call @sa_std_net_unix_datagram_recv_from(v397, &buf, 0, &slot, &ah2)
+    c574 = call @chk(v573, 0)
+    cnt = add cnt, c574
+    !c574
+    !v573
+    v575 = load slot+0 as i64
+    c576 = call @chk(v575, 0)
+    cnt = add cnt, c576
+    !c576
+    v577 = load ah2+0 as i64
+    c578 = call @chk(v577, 1000041)
+    cnt = add cnt, c578
+    !c578
+    v579 = call @sa_net_unix_addr_kind(v577)
+    c580 = call @chk(v579, 1)
+    cnt = add cnt, c580
+    !c580
+    !v579
+    v581 = call @sa_net_unix_addr_path_len(v577)
+    c582 = call @chk(v581, 22)
+    cnt = add cnt, c582
+    !c582
+    !v581
+    v583 = call @sa_net_unix_addr_abstract_len(v577)
+    c584 = call @chk(v583, 0)
+    cnt = add cnt, c584
+    !c584
+    !v583
+    v585 = call @sa_std_net_unix_datagram_send_to(v401, &HELLO, 5, &P2, 22, &np)
+    c586 = call @chk(v585, 6)
+    cnt = add cnt, c586
+    !c586
+    !v585
+    store ah2+0, 777 as i64
+    v587 = call @sa_std_net_unix_datagram_recv_from(v397, &buf, 64, &np, &ah2)
+    c588 = call @chk(v587, 6)
+    cnt = add cnt, c588
+    !c588
+    !v587
+    v589 = load ah2+0 as i64
+    c590 = call @chk(v589, 777)
+    cnt = add cnt, c590
+    !c590
+    v591 = call @sa_std_net_unix_datagram_send_to(v401, &HELLO, 5, &P2, 22, &slot)
+    c592 = call @chk(v591, 0)
+    cnt = add cnt, c592
+    !c592
+    !v591
+    v593 = load slot+0 as i64
+    c594 = call @chk(v593, 5)
+    cnt = add cnt, c594
+    !c594
+    v595 = call @sa_std_net_unix_datagram_recv_from(v397, &buf, 64, &slot, &np)
+    c596 = call @chk(v595, 6)
+    cnt = add cnt, c596
+    !c596
+    !v595
+    v597 = load slot+0 as i64
+    c598 = call @chk(v597, 5)
+    cnt = add cnt, c598
+    !c598
+    store slot+0, 777 as i64
+    store ah2+0, 777 as i64
+    v599 = call @sa_std_net_unix_datagram_recv_from(v397, &buf, -1, &slot, &ah2)
+    c600 = call @chk(v599, 6)
+    cnt = add cnt, c600
+    !c600
+    !v599
+    v601 = load slot+0 as i64
+    c602 = call @chk(v601, 777)
+    cnt = add cnt, c602
+    !c602
+    v603 = load ah2+0 as i64
+    c604 = call @chk(v603, 777)
+    cnt = add cnt, c604
+    !c604
+    store slot+0, 777 as i64
+    store ah2+0, 777 as i64
+    v605 = call @sa_std_net_unix_datagram_peek_from(v397, &buf, -1, &slot, &ah2)
+    c606 = call @chk(v605, 6)
+    cnt = add cnt, c606
+    !c606
+    !v605
+    v607 = load slot+0 as i64
+    c608 = call @chk(v607, 777)
+    cnt = add cnt, c608
+    !c608
+    v609 = load ah2+0 as i64
+    c610 = call @chk(v609, 777)
+    cnt = add cnt, c610
+    !c610
+    v611 = call @sa_std_net_unix_datagram_send_to(v401, &HELLO, 5, &np, 3, &slot)
+    c612 = call @chk(v611, 6)
+    cnt = add cnt, c612
+    !c612
+    !v611
+    v613 = call @sa_std_net_unix_datagram_send_to(v401, &np, 5, &P2, 22, &slot)
+    c614 = call @chk(v613, 6)
+    cnt = add cnt, c614
+    !c614
+    !v613
+    store buf+0, 47 as u8
+    store buf+1, 116 as u8
+    store buf+2, 109 as u8
+    store buf+3, 112 as u8
+    store buf+4, 47 as u8
+    store buf+5, 115 as u8
+    store buf+6, 97 as u8
+    store buf+7, 0 as u8
+    store buf+8, 122 as u8
+    store buf+9, 122 as u8
+    v615 = call @sa_std_net_unix_datagram_send_to(v401, &HELLO, 5, &buf, 10, &slot)
+    c616 = call @chk(v615, 6)
+    cnt = add cnt, c616
+    !c616
+    !v615
+    v617 = call @sa_std_net_unix_datagram_connect(v401, &buf, 10)
+    c618 = call @chk(v617, 3)
+    cnt = add cnt, c618
+    !c618
+    !v617
+    v619 = call @sa_std_net_unix_datagram_connect(v401, &P2, 0)
+    c620 = call @chk(v619, 1)
+    cnt = add cnt, c620
+    !c620
+    !v619
+    v621 = call @sa_std_net_unix_datagram_connect(v401, &NOPE, 25)
+    c622 = call @chk(v621, 3)
+    cnt = add cnt, c622
+    !c622
+    !v621
+    v623 = call @sa_std_net_unix_datagram_send_to(v401, &HELLO, 5, &NOPE, 25, &slot)
+    c624 = call @chk(v623, 6)
+    cnt = add cnt, c624
+    !c624
+    !v623
+    v625 = call @sa_std_net_unix_datagram_shutdown(v401, 1)
+    c626 = call @chk(v625, 0)
+    cnt = add cnt, c626
+    !c626
+    !v625
+    v627 = call @sa_std_net_unix_datagram_shutdown(v401, 0)
+    c628 = call @chk(v627, 0)
+    cnt = add cnt, c628
+    !c628
+    !v627
+    v629 = call @sa_std_net_unix_datagram_shutdown(v401, 99)
+    c630 = call @chk(v629, 0)
+    cnt = add cnt, c630
+    !c630
+    !v629
+    v631 = call @sa_std_close(v397)
+    c632 = call @chk(v631, 0)
+    cnt = add cnt, c632
+    !c632
+    !v631
+    v633 = call @sa_std_close(v401)
+    c634 = call @chk(v633, 0)
+    cnt = add cnt, c634
+    !c634
+    !v633
+    v635 = call @sa_std_close(v479)
+    c636 = call @chk(v635, 0)
+    cnt = add cnt, c636
+    !c636
+    !v635
+    v637 = call @sa_std_fs_remove(&P2, 22)
+    c638 = call @chk(v637, 0)
+    cnt = add cnt, c638
+    !c638
+    !v637
+    v639 = call @sa_std_fs_remove(&P3, 22)
+    c640 = call @chk(v639, 0)
+    cnt = add cnt, c640
+    !c640
+    !v639
+    v641 = call @sa_std_net_unix_pair(&slot, &slot2)
+    c642 = call @chk(v641, 0)
+    cnt = add cnt, c642
+    !c642
+    !v641
+    v643 = load slot+0 as i64
+    c644 = call @chk(v643, 1000043)
+    cnt = add cnt, c644
+    !c644
+    v645 = load slot2+0 as i64
+    c646 = call @chk(v645, 1000044)
+    cnt = add cnt, c646
+    !c646
+    v647 = call @sa_std_net_unix_stream_local_addr(v643, &ah2)
+    c648 = call @chk(v647, 0)
+    cnt = add cnt, c648
+    !c648
+    !v647
+    v649 = load ah2+0 as i64
+    c650 = call @chk(v649, 1000045)
+    cnt = add cnt, c650
+    !c650
+    v651 = call @sa_net_unix_addr_kind(v649)
+    c652 = call @chk(v651, 0)
+    cnt = add cnt, c652
+    !c652
+    !v651
+    v653 = call @sa_net_unix_addr_path_len(v649)
+    c654 = call @chk(v653, 0)
+    cnt = add cnt, c654
+    !c654
+    !v653
+    v655 = call @sa_net_unix_addr_abstract_len(v649)
+    c656 = call @chk(v655, 0)
+    cnt = add cnt, c656
+    !c656
+    !v655
+    v657 = call @sa_std_net_unix_stream_peer_addr(v643, &ah2)
+    c658 = call @chk(v657, 0)
+    cnt = add cnt, c658
+    !c658
+    !v657
+    v659 = load ah2+0 as i64
+    c660 = call @chk(v659, 1000046)
+    cnt = add cnt, c660
+    !c660
+    v661 = call @sa_net_unix_addr_kind(v659)
+    c662 = call @chk(v661, 0)
+    cnt = add cnt, c662
+    !c662
+    !v661
+    v663 = call @sa_net_unix_addr_path_len(v659)
+    c664 = call @chk(v663, 0)
+    cnt = add cnt, c664
+    !c664
+    !v663
+    v665 = call @sa_net_unix_addr_abstract_len(v659)
+    c666 = call @chk(v665, 0)
+    cnt = add cnt, c666
+    !c666
+    !v665
+    v667 = call @sa_std_net_tcp_stream_write(v643, &HELLO, 5, &slot)
+    c668 = call @chk(v667, 0)
+    cnt = add cnt, c668
+    !c668
+    !v667
+    v669 = load slot+0 as i64
+    c670 = call @chk(v669, 5)
+    cnt = add cnt, c670
+    !c670
+    v671 = call @sa_std_net_tcp_stream_read(v645, &buf, 64, &slot)
+    c672 = call @chk(v671, 0)
+    cnt = add cnt, c672
+    !c672
+    !v671
+    v673 = load slot+0 as i64
+    c674 = call @chk(v673, 5)
+    cnt = add cnt, c674
+    !c674
+    c675 = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c675
+    !c675
+    v676 = call @sa_std_net_unix_stream_set_passcred(v643, 3)
+    c677 = call @chk(v676, 0)
+    cnt = add cnt, c677
+    !c677
+    !v676
+    v678 = call @sa_std_net_unix_stream_passcred(v643, &slot)
+    c679 = call @chk(v678, 0)
+    cnt = add cnt, c679
+    !c679
+    !v678
+    v680 = load slot+0 as i64
+    c681 = call @chk(v680, 3)
+    cnt = add cnt, c681
+    !c681
+    v682 = call @sa_std_net_unix_datagram_passcred(v643, &slot)
+    c683 = call @chk(v682, 0)
+    cnt = add cnt, c683
+    !c683
+    !v682
+    v684 = load slot+0 as i64
+    c685 = call @chk(v684, 3)
+    cnt = add cnt, c685
+    !c685
+    v686 = call @sa_std_net_unix_stream_set_mark(v643, 4)
+    c687 = call @chk(v686, 0)
+    cnt = add cnt, c687
+    !c687
+    !v686
+    v688 = call @sa_std_net_unix_stream_peer_cred(v643, &slot, &slot2, &slot3)
+    c689 = call @chk(v688, 0)
+    cnt = add cnt, c689
+    !c689
+    !v688
+    v690 = load slot+0 as i64
+    c691 = call @chkge(v690, 1)
+    cnt = add cnt, c691
+    !c691
+    v692 = load slot2+0 as i64
+    c693 = call @chkge(v692, 0)
+    cnt = add cnt, c693
+    !c693
+    v694 = load slot3+0 as i64
+    c695 = call @chkge(v694, 0)
+    cnt = add cnt, c695
+    !c695
+    v696 = call @sa_std_net_unix_stream_try_clone(v643, &slot)
+    c697 = call @chk(v696, 0)
+    cnt = add cnt, c697
+    !c697
+    !v696
+    v698 = load slot+0 as i64
+    c699 = call @chk(v698, 1000047)
+    cnt = add cnt, c699
+    !c699
+    v700 = call @sa_std_close(v643)
+    c701 = call @chk(v700, 0)
+    cnt = add cnt, c701
+    !c701
+    !v700
+    v702 = call @sa_std_net_tcp_stream_write(v645, &XY, 2, &slot)
+    c703 = call @chk(v702, 0)
+    cnt = add cnt, c703
+    !c703
+    !v702
+    v704 = load slot+0 as i64
+    c705 = call @chk(v704, 2)
+    cnt = add cnt, c705
+    !c705
+    v706 = call @sa_std_net_tcp_stream_read(v698, &buf, 64, &slot)
+    c707 = call @chk(v706, 0)
+    cnt = add cnt, c707
+    !c707
+    !v706
+    v708 = load slot+0 as i64
+    c709 = call @chk(v708, 2)
+    cnt = add cnt, c709
+    !c709
+    c710 = call @chkb(&buf, 1, 121)
+    cnt = add cnt, c710
+    !c710
+    v711 = call @sa_std_close(v698)
+    c712 = call @chk(v711, 0)
+    cnt = add cnt, c712
+    !c712
+    !v711
+    v713 = call @sa_std_close(v645)
+    c714 = call @chk(v713, 0)
+    cnt = add cnt, c714
+    !c714
+    !v713
+    v715 = call @sa_std_net_unix_datagram_pair(&slot, &slot2)
+    c716 = call @chk(v715, 0)
+    cnt = add cnt, c716
+    !c716
+    !v715
+    v717 = load slot+0 as i64
+    c718 = call @chk(v717, 1000048)
+    cnt = add cnt, c718
+    !c718
+    v719 = load slot2+0 as i64
+    c720 = call @chk(v719, 1000049)
+    cnt = add cnt, c720
+    !c720
+    v721 = call @sa_std_net_unix_datagram_local_addr(v717, &ah2)
+    c722 = call @chk(v721, 0)
+    cnt = add cnt, c722
+    !c722
+    !v721
+    v723 = load ah2+0 as i64
+    c724 = call @chk(v723, 1000050)
+    cnt = add cnt, c724
+    !c724
+    v725 = call @sa_net_unix_addr_kind(v723)
+    c726 = call @chk(v725, 0)
+    cnt = add cnt, c726
+    !c726
+    !v725
+    v727 = call @sa_net_unix_addr_path_len(v723)
+    c728 = call @chk(v727, 0)
+    cnt = add cnt, c728
+    !c728
+    !v727
+    v729 = call @sa_net_unix_addr_abstract_len(v723)
+    c730 = call @chk(v729, 0)
+    cnt = add cnt, c730
+    !c730
+    !v729
+    v731 = call @sa_std_net_unix_datagram_peer_addr(v717, &ah2)
+    c732 = call @chk(v731, 0)
+    cnt = add cnt, c732
+    !c732
+    !v731
+    v733 = load ah2+0 as i64
+    c734 = call @chk(v733, 1000051)
+    cnt = add cnt, c734
+    !c734
+    v735 = call @sa_net_unix_addr_kind(v733)
+    c736 = call @chk(v735, 0)
+    cnt = add cnt, c736
+    !c736
+    !v735
+    v737 = call @sa_net_unix_addr_path_len(v733)
+    c738 = call @chk(v737, 0)
+    cnt = add cnt, c738
+    !c738
+    !v737
+    v739 = call @sa_net_unix_addr_abstract_len(v733)
+    c740 = call @chk(v739, 0)
+    cnt = add cnt, c740
+    !c740
+    !v739
+    v741 = call @sa_std_net_udp_send(v717, &HELLO, 5, &slot)
+    c742 = call @chk(v741, 0)
+    cnt = add cnt, c742
+    !c742
+    !v741
+    v743 = load slot+0 as i64
+    c744 = call @chk(v743, 5)
+    cnt = add cnt, c744
+    !c744
+    v745 = call @sa_std_net_unix_datagram_recv_from(v719, &buf, 64, &slot, &ah2)
+    c746 = call @chk(v745, 0)
+    cnt = add cnt, c746
+    !c746
+    !v745
+    v747 = load slot+0 as i64
+    c748 = call @chk(v747, 5)
+    cnt = add cnt, c748
+    !c748
+    v749 = load ah2+0 as i64
+    c750 = call @chk(v749, 1000052)
+    cnt = add cnt, c750
+    !c750
+    v751 = call @sa_net_unix_addr_kind(v749)
+    c752 = call @chk(v751, 0)
+    cnt = add cnt, c752
+    !c752
+    !v751
+    v753 = call @sa_net_unix_addr_path_len(v749)
+    c754 = call @chk(v753, 0)
+    cnt = add cnt, c754
+    !c754
+    !v753
+    v755 = call @sa_net_unix_addr_abstract_len(v749)
+    c756 = call @chk(v755, 0)
+    cnt = add cnt, c756
+    !c756
+    !v755
+    c757 = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c757
+    !c757
+    v758 = call @sa_std_net_unix_datagram_try_clone(v717, &slot)
+    c759 = call @chk(v758, 0)
+    cnt = add cnt, c759
+    !c759
+    !v758
+    v760 = load slot+0 as i64
+    c761 = call @chk(v760, 1000053)
+    cnt = add cnt, c761
+    !c761
+    v762 = call @sa_std_net_unix_datagram_shutdown(v717, 1)
+    c763 = call @chk(v762, 0)
+    cnt = add cnt, c763
+    !c763
+    !v762
+    v764 = call @sa_std_close(v717)
+    c765 = call @chk(v764, 0)
+    cnt = add cnt, c765
+    !c765
+    !v764
+    v766 = call @sa_std_close(v719)
+    c767 = call @chk(v766, 0)
+    cnt = add cnt, c767
+    !c767
+    !v766
+    v768 = call @sa_std_close(v760)
+    c769 = call @chk(v768, 0)
+    cnt = add cnt, c769
+    !c769
+    !v768
+    v770 = call @sa_std_net_unix_datagram_unbound(&dh)
+    c771 = call @chk(v770, 0)
+    cnt = add cnt, c771
+    !c771
+    !v770
+    v772 = load dh+0 as i64
+    c773 = call @chk(v772, 1000054)
+    cnt = add cnt, c773
+    !c773
+    v774 = call @sa_std_net_unix_datagram_local_addr(v772, &ah2)
+    c775 = call @chk(v774, 0)
+    cnt = add cnt, c775
+    !c775
+    !v774
+    v776 = load ah2+0 as i64
+    c777 = call @chk(v776, 1000055)
+    cnt = add cnt, c777
+    !c777
+    v778 = call @sa_net_unix_addr_kind(v776)
+    c779 = call @chk(v778, 0)
+    cnt = add cnt, c779
+    !c779
+    !v778
+    v780 = call @sa_net_unix_addr_path_len(v776)
+    c781 = call @chk(v780, 0)
+    cnt = add cnt, c781
+    !c781
+    !v780
+    v782 = call @sa_net_unix_addr_abstract_len(v776)
+    c783 = call @chk(v782, 0)
+    cnt = add cnt, c783
+    !c783
+    !v782
+    store ah2+0, 777 as i64
+    v784 = call @sa_std_net_unix_datagram_peer_addr(v772, &ah2)
+    c785 = call @chk(v784, 6)
+    cnt = add cnt, c785
+    !c785
+    !v784
+    v786 = load ah2+0 as i64
+    c787 = call @chk(v786, 0)
+    cnt = add cnt, c787
+    !c787
+    v788 = call @sa_std_net_unix_datagram_shutdown(v772, 0)
+    c789 = call @chk(v788, 0)
+    cnt = add cnt, c789
+    !c789
+    !v788
+    v790 = call @sa_std_net_unix_datagram_shutdown(v772, 1)
+    c791 = call @chk(v790, 0)
+    cnt = add cnt, c791
+    !c791
+    !v790
+    v792 = call @sa_std_net_unix_datagram_shutdown(v772, 2)
+    c793 = call @chk(v792, 0)
+    cnt = add cnt, c793
+    !c793
+    !v792
+    v794 = call @sa_std_net_unix_datagram_shutdown(v772, 99)
+    c795 = call @chk(v794, 0)
+    cnt = add cnt, c795
+    !c795
+    !v794
+    v796 = call @sa_std_close(v772)
+    c797 = call @chk(v796, 0)
+    cnt = add cnt, c797
+    !c797
+    !v796
+    v798 = call @sa_std_net_unix_addr_from_pathname(&P1, 0, &ah)
+    c799 = call @chk(v798, 0)
+    cnt = add cnt, c799
+    !c799
+    !v798
+    v800 = load ah+0 as i64
+    c801 = call @chk(v800, 1000056)
+    cnt = add cnt, c801
+    !c801
+    v802 = call @sa_std_net_unix_datagram_bind_addr(v800, &dh)
+    c803 = call @chk(v802, 0)
+    cnt = add cnt, c803
+    !c803
+    !v802
+    v804 = load dh+0 as i64
+    c805 = call @chk(v804, 1000057)
+    cnt = add cnt, c805
+    !c805
+    v806 = call @sa_std_net_unix_datagram_local_addr(v804, &ah2)
+    c807 = call @chk(v806, 0)
+    cnt = add cnt, c807
+    !c807
+    !v806
+    v808 = load ah2+0 as i64
+    c809 = call @chk(v808, 1000058)
+    cnt = add cnt, c809
+    !c809
+    v810 = call @sa_net_unix_addr_kind(v808)
+    c811 = call @chk(v810, 1)
+    cnt = add cnt, c811
+    !c811
+    !v810
+    v812 = call @sa_net_unix_addr_path_len(v808)
+    c813 = call @chk(v812, 6)
+    cnt = add cnt, c813
+    !c813
+    !v812
+    v814 = call @sa_net_unix_addr_abstract_len(v808)
+    c815 = call @chk(v814, 0)
+    cnt = add cnt, c815
+    !c815
+    !v814
+    v816 = call @sa_net_unix_addr_path_ptr(v808)
+    c817 = call @chkb(&v816, 0, 0)
+    cnt = add cnt, c817
+    !c817
+    !v816
+    v818 = call @sa_std_close(v804)
+    c819 = call @chk(v818, 0)
+    cnt = add cnt, c819
+    !c819
+    !v818
+    store slot+0, 777 as i64
+    v820 = call @sa_std_net_unix_stream_from_raw_fd(-3, &slot)
+    c821 = call @chk(v820, 2)
+    cnt = add cnt, c821
+    !c821
+    !v820
+    v822 = load slot+0 as i64
+    c823 = call @chk(v822, 0)
+    cnt = add cnt, c823
+    !c823
+    store slot+0, 777 as i64
+    v824 = call @sa_std_net_unix_listener_from_raw_fd(-3, &slot)
+    c825 = call @chk(v824, 2)
+    cnt = add cnt, c825
+    !c825
+    !v824
+    v826 = load slot+0 as i64
+    c827 = call @chk(v826, 0)
+    cnt = add cnt, c827
+    !c827
+    store slot+0, 777 as i64
+    v828 = call @sa_std_net_unix_datagram_from_raw_fd(-3, &slot)
+    c829 = call @chk(v828, 2)
+    cnt = add cnt, c829
+    !c829
+    !v828
+    v830 = load slot+0 as i64
+    c831 = call @chk(v830, 0)
+    cnt = add cnt, c831
+    !c831
+    v832 = call @sa_std_net_unix_stream_from_raw_fd(9999, &slot)
+    c833 = call @chk(v832, 0)
+    cnt = add cnt, c833
+    !c833
+    !v832
+    v834 = load slot+0 as i64
+    c835 = call @chk(v834, 1000059)
+    cnt = add cnt, c835
+    !c835
+    store ah2+0, 777 as i64
+    v836 = call @sa_std_net_unix_stream_local_addr(v834, &ah2)
+    c837 = call @chk(v836, 6)
+    cnt = add cnt, c837
+    !c837
+    !v836
+    v838 = load ah2+0 as i64
+    c839 = call @chk(v838, 0)
+    cnt = add cnt, c839
+    !c839
+    store slot+0, 777 as i64
+    v840 = call @sa_std_net_unix_stream_try_clone(v834, &slot)
+    c841 = call @chk(v840, 6)
+    cnt = add cnt, c841
+    !c841
+    !v840
+    v842 = load slot+0 as i64
+    c843 = call @chk(v842, 0)
+    cnt = add cnt, c843
+    !c843
+    v844 = call @sa_std_net_unix_listener_from_raw_fd(9999, &slot)
+    c845 = call @chk(v844, 0)
+    cnt = add cnt, c845
+    !c845
+    !v844
+    v846 = load slot+0 as i64
+    c847 = call @chk(v846, 1000060)
+    cnt = add cnt, c847
+    !c847
+    store slot+0, 777 as i64
+    v848 = call @sa_std_net_unix_accept(v846, &slot)
+    c849 = call @chk(v848, 2)
+    cnt = add cnt, c849
+    !c849
+    !v848
+    v850 = load slot+0 as i64
+    c851 = call @chk(v850, 0)
+    cnt = add cnt, c851
+    !c851
+    v852 = call @sa_std_net_unix_datagram_from_raw_fd(9999, &slot)
+    c853 = call @chk(v852, 0)
+    cnt = add cnt, c853
+    !c853
+    !v852
+    v854 = load slot+0 as i64
+    c855 = call @chk(v854, 1000061)
+    cnt = add cnt, c855
+    !c855
+    store ah2+0, 777 as i64
+    v856 = call @sa_std_net_unix_datagram_local_addr(v854, &ah2)
+    c857 = call @chk(v856, 6)
+    cnt = add cnt, c857
+    !c857
+    !v856
+    v858 = load ah2+0 as i64
+    c859 = call @chk(v858, 0)
+    cnt = add cnt, c859
+    !c859
+    v860 = call @sa_std_net_unix_datagram_shutdown(v854, 0)
+    c861 = call @chk(v860, 6)
+    cnt = add cnt, c861
+    !c861
+    !v860
+    v862 = call @sa_std_net_unix_datagram_send_to(v854, &HELLO, 5, &P2, 22, &slot)
+    c863 = call @chk(v862, 6)
+    cnt = add cnt, c863
+    !c863
+    !v862
+    v864 = call @sa_std_net_unix_datagram_recv_from(v854, &buf, 64, &slot, &ah2)
+    c865 = call @chk(v864, 6)
+    cnt = add cnt, c865
+    !c865
+    !v864
+    v866 = call @sa_std_net_unix_datagram_connect(v854, &P2, 22)
+    c867 = call @chk(v866, 2)
+    cnt = add cnt, c867
+    !c867
+    !v866
+    v868 = call @sa_std_close(v834)
+    c869 = call @chk(v868, 0)
+    cnt = add cnt, c869
+    !c869
+    !v868
+    v870 = call @sa_std_close(v846)
+    c871 = call @chk(v870, 0)
+    cnt = add cnt, c871
+    !c871
+    !v870
+    v872 = call @sa_std_close(v854)
+    c873 = call @chk(v872, 0)
+    cnt = add cnt, c873
+    !c873
+    !v872
+    v874 = call @sa_std_net_unix_pair(&slot, &slot2)
+    c875 = call @chk(v874, 0)
+    cnt = add cnt, c875
+    !c875
+    !v874
+    v876 = load slot+0 as i64
+    c877 = call @chk(v876, 1000062)
+    cnt = add cnt, c877
+    !c877
+    v878 = load slot2+0 as i64
+    c879 = call @chk(v878, 1000063)
+    cnt = add cnt, c879
+    !c879
+    v880 = call @sa_std_fd_as_raw(v876, &slot)
+    c881 = call @chk(v880, 0)
+    cnt = add cnt, c881
+    !c881
+    !v880
+    v882 = load slot+0 as i64
+    c883 = call @chkge(v882, 1)
+    cnt = add cnt, c883
+    !c883
+    v884 = call @sa_std_net_unix_stream_from_raw_fd(v882, &slot)
+    c885 = call @chk(v884, 0)
+    cnt = add cnt, c885
+    !c885
+    !v884
+    v886 = load slot+0 as i64
+    c887 = call @chk(v886, 1000064)
+    cnt = add cnt, c887
+    !c887
+    v888 = call @sa_std_net_tcp_stream_write(v878, &HELLO, 5, &slot)
+    c889 = call @chk(v888, 0)
+    cnt = add cnt, c889
+    !c889
+    !v888
+    v890 = load slot+0 as i64
+    c891 = call @chk(v890, 5)
+    cnt = add cnt, c891
+    !c891
+    v892 = call @sa_std_net_tcp_stream_read(v886, &buf, 64, &slot)
+    c893 = call @chk(v892, 0)
+    cnt = add cnt, c893
+    !c893
+    !v892
+    v894 = load slot+0 as i64
+    c895 = call @chk(v894, 5)
+    cnt = add cnt, c895
+    !c895
+    c896 = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c896
+    !c896
+    v897 = call @sa_std_close(v886)
+    c898 = call @chk(v897, 0)
+    cnt = add cnt, c898
+    !c898
+    !v897
+    v899 = call @sa_std_close(v876)
+    c900 = call @chk(v899, 0)
+    cnt = add cnt, c900
+    !c900
+    !v899
+    v901 = call @sa_std_close(v878)
+    c902 = call @chk(v901, 0)
+    cnt = add cnt, c902
+    !c902
+    !v901
+    v903 = call @sa_std_net_tcp_listen(&HOST4, 9, 0, &lh, &slot)
+    c904 = call @chk(v903, 0)
+    cnt = add cnt, c904
+    !c904
+    !v903
+    v905 = load lh+0 as i64
+    c906 = call @chk(v905, 1000065)
+    cnt = add cnt, c906
+    !c906
+    v907 = load slot+0 as i64
+    c908 = call @chkge(v907, 1)
+    cnt = add cnt, c908
+    !c908
+    v909 = call @sa_std_net_tcp_connect(&HOST4, 9, v907, &ch)
+    c910 = call @chk(v909, 0)
+    cnt = add cnt, c910
+    !c910
+    !v909
+    v911 = load ch+0 as i64
+    c912 = call @chk(v911, 1000066)
+    cnt = add cnt, c912
+    !c912
+    v913 = call @sa_std_net_unix_accept_addr(v905, &sh, &ah2)
+    c914 = call @chk(v913, 0)
+    cnt = add cnt, c914
+    !c914
+    !v913
+    v915 = load sh+0 as i64
+    c916 = call @chk(v915, 1000067)
+    cnt = add cnt, c916
+    !c916
+    v917 = load ah2+0 as i64
+    c918 = call @chk(v917, 1000068)
+    cnt = add cnt, c918
+    !c918
+    v919 = call @sa_net_unix_addr_kind(v917)
+    c920 = call @chk(v919, 0)
+    cnt = add cnt, c920
+    !c920
+    !v919
+    v921 = call @sa_net_unix_addr_path_len(v917)
+    c922 = call @chk(v921, 0)
+    cnt = add cnt, c922
+    !c922
+    !v921
+    v923 = call @sa_net_unix_addr_abstract_len(v917)
+    c924 = call @chk(v923, 0)
+    cnt = add cnt, c924
+    !c924
+    !v923
+    v925 = call @sa_std_net_unix_stream_peer_addr(v915, &ah2)
+    c926 = call @chk(v925, 0)
+    cnt = add cnt, c926
+    !c926
+    !v925
+    v927 = load ah2+0 as i64
+    c928 = call @chk(v927, 1000069)
+    cnt = add cnt, c928
+    !c928
+    v929 = call @sa_net_unix_addr_kind(v927)
+    c930 = call @chk(v929, 0)
+    cnt = add cnt, c930
+    !c930
+    !v929
+    v931 = call @sa_net_unix_addr_path_len(v927)
+    c932 = call @chk(v931, 0)
+    cnt = add cnt, c932
+    !c932
+    !v931
+    v933 = call @sa_net_unix_addr_abstract_len(v927)
+    c934 = call @chk(v933, 0)
+    cnt = add cnt, c934
+    !c934
+    !v933
+    v935 = call @sa_std_net_unix_listener_local_addr(v905, &ah2)
+    c936 = call @chk(v935, 0)
+    cnt = add cnt, c936
+    !c936
+    !v935
+    v937 = load ah2+0 as i64
+    c938 = call @chk(v937, 1000070)
+    cnt = add cnt, c938
+    !c938
+    v939 = call @sa_net_unix_addr_kind(v937)
+    c940 = call @chk(v939, 0)
+    cnt = add cnt, c940
+    !c940
+    !v939
+    v941 = call @sa_net_unix_addr_path_len(v937)
+    c942 = call @chk(v941, 0)
+    cnt = add cnt, c942
+    !c942
+    !v941
+    v943 = call @sa_net_unix_addr_abstract_len(v937)
+    c944 = call @chk(v943, 0)
+    cnt = add cnt, c944
+    !c944
+    !v943
+    v945 = call @sa_std_close(v911)
+    c946 = call @chk(v945, 0)
+    cnt = add cnt, c946
+    !c946
+    !v945
+    v947 = call @sa_std_close(v915)
+    c948 = call @chk(v947, 0)
+    cnt = add cnt, c948
+    !c948
+    !v947
+    v949 = call @sa_std_close(v905)
+    c950 = call @chk(v949, 0)
+    cnt = add cnt, c950
+    !c950
+    !v949
+    v951 = call @sa_std_last_error()
+    c952 = call @chk(v951, 2)
+    cnt = add cnt, c952
+    !c952
+    !v951
+    done = eq cnt, 484
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let tcp3_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const HOST4 = utf8:"127.0.0.1"
@@ -54060,6 +56512,47 @@ L_N:\n\
            fresh per phase like the udp core test; exact
            otherwise, bound ports shape-only *)
         ("udp2", udp2_src);
+        (* unix stream/datagram: unknown-handle 2s with
+           slots zeroed or untouched per name, passcred/
+           mark bookkeeping shared across stream/datagram
+           spellings and unknown handles, peer_cred own
+           pid/uid/gid shape-only, abstract listen/connect/
+           accept with local/peer address kind 1 carrying
+           the leading NUL and unnamed peers kind 0,
+           pathname listen/connect/accept with EADDRINUSE
+           6, missing-path connect 3, embedded/trailing
+           NUL sockaddr 3, direct abstract path, empty/
+           null/negative-length autobind listen (local
+           kind 1 len 6, name shape-only), empty connect
+           1, long pathname/abstract 6, datagram pathname
+           bind/send_to/peek_from/recv_from with peer
+           kind/path exact, udp recv_from cross spelling
+           flattening the peer to 0.0.0.0:0, abstract
+           sender peer kind 1 with leading NUL,
+           connect_addr/peer_addr and connected udp_send,
+           send_to negative length 6 with slot untouched,
+           zero length empty datagram consumed by cap 0
+           recv_from, null out 6 after the transfer with
+           no address allocated, null address out 6 after
+           allocating it, negative cap 6 slots untouched,
+           null path/payload 6, embedded-NUL send_to 6
+           and datagram connect 3, empty connect 1,
+           missing connect 3 and send_to 6, shutdown
+           how 0/1/other, stream/datagram pair local/peer
+           unnamed, try_clone sharing the socket,
+           unbound local unnamed and peer 6, autobind
+           bind_addr, from_raw_fd negative 2, bogus fd
+           address/clone/shutdown/send/recv 6, accept 2
+           and datagram connect 2, supervisor-socket
+           as_raw/from_raw_fd roundtrip (raw fd value
+           shape-only), tcp listener through the unix
+           accept/local/peer spellings flattening inet
+           addresses to unnamed, handles exact from the
+           shared 1000000 counter, none of the family
+           touching sa_std_last_error; pathname sockets
+           removed before and after use so both sides
+           bind the same paths, exact otherwise *)
+        ("unix", unix_src);
         (* process core: unknown-handle 2s with slots
            untouched or zeroed per name, spawn true/false/
            sleep/sh with handles from the shared 1000000
@@ -59269,6 +61762,53 @@ L_N:\n\
          (Printf.sprintf "codes=%d,%d,%d,%d,%d,%d" c1 c2 c3 c4 c5 c6)
      with Emit_js.Emit_error msg ->
        report "js udp2 panics" false ("emit: " ^ msg));
+    (* unix null-out forms throw like the interpreter's
+       store-to-non-pointer error *)
+    (try
+       let hdr =
+         "@extern sa_std_net_unix_listen(&path: ptr, plen: u64, &out: ptr) -> i32\n\
+          @extern sa_std_net_unix_accept_addr(lh: u64, &out: ptr, &addr: ptr) -> i32\n\
+          @extern sa_std_net_unix_pair(&out1: ptr, &out2: ptr) -> i32\n\
+          @extern sa_std_net_unix_datagram_unbound(&out: ptr) -> i32\n\
+          @extern sa_std_net_unix_stream_passcred(sh: u64, &out: ptr) -> i32\n\
+          @extern sa_std_net_unix_stream_peer_cred(sh: u64, &pid: ptr, &uid: ptr, &gid: ptr) -> i32\n\
+          @const P1 = utf8:\"/tmp/sa-js-unix-panic.sock\"\n"
+       in
+       let mk body =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    slot = alloc 8\n    np = 0 as ptr\n"
+         ^ body
+         ^ "    !st\n    !np\n    !slot\n    return 0\n"
+       in
+       let (c1, _) =
+         run_node "unixlistennull"
+           (mk "    st = call @sa_std_net_unix_listen(&P1, 26, &np)\n") `Esm
+       in
+       let (c2, _) =
+         run_node "unixacceptnull"
+           (mk "    st = call @sa_std_net_unix_accept_addr(999, &slot, &np)\n") `Esm
+       in
+       let (c3, _) =
+         run_node "unixpairnull"
+           (mk "    st = call @sa_std_net_unix_pair(&slot, &np)\n") `Esm
+       in
+       let (c4, _) =
+         run_node "unixunboundnull"
+           (mk "    st = call @sa_std_net_unix_datagram_unbound(&np)\n") `Esm
+       in
+       let (c5, _) =
+         run_node "unixpasscrednull"
+           (mk "    st = call @sa_std_net_unix_stream_passcred(999, &np)\n") `Esm
+       in
+       let (c6, _) =
+         run_node "unixcrednull"
+           (mk "    st = call @sa_std_net_unix_stream_peer_cred(999, &np, &slot, &slot)\n") `Esm
+       in
+       report "js unix panics"
+         (c1 <> 0 && c2 <> 0 && c3 <> 0 && c4 <> 0 && c5 <> 0 && c6 <> 0)
+         (Printf.sprintf "codes=%d,%d,%d,%d,%d,%d" c1 c2 c3 c4 c5 c6)
+     with Emit_js.Emit_error msg ->
+       report "js unix panics" false ("emit: " ^ msg));
     (* unknown extern fails loudly at run time, never silently *)
     (try
        let src =
