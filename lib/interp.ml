@@ -430,7 +430,14 @@ type my_result = {
    when nothing remains, AVG is real, SUM stays integer until
    a real (or text/blob, counted as 0.0) input makes it real,
    integer SUM overflow is SQLITE_ERROR; MIN/MAX skip
-   NULL/NaN and compare in SQLite type order.
+   NULL/NaN and compare in SQLite type order.  An aggregate
+   query may add HAVING agg op value (single condition, the
+   aggregate written out, never an alias; value a literal or
+   ? parameter) after GROUP BY, or after WHERE for a pure
+   aggregate; groups whose aggregate is NULL/NaN (or whose
+   comparison value is) never pass, any operator.  HAVING
+   without GROUP BY and without an aggregate item, or on
+   SELECT *, is SQLITE_ERROR.
    A third table, a
    third WHERE condition, and anything else (BETWEEN,
    IN, LIKE, JOIN, ...) is SQLITE_ERROR (1);
@@ -480,12 +487,17 @@ type sqlite_item =
   | Sq_item_col of string * string option
   | Sq_item_agg of sqlite_agg * string option
 
+(* HAVING: one aggregate comparison; the aggregate is written
+   out (alias references are not accepted). *)
+type sqlite_having =
+  (sqlite_agg * sqlite_op * sqlite_value) option
+
 type sqlite_parsed =
   | Sq_create of bool * string * string list
   | Sq_insert of string * string list option * sqlite_value list list
   | Sq_select of string * sqlite_item list option * sqlite_where
-                 * string option * sqlite_order * sqlite_limit
-                 * sqlite_limit
+                 * string option * sqlite_having * sqlite_order
+                 * sqlite_limit * sqlite_limit
   | Sq_update of string * (string * sqlite_value) list * sqlite_where
   | Sq_delete of string * sqlite_where
   | Sq_drop of bool * string
@@ -749,24 +761,27 @@ let sq_parse (sql : string) : sqlite_parsed =
       in
       Sq_insert (tname, cols, rows [])
     end else if kw = "SELECT" then begin
+      (* aggregate call after its function name w; '(' consumed *)
+      let agg_call w =
+        let agg =
+          match sq_upper w with
+          | "COUNT" ->
+              if accept_char '*' then Sq_count_star
+              else Sq_count (name ())
+          | "SUM" -> Sq_sum (name ())
+          | "MIN" -> Sq_min (name ())
+          | "MAX" -> Sq_max (name ())
+          | "AVG" -> Sq_avg (name ())
+          | _ -> err ()
+        in
+        expect_char ')';
+        agg
+      in
       let item () =
         let w = name () in
         let base =
-          if accept_char '(' then begin
-            let agg =
-              match sq_upper w with
-              | "COUNT" ->
-                  if accept_char '*' then Sq_count_star
-                  else Sq_count (name ())
-              | "SUM" -> Sq_sum (name ())
-              | "MIN" -> Sq_min (name ())
-              | "MAX" -> Sq_max (name ())
-              | "AVG" -> Sq_avg (name ())
-              | _ -> err ()
-            in
-            expect_char ')';
-            Sq_item_agg (agg, None)
-          end else Sq_item_col (w, None)
+          if accept_char '(' then Sq_item_agg (agg_call w, None)
+          else Sq_item_col (w, None)
         in
         if accept_kw "AS" then begin
           let alias = name () in
@@ -796,8 +811,19 @@ let sq_parse (sql : string) : sqlite_parsed =
           Some (name ())
         end else None
       in
+      let having =
+        if accept_kw "HAVING" then begin
+          let w = name () in
+          expect_char '(';
+          let agg = agg_call w in
+          let op = where_op () in
+          let v = value () in
+          Some (agg, op, v)
+        end else None
+      in
       let (order, limit, offset) = opt_order_limit () in
-      Sq_select (tname, cols, where, group, order, limit, offset)
+      Sq_select (tname, cols, where, group, having, order, limit,
+                 offset)
     end else if kw = "UPDATE" then begin
       let tname = name () in
       expect_kw "SET";
@@ -925,7 +951,7 @@ let sq_validate db = function
                 if List.length vals <> arity then
                   raise (Sq_error 1))
              rows)
-  | Sq_select (tname, cols, where, group, order, _, _) ->
+  | Sq_select (tname, cols, where, group, having, order, _, _) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
@@ -938,6 +964,16 @@ let sq_validate db = function
            in
            if cols = None && group <> None then
              raise (Sq_error 1);
+           (match having with
+            | None -> ()
+            | Some (agg, _, _) ->
+                if not agg_query then raise (Sq_error 1);
+                (match agg with
+                 | Sq_count_star -> ()
+                 | Sq_count c | Sq_sum c | Sq_min c
+                 | Sq_max c | Sq_avg c ->
+                     if sq_col_index t c = None then
+                       raise (Sq_error 1)));
            (match group with
             | Some g ->
                 if sq_col_index t g = None then
@@ -1102,7 +1138,8 @@ let sq_limit_of binds = function
    ORDER BY sorted (stable: equal keys keep insertion order),
    then OFFSET/LIMIT applied. *)
 let sq_select db binds = function
-  | Sq_select (tname, cols, where, group, order, limit, offset)
+  | Sq_select (tname, cols, where, group, having, order, limit,
+               offset)
     as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
@@ -1244,6 +1281,21 @@ let sq_select db binds = function
                      in
                      place acc)
                   [] filtered
+          in
+          (* HAVING: NULL/NaN aggregate or value never passes *)
+          let groups =
+            match having with
+            | None -> groups
+            | Some (agg, op, v) ->
+                List.filter
+                  (fun (_, rows) ->
+                     match
+                       sq_cell_cmp (agg_cell agg rows)
+                         (sq_resolve binds v)
+                     with
+                     | None -> false
+                     | Some cmp -> sq_op_matches op cmp)
+                  groups
           in
           let order_item =
             match order with

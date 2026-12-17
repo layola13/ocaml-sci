@@ -149,6 +149,18 @@ COUNT(col) 跳 NULL/NaN；SUM/AVG 跳 NULL/NaN、无剩余值
 text/blob（按 0.0 计）得 real、int SUM 溢出报错 1；
 MIN/MAX 跳 NULL/NaN 按 SQLite 类型序。WHERE/ORDER BY/
 LIMIT 可组合，query_json/step_json 产聚合真行）、
+sqlite HAVING 最小形（单元 14，interp 与 ASM 同语义：
+聚合查询在 GROUP BY 后（纯聚合在 WHERE 后）可带单条件
+HAVING agg op value，agg 为 COUNT(*)/COUNT(col)/SUM(col)/
+MIN(col)/MAX(col)/AVG(col) 写全形、不引别名，value 为
+字面量或 ? 参数（参数按书写顺序绑定，WHERE 参数在前）；
+聚合口径同单元 13，HAVING 聚合不必出现在 SELECT 项中，
+其 int SUM 溢出 query/exec 均报错 1。聚合值为 NULL/NaN
+或比较值为 NULL/NaN 时该组永不通过（任何算子，含 !=）；
+无 GROUP BY 且无聚合项的 HAVING、SELECT * 带 HAVING、
+别名引用、第二条件、HAVING 在 GROUP BY 前、未知列均
+prepare/query 报错 1。ORDER BY/LIMIT 可组合，
+query_json/step_json 产过滤后的组行）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
