@@ -700,12 +700,15 @@ let emit_op ctx b dst op a bop _cop target_ty =
   | Op_extract_lane | Op_insert_lane | Op_ctsel | Op_ctsel_mask ->
       error "wasm: op %s not supported yet in @%s" (op_kind_name op) ctx.sig_.fname
 
-let goto_segment ctx b seg_idx from_seg =
+let goto_segment_depth ctx b seg_idx depth =
   byte b 0x41 (* i32.const *);
   sleb b (Int64.of_int seg_idx);
   set_local b ctx.pc_local;
   byte b 0x0c (* br *);
-  uleb_int b (ctx.n_segments - 1 - from_seg)
+  uleb_int b depth
+
+let goto_segment ctx b seg_idx from_seg =
+  goto_segment_depth ctx b seg_idx (ctx.n_segments - 1 - from_seg)
 
 let segment_of ctx label =
   match Hashtbl.find_opt ctx.segment_of_label label with
@@ -903,7 +906,7 @@ let emit_release ctx b r =
   byte b 0x0b;
   byte b 0x0b (* end block done *)
 
-let emit_inst ctx b seg_idx (inst : instruction) =
+let emit_inst ctx b seg_idx is_last (inst : instruction) =
   match inst.body with
   | Alloc { dst; size; stack = _; arena = _ } ->
       (match ctx.alloc_helper with
@@ -1025,30 +1028,76 @@ let emit_inst ctx b seg_idx (inst : instruction) =
       emit_value_as ctx b off WI64;
       byte b 0x7c;
       set_reg ctx b dst
-  | Jmp label -> goto_segment ctx b (segment_of ctx label) seg_idx
+  | Jmp label ->
+      (* unit 21 fallthrough: a tail jmp to the next segment is a
+         no-op, execution falls through the block end into it *)
+      let target = segment_of ctx label in
+      if is_last && target = seg_idx + 1 then ()
+      else goto_segment ctx b target seg_idx
   | Br { cond; then_label; else_label } ->
-      byte b 0x41;
-      sleb b (Int64.of_int (segment_of ctx then_label));
-      byte b 0x41;
-      sleb b (Int64.of_int (segment_of ctx else_label));
-      emit_reg_as ctx b cond WI64;
-      byte b 0x50 (* i64.eqz *);
-      byte b 0x45 (* i32.eqz *);
-      byte b 0x1b (* select *);
-      set_local b ctx.pc_local;
-      byte b 0x0c;
-      uleb_int b (ctx.n_segments - 1 - seg_idx)
+      let t = segment_of ctx then_label in
+      let e = segment_of ctx else_label in
+      if is_last && t = seg_idx + 1 && e = seg_idx + 1 then ()
+      else if is_last && e = seg_idx + 1 then begin
+        (* cond <> 0 -> dispatch t, else fall through *)
+        emit_reg_as ctx b cond WI64;
+        byte b 0x50 (* i64.eqz *);
+        byte b 0x45 (* i32.eqz *);
+        byte b 0x04; byte b 0x40; (* if *)
+        goto_segment_depth ctx b t (ctx.n_segments - seg_idx);
+        byte b 0x0b
+      end
+      else if is_last && t = seg_idx + 1 then begin
+        emit_reg_as ctx b cond WI64;
+        byte b 0x50 (* i64.eqz *);
+        byte b 0x04; byte b 0x40; (* if *)
+        goto_segment_depth ctx b e (ctx.n_segments - seg_idx);
+        byte b 0x0b
+      end
+      else begin
+        byte b 0x41;
+        sleb b (Int64.of_int t);
+        byte b 0x41;
+        sleb b (Int64.of_int e);
+        emit_reg_as ctx b cond WI64;
+        byte b 0x50 (* i64.eqz *);
+        byte b 0x45 (* i32.eqz *);
+        byte b 0x1b (* select *);
+        set_local b ctx.pc_local;
+        byte b 0x0c;
+        uleb_int b (ctx.n_segments - 1 - seg_idx)
+      end
   | Br_null { reg; null_label; notnull_label } ->
-      byte b 0x41;
-      sleb b (Int64.of_int (segment_of ctx null_label));
-      byte b 0x41;
-      sleb b (Int64.of_int (segment_of ctx notnull_label));
-      emit_reg_as ctx b reg WI64;
-      byte b 0x50;
-      byte b 0x1b;
-      set_local b ctx.pc_local;
-      byte b 0x0c;
-      uleb_int b (ctx.n_segments - 1 - seg_idx)
+      let t = segment_of ctx null_label in
+      let e = segment_of ctx notnull_label in
+      if is_last && t = seg_idx + 1 && e = seg_idx + 1 then ()
+      else if is_last && e = seg_idx + 1 then begin
+        emit_reg_as ctx b reg WI64;
+        byte b 0x50 (* i64.eqz *);
+        byte b 0x04; byte b 0x40; (* if *)
+        goto_segment_depth ctx b t (ctx.n_segments - seg_idx);
+        byte b 0x0b
+      end
+      else if is_last && t = seg_idx + 1 then begin
+        emit_reg_as ctx b reg WI64;
+        byte b 0x50 (* i64.eqz *);
+        byte b 0x45 (* i32.eqz *);
+        byte b 0x04; byte b 0x40; (* if *)
+        goto_segment_depth ctx b e (ctx.n_segments - seg_idx);
+        byte b 0x0b
+      end
+      else begin
+        byte b 0x41;
+        sleb b (Int64.of_int t);
+        byte b 0x41;
+        sleb b (Int64.of_int e);
+        emit_reg_as ctx b reg WI64;
+        byte b 0x50;
+        byte b 0x1b;
+        set_local b ctx.pc_local;
+        byte b 0x0c;
+        uleb_int b (ctx.n_segments - 1 - seg_idx)
+      end
   | Call { dst; func; args } ->
       let callee = Hashtbl.find_opt ctx.lay.sig_of func in
       let idx =
@@ -1736,27 +1785,49 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   List.iter
     (fun (n, w) -> uleb_int body n; byte body (wty_byte w))
     runs;
-  (* dispatch loop *)
-  byte body 0x03 (* loop *);
-  byte body 0x40;
-  for i = n_segments - 1 downto 0 do
-    byte body 0x02 (* block *);
+  (* unit 21: a single segment with no branches needs no dispatch
+     loop at all; straight-line code, return exits, fallthrough
+     reaches the epilogue *)
+  let has_branch =
+    List.exists
+      (fun inst ->
+         match inst.body with
+         | Jmp _ | Br _ | Br_null _ -> true
+         | _ -> false)
+      insts
+  in
+  if n_segments = 1 && not has_branch then begin
+    let seg = segments.(0) in
+    let last = List.length seg - 1 in
+    List.iteri (fun j inst -> emit_inst ctx body 0 (j = last) inst) seg
+  end
+  else begin
+    (* dispatch loop *)
+    byte body 0x03 (* loop *);
     byte body 0x40;
-    ignore i
-  done;
-  get_local body pc_local;
-  byte body 0x0e (* br_table *);
-  vec_len body n_segments;
-  for i = 0 to n_segments - 1 do
-    uleb_int body i
-  done;
-  uleb_int body (n_segments - 1);
-  for i = 0 to n_segments - 1 do
-    byte body 0x0b (* end block seg i *);
-    List.iter (emit_inst ctx body i) segments.(i);
-    if i < n_segments - 1 then goto_segment ctx body (i + 1) i
-  done;
-  byte body 0x0b (* end loop *);
+    for i = n_segments - 1 downto 0 do
+      byte body 0x02 (* block *);
+      byte body 0x40;
+      ignore i
+    done;
+    get_local body pc_local;
+    byte body 0x0e (* br_table *);
+    vec_len body n_segments;
+    for i = 0 to n_segments - 1 do
+      uleb_int body i
+    done;
+    uleb_int body (n_segments - 1);
+    for i = 0 to n_segments - 1 do
+      byte body 0x0b (* end block seg i *);
+      let seg = segments.(i) in
+      let last = List.length seg - 1 in
+      List.iteri (fun j inst -> emit_inst ctx body i (j = last) inst) seg
+      (* no tail goto: fallthrough crosses the next block end
+         straight into segment i+1 (unit 21); a segment ending in
+         a dispatching terminator never reaches here *)
+    done;
+    byte body 0x0b (* end loop *)
+  end;
   (* fallthrough epilogue: default result *)
   if sig_.return_fallible then i64_const body 0L;
   (match result_wtys sig_.return_ty with

@@ -215,6 +215,39 @@ L_ENTRY:
     return 0
 |}
 
+(* unit 21 fallthrough dispatch: tail jmp/br to the next segment
+   emits no dispatch; single-segment branch-free functions emit no
+   br_table at all *)
+let fallthrough =
+  {|
+@main() -> i32:
+L_ENTRY:
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, 10
+    br done -> L_DONE, L_BODY
+L_BODY:
+    !done
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_DONE:
+    !done
+    !i
+    return 0
+|}
+
+let straight_line =
+  {|
+@main() -> i32:
+L_ENTRY:
+    a = add 40, 2
+    !a
+    return 0
+|}
+
 let native_nonempty =
   {|
 @main() -> i32:
@@ -596,29 +629,30 @@ let () =
   check "wasm http emit deterministic" (emit http_host = hh);
   (* unit 20: shared helpers collapse magic consts to 3
      (alloc x2 + release x1); exact lengths pin call-site counts,
-     a wrongly-emitted release call would add 4B *)
+     a wrongly-emitted release call would add 4B. unit 21
+     straight-line/fallthrough shrank each by 12-25B *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 3 && String.length oc = 803);
+    (count_occurrences oc magic_const = 3 && String.length oc = 779);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
-    (count_occurrences bc magic_const = 3 && String.length bc = 802);
+    (count_occurrences bc magic_const = 3 && String.length bc = 778);
   let ic = emit indirect_call in
   check "wasm call_indirect return release recycles"
     (count_occurrences ic magic_const = 3);
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 3 && String.length tc = 889);
+    (count_occurrences tc magic_const = 3 && String.length tc = 864);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 3 && String.length sa = 771);
+    (count_occurrences sa magic_const = 3 && String.length sa = 759);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 3 && String.length sp = 800);
+    (count_occurrences sp magic_const = 3 && String.length sp = 788);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 3 && String.length ec = 825);
+    (count_occurrences ec magic_const = 3 && String.length ec = 801);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"
@@ -663,5 +697,13 @@ let () =
   check "wasm trunc extend short forms"
     (contains ts "\xc2" && contains ts "\xc3" && contains ts "\xc4");
   check "wasm trunc emit deterministic" (emit trunc_short = ts);
+  let ft = emit fallthrough in
+  check "wasm fallthrough br has no select dispatch"
+    (has_magic ft && not (contains ft "\x1b"));
+  check "wasm fallthrough emit deterministic" (emit fallthrough = ft);
+  let sl = emit straight_line in
+  check "wasm straight-line fn has no br_table"
+    (has_magic sl && not (contains sl "\x0e"));
+  check "wasm straight-line emit deterministic" (emit straight_line = sl);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
