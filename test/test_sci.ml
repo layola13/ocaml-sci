@@ -51222,14 +51222,1858 @@ L_BAD:
      name: u64 handle 0, i32 -1 with out slots untouched (preset
      77/88 sums), u32 status 0 colliding with success, i64 -1.
      Inventory and expansion order in
-     RESULT-ruili-c-stub-f-20261218.md. *)
-  run_case "stub_f_cookie" (prelude ^ {|@extern sa_cookie_parse_set_cookie(&b: ptr, len: u64) -> u64
-@const SC = utf8:"a=b"
+     RESULT-ruili-c-stub-f-20261218.md.  The stub_f_cookie
+     pin is replaced by the core_cookie_* cases below. *)
+  (* F-class cookie whole-family expansion (muse 61117 order 2):
+     all 43 sa_cookie_* names mirrored from lib/interp.ml (RFC 6265
+     value layer + jar storage model, next_handle base 100000
+     shared with multipart/toml/yaml/compress, last_error text).
+     Expected values verified against the interpreter (sa run)
+     before encoding: parse/serialize/date forms/max-age
+     saturation/setters/match tables/header pairs in
+     core_cookie_value (345 checks), jar store outcomes/policy/
+     ordering/lazy evict/wall-clock hooks/shared-counter
+     interleave in core_cookie_jar (203 checks), Netscape
+     save/load roundtrip and file error surface in
+     core_cookie_edge (74 checks).  The stub_f_cookie pin is
+     replaced. *)
+  run_case "core_cookie_value" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const FULL = utf8:"SID=31d4d96e407aad42; Domain=example.com; Path=/; Expires=Sun, 06 Nov 1994 08:49:37 GMT; Max-Age=3600; Secure; HttpOnly; SameSite=Lax; Partitioned"
+@const BAD = utf8:"noequalsign"
+@const QUOTED = utf8:"pref=\"dark-mode\"; Comment=hello; Version=1"
+@const BADATTRS = utf8:"x=1; Expires=garbage; Max-Age=abc; SameSite=Weird; Path=relative; Domain=bad_domain!; Secure"
+@const DOMNORM = utf8:"y=2; Domain=.EXAMPLE.com"
+@const RFC850 = utf8:"z=9; Expires=Sunday, 06-Nov-94 08:49:37 GMT"
+@const ASCTIME = utf8:"z=9; Expires=Sun Nov  6 08:49:37 1994"
+@const Y69 = utf8:"z=9; Expires=Wed, 06 Nov 69 08:49:37 GMT"
+@const Y70 = utf8:"z=9; Expires=Thu, 06 Nov 70 08:49:37 GMT"
+@const Y1600 = utf8:"z=9; Expires=Sat, 06 Nov 1600 08:49:37 GMT"
+@const D32 = utf8:"z=9; Expires=Sun, 32 Nov 1994 08:49:37 GMT"
+@const H24 = utf8:"z=9; Expires=Sun, 06 Nov 1994 24:49:37 GMT"
+@const S60 = utf8:"z=9; Expires=Sun, 06 Nov 1994 08:49:60 GMT"
+@const MANEG = utf8:"z=9; Max-Age=-5"
+@const MABIG = utf8:"z=9; Max-Age=99999999999999999999"
+@const MAPLUS = utf8:"z=9; Max-Age=+5"
+@const MASPACE = utf8:"z=9; Max-Age= 42 "
+@const MAEMPTY = utf8:"z=9; Max-Age="
+@const DUP = utf8:"z=9; Max-Age=1; Max-Age=2; SameSite=Lax; SameSite=Strict"
+@const THEME = utf8:"theme"
+@const DARK = utf8:"dark"
+@const EXDOM = utf8:"Example.COM"
+@const BADDOM = utf8:"bad!"
+@const SUBDOM = utf8:".sub.example.com"
+@const APPPATH = utf8:"/app"
+@const RELPATH = utf8:"app"
+@const BADNAME = utf8:"a b"
+@const ONE = utf8:"1"
+@const ENAME = utf8:"e"
+@const BADVAL = utf8:"va lue"
+@const DM0 = utf8:"example.com"
+@const HM0 = utf8:"www.example.com"
+@const DM1 = utf8:"example.com"
+@const HM1 = utf8:"badexample.com"
+@const DM2 = utf8:".example.com"
+@const HM2 = utf8:"www.example.com"
+@const DM3 = utf8:"EXAMPLE.com"
+@const HM3 = utf8:"www.example.COM"
+@const DM4 = utf8:"0.0.1"
+@const HM4 = utf8:"127.0.0.1"
+@const DM5 = utf8:"127.0.0.1"
+@const HM5 = utf8:"127.0.0.1"
+@const DM6 = utf8:"example.com"
+@const HM6 = utf8:"example.com"
+@const DM7 = utf8:"sub.example.com"
+@const HM7 = utf8:"example.com"
+@const PM0 = utf8:"/foo"
+@const RM0 = utf8:"/foo"
+@const PM1 = utf8:"/foo"
+@const RM1 = utf8:"/foo/bar"
+@const PM2 = utf8:"/foo"
+@const RM2 = utf8:"/foobar"
+@const PM3 = utf8:"/foo/"
+@const RM3 = utf8:"/foo/bar"
+@const PM4 = utf8:"/"
+@const RM4 = utf8:"/anything"
+@const PM5 = utf8:"/foo"
+@const RM5 = utf8:""
+@const PM6 = utf8:""
+@const RM6 = utf8:"/x"
+@const PM7 = utf8:"/foo"
+@const RM7 = utf8:"/foo/"
+@const HDR = utf8:"a=1; b=2; $Version=1; c="
+@const HDRBAD = utf8:"a=1; broken"
+@const HDRSEMI = utf8:" ; ; "
+@const HDRBAD2 = utf8:"a=1; broken"
+@const HDRSKIP = utf8:"broken; a=1"
+@extern sa_cookie_parse_set_cookie(b: ptr, len: u64) -> u64
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_free(h: u64) -> i32
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_name(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(h: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(h: u64, out: ptr) -> i32
+@extern sa_cookie_flags(h: u64, out_s: ptr, out_h: ptr, out_p: ptr) -> i32
+@extern sa_cookie_same_site(h: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(h: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(h: u64, b: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(h: u64, b: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(h: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(h: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(h: u64) -> i32
+@extern sa_cookie_set_secure(h: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(h: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(h: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(h: u64, mode: u32) -> i32
+@extern sa_cookie_serialize(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_is_expired(h: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(d: ptr, dlen: u64, host: ptr, hlen: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cplen: u64, rp: ptr, rplen: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(b: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(b: ptr, len: u64, index: u64) -> u64
+@extern sa_cookie_jar_new() -> u64
+@extern sa_cookie_jar_free(jar: u64) -> i32
+@extern sa_cookie_jar_set_policy(jar: u64, policy: u32) -> i32
+@extern sa_cookie_jar_policy(jar: u64, out: ptr) -> i32
+@extern sa_cookie_jar_store(jar: u64, url: ptr, url_len: u64, sc: ptr, sc_len: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_jar_header(jar: u64, url: ptr, url_len: u64, now: i64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_jar_count(jar: u64, out: ptr) -> i32
+@extern sa_cookie_jar_at(jar: u64, index: u64) -> u64
+@extern sa_cookie_jar_clear(jar: u64) -> i32
+@extern sa_cookie_jar_evict_expired(jar: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_jar_save(jar: u64, path: ptr, path_len: u64) -> i32
+@extern sa_cookie_jar_load(jar: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_cookie_jar_request_header(jar: u64, url: ptr, url_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_jar_store_response(jar: u64, url: ptr, url_len: u64, sc: ptr, sc_len: u64) -> i32
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+
 @main() -> i32:
 L_E:
-    h = call @sa_cookie_parse_set_cookie(&SC, 3)
-    ok = eq h, 0
-    !h
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    neg = sub 0, 1
+    zp = 0
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_last_error(0, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_last_error(&slot, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h = call @sa_cookie_parse_set_cookie(&FULL, 146)
+    c = call @chk(h, 100000)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_name(h, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 3, 433)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_value(h, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 16, 9643)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_domain(h, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 11, 6551)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_path(h, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 1, 47)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    r = call @sa_cookie_expires(h, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 784111777)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_max_age(h, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3600)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, -1 as u64
+    store slot2+0, -1 as u64
+    store slot3+0, -1 as u64
+    r = call @sa_cookie_flags(h, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+4 as u32
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+4 as u32
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+4 as u32
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_same_site(h, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_is_host_only(h, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_serialize(h, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 146)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 146, 882193)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_serialize_pair(h, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 20)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 20, 14780)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    r = call @sa_cookie_is_expired(h, 784111776, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_is_expired(h, 784111777, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    h2 = call @sa_cookie_parse_set_cookie(&BAD, 11)
+    c = call @chk(h2, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 32, 49902)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 32, 49902)
+    cnt = add cnt, c
+    !c
+    !sp
+    h2 = call @sa_cookie_parse_set_cookie(&QUOTED, 42)
+    c = call @chk(h2, 100001)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_value(h2, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 9, 4429)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_domain(h2, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_path(h2, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_expires(h2, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_max_age(h2, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_flags(h2, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_same_site(h2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_is_host_only(h2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_serialize(h2, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 14)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 14, 10205)
+    cnt = add cnt, c
+    !c
+    !sp
+    h3 = call @sa_cookie_parse_set_cookie(&BADATTRS, 92)
+    c = call @chk(h3, 100002)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_expires(h3, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_max_age(h3, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_same_site(h3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_path(h3, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_domain(h3, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_serialize(h3, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 11, 6086)
+    cnt = add cnt, c
+    !c
+    !sp
+    h4 = call @sa_cookie_parse_set_cookie(&DOMNORM, 24)
+    c = call @chk(h4, 100003)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_domain(h4, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 11, 6551)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_cookie_is_host_only(h4, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    hd = call @sa_cookie_parse_set_cookie(&RFC850, 43)
+    c = call @chk(hd, 100004)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_expires(hd, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 784111777)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&ASCTIME, 37)
+    c = call @chk(hd, 100005)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_expires(hd, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 784111777)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&Y69, 40)
+    c = call @chk(hd, 100006)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_expires(hd, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3150953377)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&Y70, 40)
+    c = call @chk(hd, 100007)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_expires(hd, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 26729377)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&Y1600, 42)
+    c = call @chk(hd, 100008)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_expires(hd, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&D32, 42)
+    c = call @chk(hd, 100009)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_expires(hd, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&H24, 42)
+    c = call @chk(hd, 100010)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_expires(hd, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&S60, 42)
+    c = call @chk(hd, 100011)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_expires(hd, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&MANEG, 15)
+    c = call @chk(hd, 100012)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_max_age(hd, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&MABIG, 33)
+    c = call @chk(hd, 100013)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_max_age(hd, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4611686018427387904)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&MAPLUS, 15)
+    c = call @chk(hd, 100014)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_max_age(hd, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&MASPACE, 17)
+    c = call @chk(hd, 100015)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_max_age(hd, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&MAEMPTY, 13)
+    c = call @chk(hd, 100016)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_max_age(hd, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hd = call @sa_cookie_parse_set_cookie(&DUP, 56)
+    c = call @chk(hd, 100017)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_max_age(hd, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_same_site(hd, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_free(hd)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hn = call @sa_cookie_new(&THEME, 5, &DARK, 4)
+    c = call @chk(hn, 100018)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_serialize_pair(hn, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 10, 5506)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_cookie_set_domain(hn, &EXDOM, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_domain(hn, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 11, 6551)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_cookie_is_host_only(hn, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_set_domain(hn, &BADDOM, 4)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_domain(hn, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 11, 6551)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_cookie_set_domain(hn, &SUBDOM, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_set_path(hn, &APPPATH, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_set_path(hn, &RELPATH, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_set_path(hn, &APPPATH, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_set_path(hn, 0, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_set_domain(hn, 0, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_set_expires(hn, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_expires(hn, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_is_expired(hn, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_set_max_age(hn, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_max_age(hn, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_clear_expiry(hn)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_expires(hn, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_max_age(hn, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_set_secure(hn, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_set_secure(hn, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_set_http_only(hn, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_set_partitioned(hn, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_set_same_site(hn, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_serialize(hn, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 83)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 83, 323918)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_cookie_set_same_site(hn, 4)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_same_site(hn, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_set_same_site(hn, 4294967299)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_same_site(hn, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    hx = call @sa_cookie_new(&BADNAME, 3, &ONE, 1)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 27, 35987)
+    cnt = add cnt, c
+    !c
+    !sp
+    hx = call @sa_cookie_new(&ENAME, 1, &BADVAL, 6)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 28, 39413)
+    cnt = add cnt, c
+    !c
+    !sp
+    hx = call @sa_cookie_new(&ENAME, 0, &ONE, 1)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 27, 35987)
+    cnt = add cnt, c
+    !c
+    !sp
+    he = call @sa_cookie_new(&ENAME, 1, &ONE, 0)
+    c = call @chk(he, 100019)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_value(he, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_serialize_pair(he, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 2, 223)
+    cnt = add cnt, c
+    !c
+    !sp
+    hx = call @sa_cookie_parse_set_cookie(0, 3)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 38)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 38, 73306)
+    cnt = add cnt, c
+    !c
+    !sp
+    hx = call @sa_cookie_parse_set_cookie(&ONE, 0)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 32, 49902)
+    cnt = add cnt, c
+    !c
+    !sp
+    hx = call @sa_cookie_parse_set_cookie(&ONE, neg)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 32, 49902)
+    cnt = add cnt, c
+    !c
+    !sp
+    hx = call @sa_cookie_new(0, 1, &ONE, 1)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    hx = call @sa_cookie_new(&ENAME, 1, 0, 1)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_name(999999, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 88)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_expires(999999, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 55 as u64
+    store slot2+0, 55 as u64
+    store slot3+0, 55 as u64
+    r = call @sa_cookie_flags(999999, &slot, &slot2, &slot3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_same_site(999999, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_is_expired(999999, 100, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_set_domain(999999, &EXDOM, 11)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_set_expires(999999, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_free(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_name(h, 0, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_name(h, &slot, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_expires(h, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_flags(h, 0, &slot2, &slot3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_same_site(h, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_is_expired(h, 100, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_free(he)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_free(he)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_name(he, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_domain_match(&DM0, 11, &HM0, 15, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_domain_match(&DM1, 11, &HM1, 14, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_domain_match(&DM2, 12, &HM2, 15, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_domain_match(&DM3, 11, &HM3, 15, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_domain_match(&DM4, 5, &HM4, 9, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_domain_match(&DM5, 9, &HM5, 9, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_domain_match(&DM6, 11, &HM6, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_domain_match(&DM7, 15, &HM7, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_domain_match(&DM0, 0, &HM0, 15, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_domain_match(0, 3, &HM0, 15, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_domain_match(&DM0, 11, &HM0, 15, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_path_match(&PM0, 4, &RM0, 4, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_path_match(&PM1, 4, &RM1, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_path_match(&PM2, 4, &RM2, 7, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_path_match(&PM3, 5, &RM3, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_path_match(&PM4, 1, &RM4, 9, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_path_match(&PM5, 4, &RM5, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_path_match(&PM6, 0, &RM6, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_path_match(&PM7, 4, &RM7, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_header_pair_count(&HDR, 24, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_header_pair_count(&HDRBAD, 11, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_header_pair_count(&HDR, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_header_pair_count(&HDRSEMI, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_header_pair_count(0, 3, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_header_pair_count(&HDR, 24, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    hp = call @sa_cookie_header_pair_at(&HDR, 24, 0)
+    c = call @chk(hp, 100020)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_name(hp, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 1, 97)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_value(hp, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 1, 49)
+    cnt = add cnt, c
+    !c
+    !sp
+    hp3 = call @sa_cookie_header_pair_at(&HDR, 24, 3)
+    c = call @chk(hp3, 100021)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_name(hp3, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 1, 99)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_value(hp3, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    hx = call @sa_cookie_header_pair_at(&HDR, 24, 4)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    hx = call @sa_cookie_header_pair_at(&HDR, 24, neg)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    hx = call @sa_cookie_header_pair_at(&HDRBAD2, 11, 1)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 34)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 34, 56071)
+    cnt = add cnt, c
+    !c
+    !sp
+    hp4 = call @sa_cookie_header_pair_at(&HDRSKIP, 11, 1)
+    c = call @chk(hp4, 100022)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_name(hp4, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 1, 97)
+    cnt = add cnt, c
+    !c
+    !sp
+    hx = call @sa_cookie_header_pair_at(0, 3, 0)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_last_error(&slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot
+    !slot2
+    !slot3
+    !neg
+    !zp
+    ok = eq cnt, 345
+    !cnt
     br ok -> L_Y, L_N
 L_Y:
     !ok
@@ -51237,6 +53081,1646 @@ L_Y:
     return 0
 L_N:
     !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_cookie_jar" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const U_https___example_com_ = utf8:"https://example.com/"
+@const U_https___sub_example_com_ = utf8:"https://sub.example.com/"
+@const S_wide_1__Domain_example_com__Path__ = utf8:"wide=1; Domain=example.com; Path=/"
+@const U_https___other_com_ = utf8:"https://other.com/"
+@const S_narrow_2__Path__ = utf8:"narrow=2; Path=/"
+@const S_x_1__Domain_other_com = utf8:"x=1; Domain=other.com"
+@const U_http___example_com_ = utf8:"http://example.com/"
+@const S_s_1__Secure__Path__ = utf8:"s=1; Secure; Path=/"
+@const U_http___localhost_ = utf8:"http://localhost/"
+@const S_l_1__Secure__Path__ = utf8:"l=1; Secure; Path=/"
+@const S_wide_9__Domain_example_com__Path__ = utf8:"wide=9; Domain=example.com; Path=/"
+@const S_deep_1__Path__app_x = utf8:"deep=1; Path=/app/x"
+@const S_sh_1__Path__app = utf8:"sh=1; Path=/app"
+@const U_https___example_com_app_x_y = utf8:"https://example.com/app/x/y"
+@const U_https___example_com_app = utf8:"https://example.com/app"
+@const U_https___example_com_a_b_c = utf8:"https://example.com/a/b/c"
+@const S_dp_1 = utf8:"dp=1"
+@const U_https___example_com_a_b_d = utf8:"https://example.com/a/b/d"
+@const U_https___example_com_a_other = utf8:"https://example.com/a/other"
+@const S_gone_1__Path__ = utf8:"gone=1; Path=/"
+@const S_gone___Path____Max_Age_0 = utf8:"gone=; Path=/; Max-Age=0"
+@const S_old_1__Expires_Thu__01_Jan_1970_00_00_00_GMT = utf8:"old=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+@const S_ma_1__Max_Age_100__Path__ = utf8:"ma=1; Max-Age=100; Path=/"
+@const S_e1_1__Max_Age_10__Path__ = utf8:"e1=1; Max-Age=10; Path=/"
+@const S_e2_2__Path__ = utf8:"e2=2; Path=/"
+@const S_no_1__Path__ = utf8:"no=1; Path=/"
+@const S_po_1__Domain_example_com__Path__ = utf8:"po=1; Domain=example.com; Path=/"
+@const ZZZ = utf8:"/zzz"
+@const S_a_1 = utf8:"a=1"
+@const U_example_com = utf8:"example.com"
+@const S_noequalsign = utf8:"noequalsign"
+@const U_https___user_sub_example_com_8443_app = utf8:"https://user@sub.example.com:8443/app"
+@const S_ui_1__Path__app = utf8:"ui=1; Path=/app"
+@const U_https___sub_example_com_app_x = utf8:"https://sub.example.com/app/x"
+@const U_http______1__ = utf8:"http://[::1]/"
+@const S_v6_1__Secure__Path__ = utf8:"v6=1; Secure; Path=/"
+@const S_now1 = utf8:"now1=1; Path=/"
+@extern sa_cookie_parse_set_cookie(b: ptr, len: u64) -> u64
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_free(h: u64) -> i32
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_name(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(h: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(h: u64, out: ptr) -> i32
+@extern sa_cookie_flags(h: u64, out_s: ptr, out_h: ptr, out_p: ptr) -> i32
+@extern sa_cookie_same_site(h: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(h: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(h: u64, b: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(h: u64, b: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(h: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(h: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(h: u64) -> i32
+@extern sa_cookie_set_secure(h: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(h: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(h: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(h: u64, mode: u32) -> i32
+@extern sa_cookie_serialize(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_is_expired(h: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(d: ptr, dlen: u64, host: ptr, hlen: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cplen: u64, rp: ptr, rplen: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(b: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(b: ptr, len: u64, index: u64) -> u64
+@extern sa_cookie_jar_new() -> u64
+@extern sa_cookie_jar_free(jar: u64) -> i32
+@extern sa_cookie_jar_set_policy(jar: u64, policy: u32) -> i32
+@extern sa_cookie_jar_policy(jar: u64, out: ptr) -> i32
+@extern sa_cookie_jar_store(jar: u64, url: ptr, url_len: u64, sc: ptr, sc_len: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_jar_header(jar: u64, url: ptr, url_len: u64, now: i64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_jar_count(jar: u64, out: ptr) -> i32
+@extern sa_cookie_jar_at(jar: u64, index: u64) -> u64
+@extern sa_cookie_jar_clear(jar: u64) -> i32
+@extern sa_cookie_jar_evict_expired(jar: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_jar_save(jar: u64, path: ptr, path_len: u64) -> i32
+@extern sa_cookie_jar_load(jar: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_cookie_jar_request_header(jar: u64, url: ptr, url_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_jar_store_response(jar: u64, url: ptr, url_len: u64, sc: ptr, sc_len: u64) -> i32
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    neg = sub 0, 1
+    zp = 0
+    j = call @sa_cookie_jar_new()
+    c = call @chk(j, 100000)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_policy(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_, 20, 1000, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___sub_example_com_, 24, &S_wide_1__Domain_example_com__Path__, 34, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_, 20, 1000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 6, 1632)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___other_com_, 18, 1000, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___sub_example_com_, 24, &S_narrow_2__Path__, 16, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___sub_example_com_, 24, 1000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 16, 11707)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_, 20, 1000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 6, 1632)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___sub_example_com_, 24, &S_x_1__Domain_other_com, 21, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_http___example_com_, 19, &S_s_1__Secure__Path__, 19, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_s_1__Secure__Path__, 19, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_http___example_com_, 19, 1000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 6, 1632)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_, 20, 1000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 11, 4485)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_http___localhost_, 17, &S_l_1__Secure__Path__, 19, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_http___localhost_, 17, 1000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 3, 377)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___sub_example_com_, 24, &S_wide_9__Domain_example_com__Path__, 34, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_, 20, 1000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 11, 4533)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_deep_1__Path__app_x, 19, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_sh_1__Path__app, 15, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_app_x_y, 27, 1000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 25)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 25, 23429)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_app, 23, 1000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 17, 10876)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_a_b_c, 25, &S_dp_1, 4, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_a_b_d, 25, 1000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 17, 10877)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_a_other, 27, 1000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 11, 4533)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_gone_1__Path__, 14, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_gone___Path____Max_Age_0, 24, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_gone___Path____Max_Age_0, 24, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_old_1__Expires_Thu__01_Jan_1970_00_00_00_GMT, 44, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_ma_1__Max_Age_100__Path__, 25, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_, 20, 1099, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 17, 10447)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_, 20, 1100, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 11, 4533)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_e1_1__Max_Age_10__Path__, 24, 2000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_e2_2__Path__, 12, 2000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_evict_expired(j, 2009, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_evict_expired(j, 2010, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_jar_set_policy(j, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_set_policy(j, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_policy(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_no_1__Path__, 12, 3000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_jar_set_policy(j, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___sub_example_com_, 24, &S_po_1__Domain_example_com__Path__, 32, 3000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_, 20, 3000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 17, 9647)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___sub_example_com_, 24, 3000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 22, 20041)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_cookie_jar_set_policy(j, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_set_policy(999999, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_policy(999999, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    ja = call @sa_cookie_jar_at(j, 0)
+    c = call @chk(ja, 100001)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_name(ja, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 4, 1033)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_domain(ja, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 11, 6551)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_path(ja, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 1, 47)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_cookie_is_host_only(ja, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_max_age(ja, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_set_path(ja, &ZZZ, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_, 20, 3000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 17, 9647)
+    cnt = add cnt, c
+    !c
+    !sp
+    hx = call @sa_cookie_jar_at(j, neg)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    hx = call @sa_cookie_jar_at(j, 99)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    hx = call @sa_cookie_jar_at(999999, 0)
+    c = call @chk(hx, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(999999, &U_https___example_com_, 20, &S_a_1, 3, 1000, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_a_1, 3, 1000, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_example_com, 11, &S_a_1, 3, 1000, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_noequalsign, 11, 1000, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, zp, 3, &S_a_1, 3, 1000, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, zp, 3, 1000, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_https___user_sub_example_com_8443_app, 37, &S_ui_1__Path__app, 15, 3000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_https___sub_example_com_app_x, 29, 3000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 28, 32238)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 66 as u64
+    r = call @sa_cookie_jar_store(j, &U_http______1__, 13, &S_v6_1__Secure__Path__, 20, 3000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_http______1__, 13, 3000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 4, 605)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(999999, &U_https___example_com_, 20, 1000, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j, &U_example_com, 11, 1000, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_jar_header(j, &U_https___example_com_, 20, 1000, 0, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    td = call @sa_toml_new()
+    c = call @chk(td, 100002)
+    cnt = add cnt, c
+    !c
+    j2 = call @sa_cookie_jar_new()
+    c = call @chk(j2, 100003)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(td)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_store_response(j2, &U_https___example_com_, 20, &S_now1, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_request_header(j2, &U_https___example_com_, 20, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 6, 1484)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_cookie_jar_store_response(j2, &U_example_com, 11, &S_now1, 14)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_store_response(999999, &U_https___example_com_, 20, &S_now1, 14)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_request_header(999999, &U_https___example_com_, 20, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_jar_clear(j2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_request_header(j2, &U_https___example_com_, 20, &slot, &slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_jar_clear(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_free(ja)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_free(j2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_free(j2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_free(j2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j2, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_evict_expired(j2, 1000, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot
+    !slot2
+    !slot3
+    !neg
+    !zp
+    ok = eq cnt, 203
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_cookie_edge" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const U_https___example_com_ = utf8:"https://example.com/"
+@const S_wide_1__Domain_example_com__Path____Secure__Expires_Wed__18_May_2033_03_33_20_GMT = utf8:"wide=1; Domain=example.com; Path=/; Secure; Expires=Wed, 18 May 2033 03:33:20 GMT"
+@const U_https___sub_example_com_app = utf8:"https://sub.example.com/app"
+@const S_narrow_2__Path__app__HttpOnly = utf8:"narrow=2; Path=/app; HttpOnly"
+@const S_sess_3__Path__ = utf8:"sess=3; Path=/"
+@const P_SAVE = utf8:"/tmp/ocaml_sci_cookie_c_save.txt"
+@const P_SAVE2 = utf8:"/tmp/ocaml_sci_cookie_c_save.txt"
+@const P_NODIR = utf8:"/tmp/ocaml_sci_no_such_dir_xyz/f.txt"
+@const P_NUL = hex:\x61\x00\x62
+@const P_MISS = utf8:"/tmp/ocaml_sci_cookie_c_missing.txt"
+@const P_TMP = utf8:"/tmp"
+@extern sa_cookie_parse_set_cookie(b: ptr, len: u64) -> u64
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_free(h: u64) -> i32
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_name(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(h: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(h: u64, out: ptr) -> i32
+@extern sa_cookie_flags(h: u64, out_s: ptr, out_h: ptr, out_p: ptr) -> i32
+@extern sa_cookie_same_site(h: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(h: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(h: u64, b: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(h: u64, b: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(h: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(h: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(h: u64) -> i32
+@extern sa_cookie_set_secure(h: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(h: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(h: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(h: u64, mode: u32) -> i32
+@extern sa_cookie_serialize(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(h: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_is_expired(h: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(d: ptr, dlen: u64, host: ptr, hlen: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cplen: u64, rp: ptr, rplen: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(b: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(b: ptr, len: u64, index: u64) -> u64
+@extern sa_cookie_jar_new() -> u64
+@extern sa_cookie_jar_free(jar: u64) -> i32
+@extern sa_cookie_jar_set_policy(jar: u64, policy: u32) -> i32
+@extern sa_cookie_jar_policy(jar: u64, out: ptr) -> i32
+@extern sa_cookie_jar_store(jar: u64, url: ptr, url_len: u64, sc: ptr, sc_len: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_jar_header(jar: u64, url: ptr, url_len: u64, now: i64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_jar_count(jar: u64, out: ptr) -> i32
+@extern sa_cookie_jar_at(jar: u64, index: u64) -> u64
+@extern sa_cookie_jar_clear(jar: u64) -> i32
+@extern sa_cookie_jar_evict_expired(jar: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_jar_save(jar: u64, path: ptr, path_len: u64) -> i32
+@extern sa_cookie_jar_load(jar: u64, path: ptr, path_len: u64, out: ptr) -> i32
+@extern sa_cookie_jar_request_header(jar: u64, url: ptr, url_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_jar_store_response(jar: u64, url: ptr, url_len: u64, sc: ptr, sc_len: u64) -> i32
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    neg = sub 0, 1
+    zp = 0
+    j = call @sa_cookie_jar_new()
+    c = call @chk(j, 100000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_wide_1__Domain_example_com__Path____Secure__Expires_Wed__18_May_2033_03_33_20_GMT, 81, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_jar_store(j, &U_https___sub_example_com_app, 27, &S_narrow_2__Path__app__HttpOnly, 29, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_jar_store(j, &U_https___example_com_, 20, &S_sess_3__Path__, 14, 1000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_jar_save(j, &P_SAVE, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    j2 = call @sa_cookie_jar_new()
+    c = call @chk(j2, 100001)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_load(j2, &P_SAVE2, 32, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_jar_header(j2, &U_https___example_com_, 20, 1000, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 14)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 14, 8498)
+    cnt = add cnt, c
+    !c
+    !sp
+    ja = call @sa_cookie_jar_at(j2, 1)
+    c = call @chk(ja, 100002)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_name(ja, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 6, 2371)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_domain(ja, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 15, 11830)
+    cnt = add cnt, c
+    !c
+    !sp
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_cookie_path(ja, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    sp = load slot+0 as ptr
+    c = call @chksum(&sp, 4, 1025)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_cookie_is_host_only(ja, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_flags(ja, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_expires(ja, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    jw = call @sa_cookie_jar_at(j2, 0)
+    c = call @chk(jw, 100003)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_flags(jw, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_expires(jw, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2000000000)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_is_host_only(jw, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_load(j2, &P_SAVE, 32, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_jar_save(999999, &P_SAVE, 32)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_save(j, &P_SAVE, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_save(j, 0, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_save(j, &P_SAVE, neg)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_save(j, &P_NODIR, 36)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_save(j, &P_NUL, 3)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_load(j2, &P_MISS, 35, &slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_load(j2, &P_SAVE, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_load(j2, 0, 3, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_load(j2, &P_SAVE, neg, &slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_load(999999, &P_SAVE, 32, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_cookie_jar_load(j2, &P_SAVE, 32, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_load(j2, &P_TMP, 4, &slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    j3 = call @sa_cookie_jar_new()
+    c = call @chk(j3, 100004)
+    cnt = add cnt, c
+    !c
+    r = call @sa_cookie_jar_save(j3, &P_SAVE, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    j4 = call @sa_cookie_jar_new()
+    c = call @chk(j4, 100005)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_load(j4, &P_SAVE, 32, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_cookie_jar_count(j4, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot
+    !slot2
+    !slot3
+    !neg
+    !zp
+    ok = eq cnt, 74
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
   run_case "stub_f_sha256" (prelude ^ {|@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
