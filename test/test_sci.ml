@@ -37439,6 +37439,19 @@ L_N:\n\
         ("sig2", sig2_src);
         ("x509", x509_src);
         ("pem", pem_src);
+        (* rsa differential caliber: jwk/verify/sign/oaep use
+           fixed vectors, so stdout+exit code must match the
+           interpreter byte for byte (PKCS#1 v1.5 signing is
+           deterministic); keygen keys differ per run/side, so
+           that program only checks shape (SPKI length, PKCS#8
+           size floor, error codes) and self-consistency
+           (sign with the generated private, verify with the
+           generated public) *)
+        ("rsajwk", rsajwk_src);
+        ("rsaverify", rsaverify_src);
+        ("rsasign", rsasign_src);
+        ("rsaoaep", rsaoaep_src);
+        ("rsakeygen", rsakeygen_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

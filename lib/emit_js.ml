@@ -280,7 +280,14 @@
      length stored) and [sa_pem_decode] (first BEGIN/END label
      block, header lines with ':' and blank lines skipped, strict
      multiple-of-4 base64, absent block 3 with out_len 0, cap
-     overflow 9); P-256 and Ed25519 hand-ported
+     overflow 9) and the RSA surface ([sa_rsa_generate_keypair]
+     1024..4096 even bits e=65537 SPKI+PKCS#8 via node crypto,
+     [sa_rsa_pkcs1_sign]/[sa_rsa_pkcs1_verify] over a caller
+     digest with hash_alg 0/1/2, [sa_rsa_oaep_sha256_decrypt],
+     [sa_rsa_jwk_to_spki]/[sa_rsa_spki_to_jwk] no-pad base64url;
+     SPKI/bare PKCS#1 public and PKCS#8/bare PKCS#1 private
+     auto-detected, raw RSA BigInt modexp so bare/small keys
+     match, OAEP failure 4, cap overflow 9); P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
      off-curve/undecodable key or R returns 1, out-of-range r/s
@@ -9703,6 +9710,312 @@ function __pem_decode(pem, pemLen, label, labelLen, out, cap, outlen) {
     return 0;
   } catch (e) { return 1; }
 }
+/* RSA surface (sa_rsa_*) mirroring the interpreter: SPKI or bare
+   PKCS#1 public, PKCS#8 or bare PKCS#1 private (auto-detected by
+   child tags, rsaEncryption OID required in the wrapped forms),
+   hash_alg 0/1/2 = SHA-256/384/512 DigestInfo prefixes over a
+   caller-supplied digest, modulus byte length k bounded by
+   prefix+digest+11 <= k <= 512 for sign/verify and 66 <= k <= 512
+   for OAEP.  Raw RSA is BigInt modexp (node crypto sign/verify
+   would reject bare/small keys and needs the message, not a
+   digest); node crypto provides key generation (1024..4096 even
+   bits, e = 65537, SPKI + PKCS#8 DER out, generation failure 5)
+   and SHA-256 for OAEP MGF1.  Error codes and check order match
+   the interpreter: invalid argument/key/hash 1, OAEP decryption
+   failure past key parsing 4, cap overflow 9 with the needed
+   length stored; verify stores valid=0 first and a wrong-length
+   or >= n signature is 0 with valid=0, not an error. */
+function __rsa_der_len(len) {
+  if (len < 128) return Uint8Array.of(len);
+  if (len < 256) return Uint8Array.of(0x81, len);
+  return Uint8Array.of(0x82, len >> 8, len & 0xff);
+}
+function __rsa_der_tlv(tag, content) {
+  return __sig_cat(Uint8Array.of(tag), __rsa_der_len(content.length),
+                   content);
+}
+function __rsa_der_int_content(mag) {
+  let i = 0;
+  while (i + 1 < mag.length && mag[i] === 0) i++;
+  const body = mag.subarray(i);
+  return body.length > 0 && (body[0] & 0x80) !== 0
+    ? __sig_cat(Uint8Array.of(0), body) : body;
+}
+function __rsa_int_magnitude(e) {
+  if (!e || e.tag !== 0x02 || e.content.length === 0) return null;
+  if ((e.content[0] & 0x80) !== 0) return null;
+  let i = 0;
+  while (i + 1 < e.content.length && e.content[i] === 0) i++;
+  return e.content.subarray(i);
+}
+function __rsa_parse_public(der) {
+  const outer = __der_top(der, 0x30);
+  const kids = outer ? __der_children(outer) : null;
+  if (!kids || kids.length < 1) return null;
+  const first = kids[0], rest = kids.slice(1);
+  if (first.tag === 0x30) {
+    if (rest.length < 1) return null;
+    const alg = __der_children(first), bits = rest[0];
+    if (!alg || alg.length < 1 || !__der_oid_is(alg[0], __oid_rsa)
+        || bits.tag !== 0x03 || bits.content.length === 0
+        || bits.content[0] !== 0) return null;
+    return __rsa_parse_public(bits.content.subarray(1));
+  }
+  if (rest.length < 1) return null;
+  const n = __rsa_int_magnitude(first), e = __rsa_int_magnitude(rest[0]);
+  return n && e ? [n, e] : null;
+}
+function __rsa_parse_private(der) {
+  const outer = __der_top(der, 0x30);
+  const kids = outer ? __der_children(outer) : null;
+  if (!kids || kids.length < 2) return null;
+  const second = kids[1], rest = kids.slice(2);
+  if (second.tag === 0x30) {
+    if (rest.length < 1) return null;
+    const alg = __der_children(second), oct = rest[0];
+    if (!alg || alg.length < 1 || !__der_oid_is(alg[0], __oid_rsa)
+        || oct.tag !== 0x04) return null;
+    return __rsa_parse_private(oct.content);
+  }
+  if (rest.length < 2) return null;
+  const n = __rsa_int_magnitude(second), d = __rsa_int_magnitude(rest[1]);
+  return n && d ? [n, d] : null;
+}
+function __rsa_hash_alg(code) {
+  if (code === 0) return { dlen: 32, prefix: Uint8Array.of(
+    0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65,
+    0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20) };
+  if (code === 1) return { dlen: 48, prefix: Uint8Array.of(
+    0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65,
+    0x03, 0x04, 0x02, 0x02, 0x05, 0x00, 0x04, 0x30) };
+  if (code === 2) return { dlen: 64, prefix: Uint8Array.of(
+    0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65,
+    0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40) };
+  return null;
+}
+function __rsa_emsa(k, prefix, digest) {
+  const em = new Uint8Array(k).fill(0xff);
+  em[0] = 0; em[1] = 1;
+  em[k - prefix.length - digest.length - 1] = 0;
+  em.set(prefix, k - prefix.length - digest.length);
+  em.set(digest, k - digest.length);
+  return em;
+}
+function __rsa_be(x, k) {
+  const o = new Uint8Array(k);
+  for (let i = k - 1; i >= 0 && x > 0n; i--) {
+    o[i] = Number(x & 255n); x >>= 8n;
+  }
+  return o;
+}
+function __rsa_eq(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function __rsa_b64url_enc(data) {
+  let enc = "", i = 0;
+  while (i + 3 <= data.length) {
+    const b0 = data[i], b1 = data[i + 1], b2 = data[i + 2];
+    enc += __b64url_tbl[b0 >> 2]
+      + __b64url_tbl[((b0 & 3) << 4) | (b1 >> 4)]
+      + __b64url_tbl[((b1 & 15) << 2) | (b2 >> 6)]
+      + __b64url_tbl[b2 & 63];
+    i += 3;
+  }
+  const rem = data.length - i;
+  if (rem === 1) {
+    enc += __b64url_tbl[data[i] >> 2]
+      + __b64url_tbl[(data[i] & 3) << 4];
+  } else if (rem === 2) {
+    enc += __b64url_tbl[data[i] >> 2]
+      + __b64url_tbl[((data[i] & 3) << 4) | (data[i + 1] >> 4)]
+      + __b64url_tbl[(data[i + 1] & 15) << 2];
+  }
+  return enc;
+}
+/* No-pad base64url decode as in the interpreter: '=' and any
+   non-alphabet byte are invalid, length % 4 == 1 is invalid. */
+function __rsa_b64url_dec(raw) {
+  const n = raw.length;
+  if (n % 4 === 1) return null;
+  const dec = [];
+  let i = 0;
+  while (i < n) {
+    const take = Math.min(4, n - i), v = [];
+    for (let j = 0; j < take; j++) v.push(__b64url_val(raw[i + j]));
+    if (v.some((x) => x < 0)) return null;
+    if (take === 4) {
+      dec.push((v[0] << 2) | (v[1] >> 4),
+               ((v[1] & 15) << 4) | (v[2] >> 2),
+               ((v[2] & 3) << 6) | v[3]);
+    } else if (take === 3) {
+      dec.push((v[0] << 2) | (v[1] >> 4),
+               ((v[1] & 15) << 4) | (v[2] >> 2));
+    } else if (take === 2) {
+      dec.push((v[0] << 2) | (v[1] >> 4));
+    }
+    i += take;
+  }
+  return new Uint8Array(dec);
+}
+function __rsa_pkcs1_verify(key, klen, alg, digest, dlen, sig, slen,
+                            outValid) {
+  if (Math.trunc(outValid) === 0) return 1;
+  __store(Math.trunc(outValid), "u32", 0);
+  klen = Math.trunc(klen); dlen = Math.trunc(dlen); slen = Math.trunc(slen);
+  if (klen < 0 || dlen < 0 || slen < 0
+      || (klen > 0 && Math.trunc(key) === 0)
+      || (dlen > 0 && Math.trunc(digest) === 0)
+      || (slen > 0 && Math.trunc(sig) === 0)) return 1;
+  try {
+    const ha = __rsa_hash_alg(Math.trunc(alg));
+    if (!ha || dlen !== ha.dlen) return 1;
+    const parsed = __rsa_parse_public(__bytes(key, klen));
+    if (!parsed) return 1;
+    const k = parsed[0].length;
+    if (k < ha.prefix.length + ha.dlen + 11 || k > 512) return 1;
+    if (slen !== k) return 0;
+    const n = __bi_be(parsed[0]), s = __bi_be(__bytes(sig, slen));
+    if (s >= n) return 0;
+    const em = __rsa_be(__modpow(s, __bi_be(parsed[1]), n), k);
+    if (__rsa_eq(em, __rsa_emsa(k, ha.prefix, __bytes(digest, dlen))))
+      __store(Math.trunc(outValid), "u32", 1);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __rsa_pkcs1_sign(key, klen, alg, digest, dlen, out, cap, outlen) {
+  klen = Math.trunc(klen); dlen = Math.trunc(dlen);
+  if (klen < 0 || dlen < 0
+      || (klen > 0 && Math.trunc(key) === 0)
+      || (dlen > 0 && Math.trunc(digest) === 0)
+      || Math.trunc(outlen) === 0) return 1;
+  try {
+    const ha = __rsa_hash_alg(Math.trunc(alg));
+    if (!ha || dlen !== ha.dlen) return 1;
+    const parsed = __rsa_parse_private(__bytes(key, klen));
+    if (!parsed) return 1;
+    const k = parsed[0].length;
+    if (k < ha.prefix.length + ha.dlen + 11 || k > 512) return 1;
+    const em = __rsa_emsa(k, ha.prefix, __bytes(digest, dlen));
+    const s = __modpow(__bi_be(em), __bi_be(parsed[1]),
+                       __bi_be(parsed[0]));
+    return __x509_write_out(out, cap, outlen, __rsa_be(s, k));
+  } catch (e) { return 1; }
+}
+function __rsa_oaep_decrypt(key, klen, label, llen, ct, clen, out, cap,
+                            outlen) {
+  if (Math.trunc(outlen) === 0) return 1;
+  __store(Math.trunc(outlen), "u64", 0);
+  klen = Math.trunc(klen); llen = Math.trunc(llen); clen = Math.trunc(clen);
+  if (klen < 0 || llen < 0 || clen < 0
+      || (klen > 0 && Math.trunc(key) === 0)
+      || (llen > 0 && Math.trunc(label) === 0)
+      || (clen > 0 && Math.trunc(ct) === 0)) return 1;
+  const crypto = __sig_crypto("sa_rsa_oaep_sha256_decrypt");
+  try {
+    const parsed = __rsa_parse_private(__bytes(key, klen));
+    if (!parsed) return 1;
+    const k = parsed[0].length;
+    if (clen !== k || k < 66 || k > 512) return 4;
+    const n = __bi_be(parsed[0]), c = __bi_be(__bytes(ct, clen));
+    if (c >= n) return 4;
+    const em = __rsa_be(__modpow(c, __bi_be(parsed[1]), n), k);
+    if (em[0] !== 0) return 4;
+    const mgf1 = (seed, outLen) => {
+      const parts = [];
+      let got = 0, counter = 0;
+      while (got < outLen) {
+        const cbe = Uint8Array.of(counter >>> 24, counter >>> 16,
+                                  counter >>> 8, counter);
+        const h = __sha_digest(crypto, "sha256", __sig_cat(seed, cbe));
+        parts.push(h); got += h.length; counter++;
+      }
+      return __sig_cat.apply(null, parts).subarray(0, outLen);
+    };
+    const xor = (a, b) => {
+      const o = new Uint8Array(a.length);
+      for (let i = 0; i < a.length; i++) o[i] = a[i] ^ b[i];
+      return o;
+    };
+    const maskedSeed = em.subarray(1, 33);
+    const maskedDb = em.subarray(33);
+    const seed = xor(maskedSeed, mgf1(maskedDb, 32));
+    const db = xor(maskedDb, mgf1(seed, k - 33));
+    if (!__rsa_eq(db.subarray(0, 32),
+                  __sha_digest(crypto, "sha256", __bytes(label, llen))))
+      return 4;
+    let sep = -1, bad = false;
+    for (let i = 32; i < db.length; i++) {
+      if (sep < 0) {
+        if (db[i] === 1) sep = i;
+        else if (db[i] !== 0) bad = true;
+      }
+    }
+    if (bad || sep < 0) return 4;
+    return __x509_write_out(out, cap, outlen, db.subarray(sep + 1));
+  } catch (e) { return 1; }
+}
+function __rsa_generate_keypair(bits, pubOut, pubCap, pubLen, privOut,
+                                privCap, privLen) {
+  if (Math.trunc(pubLen) === 0 || Math.trunc(privLen) === 0) return 1;
+  __store(Math.trunc(pubLen), "u64", 0);
+  __store(Math.trunc(privLen), "u64", 0);
+  bits = Math.trunc(bits);
+  if (bits < 1024 || bits > 4096 || bits % 2 !== 0) return 1;
+  const crypto = __sig_crypto("sa_rsa_generate_keypair");
+  try {
+    const kp = crypto.generateKeyPairSync("rsa",
+      { modulusLength: bits, publicExponent: 65537 });
+    const spki = new Uint8Array(
+      kp.publicKey.export({ type: "spki", format: "der" }));
+    const pkcs8 = new Uint8Array(
+      kp.privateKey.export({ type: "pkcs8", format: "der" }));
+    __store(Math.trunc(pubLen), "u64", spki.length);
+    __store(Math.trunc(privLen), "u64", pkcs8.length);
+    if (spki.length > Math.trunc(pubCap)
+        || pkcs8.length > Math.trunc(privCap)) return 9;
+    if (Math.trunc(pubOut) === 0 || Math.trunc(privOut) === 0) return 1;
+    __crypto_write(pubOut, spki);
+    __crypto_write(privOut, pkcs8);
+    return 0;
+  } catch (e) { return 5; }
+}
+function __rsa_jwk_to_spki(nPtr, nLen, ePtr, eLen, out, cap, outlen) {
+  nLen = Math.trunc(nLen); eLen = Math.trunc(eLen);
+  if (nLen < 0 || eLen < 0
+      || (nLen > 0 && Math.trunc(nPtr) === 0)
+      || (eLen > 0 && Math.trunc(ePtr) === 0)
+      || Math.trunc(outlen) === 0) return 1;
+  try {
+    const nRaw = __rsa_b64url_dec(__bytes(nPtr, nLen));
+    const eRaw = __rsa_b64url_dec(__bytes(ePtr, eLen));
+    if (!nRaw || !eRaw || nRaw.length === 0 || eRaw.length === 0)
+      return 1;
+    const pkcs1 = __rsa_der_tlv(0x30, __sig_cat(
+      __rsa_der_tlv(0x02, __rsa_der_int_content(nRaw)),
+      __rsa_der_tlv(0x02, __rsa_der_int_content(eRaw))));
+    const alg = __rsa_der_tlv(0x30, __sig_cat(
+      __rsa_der_tlv(0x06, new Uint8Array(__oid_rsa)),
+      __rsa_der_tlv(0x05, new Uint8Array(0))));
+    const spki = __rsa_der_tlv(0x30, __sig_cat(alg,
+      __rsa_der_tlv(0x03, __sig_cat(Uint8Array.of(0), pkcs1))));
+    return __x509_write_out(out, cap, outlen, spki);
+  } catch (e) { return 1; }
+}
+function __rsa_spki_to_jwk(der, dlen, out, cap, outlen) {
+  dlen = Math.trunc(dlen);
+  if (dlen < 0 || (dlen > 0 && Math.trunc(der) === 0)
+      || Math.trunc(outlen) === 0) return 1;
+  try {
+    const parsed = __rsa_parse_public(__bytes(der, dlen));
+    if (!parsed) return 1;
+    const json = "{\"kty\":\"RSA\",\"n\":\""
+      + __rsa_b64url_enc(parsed[0]) + "\",\"e\":\""
+      + __rsa_b64url_enc(parsed[1]) + "\"}";
+    return __x509_write_out(out, cap, outlen, __encoder.encode(json));
+  } catch (e) { return 1; }
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -11528,6 +11841,38 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__pem_decode(%s, %s, %s, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_rsa_pkcs1_verify" ->
+           assign
+             (Printf.sprintf
+                "__rsa_pkcs1_verify(%s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7))
+       | "sa_rsa_pkcs1_sign" ->
+           assign
+             (Printf.sprintf
+                "__rsa_pkcs1_sign(%s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7))
+       | "sa_rsa_oaep_sha256_decrypt" ->
+           assign
+             (Printf.sprintf
+                "__rsa_oaep_decrypt(%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7) (arg 8))
+       | "sa_rsa_generate_keypair" ->
+           assign
+             (Printf.sprintf
+                "__rsa_generate_keypair(%s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_rsa_jwk_to_spki" ->
+           assign
+             (Printf.sprintf
+                "__rsa_jwk_to_spki(%s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_rsa_spki_to_jwk" ->
+           assign
+             (Printf.sprintf "__rsa_spki_to_jwk(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -11554,7 +11899,7 @@ let call_js ctx dst func args =
                     sa_md5/sa_sha*/sa_hmac_*/sa_pbkdf2_hmac_sha256/\
                     sa_hkdf_sha256/sa_crypto_*/sa_base64url_*/\
                     sa_aes_gcm_*/sa_bcrypt_*/sa_ecdsa_*/sa_ed25519_*/\
-                    sa_x509_*/sa_pem_decode, \
+                    sa_x509_*/sa_pem_decode/sa_rsa_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
