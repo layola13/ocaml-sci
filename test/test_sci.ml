@@ -22550,6 +22550,37 @@ let test_keyring () =
     in
     Unix.putenv "SA_KEYRING_LIB" so_path;
     expect_run "keyring interp dlopen fake libsecret" src 0 "ok\n";
+    (* U3: same source as dynamic ASM against the fake fixture;
+       static ASM keeps the probe (small_src e2e). *)
+    let m = Compile.load_source ~filename:"<kr-dyn>" src in
+    ignore (Compile.verify m);
+    let spath = Filename.concat dir "kr.s" in
+    let oc = open_out spath in
+    output_string oc (Emit_asm.emit_asm ~link:Emit_asm.Dynamic m);
+    close_out oc;
+    let cmd =
+      Printf.sprintf
+        "as -o %s %s && ld -pie --dynamic-linker /lib64/ld-linux-x86-64.so.2 -o %s %s -lc && SA_KEYRING_LIB=%s %s > %s && SA_KEYRING_LIB=/nonexistent-bear-libsecret.so %s > %s; test $? -ne 0"
+        (Filename.quote (Filename.concat dir "kr.o")) (Filename.quote spath)
+        (Filename.quote (Filename.concat dir "kr"))
+        (Filename.quote (Filename.concat dir "kr.o"))
+        (Filename.quote so_path)
+        (Filename.quote (Filename.concat dir "kr"))
+        (Filename.quote (Filename.concat dir "kr.out"))
+        (Filename.quote (Filename.concat dir "kr"))
+        (Filename.quote (Filename.concat dir "kr-missing.out"))
+    in
+    let rc = Sys.command cmd in
+    let out =
+      try
+        let ic = open_in (Filename.concat dir "kr.out") in
+        let b = really_input_string ic (in_channel_length ic) in
+        close_in ic; b
+      with _ -> ""
+    in
+    report "keyring dynamic asm dlopen fake libsecret"
+      (rc = 0 && out = "ok\n")
+      (Printf.sprintf "rc=%d out=[%s]" rc out);
     Unix.putenv "SA_KEYRING_LIB" "/nonexistent-bear-libsecret.so";
     (* Path change reloads: absent library (real one may be installed). *)
     expect_run "keyring interp absent after fixture"
@@ -24488,6 +24519,183 @@ let test_http3_loopback () =
         ignore (Quic.endpoint_destroy_c cep)
 
 
+(* U0/U1 dynamic link: default static output unchanged, opt-in
+   --link=dynamic enters via __libc_start_main, vtable in
+   .data.rel.ro (no TEXTREL), dlopen/malloc resolve to libc. *)
+let test_dynamic_link () =
+  let src =
+    "@const VT = vtable { call = @dbl }\n" ^
+    "@const MSG = utf8:\"vt\\n\"\n" ^
+    "@const LIBC = utf8:\"libc.so.6\\0\"\n" ^
+    "@const SYM = utf8:\"strlen\\0\"\n" ^
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n" ^
+    "@extern dlopen(&path: ptr, flags: i32) -> ptr\n" ^
+    "@extern dlsym(handle: ptr, &name: ptr) -> ptr\n" ^
+    "@extern malloc(size: u64) -> ptr\n" ^
+    "@extern free(p: ptr) -> void\n" ^
+    "@dbl(x: i64) -> i64:\nL_ENTRY:\n    y = add x, x\n    !x\n    return y\n" ^
+    "@main() -> i32:\nL_ENTRY:\n" ^
+    "    call @sa_print_bytes(&MSG, 3)\n" ^
+    "    h = call @dlopen(&LIBC, 2)\n" ^
+    "    s = call @dlsym(h, &SYM)\n" ^
+    "    p = call @malloc(64)\n" ^
+    "    call @free(p)\n" ^
+    "    c = eq s, 0\n    !s\n    !h\n    !p\n" ^
+    "    br c -> L_BAD, L_OK\nL_OK:\n    !c\n    return 0\n" ^
+    "L_BAD:\n    !c\n    return 1\n"
+  in
+  let m = Compile.load_source ~filename:"<dynlink>" src in
+  ignore (Compile.verify m);
+  let static_default = Emit_asm.emit_asm m in
+  let static_explicit = Emit_asm.emit_asm ~link:Emit_asm.Static m in
+  check "dynlink static default byte-identical" (static_default = static_explicit);
+  check "dynlink static has no libc entry"
+    (not (Util.contains static_default "__libc_start_main"));
+  let dyn = Emit_asm.emit_asm ~link:Emit_asm.Dynamic m in
+  check "dynlink dynamic libc entry" (Util.contains dyn "__libc_start_main@PLT");
+  check "dynlink dynamic vtable data.rel.ro" (Util.contains dyn ".data.rel.ro");
+  check "dynlink dynamic no fake dlopen"
+    (not (Util.contains dyn "\ndlopen:\n"));
+  check "dynlink dynamic no fake malloc"
+    (not (Util.contains dyn "\nmalloc:\n"));
+  let dir = Filename.temp_file "dynlink" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o700;
+  let spath = Filename.concat dir "prog.s" in
+  let oc = open_out spath in
+  output_string oc dyn;
+  close_out oc;
+  let cmd =
+    Printf.sprintf
+      "as -o %s %s && ld -pie --dynamic-linker /lib64/ld-linux-x86-64.so.2 -o %s %s -lc && %s > %s"
+      (Filename.quote (Filename.concat dir "prog.o")) (Filename.quote spath)
+      (Filename.quote (Filename.concat dir "prog"))
+      (Filename.quote (Filename.concat dir "prog.o"))
+      (Filename.quote (Filename.concat dir "prog"))
+      (Filename.quote (Filename.concat dir "out.txt"))
+  in
+  let rc = Sys.command cmd in
+  let out =
+    try
+      let ic = open_in (Filename.concat dir "out.txt") in
+      let b = really_input_string ic (in_channel_length ic) in
+      close_in ic; b
+    with _ -> ""
+  in
+  report "dynlink dynamic assemble link run dlopen" (rc = 0 && out = "vt\n")
+    (Printf.sprintf "rc=%d out=[%s]" rc out)
+
+
+(* U5 quic loader: dynamic ASM dlopens the four libraries
+   independently (61 symbols all-or-nothing per library), caps
+   booleans are real, the first missing library is named with its
+   apt package, and supported/protocolMachine stay false until the
+   U6 protocol machine.  Static output keeps the probe caps. *)
+let test_quic_dynamic_loader () =
+  let src =
+    "@extern sa_std_quic_supported(&out: ptr) -> i32\n" ^
+    "@extern sa_std_quic_capabilities_json(&out: ptr) -> i32\n" ^
+    "@extern sa_std_quic_buffer_data(h: u64) -> ptr\n" ^
+    "@extern sa_std_quic_buffer_len(h: u64) -> u64\n" ^
+    "@extern sa_std_quic_buffer_free(h: u64) -> i32\n" ^
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n" ^
+    "@const NL = utf8:\"\\n\"\n" ^
+    "@main() -> i32:\nL_E:\n" ^
+    "    slot = stack_alloc 8\n" ^
+    "    v = call @sa_std_quic_supported(&slot)\n    !v\n" ^
+    "    s = load slot+0 as u32\n" ^
+    "    v = call @sa_std_quic_capabilities_json(&slot)\n    !v\n" ^
+    "    h = load slot+0 as u64\n" ^
+    "    p = call @sa_std_quic_buffer_data(h)\n" ^
+    "    n = call @sa_std_quic_buffer_len(h)\n" ^
+    "    call @sa_print_bytes(&p, n)\n" ^
+    "    call @sa_print_bytes(&NL, 1)\n    !p\n    !n\n" ^
+    "    v = call @sa_std_quic_buffer_free(h)\n    !v\n    !h\n    !slot\n" ^
+    "    return s\n"
+  in
+  let m = Compile.load_source ~filename:"<qdyn>" src in
+  ignore (Compile.verify m);
+  let static_asm = Emit_asm.emit_asm m in
+  check "quic dyn static probe caps"
+    (Util.contains static_asm "ASM probe: install libngtcp2-9");
+  check "quic dyn static no loader state"
+    (not (Util.contains static_asm "sa_quic_state"));
+  let dyn = Emit_asm.emit_asm ~link:Emit_asm.Dynamic m in
+  check "quic dyn loader emitted" (Util.contains dyn "sa_quic_state");
+  let dir = Filename.temp_file "qdyn" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o700;
+  let spath = Filename.concat dir "prog.s" in
+  let oc = open_out spath in
+  output_string oc dyn;
+  close_out oc;
+  let partial = Filename.concat dir "partial" in
+  Unix.mkdir partial 0o700;
+  let ngtcp2 = "/lib/x86_64-linux-gnu/libngtcp2.so.9" in
+  if Sys.file_exists ngtcp2 then
+    Unix.symlink ngtcp2 (Filename.concat partial "libngtcp2.so.9");
+  let run env out =
+    Sys.command
+      (Printf.sprintf
+         "as -o %s %s && ld -pie --dynamic-linker /lib64/ld-linux-x86-64.so.2 -o %s %s -lc && %s %s > %s"
+         (Filename.quote (Filename.concat dir "prog.o"))
+         (Filename.quote spath)
+         (Filename.quote (Filename.concat dir "prog"))
+         (Filename.quote (Filename.concat dir "prog.o"))
+         env
+         (Filename.quote (Filename.concat dir "prog"))
+         (Filename.quote (Filename.concat dir out)))
+  in
+  let read_out out =
+    try
+      let ic = open_in (Filename.concat dir out) in
+      let b = really_input_string ic (in_channel_length ic) in
+      close_in ic; b
+    with _ -> ""
+  in
+  let rc = run "SA_QUIC_LIB_DIR=/nonexistent-bear-quic" "missing.out" in
+  let missing = read_out "missing.out" in
+  report "quic dyn missing library apt hint"
+    (rc = 0
+     && Util.contains missing "\"ngtcp2\":false"
+     && Util.contains missing
+          "missing libngtcp2.so.9 (apt install libngtcp2-9)")
+    (Printf.sprintf "rc=%d out=[%s]" rc missing);
+  if Sys.file_exists ngtcp2 then begin
+    let rc =
+      run (Printf.sprintf "SA_QUIC_LIB_DIR=%s" (Filename.quote partial))
+        "partial.out"
+    in
+    let partial_out = read_out "partial.out" in
+    report "quic dyn partial dir names next missing"
+      (rc = 0
+       && Util.contains partial_out "\"ngtcp2\":false"
+       && Util.contains partial_out
+            "missing libngtcp2_crypto_gnutls.so.2 (apt install libngtcp2-crypto-gnutls2)")
+      (Printf.sprintf "rc=%d out=[%s]" rc partial_out)
+  end;
+  (* Libraries are installed on this machine (user-approved); when
+     they are not, the missing-library report above is the contract
+     and this leg checks the honest false caps instead. *)
+  let rc = run "SA_QUIC_LIB_DIR=" "present.out" in
+  let present = read_out "present.out" in
+  let libs_present =
+    Sys.file_exists ngtcp2
+    && Sys.file_exists "/lib/x86_64-linux-gnu/libnghttp3.so.3"
+  in
+  report "quic dyn caps real booleans, supported pending U6"
+    (rc = 0
+     && Util.contains present "\"supported\":false"
+     && Util.contains present "\"protocolMachine\":false"
+     && (if libs_present
+         then Util.contains present "\"ngtcp2\":true"
+              && Util.contains present "\"nghttp3\":true"
+              && Util.contains present "\"gnutls\":true"
+              && Util.contains present "ASM protocol machine pending"
+         else Util.contains present "missing lib"))
+    (Printf.sprintf "rc=%d out=[%s]" rc present)
+
+
 let () =
   test_tui_pty ();
   test_shaped_profile ();
@@ -24577,5 +24785,7 @@ let () =
   test_quic_loader ();
   test_quic_loopback ();
   test_http3_loopback ();
+  test_dynamic_link ();
+  test_quic_dynamic_loader ();
   Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed !skipped;
   if !failed > 0 then exit 1
