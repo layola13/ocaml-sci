@@ -4441,6 +4441,22 @@ let emit_builtins m buf =
     e "    mov rcx, [rip + sa_argc]";
     e "    lea rax, [rax+rcx*8+8]";
     e "    mov [rip + sa_envp], rax";
+    (* ignore SIGPIPE like the GT (Zig) runtime: writes to a
+       closed socket (sendfile, plain write) must surface as
+       EPIPE errors, not kill the process *)
+    e "    sub rsp, 48";
+    e "    mov qword ptr [rsp], 1";
+    e "    mov qword ptr [rsp+8], 0";
+    e "    mov qword ptr [rsp+16], 0";
+    e "    mov qword ptr [rsp+24], 0";
+    e "    mov qword ptr [rsp+32], 0";
+    e "    mov edi, 13";
+    e "    lea rsi, [rsp]";
+    e "    xor edx, edx";
+    e "    mov r10d, 8";
+    e "    mov eax, 13";
+    e "    syscall";
+    e "    add rsp, 48";
     let main_sig =
       List.find_opt (fun s -> s.fname = "main" && has_body s) m.sigs
     in
@@ -5162,6 +5178,7 @@ let emit_builtins m buf =
     e "    ret";
     e ".Ltime_bfree_ok:";
     e "    mov qword ptr [rdi+8], 0";
+    e "    call .Lsa_free";
     e "    mov qword ptr [rip + sa_std_last_error_state], 0";
     e "    xor eax, eax";
     e "    ret"
@@ -5916,27 +5933,23 @@ let emit_builtins m buf =
     e "# object entry: [key ptr][key len][child node]";
     e "# buffer: [len][magic][bytes] *)";
     e ".Ljson_alloc:";
-    e "    mov rcx, [rip + sa_heap_cursor]";
-    e "    mov rdx, rcx";
-    e "    add rdx, rdi";
-    e "    add rdx, 15";
-    e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
-    e "    ja .Lj_alloc_fail";
-    e "    mov [rip + sa_heap_cursor], rdx";
-    e "    lea rax, [rip + sa_heap]";
-    e "    add rax, rcx";
+    e "    push r10";
+    e "    push r11";
+    e "    push rdi";
+    e "    call .Lsa_alloc";
+    e "    pop rdi";
+    e "    pop r11";
+    e "    pop r10";
+    e "    test rax, rax";
+    e "    jz .Lj_alloc_ret";
     e "    xor ecx, ecx";
     e ".Lj_alloc_zero:";
     e "    cmp rcx, rdi";
-    e "    jae .Lj_alloc_done";
+    e "    jae .Lj_alloc_ret";
     e "    mov byte ptr [rax+rcx], 0";
     e "    inc rcx";
     e "    jmp .Lj_alloc_zero";
-    e ".Lj_alloc_done:";
-    e "    ret";
-    e ".Lj_alloc_fail:";
-    e "    xor eax, eax";
+    e ".Lj_alloc_ret:";
     e "    ret";
     e ".Ljson_dup:";
     e "    push rbx";
@@ -8459,6 +8472,7 @@ let emit_builtins m buf =
     e "    jne .Lj_free_2";
     e "    mov qword ptr [rdi], 0";
     e "    mov qword ptr [rdi+8], 0";
+    e "    call .Lsa_free";
     e "    xor eax, eax";
     e "    ret";
     e ".Lj_free_2:";
@@ -8532,6 +8546,7 @@ let emit_builtins m buf =
     e "    cmp [rdi+8], rax";
     e "    jne .Lj_bfree_2";
     e "    mov qword ptr [rdi+8], 0";
+    e "    call .Lsa_free";
     e "    xor eax, eax";
     e "    ret";
     e ".Lj_bfree_2:";
@@ -11375,6 +11390,7 @@ let emit_builtins m buf =
   end;
   if declared "sa_fmt_buffer_free" && not (defined "sa_fmt_buffer_free") then begin
     e "sa_fmt_buffer_free:";
+    e "    call .Lsa_free";
     e "    xor eax, eax";
     e "    ret"
   end;
@@ -11395,27 +11411,27 @@ let emit_builtins m buf =
     "hash_new"; "hash_update"; "hash_digest"; "buf_length";
     "pthread_spawn"; "sa_pthread_join"; "pthread_drop"; "sa_json_parse"; "sa_json_kind"; "sa_json_object_get"; "sa_json_array_get"; "sa_json_object_key_at"; "sa_json_object_get_string"; "sa_json_object_get_bool"; "sa_json_as_bool"; "sa_json_object_get_i64"; "sa_json_as_i64"; "sa_json_object_get_f64"; "sa_json_as_f64"; "sa_json_object_set_string"; "sa_json_object_set_i64"; "sa_json_object_set_f64"; "sa_json_object_set_bool"; "sa_json_object_set_null"; "sa_json_object_set_node"; "sa_json_object_remove"; "sa_json_array_push_string"; "sa_json_array_push_i64"; "sa_json_array_push_f64"; "sa_json_array_push_bool"; "sa_json_array_push_null"; "sa_json_array_push_node"; "sa_json_string_ptr"; "sa_json_string_len"; "sa_json_value_count"; "sa_json_free"; "sa_json_stringify"; "sa_json_buffer_data"; "sa_json_buffer_len"; "sa_json_buffer_free"; "sa_json_writer_new"; "sa_json_writer_begin_object"; "sa_json_writer_begin_array"; "sa_json_writer_end_object"; "sa_json_writer_end_array"; "sa_json_writer_object_field"; "sa_json_writer_field_string"; "sa_json_writer_field_bool"; "sa_json_writer_field_i64"; "sa_json_writer_field_f64"; "sa_json_writer_field_null"; "sa_json_writer_field_node"; "sa_json_writer_write_bool"; "sa_json_writer_write_i64"; "sa_json_writer_write_f64"; "sa_json_writer_write_string"; "sa_json_writer_write_null"; "sa_json_writer_write_node"; "sa_json_writer_finish"; "sa_json_writer_finish_buffer"; "sa_json_writer_free"; "sa_toml_parse"; "sa_toml_free"; "sa_toml_last_error"; "sa_toml_kind"; "sa_toml_get_string"; "sa_toml_get_datetime"; "sa_toml_get_i64"; "sa_toml_get_f64"; "sa_toml_get_bool"; "sa_toml_array_len"; "sa_toml_table_len"; "sa_toml_array_get_string"; "sa_toml_array_get_i64"; "sa_toml_new"; "sa_toml_table_key_at"; "sa_toml_set_string"; "sa_toml_set_datetime"; "sa_toml_set_i64"; "sa_toml_set_f64"; "sa_toml_set_bool"; "sa_toml_set_table"; "sa_toml_remove"; "sa_toml_array_push_string"; "sa_toml_array_push_datetime"; "sa_toml_array_push_i64"; "sa_toml_array_push_f64"; "sa_toml_array_push_bool"; "sa_toml_array_push_table"; "sa_toml_stringify"; "sa_yaml_stringify"; "sa_yaml_to_json"; "sa_json_writer_write_f64"; "sa_json_writer_field_f64"; "sa_json_writer_write_node"; "sa_json_writer_field_node"; "sa_http_client_sse_turn"; "sa_http_client_sse_turn_ex"; "sa_std_http2_get_packed_settings"; "sa_std_http2_client_request"; "sa_std_http2_client_request_with_settings"; "sa_std_http2_perform_server_handshake" ]
   then begin
+    (* fmt strings go through .Lsa_alloc so sa_mem_free can
+       recycle them (free-list header [size][magic] before the
+       [len][cap][bytes] payload); the old bump layout put len
+       where .Lsa_free expects the magic, so every formatted
+       string leaked arena *)
     e ".Lsa_fmt_finish:";
-    e "    mov r8, r11";
-    e "    mov rcx, [rip + sa_heap_cursor]";
-    e "    mov rdx, rcx";
-    e "    add rdx, r8";
-    e "    add rdx, 39";
-    e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
-    e "    ja .Lsa_fmt_fail";
-    e "    mov [rip + sa_heap_cursor], rdx";
-    e "    lea rax, [rip + sa_heap]";
-    e "    add rax, rcx";
-    e "    mov [rax], r8";
-    e "    mov [rax+8], r8";
-    e "    mov [rax+16], r8";
-    e "    mov rcx, r8";
+    e "    push r10";
+    e "    push r11";
+    e "    lea rdi, [r11+16]";
+    e "    call .Lsa_alloc";
+    e "    pop r11";
+    e "    pop r10";
+    e "    test rax, rax";
+    e "    jz .Lsa_fmt_fail";
+    e "    mov [rax], r11";
+    e "    mov [rax+8], r11";
+    e "    mov rcx, r11";
     e "    mov rsi, r10";
-    e "    lea rdi, [rax+24]";
+    e "    lea rdi, [rax+16]";
     e "    cld";
     e "    rep movsb";
-    e "    lea rax, [rax+8]";
     e "    ret";
     e ".Lsa_fmt_fail:";
     e "    xor eax, eax";
@@ -15687,19 +15703,12 @@ let emit_builtins m buf =
   (* ---- sa_growvec_* + sa_mem_copy (ASM native) ---- *)
   if List.exists (fun fs -> Util.starts_with fs.fname "sa_growvec_" || fs.fname = "sa_mem_copy" || fs.fname = "sa_mem_copy_nonoverlapping" || fs.fname = "sa_mem_set") m.sigs then begin
       e ".Lgv_alloc_raw:";
-      e "    mov rcx, [rip + sa_heap_cursor]";
-      e "    mov rdx, rcx";
-      e "    add rdx, r8";
-      e "    add rdx, 23";
-      e "    and rdx, -16";
-      e "    cmp rdx, 16777216";
-      e "    ja .Lgv_alloc_raw_fail";
-      e "    mov [rip + sa_heap_cursor], rdx";
-      e "    lea rax, [rip + sa_heap]";
-      e "    add rax, rcx";
-      e "    ret";
-      e ".Lgv_alloc_raw_fail:";
-      e "    xor eax, eax";
+      e "    push r10";
+      e "    push r11";
+      e "    mov rdi, r8";
+      e "    call .Lsa_alloc";
+      e "    pop r11";
+      e "    pop r10";
       e "    ret";
       e "sa_mem_copy:";
       e "sa_mem_copy_nonoverlapping:";
@@ -19147,25 +19156,19 @@ let emit_builtins m buf =
       e ".Lenv_blen_zero:";
       e "    xor eax, eax";
       e "sa_env_buffer_free:";
+      e "    call .Lsa_free";
       e "    xor eax, eax";
       e "    ret";
   end;
   (* ---- sa_io_* (ASM) ---- *)
   if List.exists (fun fs -> Util.starts_with fs.fname "sa_io_") m.sigs then begin
       e ".Lio_alloc_raw:";
-      e "    mov rcx, [rip + sa_heap_cursor]";
-      e "    mov rdx, rcx";
-      e "    add rdx, r8";
-      e "    add rdx, 23";
-      e "    and rdx, -16";
-      e "    cmp rdx, 16777216";
-      e "    ja .Lio_alloc_raw_fail";
-      e "    mov [rip + sa_heap_cursor], rdx";
-      e "    lea rax, [rip + sa_heap]";
-      e "    add rax, rcx";
-      e "    ret";
-      e ".Lio_alloc_raw_fail:";
-      e "    xor eax, eax";
+      e "    push r10";
+      e "    push r11";
+      e "    mov rdi, r8";
+      e "    call .Lsa_alloc";
+      e "    pop r11";
+      e "    pop r10";
       e "    ret";
       e ".Lio_write_loop:";
       e "    push rbx";
@@ -19273,6 +19276,7 @@ let emit_builtins m buf =
       e ".Lio_blen_zero:";
       e "    xor eax, eax";
       e "sa_io_buffer_free:";
+      e "    call .Lsa_free";
       e "    xor eax, eax";
       e "    ret";
   end;
@@ -19834,20 +19838,16 @@ let emit_builtins m buf =
       e "    pop r12";
       e "    pop rbx";
       e "    ret";
+      (* http buffers go through .Lsa_alloc: the old unlocked
+         bump raced on the shared cursor and its blocks could
+         never be recycled (no free-list header) *)
       e ".Lh_alloc_raw:";
-      e "    mov rcx, [rip + sa_heap_cursor]";
-      e "    mov rdx, rcx";
-      e "    add rdx, r8";
-      e "    add rdx, 23";
-      e "    and rdx, -16";
-      e "    cmp rdx, 16777216";
-      e "    ja .Lh_alloc_raw_fail";
-      e "    mov [rip + sa_heap_cursor], rdx";
-      e "    lea rax, [rip + sa_heap]";
-      e "    add rax, rcx";
-      e "    ret";
-      e ".Lh_alloc_raw_fail:";
-      e "    xor eax, eax";
+      e "    push r10";
+      e "    push r11";
+      e "    mov rdi, r8";
+      e "    call .Lsa_alloc";
+      e "    pop r11";
+      e "    pop r10";
       e "    ret";
       e ".Lh_send_all:";
       e "    push rbx";
@@ -20935,6 +20935,8 @@ let emit_builtins m buf =
       e "    mov rax, [rsp]";
       e "    add rax, r13";
       e "    mov [r14], rax";
+      e "    mov rdi, r15";
+      e "    call .Lsa_free";
       e ".Lh_ab_out:";
       e "    add rsp, 16";
       e "    pop r15";
@@ -21148,6 +21150,7 @@ let emit_builtins m buf =
       e "    push r14";
       e "    push r15";
       e "    sub rsp, 512";
+      e "    mov qword ptr [rsp], 0";
       e "    mov r12, rdi";
       e "    mov r13, rsi";
       e "    mov r8, 1024";
@@ -21311,6 +21314,10 @@ let emit_builtins m buf =
       e "    jnz .Lh_rh_out";
       e "    mov eax, 6";
       e ".Lh_rh_out:";
+      e "    push rax";
+      e "    mov rdi, [rsp+8]";
+      e "    call .Lsa_free";
+      e "    pop rax";
       e "    add rsp, 512";
       e "    pop r15";
       e "    pop r14";
@@ -21442,9 +21449,9 @@ let emit_builtins m buf =
   end;
   if (declared "sa_std_ws_client_connect" || declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_new" || declared "sa_http_client_free" || declared "sa_http_fetch_bytes" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_new") && not (defined "sa_http_client_free") then begin
       e "sa_http_client_new:";
-      e "    mov rax, [rip + sa_hc_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_hc_next], rax";
       e "    inc rax";
-      e "    mov [rip + sa_hc_next], rax";
       e "    mov rcx, rax";
       e "    dec rcx";
       e "    and ecx, 31";
@@ -21601,9 +21608,9 @@ let emit_builtins m buf =
       e "    mov rbx, rsi";
       e "    mov r12, rcx";
       e "    mov r13, rdx";
-      e "    mov rax, qword ptr [rip + sa_hc_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_hc_next], rax";
       e "    inc rax";
-      e "    mov qword ptr [rip + sa_hc_next], rax";
       e "    mov rcx, rax";
       e "    dec rcx";
       e "    and ecx, 31";
@@ -21763,9 +21770,9 @@ let emit_builtins m buf =
       e "    jb .Lh_rn_fail";
       e "    cmp r12, 9";
       e "    ja .Lh_rn_fail";
-      e "    mov rax, [rip + sa_hrq_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_hrq_next], rax";
       e "    inc rax";
-      e "    mov [rip + sa_hrq_next], rax";
       e "    mov [rsp+16], rax";
       e "    mov rcx, rax";
       e "    dec rcx";
@@ -21905,8 +21912,10 @@ let emit_builtins m buf =
       e "    cld";
       e "    rep movsb";
       e "    mov rax, [rsp]";
+      e "    mov rdi, [rax+24]";
       e "    mov [rax+24], r10";
       e "    mov [rax+32], r14";
+      e "    call .Lsa_free";
       e "    xor eax, eax";
       e "    add rsp, 32";
       e "    pop r15";
@@ -21932,6 +21941,12 @@ let emit_builtins m buf =
       e "    shl rax, 6";
       e "    lea rdx, [rip + sa_http_reqs]";
       e "    add rdx, rax";
+      e "    mov rdi, [rdx+24]";
+      e "    call .Lsa_free";
+      e "    mov qword ptr [rdx+24], 0";
+      e "    mov rdi, [rdx+40]";
+      e "    call .Lsa_free";
+      e "    mov qword ptr [rdx+40], 0";
       e "    mov qword ptr [rdx+56], 0";
       e "    xor eax, eax";
       e "    ret";
@@ -22139,6 +22154,8 @@ let emit_builtins m buf =
       e "    push r14";
       e "    push r15";
       e "    sub rsp, 320";
+      e "    mov qword ptr [rsp+128], 0";
+      e "    mov qword ptr [rsp+24], 0";
       e "    mov [rsp+8], rsi";
       e "    mov qword ptr [rsp+16], -1";
       e "    mov qword ptr [rsp+160], 0";
@@ -22575,6 +22592,9 @@ let emit_builtins m buf =
       e "    call .Lh_send_all";
       e "    cmp eax, 0";
       e "    jne .Lh_send_failclose";
+      e "    mov rdi, [rsp+128]";
+      e "    call .Lsa_free";
+      e "    mov qword ptr [rsp+128], 0";
       e "    mov r8, 262144";
       e "    call .Lh_alloc_raw";
       e "    test rax, rax";
@@ -22799,9 +22819,9 @@ let emit_builtins m buf =
       e ".Lh_body_uselen:";
       e "    mov r14, rax";
       e ".Lh_body_store:";
-      e "    mov rax, [rip + sa_hp_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_hp_next], rax";
       e "    inc rax";
-      e "    mov [rip + sa_hp_next], rax";
       e "    mov [rsp+160], rax";
       e "    dec rax";
       e "    and eax, 31";
@@ -22838,6 +22858,10 @@ let emit_builtins m buf =
       e "    pop rbx";
       e "    ret";
       e ".Lh_send_failclose:";
+      e "    mov rdi, [rsp+128]";
+      e "    call .Lsa_free";
+      e "    mov rdi, [rsp+24]";
+      e "    call .Lsa_free";
       e "    mov rdi, [rsp+16]";
       e "    cmp rdi, 0";
       e "    jl .Lh_send_fail2";
@@ -22897,6 +22921,9 @@ let emit_builtins m buf =
       e "    shl rax, 6";
       e "    lea rdx, [rip + sa_http_resps]";
       e "    add rdx, rax";
+      e "    mov rdi, [rdx+24]";
+      e "    call .Lsa_free";
+      e "    mov qword ptr [rdx+24], 0";
       e "    mov qword ptr [rdx+56], 0";
       e "    xor eax, eax";
       e "    ret";
@@ -22967,9 +22994,9 @@ let emit_builtins m buf =
       e "    cmp qword ptr [rdx+56], 0";
       e "    je .Lh_br_fail";
       e "    mov [rsp], rcx";
-      e "    mov rax, [rip + sa_hrd_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_hrd_next], rax";
       e "    inc rax";
-      e "    mov [rip + sa_hrd_next], rax";
       e "    mov [rsp+8], rax";
       e "    dec rax";
       e "    and eax, 31";
@@ -23455,9 +23482,9 @@ let emit_builtins m buf =
       e "    cld";
       e "    rep movsb";
       e ".Lsse_store:";
-      e "    mov rax, qword ptr [rip + sa_hsse_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_hsse_next], rax";
       e "    inc rax";
-      e "    mov qword ptr [rip + sa_hsse_next], rax";
       e "    mov rcx, rax";
       e "    dec rcx";
       e "    and ecx, 31";
@@ -24868,9 +24895,9 @@ let emit_builtins m buf =
       e "    call .Lh_req_send_once";
       e ".Lh_as_sent:";
       e "    mov r12d, eax";
-      e "    mov rax, qword ptr [rip + sa_ha_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_ha_next], rax";
       e "    inc rax";
-      e "    mov qword ptr [rip + sa_ha_next], rax";
       e "    mov rcx, rax";
       e "    dec rcx";
       e "    and ecx, 31";
@@ -25878,9 +25905,9 @@ let emit_builtins m buf =
       e "    call .Lh_find_sub";
       e "    cmp rax, -1";
       e "    je .Lws_c_failclose";
-      e "    mov rax, qword ptr [rip + sa_hws_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_hws_next], rax";
       e "    inc rax";
-      e "    mov qword ptr [rip + sa_hws_next], rax";
       e "    mov rcx, rax";
       e "    dec rcx";
       e "    and ecx, 31";
@@ -27009,9 +27036,9 @@ let emit_builtins m buf =
   end;
   if (declared "sa_http_server_new" || declared "sa_http_server_start" || declared "sa_http_server_free" || declared "sa_http_server_new_v2" || declared "sa_http_server_start_v2" || declared "sa_http_server_free_v2" || declared "sa_http_server_accept_v2" || declared "sa_http_server_try_ready_v2" || declared "sa_http_server_hist_reset_v2" || declared "sa_http_server_serve_threaded" || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs) && not (defined "sa_http_server_new") && not (defined "sa_http_server_start") && not (defined "sa_http_server_free") then begin
       e "sa_http_server_new:";
-      e "    mov rax, [rip + sa_hs_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_hs_next], rax";
       e "    inc rax";
-      e "    mov [rip + sa_hs_next], rax";
       e "    mov rcx, rax";
       e "    dec rcx";
       e "    and ecx, 31";
@@ -27142,7 +27169,7 @@ let emit_builtins m buf =
       e "    push r13";
       e "    push r14";
       e "    push r15";
-      e "    sub rsp, 320";
+      e "    sub rsp, 1024";
       e "    mov [rsp+8], rsi";
       e "    mov qword ptr [rsp+16], -1";
       e "    mov qword ptr [rsp+24], 0";
@@ -27163,28 +27190,140 @@ let emit_builtins m buf =
       e "    cmp qword ptr [rdx+8], 0";
       e "    je .Lh_acc_fail2";
       e "    mov [rsp+240], rcx";
+      (* multi-slot recycled pool (index = server*64 + i):
+         claim only a parked fd that is ready (carry pending
+         or poll-readable). Claiming an unready fd would
+         block this worker in the recv loop while ready
+         connections starve. If none is ready but some are
+         parked, poll listen+parked and rescan. *)
+      e "    mov r15, rcx";
+      e "    shl r15, 6";
+      e ".Lh_acc_scanpool:";
+      e "    xor r14d, r14d";
+      e "    xor r13d, r13d";
+      e ".Lh_acc_recscan:";
+      e "    cmp r14, 64";
+      e "    jae .Lh_acc_scanend";
+      e "    mov rcx, r15";
+      e "    add rcx, r14";
       e "    lea rax, [rip + sa_hs_recycled]";
-      e "    xor edx, edx";
-      e "    xchg rdx, [rax+rcx*8]";
-      e "    mov rax, rdx";
+      e "    mov rax, [rax+rcx*8]";
       e "    test rax, rax";
-      e "    jz .Lh_acc_fresh";
+      e "    jz .Lh_acc_recnext";
+      e "    mov r13d, 1";
       e "    dec rax";
+      e "    mov [rsp+296], rax";
+      e "    xor r11d, r11d";
+      e ".Lh_acc_carrychk:";
+      e "    cmp r11, 64";
+      e "    jae .Lh_acc_pollfd";
+      e "    mov rcx, r15";
+      e "    add rcx, r11";
+      e "    lea rax, [rip + sa_hs_carry_fd]";
+      e "    mov rax, [rax+rcx*8]";
+      e "    cmp rax, [rsp+296]";
+      e "    jne .Lh_acc_carrychknext";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    cmp qword ptr [rax+rcx*8], 0";
+      e "    jne .Lh_acc_claim";
+      e ".Lh_acc_carrychknext:";
+      e "    inc r11";
+      e "    jmp .Lh_acc_carrychk";
+      e ".Lh_acc_pollfd:";
+      e "    mov rax, [rsp+296]";
+      e "    mov dword ptr [rsp+304], eax";
+      e "    mov word ptr [rsp+308], 1";
+      e "    mov word ptr [rsp+310], 0";
+      e "    lea rdi, [rsp+304]";
+      e "    mov esi, 1";
+      e "    xor edx, edx";
+      e "    mov eax, 7";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    jg .Lh_acc_claim";
+      e ".Lh_acc_recnext:";
+      e "    inc r14";
+      e "    jmp .Lh_acc_recscan";
+      e ".Lh_acc_claim:";
+      e "    mov rcx, r15";
+      e "    add rcx, r14";
+      e "    lea rdx, [rip + sa_hs_recycled]";
+      e "    lea rdx, [rdx+rcx*8]";
+      e "    mov rax, [rsp+296]";
+      e "    inc rax";
+      e "    xor r10d, r10d";
+      e "    lock cmpxchg [rdx], r10";
+      e "    jne .Lh_acc_recnext";
+      e "    mov rax, [rsp+296]";
       e "    mov [rsp+16], rax";
       e "    mov qword ptr [rsp+248], 1";
-      (* pipelined carry-over: bytes read past the previous
-         request on this connection were kept in the carry
-         slot; take them as this accept's initial buffer *)
+      e "    jmp .Lh_acc_carrytake";
+      e ".Lh_acc_scanend:";
+      e "    test r13d, r13d";
+      e "    jz .Lh_acc_fresh";
       e "    mov rcx, [rsp+240]";
+      e "    shl rcx, 4";
+      e "    lea rdx, [rip + sa_hs_servers]";
+      e "    add rdx, rcx";
+      e "    mov rax, [rdx]";
+      e "    mov dword ptr [rsp+320], eax";
+      e "    mov word ptr [rsp+324], 1";
+      e "    mov word ptr [rsp+326], 0";
+      e "    mov r13, 1";
+      e "    xor r14d, r14d";
+      e ".Lh_acc_pollbuild:";
+      e "    cmp r14, 64";
+      e "    jae .Lh_acc_pollwait";
+      e "    mov rcx, r15";
+      e "    add rcx, r14";
+      e "    lea rax, [rip + sa_hs_recycled]";
+      e "    mov rax, [rax+rcx*8]";
+      e "    test rax, rax";
+      e "    jz .Lh_acc_pollbuildnext";
+      e "    dec rax";
+      e "    mov rcx, r13";
+      e "    shl rcx, 3";
+      e "    lea rdx, [rsp+320]";
+      e "    add rdx, rcx";
+      e "    mov dword ptr [rdx], eax";
+      e "    mov word ptr [rdx+4], 1";
+      e "    mov word ptr [rdx+6], 0";
+      e "    inc r13";
+      e ".Lh_acc_pollbuildnext:";
+      e "    inc r14";
+      e "    jmp .Lh_acc_pollbuild";
+      e ".Lh_acc_pollwait:";
+      e "    lea rdi, [rsp+320]";
+      e "    mov rsi, r13";
+      e "    mov rdx, -1";
+      e "    mov eax, 7";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    jle .Lh_acc_fresh";
+      e "    movzx eax, word ptr [rsp+326]";
+      e "    test eax, eax";
+      e "    jnz .Lh_acc_fresh";
+      e "    jmp .Lh_acc_scanpool";
+      e ".Lh_acc_carrytake:";
+      (* pipelined carry-over: bytes read past the previous
+         request on this connection were kept in its carry
+         slot; take them as this accept's initial buffer *)
+      e "    xor r14d, r14d";
+      e ".Lh_acc_carryscan:";
+      e "    cmp r14, 64";
+      e "    jae .Lh_acc_allocbuf";
+      e "    mov rcx, r15";
+      e "    add rcx, r14";
       e "    lea rax, [rip + sa_hs_carry_fd]";
       e "    mov rax, [rax+rcx*8]";
       e "    cmp rax, [rsp+16]";
-      e "    jne .Lh_acc_allocbuf";
+      e "    je .Lh_acc_carryclaim";
+      e "    inc r14";
+      e "    jmp .Lh_acc_carryscan";
+      e ".Lh_acc_carryclaim:";
       e "    lea rax, [rip + sa_hs_carry_buf]";
       e "    xor edx, edx";
       e "    xchg rdx, [rax+rcx*8]";
-      e "    test rdx, rdx";
-      e "    jz .Lh_acc_allocbuf";
       e "    mov [rsp+24], rdx";
       e "    lea rax, [rip + sa_hs_carry_len]";
       e "    mov rax, [rax+rcx*8]";
@@ -27193,6 +27332,8 @@ let emit_builtins m buf =
       e "    mov qword ptr [rax+rcx*8], 0";
       e "    lea rax, [rip + sa_hs_carry_fd]";
       e "    mov qword ptr [rax+rcx*8], 0";
+      e "    test rdx, rdx";
+      e "    jz .Lh_acc_allocbuf";
       e "    mov r12, rdx";
       e "    mov rax, [rsp+288]";
       e "    mov [rsp+32], rax";
@@ -27221,10 +27362,12 @@ let emit_builtins m buf =
       e "    mov rax, [rsp+24]";
       e "    test rax, rax";
       e "    jnz .Lh_acc_gotbuf";
-      e "    lea rcx, [rip + sa_hs_bufcache_lock]";
+      (* lock ptr in r9: the yield syscall below clobbers rcx
+         (kernel returns with rcx = return address) *)
+      e "    lea r9, [rip + sa_hs_bufcache_lock]";
       e ".Lh_acc_cachelock:";
       e "    mov eax, 1";
-      e "    xchg rax, [rcx]";
+      e "    xchg rax, [r9]";
       e "    test rax, rax";
       e "    jz .Lh_acc_cachelocked";
       e "    mov eax, 24";
@@ -27355,10 +27498,39 @@ let emit_builtins m buf =
       e "    jne .Lh_acc_failclose";
       e "    cmp qword ptr [rsp+32], 0";
       e "    jne .Lh_acc_failclose";
+      (* recycled conn closed cleanly: close it, return the
+         buffer to the cache, and re-enter the pool scan
+         (poll listen+parked) instead of blocking in a raw
+         fresh accept that wedges this worker on one listener *)
       e "    mov rdi, [rsp+16]";
       e "    mov eax, 3";
       e "    syscall";
-      e "    jmp .Lh_acc_fresh";
+      e "    mov qword ptr [rsp+16], -1";
+      e "    mov rax, [rsp+24]";
+      e "    test rax, rax";
+      e "    jz .Lh_acc_scanpool";
+      e "    mov qword ptr [rsp+24], 0";
+      e "    lea r9, [rip + sa_hs_bufcache_lock]";
+      e ".Lh_acc_eoflock:";
+      e "    mov r10, rax";
+      e "    mov eax, 1";
+      e "    xchg rax, [r9]";
+      e "    test rax, rax";
+      e "    jz .Lh_acc_eoflocked";
+      e "    mov rax, r10";
+      e "    mov eax, 24";
+      e "    syscall";
+      e "    mov rax, r10";
+      e "    jmp .Lh_acc_eoflock";
+      e ".Lh_acc_eoflocked:";
+      e "    mov rax, r10";
+      e "    lea rcx, [rip + sa_hs_bufcache]";
+      e "    mov rdx, [rcx]";
+      e "    mov [rax], rdx";
+      e "    mov [rcx], rax";
+      e "    lea rcx, [rip + sa_hs_bufcache_lock]";
+      e "    mov qword ptr [rcx], 0";
+      e "    jmp .Lh_acc_scanpool";
       e ".Lh_acc_checkchunked:";
       e "    mov r8, [rsp+40]";
       e ".Lh_acc_cc_loop:";
@@ -27534,9 +27706,9 @@ let emit_builtins m buf =
       e ".Lh_acc_qfound:";
       e "    mov [rsp+152], r11";
       e ".Lh_acc_store2:";
-      e "    mov rax, [rip + sa_hq_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_hq_next], rax";
       e "    inc rax";
-      e "    mov [rip + sa_hq_next], rax";
       e "    mov [rsp+168], rax";
       e "    dec rax";
       e "    and eax, 31";
@@ -27628,7 +27800,7 @@ let emit_builtins m buf =
       e "    mov rax, [rsp+168]";
       e "    mov [rcx], rax";
       e "    xor eax, eax";
-      e "    add rsp, 320";
+      e "    add rsp, 1024";
       e "    pop r15";
       e "    pop r14";
       e "    pop r13";
@@ -27640,11 +27812,11 @@ let emit_builtins m buf =
       e "    test rax, rax";
       e "    jz .Lh_acc_fc_close";
       e "    mov qword ptr [rsp+24], 0";
-      e "    lea rcx, [rip + sa_hs_bufcache_lock]";
+      e "    lea r9, [rip + sa_hs_bufcache_lock]";
       e ".Lh_acc_fclock:";
       e "    mov r10, rax";
       e "    mov eax, 1";
-      e "    xchg rax, [rcx]";
+      e "    xchg rax, [r9]";
       e "    test rax, rax";
       e "    jz .Lh_acc_fclocked";
       e "    mov rax, r10";
@@ -27668,7 +27840,7 @@ let emit_builtins m buf =
       e "    syscall";
       e ".Lh_acc_fail2:";
       e "    mov eax, 2";
-      e "    add rsp, 320";
+      e "    add rsp, 1024";
       e "    pop r15";
       e "    pop r14";
       e "    pop r13";
@@ -27946,39 +28118,79 @@ let emit_builtins m buf =
       e "    mov rdi, [rbx+8]";
       e "    cld";
       e "    rep movsb";
+      (* park the leftover in any free carry slot of this
+         server's pool; all 64 busy closes the connection *)
+      e "    xor r11d, r11d";
+      e ".Lh_rf_carrypark:";
+      e "    cmp r11, 64";
+      e "    jae .Lh_rf_close";
       e "    mov rcx, [rsp+24]";
+      e "    shl rcx, 6";
+      e "    add rcx, r11";
       e "    lea rdx, [rip + sa_hs_carry_buf]";
       e "    lea rdx, [rdx+rcx*8]";
       e "    xor eax, eax";
       e "    mov r10, [rbx+8]";
       e "    lock cmpxchg [rdx], r10";
-      e "    jne .Lh_rf_close";
+      e "    je .Lh_rf_carryparked";
+      e "    inc r11";
+      e "    jmp .Lh_rf_carrypark";
+      e ".Lh_rf_carryparked:";
       e "    lea rax, [rip + sa_hs_carry_len]";
       e "    mov r10, [rsp+16]";
       e "    mov [rax+rcx*8], r10";
       e "    lea rax, [rip + sa_hs_carry_fd]";
       e "    mov [rax+rcx*8], r13";
+      (* buffer ownership passes to the carry slot now, before
+         the fd is published in the recycled pool: [rsp+8]=2
+         tells the done path not to re-derive ownership from
+         the carry arrays (an accept may claim the slot the
+         moment the fd is published) *)
+      e "    mov qword ptr [rsp+8], 2";
       e ".Lh_rf_recycle:";
-      e "    mov rax, [rsp+24]";
-      e "    lea rcx, [rip + sa_hs_recycled]";
-      e "    lea rcx, [rcx+rax*8]";
+      (* park the fd in any free recycled slot of this pool *)
+      e "    xor r11d, r11d";
+      e ".Lh_rf_recpark:";
+      e "    cmp r11, 64";
+      e "    jae .Lh_rf_recycle_fail";
+      e "    mov rcx, [rsp+24]";
+      e "    shl rcx, 6";
+      e "    add rcx, r11";
+      e "    lea rdx, [rip + sa_hs_recycled]";
+      e "    lea rdx, [rdx+rcx*8]";
       e "    lea r10, [r13+1]";
       e "    xor eax, eax";
-      e "    lock cmpxchg [rcx], r10";
-      e "    jne .Lh_rf_recycle_fail";
+      e "    lock cmpxchg [rdx], r10";
+      e "    je .Lh_rf_recparked";
+      e "    inc r11";
+      e "    jmp .Lh_rf_recpark";
+      e ".Lh_rf_recparked:";
+      e "    cmp qword ptr [rsp+8], 2";
+      e "    je .Lh_rf_done";
       e "    mov qword ptr [rsp+8], 1";
       e "    jmp .Lh_rf_done";
       e ".Lh_rf_recycle_fail:";
-      e "    mov rcx, [rsp+24]";
-      e "    lea rax, [rip + sa_hs_carry_buf]";
+      (* pool full: drop this connection's carry slot, if any *)
+      e "    xor r11d, r11d";
       e "    mov r10, [rbx+8]";
+      e ".Lh_rf_carrydrop:";
+      e "    cmp r11, 64";
+      e "    jae .Lh_rf_close";
+      e "    mov rcx, [rsp+24]";
+      e "    shl rcx, 6";
+      e "    add rcx, r11";
+      e "    lea rax, [rip + sa_hs_carry_buf]";
       e "    cmp [rax+rcx*8], r10";
-      e "    jne .Lh_rf_close";
+      e "    je .Lh_rf_carrydropped";
+      e "    inc r11";
+      e "    jmp .Lh_rf_carrydrop";
+      e ".Lh_rf_carrydropped:";
       e "    mov qword ptr [rax+rcx*8], 0";
       e "    lea rax, [rip + sa_hs_carry_len]";
       e "    mov qword ptr [rax+rcx*8], 0";
       e "    lea rax, [rip + sa_hs_carry_fd]";
       e "    mov qword ptr [rax+rcx*8], 0";
+      e "    mov qword ptr [rsp+8], 0";
       e "    jmp .Lh_rf_close";
       e ".Lh_rf_close:";
       e "    mov rdi, r13";
@@ -27993,25 +28205,18 @@ let emit_builtins m buf =
          connection is recycled: keep it out of the cache.
          On close, drop the carry and cache the buffer. *)
       e "    mov r10, rax";
-      e "    lea rax, [rip + sa_hs_req_server]";
-      e "    mov rax, [rax+r12*8]";
-      e "    lea rcx, [rip + sa_hs_carry_buf]";
-      e "    cmp [rcx+rax*8], r10";
-      e "    jne .Lh_rf_pushbuf";
-      e "    cmp qword ptr [rsp+8], 1";
+      (* [rsp+8]=2: the carry slot owns this buffer (decided
+         before the fd was published); keep it out of the
+         cache. Anything else: this request still owns it. *)
+      e "    cmp qword ptr [rsp+8], 2";
       e "    je .Lh_rf_clear";
-      e "    mov qword ptr [rcx+rax*8], 0";
-      e "    lea rcx, [rip + sa_hs_carry_len]";
-      e "    mov qword ptr [rcx+rax*8], 0";
-      e "    lea rcx, [rip + sa_hs_carry_fd]";
-      e "    mov qword ptr [rcx+rax*8], 0";
       e ".Lh_rf_pushbuf:";
       e "    mov rax, r10";
-      e "    lea rcx, [rip + sa_hs_bufcache_lock]";
+      e "    lea r9, [rip + sa_hs_bufcache_lock]";
       e ".Lh_rf_lock:";
       e "    mov r10, rax";
       e "    mov eax, 1";
-      e "    xchg rax, [rcx]";
+      e "    xchg rax, [r9]";
       e "    test rax, rax";
       e "    jz .Lh_rf_locked";
       e "    mov rax, r10";
@@ -28067,9 +28272,9 @@ let emit_builtins m buf =
       e "    cmp qword ptr [rdx+72], 0";
       e "    je .Lh_srn_fail_sa_http_server_resp_stream_new";
       e "    mov [rsp], rdx";
-      e "    mov rax, [rip + sa_hsr_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_hsr_next], rax";
       e "    inc rax";
-      e "    mov [rip + sa_hsr_next], rax";
       e "    mov [rsp+8], rax";
       e "    dec rax";
       e "    and eax, 31";
@@ -28146,9 +28351,9 @@ let emit_builtins m buf =
       e "    cmp qword ptr [rdx+72], 0";
       e "    je .Lh_srn_fail_sa_http_server_resp_new";
       e "    mov [rsp], rdx";
-      e "    mov rax, [rip + sa_hsr_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_hsr_next], rax";
       e "    inc rax";
-      e "    mov [rip + sa_hsr_next], rax";
       e "    mov [rsp+8], rax";
       e "    dec rax";
       e "    and eax, 31";
@@ -28550,6 +28755,12 @@ let emit_builtins m buf =
       e "    add rax, r10";
       e "    lea rdx, [rip + sa_http_sresps]";
       e "    add rdx, rax";
+      e "    mov rdi, [rdx+24]";
+      e "    call .Lsa_free";
+      e "    mov qword ptr [rdx+24], 0";
+      e "    mov rdi, [rdx+80]";
+      e "    call .Lsa_free";
+      e "    mov qword ptr [rdx+80], 0";
       e "    mov qword ptr [rdx+72], 0";
       e "    xor eax, eax";
       e "    ret";
@@ -28564,6 +28775,12 @@ let emit_builtins m buf =
       e "    add rax, r10";
       e "    lea rdx, [rip + sa_http_sresps]";
       e "    add rdx, rax";
+      e "    mov rdi, [rdx+24]";
+      e "    call .Lsa_free";
+      e "    mov qword ptr [rdx+24], 0";
+      e "    mov rdi, [rdx+80]";
+      e "    call .Lsa_free";
+      e "    mov qword ptr [rdx+80], 0";
       e "    mov qword ptr [rdx+72], 0";
       e "    xor eax, eax";
       e "    ret";
@@ -28693,23 +28910,39 @@ let emit_builtins m buf =
       e "    mov rcx, rbx";
       e "    dec rcx";
       e "    and ecx, 31";
+      e "    mov r9, rcx";
+      e "    shl r9, 6";
+      e "    xor r8d, r8d";
+      e ".Lsv2_acc_recscan:";
+      e "    cmp r8, 64";
+      e "    jae .Lsv2_acc_listenpoll";
+      e "    mov rcx, r9";
+      e "    add rcx, r8";
       e "    lea rax, [rip + sa_hs_recycled]";
       e "    mov rax, [rax+rcx*8]";
       e "    test rax, rax";
-      e "    jz .Lsv2_acc_listenpoll";
+      e "    jz .Lsv2_acc_recnext";
+      e "    dec rax";
+      e "    mov rdx, rax";
       (* pipelined bytes already buffered for this connection:
          no fd readiness to wait for *)
-      e "    mov rdx, rax";
-      e "    dec rdx";
-      e "    lea r10, [rip + sa_hs_carry_fd]";
-      e "    cmp [r10+rcx*8], rdx";
-      e "    jne .Lsv2_acc_recpoll";
-      e "    lea r10, [rip + sa_hs_carry_len]";
-      e "    cmp qword ptr [r10+rcx*8], 0";
+      e "    xor r10d, r10d";
+      e ".Lsv2_acc_carryscan:";
+      e "    cmp r10, 64";
+      e "    jae .Lsv2_acc_recpoll";
+      e "    mov rcx, r9";
+      e "    add rcx, r10";
+      e "    lea rax, [rip + sa_hs_carry_fd]";
+      e "    cmp [rax+rcx*8], rdx";
+      e "    jne .Lsv2_acc_carrynext";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    cmp qword ptr [rax+rcx*8], 0";
       e "    jne .Lsv2_acc_go";
+      e ".Lsv2_acc_carrynext:";
+      e "    inc r10";
+      e "    jmp .Lsv2_acc_carryscan";
       e ".Lsv2_acc_recpoll:";
-      e "    dec rax";
-      e "    mov dword ptr [rsp+8], eax";
+      e "    mov dword ptr [rsp+8], edx";
       e "    mov word ptr [rsp+12], 1";
       e "    mov word ptr [rsp+14], 0";
       e "    lea rdi, [rsp+8]";
@@ -28719,6 +28952,9 @@ let emit_builtins m buf =
       e "    syscall";
       e "    test rax, rax";
       e "    jg .Lsv2_acc_go";
+      e ".Lsv2_acc_recnext:";
+      e "    inc r8";
+      e "    jmp .Lsv2_acc_recscan";
       e ".Lsv2_acc_listenpoll:";
       e "    lea rdi, [rsp]";
       e "    mov esi, 1";
@@ -30180,9 +30416,9 @@ let emit_builtins m buf =
       e "    test eax, eax";
       e "    jnz .Lsws_up_io";
       e "    mov qword ptr [r14+72], 0";
-      e "    mov rax, qword ptr [rip + sa_hsws_next]";
+      e "    mov rax, 1";
+      e "    lock xadd [rip + sa_hsws_next], rax";
       e "    inc rax";
-      e "    mov qword ptr [rip + sa_hsws_next], rax";
       e "    mov rcx, rax";
       e "    dec rcx";
       e "    and ecx, 31";
@@ -31526,19 +31762,12 @@ let emit_builtins m buf =
       e "    mov eax, 9";
       e "    ret";
       e ".Lmp_alloc_raw:";
-      e "    mov rcx, [rip + sa_heap_cursor]";
-      e "    mov rdx, rcx";
-      e "    add rdx, r8";
-      e "    add rdx, 23";
-      e "    and rdx, -16";
-      e "    cmp rdx, 16777216";
-      e "    ja .Lmp_alloc_raw_fail";
-      e "    mov [rip + sa_heap_cursor], rdx";
-      e "    lea rax, [rip + sa_heap]";
-      e "    add rax, rcx";
-      e "    ret";
-      e ".Lmp_alloc_raw_fail:";
-      e "    xor eax, eax";
+      e "    push r10";
+      e "    push r11";
+      e "    mov rdi, r8";
+      e "    call .Lsa_alloc";
+      e "    pop r11";
+      e "    pop r10";
       e "    ret";
       e ".Lmp_alloc_desc:";
       e "    mov rcx, [rip + sa_heap_cursor]";
@@ -32960,7 +33189,7 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_std_multipart_buffer_data" && not (defined "sa_std_multipart_buffer_data") then begin e "sa_std_multipart_buffer_data:"; e "    lea rax, [rdi+16]"; e "    ret" end;
   if declared "sa_std_multipart_buffer_len" && not (defined "sa_std_multipart_buffer_len") then begin e "sa_std_multipart_buffer_len:"; e "    test rdi, rdi"; e "    jz .Lmp_blen_zero"; e "    mov rax, [rdi]"; e "    ret"; e ".Lmp_blen_zero:"; e "    xor eax, eax"; e "    ret" end;
-  if declared "sa_std_multipart_buffer_free" && not (defined "sa_std_multipart_buffer_free") then begin e "sa_std_multipart_buffer_free:"; e "    test rdi, rdi"; e "    jz .Lmp_buf_free_bad"; e "    xor eax, eax"; e "    ret"; e ".Lmp_buf_free_bad:"; e "    mov eax, 2"; e "    ret" end;
+  if declared "sa_std_multipart_buffer_free" && not (defined "sa_std_multipart_buffer_free") then begin e "sa_std_multipart_buffer_free:"; e "    test rdi, rdi"; e "    jz .Lmp_buf_free_bad"; e "    call .Lsa_free"; e "    xor eax, eax"; e "    ret"; e ".Lmp_buf_free_bad:"; e "    mov eax, 2"; e "    ret" end;
   (* ---- sa_std compress (stored-block deflate; gzip/zlib/raw) ---- *)
   if declared "sa_std_compress_supported" && not (defined "sa_std_compress_supported") then begin
     e "sa_std_compress_supported:";
@@ -32971,22 +33200,19 @@ e ".Lmp_fin_fail1:";
   if (declared "sa_std_compress_encode" || declared "sa_std_compress_decode") &&
      not (defined "sa_std_compress_encode") && not (defined "sa_std_compress_decode") then begin
     e ".Lsa_comp_alloc:";
-    e "    mov rcx, [rip + sa_heap_cursor]";
-    e "    mov rdx, rcx";
-    e "    add rdx, r8";
-    e "    add rdx, 39";
-    e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
-    e "    ja .Lsa_comp_alloc_fail";
-    e "    mov [rip + sa_heap_cursor], rdx";
-    e "    lea rax, [rip + sa_heap]";
-    e "    add rax, rcx";
+    e "    push r10";
+    e "    push r11";
+    e "    push r8";
+    e "    lea rdi, [r8+16]";
+    e "    call .Lsa_alloc";
+    e "    pop r8";
+    e "    pop r11";
+    e "    pop r10";
+    e "    test rax, rax";
+    e "    jz .Lsa_comp_alloc_ret";
+    e "    mov [rax], r8";
     e "    mov [rax+8], r8";
-    e "    mov [rax+16], r8";
-    e "    lea rax, [rax+8]";
-    e "    ret";
-    e ".Lsa_comp_alloc_fail:";
-    e "    xor eax, eax";
+    e ".Lsa_comp_alloc_ret:";
     e "    ret";
     e ".Lsa_crc32:";
     e "    mov r8d, 0xFFFFFFFF";
@@ -33289,7 +33515,7 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_std_compress_buffer_data" && not (defined "sa_std_compress_buffer_data") then begin e "sa_std_compress_buffer_data:"; e "    lea rax, [rdi+16]"; e "    ret" end;
   if declared "sa_std_compress_buffer_len" && not (defined "sa_std_compress_buffer_len") then begin e "sa_std_compress_buffer_len:"; e "    test rdi, rdi"; e "    jz .Lcomp_blen_zero"; e "    mov rax, [rdi]"; e "    ret"; e ".Lcomp_blen_zero:"; e "    xor eax, eax"; e "    ret" end;
-  if declared "sa_std_compress_buffer_free" && not (defined "sa_std_compress_buffer_free") then begin e "sa_std_compress_buffer_free:"; e "    xor eax, eax"; e "    ret" end;
+  if declared "sa_std_compress_buffer_free" && not (defined "sa_std_compress_buffer_free") then begin e "sa_std_compress_buffer_free:"; e "    call .Lsa_free"; e "    xor eax, eax"; e "    ret" end;
   if declared "sa_mysql_connect" || declared "sa_pg_connect" || declared "sa_pg_bind_f64" || declared "sa_fmt_f64" || declared "sa_fmt_f64_into" ||
      declared "sa_fmt_f64_shortest" || declared "sa_fmt_f64_shortest_into" ||
      declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" ||
@@ -33584,25 +33810,22 @@ e ".Lmp_fin_fail1:";
          "sa_string_replace"; "sa_string_code_point_at" ]
   then begin
     (* .Lsa_str_alloc: in r11=len -> rax=handle (fmt descriptor), clobbers rax,rcx,rdx,r8 *)
+    (* strings allocate through .Lsa_alloc so the referee
+       Release (.Lsa_free(handle)) recycles them; the old bump
+       header put len where free expects the magic and every
+       string leaked arena *)
     e ".Lsa_str_alloc:";
-    e "    mov r8, r11";
-    e "    mov rcx, [rip + sa_heap_cursor]";
-    e "    mov rdx, rcx";
-    e "    add rdx, r8";
-    e "    add rdx, 39";
-    e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
-    e "    ja .Lsa_str_alloc_fail";
-    e "    mov [rip + sa_heap_cursor], rdx";
-    e "    lea rax, [rip + sa_heap]";
-    e "    add rax, rcx";
-    e "    mov [rax], r8";
-    e "    mov [rax+8], r8";
-    e "    mov [rax+16], r8";
-    e "    add rax, 8";
-    e "    ret";
+    e "    push r10";
+    e "    push r11";
+    e "    lea rdi, [r11+16]";
+    e "    call .Lsa_alloc";
+    e "    pop r11";
+    e "    pop r10";
+    e "    test rax, rax";
+    e "    jz .Lsa_str_alloc_fail";
+    e "    mov [rax], r11";
+    e "    mov [rax+8], r11";
     e ".Lsa_str_alloc_fail:";
-    e "    xor eax, eax";
     e "    ret";
     (* .Lsa_str_finish: in r11=len, r10=src -> rax=handle *)
     e ".Lsa_str_finish:";
@@ -37167,6 +37390,7 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_fs_read_buffer_free" && not (defined "sa_fs_read_buffer_free") then begin
     e "sa_fs_read_buffer_free:";
+    e "    call .Lsa_free";
     e "    xor eax, eax";
     e "    ret"
   end;
@@ -37784,6 +38008,7 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_fs_dir_buffer_free" && not (defined "sa_fs_dir_buffer_free") then begin
     e "sa_fs_dir_buffer_free:";
+    e "    call .Lsa_free";
     e "    xor eax, eax";
     e "    ret"
   end;
@@ -40381,20 +40606,12 @@ e ".Lmp_fin_fail1:";
          "sa_std_ws_accept_key"; "sa_bytes_buffer_new"; "sa_regex_compile"; "sa_json_stream_new"; "sa_json_scanner_new"; "sa_std_tls_client_config_new"; "sa_std_quic_supported"; "sa_std_quic_endpoint_create"; "sa_std_tls_client_connect"; "sa_fs_dir_entries_bulk"; "sa_std_ssh_buffer_data"; "sa_ts_available" ] || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || List.exists (fun n -> declared n && not (defined n)) [ "sa_http_server_set_max_body_bytes"; "sa_http_server_stop_serving"; "sa_http_server_serve_threaded" ]
   then begin
     e ".Lsa_net_alloc:";
-    e "    mov r8, r11";
-    e "    mov rcx, [rip + sa_heap_cursor]";
-    e "    mov rdx, rcx";
-    e "    add rdx, r8";
-    e "    add rdx, 23";
-    e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
-    e "    ja .Lsa_net_alloc_fail";
-    e "    mov [rip + sa_heap_cursor], rdx";
-    e "    lea rax, [rip + sa_heap]";
-    e "    add rax, rcx";
-    e "    ret";
-    e ".Lsa_net_alloc_fail:";
-    e "    xor eax, eax";
+    e "    push r10";
+    e "    push r11";
+    e "    mov rdi, r11";
+    e "    call .Lsa_alloc";
+    e "    pop r11";
+    e "    pop r10";
     e "    ret";
     e ".Lsa_net_map_err:";
     e "    cmp rax, -2";
@@ -62746,6 +62963,7 @@ end;
     e "sa_bytes_buffer_free:";
     e "    test rdi, rdi";
     e "    jz .Lbbf_bad2";
+    e "    call .Lsa_free";
     e "    xor eax, eax";
     e "    ret";
     e ".Lbbf_bad2:";
@@ -83648,6 +83866,7 @@ end;
     e "    call .Lrx_valid_magic";
     e "    test eax, eax";
     e "    jnz .Lrbf_bad2";
+    e "    call .Lsa_free";
     e "    xor eax, eax";
     e "    ret";
     e ".Lrbf_bad2:";
@@ -112623,6 +112842,7 @@ end;
     e "    test eax, eax";
     e "    jnz .Lpf_free_bad";
     e "    mov dword ptr [rdi], 0";
+    e "    call .Lsa_free";
     e ".Lpf_free_ok:";
     e "    xor eax, eax";
     e "    ret";
@@ -129710,10 +129930,12 @@ let emit_asm m =
   e "sa_st_tmp_keylen: .skip 8";
   e "sa_hsse_next: .skip 8";
   e "sa_hs_servers: .skip 512";
-  e "sa_hs_recycled: .skip 256";
-  e "sa_hs_carry_buf: .skip 256";
-  e "sa_hs_carry_len: .skip 256";
-  e "sa_hs_carry_fd: .skip 256";
+  (* recycled pool + carry slots: 32 servers x 64 pool slots
+     (index = server*64 + i), matching the GT pool depth *)
+  e "sa_hs_recycled: .skip 16384";
+  e "sa_hs_carry_buf: .skip 16384";
+  e "sa_hs_carry_len: .skip 16384";
+  e "sa_hs_carry_fd: .skip 16384";
   e "sa_hs_carry_off: .skip 256";
   e "sa_hs_carry_tot: .skip 256";
   e "sa_hs_bufcache: .skip 8";
