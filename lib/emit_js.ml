@@ -302,7 +302,30 @@
      reserved rounded up to 4096, push past the reservation
      panics 1215, and the interpreter's 63-bit truncation
      overflow check panics 1216 for elem_size 1 and for any
-     nonzero extend, mirrored exactly);
+     nonzero extend, mirrored exactly), and the small
+     surfaces ([sa_assert_eq_i64]/[sa_assert_eq_i64_at]
+     panicking with the caller's code on mismatch,
+     [sa_esc_html], [sa_deno_btoa]/[sa_deno_atob]/
+     [sa_deno_random_uuid] as fmt handles with atob strict
+     multiple-of-4 and invalid input as handle 0,
+     [sa_b64dec]/[sa_b64dec_simd] as the lenient
+     stop-at-first-non-alphabet decoder whose partial tail
+     group of 2/3 chars yields 1/2 bytes and whose null out
+     pointer still returns the decoded length,
+     [sa_hexdec]/[sa_hexdec_simd] stopping at the first bad
+     pair, hexdec/esc_html returning 0 on null in/out with
+     nonzero length, and the [sa_chan_*] channel surface:
+     single-threaded queues of 16-byte value pairs, handles
+     from the interpreter's shared [next_handle] counter
+     starting at 100000, capacity recorded but never
+     enforced, recv on an empty channel storing a zero pair
+     with closed=1 whether or not it was closed, send on a
+     closed channel panicking 109, unknown handles
+     auto-creating on send/recv/select but reporting 3 from
+     len/cap/close/destroy, select taking the first ready
+     case with send cases always ready and skipping the
+     closed check, a default case storing index -1, and no
+     ready case without a default returning 1073741824);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -10131,6 +10154,262 @@ function __growvec_extend(gv, slice, elemSize) {
   return gv;
 }
 function __growvec_free(gv) { return 0; }
+/* Small surfaces: sa_assert_eq_i64[_at], sa_esc_html,
+   sa_deno_btoa/atob/random_uuid, sa_b64dec[_simd],
+   sa_hexdec[_simd], and the sa_chan_* channel surface.
+   All mirror the interpreter exactly, quirks included:
+   b64dec is the lenient stop-at-first-non-alphabet decoder
+   (partial tail group of 2/3 chars yields 1/2 bytes, a null
+   out pointer still returns the decoded length), hexdec and
+   esc_html return 0 on null in/out with nonzero length,
+   deno atob is the strict multiple-of-4 decoder (invalid
+   input is handle 0), random_uuid is a v4 uuid fmt handle.
+   Channels are single-threaded queues of 16-byte value pairs
+   with handles from the interpreter's shared next_handle
+   counter (starting at 100000): capacity is recorded but
+   never enforced, recv on an empty channel stores a zero
+   pair with closed=1 whether or not it was closed, send on
+   a closed channel panics 109, unknown handles auto-create
+   on send/recv/select (chan_of) but report 3 from len/cap/
+   close/destroy, select takes the first ready case (send
+   cases are always ready and skip the closed check), a
+   default case stores index -1, and no ready case without
+   a default returns 1073741824. */
+function __assert_eq(actual, expected, code) {
+  if (Math.trunc(actual) !== Math.trunc(expected))
+    __panic(Math.trunc(code), "assert_eq");
+  return 0;
+}
+function __b64_encode(bytes) {
+  const table =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += table[b0 >> 2];
+    out += table[((b0 & 3) << 4) | (b1 >> 4)];
+    out += i + 1 < bytes.length
+      ? table[((b1 & 15) << 2) | (b2 >> 6)] : "=";
+    out += i + 2 < bytes.length ? table[b2 & 63] : "=";
+  }
+  return out;
+}
+function __deno_btoa(ptr, len) {
+  len = Math.trunc(len);
+  if (len > 0 && Math.trunc(ptr) === 0)
+    throw new Error("sa-js: sa_deno_btoa null pointer");
+  return __fmt_text(__b64_encode(__bytes(ptr, len)));
+}
+function __deno_atob(ptr, len) {
+  len = Math.trunc(len);
+  if (len > 0 && Math.trunc(ptr) === 0)
+    throw new Error("sa-js: sa_deno_atob null pointer");
+  try { return __fmt_new(__b64_decode_strict(__bytes(ptr, len))); }
+  catch (e) { return 0; }
+}
+function __deno_random_uuid() {
+  try {
+    const raw = new Uint8Array(16);
+    const crypto = __node_crypto();
+    if (crypto) raw.set(crypto.randomBytes(16));
+    else globalThis.crypto.getRandomValues(raw);
+    raw[6] = (raw[6] & 0x0f) | 0x40;
+    raw[8] = (raw[8] & 0x3f) | 0x80;
+    let hex = "";
+    for (let i = 0; i < 16; i++)
+      hex += raw[i].toString(16).padStart(2, "0");
+    return __fmt_text(hex.slice(0, 8) + "-" + hex.slice(8, 12)
+      + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20)
+      + "-" + hex.slice(20, 32));
+  } catch (e) { return 0; }
+}
+function __b64dec(ptr, len, out) {
+  len = Math.trunc(len);
+  if (len > 0 && Math.trunc(ptr) === 0)
+    throw new Error("sa-js: sa_b64dec null pointer");
+  const data = __bytes(ptr, len);
+  const val = function (c) {
+    if (c >= 65 && c <= 90) return c - 65;
+    if (c >= 97 && c <= 122) return c - 71;
+    if (c >= 48 && c <= 57) return c + 4;
+    if (c === 43) return 62;
+    if (c === 47) return 63;
+    return -1;
+  };
+  const bytes = [];
+  let acc = 0, nch = 0;
+  for (let i = 0; i < data.length; i++) {
+    const v = val(data[i]);
+    if (v < 0) break;
+    acc = (acc << 6) | v;
+    nch++;
+    if (nch === 4) {
+      bytes.push((acc >> 16) & 255, (acc >> 8) & 255, acc & 255);
+      acc = 0; nch = 0;
+    }
+  }
+  if (nch === 2) bytes.push((acc >> 4) & 255);
+  else if (nch === 3)
+    bytes.push((acc >> 10) & 255, (acc >> 2) & 255);
+  if (Math.trunc(out) !== 0 && bytes.length > 0)
+    __mem.set(Uint8Array.from(bytes), Math.trunc(out));
+  return bytes.length;
+}
+function __hexdec(ptr, len, out) {
+  try {
+    len = Math.trunc(len);
+    if (len > 0 && Math.trunc(ptr) === 0) return 0;
+    if (len > 0 && Math.trunc(out) === 0) return 0;
+    const data = __bytes(ptr, len);
+    const nib = function (c) {
+      if (c >= 48 && c <= 57) return c - 48;
+      if (c >= 97 && c <= 102) return c - 87;
+      if (c >= 65 && c <= 70) return c - 55;
+      return -1;
+    };
+    const bytes = [];
+    for (let i = 0; i + 2 <= data.length; i += 2) {
+      const hi = nib(data[i]), lo = nib(data[i + 1]);
+      if (hi < 0 || lo < 0) break;
+      bytes.push((hi << 4) | lo);
+    }
+    if (bytes.length > 0)
+      __mem.set(Uint8Array.from(bytes), Math.trunc(out));
+    return bytes.length;
+  } catch (e) { return 0; }
+}
+function __esc_html(ptr, len, out) {
+  try {
+    len = Math.trunc(len);
+    if (len > 0 && Math.trunc(ptr) === 0) return 0;
+    if (len > 0 && Math.trunc(out) === 0) return 0;
+    const data = __bytes(ptr, len);
+    const parts = [];
+    let total = 0;
+    for (let i = 0; i < data.length; i++) {
+      const c = data[i];
+      const esc = c === 60 ? "&lt;" : c === 62 ? "&gt;"
+        : c === 38 ? "&amp;" : c === 34 ? "&quot;"
+        : c === 39 ? "&#39;" : null;
+      if (esc) {
+        const b = __encoder.encode(esc);
+        parts.push(b); total += b.length;
+      } else { parts.push(Uint8Array.of(c)); total += 1; }
+    }
+    if (total > 0) {
+      let p = Math.trunc(out);
+      for (const b of parts) { __mem.set(b, p); p += b.length; }
+    }
+    return total;
+  } catch (e) { return 0; }
+}
+let __next_handle = 100000;
+const __chans = new Map();
+const __chan_caps = new Map();
+const __chan_closed = new Set();
+function __chan_of(h) {
+  let q = __chans.get(h);
+  if (!q) { q = []; __chans.set(h, q); }
+  return q;
+}
+function __chan_make(cap, out) {
+  const h = __next_handle++;
+  __chans.set(h, []);
+  __chan_closed.delete(h);
+  __chan_caps.set(h, Math.trunc(cap));
+  __store(Math.trunc(out), "u64", h);
+  return 0;
+}
+function __chan_send(h, vp) {
+  h = Math.trunc(h); vp = Math.trunc(vp);
+  if (__chan_closed.has(h))
+    __panic(109, "sa_task: send on closed channel");
+  const v = __load(vp, "u64");
+  const second = __load(vp + 8, "u64");
+  __chan_of(h).push([v, second]);
+  return 0;
+}
+function __chan_recv(h, outv, outc) {
+  h = Math.trunc(h); outv = Math.trunc(outv); outc = Math.trunc(outc);
+  const q = __chan_of(h);
+  if (q.length === 0) {
+    __store(outv, "u64", 0);
+    __store(outv + 8, "u64", 0);
+    __store(outc, "u64", 1);
+  } else {
+    const pair = q.shift();
+    __store(outv, "u64", pair[0]);
+    __store(outv + 8, "u64", pair[1]);
+    __store(outc, "u64", 0);
+  }
+  return 0;
+}
+function __chan_len(h, out) {
+  const q = __chans.get(Math.trunc(h));
+  if (!q) return 3;
+  __store(Math.trunc(out), "u64", q.length);
+  return 0;
+}
+function __chan_cap(h, out) {
+  h = Math.trunc(h);
+  if (!__chan_caps.has(h)) return 3;
+  __store(Math.trunc(out), "u64", __chan_caps.get(h));
+  return 0;
+}
+function __chan_destroy(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 1;
+  if (!__chans.has(h)) return 3;
+  __chans.delete(h);
+  __chan_caps.delete(h);
+  __chan_closed.delete(h);
+  return 0;
+}
+function __chan_close(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 1;
+  if (!__chans.has(h)) return 3;
+  __chan_closed.add(h);
+  return 0;
+}
+function __chan_select(cases, ops, slots, count, hasDefault, unused,
+                       outIndex, outClosed) {
+  cases = Math.trunc(cases); ops = Math.trunc(ops);
+  slots = Math.trunc(slots); count = Math.trunc(count);
+  let chosen = -1;
+  for (let i = 0; i < count; i++) {
+    const ch = Math.trunc(__load(cases + i * 8, "u64"));
+    const op = __load(ops + i * 4, "u32");
+    const q = __chan_of(ch);
+    if (op === 0) {
+      if (q.length > 0) {
+        const pair = q.shift();
+        __store(slots + i * 16, "u64", pair[0]);
+        __store(slots + i * 16 + 8, "u64", pair[1]);
+        chosen = i;
+        break;
+      }
+    } else {
+      const v = __load(slots + i * 16, "u64");
+      const second = __load(slots + i * 16 + 8, "u64");
+      q.push([v, second]);
+      chosen = i;
+      break;
+    }
+  }
+  if (chosen >= 0) {
+    __store(Math.trunc(outIndex), "i64", chosen);
+    __store(Math.trunc(outClosed), "u64", 0);
+    return 0;
+  }
+  if (Math.trunc(hasDefault) !== 0) {
+    __store(Math.trunc(outIndex), "i64", -1);
+    return 0;
+  }
+  return 1073741824;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -12026,6 +12305,51 @@ let call_js ctx dst func args =
                 (arg 0) (arg 1) (arg 2))
        | "sa_growvec_free" ->
            assign (Printf.sprintf "__growvec_free(%s)" (arg 0))
+       | "sa_assert_eq_i64" | "sa_assert_eq_i64_at" ->
+           assign
+             (Printf.sprintf "__assert_eq(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_esc_html" ->
+           assign
+             (Printf.sprintf "__esc_html(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_deno_btoa" ->
+           assign (Printf.sprintf "__deno_btoa(%s, %s)" (arg 0) (arg 1))
+       | "sa_deno_atob" ->
+           assign (Printf.sprintf "__deno_atob(%s, %s)" (arg 0) (arg 1))
+       | "sa_deno_random_uuid" -> assign "__deno_random_uuid()"
+       | "sa_b64dec" | "sa_b64dec_simd" ->
+           assign
+             (Printf.sprintf "__b64dec(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_hexdec" | "sa_hexdec_simd" ->
+           assign
+             (Printf.sprintf "__hexdec(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_chan_make" ->
+           assign
+             (Printf.sprintf "__chan_make(%s, %s)" (arg 0) (arg 1))
+       | "sa_chan_send" ->
+           assign
+             (Printf.sprintf "__chan_send(%s, %s)" (arg 0) (arg 1))
+       | "sa_chan_recv" ->
+           assign
+             (Printf.sprintf "__chan_recv(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_chan_len" ->
+           assign (Printf.sprintf "__chan_len(%s, %s)" (arg 0) (arg 1))
+       | "sa_chan_cap" ->
+           assign (Printf.sprintf "__chan_cap(%s, %s)" (arg 0) (arg 1))
+       | "sa_chan_destroy" ->
+           assign (Printf.sprintf "__chan_destroy(%s)" (arg 0))
+       | "sa_chan_close" ->
+           assign (Printf.sprintf "__chan_close(%s)" (arg 0))
+       | "sa_chan_select" ->
+           assign
+             (Printf.sprintf
+                "__chan_select(%s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5)
+                (arg 6) (arg 7))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -12053,7 +12377,8 @@ let call_js ctx dst func args =
                     sa_hkdf_sha256/sa_crypto_*/sa_base64url_*/\
                     sa_aes_gcm_*/sa_bcrypt_*/sa_ecdsa_*/sa_ed25519_*/\
                     sa_x509_*/sa_pem_decode/sa_rsa_*/sa_keyring_*/\
-                    sa_growvec_*, \
+                    sa_growvec_*/sa_assert_eq_i64*/sa_esc_html/\
+                    sa_deno_*/sa_b64dec*/sa_hexdec*/sa_chan_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 

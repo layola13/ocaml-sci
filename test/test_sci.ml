@@ -5498,6 +5498,901 @@ L_BAD:
     return 1
 |}
 
+let smallcodec_src = {|@const B64 = utf8:"aGVsbG8="
+@const B64NP = utf8:"aGVsbG8"
+@const B64AB = utf8:"YWI"
+@const B64A = utf8:"YQ"
+@const B64ONE = utf8:"Y"
+@const B64BAD = utf8:"aGVs!G8="
+@const B64EQ = utf8:"=abc"
+@const ATOBAB = utf8:"YWI="
+@const ATOBA = utf8:"YQ=="
+@const ATOBBADCH = utf8:"YWI!"
+@const ATOBEQ = utf8:"===="
+@const ATOBQUIRK = utf8:"YQ=A"
+@const EMPTY = utf8:""
+@const HELLO = utf8:"hello"
+@const BIN = hex:\xff\x00\xfe
+@const HEXUP = utf8:"48656C6C6F"
+@const HEXODD = utf8:"486"
+@const HEXBAD = utf8:"48zz6c"
+@const HTML = hex:\x3c\x3e\x26\x22\x27
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_assert_eq_i64(actual: i64, expected: i64, code: i64) -> void
+@extern sa_assert_eq_i64_at(actual: i64, expected: i64, code: i64) -> void
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_deno_btoa(&data: ptr, data_len: u64) -> u64
+@extern sa_deno_atob(&data: ptr, data_len: u64) -> u64
+@extern sa_deno_random_uuid() -> u64
+@extern sa_b64dec(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_b64dec_simd(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_hexdec(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_hexdec_simd(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_fmt_buffer_data(buffer: u64) -> &ptr
+@extern sa_fmt_buffer_len(buffer: u64) -> u64
+@extern sa_fmt_buffer_free(^buffer: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@chkr(v: i64, lo: i64, hi: i64) -> i64:
+L_ENTRY:
+    a = sge v, lo
+    b = sle v, hi
+    ok = and a, b
+    !v
+    !lo
+    !hi
+    !a
+    !b
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@ishex(b: i64) -> i64:
+L_ENTRY:
+    a1 = sge b, 48
+    a2 = sle b, 57
+    d = and a1, a2
+    b1 = sge b, 97
+    b2 = sle b, 102
+    f = and b1, b2
+    r = or d, f
+    !b
+    !a1
+    !a2
+    !d
+    !b1
+    !b2
+    !f
+    return r
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    zero = 0
+    buf = alloc 128
+    call @sa_assert_eq_i64(42, 42, 111)
+    call @sa_assert_eq_i64_at(-7, -7, 222)
+    call @sa_assert_eq_i64(0, 0, 0)
+    r = call @sa_b64dec(&B64, 8, &buf)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    r = call @sa_b64dec_simd(&B64NP, 7, &buf)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    r = call @sa_b64dec(&B64AB, 3, &buf)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 98)
+    cnt = add cnt, c
+    !c
+    r = call @sa_b64dec(&B64A, 2, &buf)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 97)
+    cnt = add cnt, c
+    !c
+    r = call @sa_b64dec(&B64ONE, 1, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_b64dec_simd(&B64BAD, 8, &buf)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 108)
+    cnt = add cnt, c
+    !c
+    r = call @sa_b64dec(&B64EQ, 4, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_b64dec(&B64, 8, &zero)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    r = call @sa_b64dec(&B64, 0, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hexdec(&HEXUP, 10, &buf)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hexdec_simd(&HEXODD, 3, &buf)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hexdec(&HEXBAD, 6, &buf)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hexdec(&zero, 10, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hexdec(&HEXUP, 10, &zero)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hexdec(&HEXUP, 0, &zero)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_esc_html(&HTML, 5, &buf)
+    c = call @chk(r, 24)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 35)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 59)
+    cnt = add cnt, c
+    !c
+    r = call @sa_esc_html(&zero, 5, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_esc_html(&HTML, 5, &zero)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_esc_html(&HELLO, 5, &buf)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_btoa(&HELLO, 5)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 8)
+    cnt = add cnt, c
+    !c
+    q = call @sa_fmt_buffer_data(h)
+    c = call @chkb(&q, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&q, 7, 61)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(^h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_btoa(&BIN, 3)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    !c
+    q = call @sa_fmt_buffer_data(h)
+    c = call @chkb(&q, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&q, 1, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&q, 2, 68)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&q, 3, 43)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(^h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_btoa(&EMPTY, 0)
+    c = call @chkr(h, 1, 999999)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(^h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_atob(&B64, 8)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 5)
+    cnt = add cnt, c
+    !c
+    q = call @sa_fmt_buffer_data(h)
+    c = call @chkb(&q, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&q, 4, 111)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(^h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_atob(&ATOBAB, 4)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    !c
+    q = call @sa_fmt_buffer_data(h)
+    c = call @chkb(&q, 1, 98)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(^h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_atob(&ATOBA, 4)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    !c
+    q = call @sa_fmt_buffer_data(h)
+    c = call @chkb(&q, 0, 97)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(^h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_atob(&B64AB, 3)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_atob(&ATOBBADCH, 4)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_atob(&ATOBEQ, 4)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_atob(&ATOBQUIRK, 4)
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 2)
+    cnt = add cnt, c
+    !c
+    q = call @sa_fmt_buffer_data(h)
+    c = call @chkb(&q, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&q, 1, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(^h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_atob(&EMPTY, 0)
+    c = call @chkr(h, 1, 999999)
+    cnt = add cnt, c
+    !c
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(^h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_random_uuid()
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, 36)
+    cnt = add cnt, c
+    !c
+    q = call @sa_fmt_buffer_data(h)
+    c = call @chkb(&q, 8, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&q, 13, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&q, 18, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&q, 23, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&q, 14, 52)
+    cnt = add cnt, c
+    !c
+    qp = add q, 19
+    v = load qp+0 as u8
+    c = call @chkr(v, 56, 98)
+    cnt = add cnt, c
+    !c
+    qp = add q, 0
+    v = load qp+0 as u8
+    c = call @ishex(v)
+    c = call @chk(c, 1)
+    cnt = add cnt, c
+    !c
+    qp = add q, 7
+    v = load qp+0 as u8
+    c = call @ishex(v)
+    c = call @chk(c, 1)
+    cnt = add cnt, c
+    !c
+    qp = add q, 15
+    v = load qp+0 as u8
+    c = call @ishex(v)
+    c = call @chk(c, 1)
+    cnt = add cnt, c
+    !c
+    qp = add q, 35
+    v = load qp+0 as u8
+    c = call @ishex(v)
+    c = call @chk(c, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(^h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !buf
+    done = eq cnt, 86
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let smallchan_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_chan_make(capacity: u32, &out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, *value: ptr) -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_chan_select(&cases: ptr, &ops: ptr, &slots: ptr, count: u64, has_default: u64, unused: u64, &out_index: ptr, &out_closed: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@chkr(v: i64, lo: i64, hi: i64) -> i64:
+L_ENTRY:
+    a = sge v, lo
+    b = sle v, hi
+    ok = and a, b
+    !v
+    !lo
+    !hi
+    !a
+    !b
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 16
+    outv = alloc 16
+    cases = alloc 16
+    ops = alloc 8
+    slots = alloc 32
+    outidx = alloc 8
+    outclosed = alloc 8
+    st = call @sa_chan_make(4, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    ch = load slot+0 as u64
+    c = call @chk(ch, 100000)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_cap(ch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_len(ch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store cell+0, 42 as u64
+    store cell+8, 7 as u64
+    st = call @sa_chan_send(ch, *cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store cell+0, 43 as u64
+    store cell+8, 8 as u64
+    st = call @sa_chan_send(ch, *cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_len(ch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(ch, &outv, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load outv+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    v = load outv+8 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_len(ch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_make(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    ch2 = load slot+0 as u64
+    c = call @chk(ch2, 100001)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_cap(ch2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store cell+0, 99 as u64
+    store cell+8, 1 as u64
+    st = call @sa_chan_send(ch2, *cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_len(ch2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(ch2, &outv, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load outv+0 as i64
+    c = call @chk(v, 99)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_make(2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    ch3 = load slot+0 as u64
+    c = call @chk(ch3, 100002)
+    cnt = add cnt, c
+    !c
+    store cases+0, ch3 as u64
+    store cases+8, ch as u64
+    store ops+0, 0 as u32
+    store ops+4, 0 as u32
+    store outidx+0, 777 as i64
+    store outclosed+0, 888 as u64
+    st = call @sa_chan_select(&cases, &ops, &slots, 2, 0, 0, &outidx, &outclosed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load outidx+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load outclosed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slots+16 as i64
+    c = call @chk(v, 43)
+    cnt = add cnt, c
+    !c
+    v = load slots+24 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_len(ch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store cases+0, ch3 as u64
+    store ops+0, 1 as u32
+    store slots+0, 55 as u64
+    store slots+8, 6 as u64
+    st = call @sa_chan_select(&cases, &ops, &slots, 1, 0, 0, &outidx, &outclosed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load outidx+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_len(ch3, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(ch3, &outv, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load outv+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    v = load outv+8 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    store cases+0, ch3 as u64
+    store cases+8, ch as u64
+    store ops+0, 0 as u32
+    store ops+4, 0 as u32
+    store outidx+0, 777 as i64
+    store outclosed+0, 888 as u64
+    st = call @sa_chan_select(&cases, &ops, &slots, 2, 1, 0, &outidx, &outclosed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load outidx+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    v = load outclosed+0 as i64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    store outidx+0, 777 as i64
+    store outclosed+0, 888 as u64
+    st = call @sa_chan_select(&cases, &ops, &slots, 2, 0, 0, &outidx, &outclosed)
+    c = call @chk(st, 1073741824)
+    cnt = add cnt, c
+    !c
+    v = load outidx+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load outclosed+0 as i64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_close(ch)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store outv+0, 123 as u64
+    store outv+8, 456 as u64
+    st = call @sa_chan_recv(ch, &outv, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load outv+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load outv+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_close(ch)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store cases+0, ch as u64
+    store ops+0, 1 as u32
+    store slots+0, 66 as u64
+    store slots+8, 2 as u64
+    st = call @sa_chan_select(&cases, &ops, &slots, 1, 0, 0, &outidx, &outclosed)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_len(ch, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(ch, &outv, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load outv+0 as i64
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_destroy(ch)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as u64
+    st = call @sa_chan_len(ch, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_cap(ch, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_close(ch)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_destroy(ch)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_destroy(0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_close(0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as u64
+    st = call @sa_chan_len(999999, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_cap(999999, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    store outv+0, 123 as u64
+    store outv+8, 456 as u64
+    st = call @sa_chan_recv(424242, &outv, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load outv+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_len(424242, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_cap(424242, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    store cell+0, 77 as u64
+    store cell+8, 3 as u64
+    st = call @sa_chan_send(515151, *cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_len(515151, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(515151, &outv, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load outv+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    v = load outv+8 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_destroy(515151)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_destroy(424242)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_destroy(ch2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_destroy(ch3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !slot
+    !cell
+    !outv
+    !cases
+    !ops
+    !slots
+    !outidx
+    !outclosed
+    done = eq cnt, 86
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let tlssrvctx_src = {|@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
 @const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
 @const EC2_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHj3UMzT0Hba8qsye\nQ+qCowRKqeNAj6vRAUZe9mZ9fxChRANCAARetewvXsX5zJp1bwDMVnpWc+iXf3yD\n8/JrDGrUDNj2BtLOojRVxgtGcC67cx0sZRJYbTJrJDuQ7qqw8yx6ZKL/\n-----END PRIVATE KEY-----\n"
@@ -37717,6 +38612,12 @@ L_N:\n\
         ("rsakeygen", rsakeygen_src);
         ("keyring", keyring_src);
         ("growvec", growvec_src);
+        (* small surfaces: assert/esc_html/deno/b64dec/hexdec
+           codec checks (uuid shape-only, both sides) and the
+           chan queue/select semantics incl. auto-create and
+           closed quirks; stdout+exit code exact *)
+        ("smallcodec", smallcodec_src);
+        ("smallchan", smallchan_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
@@ -42484,6 +43385,30 @@ L_N:\n\
          (Printf.sprintf "codes=%d,%d,%d" c1 c2 c3)
      with Emit_js.Emit_error msg ->
        report "js growvec panics" false ("emit: " ^ msg));
+    (* assert mismatch and send on a closed channel panic
+       loudly under node (non-zero exit) *)
+    (try
+       let assert_src =
+         "@extern sa_assert_eq_i64(actual: i64, expected: i64, code: i64) -> void\n\
+          @ffi_wrapper main() -> i32:\nL_ENTRY:\n    call @sa_assert_eq_i64(1, 2, 4242)\n    return 0\n"
+       in
+       let assert_at_src =
+         "@extern sa_assert_eq_i64_at(actual: i64, expected: i64, code: i64) -> void\n\
+          @ffi_wrapper main() -> i32:\nL_ENTRY:\n    call @sa_assert_eq_i64_at(1, 2, 4243)\n    return 0\n"
+       in
+       let chan_closed_src =
+         "@extern sa_chan_make(capacity: u32, &out_handle: ptr) -> i32\n\
+          @extern sa_chan_close(handle: u64) -> i32\n\
+          @extern sa_chan_send(handle: u64, *value: ptr) -> i32\n\
+          @ffi_wrapper main() -> i32:\nL_ENTRY:\n    slot = alloc 8\n    cell = alloc 16\n    st = call @sa_chan_make(4, &slot)\n    !st\n    ch = load slot+0 as u64\n    st = call @sa_chan_close(ch)\n    !st\n    st = call @sa_chan_send(ch, *cell)\n    !st\n    !ch\n    !slot\n    !cell\n    return 0\n"
+       in
+       let (c1, _) = run_node "assertfail" assert_src `Esm in
+       let (c2, _) = run_node "assertatfail" assert_at_src `Esm in
+       let (c3, _) = run_node "chanclosed" chan_closed_src `Esm in
+       report "js small panics" (c1 <> 0 && c2 <> 0 && c3 <> 0)
+         (Printf.sprintf "codes=%d,%d,%d" c1 c2 c3)
+     with Emit_js.Emit_error msg ->
+       report "js small panics" false ("emit: " ^ msg));
     (* unknown extern fails loudly at run time, never silently *)
     (try
        let src =
