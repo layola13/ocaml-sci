@@ -102,6 +102,16 @@
      not; [_at] forms restore the tracked position on success and
      leave it at the failure point exactly as its lseek dance
      does; raw-fd handles read/write at the kernel position),
+     the [sa_json_*] value core (parse/kind/object+array get/
+     key_at/get_string/get_bool/get_i64/get_f64/as_*/object_set_*/
+     object_remove/array_push_*/string_ptr/string_len/value_count/
+     free/stringify/buffer_*; byte-level values mirroring the
+     interpreter exactly: kinds 0-7, duplicate keys replace in
+     place keeping first position, integers exact i64 via BigInt
+     with overflow to f64, f64 stringify is shortest digits
+     expanded without exponent, depth over 128 and lone surrogates
+     fail parse, handles from the shared 1000000 counter, error
+     codes 1/2/3 as there; writer/scanner/stream not yet),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -168,9 +178,9 @@ function __intern(bytes) {
 }
 const __decoder = new TextDecoder();
 function __print(ptr, len) {
-  const s = __decoder.decode(__mem.subarray(ptr, ptr + len));
-  if (typeof process !== "undefined" && process.stdout) process.stdout.write(s);
-  else console.log(s);
+  if (typeof process !== "undefined" && process.stdout)
+    process.stdout.write(Buffer.from(__mem.subarray(ptr, ptr + len)));
+  else console.log(__decoder.decode(__mem.subarray(ptr, ptr + len)));
 }
 function __exit(code) {
   if (typeof process !== "undefined" && process.exit) process.exit(code | 0);
@@ -2387,6 +2397,502 @@ function __std_fs_read_link(ptr, len, out) {
     return 0;
   } catch (e) { return __fs_err(e); }
 }
+const __json_nodes = new Map();
+const __json_buffers = new Map();
+function __jval(k) {
+  return { k: k, b: false, i: 0n, f: 0, s: new Uint8Array(0), a: [], o: [] };
+}
+function __jclone(v) {
+  const c = __jval(v.k);
+  c.b = v.b; c.i = v.i; c.f = v.f; c.s = v.s.slice();
+  c.a = v.a.map(__jclone);
+  c.o = v.o.map(function (kv) { return [kv[0].slice(), __jclone(kv[1])]; });
+  return c;
+}
+function __jkey_eq(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function __jfind(v, key) {
+  for (let i = 0; i < v.o.length; i++)
+    if (__jkey_eq(v.o[i][0], key)) return v.o[i][1];
+  return null;
+}
+function __jparse_doc(s) {
+  const n = s.length;
+  let i = 0;
+  function peek() { return i < n ? s[i] : -1; }
+  function skip_ws() {
+    while (i < n && (s[i] === 32 || s[i] === 9 || s[i] === 10 || s[i] === 13)) i++;
+  }
+  function parse_string() {
+    if (peek() !== 34) return null;
+    i++;
+    const out = [];
+    function hexval(ch) {
+      if (ch >= 48 && ch <= 57) return ch - 48;
+      if (ch >= 97 && ch <= 102) return ch - 87;
+      if (ch >= 65 && ch <= 70) return ch - 55;
+      return -1;
+    }
+    function read_hex4() {
+      if (i + 4 > n) return -1;
+      let v = 0;
+      for (let k = 0; k < 4; k++) {
+        const h = hexval(s[i + k]);
+        if (h < 0) return -1;
+        v = v * 16 + h;
+      }
+      i += 4;
+      return v;
+    }
+    function add_utf8(cp) {
+      if (cp < 128) out.push(cp);
+      else if (cp < 2048) out.push(192 | (cp >> 6), 128 | (cp & 63));
+      else if (cp < 65536)
+        out.push(224 | (cp >> 12), 128 | ((cp >> 6) & 63), 128 | (cp & 63));
+      else
+        out.push(240 | (cp >> 18), 128 | ((cp >> 12) & 63),
+                 128 | ((cp >> 6) & 63), 128 | (cp & 63));
+    }
+    while (true) {
+      if (i >= n) return null;
+      const c = s[i];
+      if (c === 34) { i++; return new Uint8Array(out); }
+      if (c === 92) {
+        i++;
+        if (i >= n) return null;
+        const e = s[i];
+        i++;
+        if (e === 34) out.push(34);
+        else if (e === 92) out.push(92);
+        else if (e === 47) out.push(47);
+        else if (e === 98) out.push(8);
+        else if (e === 102) out.push(12);
+        else if (e === 110) out.push(10);
+        else if (e === 114) out.push(13);
+        else if (e === 116) out.push(9);
+        else if (e === 117) {
+          const cp = read_hex4();
+          if (cp < 0) return null;
+          if (cp >= 55296 && cp <= 56319) {
+            if (i + 1 < n && s[i] === 92 && s[i + 1] === 117) {
+              i += 2;
+              const lo = read_hex4();
+              if (lo >= 56320 && lo <= 57343)
+                add_utf8(65536 + ((cp - 55296) << 10) + (lo - 56320));
+              else return null;
+            } else return null;
+          } else if (cp >= 56320 && cp <= 57343) return null;
+          else add_utf8(cp);
+        } else return null;
+      }
+      else if (c < 32) return null;
+      else { out.push(c); i++; }
+    }
+  }
+  function parse_number() {
+    const start = i;
+    if (peek() === 45) i++;
+    if (i >= n || s[i] < 48 || s[i] > 57) return null;
+    if (s[i] === 48) i++;
+    else while (i < n && s[i] >= 48 && s[i] <= 57) i++;
+    let is_float = false;
+    if (i < n && s[i] === 46) {
+      is_float = true;
+      i++;
+      if (i >= n || s[i] < 48 || s[i] > 57) return null;
+      while (i < n && s[i] >= 48 && s[i] <= 57) i++;
+    }
+    if (i < n && (s[i] === 101 || s[i] === 69)) {
+      is_float = true;
+      i++;
+      if (i < n && (s[i] === 43 || s[i] === 45)) i++;
+      if (i >= n || s[i] < 48 || s[i] > 57) return null;
+      while (i < n && s[i] >= 48 && s[i] <= 57) i++;
+    }
+    const txt = __decoder.decode(s.subarray(start, i));
+    if (!is_float) {
+      const bi = BigInt(txt);
+      if (bi >= -9223372036854775808n && bi <= 9223372036854775807n) {
+        const v = __jval(2); v.i = bi; return v;
+      }
+    }
+    const f = Number(txt);
+    if (f === Infinity || f === -Infinity) return null;
+    const v = __jval(3); v.f = f; return v;
+  }
+  function parse_value(depth) {
+    if (depth > 128) return null;
+    skip_ws();
+    if (i >= n) return null;
+    const c = s[i];
+    if (c === 123) {
+      i++;
+      const v = __jval(7);
+      skip_ws();
+      if (i < n && s[i] === 125) { i++; return v; }
+      while (true) {
+        skip_ws();
+        const key = parse_string();
+        if (key === null) return null;
+        skip_ws();
+        if (i >= n || s[i] !== 58) return null;
+        i++;
+        const el = parse_value(depth + 1);
+        if (el === null) return null;
+        let replaced = false;
+        for (let j = 0; j < v.o.length; j++)
+          if (__jkey_eq(v.o[j][0], key)) { v.o[j][1] = el; replaced = true; }
+        if (!replaced) v.o.push([key, el]);
+        skip_ws();
+        if (i < n && s[i] === 44) { i++; continue; }
+        if (i < n && s[i] === 125) { i++; return v; }
+        return null;
+      }
+    }
+    if (c === 91) {
+      i++;
+      const v = __jval(6);
+      skip_ws();
+      if (i < n && s[i] === 93) { i++; return v; }
+      while (true) {
+        const el = parse_value(depth + 1);
+        if (el === null) return null;
+        v.a.push(el);
+        skip_ws();
+        if (i < n && s[i] === 44) { i++; continue; }
+        if (i < n && s[i] === 93) { i++; return v; }
+        return null;
+      }
+    }
+    if (c === 34) {
+      const txt = parse_string();
+      if (txt === null) return null;
+      const v = __jval(5); v.s = txt; return v;
+    }
+    if (c === 116) {
+      if (i + 4 <= n && __decoder.decode(s.subarray(i, i + 4)) === "true") {
+        i += 4; const v = __jval(1); v.b = true; return v;
+      }
+      return null;
+    }
+    if (c === 102) {
+      if (i + 5 <= n && __decoder.decode(s.subarray(i, i + 5)) === "false") {
+        i += 5; return __jval(1);
+      }
+      return null;
+    }
+    if (c === 110) {
+      if (i + 4 <= n && __decoder.decode(s.subarray(i, i + 4)) === "null") {
+        i += 4; return __jval(0);
+      }
+      return null;
+    }
+    if (c === 45 || (c >= 48 && c <= 57)) return parse_number();
+    return null;
+  }
+  const v = parse_value(0);
+  if (v === null) return null;
+  skip_ws();
+  return i === n ? v : null;
+}
+function __json_parse(ptr, len) {
+  try {
+    if (Math.trunc(len) < 0) return 0;
+    const v = __jparse_doc(__bytes(ptr, len));
+    if (v === null) return 0;
+    const h = __fs_next++;
+    __json_nodes.set(h, v);
+    return h;
+  } catch (e) { return 0; }
+}
+function __json_kind(h) {
+  const v = __json_nodes.get(Math.trunc(h));
+  return v === undefined ? 4294967295 : v.k;
+}
+function __json_get(is_obj, h, a1, a2, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "u64", 0);
+  const v = __json_nodes.get(Math.trunc(h));
+  if (v === undefined) return 2;
+  if (is_obj) {
+    if (v.k !== 7) return 2;
+    try {
+      if (Math.trunc(a2) === 0) return 1;
+      if (Math.trunc(a2) < 0) return 1;
+      const child = __jfind(v, __bytes(a1, a2));
+      if (child === null) return 3;
+      const nh = __fs_next++;
+      __json_nodes.set(nh, child);
+      __store(out, "u64", nh);
+      return 0;
+    } catch (e) { return 1; }
+  }
+  if (v.k !== 6) return 2;
+  const idx = Math.trunc(a1);
+  if (idx < 0 || idx >= v.a.length) return 3;
+  const nh = __fs_next++;
+  __json_nodes.set(nh, v.a[idx]);
+  __store(out, "u64", nh);
+  return 0;
+}
+function __json_key_at(h, idx, out_ptr, out_len) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  __store(out_ptr, "u64", 0);
+  __store(out_len, "u64", 0);
+  const v = __json_nodes.get(Math.trunc(h));
+  if (v === undefined || v.k !== 7) return 2;
+  const j = Math.trunc(idx);
+  if (j < 0 || j >= v.o.length) return 3;
+  __store(out_ptr, "u64", __intern(v.o[j][0]));
+  __store(out_len, "u64", v.o[j][0].length);
+  return 0;
+}
+function __json_get_string(h, kptr, klen, out_ptr, out_len) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  __store(out_ptr, "u64", 0);
+  __store(out_len, "u64", 0);
+  try {
+    if (Math.trunc(klen) === 0 || Math.trunc(klen) < 0) return 1;
+    const key = __bytes(kptr, klen);
+    const v = __json_nodes.get(Math.trunc(h));
+    if (v === undefined || v.k !== 7) return 2;
+    const child = __jfind(v, key);
+    if (child === null) return 3;
+    if (child.k === 5 || child.k === 4) {
+      __store(out_ptr, "u64", __intern(child.s));
+      __store(out_len, "u64", child.s.length);
+      return 0;
+    }
+    return 1;
+  } catch (e) { return 1; }
+}
+function __jchild(is_obj, root, kptr, klen) {
+  if (!is_obj) return root;
+  if (root.k !== 7) return null;
+  try {
+    if (Math.trunc(klen) === 0 || Math.trunc(klen) < 0) return null;
+    return __jfind(root, __bytes(kptr, klen));
+  } catch (e) { return null; }
+}
+function __json_as(is_obj, which, h, kptr, klen, out) {
+  if (Math.trunc(out) === 0) return 1;
+  if (which === 0) __store(out, "u8", 0);
+  else if (which === 1) __store(out, "u64", 0);
+  else __store(out, "f64", 0);
+  const root = __json_nodes.get(Math.trunc(h));
+  if (root === undefined) return 2;
+  const c = __jchild(is_obj, root, kptr, klen);
+  if (c === null) return is_obj && root.k === 7 ? 3 : 2;
+  if (which === 0) {
+    if (c.k !== 1) return 1;
+    __store(out, "u8", c.b ? 1 : 0);
+    return 0;
+  }
+  if (which === 1) {
+    let iv = null;
+    if (c.k === 2) iv = c.i;
+    else if (c.k === 3) {
+      if (Number.isFinite(c.f) && Math.round(c.f) === c.f &&
+          c.f <= 9223372036854775807 && c.f >= -9223372036854775808)
+        iv = c.f >= 9223372036854775807 ? 9223372036854775807n : BigInt(c.f);
+    } else if (c.k === 4) {
+      try { iv = BigInt(__decoder.decode(c.s)); } catch (e) { iv = null; }
+      if (iv !== null && (iv > 9223372036854775807n ||
+          iv < -9223372036854775808n)) iv = null;
+    }
+    if (iv === null) return 1;
+    __dv.setBigInt64(Math.trunc(out), iv, true);
+    return 0;
+  }
+  let fv = null;
+  if (c.k === 2) fv = Number(c.i);
+  else if (c.k === 3) { if (Number.isFinite(c.f)) fv = c.f; }
+  else if (c.k === 4) {
+    const f = Number(__decoder.decode(c.s));
+    if (Number.isFinite(f)) fv = f;
+  }
+  if (fv === null) return 1;
+  __store(out, "f64", fv);
+  return 0;
+}
+function __jmake(which, a, b) {
+  const v = __jval(which === 0 ? 5 : which === 1 ? 2 : which === 2 ? 3 :
+                     which === 3 ? 1 : which === 4 ? 0 : -1);
+  if (which === 0) { if (Math.trunc(b) < 0) throw new Error("neg len"); v.s = __bytes(a, b); }
+  else if (which === 1) v.i = BigInt(Math.trunc(a));
+  else if (which === 2) v.f = a;
+  else if (which === 3) v.b = Math.trunc(a) !== 0;
+  else if (which === 5) {
+    const cv = __json_nodes.get(Math.trunc(a));
+    if (cv === undefined) return null;
+    return __jclone(cv);
+  }
+  return v;
+}
+function __json_set(which, h, kptr, klen, a, b) {
+  try {
+    if (Math.trunc(klen) === 0 || Math.trunc(klen) < 0) return 1;
+    const key = __bytes(kptr, klen);
+    const root = __json_nodes.get(Math.trunc(h));
+    if (root === undefined || root.k !== 7) return 2;
+    const child = __jmake(which, a, b);
+    if (child === null) return 2;
+    for (let j = 0; j < root.o.length; j++)
+      if (__jkey_eq(root.o[j][0], key)) { root.o[j][1] = child; return 0; }
+    root.o.push([key, child]);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __json_remove(h, kptr, klen) {
+  try {
+    if (Math.trunc(klen) === 0 || Math.trunc(klen) < 0) return 1;
+    const key = __bytes(kptr, klen);
+    const root = __json_nodes.get(Math.trunc(h));
+    if (root === undefined || root.k !== 7) return 2;
+    for (let j = 0; j < root.o.length; j++)
+      if (__jkey_eq(root.o[j][0], key)) { root.o.splice(j, 1); return 0; }
+    return 3;
+  } catch (e) { return 1; }
+}
+function __json_push(which, h, a, b) {
+  try {
+    const root = __json_nodes.get(Math.trunc(h));
+    if (root === undefined || root.k !== 6) return 2;
+    const child = __jmake(which, a, b);
+    if (child === null) return 2;
+    root.a.push(child);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __json_string_ptr(h) {
+  const v = __json_nodes.get(Math.trunc(h));
+  return v !== undefined && (v.k === 5 || v.k === 4) ? __intern(v.s) : 0;
+}
+function __json_string_len(h) {
+  const v = __json_nodes.get(Math.trunc(h));
+  return v !== undefined && (v.k === 5 || v.k === 4) ? v.s.length : 0;
+}
+function __json_value_count(h, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "u64", 0);
+  const v = __json_nodes.get(Math.trunc(h));
+  if (v === undefined) return 2;
+  if (v.k === 6) { __store(out, "u64", v.a.length); return 0; }
+  if (v.k === 7) { __store(out, "u64", v.o.length); return 0; }
+  return 1;
+}
+function __json_free(h) {
+  return __json_nodes.delete(Math.trunc(h)) ? 0 : 2;
+}
+function __jf64_text(v) {
+  if (!Number.isFinite(v)) return null;
+  const neg = Object.is(v, -0) || v < 0;
+  const av = Math.abs(v);
+  let etxt = av.toExponential(16);
+  for (let ndig = 1; ndig <= 17; ndig++) {
+    const t = av.toExponential(ndig - 1);
+    if (Number(t) === av) { etxt = t; break; }
+  }
+  const parts = etxt.split("e");
+  const exp10 = parseInt(parts[1], 10);
+  let digits = parts[0].replace(".", "");
+  while (digits.length > 1 && digits.endsWith("0"))
+    digits = digits.slice(0, -1);
+  const n = digits.length;
+  let body;
+  if (exp10 >= n - 1) body = digits + "0".repeat(exp10 - (n - 1));
+  else if (exp10 >= 0)
+    body = digits.slice(0, exp10 + 1) + "." + digits.slice(exp10 + 1);
+  else body = "0." + "0".repeat(-exp10 - 1) + digits;
+  return (neg ? "-" : "") + body;
+}
+function __jescape(out, s) {
+  const hexd = "0123456789abcdef";
+  out.push(34);
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === 34) out.push(92, 34);
+    else if (c === 92) out.push(92, 92);
+    else if (c === 10) out.push(92, 110);
+    else if (c === 13) out.push(92, 114);
+    else if (c === 9) out.push(92, 116);
+    else if (c === 8) out.push(92, 98);
+    else if (c === 12) out.push(92, 102);
+    else if (c < 32) {
+      out.push(92, 117, 48, 48,
+               hexd.charCodeAt((c >> 4) & 15), hexd.charCodeAt(c & 15));
+    } else out.push(c);
+  }
+  out.push(34);
+}
+function __jstringify(out, v) {
+  if (v.k === 0) { out.push(110, 117, 108, 108); return true; }
+  if (v.k === 1) {
+    const t = v.b ? "true" : "false";
+    for (let i = 0; i < t.length; i++) out.push(t.charCodeAt(i));
+    return true;
+  }
+  if (v.k === 2) {
+    const t = v.i.toString();
+    for (let i = 0; i < t.length; i++) out.push(t.charCodeAt(i));
+    return true;
+  }
+  if (v.k === 3) {
+    const t = __jf64_text(v.f);
+    if (t === null) return false;
+    for (let i = 0; i < t.length; i++) out.push(t.charCodeAt(i));
+    return true;
+  }
+  if (v.k === 4) { for (let i = 0; i < v.s.length; i++) out.push(v.s[i]); return true; }
+  if (v.k === 5) { __jescape(out, v.s); return true; }
+  if (v.k === 6) {
+    out.push(91);
+    for (let j = 0; j < v.a.length; j++) {
+      if (j > 0) out.push(44);
+      if (!__jstringify(out, v.a[j])) return false;
+    }
+    out.push(93);
+    return true;
+  }
+  if (v.k === 7) {
+    out.push(123);
+    for (let j = 0; j < v.o.length; j++) {
+      if (j > 0) out.push(44);
+      __jescape(out, v.o[j][0]);
+      out.push(58);
+      if (!__jstringify(out, v.o[j][1])) return false;
+    }
+    out.push(125);
+    return true;
+  }
+  return false;
+}
+function __json_stringify(h, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "u64", 0);
+  const v = __json_nodes.get(Math.trunc(h));
+  if (v === undefined) return 2;
+  const bytes = [];
+  if (!__jstringify(bytes, v)) return 1;
+  const bh = __fs_next++;
+  __json_buffers.set(bh, new Uint8Array(bytes));
+  __store(out, "u64", bh);
+  return 0;
+}
+function __json_buffer_data(h) {
+  const b = __json_buffers.get(Math.trunc(h));
+  return b === undefined ? 0 : __intern(b);
+}
+function __json_buffer_len(h) {
+  const b = __json_buffers.get(Math.trunc(h));
+  return b === undefined ? 0 : b.length;
+}
+function __json_buffer_free(h) {
+  return __json_buffers.delete(Math.trunc(h)) ? 0 : 2;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -3278,6 +3784,114 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__std_fs_read_link(%s, %s, %s)" (arg 0)
                 (arg 1) (arg 2))
+       | "sa_json_parse" ->
+           assign (Printf.sprintf "__json_parse(%s, %s)" (arg 0) (arg 1))
+       | "sa_json_kind" ->
+           assign (Printf.sprintf "__json_kind(%s)" (arg 0))
+       | "sa_json_object_get" ->
+           assign
+             (Printf.sprintf "__json_get(true, %s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_json_array_get" ->
+           assign
+             (Printf.sprintf "__json_get(false, %s, %s, 0, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_json_object_key_at" ->
+           assign
+             (Printf.sprintf "__json_key_at(%s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_json_object_get_string" ->
+           assign
+             (Printf.sprintf "__json_get_string(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_json_object_get_bool" ->
+           assign
+             (Printf.sprintf "__json_as(true, 0, %s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_json_as_bool" ->
+           assign
+             (Printf.sprintf "__json_as(false, 0, %s, 0, 0, %s)" (arg 0)
+                (arg 1))
+       | "sa_json_object_get_i64" ->
+           assign
+             (Printf.sprintf "__json_as(true, 1, %s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_json_as_i64" ->
+           assign
+             (Printf.sprintf "__json_as(false, 1, %s, 0, 0, %s)" (arg 0)
+                (arg 1))
+       | "sa_json_object_get_f64" ->
+           assign
+             (Printf.sprintf "__json_as(true, 2, %s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_json_as_f64" ->
+           assign
+             (Printf.sprintf "__json_as(false, 2, %s, 0, 0, %s)" (arg 0)
+                (arg 1))
+       | "sa_json_object_set_string" ->
+           assign
+             (Printf.sprintf "__json_set(0, %s, %s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_json_object_set_i64" ->
+           assign
+             (Printf.sprintf "__json_set(1, %s, %s, %s, %s, 0)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_json_object_set_f64" ->
+           assign
+             (Printf.sprintf "__json_set(2, %s, %s, %s, %s, 0)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_json_object_set_bool" ->
+           assign
+             (Printf.sprintf "__json_set(3, %s, %s, %s, %s, 0)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_json_object_set_null" ->
+           assign
+             (Printf.sprintf "__json_set(4, %s, %s, %s, 0, 0)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_json_object_set_node" ->
+           assign
+             (Printf.sprintf "__json_set(5, %s, %s, %s, %s, 0)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_json_object_remove" ->
+           assign
+             (Printf.sprintf "__json_remove(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_json_array_push_string" ->
+           assign
+             (Printf.sprintf "__json_push(0, %s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_json_array_push_i64" ->
+           assign
+             (Printf.sprintf "__json_push(1, %s, %s, 0)" (arg 0) (arg 1))
+       | "sa_json_array_push_f64" ->
+           assign
+             (Printf.sprintf "__json_push(2, %s, %s, 0)" (arg 0) (arg 1))
+       | "sa_json_array_push_bool" ->
+           assign
+             (Printf.sprintf "__json_push(3, %s, %s, 0)" (arg 0) (arg 1))
+       | "sa_json_array_push_null" ->
+           assign (Printf.sprintf "__json_push(4, %s, 0, 0)" (arg 0))
+       | "sa_json_array_push_node" ->
+           assign
+             (Printf.sprintf "__json_push(5, %s, %s, 0)" (arg 0) (arg 1))
+       | "sa_json_string_ptr" ->
+           assign (Printf.sprintf "__json_string_ptr(%s)" (arg 0))
+       | "sa_json_string_len" ->
+           assign (Printf.sprintf "__json_string_len(%s)" (arg 0))
+       | "sa_json_value_count" ->
+           assign
+             (Printf.sprintf "__json_value_count(%s, %s)" (arg 0) (arg 1))
+       | "sa_json_free" ->
+           assign (Printf.sprintf "__json_free(%s)" (arg 0))
+       | "sa_json_stringify" ->
+           assign
+             (Printf.sprintf "__json_stringify(%s, %s)" (arg 0) (arg 1))
+       | "sa_json_buffer_data" ->
+           assign (Printf.sprintf "__json_buffer_data(%s)" (arg 0))
+       | "sa_json_buffer_len" ->
+           assign (Printf.sprintf "__json_buffer_len(%s)" (arg 0))
+       | "sa_json_buffer_free" ->
+           assign (Printf.sprintf "__json_buffer_free(%s)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -3294,6 +3908,7 @@ let call_js ctx dst func args =
                     sa_fs_hard_link/sa_fs_symlink/sa_fs_chown/\
                     sa_fs_lchown/sa_fs_fchown/sa_fs_mkfifo/\
                     sa_fs_chroot/sa_fs_watch_*/sa_std_fs_*/sa_std_close, \
+                    sa_json_parse/kind/get/set/push/stringify core, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
