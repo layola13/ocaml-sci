@@ -100,8 +100,9 @@ either arm's slanginx on 127.0.0.1:18090).
   either arm.
 - Interp arm http surface still diverges (cell 2
   residual); asm arm is the target per AGENTS.md.
-- Regression: test_sci TESTSCI_RESULT after this cell;
-  cell 3 referee probes re-run green.
+- Regression: test_sci 456 passed / 0 failed after this
+  cell (serial reruns; /tmp-full and tls-mtls load flakes
+  voided two runs); cell 3 referee probes re-run green.
 
 ## Next
 
