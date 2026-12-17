@@ -443,7 +443,30 @@
      untouched and otherwise stores the function, u64 1
      and the f64 argument, and value_release removes the
      handle from the string/listener/callback tables and
-     always returns 0);
+     always returns 0), the npm/os/ui/dl/fd/sqlite/signal
+     canned-compat pack ([fd_open]/[fd_read] always 3,
+     [fd_close] 0, [signal] the identity on its first
+     argument, [sqlite3_prepare]/[sqlite3_finalize] 0 and
+     [sqlite3_step] 1, [dlopen]/[dlsym] a fresh zeroed
+     8-byte block and [dlclose] 0, [npm_totalmem] reading
+     MemTotal from /proc/meminfo in bytes with a 1 GiB
+     fallback, [npm_parallelism] counting processor lines
+     in /proc/cpuinfo with fallback 1,
+     [npm_isabs]/[npm_ns_isabs] testing only the first
+     byte for [/] when the length is positive (a null
+     pointer with a positive length throws, as in the
+     interpreter), [npm_iseq]/[npm_ns_iseq] byte equality
+     with unequal lengths short-circuiting unread and
+     non-positive equal lengths equal, [os_user_info]
+     allocating a shared-counter handle holding the login
+     name -- node has no getlogin, so the name comes from
+     a best-effort utmp lookup on the controlling tty and
+     otherwise the interpreter's own ["user"] fallback --
+     and [ui_username] storing the u64 length first,
+     returning 1 when cap is below it, and copying only
+     through a non-null buffer, unknown handles reading
+     as ["user"] and handles sharing the string table
+     [ee_new]/[sa_js_value_release] use);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -10952,6 +10975,130 @@ function __js_value_release(h) {
   __cb_handles.delete(h);
   return 0;
 }
+
+/* npm/os/ui/dl/fd/sqlite/signal canned-compat pack,
+   mirroring the interpreter's stub externs.  fd_open and
+   fd_read always report 3, fd_close 0, signal is the
+   identity on its first argument, sqlite3_prepare and
+   sqlite3_finalize report 0 and sqlite3_step 1, dlopen
+   and dlsym hand out a fresh zeroed 8-byte block (the
+   interpreter allocates a new block per call) and
+   dlclose reports 0.  npm_totalmem reads MemTotal from
+   /proc/meminfo and converts kB to bytes, falling back
+   to 1 GiB on any failure exactly as the interpreter;
+   npm_parallelism counts "processor" lines in
+   /proc/cpuinfo, falling back to 1.  npm_isabs (and the
+   _ns_ twin) looks only at the first byte when the
+   length is positive; a null pointer with a positive
+   length throws like the interpreter's expected-pointer
+   error.  npm_iseq (and twin) short-circuits unequal
+   lengths without reading either side, and equal
+   non-positive lengths are equal without reading.
+   os_user_info allocates from the shared next_handle
+   counter and stores the login name in the shared
+   string table; node has no getlogin, so the name is a
+   best-effort utmp lookup for the controlling tty and
+   otherwise "user", the interpreter's own fallback when
+   getlogin fails (no tty/utmp entry).  ui_username
+   stores the u64 length before the cap check (a null
+   out slot throws), returns 1 when cap is below the
+   length, copies only through a non-null buffer (the
+   interpreter silently skips an undecodable buffer),
+   and reads unknown handles as "user". */
+function __dl_block() {
+  const p = __alloc(8);
+  __mem.fill(0, p, p + 8);
+  return p;
+}
+function __npm_totalmem() {
+  try {
+    const fs = __node_fs();
+    if (fs) {
+      const txt = fs.readFileSync("/proc/meminfo", "utf8");
+      for (const line of txt.split("\n")) {
+        if (line.startsWith("MemTotal:")) {
+          const parts = line.split(" ").filter(x => x !== "");
+          const kb = parts.length >= 2 ? parseInt(parts[1], 10) : NaN;
+          if (!Number.isFinite(kb)) return 1073741824;
+          return kb * 1024;
+        }
+      }
+    }
+  } catch (e) { /* fall through to the 1 GiB fallback */ }
+  return 1073741824;
+}
+function __npm_parallelism() {
+  try {
+    const fs = __node_fs();
+    if (fs) {
+      const txt = fs.readFileSync("/proc/cpuinfo", "utf8");
+      let n = 0;
+      for (const line of txt.split("\n"))
+        if (line.startsWith("processor")) n++;
+      return n > 0 ? n : 1;
+    }
+  } catch (e) { /* fall through */ }
+  return 1;
+}
+function __npm_bytes(ptr, len) {
+  len = Math.trunc(len);
+  if (len <= 0) return new Uint8Array(0);
+  if (Math.trunc(ptr) === 0)
+    throw new Error("sa-js: expected pointer");
+  return __bytes(ptr, len);
+}
+function __npm_isabs(ptr, len) {
+  if (Math.trunc(len) <= 0) return 0;
+  return __npm_bytes(ptr, 1)[0] === 47 ? 1 : 0;
+}
+function __npm_iseq(a, alen, b, blen) {
+  alen = Math.trunc(alen);
+  blen = Math.trunc(blen);
+  if (alen !== blen) return 0;
+  const x = __npm_bytes(a, alen);
+  const y = __npm_bytes(b, blen);
+  for (let i = 0; i < x.length; i++)
+    if (x[i] !== y[i]) return 0;
+  return 1;
+}
+function __login_name() {
+  try {
+    const fs = __node_fs();
+    if (fs && typeof process !== "undefined" && process.stdin
+        && process.stdin.isTTY) {
+      const tty = fs.readlinkSync("/proc/self/fd/0")
+        .replace(/^\/dev\//, "");
+      const utmp = fs.readFileSync("/run/utmp");
+      const field = (off, width) => {
+        let end = off;
+        while (end < off + width && utmp[end] !== 0) end++;
+        return utmp.toString("utf8", off, end);
+      };
+      for (let off = 0; off + 384 <= utmp.length; off += 384) {
+        if (utmp.readInt32LE(off) === 7
+            && field(off + 8, 32) === tty) {
+          const user = field(off + 44, 32);
+          if (user) return user;
+        }
+      }
+    }
+  } catch (e) { /* fall through to the fallback */ }
+  return "user";
+}
+function __os_user_info() {
+  const h = __next_handle++;
+  __str_handles.set(h, __login_name());
+  return h;
+}
+function __ui_username(self, buf, cap, outLen) {
+  const uname = __str_handles.has(Math.trunc(self))
+    ? __str_handles.get(Math.trunc(self)) : "user";
+  const bytes = __encoder.encode(uname);
+  __store_out(outLen, "u64", bytes.length);
+  if (Math.trunc(cap) < bytes.length) return 1;
+  if (Math.trunc(buf) > 0) __mem.set(bytes, Math.trunc(buf));
+  return 0;
+}
 /* Term/fd/pidfd surfaces (sa_term_*, sa_std_fd_*,
    sa_std_pidfd_*), mirroring the interpreter.  Term handles
    1/2/3 name stdin/stdout/stderr, other handles resolve
@@ -13493,6 +13640,26 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__ee_emit(%s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3))
+       | "fd_open" | "fd_read" -> assign "3"
+       | "fd_close" | "sqlite3_prepare" | "sqlite3_finalize"
+       | "dlclose" -> assign "0"
+       | "signal" -> assign (arg 0)
+       | "sqlite3_step" -> assign "1"
+       | "dlopen" | "dlsym" -> assign "__dl_block()"
+       | "npm_totalmem" -> assign "__npm_totalmem()"
+       | "npm_parallelism" -> assign "__npm_parallelism()"
+       | "npm_isabs" | "npm_ns_isabs" ->
+           assign
+             (Printf.sprintf "__npm_isabs(%s, %s)" (arg 0) (arg 1))
+       | "npm_iseq" | "npm_ns_iseq" ->
+           assign
+             (Printf.sprintf "__npm_iseq(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "os_user_info" -> assign "__os_user_info()"
+       | "ui_username" ->
+           assign
+             (Printf.sprintf "__ui_username(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -13525,7 +13692,10 @@ let call_js ctx dst func args =
                     sa_sync_*/sa_mfind_*/sa_term_*/sa_std_fd_*/\
                     sa_std_pidfd_*/sa_task_*/sa_thread_*/\
                     pthread_spawn*/sa_pthread_join/pthread_drop/\
-                    sa_coop_*/sa_modstate_*/sa_test_*/sa_js_*/ee_*, \
+                    sa_coop_*/sa_modstate_*/sa_test_*/sa_js_*/ee_*/\
+                    fd_open/fd_read/fd_close/signal/sqlite3_*/\
+                    dlopen/dlsym/dlclose/npm_*/os_user_info/\
+                    ui_username, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 

@@ -9451,6 +9451,441 @@ L_N:
     return 1
 |}
 
+let npmpack_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const ABS = utf8:"/etc"
+@const ABS2 = utf8:"/etx"
+@const REL = utf8:"etc"
+@const REL2 = utf8:"etc"
+@const DIF = utf8:"etx"
+@extern fd_open(&path: ptr, len: u64) -> i32
+@extern fd_read(fd: i32, &buf: ptr, cap: u64) -> i32
+@extern fd_close(fd: i32) -> i32
+@extern signal(sig: i64) -> i64
+@extern sqlite3_prepare(&db: ptr, &sql: ptr, len: u64, &out: ptr) -> i32
+@extern sqlite3_step(&stmt: ptr) -> i32
+@extern sqlite3_finalize(&stmt: ptr) -> i32
+@extern dlopen(&path: ptr, flags: i64) -> ptr
+@extern dlsym(handle: ptr, &name: ptr, len: u64) -> ptr
+@extern dlclose(handle: ptr) -> i32
+@extern npm_totalmem() -> i64
+@extern npm_parallelism() -> i64
+@extern npm_isabs(&path: ptr, len: i64) -> i32
+@extern npm_ns_isabs(&path: ptr, len: i64) -> i32
+@extern npm_iseq(&a: ptr, alen: i64, &b: ptr, blen: i64) -> i32
+@extern npm_ns_iseq(&a: ptr, alen: i64, &b: ptr, blen: i64) -> i32
+@extern os_user_info() -> u64
+@extern ui_username(self: u64, &buf: ptr, cap: i64, &out_len: ptr) -> i32
+@extern sa_js_value_release(handle: u64) -> i32
+@extern ee_new() -> u64
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    buf = alloc 64
+    olen = alloc 8
+    slot = alloc 8
+    np = 0 as ptr
+    v = call @fd_open(&ABS, 4)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    v = call @fd_open(&np, 0)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    v = call @fd_read(3, &buf, 16)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    v = call @fd_read(0, &np, 0)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    v = call @fd_close(3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @fd_close(0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @fd_close(-1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @signal(2)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @signal(0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @signal(-9)
+    c = call @chk(v, -9)
+    cnt = add cnt, c
+    !c
+    v = call @signal(1234567890123)
+    c = call @chk(v, 1234567890123)
+    cnt = add cnt, c
+    !c
+    v = call @sqlite3_prepare(&np, &ABS, 4, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sqlite3_step(&np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sqlite3_step(&slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sqlite3_finalize(&np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+
+    p1 = call @dlopen(&ABS, 1)
+    e = eq p1, np
+    c = call @chk(e, 0)
+    cnt = add cnt, c
+    !c
+    !e
+    v = load p1+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store p1+0, 42 as i64
+    v = load p1+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    p2 = call @dlopen(&np, 0)
+    e = eq p1, p2
+    c = call @chk(e, 0)
+    cnt = add cnt, c
+    !c
+    !e
+    v = load p2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    p3 = call @dlsym(p1, &REL, 3)
+    e = eq p3, p1
+    c = call @chk(e, 0)
+    cnt = add cnt, c
+    !c
+    !e
+    e = eq p3, p2
+    c = call @chk(e, 0)
+    cnt = add cnt, c
+    !c
+    !e
+    v = load p3+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @dlclose(p1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @dlclose(&np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @dlclose(p3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+
+    tm1 = call @npm_totalmem()
+    e = gt tm1, 1000000000
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    tm2 = call @npm_totalmem()
+    e = eq tm1, tm2
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    par1 = call @npm_parallelism()
+    e = gt par1, 0
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    e = lt par1, 100000
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    par2 = call @npm_parallelism()
+    e = eq par1, par2
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    v = call @npm_isabs(&ABS, 4)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @npm_isabs(&REL, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @npm_isabs(&ABS, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @npm_isabs(&ABS, 1)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @npm_isabs(&REL, -1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @npm_isabs(&np, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @npm_isabs(&np, -5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @npm_ns_isabs(&ABS, 4)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @npm_ns_isabs(&REL, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @npm_ns_isabs(&ABS, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @npm_iseq(&REL, 3, &REL2, 3)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @npm_iseq(&REL, 3, &DIF, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @npm_iseq(&REL, 3, &REL, 2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @npm_iseq(&REL, 2, &REL2, 2)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @npm_iseq(&np, 0, &np, 0)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @npm_iseq(&REL, -3, &DIF, -3)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @npm_iseq(&REL, -3, &REL, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @npm_ns_iseq(&ABS, 4, &ABS, 4)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @npm_ns_iseq(&ABS, 4, &REL, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @npm_iseq(&ABS, 4, &ABS2, 4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+
+    h1 = call @os_user_info()
+    c = call @chk(h1, 100000)
+    cnt = add cnt, c
+    !c
+    h2 = call @os_user_info()
+    c = call @chk(h2, 100001)
+    cnt = add cnt, c
+    !c
+    store olen+0, -7 as i64
+    st = call @ui_username(h1, &buf, 64, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    ulen = load olen+0 as i64
+    e = gt ulen, 0
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    e = lt ulen, 64
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    v = load buf+0 as u8
+    e = gt v, 0
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    st = call @ui_username(h1, &buf, ulen, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    e = eq v, ulen
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    capm = sub ulen, 1
+    st = call @ui_username(h1, &buf, capm, &olen)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    e = eq v, ulen
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    st = call @ui_username(h1, &buf, 0, &olen)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @ui_username(h1, &buf, -1, &olen)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @ui_username(424242, &buf, 64, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 114)
+    cnt = add cnt, c
+    !c
+    st = call @ui_username(424242, &buf, 4, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @ui_username(424242, &buf, 3, &olen)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    st = call @ui_username(424242, &np, 64, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    st = call @ui_username(424242, &np, 3, &olen)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_value_release(h1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @ui_username(h1, &buf, 64, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    ee = call @ee_new()
+    c = call @chk(ee, 100002)
+    cnt = add cnt, c
+    !c
+    st = call @ui_username(ee, &buf, 0, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !ee
+    !h2
+    !h1
+    !capm
+    !ulen
+    !par2
+    !par1
+    !tm2
+    !tm1
+    !p3
+    !p2
+    !p1
+    !np
+    !slot
+    !olen
+    !buf
+    !v
+    !st
+    ok = eq cnt, 81
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let httpasync_src = "@const URL = utf8:\"http://127.0.0.1:9/x\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_req_new(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32\n@extern sa_http_client_req_send_async(req: ptr, &out_op: ptr) -> u32\n@extern sa_http_client_async_poll(op: ptr, &out_ready: ptr) -> u32\n@extern sa_http_client_async_take_response(op: ptr, &out_resp: ptr) -> u32\n@extern sa_http_client_async_free(op: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    oslot = alloc 8\n    rslot = alloc 8\n    ready = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new(client, 1, &URL, 20, &qslot)\n    req = load qslot+0 as i64\n    r = call @sa_http_client_req_send_async(req, &oslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    op = load oslot+0 as i64\n    big = gt op, 0\n    c = call @chk(big, 1)\n    cnt = add cnt, c\n    !c\n    !big\n    r = call @sa_http_client_async_poll(op, &ready)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load ready+0 as u8\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_take_response(op, &rslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_free(op)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_poll(op, &ready)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_send_async(0, &oslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    !oslot\n    !rslot\n    !ready\n    done = eq cnt, 8\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpjoined_src = "@const TARGET = utf8:\"http://127.0.0.1:18099/v1\"\n@const PATH = utf8:\"v1/chat\"\n@const KEY = utf8:\"sk-test\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_req_new_joined(client: ptr, method: u8, &target: ptr, target_len: u64, &path: ptr, path_len: u64, preserve_base_path: u8, &out_req: ptr) -> u32\n@extern sa_http_client_req_add_openai_auth(req: ptr, &key: ptr, key_len: u64) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new_joined(client, 1, &TARGET, 25, &PATH, 7, 1, &qslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    req = load qslot+0 as i64\n    big = gt req, 0\n    c = call @chk(big, 1)\n    cnt = add cnt, c\n    !c\n    !big\n    r = call @sa_http_client_req_add_openai_auth(req, &KEY, 7)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_add_openai_auth(req, &KEY, 0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_new_joined(0, 1, &TARGET, 25, &PATH, 7, 0, &qslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_add_openai_auth(0, &KEY, 7)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    done = eq cnt, 7\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpfetch_src = "@const URL_BAD = utf8:\"ftp://127.0.0.1/x\"\n@const URL_CLOSED = utf8:\"http://127.0.0.1:9/x\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_fetch_bytes(&url: ptr, url_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_http_client_resp_header_count(resp: ptr) -> u64\n@extern sa_http_client_resp_header_at(resp: ptr, index: u64, &out_name: ptr, &out_name_len: ptr, &out_val: ptr, &out_val_len: ptr) -> u32\n@extern sa_http_client_resp_body_slice(resp: ptr, &out_body: ptr, &out_len: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    buf = alloc 256\n    olen = alloc 8\n    nslot = alloc 8\n    nlslot = alloc 8\n    vslot = alloc 8\n    vlslot = alloc 8\n    r = call @sa_http_fetch_bytes(&URL_BAD, 17, &buf, 256, &olen)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_fetch_bytes(&URL_CLOSED, 19, &buf, 256, &olen)\n    c = call @chk(r, 6)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    n = call @sa_http_client_resp_header_count(0)\n    c = call @chk(n, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_resp_header_at(0, 0, &nslot, &nlslot, &vslot, &vlslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_resp_body_slice(0, &nslot, &nlslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !buf\n    !olen\n    !nslot\n    !nlslot\n    !vslot\n    !vlslot\n    done = eq cnt, 6\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
@@ -41492,6 +41927,21 @@ L_N:\n\
            cells are stored before reading (uninitialized
            in the interpreter, zeroed in js); exact *)
         ("threadpack", threadpack_src);
+        (* npm/os/ui/dl/fd/sqlite/signal canned pack: fd and
+           sqlite constants, signal identity, dlopen/dlsym
+           fresh zeroed blocks, npm_totalmem/parallelism
+           shape-only (positive, stable; both sides read
+           /proc), isabs first-byte only with non-positive
+           lengths 0, iseq unequal lengths unread and equal
+           negative lengths equal, os_user_info handles from
+           the shared counter, ui_username length stored
+           before the cap check, cap below length 1, null
+           buffer copy skipped, unknown/released handles
+           "user", ee handle reading as the empty string;
+           the known-handle username bytes are shape-only
+           (getlogin is environment-dependent), exact
+           otherwise *)
+        ("npmpack", npmpack_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
@@ -46356,6 +46806,36 @@ L_N:\n\
          (Printf.sprintf "codes=%d,%d,%d,%d" c1 c2 c3 c4)
      with Emit_js.Emit_error msg ->
        report "js threadpack panics" false ("emit: " ^ msg));
+    (* a null pointer with a positive length throws in
+       npm_isabs/npm_iseq, and a null ui_username out slot
+       throws, like the interpreter's expected-pointer /
+       store-to-non-pointer errors *)
+    (try
+       let hdr =
+         "@extern npm_isabs(&path: ptr, len: i64) -> i32\n\
+          @extern npm_iseq(&a: ptr, alen: i64, &b: ptr, blen: i64) -> i32\n\
+          @extern ui_username(self: u64, &buf: ptr, cap: i64, &out_len: ptr) -> i32\n\
+          @const REL = utf8:\"etc\"\n"
+       in
+       let isabs_src =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    np = 0 as ptr\n    st = call @npm_isabs(&np, 1)\n    !st\n    !np\n    return 0\n"
+       in
+       let iseq_src =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    np = 0 as ptr\n    st = call @npm_iseq(&np, 3, &REL, 3)\n    !st\n    !np\n    return 0\n"
+       in
+       let ui_src =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    buf = alloc 64\n    np = 0 as ptr\n    st = call @ui_username(424242, &buf, 64, &np)\n    !st\n    !np\n    !buf\n    return 0\n"
+       in
+       let (c1, _) = run_node "npmisabsnull" isabs_src `Esm in
+       let (c2, _) = run_node "npmiseqnull" iseq_src `Esm in
+       let (c3, _) = run_node "uinull" ui_src `Esm in
+       report "js npmpack panics" (c1 <> 0 && c2 <> 0 && c3 <> 0)
+         (Printf.sprintf "codes=%d,%d,%d" c1 c2 c3)
+     with Emit_js.Emit_error msg ->
+       report "js npmpack panics" false ("emit: " ^ msg));
     (* unknown extern fails loudly at run time, never silently *)
     (try
        let src =
