@@ -1367,7 +1367,7 @@ let emit_wasm (m : module_) : string =
   section out 6 sec;
   (* export section *)
   let sec = Buffer.create 256 in
-  let exports = ref [ ("memory", 0x02, 0) ] in
+  let exports = ref [ ("memory", 0x02, 0); ("heap", 0x03, 0) ] in
   List.iter
     (fun s ->
        if s.fname = "main" || s.fkind = Exported then

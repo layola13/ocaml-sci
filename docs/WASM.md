@@ -1,4 +1,4 @@
-# WASM 后端（xiaohuoche-wasm 分支，单元 1-3）
+# WASM 后端（xiaohuoche-wasm 分支，单元 1-4）
 
 `sa build-wasm prog.sa -o prog.wasm` 直接把 SA IR 发射为
 WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
@@ -18,7 +18,12 @@ WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
   （sa_print_bytes/sys_print/sa_std_println）、sa_time_unix_*/
   instant_ns/sleep_*、sa_env_has/set_var/remove_var（interp
   返回码）、sa_modstate_get/set_u64、sa_math_*（f64）；未提供
-  的 extern 调用时响亮抛错。fallible 导出返回 [status,payload]，
+  的 extern 调用时响亮抛错。argv：sys_argc/sys_argv
+  （argv[0]=wasm 路径，`--` 后为程序参数，NUL 结尾）。fs 标量
+  子集：sa_fs_read_file/read_to_string（fallible [status,handle]，
+  interp 错误码 ENOENT=3 等）、read_buffer_data/len/free、
+  sa_fs_write_file。宿主分配（argv/fs 缓冲）grow 内存后把导出
+  的 heap global 推过该区，程序 alloc 不覆盖。fallible 导出返回 [status,payload]，
   宿主退出码 = status 非零取 status 否则 payload。
 
 ## 内存与控制流
@@ -64,7 +69,7 @@ memset（memory.copy/fill）。
 ```bash
 dune build -j 2
 ./_build/default/test/test_wasm.exe          # 结构测试 14 项
-for e in hello fib vtable loop_mem host_text try_release; do
+for e in hello fib vtable loop_mem host_text try_release argv_fs; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
 done
