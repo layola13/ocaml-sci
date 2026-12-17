@@ -24045,10 +24045,13 @@ let test_emit_c () =
      n=wA e=AQAB -> r=0 out_len=31; aes-gcm zero key/nonce empty
      -> r=0 out_len=16; ed25519 seed 00..1f -> r=0 pk[0]=0x03;
      x509 garbage cert -> r=1 out_len untouched; unicode NFC
-     e+U+0301 -> needed=2).  Generated C weak-stubs every B name:
-     r=-1 and out slots untouched (slot preset 77, sum 76;
-     unicode i64 sentinel -1).  Inventory and expansion order
-     in RESULT-ruili-c-stub-b-20261217.md; no expansion here. *)
+     e+U+0301 -> needed=2).  Generated C weak-stubs the B names
+     not yet expanded: r=-1 and out slots untouched (slot preset
+     77, sum 76; unicode i64 sentinel -1).  The DER family
+     (rsa jwk, x509 cn pins below) expanded into core under
+     muse 60335 and now pins interpreter values (r=0 out_len=31;
+     r=1 out_len untouched, sum 78).  Inventory and expansion
+     order in RESULT-ruili-c-stub-b-20261217.md. *)
   run_case "stub_b_ecdsa_verify" (prelude ^ {|@extern sa_ecdsa_p256_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32
 @const PK = utf8:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 @const SIG = utf8:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
@@ -24098,7 +24101,7 @@ L_N:
     !ok
     return 1
 |}) 0 "ok\n";
-  run_case "stub_b_rsa_jwk_to_spki" (prelude ^ {|@extern sa_rsa_jwk_to_spki(&n: ptr, n_len: u64, &e: ptr, e_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+  run_case "core_der_rsa_jwk_pin" (prelude ^ {|@extern sa_rsa_jwk_to_spki(&n: ptr, n_len: u64, &e: ptr, e_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
 @const NB = utf8:"wA"
 @const EB = utf8:"AQAB"
 @main() -> i32:
@@ -24109,7 +24112,7 @@ L_E:
     r = call @sa_rsa_jwk_to_spki(&NB, 2, &EB, 4, &out, 64, &slot)
     v = load slot+0 as u64
     s = add r, v
-    ok = eq s, 76
+    ok = eq s, 31
     !r
     !v
     !s
@@ -24174,7 +24177,7 @@ L_N:
     !ok
     return 1
 |}) 0 "ok\n";
-  run_case "stub_b_x509_subject_cn" (prelude ^ {|@extern sa_x509_subject_cn(&cert: ptr, cert_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+  run_case "core_der_x509_cn_pin" (prelude ^ {|@extern sa_x509_subject_cn(&cert: ptr, cert_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
 @const CERT = utf8:"\x30\x03\x02\x01\x05"
 @main() -> i32:
 L_E:
@@ -24184,7 +24187,7 @@ L_E:
     r = call @sa_x509_subject_cn(&CERT, 5, &out, 64, &slot)
     v = load slot+0 as u64
     s = add r, v
-    ok = eq s, 76
+    ok = eq s, 78
     !r
     !v
     !s
@@ -26639,6 +26642,555 @@ L_N:
     return 1
 |}) 0 {|ok
 |};
+  (* B-class DER family expansion (muse 60335, order 1): the nine
+     DER parse/convert names mirror lib/interp.ml in core.
+     Sources hand-verified against the interpreter (sa run ok)
+     before landing here: ecdsa/ed25519 spki + pkcs8 seed
+     (uncompressed/compressed points, bad point/curve/OID,
+     truncated, out untouched on failure), rsa jwk<->spki
+     (small/big roundtrip, cap 9 with out_len written, '=' pad
+     and bad DER rejected with out_len untouched), x509
+     spki/subject/cn/public_key (cap/algo write order, no-CN
+     returns 3 with out_len 0, bad CN tag and unknown algo
+     rejected, truncated cert leaves out_len untouched). *)
+  run_case "core_der_spki" (prelude ^ {|@const UNCOMP = hex:\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00\x04\x6b\x17\xd1\xf2\xe1\x2c\x42\x47\xf8\xbc\xe6\xe5\x63\xa4\x40\xf2\x77\x03\x7d\x81\x2d\xeb\x33\xa0\xf4\xa1\x39\x45\xd8\x98\xc2\x96\x4f\xe3\x42\xe2\xfe\x1a\x7f\x9b\x8e\xe7\xeb\x4a\x7c\x0f\x9e\x16\x2b\xce\x33\x57\x6b\x31\x5e\xce\xcb\xb6\x40\x68\x37\xbf\x51\xf5
+@const COMP = hex:\x30\x39\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x22\x00\x03\x6b\x17\xd1\xf2\xe1\x2c\x42\x47\xf8\xbc\xe6\xe5\x63\xa4\x40\xf2\x77\x03\x7d\x81\x2d\xeb\x33\xa0\xf4\xa1\x39\x45\xd8\x98\xc2\x96
+@const COMPEVEN = hex:\x30\x39\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x22\x00\x02\x6b\x17\xd1\xf2\xe1\x2c\x42\x47\xf8\xbc\xe6\xe5\x63\xa4\x40\xf2\x77\x03\x7d\x81\x2d\xeb\x33\xa0\xf4\xa1\x39\x45\xd8\x98\xc2\x96
+@const BADPT = hex:\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01
+@const BADCURVE = hex:\x30\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x22\x03\x42\x00\x04\x6b\x17\xd1\xf2\xe1\x2c\x42\x47\xf8\xbc\xe6\xe5\x63\xa4\x40\xf2\x77\x03\x7d\x81\x2d\xeb\x33\xa0\xf4\xa1\x39\x45\xd8\x98\xc2\x96\x4f\xe3\x42\xe2\xfe\x1a\x7f\x9b\x8e\xe7\xeb\x4a\x7c\x0f\x9e\x16\x2b\xce\x33\x57\x6b\x31\x5e\xce\xcb\xb6\x40\x68\x37\xbf\x51\xf5
+@const SPKI = hex:\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f
+@const SPKIBAD = hex:\x30\x2e\x30\x09\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x03\x21\x00\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f
+@const PKCS8 = hex:\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20\x40\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4a\x4b\x4c\x4d\x4e\x4f\x50\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5a\x5b\x5c\x5d\x5e\x5f
+@const PKCS8BAD = hex:\x30\x2c\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x20\x40\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4a\x4b\x4c\x4d\x4e\x4f\x50\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5a\x5b\x5c\x5d\x5e\x5f
+@extern sa_ecdsa_p256_public_key_from_spki(&der: ptr, der_len: u64, &out_xy: ptr) -> i32
+@extern sa_ed25519_public_key_from_spki(&der: ptr, der_len: u64, &out_pk: ptr) -> i32
+@extern sa_ed25519_seed_from_pkcs8(&der: ptr, der_len: u64, &out_seed: ptr) -> i32
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    out = alloc 64
+    r = call @sa_ecdsa_p256_public_key_from_spki(&UNCOMP, 91, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 107)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 150)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 32, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 245)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_public_key_from_spki(&COMP, 59, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 107)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 32, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 245)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_public_key_from_spki(&COMPEVEN, 59, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 10)
+    cnt = add cnt, c
+    !c
+    store out+0, 77 as u8
+    r = call @sa_ecdsa_p256_public_key_from_spki(&BADPT, 91, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_public_key_from_spki(&BADCURVE, 88, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_public_key_from_spki(&UNCOMP, 90, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_public_key_from_spki(&UNCOMP, 0, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_public_key_from_spki(&SPKI, 44, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 63)
+    cnt = add cnt, c
+    !c
+    store out+0, 77 as u8
+    r = call @sa_ed25519_public_key_from_spki(&SPKIBAD, 48, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_public_key_from_spki(&SPKI, 43, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_seed_from_pkcs8(&PKCS8, 48, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 64)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 95)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ed25519_seed_from_pkcs8(&PKCS8BAD, 46, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !out
+    done = eq cnt, 26
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_der_rsa_jwk" (prelude ^ {|@const N_SMALL = utf8:"DKE"
+@const E_SMALL = utf8:"EQ"
+@const N_PAD = utf8:"DKE="
+@const E_BIG = utf8:"AQAB"
+@const N_BIG = utf8:"gBEREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREQ"
+@const PKCS1_SMALL = hex:\x30\x07\x02\x02\x0c\xa1\x02\x01\x11
+@const BAD_DER = hex:\x30\x02\x02\x01
+@const N_ONE = utf8:"A"
+@extern sa_rsa_jwk_to_spki(&n: ptr, n_len: u64, &e: ptr, e_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_rsa_spki_to_jwk(&der: ptr, der_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    out = alloc 512
+    back = alloc 512
+    olen = alloc 8
+    r = call @sa_rsa_jwk_to_spki(&N_SMALL, 3, &E_SMALL, 2, &out, 512, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 29)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 17, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 24, 12)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 25, 161)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 28, 17)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_spki_to_jwk(&out, 29, &back, 512, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&back, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&back, 18, 68)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&back, 19, 75)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&back, 28, 69)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&back, 31, 125)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_spki_to_jwk(&PKCS1_SMALL, 9, &back, 512, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&back, 18, 68)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_spki_to_jwk(&PKCS1_SMALL, 9, &back, 4, &olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_jwk_to_spki(&N_BIG, 342, &E_BIG, 4, &out, 512, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 294)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 130)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 32, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 33, 128)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 34, 17)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_jwk_to_spki(&N_BIG, 342, &E_BIG, 4, &out, 10, &olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 294)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_spki_to_jwk(&out, 294, &back, 512, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 373)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&back, 18, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&back, 372, 125)
+    cnt = add cnt, c
+    !c
+    store olen+0, 77 as u64
+    r = call @sa_rsa_jwk_to_spki(&N_PAD, 4, &E_SMALL, 2, &out, 512, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_jwk_to_spki(&N_ONE, 1, &E_SMALL, 2, &out, 512, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_jwk_to_spki(&N_SMALL, 0, &E_SMALL, 2, &out, 512, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_spki_to_jwk(&BAD_DER, 4, &back, 512, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !out
+    !back
+    !olen
+    done = eq cnt, 38
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_der_x509" (prelude ^ {|@const CERT = hex:\x30\x81\xe0\x30\x81\xcb\xa0\x03\x02\x01\x02\x02\x01\x01\x30\x0b\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x30\x11\x31\x0f\x30\x0d\x06\x03\x55\x04\x03\x0c\x06\x69\x73\x73\x75\x65\x72\x30\x20\x17\x0d\x32\x35\x30\x31\x30\x31\x30\x30\x30\x30\x30\x30\x5a\x18\x0f\x32\x30\x33\x35\x30\x31\x30\x31\x30\x30\x30\x30\x30\x30\x5a\x30\x24\x31\x0c\x30\x0a\x06\x03\x55\x04\x0a\x0c\x03\x6f\x72\x67\x31\x14\x30\x12\x06\x03\x55\x04\x03\x0c\x0b\x65\x78\x61\x6d\x70\x6c\x65\x2e\x63\x6f\x6d\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00\x04\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f\x40\x30\x0b\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x03\x03\x00\xaa\xbb
+@const NOCN = hex:\x30\x55\x30\x49\x02\x01\x01\x30\x04\x06\x02\x2a\x03\x30\x00\x30\x00\x30\x0e\x31\x0c\x30\x0a\x06\x03\x55\x04\x0a\x0c\x03\x6f\x72\x67\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f\x30\x04\x06\x02\x2a\x03\x03\x02\x00\xaa
+@const BADCN = hex:\x30\x52\x30\x46\x02\x01\x01\x30\x04\x06\x02\x2a\x03\x30\x00\x30\x00\x30\x0b\x31\x09\x30\x07\x06\x03\x55\x04\x03\x05\x00\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f\x30\x04\x06\x02\x2a\x03\x03\x02\x00\xaa
+@const UNK = hex:\x30\x34\x30\x28\x02\x01\x01\x30\x04\x06\x02\x2a\x03\x30\x00\x30\x00\x30\x0c\x31\x0a\x30\x08\x06\x03\x55\x04\x03\x0c\x01\x78\x30\x0b\x30\x04\x06\x02\x2a\x03\x03\x03\x00\x01\x02\x30\x04\x06\x02\x2a\x03\x03\x02\x00\xaa
+@const RSACERT = hex:\x30\x3d\x30\x31\x02\x01\x01\x30\x04\x06\x02\x2a\x03\x30\x00\x30\x00\x30\x0c\x31\x0a\x30\x08\x06\x03\x55\x04\x03\x0c\x01\x72\x30\x14\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01\x05\x00\x03\x03\x00\x30\x00\x30\x04\x06\x02\x2a\x03\x03\x02\x00\xaa
+@extern sa_x509_spki(&cert: ptr, cert_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_x509_subject(&cert: ptr, cert_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_x509_subject_cn(&cert: ptr, cert_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_x509_public_key(&cert: ptr, cert_len: u64, &out: ptr, cap: u64, &out_len: ptr, &out_algo: ptr) -> i32
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    out = alloc 512
+    olen = alloc 8
+    algo = alloc 8
+    r = call @sa_x509_spki(&CERT, 227, &out, 512, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 48)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_spki(&CERT, 227, &out, 4, &olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 91)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_subject(&CERT, 227, &out, 512, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 38)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_subject_cn(&CERT, 227, &out, 512, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 10, 109)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_subject_cn(&CERT, 227, &out, 4, &olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_public_key(&CERT, 227, &out, 512, &olen, &algo)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    v = load algo+0 as i32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 64, 64)
+    cnt = add cnt, c
+    !c
+    store algo+0, 77 as u64
+    r = call @sa_x509_public_key(&CERT, 227, &out, 4, &olen, &algo)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    v = load algo+0 as i32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    store olen+0, 77 as u64
+    r = call @sa_x509_spki(&CERT, 10, &out, 512, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_subject_cn(&CERT, 10, &out, 512, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_subject_cn(&NOCN, 87, &out, 512, &olen)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_public_key(&NOCN, 87, &out, 512, &olen, &algo)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    v = load algo+0 as i32
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 32)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_subject_cn(&BADCN, 84, &out, 512, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_public_key(&UNK, 54, &out, 512, &olen, &algo)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_spki(&UNK, 54, &out, 512, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_public_key(&RSACERT, 63, &out, 512, &olen, &algo)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load algo+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 48)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_subject_cn(&RSACERT, 63, &out, 512, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 114)
+    cnt = add cnt, c
+    !c
+    !out
+    !olen
+    !algo
+    done = eq cnt, 43
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* core linkage inventory: core definitions must be weak on
      GNU/Clang so a linked sa_std runtime strong symbol overrides
      them (standalone linking keeps the inline interpreter
