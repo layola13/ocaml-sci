@@ -59467,7 +59467,7 @@ L_E:
     r = call @sa_http_client_new(0, &slot)
     v = load slot+0 as u64
     s = add r, v
-    ok = eq s, 77
+    ok = eq s, 100000
     !r
     !v
     !s
@@ -86945,6 +86945,4037 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* http_client whole-family expansion (IO backbone last
+     segment): 62 names core-mirrored over the shared
+     next_handle counter (base 100000) with client/req/resp/
+     async/ws/sse/reader tables; synchronous async model;
+     https/wss fail exactly as the interpreter plain-http
+     parser / TLS handshake against a plain server (tls
+     strong-symbol surface).  Differential vs interpreter
+     against a python loopback server spawned by the probe:
+     core_http_client, core_http_client_ws,
+     core_http_client_sse. *)
+  run_case "core_http_client" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const SRV = utf8:"\nimport socket, sys, os, hashlib, base64, struct, threading\nport = int(sys.argv[1]); unix_path = sys.argv[2]; ready = sys.argv[3]\nretry = [0]\ndef read_req(c):\n    data = b\"\"\n    while b\"\\r\\n\\r\\n\" not in data:\n        chunk = c.recv(8192)\n        if not chunk: return None\n        data += chunk\n        if data[:1] == b\"\\x16\": return None\n    head, rest = data.split(b\"\\r\\n\\r\\n\", 1)\n    lines = head.decode(\"latin1\").split(\"\\r\\n\")\n    method, target = lines[0].split(\" \")[0], lines[0].split(\" \")[1]\n    hdrs = {}\n    for ln in lines[1:]:\n        if \":\" in ln:\n            k, v = ln.split(\":\", 1); hdrs[k.strip().lower()] = v.strip()\n    clen = int(hdrs.get(\"content-length\", \"0\") or \"0\")\n    body = rest\n    while len(body) < clen:\n        chunk = c.recv(8192)\n        if not chunk: break\n        body += chunk\n    return method, target, hdrs, body[:clen]\ndef send(c, status, reason, hdrs, body):\n    h = \"HTTP/1.1 %d %s\\r\\n\" % (status, reason)\n    for k, v in hdrs: h += \"%s: %s\\r\\n\" % (k, v)\n    c.sendall(h.encode() + b\"\\r\\n\" + body)\ndef recvn(c, n):\n    data = b\"\"\n    while len(data) < n:\n        chunk = c.recv(n - len(data))\n        if not chunk: break\n        data += chunk\n    return data\ndef ws_frame(c):\n    hdr = recvn(c, 2)\n    if len(hdr) < 2: return None, None\n    b0, b1 = hdr[0], hdr[1]\n    op = b0 & 15; ln = b1 & 127\n    if ln == 126: ln = struct.unpack(\">H\", recvn(c, 2))[0]\n    elif ln == 127: ln = struct.unpack(\">Q\", recvn(c, 8))[0]\n    mask = recvn(c, 4) if b1 & 128 else b\"\\0\\0\\0\\0\"\n    payload = recvn(c, ln)\n    payload = bytes(payload[i] ^ mask[i % 4] for i in range(len(payload)))\n    return op, payload\ndef ws_send(c, op, payload, fin=1):\n    ln = len(payload)\n    hdr = bytes([(fin << 7) | op])\n    if ln < 126: hdr += bytes([ln])\n    elif ln <= 65535: hdr += bytes([126]) + struct.pack(\">H\", ln)\n    else: hdr += bytes([127]) + struct.pack(\">Q\", ln)\n    c.sendall(hdr + payload)\ndef handle(c):\n    try:\n        req = read_req(c)\n        if req is None: return\n        method, target, hdrs, body = req\n        path = target.split(\"?\")[0]\n        if path.endswith(\"/ws\"):\n            key = hdrs.get(\"sec-websocket-key\", \"\")\n            accept = base64.b64encode(hashlib.sha1((key + \"258EAFA5-E914-47DA-95CA-C5AB0DC85B11\").encode()).digest()).decode()\n            c.sendall((\"HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: %s\\r\\n\\r\\n\" % accept).encode())\n            ws_send(c, 9, b\"pp\")\n            ws_send(c, 1, b\"ab\", fin=0)\n            ws_send(c, 0, b\"cd\", fin=1)\n            while True:\n                op, payload = ws_frame(c)\n                if op is None: return\n                if op == 10: continue\n                if op == 9: ws_send(c, 10, payload)\n                elif op == 8:\n                    ws_send(c, 8, payload); return\n                elif op == 1: ws_send(c, 1, b\"pong:\" + payload)\n                elif op == 2: ws_send(c, 2, payload)\n            return\n        if path.endswith(\"/hello\"):\n            send(c, 200, \"OK\", [(\"X-A\", \"b\"), (\"Content-Type\", \"text/plain\"), (\"Content-Length\", \"5\")], b\"hello\")\n        elif path.endswith(\"/echo\"):\n            parts = [method, target, body.decode(\"latin1\"),\n                     hdrs.get(\"x-test\", \"-\"), hdrs.get(\"authorization\", \"-\"),\n                     hdrs.get(\"x-api-key\", \"-\"), hdrs.get(\"proxy-authorization\", \"-\"),\n                     hdrs.get(\"host\", \"-\"), hdrs.get(\"content-length\", \"-\")]\n            b = \"|\".join(parts).encode()\n            send(c, 200, \"OK\", [(\"Content-Length\", str(len(b)))], b)\n        elif path.endswith(\"/chunked\"):\n            c.sendall(b\"HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n3\\r\\nabc\\r\\n3\\r\\ndef\\r\\n0\\r\\n\\r\\n\")\n        elif path.endswith(\"/close\"):\n            c.sendall(b\"HTTP/1.1 200 OK\\r\\nX-A: b\\r\\n\\r\\nclosebody\")\n        elif path.endswith(\"/nf\"):\n            send(c, 404, \"Not Found\", [(\"Content-Length\", \"2\")], b\"nf\")\n        elif path.endswith(\"/big\"):\n            send(c, 200, \"OK\", [(\"Content-Length\", \"100\")], b\"x\" * 100)\n        elif path.endswith(\"/retry\"):\n            retry[0] += 1\n            if retry[0] == 1:\n                send(c, 500, \"Internal Server Error\", [(\"Content-Length\", \"2\")], b\"e1\")\n            else:\n                send(c, 200, \"OK\", [(\"Content-Length\", \"3\")], b\"ok2\")\n        elif path.endswith(\"/sse0\"):\n            b = b'data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}\\n\\ndata: {\"type\":\"response.completed\"}\\n\\n'\n            send(c, 200, \"OK\", [(\"Content-Type\", \"text/event-stream\"), (\"Content-Length\", str(len(b)))], b)\n        elif path.endswith(\"/sse2\"):\n            b = b'data: {\"type\":\"response.reasoning_text.delta\",\"delta\":\"Rz\"}\\n\\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Ex\"}\\n\\ndata: {\"type\":\"response.completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}\\n\\n'\n            send(c, 200, \"OK\", [(\"Content-Type\", \"text/event-stream\"), (\"Content-Length\", str(len(b)))], b)\n        elif path.endswith(\"/sse1\"):\n            b = b'data: {\"choices\":[{\"delta\":{\"content\":\"Yo\",\"reasoning\":\"Rr\",\"tool_calls\":[{\"index\":0,\"id\":\"call1\",\"function\":{\"name\":\"fn1\",\"arguments\":\"{\\\\\"a\\\\\":1}\"}}]}}]}\\n\\ndata: [DONE]\\n\\n'\n            send(c, 200, \"OK\", [(\"Content-Type\", \"text/event-stream\"), (\"Content-Length\", str(len(b)))], b)\n        elif path.endswith(\"/wsbad\"):\n            send(c, 200, \"OK\", [(\"Content-Length\", \"2\")], b\"no\")\n        else:\n            send(c, 200, \"OK\", [(\"Content-Length\", \"2\")], b\"ok\")\n    except Exception:\n        pass\n    finally:\n        try: c.close()\n        except Exception: pass\ndef serve(sock):\n    while True:\n        try: c, _ = sock.accept()\n        except Exception: return\n        threading.Thread(target=handle, args=(c,), daemon=True).start()\nls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\nls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\nls.bind((\"127.0.0.1\", port)); ls.listen(16)\nif unix_path != \"-\":\n    try: os.unlink(unix_path)\n    except Exception: pass\n    us = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n    us.bind(unix_path); us.listen(16)\n    threading.Thread(target=serve, args=(us,), daemon=True).start()\nopen(ready, \"w\").write(\"ready\")\nserve(ls)\n"
+@const SRVPATH = utf8:"sa_c_hc_srv.py"
+@const READY = utf8:"sa_c_hc_ready.txt"
+@const PY = utf8:"python3"
+@const PORTS = utf8:"39421"
+@const UNIXP = utf8:"-"
+@const K7 = utf8:"{}"
+@const K8 = utf8:"{\"preset\":\"chrome\",\"grease\":true}"
+@const K9 = utf8:"{\"unknown_key\":1}"
+@const K10 = utf8:"[1,2]"
+@const K11 = utf8:"{bad json"
+@const K12 = utf8:"ftp://127.0.0.1:39421"
+@const K13 = utf8:"http://"
+@const K14 = utf8:"127.0.0.1:39421"
+@const K15 = utf8:"{\"sni\":\"x\"}"
+@const K16 = utf8:"http://user:pass@127.0.0.1:39421"
+@const K17 = utf8:"{\"nope\":1}"
+@const K18 = utf8:"/no_such_ca_xyz.pem"
+@const K19 = utf8:"http://127.0.0.1:39421/hello"
+@const K20 = utf8:"x-a"
+@const K21 = utf8:"X-Miss"
+@const K22 = utf8:"http://127.0.0.1:39421/echo"
+@const K23 = utf8:"X-Test"
+@const K24 = utf8:"v1"
+@const K25 = utf8:"key123"
+@const K26 = utf8:"BOD"
+@const K27 = utf8:"http://127.0.0.1:39421/v1"
+@const K28 = utf8:"v1/echo"
+@const K29 = utf8:"/hello"
+@const K30 = utf8:"http://127.0.0.1:39421/chunked"
+@const K31 = utf8:"Bad Name"
+@const K32 = utf8:"x"
+@const K33 = utf8:"X-Ok"
+@const K34 = utf8:"a\nb"
+@const K35 = utf8:"fine"
+@const K36 = utf8:"https://127.0.0.1:39421/hello"
+@const K37 = utf8:"http://127.0.0.1:39429/hello"
+@const K38 = utf8:"ftp://127.0.0.1/hello"
+@const K39 = utf8:"http://127.0.0.1:39421/retry"
+@const K40 = utf8:"http://127.0.0.1:39421/close"
+@const K41 = utf8:"http://127.0.0.1:39421/nf"
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i32
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i32
+@extern sa_std_fs_exists(p: ptr, plen: u64) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_http_client_new(use_tls: u8, out: ptr) -> i32
+@extern sa_http_client_new_v2(use_tls: u8, ca: ptr, ca_len: u64, out: ptr) -> i32
+@extern sa_http_client_new_with_profile(use_tls: u8, p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_http_client_new_with_proxy(use_tls: u8, p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_http_client_new_with_profile_proxy(use_tls: u8, p: ptr, plen: u64, x: ptr, xlen: u64, out: ptr) -> i32
+@extern sa_http_client_free(h: u64) -> i32
+@extern sa_http_client_req_new(c: u64, m: i64, u: ptr, ulen: u64, out: ptr) -> i32
+@extern sa_http_client_req_new_v2(c: u64, m: i64, u: ptr, ulen: u64, out: ptr) -> i32
+@extern sa_http_client_req_new_joined(c: u64, m: i64, t: ptr, tlen: u64, p: ptr, plen: u64, preserve: i64, out: ptr) -> i32
+@extern sa_http_client_req_add_header(h: u64, k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_client_req_add_header_v2(h: u64, k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_client_req_add_openai_auth(h: u64, k: ptr, klen: u64) -> i32
+@extern sa_http_client_req_set_body(h: u64, b: ptr, blen: u64) -> i32
+@extern sa_http_client_req_set_body_v2(h: u64, b: ptr, blen: u64) -> i32
+@extern sa_http_client_req_set_timeout_v2(h: u64, ms: i64) -> i32
+@extern sa_http_client_req_set_max_response_bytes_v2(h: u64, maxb: i64) -> i32
+@extern sa_http_client_req_send(h: u64, out: ptr) -> i32
+@extern sa_http_client_req_send_v2(h: u64, out: ptr) -> i32
+@extern sa_http_client_req_send_async(h: u64, out: ptr) -> i32
+@extern sa_http_client_req_send_async_v2(h: u64, out: ptr) -> i32
+@extern sa_http_client_async_poll(h: u64, out: ptr) -> i32
+@extern sa_http_client_async_poll_v2(h: u64, x: i64, out: ptr) -> i32
+@extern sa_http_client_async_take_response(h: u64, out: ptr) -> i32
+@extern sa_http_client_async_take_response_v2(h: u64, out: ptr) -> i32
+@extern sa_http_client_async_cancel_v2(h: u64) -> i32
+@extern sa_http_client_async_free(h: u64) -> i32
+@extern sa_http_client_async_free_v2(h: u64) -> i32
+@extern sa_http_client_req_free(h: u64) -> i32
+@extern sa_http_client_resp_status(h: u64) -> i64
+@extern sa_http_client_resp_body_len(h: u64) -> i64
+@extern sa_http_client_resp_body_ptr(h: u64) -> ptr
+@extern sa_http_client_resp_body_slice(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_client_resp_body_reader(h: u64, out: ptr) -> i32
+@extern sa_http_client_resp_read_chunk(h: u64, buf: ptr, cap: i64, out: ptr) -> i32
+@extern sa_http_client_body_reader_free(h: u64) -> i32
+@extern sa_http_client_resp_get_header(h: u64, k: ptr, klen: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_client_resp_header_count(h: u64) -> i64
+@extern sa_http_client_resp_header_at(h: u64, idx: i64, outn: ptr, outnl: ptr, outv: ptr, outvl: ptr) -> i32
+@extern sa_http_client_resp_free(h: u64) -> i32
+@extern sa_http_fetch_bytes(u: ptr, ulen: u64, buf: ptr, cap: i64, out: ptr) -> i32
+@extern sa_http_client_websocket_connect(c: u64, u: ptr, ulen: u64, out: ptr) -> i32
+@extern sa_http_client_websocket_connect_v2(c: u64, u: ptr, ulen: u64, x: i64, out: ptr) -> i32
+@extern sa_http_client_websocket_connect_unix_v2(c: u64, p: ptr, plen: u64, u: ptr, ulen: u64, x: i64, out: ptr) -> i32
+@extern sa_http_client_req_websocket_connect_v2(h: u64, x: i64, out: ptr) -> i32
+@extern sa_http_client_req_websocket_connect_unix_v2(h: u64, p: ptr, plen: u64, x: i64, out: ptr) -> i32
+@extern sa_http_websocket_write(h: u64, op: i64, b: ptr, blen: i64) -> i32
+@extern sa_http_websocket_write_v2(h: u64, op: i64, b: ptr, blen: i64, out: ptr) -> i32
+@extern sa_http_websocket_read(h: u64, maxlen: i64, outop: ptr, outp: ptr, outl: ptr) -> i32
+@extern sa_http_websocket_read_v2(h: u64, maxlen: i64, outop: ptr, outp: ptr, outl: ptr) -> i32
+@extern sa_http_websocket_poll_v2(h: u64, interests: i64, timeout: i64, out: ptr) -> i32
+@extern sa_http_websocket_close_v2(h: u64, code: i64, reason: ptr, rlen: i64) -> i32
+@extern sa_http_websocket_free(h: u64) -> i32
+@extern sa_http_websocket_free_v2(h: u64) -> i32
+@extern sa_http_client_sse_post(u: ptr, ulen: u64, b: ptr, blen: u64, k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_http_client_sse_read(h: u64, buf: ptr, cap: i64, out: ptr) -> i32
+@extern sa_http_client_sse_poll(h: u64, out: ptr) -> i32
+@extern sa_http_client_sse_status(h: u64) -> i64
+@extern sa_http_client_sse_free(h: u64) -> i32
+@extern sa_http_client_sse_turn(u: ptr, ulen: u64, b: ptr, blen: u64, k: ptr, klen: u64, mode: i64, outt: ptr, outtl: ptr, outc: ptr, outcl: ptr) -> i32
+@extern sa_http_client_sse_turn_ex(u: ptr, ulen: u64, b: ptr, blen: u64, k: ptr, klen: u64, mode: i64, outt: ptr, outtl: ptr, outc: ptr, outcl: ptr, outu: ptr, outul: ptr, outr: ptr, outrl: ptr) -> i32
+@extern sa_http_client_sse_turn_free(p: ptr) -> i32
+@extern sa_http_client_sse_turn_free_all() -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    z = slt p, 4096
+    br z -> L_Z, L_G
+L_Z:
+    !z
+    !idx
+    !want
+    return 0
+L_G:
+    !z
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@wait_ready(n: i64) -> i64:
+L_E:
+    r = call @sa_std_fs_exists(&READY, 17)
+    ok = eq r, 0
+    !r
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    !n
+    return 1
+L_N:
+    !ok
+    z = eq n, 0
+    br z -> L_Z, L_G
+L_Z:
+    !z
+    !n
+    return 0
+L_G:
+    !z
+    i = 0
+    jmp L_S
+L_S:
+    i = add i, 1
+    more = slt i, 200000
+    br more -> L_S2, L_D
+L_S2:
+    !more
+    jmp L_S
+L_D:
+    !more
+    !i
+    n1 = sub n, 1
+    !n
+    c = call @wait_ready(n1)
+    !n1
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    slot4 = alloc 8
+    buf = alloc 4096
+    argv = alloc 80
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_fs_remove_file(&READY, 17)
+    !r
+    r = call @sa_fs_remove_file(&UNIXP, 1)
+    !r
+    r = call @sa_fs_write_file(&SRVPATH, 14, &SRV, 6180)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store argv+0, &PY as ptr
+    store argv+8, 7 as u64
+    store argv+16, &SRVPATH as ptr
+    store argv+24, 14 as u64
+    store argv+32, &PORTS as ptr
+    store argv+40, 5 as u64
+    store argv+48, &UNIXP as ptr
+    store argv+56, 1 as u64
+    store argv+64, &READY as ptr
+    store argv+72, 17 as u64
+    r = call @sa_std_process_spawn(argv, 5, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    srvh = load slot+0 as u64
+    r = call @wait_ready(500)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_new(0, zp)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_new(0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100000)
+    cnt = add cnt, c
+    !c
+    !v
+    clia = load slot+0 as u64
+    r = call @sa_http_client_new_with_profile(0, &K7, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100001)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_new_with_profile(0, &K8, 33, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100002)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_new_with_profile(0, &K9, 17, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_new_with_profile(0, &K10, 5, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_new_with_profile(0, &K11, 9, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_new_with_profile(0, zp, 2, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_new_with_profile(0, &K7, 0, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_new_with_proxy(0, &K12, 21, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_new_with_proxy(0, &K13, 7, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_new_with_proxy(0, &K14, 15, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100003)
+    cnt = add cnt, c
+    !c
+    !v
+    clipx = load slot+0 as u64
+    r = call @sa_http_client_new_with_profile_proxy(0, &K15, 11, &K16, 32, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100004)
+    cnt = add cnt, c
+    !c
+    !v
+    clipp = load slot+0 as u64
+    r = call @sa_http_client_new_with_profile_proxy(0, &K17, 10, &K16, 32, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_new_v2(0, zp, 0, zp)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_http_client_new_v2(0, &K18, 19, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_new_v2(0, zp, 3, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_new_v2(1, zp, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100005)
+    cnt = add cnt, c
+    !c
+    !v
+    cliv = load slot+0 as u64
+    r = call @sa_http_client_req_new(424242, 1, &K19, 28, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new(clia, 0, &K19, 28, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new(clia, 10, &K19, 28, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new(clia, 1, &K19, 28, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100006)
+    cnt = add cnt, c
+    !c
+    !v
+    req1 = load slot+0 as u64
+    r = call @sa_http_client_req_send(req1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100007)
+    cnt = add cnt, c
+    !c
+    !v
+    resp1 = load slot+0 as u64
+    r = call @sa_http_client_resp_status(resp1)
+    c = call @chk(r, 200)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_body_len(resp1)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    tp = call @sa_http_client_resp_body_ptr(resp1)
+    c = call @chkp(tp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 111)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_client_resp_body_slice(resp1, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 111)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_client_resp_body_slice(resp1, zp, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_get_header(resp1, &K20, 3, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 98)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_client_resp_get_header(resp1, &K21, 6, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_header_count(resp1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_header_at(resp1, 0, slot, slot2, slot3, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 88)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 65)
+    cnt = add cnt, c
+    !c
+    !tp
+    v = load slot4+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_resp_header_at(resp1, 2, slot, slot2, slot3, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 14)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 67)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 6, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 7, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 8, 76)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 9, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 10, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 11, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 12, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 13, 104)
+    cnt = add cnt, c
+    !c
+    !tp
+    v = load slot4+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot3+0 as ptr
+    c = call @chkp(tp, 0, 53)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_client_resp_header_at(resp1, 3, slot, slot2, slot3, slot4)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_header_at(resp1, neg, slot, slot2, slot3, slot4)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_header_at(resp1, 0, zp, slot2, slot3, slot4)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_body_reader(resp1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100008)
+    cnt = add cnt, c
+    !c
+    !v
+    rdr = load slot+0 as u64
+    r = call @sa_http_client_resp_read_chunk(rdr, buf, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 101)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_client_resp_read_chunk(rdr, buf, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkp(buf, 0, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 108)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_client_resp_read_chunk(rdr, buf, 10, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 111)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_client_resp_read_chunk(rdr, buf, 10, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_resp_read_chunk(rdr, buf, neg, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_resp_read_chunk(424242, buf, 2, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_body_reader_free(rdr)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_body_reader_free(rdr)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    !rdr
+    r = call @sa_http_client_resp_free(resp1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_free(resp1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_status(resp1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_body_len(resp1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_body_ptr(resp1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_header_count(resp1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !resp1
+    r = call @sa_http_client_req_new(clia, 2, &K22, 27, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100009)
+    cnt = add cnt, c
+    !c
+    !v
+    req2 = load slot+0 as u64
+    r = call @sa_http_client_req_add_header(req2, &K23, 6, &K24, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_add_header(424242, &K23, 6, &K24, 2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_add_openai_auth(req2, &K25, 6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_add_openai_auth(req2, zp, 3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_add_openai_auth(424242, &K25, 6)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_set_body(req2, &K26, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_set_body(424242, &K26, 3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_send(req2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100010)
+    cnt = add cnt, c
+    !c
+    !v
+    resp2 = load slot+0 as u64
+    r = call @sa_http_client_resp_body_len(resp2)
+    c = call @chk(r, 58)
+    cnt = add cnt, c
+    !c
+    !r
+    tp = call @sa_http_client_resp_body_ptr(resp2)
+    c = call @chkp(tp, 0, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 6, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 7, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 8, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 9, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 10, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 11, 66)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 12, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 13, 68)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 14, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 15, 118)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 16, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 17, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 18, 66)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 19, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 20, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 21, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 22, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 23, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 24, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 25, 107)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 26, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 27, 121)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 28, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 29, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 30, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 31, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 32, 107)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 33, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 34, 121)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 35, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 36, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 37, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 38, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 39, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 40, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 41, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 42, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 43, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 44, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 45, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 46, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 47, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 48, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 49, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 50, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 51, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 52, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 53, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 54, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 55, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 56, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 57, 51)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_client_resp_free(resp2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !resp2
+    r = call @sa_http_client_req_new(clipp, 1, &K22, 27, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100011)
+    cnt = add cnt, c
+    !c
+    !v
+    req3 = load slot+0 as u64
+    r = call @sa_http_client_req_send(req3, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100012)
+    cnt = add cnt, c
+    !c
+    !v
+    resp3 = load slot+0 as u64
+    r = call @sa_http_client_resp_body_len(resp3)
+    c = call @chk(r, 75)
+    cnt = add cnt, c
+    !c
+    !r
+    tp = call @sa_http_client_resp_body_ptr(resp3)
+    c = call @chkp(tp, 0, 71)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 69)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 6, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 7, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 8, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 9, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 10, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 11, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 12, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 13, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 14, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 15, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 16, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 17, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 18, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 19, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 20, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 21, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 22, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 23, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 24, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 25, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 26, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 27, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 28, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 29, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 30, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 31, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 32, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 33, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 34, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 35, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 36, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 37, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 38, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 39, 66)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 40, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 41, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 42, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 43, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 44, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 45, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 46, 88)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 47, 78)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 48, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 49, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 50, 106)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 51, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 52, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 53, 89)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 54, 88)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 55, 78)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 56, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 57, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 58, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 59, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 60, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 61, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 62, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 63, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 64, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 65, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 66, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 67, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 68, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 69, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 70, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 71, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 72, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 73, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 74, 48)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_client_resp_free(resp3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !resp3
+    r = call @sa_http_client_req_new_joined(clia, 1, &K27, 25, &K28, 7, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100013)
+    cnt = add cnt, c
+    !c
+    !v
+    req4 = load slot+0 as u64
+    r = call @sa_http_client_req_send(req4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100014)
+    cnt = add cnt, c
+    !c
+    !v
+    resp4 = load slot+0 as u64
+    r = call @sa_http_client_resp_body_len(resp4)
+    c = call @chk(r, 39)
+    cnt = add cnt, c
+    !c
+    !r
+    tp = call @sa_http_client_resp_body_ptr(resp4)
+    c = call @chkp(tp, 0, 71)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 69)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 118)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 6, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 7, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 8, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 9, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 10, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 11, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 12, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 13, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 14, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 15, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 16, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 17, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 18, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 19, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 20, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 21, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 22, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 23, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 24, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 25, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 26, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 27, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 28, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 29, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 30, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 31, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 32, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 33, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 34, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 35, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 36, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 37, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 38, 48)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_client_resp_free(resp4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !resp4
+    r = call @sa_http_client_req_new_joined(clia, 1, &K27, 25, &K29, 6, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100015)
+    cnt = add cnt, c
+    !c
+    !v
+    req5 = load slot+0 as u64
+    r = call @sa_http_client_req_send(req5, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100016)
+    cnt = add cnt, c
+    !c
+    !v
+    resp5 = load slot+0 as u64
+    r = call @sa_http_client_resp_status(resp5)
+    c = call @chk(r, 200)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_body_len(resp5)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_free(resp5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !resp5
+    r = call @sa_http_client_req_new_joined(clia, 1, zp, 25, &K29, 6, 0, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new_joined(clia, 0, &K27, 25, &K29, 6, 0, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new_joined(424242, 1, &K27, 25, &K29, 6, 0, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_http_client_req_new_v2(cliv, 1, &K30, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_req_new_v2(424242, 1, &K30, 30, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new_v2(cliv, 1, zp, 30, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new_v2(cliv, 1, &K30, 30, zp)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new_v2(cliv, 1, &K30, 30, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100017)
+    cnt = add cnt, c
+    !c
+    !v
+    req6 = load slot+0 as u64
+    r = call @sa_http_client_req_add_header_v2(req6, &K31, 8, &K32, 1)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_add_header_v2(req6, &K33, 4, &K34, 3)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_add_header_v2(req6, &K33, 0, &K34, 1)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_add_header_v2(req6, &K33, 4, &K35, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_add_header_v2(424242, &K33, 4, &K35, 4)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_set_body_v2(req6, zp, 3)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_set_body_v2(req6, zp, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_set_timeout_v2(req6, 1000)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_set_timeout_v2(424242, 1000)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_set_max_response_bytes_v2(req6, 0)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_set_max_response_bytes_v2(req6, neg)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_set_max_response_bytes_v2(424242, 10)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_set_max_response_bytes_v2(req6, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_http_client_req_send_v2(req6, slot)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_req_set_max_response_bytes_v2(req6, 100)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_send_v2(req6, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100018)
+    cnt = add cnt, c
+    !c
+    !v
+    resp6 = load slot+0 as u64
+    r = call @sa_http_client_resp_body_len(resp6)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    tp = call @sa_http_client_resp_body_ptr(resp6)
+    c = call @chkp(tp, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 102)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_client_resp_free(resp6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !resp6
+    r = call @sa_http_client_req_new_v2(cliv, 1, &K36, 29, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100019)
+    cnt = add cnt, c
+    !c
+    !v
+    req7 = load slot+0 as u64
+    store slot+0, 77 as u64
+    r = call @sa_http_client_req_send_v2(req7, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_req_send(req7, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new_v2(cliv, 1, &K37, 28, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100020)
+    cnt = add cnt, c
+    !c
+    !v
+    req8 = load slot+0 as u64
+    r = call @sa_http_client_req_send_v2(req8, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new(clia, 1, &K38, 21, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100021)
+    cnt = add cnt, c
+    !c
+    !v
+    req9 = load slot+0 as u64
+    r = call @sa_http_client_req_send(req9, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_send(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_send_v2(424242, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_req_send_v2(req8, zp)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new(clia, 1, &K39, 28, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100022)
+    cnt = add cnt, c
+    !c
+    !v
+    req10 = load slot+0 as u64
+    r = call @sa_http_client_req_send(req10, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100023)
+    cnt = add cnt, c
+    !c
+    !v
+    resp10 = load slot+0 as u64
+    r = call @sa_http_client_resp_status(resp10)
+    c = call @chk(r, 200)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_body_len(resp10)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_free(resp10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !resp10
+    r = call @sa_http_client_req_new_v2(cliv, 1, &K40, 28, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100024)
+    cnt = add cnt, c
+    !c
+    !v
+    req11 = load slot+0 as u64
+    r = call @sa_http_client_req_send_v2(req11, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100025)
+    cnt = add cnt, c
+    !c
+    !v
+    resp11 = load slot+0 as u64
+    r = call @sa_http_client_resp_body_len(resp11)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    tp = call @sa_http_client_resp_body_ptr(resp11)
+    c = call @chkp(tp, 0, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 6, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 7, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 8, 121)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_client_resp_free(resp11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !resp11
+    r = call @sa_http_client_req_new_v2(cliv, 1, &K41, 25, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100026)
+    cnt = add cnt, c
+    !c
+    !v
+    req12 = load slot+0 as u64
+    r = call @sa_http_client_req_send_v2(req12, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100027)
+    cnt = add cnt, c
+    !c
+    !v
+    resp12 = load slot+0 as u64
+    r = call @sa_http_client_resp_status(resp12)
+    c = call @chk(r, 404)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_free(resp12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !resp12
+    r = call @sa_http_client_req_new(clia, 1, &K19, 28, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100028)
+    cnt = add cnt, c
+    !c
+    !v
+    req13 = load slot+0 as u64
+    r = call @sa_http_client_req_send_async(req13, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100030)
+    cnt = add cnt, c
+    !c
+    !v
+    op1 = load slot+0 as u64
+    store slot+0, 77 as u64
+    r = call @sa_http_client_async_poll(op1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_async_poll(op1, zp)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_async_take_response(op1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100029)
+    cnt = add cnt, c
+    !c
+    !v
+    resp13 = load slot+0 as u64
+    r = call @sa_http_client_resp_status(resp13)
+    c = call @chk(r, 200)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_async_take_response(op1, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_resp_free(resp13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !resp13
+    r = call @sa_http_client_async_free(op1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_async_free(op1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_async_poll(op1, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    !op1
+    r = call @sa_http_client_req_new(clia, 1, &K38, 21, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100031)
+    cnt = add cnt, c
+    !c
+    !v
+    req14 = load slot+0 as u64
+    r = call @sa_http_client_req_send_async(req14, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100032)
+    cnt = add cnt, c
+    !c
+    !v
+    op2 = load slot+0 as u64
+    r = call @sa_http_client_async_poll(op2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_async_take_response(op2, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_async_free(op2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !op2
+    r = call @sa_http_client_req_send_async(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_send_async(req14, zp)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new_v2(cliv, 1, &K19, 28, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100033)
+    cnt = add cnt, c
+    !c
+    !v
+    req15 = load slot+0 as u64
+    r = call @sa_http_client_req_send_async_v2(req15, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100035)
+    cnt = add cnt, c
+    !c
+    !v
+    op3 = load slot+0 as u64
+    store slot+0, 77 as u64
+    r = call @sa_http_client_async_poll_v2(op3, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_async_poll_v2(424242, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_async_poll_v2(op3, 0, zp)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_async_take_response_v2(op3, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100034)
+    cnt = add cnt, c
+    !c
+    !v
+    resp15 = load slot+0 as u64
+    r = call @sa_http_client_async_take_response_v2(op3, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_resp_free(resp15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !resp15
+    r = call @sa_http_client_async_cancel_v2(op3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_async_cancel_v2(424242)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_async_free_v2(op3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_async_free_v2(op3)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    !op3
+    r = call @sa_http_client_req_new_v2(cliv, 1, &K36, 29, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100036)
+    cnt = add cnt, c
+    !c
+    !v
+    req16 = load slot+0 as u64
+    r = call @sa_http_client_req_send_async_v2(req16, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100037)
+    cnt = add cnt, c
+    !c
+    !v
+    op4 = load slot+0 as u64
+    r = call @sa_http_client_async_take_response_v2(op4, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_async_free_v2(op4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !op4
+    r = call @sa_http_client_req_send_async_v2(424242, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_fetch_bytes(&K19, 28, buf, 10, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_fetch_bytes(&K19, 28, buf, 3, slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_fetch_bytes(&K19, 28, zp, 10, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_fetch_bytes(&K40, 28, buf, 100, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 5, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 6, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 7, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 8, 121)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_http_fetch_bytes(&K38, 21, buf, 10, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_fetch_bytes(&K36, 29, buf, 10, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_fetch_bytes(&K19, 8193, buf, 10, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_fetch_bytes(&K19, 0, buf, 10, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_fetch_bytes(zp, 28, buf, 10, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_fetch_bytes(&K19, 28, buf, 10, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_free(req1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req1
+    r = call @sa_http_client_req_free(req2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req2
+    r = call @sa_http_client_req_free(req3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req3
+    r = call @sa_http_client_req_free(req4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req4
+    r = call @sa_http_client_req_free(req5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req5
+    r = call @sa_http_client_req_free(req6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req6
+    r = call @sa_http_client_req_free(req7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req7
+    r = call @sa_http_client_req_free(req8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req8
+    r = call @sa_http_client_req_free(req9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req9
+    r = call @sa_http_client_req_free(req10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req10
+    r = call @sa_http_client_req_free(req11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req11
+    r = call @sa_http_client_req_free(req12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req12
+    r = call @sa_http_client_req_free(req13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req13
+    r = call @sa_http_client_req_free(req14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req14
+    r = call @sa_http_client_req_free(req15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req15
+    r = call @sa_http_client_req_free(req16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req16
+    r = call @sa_http_client_req_free(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_free(clia)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_free(clia)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new(clia, 1, &K19, 28, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    !clia
+    r = call @sa_http_client_free(clipx)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !clipx
+    r = call @sa_http_client_free(clipp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !clipp
+    r = call @sa_http_client_free(cliv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !cliv
+    r = call @sa_std_process_kill(srvh)
+    !r
+    r = call @sa_std_process_wait(srvh, slot)
+    !r
+    !srvh
+    r = call @sa_fs_remove_file(&READY, 17)
+    !r
+    r = call @sa_fs_remove_file(&SRVPATH, 14)
+    !r
+    !slot
+    !slot2
+    !slot3
+    !slot4
+    !buf
+    !argv
+    !neg
+    !zp
+    done = eq cnt, 493
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_http_client_ws" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const SRV = utf8:"\nimport socket, sys, os, hashlib, base64, struct, threading\nport = int(sys.argv[1]); unix_path = sys.argv[2]; ready = sys.argv[3]\nretry = [0]\ndef read_req(c):\n    data = b\"\"\n    while b\"\\r\\n\\r\\n\" not in data:\n        chunk = c.recv(8192)\n        if not chunk: return None\n        data += chunk\n        if data[:1] == b\"\\x16\": return None\n    head, rest = data.split(b\"\\r\\n\\r\\n\", 1)\n    lines = head.decode(\"latin1\").split(\"\\r\\n\")\n    method, target = lines[0].split(\" \")[0], lines[0].split(\" \")[1]\n    hdrs = {}\n    for ln in lines[1:]:\n        if \":\" in ln:\n            k, v = ln.split(\":\", 1); hdrs[k.strip().lower()] = v.strip()\n    clen = int(hdrs.get(\"content-length\", \"0\") or \"0\")\n    body = rest\n    while len(body) < clen:\n        chunk = c.recv(8192)\n        if not chunk: break\n        body += chunk\n    return method, target, hdrs, body[:clen]\ndef send(c, status, reason, hdrs, body):\n    h = \"HTTP/1.1 %d %s\\r\\n\" % (status, reason)\n    for k, v in hdrs: h += \"%s: %s\\r\\n\" % (k, v)\n    c.sendall(h.encode() + b\"\\r\\n\" + body)\ndef recvn(c, n):\n    data = b\"\"\n    while len(data) < n:\n        chunk = c.recv(n - len(data))\n        if not chunk: break\n        data += chunk\n    return data\ndef ws_frame(c):\n    hdr = recvn(c, 2)\n    if len(hdr) < 2: return None, None\n    b0, b1 = hdr[0], hdr[1]\n    op = b0 & 15; ln = b1 & 127\n    if ln == 126: ln = struct.unpack(\">H\", recvn(c, 2))[0]\n    elif ln == 127: ln = struct.unpack(\">Q\", recvn(c, 8))[0]\n    mask = recvn(c, 4) if b1 & 128 else b\"\\0\\0\\0\\0\"\n    payload = recvn(c, ln)\n    payload = bytes(payload[i] ^ mask[i % 4] for i in range(len(payload)))\n    return op, payload\ndef ws_send(c, op, payload, fin=1):\n    ln = len(payload)\n    hdr = bytes([(fin << 7) | op])\n    if ln < 126: hdr += bytes([ln])\n    elif ln <= 65535: hdr += bytes([126]) + struct.pack(\">H\", ln)\n    else: hdr += bytes([127]) + struct.pack(\">Q\", ln)\n    c.sendall(hdr + payload)\ndef handle(c):\n    try:\n        req = read_req(c)\n        if req is None: return\n        method, target, hdrs, body = req\n        path = target.split(\"?\")[0]\n        if path.endswith(\"/ws\"):\n            key = hdrs.get(\"sec-websocket-key\", \"\")\n            accept = base64.b64encode(hashlib.sha1((key + \"258EAFA5-E914-47DA-95CA-C5AB0DC85B11\").encode()).digest()).decode()\n            c.sendall((\"HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: %s\\r\\n\\r\\n\" % accept).encode())\n            ws_send(c, 9, b\"pp\")\n            ws_send(c, 1, b\"ab\", fin=0)\n            ws_send(c, 0, b\"cd\", fin=1)\n            while True:\n                op, payload = ws_frame(c)\n                if op is None: return\n                if op == 10: continue\n                if op == 9: ws_send(c, 10, payload)\n                elif op == 8:\n                    ws_send(c, 8, payload); return\n                elif op == 1: ws_send(c, 1, b\"pong:\" + payload)\n                elif op == 2: ws_send(c, 2, payload)\n            return\n        if path.endswith(\"/hello\"):\n            send(c, 200, \"OK\", [(\"X-A\", \"b\"), (\"Content-Type\", \"text/plain\"), (\"Content-Length\", \"5\")], b\"hello\")\n        elif path.endswith(\"/echo\"):\n            parts = [method, target, body.decode(\"latin1\"),\n                     hdrs.get(\"x-test\", \"-\"), hdrs.get(\"authorization\", \"-\"),\n                     hdrs.get(\"x-api-key\", \"-\"), hdrs.get(\"proxy-authorization\", \"-\"),\n                     hdrs.get(\"host\", \"-\"), hdrs.get(\"content-length\", \"-\")]\n            b = \"|\".join(parts).encode()\n            send(c, 200, \"OK\", [(\"Content-Length\", str(len(b)))], b)\n        elif path.endswith(\"/chunked\"):\n            c.sendall(b\"HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n3\\r\\nabc\\r\\n3\\r\\ndef\\r\\n0\\r\\n\\r\\n\")\n        elif path.endswith(\"/close\"):\n            c.sendall(b\"HTTP/1.1 200 OK\\r\\nX-A: b\\r\\n\\r\\nclosebody\")\n        elif path.endswith(\"/nf\"):\n            send(c, 404, \"Not Found\", [(\"Content-Length\", \"2\")], b\"nf\")\n        elif path.endswith(\"/big\"):\n            send(c, 200, \"OK\", [(\"Content-Length\", \"100\")], b\"x\" * 100)\n        elif path.endswith(\"/retry\"):\n            retry[0] += 1\n            if retry[0] == 1:\n                send(c, 500, \"Internal Server Error\", [(\"Content-Length\", \"2\")], b\"e1\")\n            else:\n                send(c, 200, \"OK\", [(\"Content-Length\", \"3\")], b\"ok2\")\n        elif path.endswith(\"/sse0\"):\n            b = b'data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}\\n\\ndata: {\"type\":\"response.completed\"}\\n\\n'\n            send(c, 200, \"OK\", [(\"Content-Type\", \"text/event-stream\"), (\"Content-Length\", str(len(b)))], b)\n        elif path.endswith(\"/sse2\"):\n            b = b'data: {\"type\":\"response.reasoning_text.delta\",\"delta\":\"Rz\"}\\n\\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Ex\"}\\n\\ndata: {\"type\":\"response.completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}\\n\\n'\n            send(c, 200, \"OK\", [(\"Content-Type\", \"text/event-stream\"), (\"Content-Length\", str(len(b)))], b)\n        elif path.endswith(\"/sse1\"):\n            b = b'data: {\"choices\":[{\"delta\":{\"content\":\"Yo\",\"reasoning\":\"Rr\",\"tool_calls\":[{\"index\":0,\"id\":\"call1\",\"function\":{\"name\":\"fn1\",\"arguments\":\"{\\\\\"a\\\\\":1}\"}}]}}]}\\n\\ndata: [DONE]\\n\\n'\n            send(c, 200, \"OK\", [(\"Content-Type\", \"text/event-stream\"), (\"Content-Length\", str(len(b)))], b)\n        elif path.endswith(\"/wsbad\"):\n            send(c, 200, \"OK\", [(\"Content-Length\", \"2\")], b\"no\")\n        else:\n            send(c, 200, \"OK\", [(\"Content-Length\", \"2\")], b\"ok\")\n    except Exception:\n        pass\n    finally:\n        try: c.close()\n        except Exception: pass\ndef serve(sock):\n    while True:\n        try: c, _ = sock.accept()\n        except Exception: return\n        threading.Thread(target=handle, args=(c,), daemon=True).start()\nls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\nls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\nls.bind((\"127.0.0.1\", port)); ls.listen(16)\nif unix_path != \"-\":\n    try: os.unlink(unix_path)\n    except Exception: pass\n    us = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n    us.bind(unix_path); us.listen(16)\n    threading.Thread(target=serve, args=(us,), daemon=True).start()\nopen(ready, \"w\").write(\"ready\")\nserve(ls)\n"
+@const SRVPATH = utf8:"sa_c_hc_srv.py"
+@const READY = utf8:"sa_c_hc_ready.txt"
+@const PY = utf8:"python3"
+@const PORTS = utf8:"39422"
+@const UNIXP = utf8:"sa_c_hc_ws.sock"
+@const K7 = utf8:"ws://127.0.0.1:39422/ws"
+@const K8 = utf8:"ftp://127.0.0.1:39422/ws"
+@const K9 = utf8:"hi"
+@const K10 = utf8:"pp"
+@const K11 = utf8:"q"
+@const K12 = utf8:"zz"
+@const K13 = utf8:"x"
+@const K14 = utf8:"bye"
+@const K15 = utf8:"ws://127.0.0.1:39422/wsbad"
+@const K16 = utf8:"wss://127.0.0.1:39422/ws"
+@const K17 = utf8:"X-Test"
+@const K18 = utf8:"v1"
+@const K19 = utf8:"yo"
+@const K20 = utf8:"ws://127.0.0.1/ws"
+@const K21 = utf8:"u1"
+@const K22 = utf8:"sa_c_hc_nope.sock"
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i32
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i32
+@extern sa_std_fs_exists(p: ptr, plen: u64) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_http_client_new(use_tls: u8, out: ptr) -> i32
+@extern sa_http_client_new_v2(use_tls: u8, ca: ptr, ca_len: u64, out: ptr) -> i32
+@extern sa_http_client_new_with_profile(use_tls: u8, p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_http_client_new_with_proxy(use_tls: u8, p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_http_client_new_with_profile_proxy(use_tls: u8, p: ptr, plen: u64, x: ptr, xlen: u64, out: ptr) -> i32
+@extern sa_http_client_free(h: u64) -> i32
+@extern sa_http_client_req_new(c: u64, m: i64, u: ptr, ulen: u64, out: ptr) -> i32
+@extern sa_http_client_req_new_v2(c: u64, m: i64, u: ptr, ulen: u64, out: ptr) -> i32
+@extern sa_http_client_req_new_joined(c: u64, m: i64, t: ptr, tlen: u64, p: ptr, plen: u64, preserve: i64, out: ptr) -> i32
+@extern sa_http_client_req_add_header(h: u64, k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_client_req_add_header_v2(h: u64, k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_client_req_add_openai_auth(h: u64, k: ptr, klen: u64) -> i32
+@extern sa_http_client_req_set_body(h: u64, b: ptr, blen: u64) -> i32
+@extern sa_http_client_req_set_body_v2(h: u64, b: ptr, blen: u64) -> i32
+@extern sa_http_client_req_set_timeout_v2(h: u64, ms: i64) -> i32
+@extern sa_http_client_req_set_max_response_bytes_v2(h: u64, maxb: i64) -> i32
+@extern sa_http_client_req_send(h: u64, out: ptr) -> i32
+@extern sa_http_client_req_send_v2(h: u64, out: ptr) -> i32
+@extern sa_http_client_req_send_async(h: u64, out: ptr) -> i32
+@extern sa_http_client_req_send_async_v2(h: u64, out: ptr) -> i32
+@extern sa_http_client_async_poll(h: u64, out: ptr) -> i32
+@extern sa_http_client_async_poll_v2(h: u64, x: i64, out: ptr) -> i32
+@extern sa_http_client_async_take_response(h: u64, out: ptr) -> i32
+@extern sa_http_client_async_take_response_v2(h: u64, out: ptr) -> i32
+@extern sa_http_client_async_cancel_v2(h: u64) -> i32
+@extern sa_http_client_async_free(h: u64) -> i32
+@extern sa_http_client_async_free_v2(h: u64) -> i32
+@extern sa_http_client_req_free(h: u64) -> i32
+@extern sa_http_client_resp_status(h: u64) -> i64
+@extern sa_http_client_resp_body_len(h: u64) -> i64
+@extern sa_http_client_resp_body_ptr(h: u64) -> ptr
+@extern sa_http_client_resp_body_slice(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_client_resp_body_reader(h: u64, out: ptr) -> i32
+@extern sa_http_client_resp_read_chunk(h: u64, buf: ptr, cap: i64, out: ptr) -> i32
+@extern sa_http_client_body_reader_free(h: u64) -> i32
+@extern sa_http_client_resp_get_header(h: u64, k: ptr, klen: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_client_resp_header_count(h: u64) -> i64
+@extern sa_http_client_resp_header_at(h: u64, idx: i64, outn: ptr, outnl: ptr, outv: ptr, outvl: ptr) -> i32
+@extern sa_http_client_resp_free(h: u64) -> i32
+@extern sa_http_fetch_bytes(u: ptr, ulen: u64, buf: ptr, cap: i64, out: ptr) -> i32
+@extern sa_http_client_websocket_connect(c: u64, u: ptr, ulen: u64, out: ptr) -> i32
+@extern sa_http_client_websocket_connect_v2(c: u64, u: ptr, ulen: u64, x: i64, out: ptr) -> i32
+@extern sa_http_client_websocket_connect_unix_v2(c: u64, p: ptr, plen: u64, u: ptr, ulen: u64, x: i64, out: ptr) -> i32
+@extern sa_http_client_req_websocket_connect_v2(h: u64, x: i64, out: ptr) -> i32
+@extern sa_http_client_req_websocket_connect_unix_v2(h: u64, p: ptr, plen: u64, x: i64, out: ptr) -> i32
+@extern sa_http_websocket_write(h: u64, op: i64, b: ptr, blen: i64) -> i32
+@extern sa_http_websocket_write_v2(h: u64, op: i64, b: ptr, blen: i64, out: ptr) -> i32
+@extern sa_http_websocket_read(h: u64, maxlen: i64, outop: ptr, outp: ptr, outl: ptr) -> i32
+@extern sa_http_websocket_read_v2(h: u64, maxlen: i64, outop: ptr, outp: ptr, outl: ptr) -> i32
+@extern sa_http_websocket_poll_v2(h: u64, interests: i64, timeout: i64, out: ptr) -> i32
+@extern sa_http_websocket_close_v2(h: u64, code: i64, reason: ptr, rlen: i64) -> i32
+@extern sa_http_websocket_free(h: u64) -> i32
+@extern sa_http_websocket_free_v2(h: u64) -> i32
+@extern sa_http_client_sse_post(u: ptr, ulen: u64, b: ptr, blen: u64, k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_http_client_sse_read(h: u64, buf: ptr, cap: i64, out: ptr) -> i32
+@extern sa_http_client_sse_poll(h: u64, out: ptr) -> i32
+@extern sa_http_client_sse_status(h: u64) -> i64
+@extern sa_http_client_sse_free(h: u64) -> i32
+@extern sa_http_client_sse_turn(u: ptr, ulen: u64, b: ptr, blen: u64, k: ptr, klen: u64, mode: i64, outt: ptr, outtl: ptr, outc: ptr, outcl: ptr) -> i32
+@extern sa_http_client_sse_turn_ex(u: ptr, ulen: u64, b: ptr, blen: u64, k: ptr, klen: u64, mode: i64, outt: ptr, outtl: ptr, outc: ptr, outcl: ptr, outu: ptr, outul: ptr, outr: ptr, outrl: ptr) -> i32
+@extern sa_http_client_sse_turn_free(p: ptr) -> i32
+@extern sa_http_client_sse_turn_free_all() -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    z = slt p, 4096
+    br z -> L_Z, L_G
+L_Z:
+    !z
+    !idx
+    !want
+    return 0
+L_G:
+    !z
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@wait_ready(n: i64) -> i64:
+L_E:
+    r = call @sa_std_fs_exists(&READY, 17)
+    ok = eq r, 0
+    !r
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    !n
+    return 1
+L_N:
+    !ok
+    z = eq n, 0
+    br z -> L_Z, L_G
+L_Z:
+    !z
+    !n
+    return 0
+L_G:
+    !z
+    i = 0
+    jmp L_S
+L_S:
+    i = add i, 1
+    more = slt i, 200000
+    br more -> L_S2, L_D
+L_S2:
+    !more
+    jmp L_S
+L_D:
+    !more
+    !i
+    n1 = sub n, 1
+    !n
+    c = call @wait_ready(n1)
+    !n1
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    slot4 = alloc 8
+    buf = alloc 4096
+    argv = alloc 80
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_fs_remove_file(&READY, 17)
+    !r
+    r = call @sa_fs_remove_file(&UNIXP, 15)
+    !r
+    r = call @sa_fs_write_file(&SRVPATH, 14, &SRV, 6180)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store argv+0, &PY as ptr
+    store argv+8, 7 as u64
+    store argv+16, &SRVPATH as ptr
+    store argv+24, 14 as u64
+    store argv+32, &PORTS as ptr
+    store argv+40, 5 as u64
+    store argv+48, &UNIXP as ptr
+    store argv+56, 15 as u64
+    store argv+64, &READY as ptr
+    store argv+72, 17 as u64
+    r = call @sa_std_process_spawn(argv, 5, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    srvh = load slot+0 as u64
+    r = call @wait_ready(500)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_new(0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100000)
+    cnt = add cnt, c
+    !c
+    !v
+    clia = load slot+0 as u64
+    r = call @sa_http_client_websocket_connect(424242, &K7, 23, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_websocket_connect(clia, zp, 23, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_http_client_websocket_connect(clia, &K8, 24, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_websocket_connect(clia, &K7, 23, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100001)
+    cnt = add cnt, c
+    !c
+    !v
+    ws1 = load slot+0 as u64
+    r = call @sa_http_websocket_write(ws1, 1, &K9, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_read(ws1, 100, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot2+0 as ptr
+    c = call @chkp(tp, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 100)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_websocket_read_v2(ws1, 100, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot2+0 as ptr
+    c = call @chkp(tp, 0, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 6, 105)
+    cnt = add cnt, c
+    !c
+    !tp
+    store slot+0, 77 as u64
+    r = call @sa_http_websocket_poll_v2(ws1, 1, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_poll_v2(ws1, 1, 50, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_poll_v2(ws1, 2, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_poll_v2(424242, 1, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_poll_v2(ws1, 1, 0, zp)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_write_v2(ws1, 9, &K10, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_write_v2(ws1, 1, &K11, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_read_v2(ws1, 100, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot2+0 as ptr
+    c = call @chkp(tp, 0, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 113)
+    cnt = add cnt, c
+    !c
+    !tp
+    store slot+0, 77 as u64
+    r = call @sa_http_websocket_write_v2(ws1, 3, &K11, 1, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_write_v2(ws1, 9, &K11, 126, slot)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_write_v2(ws1, 1, zp, 2, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_write_v2(424242, 1, &K11, 1, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_write_v2(ws1, 1, &K11, 1, zp)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_write_v2(ws1, 2, &K12, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_read(ws1, 100, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_write(ws1, 17, &K13, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_read(ws1, 100, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot2+0 as ptr
+    c = call @chkp(tp, 0, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 120)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_websocket_read(424242, 100, slot, slot2, slot3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_read_v2(424242, 100, slot, slot2, slot3)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_read(ws1, 100, zp, slot2, slot3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_read_v2(ws1, 100, slot, zp, slot3)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_write(424242, 1, &K13, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_close_v2(ws1, 1000, &K14, 124)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_close_v2(ws1, 1005, &K14, 3)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_close_v2(ws1, 999, &K14, 3)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_close_v2(ws1, 1000, zp, 3)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_close_v2(424242, 1000, &K14, 3)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_close_v2(ws1, 1000, &K14, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_read_v2(ws1, 100, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot2+0 as ptr
+    c = call @chkp(tp, 0, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 232)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 121)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 101)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_websocket_free_v2(ws1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_free_v2(ws1)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_free(ws1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    !ws1
+    store slot+0, 77 as u64
+    r = call @sa_http_client_websocket_connect_v2(clia, &K15, 26, 0, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_websocket_connect_v2(clia, &K16, 24, 0, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_websocket_connect_v2(424242, &K16, 24, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_websocket_connect_v2(clia, zp, 24, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new_v2(clia, 1, &K7, 23, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100002)
+    cnt = add cnt, c
+    !c
+    !v
+    req1 = load slot+0 as u64
+    r = call @sa_http_client_req_add_header_v2(req1, &K17, 6, &K18, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_websocket_connect_v2(req1, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100003)
+    cnt = add cnt, c
+    !c
+    !v
+    ws2 = load slot+0 as u64
+    r = call @sa_http_websocket_write(ws2, 1, &K19, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_read(ws2, 100, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_read(ws2, 100, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot2+0 as ptr
+    c = call @chkp(tp, 0, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 121)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 6, 111)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_websocket_free(ws2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !ws2
+    r = call @sa_http_client_req_websocket_connect_v2(424242, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_free(req1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req1
+    r = call @sa_http_client_websocket_connect_unix_v2(clia, &UNIXP, 15, &K20, 17, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100004)
+    cnt = add cnt, c
+    !c
+    !v
+    ws3 = load slot+0 as u64
+    r = call @sa_http_websocket_write(ws3, 1, &K21, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_websocket_read(ws3, 100, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_read(ws3, 100, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_free_v2(ws3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !ws3
+    store slot+0, 77 as u64
+    r = call @sa_http_client_websocket_connect_unix_v2(clia, &K22, 17, &K20, 17, 0, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_websocket_connect_unix_v2(clia, &UNIXP, 0, &K20, 17, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_websocket_connect_unix_v2(clia, &UNIXP, 15, &K20, 0, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_new_v2(clia, 1, &K20, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100005)
+    cnt = add cnt, c
+    !c
+    !v
+    req2 = load slot+0 as u64
+    r = call @sa_http_client_req_websocket_connect_unix_v2(req2, &UNIXP, 15, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100006)
+    cnt = add cnt, c
+    !c
+    !v
+    ws4 = load slot+0 as u64
+    r = call @sa_http_websocket_read(ws4, 100, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_websocket_free_v2(ws4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !ws4
+    r = call @sa_http_client_req_websocket_connect_unix_v2(req2, &UNIXP, 0, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_websocket_connect_unix_v2(424242, &UNIXP, 15, 0, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_req_free(req2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !req2
+    r = call @sa_http_client_free(clia)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !clia
+    r = call @sa_std_process_kill(srvh)
+    !r
+    r = call @sa_std_process_wait(srvh, slot)
+    !r
+    !srvh
+    r = call @sa_fs_remove_file(&READY, 17)
+    !r
+    r = call @sa_fs_remove_file(&SRVPATH, 14)
+    !r
+    r = call @sa_fs_remove_file(&UNIXP, 15)
+    !r
+    !slot
+    !slot2
+    !slot3
+    !slot4
+    !buf
+    !argv
+    !neg
+    !zp
+    done = eq cnt, 142
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_http_client_sse" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const SRV = utf8:"\nimport socket, sys, os, hashlib, base64, struct, threading\nport = int(sys.argv[1]); unix_path = sys.argv[2]; ready = sys.argv[3]\nretry = [0]\ndef read_req(c):\n    data = b\"\"\n    while b\"\\r\\n\\r\\n\" not in data:\n        chunk = c.recv(8192)\n        if not chunk: return None\n        data += chunk\n        if data[:1] == b\"\\x16\": return None\n    head, rest = data.split(b\"\\r\\n\\r\\n\", 1)\n    lines = head.decode(\"latin1\").split(\"\\r\\n\")\n    method, target = lines[0].split(\" \")[0], lines[0].split(\" \")[1]\n    hdrs = {}\n    for ln in lines[1:]:\n        if \":\" in ln:\n            k, v = ln.split(\":\", 1); hdrs[k.strip().lower()] = v.strip()\n    clen = int(hdrs.get(\"content-length\", \"0\") or \"0\")\n    body = rest\n    while len(body) < clen:\n        chunk = c.recv(8192)\n        if not chunk: break\n        body += chunk\n    return method, target, hdrs, body[:clen]\ndef send(c, status, reason, hdrs, body):\n    h = \"HTTP/1.1 %d %s\\r\\n\" % (status, reason)\n    for k, v in hdrs: h += \"%s: %s\\r\\n\" % (k, v)\n    c.sendall(h.encode() + b\"\\r\\n\" + body)\ndef recvn(c, n):\n    data = b\"\"\n    while len(data) < n:\n        chunk = c.recv(n - len(data))\n        if not chunk: break\n        data += chunk\n    return data\ndef ws_frame(c):\n    hdr = recvn(c, 2)\n    if len(hdr) < 2: return None, None\n    b0, b1 = hdr[0], hdr[1]\n    op = b0 & 15; ln = b1 & 127\n    if ln == 126: ln = struct.unpack(\">H\", recvn(c, 2))[0]\n    elif ln == 127: ln = struct.unpack(\">Q\", recvn(c, 8))[0]\n    mask = recvn(c, 4) if b1 & 128 else b\"\\0\\0\\0\\0\"\n    payload = recvn(c, ln)\n    payload = bytes(payload[i] ^ mask[i % 4] for i in range(len(payload)))\n    return op, payload\ndef ws_send(c, op, payload, fin=1):\n    ln = len(payload)\n    hdr = bytes([(fin << 7) | op])\n    if ln < 126: hdr += bytes([ln])\n    elif ln <= 65535: hdr += bytes([126]) + struct.pack(\">H\", ln)\n    else: hdr += bytes([127]) + struct.pack(\">Q\", ln)\n    c.sendall(hdr + payload)\ndef handle(c):\n    try:\n        req = read_req(c)\n        if req is None: return\n        method, target, hdrs, body = req\n        path = target.split(\"?\")[0]\n        if path.endswith(\"/ws\"):\n            key = hdrs.get(\"sec-websocket-key\", \"\")\n            accept = base64.b64encode(hashlib.sha1((key + \"258EAFA5-E914-47DA-95CA-C5AB0DC85B11\").encode()).digest()).decode()\n            c.sendall((\"HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: %s\\r\\n\\r\\n\" % accept).encode())\n            ws_send(c, 9, b\"pp\")\n            ws_send(c, 1, b\"ab\", fin=0)\n            ws_send(c, 0, b\"cd\", fin=1)\n            while True:\n                op, payload = ws_frame(c)\n                if op is None: return\n                if op == 10: continue\n                if op == 9: ws_send(c, 10, payload)\n                elif op == 8:\n                    ws_send(c, 8, payload); return\n                elif op == 1: ws_send(c, 1, b\"pong:\" + payload)\n                elif op == 2: ws_send(c, 2, payload)\n            return\n        if path.endswith(\"/hello\"):\n            send(c, 200, \"OK\", [(\"X-A\", \"b\"), (\"Content-Type\", \"text/plain\"), (\"Content-Length\", \"5\")], b\"hello\")\n        elif path.endswith(\"/echo\"):\n            parts = [method, target, body.decode(\"latin1\"),\n                     hdrs.get(\"x-test\", \"-\"), hdrs.get(\"authorization\", \"-\"),\n                     hdrs.get(\"x-api-key\", \"-\"), hdrs.get(\"proxy-authorization\", \"-\"),\n                     hdrs.get(\"host\", \"-\"), hdrs.get(\"content-length\", \"-\")]\n            b = \"|\".join(parts).encode()\n            send(c, 200, \"OK\", [(\"Content-Length\", str(len(b)))], b)\n        elif path.endswith(\"/chunked\"):\n            c.sendall(b\"HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n3\\r\\nabc\\r\\n3\\r\\ndef\\r\\n0\\r\\n\\r\\n\")\n        elif path.endswith(\"/close\"):\n            c.sendall(b\"HTTP/1.1 200 OK\\r\\nX-A: b\\r\\n\\r\\nclosebody\")\n        elif path.endswith(\"/nf\"):\n            send(c, 404, \"Not Found\", [(\"Content-Length\", \"2\")], b\"nf\")\n        elif path.endswith(\"/big\"):\n            send(c, 200, \"OK\", [(\"Content-Length\", \"100\")], b\"x\" * 100)\n        elif path.endswith(\"/retry\"):\n            retry[0] += 1\n            if retry[0] == 1:\n                send(c, 500, \"Internal Server Error\", [(\"Content-Length\", \"2\")], b\"e1\")\n            else:\n                send(c, 200, \"OK\", [(\"Content-Length\", \"3\")], b\"ok2\")\n        elif path.endswith(\"/sse0\"):\n            b = b'data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}\\n\\ndata: {\"type\":\"response.completed\"}\\n\\n'\n            send(c, 200, \"OK\", [(\"Content-Type\", \"text/event-stream\"), (\"Content-Length\", str(len(b)))], b)\n        elif path.endswith(\"/sse2\"):\n            b = b'data: {\"type\":\"response.reasoning_text.delta\",\"delta\":\"Rz\"}\\n\\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Ex\"}\\n\\ndata: {\"type\":\"response.completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}\\n\\n'\n            send(c, 200, \"OK\", [(\"Content-Type\", \"text/event-stream\"), (\"Content-Length\", str(len(b)))], b)\n        elif path.endswith(\"/sse1\"):\n            b = b'data: {\"choices\":[{\"delta\":{\"content\":\"Yo\",\"reasoning\":\"Rr\",\"tool_calls\":[{\"index\":0,\"id\":\"call1\",\"function\":{\"name\":\"fn1\",\"arguments\":\"{\\\\\"a\\\\\":1}\"}}]}}]}\\n\\ndata: [DONE]\\n\\n'\n            send(c, 200, \"OK\", [(\"Content-Type\", \"text/event-stream\"), (\"Content-Length\", str(len(b)))], b)\n        elif path.endswith(\"/wsbad\"):\n            send(c, 200, \"OK\", [(\"Content-Length\", \"2\")], b\"no\")\n        else:\n            send(c, 200, \"OK\", [(\"Content-Length\", \"2\")], b\"ok\")\n    except Exception:\n        pass\n    finally:\n        try: c.close()\n        except Exception: pass\ndef serve(sock):\n    while True:\n        try: c, _ = sock.accept()\n        except Exception: return\n        threading.Thread(target=handle, args=(c,), daemon=True).start()\nls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\nls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\nls.bind((\"127.0.0.1\", port)); ls.listen(16)\nif unix_path != \"-\":\n    try: os.unlink(unix_path)\n    except Exception: pass\n    us = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n    us.bind(unix_path); us.listen(16)\n    threading.Thread(target=serve, args=(us,), daemon=True).start()\nopen(ready, \"w\").write(\"ready\")\nserve(ls)\n"
+@const SRVPATH = utf8:"sa_c_hc_srv.py"
+@const READY = utf8:"sa_c_hc_ready.txt"
+@const PY = utf8:"python3"
+@const PORTS = utf8:"39423"
+@const UNIXP = utf8:"-"
+@const K7 = utf8:"http://127.0.0.1:39423/sse0"
+@const K8 = utf8:"{}"
+@const K9 = utf8:"key123"
+@const K10 = utf8:"ftp://127.0.0.1/sse0"
+@const K11 = utf8:"http://127.0.0.1:39423/sse2"
+@const K12 = utf8:"http://127.0.0.1:39423/sse1"
+@const K13 = utf8:"http://127.0.0.1:39423/nf"
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i32
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i32
+@extern sa_std_fs_exists(p: ptr, plen: u64) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_http_client_new(use_tls: u8, out: ptr) -> i32
+@extern sa_http_client_new_v2(use_tls: u8, ca: ptr, ca_len: u64, out: ptr) -> i32
+@extern sa_http_client_new_with_profile(use_tls: u8, p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_http_client_new_with_proxy(use_tls: u8, p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_http_client_new_with_profile_proxy(use_tls: u8, p: ptr, plen: u64, x: ptr, xlen: u64, out: ptr) -> i32
+@extern sa_http_client_free(h: u64) -> i32
+@extern sa_http_client_req_new(c: u64, m: i64, u: ptr, ulen: u64, out: ptr) -> i32
+@extern sa_http_client_req_new_v2(c: u64, m: i64, u: ptr, ulen: u64, out: ptr) -> i32
+@extern sa_http_client_req_new_joined(c: u64, m: i64, t: ptr, tlen: u64, p: ptr, plen: u64, preserve: i64, out: ptr) -> i32
+@extern sa_http_client_req_add_header(h: u64, k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_client_req_add_header_v2(h: u64, k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_http_client_req_add_openai_auth(h: u64, k: ptr, klen: u64) -> i32
+@extern sa_http_client_req_set_body(h: u64, b: ptr, blen: u64) -> i32
+@extern sa_http_client_req_set_body_v2(h: u64, b: ptr, blen: u64) -> i32
+@extern sa_http_client_req_set_timeout_v2(h: u64, ms: i64) -> i32
+@extern sa_http_client_req_set_max_response_bytes_v2(h: u64, maxb: i64) -> i32
+@extern sa_http_client_req_send(h: u64, out: ptr) -> i32
+@extern sa_http_client_req_send_v2(h: u64, out: ptr) -> i32
+@extern sa_http_client_req_send_async(h: u64, out: ptr) -> i32
+@extern sa_http_client_req_send_async_v2(h: u64, out: ptr) -> i32
+@extern sa_http_client_async_poll(h: u64, out: ptr) -> i32
+@extern sa_http_client_async_poll_v2(h: u64, x: i64, out: ptr) -> i32
+@extern sa_http_client_async_take_response(h: u64, out: ptr) -> i32
+@extern sa_http_client_async_take_response_v2(h: u64, out: ptr) -> i32
+@extern sa_http_client_async_cancel_v2(h: u64) -> i32
+@extern sa_http_client_async_free(h: u64) -> i32
+@extern sa_http_client_async_free_v2(h: u64) -> i32
+@extern sa_http_client_req_free(h: u64) -> i32
+@extern sa_http_client_resp_status(h: u64) -> i64
+@extern sa_http_client_resp_body_len(h: u64) -> i64
+@extern sa_http_client_resp_body_ptr(h: u64) -> ptr
+@extern sa_http_client_resp_body_slice(h: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_client_resp_body_reader(h: u64, out: ptr) -> i32
+@extern sa_http_client_resp_read_chunk(h: u64, buf: ptr, cap: i64, out: ptr) -> i32
+@extern sa_http_client_body_reader_free(h: u64) -> i32
+@extern sa_http_client_resp_get_header(h: u64, k: ptr, klen: u64, out: ptr, outl: ptr) -> i32
+@extern sa_http_client_resp_header_count(h: u64) -> i64
+@extern sa_http_client_resp_header_at(h: u64, idx: i64, outn: ptr, outnl: ptr, outv: ptr, outvl: ptr) -> i32
+@extern sa_http_client_resp_free(h: u64) -> i32
+@extern sa_http_fetch_bytes(u: ptr, ulen: u64, buf: ptr, cap: i64, out: ptr) -> i32
+@extern sa_http_client_websocket_connect(c: u64, u: ptr, ulen: u64, out: ptr) -> i32
+@extern sa_http_client_websocket_connect_v2(c: u64, u: ptr, ulen: u64, x: i64, out: ptr) -> i32
+@extern sa_http_client_websocket_connect_unix_v2(c: u64, p: ptr, plen: u64, u: ptr, ulen: u64, x: i64, out: ptr) -> i32
+@extern sa_http_client_req_websocket_connect_v2(h: u64, x: i64, out: ptr) -> i32
+@extern sa_http_client_req_websocket_connect_unix_v2(h: u64, p: ptr, plen: u64, x: i64, out: ptr) -> i32
+@extern sa_http_websocket_write(h: u64, op: i64, b: ptr, blen: i64) -> i32
+@extern sa_http_websocket_write_v2(h: u64, op: i64, b: ptr, blen: i64, out: ptr) -> i32
+@extern sa_http_websocket_read(h: u64, maxlen: i64, outop: ptr, outp: ptr, outl: ptr) -> i32
+@extern sa_http_websocket_read_v2(h: u64, maxlen: i64, outop: ptr, outp: ptr, outl: ptr) -> i32
+@extern sa_http_websocket_poll_v2(h: u64, interests: i64, timeout: i64, out: ptr) -> i32
+@extern sa_http_websocket_close_v2(h: u64, code: i64, reason: ptr, rlen: i64) -> i32
+@extern sa_http_websocket_free(h: u64) -> i32
+@extern sa_http_websocket_free_v2(h: u64) -> i32
+@extern sa_http_client_sse_post(u: ptr, ulen: u64, b: ptr, blen: u64, k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_http_client_sse_read(h: u64, buf: ptr, cap: i64, out: ptr) -> i32
+@extern sa_http_client_sse_poll(h: u64, out: ptr) -> i32
+@extern sa_http_client_sse_status(h: u64) -> i64
+@extern sa_http_client_sse_free(h: u64) -> i32
+@extern sa_http_client_sse_turn(u: ptr, ulen: u64, b: ptr, blen: u64, k: ptr, klen: u64, mode: i64, outt: ptr, outtl: ptr, outc: ptr, outcl: ptr) -> i32
+@extern sa_http_client_sse_turn_ex(u: ptr, ulen: u64, b: ptr, blen: u64, k: ptr, klen: u64, mode: i64, outt: ptr, outtl: ptr, outc: ptr, outcl: ptr, outu: ptr, outul: ptr, outr: ptr, outrl: ptr) -> i32
+@extern sa_http_client_sse_turn_free(p: ptr) -> i32
+@extern sa_http_client_sse_turn_free_all() -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    z = slt p, 4096
+    br z -> L_Z, L_G
+L_Z:
+    !z
+    !idx
+    !want
+    return 0
+L_G:
+    !z
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@wait_ready(n: i64) -> i64:
+L_E:
+    r = call @sa_std_fs_exists(&READY, 17)
+    ok = eq r, 0
+    !r
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    !n
+    return 1
+L_N:
+    !ok
+    z = eq n, 0
+    br z -> L_Z, L_G
+L_Z:
+    !z
+    !n
+    return 0
+L_G:
+    !z
+    i = 0
+    jmp L_S
+L_S:
+    i = add i, 1
+    more = slt i, 200000
+    br more -> L_S2, L_D
+L_S2:
+    !more
+    jmp L_S
+L_D:
+    !more
+    !i
+    n1 = sub n, 1
+    !n
+    c = call @wait_ready(n1)
+    !n1
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    slot4 = alloc 8
+    buf = alloc 4096
+    argv = alloc 80
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_fs_remove_file(&READY, 17)
+    !r
+    r = call @sa_fs_remove_file(&UNIXP, 1)
+    !r
+    r = call @sa_fs_write_file(&SRVPATH, 14, &SRV, 6180)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store argv+0, &PY as ptr
+    store argv+8, 7 as u64
+    store argv+16, &SRVPATH as ptr
+    store argv+24, 14 as u64
+    store argv+32, &PORTS as ptr
+    store argv+40, 5 as u64
+    store argv+48, &UNIXP as ptr
+    store argv+56, 1 as u64
+    store argv+64, &READY as ptr
+    store argv+72, 17 as u64
+    r = call @sa_std_process_spawn(argv, 5, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    srvh = load slot+0 as u64
+    r = call @wait_ready(500)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_post(&K7, 27, &K8, 2, &K9, 6, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100000)
+    cnt = add cnt, c
+    !c
+    !v
+    sse1 = load slot+0 as u64
+    r = call @sa_http_client_sse_status(sse1)
+    c = call @chk(r, 200)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_http_client_sse_poll(sse1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_sse_read(sse1, buf, 10, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 5, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 6, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 7, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 8, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 9, 121)
+    cnt = add cnt, c
+    !c
+    r = call @sa_http_client_sse_read(sse1, buf, 4096, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 85)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_sse_read(sse1, buf, 4096, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_sse_read(sse1, buf, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_sse_read(sse1, zp, 10, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_read(sse1, buf, 10, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_read(424242, buf, 10, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_poll(424242, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_poll(sse1, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_status(424242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_free(sse1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_free(sse1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    !sse1
+    r = call @sa_http_client_sse_post(&K10, 20, &K8, 2, zp, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100001)
+    cnt = add cnt, c
+    !c
+    !v
+    sse2 = load slot+0 as u64
+    r = call @sa_http_client_sse_status(sse2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_poll(sse2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u8
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_sse_read(sse2, buf, 10, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_sse_free(sse2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !sse2
+    r = call @sa_http_client_sse_post(&K7, 27, &K8, 2, &K9, 6, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_post(zp, 27, &K8, 2, &K9, 6, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_turn(&K7, 27, &K8, 2, &K9, 6, 0, slot, slot2, slot3, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 105)
+    cnt = add cnt, c
+    !c
+    !tp
+    v = load slot4+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot3+0 as ptr
+    c = call @chkp(tp, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 93)
+    cnt = add cnt, c
+    !c
+    !tp
+    slot5 = alloc 8
+    slot6 = alloc 8
+    slot7 = alloc 8
+    slot8 = alloc 8
+    r = call @sa_http_client_sse_turn_ex(&K11, 27, &K8, 2, &K9, 6, 0, slot, slot2, slot3, slot4, slot5, slot6, slot7, slot8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 69)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 120)
+    cnt = add cnt, c
+    !c
+    !tp
+    v = load slot6+0 as u64
+    c = call @chk(v, 36)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot5+0 as ptr
+    c = call @chkp(tp, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 6, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 7, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 8, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 9, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 10, 107)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 11, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 12, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 13, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 14, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 15, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 16, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 17, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 18, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 19, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 20, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 21, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 22, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 23, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 24, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 25, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 26, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 27, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 28, 107)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 29, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 30, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 31, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 32, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 33, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 34, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 35, 125)
+    cnt = add cnt, c
+    !c
+    !tp
+    v = load slot8+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot7+0 as ptr
+    c = call @chkp(tp, 0, 82)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 122)
+    cnt = add cnt, c
+    !c
+    !tp
+    r = call @sa_http_client_sse_turn(&K12, 27, &K8, 2, &K9, 6, 1, slot, slot2, slot3, slot4)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot+0 as ptr
+    c = call @chkp(tp, 0, 89)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 111)
+    cnt = add cnt, c
+    !c
+    !tp
+    v = load slot4+0 as u64
+    c = call @chk(v, 53)
+    cnt = add cnt, c
+    !c
+    !v
+    tp = load slot3+0 as ptr
+    c = call @chkp(tp, 0, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 1, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 2, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 3, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 4, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 5, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 6, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 7, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 8, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 9, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 10, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 11, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 12, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 13, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 14, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 15, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 16, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 17, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 18, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 19, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 20, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 21, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 22, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 23, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 24, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 25, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 26, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 27, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 28, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 29, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 30, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 31, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 32, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 33, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 34, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 35, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 36, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 37, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 38, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 39, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 40, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 41, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 42, 92)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 43, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 44, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 45, 92)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 46, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 47, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 48, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 49, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 50, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 51, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(tp, 52, 93)
+    cnt = add cnt, c
+    !c
+    !tp
+    store slot+0, 77 as u64
+    r = call @sa_http_client_sse_turn(&K13, 25, &K8, 2, &K9, 6, 0, slot, slot2, slot3, slot4)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_http_client_sse_turn(&K7, 27, &K8, 2, &K9, 6, 0, zp, slot2, slot3, slot4)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_turn(zp, 27, &K8, 2, &K9, 6, 0, slot, slot2, slot3, slot4)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_turn_free(zp)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_http_client_sse_turn_free_all()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !slot5
+    !slot6
+    !slot7
+    !slot8
+    r = call @sa_std_process_kill(srvh)
+    !r
+    r = call @sa_std_process_wait(srvh, slot)
+    !r
+    !srvh
+    r = call @sa_fs_remove_file(&READY, 17)
+    !r
+    r = call @sa_fs_remove_file(&SRVPATH, 14)
+    !r
+    !slot
+    !slot2
+    !slot3
+    !slot4
+    !buf
+    !argv
+    !neg
+    !zp
+    done = eq cnt, 159
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "Hi\nEx\nYo\nok\n";
+
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
