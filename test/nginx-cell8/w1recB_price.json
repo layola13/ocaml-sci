@@ -1,0 +1,196 @@
+{
+ "ts": "2026-12-17 21:22:38",
+ "hz": 100,
+ "ours_bin_md5": "6ee414a60a941bf8a2abcba5c10b716c",
+ "variants": [
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "wall": 7.275381803512573,
+   "arm": "ours",
+   "variant": "c8_small",
+   "cpu_s": 5.8,
+   "cpu_s_per_1k": 0.24166666666666667,
+   "ctxt_per_1k": 4515.166666666667,
+   "rps": 3298.7959461334026,
+   "nthreads": 33,
+   "sample": {
+    "samples": 28710,
+    "shares": {
+     "futex": 48.5,
+     "poll": 46.8,
+     "nanosleep": 3.3,
+     "running": 1.5
+    }
+   }
+  },
+  {
+   "ok": 23818,
+   "bad": 0,
+   "err": 3,
+   "wall": 5.886824369430542,
+   "arm": "gt",
+   "variant": "c8_small",
+   "cpu_s": 3.79,
+   "cpu_s_per_1k": 0.15912335208665715,
+   "ctxt_per_1k": 1915.106222184902,
+   "rps": 4045.9844740202466,
+   "nthreads": 6,
+   "sample": {
+    "samples": 6252,
+    "shares": {
+     "poll": 63.7,
+     "futex": 16.4,
+     "nanosleep": 15.9,
+     "running": 3.9,
+     "read": 0.0
+    }
+   }
+  },
+  {
+   "ok": 23861,
+   "bad": 0,
+   "err": 2,
+   "wall": 5.31895112991333,
+   "arm": "gt",
+   "variant": "c8_small_r2",
+   "cpu_s": 3.72,
+   "cpu_s_per_1k": 0.15590293784837184,
+   "ctxt_per_1k": 1614.0145006495954,
+   "rps": 4486.034824762303,
+   "nthreads": 6
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "wall": 6.025799512863159,
+   "arm": "ours",
+   "variant": "c8_small_r2",
+   "cpu_s": 5.35,
+   "cpu_s_per_1k": 0.22291666666666665,
+   "ctxt_per_1k": 4010.0833333333335,
+   "rps": 3982.873965316579,
+   "nthreads": 33
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "wall": 6.133020401000977,
+   "arm": "ours",
+   "variant": "c8_bighead",
+   "cpu_s": 5.45,
+   "cpu_s_per_1k": 0.22708333333333333,
+   "ctxt_per_1k": 3907.7083333333335,
+   "rps": 3913.2431380927633,
+   "nthreads": 33
+  },
+  {
+   "ok": 23931,
+   "bad": 0,
+   "err": 2,
+   "wall": 5.3052966594696045,
+   "arm": "gt",
+   "variant": "c8_bighead",
+   "cpu_s": 3.92,
+   "cpu_s_per_1k": 0.16380427061134092,
+   "ctxt_per_1k": 1669.9678241611298,
+   "rps": 4510.775086871861,
+   "nthreads": 6
+  },
+  {
+   "ok": 6000,
+   "bad": 0,
+   "err": 0,
+   "wall": 1.2392253875732422,
+   "arm": "ours",
+   "variant": "c1_small",
+   "cpu_s": 1.1,
+   "cpu_s_per_1k": 0.18333333333333335,
+   "ctxt_per_1k": 1818.1666666666667,
+   "rps": 4841.734247996417,
+   "nthreads": 33
+  },
+  {
+   "ok": 6000,
+   "bad": 0,
+   "err": 0,
+   "wall": 0.937445878982544,
+   "arm": "gt",
+   "variant": "c1_small",
+   "cpu_s": 0.98,
+   "cpu_s_per_1k": 0.16333333333333333,
+   "ctxt_per_1k": 3719.1666666666665,
+   "rps": 6400.369487476008,
+   "nthreads": 6
+  },
+  {
+   "ok": 31618,
+   "bad": 0,
+   "err": 1,
+   "wall": 10.197280406951904,
+   "arm": "ours",
+   "variant": "c32_small",
+   "cpu_s": 8.69,
+   "cpu_s_per_1k": 0.27484344360807134,
+   "ctxt_per_1k": 4645.233727623506,
+   "rps": 3100.630632697392,
+   "nthreads": 33
+  },
+  {
+   "ok": 30607,
+   "bad": 0,
+   "err": 16,
+   "wall": 7.97720742225647,
+   "arm": "gt",
+   "variant": "c32_small",
+   "cpu_s": 5.3,
+   "cpu_s_per_1k": 0.1731630019276636,
+   "ctxt_per_1k": 1774.4633580553468,
+   "rps": 3836.8063383441977,
+   "nthreads": 6
+  }
+ ],
+ "strace": [
+  {
+   "arm": "ours",
+   "ok": 4000,
+   "bad": 0,
+   "err": 0,
+   "counts": {
+    "futex": 517,
+    "accept4": 118
+   },
+   "per_1k": {
+    "futex": 129.2,
+    "accept4": 29.5
+   },
+   "file": "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/w1recB_strace_ours.txt"
+  },
+  {
+   "arm": "gt",
+   "ok": 4000,
+   "bad": 0,
+   "err": 0,
+   "counts": {
+    "futex": 348,
+    "nanosleep": 3173,
+    "read": 10903,
+    "openat": 4020,
+    "newfstatat": 8,
+    "access": 1
+   },
+   "per_1k": {
+    "read": 2725.8,
+    "openat": 1005.0,
+    "nanosleep": 793.2,
+    "futex": 87.0,
+    "newfstatat": 2.0,
+    "access": 0.2
+   },
+   "file": "/home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell8/w1recB_strace_gt.txt"
+  }
+ ]
+}
