@@ -62977,7 +62977,7 @@ end;
     e "    mov [rsp+8], rsi";
     e "    test rdi, rdi";
     e "    jz .Lfbw_bad2";
-    e "    mov rax, [rdi+8]";
+    e "    mov rax, [rdi]";
     e "    mov [rsp+16], rax";
     e "    lea rax, [rdi+16]";
     e "    mov [rsp+24], rax";
