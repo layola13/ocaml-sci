@@ -1824,6 +1824,31 @@ let native_decimal_prefix_rounding () =
   then failwith "the public decimal parser must produce its rounded binary64 result"
 
 
+let native_integer_checked_output () =
+  let m = Flattener.parse_file "test/fixtures/native_integer_checked_output/main.sa" in
+  ignore (Compile.verify m);
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  let rec checked_bases expected = function
+    | cmp :: "je .Lfmt_checked_int_valid" :: rest ->
+        (match expected with
+         | base :: bases when cmp = "cmp esi, " ^ string_of_int base -> checked_bases bases rest
+         | _ -> false)
+    | "mov eax, 1" :: "ret" :: ".Lfmt_checked_int_valid:" :: _ -> expected = []
+    | _ -> false
+  in
+  let rec find_entry = function
+    | ".Lfmt_checked_int:" :: "mov esi, esi" :: rest -> checked_bases [2; 8; 10; 16; 17] rest
+    | _ :: rest -> find_entry rest
+    | [] -> false
+  in
+  if not (find_entry lines && List.mem "lea r10, [rsp+112]" lines &&
+          List.mem "call .Lfmt_checked_into" lines &&
+          List.mem ".Lfmt_checked_into_truncated:" lines) ||
+     List.length (List.filter (String.equal "call sa_fmt_i64_into") lines) <> 2 ||
+     not (List.mem "call sa_fmt_u64_into" lines) then
+    failwith "the public integer formatters must share validated complete output"
+
+
 let native_fmt_bytes_sizing () =
   let m = Flattener.parse_file "test/fixtures/native_fmt_bytes_sizing/main.sa" in
   ignore (Compile.verify m);
@@ -2459,6 +2484,8 @@ let () =
         ("native-std-fmt-bool-contract", native_std_fmt_bool_contract)
     | [_; "native-fmt-bytes-sizing"] ->
         ("native-fmt-bytes-sizing", native_fmt_bytes_sizing)
+    | [_; "native-integer-checked-output"] ->
+        ("native-integer-checked-output", native_integer_checked_output)
     | [_; "native-decimal-prefix-rounding"] ->
         ("native-decimal-prefix-rounding", native_decimal_prefix_rounding)
     | [_; "native-ipv6-fixed-ascii"] ->

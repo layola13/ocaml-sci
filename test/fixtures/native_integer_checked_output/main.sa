@@ -1,0 +1,50 @@
+@const SIGNED_TEXT = utf8:"-11001"
+@const UNSIGNED_TEXT = utf8:"18A"
+
+@extern sa_fmt_i64_into(value: i64, base: u32, out: ptr, out_cap: u64, &out_len: ptr) -> i32
+@extern sa_fmt_u64_into(value: u64, base: u32, out: ptr, out_cap: u64, &out_len: ptr) -> i32
+@extern memcmp(&left: ptr, &right: ptr, bytes: u64) -> i32
+
+@main() -> i32:
+entry:
+    signed_out = stack_alloc 8
+    unsigned_out = stack_alloc 8
+    signed_len = stack_alloc 8
+    unsigned_len = stack_alloc 8
+    store signed_out+0, 0x1122334455667788 as u64
+    store unsigned_out+0, 0 as u64
+    store signed_len+0, 0 as u64
+    store unsigned_len+0, 0 as u64
+    query = call @sa_fmt_i64_into(-25, 2, &signed_out, 0, &signed_len)
+    required = load signed_len+0 as u64
+    original = load signed_out+0 as u64
+    store signed_len+0, 0 as u64
+    signed_status = call @sa_fmt_i64_into(-25, 2, &signed_out, 8, &signed_len)
+    unsigned_status = call @sa_fmt_u64_into(394, 17, &unsigned_out, 8, &unsigned_len)
+    signed_size = load signed_len+0 as u64
+    unsigned_size = load unsigned_len+0 as u64
+    signed_diff = call @memcmp(&signed_out, &SIGNED_TEXT, 6)
+    unsigned_diff = call @memcmp(&unsigned_out, &UNSIGNED_TEXT, 3)
+    !signed_len
+    !unsigned_len
+    !signed_out
+    !unsigned_out
+    query_ok = eq query, 0
+    need_ok = eq required, 6
+    same = eq original, 0x1122334455667788
+    size_query = and query_ok, need_ok
+    untouched = and size_query, same
+    signed_ok = eq signed_status, 0
+    unsigned_ok = eq unsigned_status, 0
+    statuses = and signed_ok, unsigned_ok
+    signed_size_ok = eq signed_size, 6
+    unsigned_size_ok = eq unsigned_size, 3
+    sizes = and signed_size_ok, unsigned_size_ok
+    signed_match = eq signed_diff, 0
+    unsigned_match = eq unsigned_diff, 0
+    text_ok = and signed_match, unsigned_match
+    copy_ok = and statuses, sizes
+    copy_exact = and copy_ok, text_ok
+    valid = and untouched, copy_exact
+    status = sub 1, valid
+    return status

@@ -11524,7 +11524,64 @@ let emit_builtins m buf =
     e "    jmp .Lsa_fmt_finish"
   end;
   (* _into variants: (value, base, out, out_cap, &out_len) -> i32 status *)
-  if declared "sa_fmt_u64_into" && not (defined "sa_fmt_u64_into") then begin
+  let checked_int_into name value_ty =
+    needs_native_helper name &&
+    (match find_sig m name with
+     | Some { fkind = External;
+              params = [{ pty; pcap = By_value; pnominal = None; _ };
+                        { pty = U32; pcap = By_value; pnominal = None; _ };
+                        { pty = Ptr; pcap = By_value; pnominal = None; _ };
+                        { pty = U64; pcap = By_value; pnominal = None; _ };
+                        { pty = Ptr; pcap = Borrow; pnominal = None; _ }];
+              return_ty = I32; return_cap = None; return_nominal = None;
+              return_fallible = false; is_variadic = false; _ } -> pty = value_ty
+     | _ -> false)
+  in
+  let checked_i64 = checked_int_into "sa_fmt_i64_into" I64 in
+  let checked_u64 = checked_int_into "sa_fmt_u64_into" U64 in
+  if checked_i64 then begin
+    e "sa_fmt_i64_into:";
+    e "    xor r9d, r9d";
+    e "    test rdi, rdi";
+    e "    jns .Lfmt_checked_int";
+    (* Unsigned division inside the core also accepts the magnitude
+       of the smallest signed input. *)
+    e "    neg rdi";
+    e "    mov r9d, 1";
+    e "    jmp .Lfmt_checked_int"
+  end;
+  if checked_u64 then begin
+    e "sa_fmt_u64_into:";
+    e "    xor r9d, r9d"
+  end;
+  if checked_i64 || checked_u64 then begin
+    e ".Lfmt_checked_int:";
+    e "    mov esi, esi";
+    List.iter (fun base ->
+      e (Printf.sprintf "    cmp esi, %d" base);
+      e "    je .Lfmt_checked_int_valid") [2; 8; 10; 16; 17];
+    e "    mov eax, 1"; (* SA_STD_ERR_INVALID_ARGUMENT *)
+    e "    ret";
+    e ".Lfmt_checked_int_valid:";
+    e "    sub rsp, 120";
+    e "    mov [rsp], rdx";
+    e "    mov [rsp+8], rcx";
+    e "    mov [rsp+16], r8";
+    e "    mov r8, rdi";
+    (* Formatting runs backwards: allow 64 binary digits and a sign
+       without overlapping the three saved output arguments. *)
+    e "    lea r10, [rsp+112]";
+    e "    call .Lsa_fmt_core";
+    e "    mov rdi, r10";
+    e "    mov rsi, r11";
+    e "    mov rdx, [rsp]";
+    e "    mov rcx, [rsp+8]";
+    e "    mov r8, [rsp+16]";
+    e "    call .Lfmt_checked_into";
+    e "    add rsp, 120";
+    e "    ret"
+  end;
+  if needs_native_helper "sa_fmt_u64_into" && not checked_u64 then begin
     e "sa_fmt_u64_into:";
     e "    sub rsp, 64";
     e "    push r8";
@@ -11548,7 +11605,7 @@ let emit_builtins m buf =
     e "    add rsp, 64";
     e "    ret"
   end;
-  if declared "sa_fmt_i64_into" && not (defined "sa_fmt_i64_into") then begin
+  if needs_native_helper "sa_fmt_i64_into" && not checked_i64 then begin
     e "sa_fmt_i64_into:";
     e "    sub rsp, 64";
     e "    push r8";
@@ -11645,7 +11702,7 @@ let emit_builtins m buf =
     e "    test rdi, rdi";
     e "    jz .Lfmt_checked_into_invalid"
   end;
-  if bytes_into || bool_into_layout = Some `Canonical then begin
+  if bytes_into || checked_i64 || checked_u64 || bool_into_layout = Some `Canonical then begin
     (* RDI/RSI hold the completed bytes, RDX/RCX describe the output,
        and R8 is the optional size result. Like writeFormattedInto,
        this returns the required size even when no payload is copied. *)
