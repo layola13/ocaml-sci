@@ -8738,6 +8738,190 @@ L_N:
     return 1
 |jscrypto}
 
+let aesbcrypt2_src =
+  {jsaesbcrypt|@const KEY = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const NONCE = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const AAD = utf8:"hdr"
+@const PW = hex:\x61\x62\x00\x63\x64
+@const PWAB = hex:\x61\x62
+@const PWABZ = hex:\x61\x62\x00\x7a\x7a
+@const PWHI = hex:\xc3\xa9\xc3\xa9
+@const HASHZ = utf8:"$2z$12$l0qFXIqXQKrXFMWfD8IOVu2.nCr6QMIzWrhPXFuLt5LnCN1e6/QWe"
+@const HASH99 = utf8:"$2b$99$l0qFXIqXQKrXFMWfD8IOVu2.nCr6QMIzWrhPXFuLt5LnCN1e6/QWe"
+@const HASHBAD = utf8:"$2b$12$!0qFXIqXQKrXFMWfD8IOVu2.nCr6QMIzWrhPXFuLt5LnCN1e6/QWe"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_aes_gcm_decrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &ct: ptr, ct_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_bcrypt_hash(&pw: ptr, pw_len: u64, cost: u32, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_bcrypt_verify(&pw: ptr, pw_len: u64, &hash: ptr, hash_len: u64, &out_match: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    out = alloc 128
+    back = alloc 64
+    olen = alloc 8
+    np = 0
+    r = call @sa_aes_gcm_encrypt(&KEY, 32, &NONCE, &AAD, 3, &AAD, 0, &out, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_aes_gcm_decrypt(&KEY, 32, &NONCE, &AAD, 3, &out, 16, &back, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_aes_gcm_encrypt(&KEY, 32, &np, &AAD, 3, &AAD, 3, &out, 64, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&KEY, 32, &NONCE, &AAD, 3, &AAD, 3, &out, 64, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&KEY, 32, &NONCE, &AAD, 3, &AAD, 3, &np, 64, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 19)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_aes_gcm_decrypt(&KEY, 32, &NONCE, &AAD, 3, &out, 16, &back, 0, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&KEY, 32, &NONCE, &AAD, -1, &AAD, 3, &out, 64, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&KEY, 32, &NONCE, &AAD, 3, &AAD, -1, &out, 64, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&np, 32, &NONCE, &AAD, 3, &AAD, 3, &out, 64, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_bcrypt_verify(&PWAB, 2, &HASHZ, 60, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_verify(&PWAB, 2, &HASH99, 60, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_verify(&PWAB, 2, &HASHBAD, 60, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&PWAB, 0, 4, &out, 128, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_bcrypt_hash(&PWAB, 2, 32, &out, 128, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_bcrypt_hash(&PWAB, 2, 4, &out, 128, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_bcrypt_verify(&PWAB, 2, &HASHZ, 60, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_bcrypt_hash(&PW, 5, 4, &out, 128, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_bcrypt_verify(&PWAB, 2, &out, 60, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_verify(&PWABZ, 5, &out, 60, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_bcrypt_hash(&PWHI, 4, 4, &out, 128, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    q = add out, 2
+    store q+0, 120 as u8
+    !q
+    r = call @sa_bcrypt_verify(&PWHI, 4, &out, 60, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !out
+    !back
+    !olen
+    !np
+    done = eq cnt, 30
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|jsaesbcrypt}
+
 let tls_src =
   prog
     "@extern sa_std_tls_client_config_new(&out: ptr) -> i32\n\
@@ -36581,6 +36765,9 @@ L_N:\n\
         ("multipart", multipart_src);
         ("compress", compress_src);
         ("crypto", crypto_src);
+        ("aesgcm", aesgcm_src);
+        ("bcrypt", bcrypt_src);
+        ("aesbcrypt2", aesbcrypt2_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
