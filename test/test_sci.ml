@@ -32908,6 +32908,8 @@ L_N:\n\
     !ok\n\
     call @sa_print_bytes(&ERR_MSG, 4)\n\
     return 1\n");
+        ("toml", toml_src);
+        ("toml2", toml2_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

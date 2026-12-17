@@ -160,6 +160,27 @@
      exactly as the interpreter, globals keyed by raw name
      bytes with wrapping i64 add and set_once reporting
      already-present in its out slot),
+     the [sa_toml_*] surface (parse/new/free/last_error/kind/
+     get_string/get_datetime/get_i64/get_f64/get_bool/array_len/
+     table_len/array_get_string/array_get_i64/table_key_at/
+     set_string/set_datetime/set_i64/set_f64/set_bool/set_table/
+     array_push_string/array_push_datetime/array_push_i64/
+     array_push_f64/array_push_bool/array_push_table/remove/
+     stringify; the interpreter's TOML v1.0 document model ported
+     byte for byte: kinds 1 string 2 integer 3 float 4 bool
+     5 datetime 6 array 7 table, insertion-ordered tables,
+     created_as implicit/dotted/header/inline tracking so
+     duplicate keys and table redefinitions are hard parse errors
+     with the same line/col message through [last_error], strict
+     scalar validation (leading zeros, misplaced underscores,
+     signed radix forms, bad dates rejected; numeric tokens over
+     128 bytes rejected; space-separated datetime joined with T
+     unvalidated exactly as there), dotted/quoted path resolution
+     with numeric array segments, write side creating intermediate
+     tables and descending inline tables, stringify emitting the
+     same table/array-of-tables layout that parse reads back,
+     handles from the shared 1000000 counter, status codes
+     1 invalid / 2 unknown handle / 3 not found as there),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -4246,6 +4267,1124 @@ function __global_u64_get(nptr, nlen, out) {
   __dv.setBigUint64(Math.trunc(out), BigInt.asUintN(64, cur), true);
   return 0;
 }
+const __toml_docs = new Map();
+let __toml_err = "";
+function __tval(k) {
+  return { k: k, b: false, i: 0n, f: 0, s: new Uint8Array(0), a: [],
+           o: [], aot: false, created: 0, header: false };
+}
+function __toml_table(created) {
+  const v = __tval(7);
+  v.created = created;
+  return v;
+}
+function __toml_parse_doc(src) {
+  const n = src.length;
+  let pos = 0;
+  function fail(dup, msg) {
+    let line = 1, col = 1;
+    const upto = Math.min(pos, n);
+    for (let i = 0; i < upto; i++) {
+      if (src[i] === 10) { line++; col = 1; } else col++;
+    }
+    throw { toml: "toml: " + (dup ? "duplicate key" : "syntax error") +
+                  " (" + msg + ") at line " + line + ", col " + col };
+  }
+  function peek() { return pos < n ? src[pos] : -1; }
+  function skip_inline_ws() {
+    while (pos < n && (src[pos] === 32 || src[pos] === 9)) pos++;
+  }
+  function skip_comment() {
+    if (peek() === 35) while (pos < n && src[pos] !== 10) pos++;
+  }
+  function skip_trivia() {
+    while (pos < n) {
+      const c = src[pos];
+      if (c === 32 || c === 9 || c === 10 || c === 13) pos++;
+      else if (c === 35) skip_comment();
+      else break;
+    }
+  }
+  function expect_eol() {
+    skip_inline_ws();
+    skip_comment();
+    if (pos < n) {
+      if (src[pos] === 13) pos++;
+      if (pos < n && src[pos] === 10) pos++;
+      else fail(false, "expected end of line");
+    }
+  }
+  function add_utf8(out, cp) {
+    if (cp < 128) out.push(cp);
+    else if (cp < 2048) out.push(192 | (cp >> 6), 128 | (cp & 63));
+    else if (cp < 65536)
+      out.push(224 | (cp >> 12), 128 | ((cp >> 6) & 63), 128 | (cp & 63));
+    else
+      out.push(240 | (cp >> 18), 128 | ((cp >> 12) & 63),
+               128 | ((cp >> 6) & 63), 128 | (cp & 63));
+  }
+  function parse_escape(out) {
+    const c = peek();
+    if (c < 0) fail(false, "dangling escape");
+    pos++;
+    if (c === 98) out.push(8);
+    else if (c === 116) out.push(9);
+    else if (c === 110) out.push(10);
+    else if (c === 102) out.push(12);
+    else if (c === 114) out.push(13);
+    else if (c === 34) out.push(34);
+    else if (c === 92) out.push(92);
+    else if (c === 101) out.push(27);
+    else if (c === 117 || c === 85) {
+      const digits = c === 117 ? 4 : 8;
+      if (pos + digits > n) fail(false, "short unicode escape");
+      const hex = __decoder.decode(src.subarray(pos, pos + digits));
+      if (!/^_?[0-9a-fA-F](_?[0-9a-fA-F])*$/.test(hex))
+        fail(false, "bad unicode escape");
+      const cp = parseInt(hex.replace(/_/g, ""), 16);
+      pos += digits;
+      if (cp > 1114111 || (cp >= 55296 && cp <= 57343))
+        fail(false, "invalid unicode scalar");
+      add_utf8(out, cp);
+    } else fail(false, "unknown escape");
+  }
+  function starts_with(s) {
+    if (pos + s.length > n) return false;
+    for (let i = 0; i < s.length; i++)
+      if (src[pos + i] !== s.charCodeAt(i)) return false;
+    return true;
+  }
+  function parse_basic_string(multiline) {
+    const out = [];
+    if (multiline) {
+      if (peek() === 13) pos++;
+      if (peek() === 10) pos++;
+    }
+    while (true) {
+      const c = peek();
+      if (c < 0) fail(false, "unterminated string");
+      if (multiline && starts_with("\"\"\"")) {
+        pos += 3;
+        let extra = 0;
+        while (extra < 2 && peek() === 34) { out.push(34); pos++; extra++; }
+        break;
+      } else if (!multiline && c === 34) { pos++; break; }
+      else if (!multiline && c === 10) fail(false, "newline in string");
+      else if (c === 92) {
+        pos++;
+        let trimmed = false;
+        if (multiline) {
+          let p = pos, saw = false;
+          while (p < n && (src[p] === 32 || src[p] === 9 ||
+                           src[p] === 10 || src[p] === 13)) {
+            saw = true; p++;
+          }
+          if (saw) { pos = p; trimmed = true; }
+        }
+        if (!trimmed) parse_escape(out);
+      } else { out.push(c); pos++; }
+    }
+    return new Uint8Array(out);
+  }
+  function parse_literal_string(multiline) {
+    const out = [];
+    if (multiline) {
+      if (peek() === 13) pos++;
+      if (peek() === 10) pos++;
+    }
+    while (true) {
+      const c = peek();
+      if (c < 0) fail(false, "unterminated literal string");
+      if (multiline && starts_with("'''")) {
+        pos += 3;
+        let extra = 0;
+        while (extra < 2 && peek() === 39) { out.push(39); pos++; extra++; }
+        break;
+      } else if (!multiline && c === 39) { pos++; break; }
+      else if (!multiline && c === 10)
+        fail(false, "newline in literal string");
+      else { out.push(c); pos++; }
+    }
+    return new Uint8Array(out);
+  }
+  function is_bare(c) {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+           (c >= 48 && c <= 57) || c === 95 || c === 45;
+  }
+  function parse_key_segment() {
+    skip_inline_ws();
+    const c = peek();
+    if (c < 0) fail(false, "expected key");
+    if (c === 34) { pos++; return parse_basic_string(false); }
+    if (c === 39) { pos++; return parse_literal_string(false); }
+    const start = pos;
+    while (pos < n && is_bare(src[pos])) pos++;
+    if (pos === start) fail(false, "expected key");
+    return src.slice(start, pos);
+  }
+  function parse_dotted_key() {
+    const segs = [];
+    while (true) {
+      segs.push(parse_key_segment());
+      skip_inline_ws();
+      if (peek() === 46) pos++; else break;
+    }
+    return segs;
+  }
+  function find_entry(table, key) {
+    for (let i = 0; i < table.o.length; i++)
+      if (__jkey_eq(table.o[i][0], key)) return table.o[i][1];
+    return null;
+  }
+  function descend(v) {
+    if (v.k === 7) {
+      if (v.created === 3) fail(false, "cannot extend an inline table");
+      return v;
+    }
+    if (v.k === 6 && v.aot) {
+      const last = v.a[v.a.length - 1];
+      if (last !== undefined && last.k === 7) return last;
+      fail(false, "empty array of tables");
+    }
+    fail(false, "key conflicts with an existing value");
+  }
+  function navigate(root, segs, flavor) {
+    let current = root;
+    for (const seg of segs) {
+      const entry = find_entry(current, seg);
+      if (entry !== null) current = descend(entry);
+      else {
+        const t = __toml_table(flavor);
+        current.o.push([seg, t]);
+        current = t;
+      }
+    }
+    return current;
+  }
+  function insert_value(table, key, value) {
+    if (find_entry(table, key) !== null)
+      fail(true, __decoder.decode(key));
+    table.o.push([key, value]);
+  }
+  function parse_bare_token() {
+    const start = pos;
+    while (pos < n) {
+      const c = src[pos];
+      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 44 ||
+          c === 93 || c === 125 || c === 35) break;
+      pos++;
+    }
+    return src.slice(start, pos);
+  }
+  function is_digit(c) { return c >= 48 && c <= 57; }
+  function looks_like_datetime(tok) {
+    const m = tok.length;
+    return (m >= 5 && is_digit(tok[0]) && is_digit(tok[1]) &&
+            is_digit(tok[2]) && is_digit(tok[3]) && tok[4] === 45) ||
+           (m >= 5 && is_digit(tok[0]) && is_digit(tok[1]) && tok[2] === 58);
+  }
+  function parse_int_token(cleaned) {
+    const m = cleaned.length;
+    if (m === 0) return null;
+    let i = 0, neg = false;
+    if (cleaned[0] === 43 || cleaned[0] === 45) {
+      neg = cleaned[0] === 45; i = 1;
+    }
+    let base = 10n;
+    if (i + 1 < m && cleaned[i] === 48) {
+      if (cleaned[i + 1] === 120) { base = 16n; i += 2; }
+      else if (cleaned[i + 1] === 111) { base = 8n; i += 2; }
+      else if (cleaned[i + 1] === 98) { base = 2n; i += 2; }
+    }
+    if (i >= m) return null;
+    const limit = neg ? 9223372036854775808n : 9223372036854775807n;
+    let acc = 0n;
+    for (; i < m; i++) {
+      const c = cleaned[i];
+      let d;
+      if (is_digit(c)) d = c - 48;
+      else if (c >= 97 && c <= 102) d = c - 87;
+      else if (c >= 65 && c <= 70) d = c - 55;
+      else return null;
+      if (BigInt(d) >= base) return null;
+      if (acc > (limit - BigInt(d)) / base) return null;
+      acc = acc * base + BigInt(d);
+    }
+    return neg ? -acc : acc;
+  }
+  function parse_float_token(cleaned) {
+    const txt = __decoder.decode(cleaned);
+    const m = cleaned.length;
+    let i = 0;
+    if (m > 0 && (cleaned[0] === 43 || cleaned[0] === 45)) i = 1;
+    const rest = txt.slice(i);
+    if (rest === "inf") return cleaned[0] === 45 ? -Infinity : Infinity;
+    if (rest === "nan") return NaN;
+    let digits = 0;
+    while (i < m && is_digit(cleaned[i])) { i++; digits++; }
+    let frac = 0;
+    if (i < m && cleaned[i] === 46) {
+      i++;
+      while (i < m && is_digit(cleaned[i])) { i++; frac++; }
+    }
+    if (digits === 0 && frac === 0) return null;
+    if (i < m && (cleaned[i] === 101 || cleaned[i] === 69)) {
+      i++;
+      if (i < m && (cleaned[i] === 43 || cleaned[i] === 45)) i++;
+      let ed = 0;
+      while (i < m && is_digit(cleaned[i])) { i++; ed++; }
+      if (ed === 0) i = -1;
+    }
+    if (i !== m) return null;
+    return Number(txt);
+  }
+  function validate_scalar(tok) {
+    const m = tok.length;
+    function digit_at(i) { return i < m && is_digit(tok[i]); }
+    function num(i, len) {
+      if (i + len > m) return null;
+      let acc = 0;
+      for (let j = i; j < i + len; j++) {
+        if (!is_digit(tok[j])) return null;
+        acc = acc * 10 + (tok[j] - 48);
+      }
+      return acc;
+    }
+    function digits_us(i, is_dig) {
+      let j = i, count = 0, prev = false;
+      while (true) {
+        if (j < m && is_dig(tok[j])) { j++; count++; prev = true; }
+        else if (j < m && tok[j] === 95 && prev && j + 1 < m &&
+                 is_dig(tok[j + 1])) { j++; prev = false; }
+        else break;
+      }
+      return [count, j];
+    }
+    function valid_date(i) {
+      const y = num(i, 4), mo = num(i + 5, 2), d = num(i + 8, 2);
+      if (y === null || mo === null || d === null) return null;
+      if (!(i + 10 <= m && tok[i + 4] === 45 && tok[i + 7] === 45 &&
+            mo >= 1 && mo <= 12)) return null;
+      const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+      const dim = mo === 2 ? (leap ? 29 : 28)
+        : (mo === 4 || mo === 6 || mo === 9 || mo === 11) ? 30 : 31;
+      return d >= 1 && d <= dim ? i + 10 : null;
+    }
+    function valid_time(i) {
+      const h = num(i, 2), mi = num(i + 3, 2), sec = num(i + 6, 2);
+      if (h === null || mi === null || sec === null) return null;
+      if (!(i + 8 <= m && tok[i + 2] === 58 && tok[i + 5] === 58 &&
+            h <= 23 && mi <= 59 && sec <= 59)) return null;
+      const j = i + 8;
+      if (j < m && tok[j] === 46) {
+        let k = j + 1;
+        while (digit_at(k)) k++;
+        return k === j + 1 ? null : k;
+      }
+      return j;
+    }
+    let datetime_cat;
+    if (m >= 10 && digit_at(0) && !digit_at(4) && tok[4] === 45) {
+      const j = valid_date(0);
+      if (j === null) datetime_cat = 0;
+      else if (j === m) datetime_cat = 3;
+      else if (tok[j] === 84 || tok[j] === 116) {
+        const k = valid_time(j + 1);
+        if (k === null) datetime_cat = 0;
+        else if (k === m) datetime_cat = 3;
+        else if ((tok[k] === 90 || tok[k] === 122) && k + 1 === m)
+          datetime_cat = 3;
+        else if (tok[k] === 43 || tok[k] === 45) {
+          const oh = num(k + 1, 2), om = num(k + 4, 2);
+          datetime_cat = (oh !== null && om !== null && k + 6 === m &&
+                          tok[k + 3] === 58 && oh <= 23 && om <= 59) ? 3 : 0;
+        } else datetime_cat = 0;
+      } else datetime_cat = 0;
+    } else if (m >= 8 && digit_at(0) && digit_at(1) && tok[2] === 58) {
+      const k = valid_time(0);
+      datetime_cat = (k !== null && k === m) ? 3 : 0;
+    } else datetime_cat = -1;
+    if (datetime_cat >= 0) return datetime_cat;
+    let i = 0, signed = false;
+    if (m > 0 && (tok[0] === 43 || tok[0] === 45)) { signed = true; i = 1; }
+    const rest = __decoder.decode(tok.subarray(i));
+    if (rest === "inf" || rest === "nan") return 4;
+    if (!signed && m >= 2 && tok[0] === 48 &&
+        (tok[1] === 120 || tok[1] === 111 || tok[1] === 98)) {
+      const is_dig = tok[1] === 120
+        ? function (c) {
+            return is_digit(c) || (c >= 97 && c <= 102) ||
+                   (c >= 65 && c <= 70);
+          }
+        : tok[1] === 111
+          ? function (c) { return c >= 48 && c <= 55; }
+          : function (c) { return c === 48 || c === 49; };
+      const r = digits_us(2, is_dig);
+      return r[0] > 0 && r[1] === m ? 1 : 0;
+    }
+    if (digit_at(i)) {
+      let int_ok, j;
+      if (tok[i] === 48) {
+        int_ok = !digit_at(i + 1) && !(i + 1 < m && tok[i + 1] === 95);
+        j = i + 1;
+      } else {
+        const r = digits_us(i, is_digit);
+        int_ok = r[0] > 0; j = r[1];
+      }
+      if (!int_ok) return 0;
+      let is_float = false, ok = true;
+      if (j < m && tok[j] === 46) {
+        is_float = true;
+        const r = digits_us(j + 1, is_digit);
+        if (r[0] === 0) ok = false;
+        j = r[1];
+      }
+      if (ok && j < m && (tok[j] === 101 || tok[j] === 69)) {
+        is_float = true;
+        let k = j + 1;
+        if (k < m && (tok[k] === 43 || tok[k] === 45)) k++;
+        const r = digits_us(k, is_digit);
+        if (r[0] === 0) ok = false;
+        j = r[1];
+      }
+      if (!ok || j !== m) return 0;
+      return is_float ? 2 : 1;
+    }
+    return 0;
+  }
+  function parse_scalar_token(tok) {
+    const txt = __decoder.decode(tok);
+    if (txt === "true" || txt === "false") {
+      const v = __tval(4);
+      v.b = txt === "true";
+      return v;
+    }
+    const cat = validate_scalar(tok);
+    if (cat === 0) fail(false, "unrecognized value");
+    if (cat === 3) {
+      const v = __tval(5);
+      v.s = tok.slice();
+      return v;
+    }
+    if (tok.length > 128) fail(false, "unrecognized value");
+    const cleaned = tok.filter(function (c) { return c !== 95; });
+    if (cat === 1) {
+      const iv = parse_int_token(cleaned);
+      if (iv === null) fail(false, "unrecognized value");
+      const v = __tval(2);
+      v.i = iv;
+      return v;
+    }
+    const fv = parse_float_token(cleaned);
+    if (fv === null) fail(false, "unrecognized value");
+    const v = __tval(3);
+    v.f = fv;
+    return v;
+  }
+  function parse_value() {
+    skip_inline_ws();
+    const c = peek();
+    if (c < 0) fail(false, "expected value");
+    if (c === 34) {
+      let s;
+      if (starts_with("\"\"\"")) { pos += 3; s = parse_basic_string(true); }
+      else { pos++; s = parse_basic_string(false); }
+      const v = __tval(1);
+      v.s = s;
+      return v;
+    }
+    if (c === 39) {
+      let s;
+      if (starts_with("'''")) { pos += 3; s = parse_literal_string(true); }
+      else { pos++; s = parse_literal_string(false); }
+      const v = __tval(1);
+      v.s = s;
+      return v;
+    }
+    if (c === 91) {
+      pos++;
+      const items = [];
+      while (true) {
+        skip_trivia();
+        if (peek() === 93) { pos++; break; }
+        items.push(parse_value());
+        skip_trivia();
+        if (peek() === 44) pos++;
+        else if (peek() === 93) { pos++; break; }
+        else fail(false, "expected ',' or ']' in array");
+      }
+      const v = __tval(6);
+      v.a = items;
+      return v;
+    }
+    if (c === 123) {
+      pos++;
+      const table = __toml_table(3);
+      while (true) {
+        skip_inline_ws();
+        if (peek() === 125) { pos++; break; }
+        parse_keyval_into(table);
+        skip_inline_ws();
+        if (peek() === 44) pos++;
+        else if (peek() === 125) { pos++; break; }
+        else fail(false, "expected ',' or '}' in inline table");
+      }
+      return table;
+    }
+    const token = parse_bare_token();
+    if (token.length === 0) fail(false, "expected value");
+    let joined = null;
+    if (looks_like_datetime(token) && token.length >= 10 && peek() === 32) {
+      pos++;
+      const tail_start = pos;
+      while (pos < n) {
+        const ch = src[pos];
+        if (ch === 32 || ch === 9 || ch === 10 || ch === 44 ||
+            ch === 93 || ch === 125 || ch === 35) break;
+        pos++;
+      }
+      const tail = src.slice(tail_start, pos);
+      if (tail.length >= 5 && is_digit(tail[0]) && is_digit(tail[1]) &&
+          tail[2] === 58) {
+        joined = new Uint8Array(token.length + 1 + tail.length);
+        joined.set(token, 0);
+        joined[token.length] = 84;
+        joined.set(tail, token.length + 1);
+      } else pos = tail_start - 1;
+    }
+    if (joined !== null) {
+      const v = __tval(5);
+      v.s = joined;
+      return v;
+    }
+    return parse_scalar_token(token);
+  }
+  function parse_keyval_into(table) {
+    const segs = parse_dotted_key();
+    skip_inline_ws();
+    if (peek() !== 61) fail(false, "expected '='");
+    pos++;
+    const value = parse_value();
+    const parent = navigate(table, segs.slice(0, -1), 1);
+    insert_value(parent, segs[segs.length - 1], value);
+  }
+  function parse_header(root) {
+    pos++;
+    let is_array = false;
+    if (peek() === 91) { is_array = true; pos++; }
+    const segs = parse_dotted_key();
+    skip_inline_ws();
+    if (peek() !== 93) fail(false, "expected ']'");
+    pos++;
+    if (is_array) {
+      if (peek() !== 93) fail(false, "expected ']]'");
+      pos++;
+    }
+    expect_eol();
+    const parent = navigate(root, segs.slice(0, -1), 0);
+    const last = segs[segs.length - 1];
+    if (is_array) {
+      const entry = find_entry(parent, last);
+      if (entry !== null) {
+        if (entry.k !== 6 || !entry.aot)
+          fail(false, "array table conflicts with existing value");
+        const t = __toml_table(2);
+        t.header = true;
+        entry.a.push(t);
+        return t;
+      }
+      const t = __toml_table(2);
+      t.header = true;
+      const arr = __tval(6);
+      arr.aot = true;
+      arr.a = [t];
+      insert_value(parent, last, arr);
+      return t;
+    }
+    const entry = find_entry(parent, last);
+    if (entry !== null) {
+      if (entry.k !== 7)
+        fail(false, "table header conflicts with existing value");
+      if (entry.created !== 0 || entry.header)
+        fail(true, __decoder.decode(last));
+      entry.created = 2;
+      entry.header = true;
+      return entry;
+    }
+    const t = __toml_table(2);
+    t.header = true;
+    insert_value(parent, last, t);
+    return t;
+  }
+  const root = __toml_table(2);
+  root.header = true;
+  let current = root;
+  while (true) {
+    skip_trivia();
+    if (pos >= n) break;
+    if (peek() === 91) current = parse_header(root);
+    else {
+      parse_keyval_into(current);
+      expect_eol();
+    }
+  }
+  return root;
+}
+function __toml_split_path(path) {
+  const n = path.length;
+  const segs = [];
+  let i = 0;
+  while (i < n) {
+    if (path[i] === 46) i++;
+    else if (path[i] === 34 || path[i] === 39) {
+      const quote = path[i];
+      const start = i + 1;
+      let j = start;
+      while (j < n && path[j] !== quote) j++;
+      segs.push(path.slice(start, j));
+      i = j < n ? j + 1 : j;
+    } else {
+      const start = i;
+      while (i < n && path[i] !== 46) i++;
+      segs.push(path.slice(start, i));
+    }
+  }
+  return segs;
+}
+function __toml_parse_index(seg) {
+  const n = seg.length;
+  let i = 0;
+  if (n > 0 && seg[0] === 43) i = 1;
+  if (i >= n) return null;
+  let acc = 0n;
+  for (; i < n; i++) {
+    const c = seg[i];
+    if (c < 48 || c > 57) return null;
+    const d = BigInt(c - 48);
+    if (acc > (9223372036854775807n - d) / 10n) return null;
+    acc = acc * 10n + d;
+  }
+  return acc;
+}
+function __toml_resolve(root, path) {
+  const segs = __toml_split_path(path);
+  if (segs.length === 0) return null;
+  let current_table = root;
+  let current = null;
+  for (const seg of segs) {
+    if (current_table !== null) {
+      let found = null;
+      for (const kv of current_table.o)
+        if (__jkey_eq(kv[0], seg)) { found = kv[1]; break; }
+      if (found === null) return null;
+      current = found;
+    } else if (current !== null && current.k === 6) {
+      const idx = __toml_parse_index(seg);
+      if (idx === null || idx < 0n || idx >= BigInt(current.a.length))
+        return null;
+      current = current.a[Number(idx)];
+    } else return null;
+    current_table = current.k === 7 ? current : null;
+  }
+  return current;
+}
+function __toml_walk_parent(root, segs, create) {
+  let table = root;
+  let i = 0;
+  const n = segs.length;
+  while (i < n) {
+    const seg = segs[i];
+    let entry = null;
+    for (const kv of table.o)
+      if (__jkey_eq(kv[0], seg)) { entry = kv[1]; break; }
+    if (entry === null) {
+      if (!create) return { st: 1 };
+      const t = __toml_table(1);
+      table.o.push([seg, t]);
+      table = t;
+      i++;
+    } else if (entry.k === 6 && i + 1 < n) {
+      const idx = __toml_parse_index(segs[i + 1]);
+      if (idx === null || idx < 0n || idx >= BigInt(entry.a.length))
+        return { st: 2 };
+      const elem = entry.a[Number(idx)];
+      if (elem.k !== 7) return { st: 2 };
+      table = elem;
+      i += 2;
+    } else if (entry.k === 7) {
+      table = entry;
+      i++;
+    } else return { st: 2 };
+  }
+  return { st: 0, table: table };
+}
+function __toml_set_value(doc, path, value) {
+  const segs = __toml_split_path(path);
+  if (segs.length === 0) return 1;
+  const parent_segs = segs.slice(0, -1);
+  const w = __toml_walk_parent(doc.root, parent_segs, false);
+  if (w.st === 2) return 1;
+  const w2 = __toml_walk_parent(doc.root, parent_segs, true);
+  if (w2.st !== 0) return 1;
+  const parent = w2.table;
+  const key = segs[segs.length - 1];
+  let replaced = false;
+  for (let i = 0; i < parent.o.length; i++)
+    if (__jkey_eq(parent.o[i][0], key)) {
+      parent.o[i][1] = value;
+      replaced = true;
+    }
+  if (!replaced) parent.o.push([key, value]);
+  doc.ser = "";
+  return 0;
+}
+function __toml_push_value(doc, path, value, is_table) {
+  const segs = __toml_split_path(path);
+  if (segs.length === 0) return 1;
+  const existing = __toml_resolve(doc.root, path);
+  if (existing !== null &&
+      (existing.k !== 6 || (existing.aot && !is_table))) return 1;
+  const parent_segs = segs.slice(0, -1);
+  const w = __toml_walk_parent(doc.root, parent_segs, false);
+  if (w.st === 2) return 1;
+  const w2 = __toml_walk_parent(doc.root, parent_segs, true);
+  if (w2.st !== 0) return 1;
+  const parent = w2.table;
+  const key = segs[segs.length - 1];
+  let arr = null;
+  for (const kv of parent.o)
+    if (__jkey_eq(kv[0], key)) { arr = kv[1]; break; }
+  if (arr !== null) arr.a.push(value);
+  else {
+    const na = __tval(6);
+    na.aot = is_table;
+    na.a = [value];
+    parent.o.push([key, na]);
+  }
+  doc.ser = "";
+  return 0;
+}
+function __toml_remove_at(doc, path) {
+  const segs = __toml_split_path(path);
+  if (segs.length === 0) return 1;
+  const n = segs.length;
+  let table = doc.root;
+  let i = 0;
+  while (i + 1 < n) {
+    const seg = segs[i];
+    let entry = null;
+    for (const kv of table.o)
+      if (__jkey_eq(kv[0], seg)) { entry = kv[1]; break; }
+    if (entry === null) return 3;
+    if (entry.k === 7) { table = entry; i++; }
+    else if (entry.k === 6) {
+      const idx = __toml_parse_index(segs[i + 1]);
+      if (idx === null || idx < 0n || idx >= BigInt(entry.a.length))
+        return 3;
+      if (i + 2 === n) {
+        entry.a.splice(Number(idx), 1);
+        doc.ser = "";
+        return 0;
+      }
+      const elem = entry.a[Number(idx)];
+      if (elem.k !== 7) return 3;
+      table = elem;
+      i += 2;
+    } else return 3;
+  }
+  const key = segs[segs.length - 1];
+  const before = table.o.length;
+  table.o = table.o.filter(function (kv) { return !__jkey_eq(kv[0], key); });
+  if (table.o.length !== before) {
+    doc.ser = "";
+    return 0;
+  }
+  return 3;
+}
+function __toml_is_bare_key(key) {
+  if (key.length === 0) return false;
+  for (const c of key) {
+    if (!((c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+          (c >= 48 && c <= 57) || c === 95 || c === 45)) return false;
+  }
+  return true;
+}
+function __toml_write_escaped(out, s) {
+  const hexd = "0123456789ABCDEF";
+  for (const c of s) {
+    if (c === 34) out.push(92, 34);
+    else if (c === 92) out.push(92, 92);
+    else if (c === 8) out.push(92, 98);
+    else if (c === 9) out.push(92, 116);
+    else if (c === 10) out.push(92, 110);
+    else if (c === 12) out.push(92, 102);
+    else if (c === 13) out.push(92, 114);
+    else if (c < 32 || c === 127)
+      out.push(92, 117, 48, 48,
+               hexd.charCodeAt((c >> 4) & 15), hexd.charCodeAt(c & 15));
+    else out.push(c);
+  }
+}
+function __toml_write_key(out, key) {
+  if (__toml_is_bare_key(key)) {
+    for (const c of key) out.push(c);
+  } else {
+    out.push(34);
+    __toml_write_escaped(out, key);
+    out.push(34);
+  }
+}
+function __toml_push_text(out, t) {
+  for (let i = 0; i < t.length; i++) out.push(t.charCodeAt(i));
+}
+function __toml_write_float(out, v) {
+  if (Number.isNaN(v)) { __toml_push_text(out, "nan"); return; }
+  if (v === Infinity) { __toml_push_text(out, "inf"); return; }
+  if (v === -Infinity) { __toml_push_text(out, "-inf"); return; }
+  const text = __jf64_text(v);
+  if (text === null) { __toml_push_text(out, "nan"); return; }
+  __toml_push_text(out, text);
+  if (!text.includes(".") && !text.includes("e") && !text.includes("E"))
+    __toml_push_text(out, ".0");
+}
+function __toml_write_value(out, v) {
+  if (v.k === 1) {
+    out.push(34);
+    __toml_write_escaped(out, v.s);
+    out.push(34);
+  } else if (v.k === 5) {
+    for (const c of v.s) out.push(c);
+  } else if (v.k === 2) __toml_push_text(out, v.i.toString());
+  else if (v.k === 3) __toml_write_float(out, v.f);
+  else if (v.k === 4) __toml_push_text(out, v.b ? "true" : "false");
+  else if (v.k === 6) {
+    out.push(91);
+    v.a.forEach(function (item, idx) {
+      if (idx > 0) __toml_push_text(out, ", ");
+      __toml_write_value(out, item);
+    });
+    out.push(93);
+  } else if (v.k === 7) {
+    out.push(123);
+    v.o.forEach(function (kv, idx) {
+      if (idx > 0) out.push(44);
+      out.push(32);
+      __toml_write_key(out, kv[0]);
+      __toml_push_text(out, " = ");
+      __toml_write_value(out, kv[1]);
+    });
+    if (v.o.length !== 0) out.push(32);
+    out.push(125);
+  }
+}
+function __toml_child_prefix(prefix, key) {
+  const out = [];
+  __toml_write_key(out, key);
+  const seg = new Uint8Array(out);
+  if (prefix.length === 0) return seg;
+  const r = new Uint8Array(prefix.length + 1 + seg.length);
+  r.set(prefix, 0);
+  r[prefix.length] = 46;
+  r.set(seg, prefix.length + 1);
+  return r;
+}
+function __toml_write_table(out, table, prefix) {
+  for (const kv of table.o) {
+    const v = kv[1];
+    if (v.k !== 7 && !(v.k === 6 && v.aot)) {
+      __toml_write_key(out, kv[0]);
+      __toml_push_text(out, " = ");
+      __toml_write_value(out, v);
+      out.push(10);
+    }
+  }
+  for (const kv of table.o) {
+    const v = kv[1];
+    if (v.k === 7) {
+      const p = __toml_child_prefix(prefix, kv[0]);
+      out.push(91);
+      for (const c of p) out.push(c);
+      __toml_push_text(out, "]\n");
+      __toml_write_table(out, v, p);
+    }
+  }
+  for (const kv of table.o) {
+    const v = kv[1];
+    if (v.k === 6 && v.aot) {
+      const p = __toml_child_prefix(prefix, kv[0]);
+      for (const elem of v.a) {
+        if (elem.k === 7) {
+          __toml_push_text(out, "[[");
+          for (const c of p) out.push(c);
+          __toml_push_text(out, "]]\n");
+          __toml_write_table(out, elem, p);
+        }
+      }
+    }
+  }
+}
+function __toml_stringify_doc(doc) {
+  const out = [];
+  __toml_write_table(out, doc.root, new Uint8Array(0));
+  return new Uint8Array(out);
+}
+function __toml_register(root) {
+  const h = __fs_next++;
+  __toml_docs.set(h, { root: root, ser: "" });
+  return h;
+}
+function __toml_out_str(out_ptr, out_len, bytes) {
+  __store(out_ptr, "u64", __intern(bytes));
+  __store(out_len, "u64", bytes.length);
+}
+function __toml_parse(ptr, len) {
+  __toml_err = "";
+  len = Math.trunc(len);
+  if ((len > 0 && Math.trunc(ptr) === 0) || len < 0) {
+    __toml_err = "toml: invalid argument (null bytes)";
+    return 0;
+  }
+  try {
+    const root = __toml_parse_doc(__bytes(ptr, len));
+    return __toml_register(root);
+  } catch (e) {
+    if (e && e.toml) __toml_err = e.toml;
+    return 0;
+  }
+}
+function __toml_new() {
+  const root = __toml_table(2);
+  root.header = true;
+  return __toml_register(root);
+}
+function __toml_last_error(out_ptr, out_len) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__toml_err === "") {
+    __store(out_ptr, "u64", 0);
+    __store(out_len, "u64", 0);
+    return 3;
+  }
+  __toml_out_str(out_ptr, out_len, __encoder.encode(__toml_err));
+  return 0;
+}
+function __toml_path_arg(ptr, len) {
+  if (Math.trunc(len) > 0 && Math.trunc(ptr) === 0) return null;
+  return __bytes(ptr, len);
+}
+function __toml_kind(h, pptr, plen, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "u32", 0);
+  const doc = __toml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __toml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    if (path.length === 0) {
+      __store(out, "u32", 7);
+      return 0;
+    }
+    const v = __toml_resolve(doc.root, path);
+    if (v === null) return 3;
+    __store(out, "u32", v.k);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __toml_get_str(which, h, pptr, plen, out_ptr, out_len) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  __store(out_ptr, "u64", 0);
+  __store(out_len, "u64", 0);
+  const doc = __toml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __toml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    const v = __toml_resolve(doc.root, path);
+    if (v === null) return 3;
+    if (v.k !== which) return 1;
+    __toml_out_str(out_ptr, out_len, v.s);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __toml_get_num(which, h, pptr, plen, out) {
+  if (Math.trunc(out) === 0) return 1;
+  if (which === 1) __store(out, "f64", 0);
+  else if (which === 2) __store(out, "u32", 0);
+  else __store(out, "u64", 0);
+  const doc = __toml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __toml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    if (which === 4 && path.length === 0) {
+      __store(out, "u64", doc.root.o.length);
+      return 0;
+    }
+    const v = __toml_resolve(doc.root, path);
+    if (v === null) return 3;
+    if (which === 0) {
+      if (v.k !== 2) return 1;
+      __dv.setBigInt64(Math.trunc(out), v.i, true);
+      return 0;
+    }
+    if (which === 1) {
+      if (v.k !== 3) return 1;
+      __store(out, "f64", v.f);
+      return 0;
+    }
+    if (which === 2) {
+      if (v.k !== 4) return 1;
+      __store(out, "u32", v.b ? 1 : 0);
+      return 0;
+    }
+    if (which === 3) {
+      if (v.k !== 6) return 1;
+      __store(out, "u64", v.a.length);
+      return 0;
+    }
+    if (v.k !== 7) return 1;
+    __store(out, "u64", v.o.length);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __toml_array_get(which, h, pptr, plen, idx, out, out_len) {
+  if (which === 0) {
+    if (Math.trunc(out) === 0 || Math.trunc(out_len) === 0) return 1;
+    __store(out, "u64", 0);
+    __store(out_len, "u64", 0);
+  } else {
+    if (Math.trunc(out) === 0) return 1;
+    __store(out, "i64", 0);
+  }
+  const doc = __toml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __toml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    const v = __toml_resolve(doc.root, path);
+    if (v === null) return 3;
+    if (v.k !== 6) return 1;
+    const i = Math.trunc(idx);
+    if (i < 0 || i >= v.a.length) return 3;
+    const item = v.a[i];
+    if (which === 0) {
+      if (item.k !== 1) return 1;
+      __toml_out_str(out, out_len, item.s);
+      return 0;
+    }
+    if (item.k !== 2) return 1;
+    __dv.setBigInt64(Math.trunc(out), item.i, true);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __toml_table_key_at(h, pptr, plen, idx, out_ptr, out_len) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  __store(out_ptr, "u64", 0);
+  __store(out_len, "u64", 0);
+  const doc = __toml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __toml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    let table = null;
+    if (path.length === 0) table = doc.root;
+    else {
+      const v = __toml_resolve(doc.root, path);
+      if (v !== null && v.k === 7) table = v;
+      else return v !== null ? 1 : 3;
+    }
+    const i = Math.trunc(idx);
+    if (i < 0 || i >= table.o.length) return 3;
+    __toml_out_str(out_ptr, out_len, table.o[i][0]);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __toml_set_str(which, is_set, h, pptr, plen, vptr, vlen) {
+  const doc = __toml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __toml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    if (Math.trunc(vlen) > 0 && Math.trunc(vptr) === 0) return 1;
+    const raw = __bytes(vptr, vlen);
+    const v = __tval(which);
+    v.s = raw;
+    return is_set ? __toml_set_value(doc, path, v)
+                  : __toml_push_value(doc, path, v, false);
+  } catch (e) { return 1; }
+}
+function __toml_set_num(which, is_set, h, pptr, plen, val) {
+  const doc = __toml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __toml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    let v;
+    if (which === 0) {
+      v = __tval(2);
+      v.i = BigInt(Math.trunc(val));
+    } else if (which === 1) {
+      v = __tval(3);
+      v.f = val;
+    } else {
+      v = __tval(4);
+      v.b = (Math.trunc(val) >>> 0) !== 0;
+    }
+    return is_set ? __toml_set_value(doc, path, v)
+                  : __toml_push_value(doc, path, v, false);
+  } catch (e) { return 1; }
+}
+function __toml_set_table(is_push, h, pptr, plen) {
+  const doc = __toml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __toml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    if (is_push) {
+      const t = __toml_table(2);
+      t.header = true;
+      return __toml_push_value(doc, path, t, true);
+    }
+    const segs = __toml_split_path(path);
+    if (segs.length === 0) return 1;
+    const parent_segs = segs.slice(0, -1);
+    const w = __toml_walk_parent(doc.root, parent_segs, false);
+    if (w.st === 2) return 1;
+    const w2 = __toml_walk_parent(doc.root, parent_segs, true);
+    if (w2.st !== 0) return 1;
+    const parent = w2.table;
+    const key = segs[segs.length - 1];
+    for (const kv of parent.o) {
+      if (__jkey_eq(kv[0], key)) {
+        if (kv[1].k !== 7) return 1;
+        doc.ser = "";
+        return 0;
+      }
+    }
+    parent.o.push([key, __toml_table(1)]);
+    doc.ser = "";
+    return 0;
+  } catch (e) { return 1; }
+}
+function __toml_remove(h, pptr, plen) {
+  const doc = __toml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __toml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    return __toml_remove_at(doc, path);
+  } catch (e) { return 1; }
+}
+function __toml_stringify(h, out_ptr, out_len) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  __store(out_ptr, "u64", 0);
+  __store(out_len, "u64", 0);
+  const doc = __toml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  const bytes = __toml_stringify_doc(doc);
+  doc.ser = bytes;
+  __toml_out_str(out_ptr, out_len, bytes);
+  return 0;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -5484,6 +6623,92 @@ let call_js ctx dst func args =
        | "sa_global_u64_get" ->
            assign
              (Printf.sprintf "__global_u64_get(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_toml_parse" ->
+           assign
+             (Printf.sprintf "__toml_parse(%s, %s)" (arg 0) (arg 1))
+       | "sa_toml_new" ->
+           assign "__toml_new()"
+       | "sa_toml_free" ->
+           assign
+             (Printf.sprintf "(__toml_docs.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+       | "sa_toml_last_error" ->
+           assign
+             (Printf.sprintf "__toml_last_error(%s, %s)" (arg 0) (arg 1))
+       | "sa_toml_kind" ->
+           assign
+             (Printf.sprintf "__toml_kind(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_toml_get_string" ->
+           assign
+             (Printf.sprintf "__toml_get_str(1, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_toml_get_datetime" ->
+           assign
+             (Printf.sprintf "__toml_get_str(5, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_toml_get_i64" ->
+           assign
+             (Printf.sprintf "__toml_get_num(0, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_toml_get_f64" ->
+           assign
+             (Printf.sprintf "__toml_get_num(1, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_toml_get_bool" ->
+           assign
+             (Printf.sprintf "__toml_get_num(2, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_toml_array_len" ->
+           assign
+             (Printf.sprintf "__toml_get_num(3, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_toml_table_len" ->
+           assign
+             (Printf.sprintf "__toml_get_num(4, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_toml_array_get_string" ->
+           assign
+             (Printf.sprintf "__toml_array_get(0, %s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_toml_array_get_i64" ->
+           assign
+             (Printf.sprintf "__toml_array_get(1, %s, %s, %s, %s, %s, 0)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_toml_table_key_at" ->
+           assign
+             (Printf.sprintf "__toml_table_key_at(%s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_toml_set_string" ->
+           assign
+             (Printf.sprintf "__toml_set_str(1, true, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_toml_set_datetime" ->
+           assign
+             (Printf.sprintf "__toml_set_str(5, true, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_toml_array_push_string" ->
+           assign
+             (Printf.sprintf "__toml_set_str(1, false, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_toml_array_push_datetime" ->
+           assign
+             (Printf.sprintf "__toml_set_str(5, false, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_toml_set_i64" ->
+           assign
+             (Printf.sprintf "__toml_set_num(0, true, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_toml_set_f64" ->
+           assign
+             (Printf.sprintf "__toml_set_num(1, true, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_toml_set_bool" ->
+           assign
+             (Printf.sprintf "__toml_set_num(2, true, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_toml_array_push_i64" ->
+           assign
+             (Printf.sprintf "__toml_set_num(0, false, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_toml_array_push_f64" ->
+           assign
+             (Printf.sprintf "__toml_set_num(1, false, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_toml_array_push_bool" ->
+           assign
+             (Printf.sprintf "__toml_set_num(2, false, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_toml_set_table" ->
+           assign
+             (Printf.sprintf "__toml_set_table(false, %s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_toml_array_push_table" ->
+           assign
+             (Printf.sprintf "__toml_set_table(true, %s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_toml_remove" ->
+           assign
+             (Printf.sprintf "__toml_remove(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_toml_stringify" ->
+           assign
+             (Printf.sprintf "__toml_stringify(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -5504,6 +6729,7 @@ let call_js ctx dst func args =
                     sa_json_writer_*, sa_json_scanner_*, \
                     sa_json_stream_*, sa_regex_*, \
                     sa_idmap_*, sa_idset_*, sa_global_*, \
+                    sa_json_stream_*, sa_regex_*, sa_toml_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
