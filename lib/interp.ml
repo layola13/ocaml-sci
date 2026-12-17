@@ -406,7 +406,15 @@ type my_result = {
    col IS NULL / col IS NOT NULL (NULL and NaN both count
    as null there, so IS NULL hits a NaN cell and
    IS NOT NULL misses it; IS TRUE/FALSE, IS with a value,
-   and ? IS NULL are SQLITE_ERROR).  Comparison follows the
+   and ? IS NULL are SQLITE_ERROR), or
+   col [NOT] BETWEEN v1 AND v2 (inclusive bounds, equal to
+   col >= v1 AND col <= v2; the inner AND belongs to the
+   condition, so a BETWEEN condition still joins a second
+   condition with AND or OR on either side; three-valued
+   as col >= v1 AND col <= v2, so a NULL/NaN bound is not
+   true unless the other side is definitively false, in
+   which case NOT BETWEEN hits).
+   Comparison follows the
    SQLite type order numeric (int/real, compared
    numerically) < text < blob, text/blob bytewise within
    their own class; NULL or NaN on either side makes that
@@ -449,8 +457,8 @@ type my_result = {
    GROUP BY, or HAVING, COUNT(DISTINCT col), and ORDER BY
    a column outside the result are SQLITE_ERROR.
    A third table, a
-   third WHERE condition, and anything else (BETWEEN,
-   IN, LIKE, JOIN, ...) is SQLITE_ERROR (1);
+   third WHERE condition, and anything else (IN, LIKE,
+   JOIN, ...) is SQLITE_ERROR (1);
    a full table is SQLITE_FULL (13); lifecycle misuse stays
    SQLITE_MISUSE (21).  No joins, indexes, transactions,
    persistence in this slice. *)
@@ -473,11 +481,14 @@ type sqlite_value = Sq_lit of sqlite_cell | Sq_param of int
 
 type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
 
-(* One WHERE condition: a comparison, or IS [NOT] NULL
-   (the bool is true for IS NULL, false for IS NOT NULL). *)
+(* One WHERE condition: a comparison, IS [NOT] NULL
+   (the bool is true for IS NULL, false for IS NOT NULL),
+   or [NOT] BETWEEN lo AND hi (the bool is true for
+   NOT BETWEEN). *)
 type sqlite_cond =
   | Sq_cond_cmp of string * sqlite_op * sqlite_value
   | Sq_cond_null of string * bool
+  | Sq_cond_between of string * bool * sqlite_value * sqlite_value
 
 (* 0, 1, or 2 conditions; the bool is true when two
    conditions are joined by OR instead of AND. *)
@@ -654,9 +665,22 @@ let sq_parse (sql : string) : sqlite_parsed =
         expect_kw "NULL";
         Sq_cond_null (col, is_null)
       end else begin
-        let op = where_op () in
-        let v = value () in
-        Sq_cond_cmp (col, op, v)
+        let neg =
+          if accept_kw "NOT" then begin
+            expect_kw "BETWEEN"; Some true
+          end else if accept_kw "BETWEEN" then Some false
+          else None
+        in
+        match neg with
+        | Some neg ->
+            let lo = value () in
+            expect_kw "AND";
+            let hi = value () in
+            Sq_cond_between (col, neg, lo, hi)
+        | None ->
+            let op = where_op () in
+            let v = value () in
+            Sq_cond_cmp (col, op, v)
       end
     in
     if accept_kw "WHERE" then begin
@@ -951,6 +975,25 @@ let sq_where_matches t binds (is_or, conds) row =
     | Sq_cond_null (col, is_null) ->
         let i = Option.get (sq_col_index t col) in
         sq_cell_is_null (List.nth row i) = is_null
+    | Sq_cond_between (col, neg, lo, hi) ->
+        let i = Option.get (sq_col_index t col) in
+        let cell = List.nth row i in
+        (* Three-valued, as col >= lo AND col <= hi: a
+           definitively false side makes BETWEEN false and
+           NOT BETWEEN true even when the other bound is
+           NULL/NaN; otherwise a NULL/NaN side is not true. *)
+        let ge =
+          Option.map (fun c -> c >= 0)
+            (sq_cell_cmp cell (sq_resolve binds lo))
+        in
+        let le =
+          Option.map (fun c -> c <= 0)
+            (sq_cell_cmp cell (sq_resolve binds hi))
+        in
+        (match ge, le with
+         | Some false, _ | _, Some false -> neg
+         | Some true, Some true -> not neg
+         | _ -> false)
   in
   if is_or then List.exists one conds else List.for_all one conds
 
@@ -961,6 +1004,7 @@ let sq_validate_where t (_, conds) =
          match cond with
          | Sq_cond_cmp (c, _, _) -> c
          | Sq_cond_null (c, _) -> c
+         | Sq_cond_between (c, _, _, _) -> c
        in
        if sq_col_index t c = None then raise (Sq_error 1))
     conds

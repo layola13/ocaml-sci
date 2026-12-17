@@ -111,8 +111,8 @@ WHERE 条件算子 =/!=/<>/<、<=、>、>=，单条件与 AND
 两条件均可、字面量或 ? 参数；比较按 SQLite 类型序
 数值（int/real 数值比）< text < blob，text/blob 同类
 字节序比，异类按类型序；NULL 或 NaN 任一侧永不命中
-任何算子（含 !=，OR 时另一侧可命中，见单元 12）；BETWEEN/IN/LIKE 等不支持形
-报错 1，WHERE 未知列 prepare 即报错 1）、
+任何算子（含 !=，OR 时另一侧可命中，见单元 12）；IN/LIKE 等不支持形
+报错 1（BETWEEN 见单元 17），WHERE 未知列 prepare 即报错 1）、
 sqlite INSERT 列清单 + 多行 VALUES（单元 10，interp 与 ASM
 同语义：INSERT INTO t [(col, ...)] VALUES (v, ...)[, (v, ...)]，
 列清单可子集/乱序、未列列填 NULL，至多 8 行/语句，? 参数
@@ -179,6 +179,16 @@ SELECT/UPDATE/DELETE 全支持。NULL 与 NaN 均算 null：IS NULL
 IS TRUE/FALSE、IS 与值比较、? IS NULL、ISNULL 连写、未知列
 均 prepare/query/exec 报错 1 且 out 槽清零；参数不参与
 IS NULL，另一侧 ? 参数按书写顺序绑定）、
+sqlite WHERE BETWEEN（单元 17，interp 与 ASM 同语义：
+col [NOT] BETWEEN v1 AND v2 含界，等价 col >= v1 AND
+col <= v2，内部 AND 归条件自身，故 BETWEEN 条件可与
+第二条件 AND/OR 组合（两侧均可、双 BETWEEN 亦可），
+SELECT/UPDATE/DELETE 全支持，界为字面量或 ? 参数按
+书写顺序绑定。三值逻辑同等价式：NULL/NaN 格或界
+一般不命中，但另一侧已确定为假时 NOT BETWEEN 命中
+（如 score NOT BETWEEN NULL AND 30 命中 score>30 的行）。
+缺内部 AND、NOT 后非 BETWEEN、未知列、第三条件均
+prepare/query/exec 报错 1 且 out 槽清零）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
