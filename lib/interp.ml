@@ -437,7 +437,13 @@ type my_result = {
    aggregate; groups whose aggregate is NULL/NaN (or whose
    comparison value is) never pass, any operator.  HAVING
    without GROUP BY and without an aggregate item, or on
-   SELECT *, is SQLITE_ERROR.
+   SELECT *, is SQLITE_ERROR.  SELECT DISTINCT cols (or
+   DISTINCT-star) dedups whole result rows, first occurrence
+   kept (NULL/NaN one value, int/real numerically equal,
+   text/blob bytewise and never equal across classes),
+   before ORDER BY/LIMIT; DISTINCT with an aggregate item,
+   GROUP BY, or HAVING, COUNT(DISTINCT col), and ORDER BY
+   a column outside the result are SQLITE_ERROR.
    A third table, a
    third WHERE condition, and anything else (BETWEEN,
    IN, LIKE, JOIN, ...) is SQLITE_ERROR (1);
@@ -495,7 +501,8 @@ type sqlite_having =
 type sqlite_parsed =
   | Sq_create of bool * string * string list
   | Sq_insert of string * string list option * sqlite_value list list
-  | Sq_select of string * sqlite_item list option * sqlite_where
+  | Sq_select of bool * string * sqlite_item list option
+                 * sqlite_where
                  * string option * sqlite_having * sqlite_order
                  * sqlite_limit * sqlite_limit
   | Sq_update of string * (string * sqlite_value) list * sqlite_where
@@ -761,6 +768,7 @@ let sq_parse (sql : string) : sqlite_parsed =
       in
       Sq_insert (tname, cols, rows [])
     end else if kw = "SELECT" then begin
+      let distinct = accept_kw "DISTINCT" in
       (* aggregate call after its function name w; '(' consumed *)
       let agg_call w =
         let agg =
@@ -822,8 +830,8 @@ let sq_parse (sql : string) : sqlite_parsed =
         end else None
       in
       let (order, limit, offset) = opt_order_limit () in
-      Sq_select (tname, cols, where, group, having, order, limit,
-                 offset)
+      Sq_select (distinct, tname, cols, where, group, having,
+                 order, limit, offset)
     end else if kw = "UPDATE" then begin
       let tname = name () in
       expect_kw "SET";
@@ -951,7 +959,8 @@ let sq_validate db = function
                 if List.length vals <> arity then
                   raise (Sq_error 1))
              rows)
-  | Sq_select (tname, cols, where, group, having, order, _, _) ->
+  | Sq_select (distinct, tname, cols, where, group, having,
+               order, _, _) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
@@ -964,6 +973,7 @@ let sq_validate db = function
            in
            if cols = None && group <> None then
              raise (Sq_error 1);
+           if distinct && agg_query then raise (Sq_error 1);
            (match having with
             | None -> ()
             | Some (agg, _, _) ->
@@ -1022,8 +1032,26 @@ let sq_validate db = function
                   in
                   if not (alias_hit || group_hit) then
                     raise (Sq_error 1)
-                end else if sq_col_index t c = None then
-                  raise (Sq_error 1)))
+                end else begin
+                  match sq_col_index t c with
+                  | None -> raise (Sq_error 1)
+                  | Some oi ->
+                      (* DISTINCT ORDER BY must name a result
+                         column (SQLite rule); * has them all *)
+                      if distinct then
+                        match cols with
+                        | None -> ()
+                        | Some _ ->
+                            let hit =
+                              List.exists
+                                (function
+                                  | Sq_item_col (cc, _) ->
+                                      sq_col_index t cc = Some oi
+                                  | Sq_item_agg _ -> false)
+                                items
+                            in
+                            if not hit then raise (Sq_error 1)
+                end))
   | Sq_update (tname, sets, where) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
@@ -1138,8 +1166,8 @@ let sq_limit_of binds = function
    ORDER BY sorted (stable: equal keys keep insertion order),
    then OFFSET/LIMIT applied. *)
 let sq_select db binds = function
-  | Sq_select (tname, cols, where, group, having, order, limit,
-               offset)
+  | Sq_select (distinct, tname, cols, where, group, having,
+               order, limit, offset)
     as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
@@ -1333,6 +1361,25 @@ let sq_select db binds = function
                (okey, out))
             groups
         end
+      in
+      (* DISTINCT: drop later whole-row duplicates (group
+         equality: NULL/NaN one value, int/real numeric),
+         keeping first occurrences, before sort/window *)
+      let results =
+        if not distinct then results
+        else
+          List.fold_left
+            (fun acc ((_, out) as r) ->
+               if List.exists
+                    (fun (_, kept) ->
+                       List.length kept = List.length out
+                       && List.for_all2
+                            (fun a b -> sq_sort_cmp a b = 0)
+                            kept out)
+                    acc
+               then acc
+               else acc @ [ r ])
+            [] results
       in
       let sorted =
         match order with

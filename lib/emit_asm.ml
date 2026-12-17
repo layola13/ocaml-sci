@@ -11559,7 +11559,7 @@ let emit_builtins m buf =
   if declared "fd_read" && not (defined "fd_read") then begin e "fd_read:"; e "    mov eax, 3"; e "    ret" end;
   if declared "fd_close" && not (defined "fd_close") then begin e "fd_close:"; e "    xor eax, eax"; e "    ret" end;
   if declared "signal" && not (defined "signal") then begin e "signal:"; e "    mov rax, rdi"; e "    ret" end;
-  (* Bounded in-memory sqlite engine (db segment units 5/6/8/9/10/11/12/13),
+  (* Bounded in-memory sqlite engine (db segment units 5/6/8/9/10/11/12/13/14/15),
      mirroring the interp engine exactly: up to two tables
      per db, each <= 4 columns, <= 16 rows, names <= 15
      bytes, text/blob cells <= 31 bytes, SQL <= 255 bytes.
@@ -11589,8 +11589,9 @@ let emit_builtins m buf =
      SQLITE_NOMEM (7).  SELECT items (<= 4) may be aggregates
      COUNT-star/COUNT/SUM/MIN/MAX/AVG(col) with optional AS
      alias, plus single-column GROUP BY after WHERE (unit 13)
-     and HAVING agg op value on aggregate queries (unit 14;
-     semantics in interp.ml).  query_json yields a JSON array of row
+     and HAVING agg op value on aggregate queries (unit 14)
+     and SELECT DISTINCT whole-row dedup on plain queries
+     (unit 15; semantics in interp.ml).  query_json yields a JSON array of row
      objects; step_json one row object per step (ready=1)
      until exhausted (ready=0); sqlite3_step is ROW (100)
      per SELECT row then DONE (101).  No joins, indexes,
@@ -11633,7 +11634,7 @@ let emit_builtins m buf =
               l subs))
       lines in
   let sq_engine_lines = [
-    "# Bounded in-memory sqlite engine (db units 5/6/8/9/10/11/12/13/14), mirroring interp:";
+    "# Bounded in-memory sqlite engine (db units 5/6/8/9/10/11/12/13/14/15), mirroring interp:";
     "# two tables per db (db stride 8192, table slot 4096: live(slot0),";
     "# has_table,ncols,nrows,";
     "# name[16]@32, colnames[4][16]@48, rows@128, cell 48B type/ival/";
@@ -11661,6 +11662,7 @@ let emit_builtins m buf =
     "# 2872 having_flag, 2880 having_kind, 2888 having_col,";
     "# 2896 having_name[16], 2912 having_op, 2920 having_val cell,";
     "# 2968 agg_cur_kind, 2976 agg_cur_col, 2984 agg_total,";
+    "# 2992 distinct_flag, 3000 distinct_cand row idx,";
     "# 4096 grp_rep[16], 4224 agg_cells[16][4] cells,";
     "# 7296 having_cells[16] cells (pseudo-item sel_n in agg_build).";
     "# For INSERT,";
@@ -13722,7 +13724,7 @@ let emit_builtins m buf =
     "    mov qword ptr [rax+848], 0";
     "    mov qword ptr [rax+2560], 0";
     "    lea rdi, [rax+2568]";
-    "    mov esi, 424";
+    "    mov esi, 432";
     "    call .Lsq_zero";
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    mov qword ptr [rax+2744], -1";
@@ -13990,6 +13992,13 @@ let emit_builtins m buf =
     "    add rsp, 16";
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    mov qword ptr [rax+64], 3";
+    "    lea rdi, [rip + .Lsq_kw_distinct]";
+    "    call .Lsq_accept_kw";
+    "    test eax, eax";
+    "    jz .Lsq_run_select_star";
+    "    lea rax, [rip + sa_sqlite_scratch]";
+    "    mov qword ptr [rax+2992], 1";
+    ".Lsq_run_select_star:";
     "    mov edi, 42";
     "    call .Lsq_accept_char";
     "    test eax, eax";
@@ -14516,6 +14525,15 @@ let emit_builtins m buf =
     "    call .Lsq_resolve_where";
     "    test eax, eax";
     "    jnz .Lsq_run_err";
+    "# DISTINCT is plain-query only: aggregate item / GROUP BY";
+    "# (agg_flag) with DISTINCT is SQLITE_ERROR; HAVING without";
+    "# an aggregate query errors below as before";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rcx+2992], 0";
+    "    je .Lsq_act_select_group";
+    "    cmp qword ptr [rcx+2600], 0";
+    "    jne .Lsq_run_err";
+    ".Lsq_act_select_group:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    cmp qword ptr [rcx+2568], 0";
     "    je .Lsq_act_select_cols";
@@ -14641,6 +14659,20 @@ let emit_builtins m buf =
     "    je .Lsq_run_err";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    mov [rcx+688], rax";
+    "# DISTINCT ORDER BY must name a result column (sel_cols;";
+    "# star filled them with every column)";
+    "    cmp qword ptr [rcx+2992], 0";
+    "    je .Lsq_act_select_limit";
+    "    xor r12d, r12d";
+    ".Lsq_act_select_distinct_order:";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp r12, [rcx+88]";
+    "    jae .Lsq_run_err";
+    "    mov rax, [rcx+688]";
+    "    cmp rax, [rcx+96+r12*8]";
+    "    je .Lsq_act_select_limit";
+    "    inc r12";
+    "    jmp .Lsq_act_select_distinct_order";
     ".Lsq_act_select_limit:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    cmp qword ptr [rcx+720], 0";
@@ -14690,7 +14722,7 @@ let emit_builtins m buf =
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    mov [rcx+848], r13";
     "    cmp qword ptr [rcx+2600], 0";
-    "    je .Lsq_act_select_sortcheck";
+    "    je .Lsq_act_select_distinct";
     "    call .Lsq_agg_build";
     "    test eax, eax";
     "    jnz .Lsq_run_err";
@@ -14736,6 +14768,61 @@ let emit_builtins m buf =
     "    inc r12";
     "    jmp .Lsq_act_select_having_loop";
     ".Lsq_act_select_having_done:";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov [rcx+848], r13";
+    "# DISTINCT dedup: compact sort_idx keeping first occurrences;";
+    "# rows equal when every selected cell is group-equal";
+    "# (NULL/NaN one value, int/real numeric, text/blob bytes)";
+    ".Lsq_act_select_distinct:";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rcx+2992], 0";
+    "    je .Lsq_act_select_sortcheck";
+    "    xor r12d, r12d";
+    "    xor r13d, r13d";
+    ".Lsq_act_select_distinct_i:";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp r12, [rcx+848]";
+    "    jae .Lsq_act_select_distinct_done";
+    "    mov rax, [rcx+856+r12*8]";
+    "    mov [rcx+3000], rax";
+    "    xor r14d, r14d";
+    ".Lsq_act_select_distinct_j:";
+    "    cmp r14, r13";
+    "    jae .Lsq_act_select_distinct_keep";
+    "    xor r15d, r15d";
+    ".Lsq_act_select_distinct_k:";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp r15, [rcx+88]";
+    "    jae .Lsq_act_select_distinct_dup";
+    "    mov rdi, [rcx+3000]";
+    "    mov rsi, [rcx+96+r15*8]";
+    "    call .Lsq_row_cell";
+    "    push rax";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov rdi, [rcx+856+r14*8]";
+    "    mov rsi, [rcx+96+r15*8]";
+    "    call .Lsq_row_cell";
+    "    mov rsi, rax";
+    "    pop rdi";
+    "    call .Lsq_cell_group_eq";
+    "    test eax, eax";
+    "    jz .Lsq_act_select_distinct_nextj";
+    "    inc r15";
+    "    jmp .Lsq_act_select_distinct_k";
+    ".Lsq_act_select_distinct_nextj:";
+    "    inc r14";
+    "    jmp .Lsq_act_select_distinct_j";
+    ".Lsq_act_select_distinct_dup:";
+    "    inc r12";
+    "    jmp .Lsq_act_select_distinct_i";
+    ".Lsq_act_select_distinct_keep:";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov rax, [rcx+3000]";
+    "    mov [rcx+856+r13*8], rax";
+    "    inc r13";
+    "    inc r12";
+    "    jmp .Lsq_act_select_distinct_i";
+    ".Lsq_act_select_distinct_done:";
     "    lea rcx, [rip + sa_sqlite_scratch]";
     "    mov [rcx+848], r13";
     ".Lsq_act_select_sortcheck:";
@@ -15017,6 +15104,7 @@ let emit_builtins m buf =
     ".Lsq_kw_offset: .asciz \"OFFSET\"";
     ".Lsq_kw_group: .asciz \"GROUP\"";
     ".Lsq_kw_having: .asciz \"HAVING\"";
+    ".Lsq_kw_distinct: .asciz \"DISTINCT\"";
     ".Lsq_kw_as: .asciz \"AS\"";
     ".Lsq_kw_count: .asciz \"COUNT\"";
     ".Lsq_kw_sum: .asciz \"SUM\"";

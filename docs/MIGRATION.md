@@ -161,6 +161,16 @@ MIN(col)/MAX(col)/AVG(col) 写全形、不引别名，value 为
 别名引用、第二条件、HAVING 在 GROUP BY 前、未知列均
 prepare/query 报错 1。ORDER BY/LIMIT 可组合，
 query_json/step_json 产过滤后的组行）、
+sqlite DISTINCT 最小形（单元 15，interp 与 ASM 同语义：
+SELECT DISTINCT col[, ...] 与 SELECT DISTINCT * 整行去重，
+保首次出现序，NULL/NaN 同值、int/real 数值等值同值、
+text/blob 字节等值且跨类不等；WHERE 后过滤再去重，
+去重在 ORDER BY/LIMIT/OFFSET 之前。DISTINCT 只限 plain
+查询：与聚合项/GROUP BY/HAVING 混用、COUNT(DISTINCT col)
+等聚合 DISTINCT、DISTINCT 位置坏形（重复/不在 SELECT 后/
+无项）、未知列均 prepare/query 报错 1；DISTINCT 的
+ORDER BY 须指结果列（* 含全列），否则报错 1。
+query_json/step_json 产去重真行，exec 校验后丢弃行）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
