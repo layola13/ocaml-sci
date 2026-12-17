@@ -1,3 +1,4 @@
+let () = Random.self_init ()
 let hashes:(string,(string,string)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let lists:(string,string list ref)Hashtbl.t=Hashtbl.create 64
 let sets:(string,(string,unit)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
@@ -53,7 +54,6 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "RPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match List.rev !r with x::xs->r:=List.rev xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
  | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "KEYS"::_, _::pat::_ -> let all=Hashtbl.fold (fun k _ a->k::a) tbl (Hashtbl.fold (fun k _ a->k::a) hashes []) in Resp.Array (Some (List.map (fun k->Resp.Bulk (Some k)) (if pat="*" then all else List.filter (fun k->k=pat) all)))
- | "FLUSHALL"::_, _ -> Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Resp.Simple "OK"
  | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets))
  | "MSET"::_, _::kvs -> let rec go=function k::v::r->Hashtbl.replace tbl k v;go r|_->() in go kvs; Resp.Simple "OK"
  | "MGET"::_, _::ks -> Resp.Array (Some (List.map (fun k->Resp.Bulk (Hashtbl.find_opt tbl k)) ks))
@@ -140,5 +140,11 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "CONFIG"::_, _ -> Resp.Array (Some [])
  | "LASTSAVE"::_, _ -> Resp.Int (Int64.of_float (Unix.gettimeofday()))
  | "BGSAVE"::_, _ -> Resp.Simple "Background saving started"
+ | "TIME"::_, _ -> let t=Unix.gettimeofday() in let sec=Int64.of_float t in let usec=Int64.of_float ((t -. Int64.to_float sec) *. 1_000_000.) in Resp.Array (Some [Resp.Bulk (Some (Int64.to_string sec)); Resp.Bulk (Some (Int64.to_string usec))])
+ | "RANDOMKEY"::_, _ ->
+   let collect tbl a = Hashtbl.fold (fun k _ a -> k::a) tbl a in
+   let all = collect tbl (collect hashes (collect lists (collect sets (collect zsets [])))) in
+   (match all with [] -> Resp.Bulk None | _ -> Resp.Bulk (Some (List.nth all (Random.int (List.length all)))))
+ | ("FLUSHDB"|"FLUSHALL")::_, _::rest -> (match List.map String.uppercase_ascii rest with []|["ASYNC"]|["SYNC"]->Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Hashtbl.clear expiry; Resp.Simple "OK" | _->Resp.Error ("ERR syntax error"))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
