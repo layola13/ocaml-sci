@@ -24207,14 +24207,18 @@ L_N:
     !ok
     return 1
 |}) 0 "ok\n";
-  run_case "stub_b_unicode_normalize" (prelude ^ {|@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+  run_case "core_unicode_pin" (prelude ^ {|@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
 @const TXT = utf8:"e\xcc\x81"
 @main() -> i32:
 L_E:
     out = alloc 16
     r = call @sa_unicode_normalize(&TXT, 3, 0, &out, 16)
-    ok = eq r, -1
+    v = load out+0 as u8
+    s = add r, v
+    ok = eq s, 197
     !r
+    !v
+    !s
     !out
     br ok -> L_Y, L_N
 L_Y:
@@ -31052,6 +31056,882 @@ L_BAD:
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
+  (* B-class unicode_normalize expansion (2026-12-17, muse
+     60335 order 7): family source hand-verified via sa run
+     against the interpreter (Unicode 15.0 tables, Hangul
+     algorithmic, panic 1402 on invalid form/UTF-8);
+     141 checks. *)
+  run_case "core_unicode_normalize" (prelude ^ {|@const EDEC = hex:\x65\xcc\x81
+@const EACUTE = hex:\xc3\xa9
+@const FI = hex:\xef\xac\x81
+@const JAMO = hex:\xe1\x84\x80\xe1\x85\xa1
+@const HANGUL = hex:\xea\xb0\x80
+@const HANGULT = hex:\xea\xb0\x80\xe1\x86\xa8
+@const ARING = hex:\xc3\x85
+@const ARINGD = hex:\x41\xcc\x8a
+@const OHM = hex:\xe2\x84\xa6
+@const ORDER = hex:\x61\xcc\x95\xcc\x80
+@const ANGSTROM = hex:\xe2\x84\xab
+@const SUP2 = hex:\xc2\xb2
+@const HALF = hex:\xef\xbd\xb1
+@const ACIRC = hex:\x61\xcc\x82\xcc\x81
+@const ACIRCP = hex:\xe1\xba\xa5
+@const ASCII = hex:\x48\x65\x6c\x6c\x6f
+@const OMEGA = hex:\xce\xa9
+@const FULLW = hex:\xef\xbc\xa1\xef\xbc\xa2
+@const GREEK = hex:\xce\xac
+@const GREEKD = hex:\xce\xb1\xcc\x81
+@const FRAC = hex:\xc2\xbd
+@const EXCL = hex:\xcd\x80
+@const KELVIN = hex:\xe2\x84\xaa
+@const ROMAN = hex:\xe2\x85\xa3
+@const ERR_MSG = utf8:"err\n"
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@sa_chkb(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    r = call @sa_unicode_normalize(&EDEC, 3, 0, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 195)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 169)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&EACUTE, 2, 1, &buf, 64)
+    c = call @sa_chkb(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 101)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 204)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 129)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&FI, 3, 3, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 102)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 105)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&FI, 3, 0, &buf, 64)
+    c = call @sa_chkb(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 239)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 172)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 129)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&FI, 3, 2, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 102)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 105)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&JAMO, 6, 0, &buf, 64)
+    c = call @sa_chkb(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 234)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 176)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 128)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&HANGUL, 3, 1, &buf, 64)
+    c = call @sa_chkb(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 225)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 132)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 128)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+3 as u8
+    c = call @sa_chkb(v, 225)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+4 as u8
+    c = call @sa_chkb(v, 133)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+5 as u8
+    c = call @sa_chkb(v, 161)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&HANGULT, 6, 0, &buf, 64)
+    c = call @sa_chkb(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 234)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 176)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 129)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&ARING, 2, 1, &buf, 64)
+    c = call @sa_chkb(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 204)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 138)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&ARINGD, 3, 0, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 195)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 133)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&OHM, 3, 0, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 206)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 169)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&OHM, 3, 2, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 206)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 169)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&ORDER, 5, 1, &buf, 64)
+    c = call @sa_chkb(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 204)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 128)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+3 as u8
+    c = call @sa_chkb(v, 204)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+4 as u8
+    c = call @sa_chkb(v, 149)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&ORDER, 5, 0, &buf, 64)
+    c = call @sa_chkb(r, 4)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 195)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 160)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 204)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+3 as u8
+    c = call @sa_chkb(v, 149)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&ANGSTROM, 3, 0, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 195)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 133)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&ANGSTROM, 3, 1, &buf, 64)
+    c = call @sa_chkb(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 204)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 138)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&SUP2, 2, 3, &buf, 64)
+    c = call @sa_chkb(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 50)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&SUP2, 2, 0, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 194)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 178)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&HALF, 3, 2, &buf, 64)
+    c = call @sa_chkb(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 227)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 130)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 162)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&ACIRC, 5, 0, &buf, 64)
+    c = call @sa_chkb(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 225)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 186)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 165)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&ACIRCP, 3, 1, &buf, 64)
+    c = call @sa_chkb(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 204)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 130)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+3 as u8
+    c = call @sa_chkb(v, 204)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+4 as u8
+    c = call @sa_chkb(v, 129)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&ASCII, 5, 0, &buf, 64)
+    c = call @sa_chkb(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 72)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 101)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 108)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+3 as u8
+    c = call @sa_chkb(v, 108)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+4 as u8
+    c = call @sa_chkb(v, 111)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&ASCII, 5, 3, &buf, 64)
+    c = call @sa_chkb(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 72)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 101)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 108)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+3 as u8
+    c = call @sa_chkb(v, 108)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+4 as u8
+    c = call @sa_chkb(v, 111)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&OMEGA, 2, 0, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 206)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 169)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&FULLW, 6, 2, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&GREEK, 2, 1, &buf, 64)
+    c = call @sa_chkb(r, 4)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 206)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 177)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 204)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+3 as u8
+    c = call @sa_chkb(v, 129)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&GREEKD, 4, 0, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 206)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 172)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&FRAC, 2, 3, &buf, 64)
+    c = call @sa_chkb(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 49)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 226)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+2 as u8
+    c = call @sa_chkb(v, 129)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+3 as u8
+    c = call @sa_chkb(v, 132)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+4 as u8
+    c = call @sa_chkb(v, 50)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&EXCL, 2, 0, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 204)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 128)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&EXCL, 2, 1, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 204)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 128)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&KELVIN, 3, 0, &buf, 64)
+    c = call @sa_chkb(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 75)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&KELVIN, 3, 1, &buf, 64)
+    c = call @sa_chkb(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 75)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&ROMAN, 3, 2, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 73)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 86)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 170 as u8
+    r = call @sa_unicode_normalize(&EDEC, 3, 0, &buf, 1)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 170)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 170 as u8
+    r = call @sa_unicode_normalize(&EDEC, 3, 0, &buf, 0)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 170)
+    cnt = add cnt, c
+    !c
+    !v
+    neg = sub 0, 1
+    store buf+0, 170 as u8
+    r = call @sa_unicode_normalize(&EDEC, 3, 0, &buf, neg)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 170)
+    cnt = add cnt, c
+    !c
+    !v
+    !neg
+    r = call @sa_unicode_normalize(&EDEC, 3, 0, &buf, 2)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 195)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 169)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_unicode_normalize(&EDEC, 0, 99, &buf, 0)
+    c = call @sa_chkb(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    neg = sub 0, 1
+    r = call @sa_unicode_normalize(&EDEC, neg, 99, &buf, 0)
+    c = call @sa_chkb(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !neg
+    memcpy buf, &EDEC, 3
+    r = call @sa_unicode_normalize(&buf, 3, 0, &buf, 64)
+    c = call @sa_chkb(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as u8
+    c = call @sa_chkb(v, 195)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @sa_chkb(v, 169)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    done = eq cnt, 141
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1|}) 0 "ok\n";
+  run_case "core_unicode_null_out" (prelude ^ {|@const T = hex:\x65\xcc\x81
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, out: ptr, out_cap: u64) -> i64
+@main() -> i32:
+L_E:
+    r = call @sa_unicode_normalize(&T, 3, 0, 0, 64)
+    ok = eq r, 2
+    !r
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "core_unicode_panic_form4" (prelude ^ {|@const T = hex:\x65
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @sa_unicode_normalize(&T, 1, 4, &buf, 64)
+    !r
+    !buf
+    return 0
+|}) 250 "";
+  run_case "core_unicode_panic_form_neg" (prelude ^ {|@const T = hex:\x65
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @sa_unicode_normalize(&T, 1, -1, &buf, 64)
+    !r
+    !buf
+    return 0
+|}) 250 "";
+  run_case "core_unicode_panic_utf8_ff" (prelude ^ {|@const T = hex:\xff
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @sa_unicode_normalize(&T, 1, 0, &buf, 64)
+    !r
+    !buf
+    return 0
+|}) 250 "";
+  run_case "core_unicode_panic_utf8_overlong" (prelude ^ {|@const T = hex:\xc0\x80
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @sa_unicode_normalize(&T, 2, 0, &buf, 64)
+    !r
+    !buf
+    return 0
+|}) 250 "";
+  run_case "core_unicode_panic_utf8_surrogate" (prelude ^ {|@const T = hex:\xed\xa0\x80
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @sa_unicode_normalize(&T, 3, 0, &buf, 64)
+    !r
+    !buf
+    return 0
+|}) 250 "";
+  run_case "core_unicode_panic_utf8_trunc" (prelude ^ {|@const T = hex:\xe2\x82
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @sa_unicode_normalize(&T, 2, 0, &buf, 64)
+    !r
+    !buf
+    return 0
+|}) 250 "";
+  run_case "core_unicode_panic_utf8_lone_cont" (prelude ^ {|@const T = hex:\x80
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @sa_unicode_normalize(&T, 1, 0, &buf, 64)
+    !r
+    !buf
+    return 0
+|}) 250 "";
+  run_case "core_unicode_panic_utf8_too_big" (prelude ^ {|@const T = hex:\xf4\x90\x80\x80
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @sa_unicode_normalize(&T, 4, 0, &buf, 64)
+    !r
+    !buf
+    return 0
+|}) 250 "";
+  run_case "core_unicode_panic_utf8_trunc2" (prelude ^ {|@const T = hex:\xc2
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @sa_unicode_normalize(&T, 1, 0, &buf, 64)
+    !r
+    !buf
+    return 0
+|}) 250 "";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
