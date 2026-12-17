@@ -43,6 +43,15 @@
      stdout and writev to handle 1 drops, mirroring interpreter
      quirks; read/read_exact/read_line read fd 0 synchronously via
      node fs, read_line results are fmt handles),
+     the [sa_fs_file_*] file-handle surface and the
+     [sa_fs_metadata*] family (handles from the same 1000000-based
+     counter as the interpreter, error codes mirroring its
+     [fs_err_code] map, [file_read] discards the byte count and
+     [file_flush] always returns 0 exactly as there; seek position
+     is tracked per handle because node has no lseekSync),
+     fallible returns ([-> ty!]) as [status, payload] pairs with
+     [?] propagation and load-from-fallible at offsets 0/8, as in
+     the interpreter,
      [sa_mem_copy]/[sa_mem_free]/[sa_mem_realloc], C
      [malloc]/[free]/[realloc]/[memcpy]/[memmove]/[memset]/[memcmp]/
      [strlen], and [sa_num_*_checked] are provided with interpreter
@@ -1293,6 +1302,236 @@ function __io_writev_pairs(h, base, baseLen, pairs, count) {
     return 0;
   } catch (e) { return 6; }
 }
+function __fallible_wrap(v) { return Array.isArray(v) ? v : [0, v]; }
+function __exit_code(v) {
+  if (Array.isArray(v)) return v[0] !== 0 ? v[0] : __exit_code(v[1]);
+  return typeof v === "number" ? v : 0;
+}
+const __fs_files = new Map();
+const __fs_metas = new Map();
+let __fs_next = 1000000;
+function __fs_need() {
+  const fs = __node_fs();
+  if (!fs) throw new Error("sa-js: sa_fs_* needs node fs");
+  return fs;
+}
+function __fs_err(e) {
+  switch (e && e.code) {
+    case "ENOENT": return 3;
+    case "EACCES": case "EPERM": return 4;
+    case "EINVAL": case "EFAULT": return 1;
+    case "EBADF": return 2;
+    case "ENOMEM": return 5;
+    default: return 6;
+  }
+}
+function __fs_path(ptr, len) { return __decoder.decode(__bytes(ptr, len)); }
+function __fs_file_open(ptr, len, flags) {
+  const fs = __fs_need();
+  flags = Math.trunc(flags);
+  const read = (flags & 1) !== 0;
+  const write = (flags & 2) !== 0;
+  const append = (flags & 16) !== 0;
+  const wantsWrite = write || append;
+  const c = fs.constants;
+  let fl = read && wantsWrite ? c.O_RDWR : wantsWrite ? c.O_WRONLY : c.O_RDONLY;
+  if (flags & 4) fl |= c.O_CREAT;
+  if (flags & 8) fl |= c.O_TRUNC;
+  if (append) fl |= c.O_APPEND;
+  try {
+    const path = __fs_path(ptr, len);
+    const fd = fs.openSync(path, fl, 0o666);
+    const h = __fs_next++;
+    __fs_files.set(h, { fd: fd, path: path, pos: 0, append: append });
+    return h;
+  } catch (e) { return __fs_err(e); }
+}
+function __fs_file_create(ptr, len) {
+  const fs = __fs_need();
+  try {
+    const fd = fs.openSync(__fs_path(ptr, len),
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC, 0o666);
+    fs.closeSync(fd);
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __fs_file_close(h) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  __fs_files.delete(Math.trunc(h));
+  try { __fs_need().closeSync(e.fd); } catch (err) {}
+  return 0;
+}
+function __fs_file_read(h, ptr, cap) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  cap = Math.trunc(cap);
+  if (cap <= 0) return 0;
+  try {
+    const buf = Buffer.alloc(cap);
+    const n = __fs_need().readSync(e.fd, buf, 0, cap, e.pos);
+    if (n > 0) { __mem.set(buf.subarray(0, n), Math.trunc(ptr)); e.pos += n; }
+    return 0;
+  } catch (err) { return __fs_err(err); }
+}
+function __fs_file_read_exact(h, ptr, len) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  len = Math.trunc(len);
+  if (len < 0) return 6;
+  try {
+    const buf = Buffer.alloc(len);
+    let got = 0;
+    while (got < len) {
+      const n = __fs_need().readSync(e.fd, buf, got, len - got, e.pos + got);
+      if (n <= 0) return 6;
+      got += n;
+    }
+    if (len > 0) __mem.set(buf, Math.trunc(ptr));
+    e.pos += len;
+    return 0;
+  } catch (err) { return 6; }
+}
+function __fs_file_write(h, ptr, len) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  len = Math.trunc(len);
+  if (len < 0) return 6;
+  try {
+    const data = __bytes(ptr, len);
+    let sent = 0;
+    while (sent < len) {
+      const n = e.append
+        ? __fs_need().writeSync(e.fd, data, sent, len - sent, null)
+        : __fs_need().writeSync(e.fd, data, sent, len - sent, e.pos + sent);
+      if (n <= 0) return 6;
+      sent += n;
+    }
+    e.pos = e.append ? __fs_need().fstatSync(e.fd).size : e.pos + len;
+    return 0;
+  } catch (err) { return 6; }
+}
+function __fs_file_sync(h) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  try { __fs_need().fsyncSync(e.fd); return 0; } catch (err) { return 6; }
+}
+function __fs_file_truncate(h, size) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  if (e.path === "") return 6;
+  try { __fs_need().truncateSync(e.path, Math.trunc(size)); return 0; }
+  catch (err) { return __fs_err(err); }
+}
+function __fs_file_seek(h, whence, offset) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  whence = Math.trunc(whence); offset = Math.trunc(offset);
+  let base;
+  if (whence === 0) base = 0;
+  else if (whence === 1) base = e.pos;
+  else if (whence === 2) {
+    try { base = __fs_need().fstatSync(e.fd).size; }
+    catch (err) { return __fs_err(err); }
+  } else return 1;
+  const np = base + offset;
+  if (np < 0) return 1;
+  e.pos = np;
+  return 0;
+}
+function __fs_meta_of(path) {
+  const st = __fs_need().lstatSync(path, { bigint: true });
+  const mode = Number(st.mode);
+  return {
+    size: Number(st.size), perm: mode & 0o7777,
+    uid: Number(st.uid), gid: Number(st.gid),
+    ino: Number(st.ino), nlink: Number(st.nlink),
+    dev: Number(st.dev), rdev: 0,
+    blksize: Number(st.blksize), blocks: Number(st.blocks),
+    atimeNs: st.atimeNs, mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs,
+    isFile: st.isFile(), isDir: st.isDirectory(),
+    isSymlink: st.isSymbolicLink(), isFifo: st.isFIFO(),
+    isSocket: st.isSocket(), isBlock: st.isBlockDevice(),
+    isChar: st.isCharacterDevice()
+  };
+}
+function __fs_metadata(ptr, len) {
+  try {
+    const m = __fs_meta_of(__fs_path(ptr, len));
+    const h = __fs_next++;
+    __fs_metas.set(h, m);
+    return [0, h];
+  } catch (e) { return [__fs_err(e), 0]; }
+}
+function __fs_metadata_json(ptr, len) {
+  try {
+    const m = __fs_meta_of(__fs_path(ptr, len));
+    const ms = function (ns) { return Number(ns / 1000000n); };
+    const json = "{\"createdAtMs\":" + ms(m.ctimeNs)
+      + ",\"isDirectory\":" + m.isDir
+      + ",\"isFile\":" + m.isFile
+      + ",\"isSymlink\":" + m.isSymlink
+      + ",\"modifiedAtMs\":" + ms(m.mtimeNs)
+      + ",\"accessedAtMs\":" + ms(m.atimeNs)
+      + ",\"changedAtMs\":" + ms(m.ctimeNs)
+      + ",\"size\":" + m.size
+      + ",\"mode\":" + m.perm
+      + ",\"uid\":" + m.uid
+      + ",\"gid\":" + m.gid
+      + ",\"dev\":" + m.dev
+      + ",\"ino\":" + m.ino
+      + ",\"nlink\":" + m.nlink
+      + ",\"rdev\":" + m.rdev
+      + ",\"blksize\":" + m.blksize
+      + ",\"blocks\":" + m.blocks + "}";
+    return [0, __fmt_text(json)];
+  } catch (e) { return [__fs_err(e), 0]; }
+}
+function __ns_sec(ns) {
+  const q = ns / 1000000000n;
+  return Number(ns % 1000000000n < 0n ? q - 1n : q);
+}
+function __ns_nsec(ns) {
+  const r = ns % 1000000000n;
+  return Number(r < 0n ? r + 1000000000n : r);
+}
+function __fs_meta_field(h, field) {
+  const m = __fs_metas.get(Math.trunc(h));
+  if (!m) return 0;
+  switch (field) {
+    case "is_file": return m.isFile ? 1 : 0;
+    case "is_directory": return m.isDir ? 1 : 0;
+    case "is_symlink": return m.isSymlink ? 1 : 0;
+    case "is_block_device": return m.isBlock ? 1 : 0;
+    case "is_char_device": return m.isChar ? 1 : 0;
+    case "is_fifo": return m.isFifo ? 1 : 0;
+    case "is_socket": return m.isSocket ? 1 : 0;
+    case "len": return m.size;
+    case "mode": return m.perm;
+    case "uid": return m.uid;
+    case "gid": return m.gid;
+    case "ino": return m.ino;
+    case "dev": return m.dev;
+    case "nlink": return m.nlink;
+    case "rdev": return m.rdev;
+    case "blksize": return m.blksize;
+    case "blocks": return m.blocks;
+    case "modified_ms": return Number(m.mtimeNs / 1000000n);
+    case "created_ms": case "changed_ms": return Number(m.ctimeNs / 1000000n);
+    case "accessed_ms": return Number(m.atimeNs / 1000000n);
+    case "st_atime": return __ns_sec(m.atimeNs);
+    case "st_atime_nsec": return __ns_nsec(m.atimeNs);
+    case "st_mtime": return __ns_sec(m.mtimeNs);
+    case "st_mtime_nsec": return __ns_nsec(m.mtimeNs);
+    case "st_ctime": return __ns_sec(m.ctimeNs);
+    case "st_ctime_nsec": return __ns_nsec(m.ctimeNs);
+    default: return 0;
+  }
+}
+function __fs_metadata_free(h) {
+  __fs_metas.delete(Math.trunc(h));
+  return 0;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -1308,6 +1547,7 @@ type ctx = {
   const_addr : (string, string) Hashtbl.t; (* const name -> JS expr *)
   text_addr : (string, string) Hashtbl.t;
   mutable text_count : int;
+  mutable cur_fallible : bool;
   out : Buffer.t;
 }
 
@@ -1435,14 +1675,43 @@ let call_js ctx dst func args =
     | None ->
         raise (Emit_error ("build-js: call to " ^ func ^ " missing argument"))
   in
+  (* Fallible declarations ([-> ty!]): the value is a [status,
+     payload] pair.  Externs whose interpreter form already returns
+     a fallible value produce the pair directly (and are unwrapped
+     to the payload when declared non-fallible, matching the
+     interpreter's [to_int64] view); every other extern result is
+     wrapped with status 0, as the interpreter wraps it. *)
+  let native_fallible =
+    func = "sa_fs_metadata" || func = "sa_fs_metadata_json"
+  in
+  let declared_fallible =
+    match find_sig ctx.m func with
+    | Some s -> s.return_fallible
+    | None -> false
+  in
   let assign e =
+    let e =
+      if native_fallible && not declared_fallible then
+        Printf.sprintf "(%s)[1]" e
+      else if declared_fallible && not native_fallible then
+        Printf.sprintf "[0, %s]" e
+      else e
+    in
     match dst with
     | Some d -> Printf.sprintf "%s = %s;" (reg_name d) e
     | None -> e ^ ";"
   in
   match find_sig ctx.m func with
   | Some s when has_body s ->
-      assign (Printf.sprintf "%s(%s)" (fn_name func) (String.concat ", " argv))
+      (* Internal functions already return the pair when declared
+         fallible (see [Return]/[Try_op] lowering). *)
+      (match dst with
+       | Some d ->
+           Printf.sprintf "%s = %s(%s);" (reg_name d) (fn_name func)
+             (String.concat ", " argv)
+       | None ->
+           Printf.sprintf "%s(%s);" (fn_name func)
+             (String.concat ", " argv))
   | _ ->
       (match func with
        | "sa_print_bytes" | "sys_print" ->
@@ -1832,6 +2101,82 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__io_writev_pairs(%s, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_fs_file_open" ->
+           assign
+             (Printf.sprintf "__fs_file_open(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_fs_file_create" ->
+           assign (Printf.sprintf "__fs_file_create(%s, %s)" (arg 0) (arg 1))
+       | "sa_fs_file_close" ->
+           assign (Printf.sprintf "__fs_file_close(%s)" (arg 0))
+       | "sa_fs_file_read" ->
+           assign
+             (Printf.sprintf "__fs_file_read(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_fs_file_read_exact" ->
+           assign
+             (Printf.sprintf "__fs_file_read_exact(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_fs_file_write" | "sa_fs_file_write_all" ->
+           assign
+             (Printf.sprintf "__fs_file_write(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_fs_file_flush" -> assign "0"
+       | "sa_fs_file_sync" | "sa_fs_file_sync_data" ->
+           assign (Printf.sprintf "__fs_file_sync(%s)" (arg 0))
+       | "sa_fs_file_truncate" ->
+           assign
+             (Printf.sprintf "__fs_file_truncate(%s, %s)" (arg 0) (arg 1))
+       | "sa_fs_file_seek" ->
+           assign
+             (Printf.sprintf "__fs_file_seek(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_fs_metadata" ->
+           assign (Printf.sprintf "__fs_metadata(%s, %s)" (arg 0) (arg 1))
+       | "sa_fs_metadata_json" ->
+           assign
+             (Printf.sprintf "__fs_metadata_json(%s, %s)" (arg 0) (arg 1))
+       | "sa_fs_metadata_is_file" | "sa_fs_metadata_is_directory"
+       | "sa_fs_metadata_is_symlink" | "sa_fs_metadata_is_block_device"
+       | "sa_fs_metadata_is_char_device" | "sa_fs_metadata_is_fifo"
+       | "sa_fs_metadata_is_socket" | "sa_fs_metadata_len"
+       | "sa_fs_metadata_st_size" | "sa_fs_metadata_mode"
+       | "sa_fs_metadata_st_mode" | "sa_fs_metadata_uid"
+       | "sa_fs_metadata_st_uid" | "sa_fs_metadata_gid"
+       | "sa_fs_metadata_st_gid" | "sa_fs_metadata_ino"
+       | "sa_fs_metadata_st_ino" | "sa_fs_metadata_dev"
+       | "sa_fs_metadata_st_dev" | "sa_fs_metadata_nlink"
+       | "sa_fs_metadata_st_nlink" | "sa_fs_metadata_rdev"
+       | "sa_fs_metadata_st_rdev" | "sa_fs_metadata_blksize"
+       | "sa_fs_metadata_st_blksize" | "sa_fs_metadata_blocks"
+       | "sa_fs_metadata_st_blocks" | "sa_fs_metadata_modified_ms"
+       | "sa_fs_metadata_created_ms" | "sa_fs_metadata_accessed_ms"
+       | "sa_fs_metadata_changed_ms" | "sa_fs_metadata_st_atime"
+       | "sa_fs_metadata_st_atime_nsec" | "sa_fs_metadata_st_mtime"
+       | "sa_fs_metadata_st_mtime_nsec" | "sa_fs_metadata_st_ctime"
+       | "sa_fs_metadata_st_ctime_nsec" ->
+           let field =
+             let n = String.length "sa_fs_metadata_" in
+             let f = String.sub func n (String.length func - n) in
+             (* [st_size]/[st_mode]/... aliases share the plain field *)
+             match f with
+             | "st_size" -> "len"
+             | "st_mode" -> "mode"
+             | "st_uid" -> "uid"
+             | "st_gid" -> "gid"
+             | "st_ino" -> "ino"
+             | "st_dev" -> "dev"
+             | "st_nlink" -> "nlink"
+             | "st_rdev" -> "rdev"
+             | "st_blksize" -> "blksize"
+             | "st_blocks" -> "blocks"
+             | other -> other
+           in
+           assign
+             (Printf.sprintf "__fs_meta_field(%s, %s)" (arg 0)
+                (js_string field))
+       | "sa_fs_metadata_free" ->
+           assign (Printf.sprintf "__fs_metadata_free(%s)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -1840,7 +2185,8 @@ let call_js ctx dst func args =
                  ^ "' (js provides print/exit/argv, sa_math_*, sa_fmt_*, \
                     sa_str_*/sa_string_*, sa_parse_float, \
                     sa_unicode_normalize, sa_bytes_buffer_*, sa_time_*, sa_env_*, \
-                    sa_io_*, sa_std_last_error, sa_mem_*, \
+                    sa_io_*, sa_fs_file_*/sa_fs_metadata*, \
+                    sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
 (* One instruction -> JS statement(s).  [jump] maps a label to the
@@ -1852,8 +2198,10 @@ let inst_js ctx jump body =
       (Printf.sprintf "%s = __alloc(%s);" (reg_name dst) (value_js ctx size),
        false)
   | Load { dst; base; offset; ty; is_take = _ } ->
-      (Printf.sprintf "%s = __load(%s + %Ld, %s);"
-         (reg_name dst) (reg_name base) offset
+      (Printf.sprintf
+         "%s = Array.isArray(%s) ? (%Ld === 0 ? %s[0] : %Ld === 8 ? %s[1] : 0)           : __load(%s + %Ld, %s);"
+         (reg_name dst) (reg_name base) offset (reg_name base) offset
+         (reg_name base) (reg_name base) offset
          (js_string (prim_type_name ty)),
        false)
   | Store { base; offset; value; ty } ->
@@ -1895,8 +2243,19 @@ let inst_js ctx jump body =
       (match dst with
        | Some d -> (Printf.sprintf "%s = %s;" (reg_name d) call, false)
        | None -> (call ^ ";", false))
-  | Try_op _ | Try_bare _ -> unsupported body
-  | Early_return -> ("return 1;", true)
+  | Try_op { dst; src } ->
+      (Printf.sprintf
+         "if (!Array.isArray(%s)) throw new Error(\"sa-js: '?' on a           non-fallible value\"); if (%s[0] !== 0) return %s; %s = %s[1];"
+         (reg_name src) (reg_name src) (reg_name src) (reg_name dst)
+         (reg_name src),
+       false)
+  | Try_bare src ->
+      (Printf.sprintf
+         "if (!Array.isArray(%s)) throw new Error(\"sa-js: '?' on a           non-fallible value\"); if (%s[0] !== 0) return %s;"
+         (reg_name src) (reg_name src) (reg_name src),
+       false)
+  | Early_return ->
+      ((if ctx.cur_fallible then "return [1, 0];" else "return 1;"), true)
   | Panic code ->
       (Printf.sprintf "__panic(%s);" (value_js ctx code), true)
   | Panic_msg { code; msg; len } ->
@@ -1908,9 +2267,12 @@ let inst_js ctx jump body =
               (value_js ctx lv),
             true)
        | _ -> (Printf.sprintf "__panic(%s);" (value_js ctx code), true))
-  | Return None -> ("return 0;", true)
+  | Return None ->
+      ((if ctx.cur_fallible then "return [0, 0];" else "return 0;"), true)
   | Return (Some v) ->
-      (Printf.sprintf "return %s;" (value_js ctx v), true)
+      if ctx.cur_fallible then
+        (Printf.sprintf "return __fallible_wrap(%s);" (value_js ctx v), true)
+      else (Printf.sprintf "return %s;" (value_js ctx v), true)
   | Raw_cast { dst; src } | Assume_safe { dst; src }
   | Assume_borrow { dst; src; mut = _ } ->
       (Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src), false)
@@ -1947,12 +2309,14 @@ let collect_regs sig_ insts =
       | Assume_borrow { dst; _ } ->
           add dst
       | Call { dst = Some dst; _ } -> add dst
+      | Try_op { dst; _ } -> add dst
       | Call_indirect { dst = Some dst; _ } -> add dst
       | _ -> ())
     insts;
   List.rev !acc
 
 let emit_function ctx sig_ =
+  ctx.cur_fallible <- sig_.return_fallible;
   let lo, hi = func_range ctx.m sig_ in
   let insts = Array.sub ctx.m.insts lo (hi - lo) in
   (* Split into label blocks; block 0 is the entry fallthrough. *)
@@ -2042,6 +2406,7 @@ let emit_js m ~format =
       const_addr = Hashtbl.create 32;
       text_addr = Hashtbl.create 32;
       text_count = 0;
+      cur_fallible = false;
       out = Buffer.create 8192;
     }
   in
@@ -2165,10 +2530,10 @@ let emit_js m ~format =
            "if (typeof process !== \"undefined\" && process.argv && \
             process.argv[1] && \
             import.meta.url.endsWith(process.argv[1].split(\"/\").pop())) {\n\
-            \  __exit(f_main());\n}\n"
+            \  __exit(__exit_code(f_main()));\n}\n"
      | `Cjs ->
          emit ctx
            "if (typeof require !== \"undefined\" && typeof module !== \
             \"undefined\" && require.main === module) {\n\
-            \  __exit(f_main());\n}\n");
+            \  __exit(__exit_code(f_main()));\n}\n");
   Buffer.contents ctx.out

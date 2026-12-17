@@ -25447,6 +25447,518 @@ L_N:\n\
          report "js diff io" false ("runtime: " ^ msg)
      | Interp.Panic_exn (c, m) ->
          report "js diff io" false (Printf.sprintf "panic %d %s" c m));
+    (* fs differential: file-handle + metadata core.  Both sides run
+       the same program against the same path in the temp dir; the
+       program creates/truncates it first, so contents and checks are
+       deterministic.  Times/ino/mode are shape-checked only (they
+       differ between runs); stdout + exit code must agree exactly.
+       Also covers fallible [?] and load-from-fallible. *)
+    (try
+       let fs_path = Filename.concat dir "fs_data.txt" in
+       let fs_miss = Filename.concat dir "fs_missing.txt" in
+       let fs_nodir = Filename.concat dir "no_such_dir_xyz/f.txt" in
+       (try Sys.remove fs_path with _ -> ());
+       (try Sys.remove fs_miss with _ -> ());
+       let fs_src =
+         Printf.sprintf
+           "@extern sa_fs_file_open(&path: ptr, path_len: u64, flags: u32) -> i64\n\
+@extern sa_fs_file_create(&path: ptr, path_len: u64) -> i32\n\
+@extern sa_fs_file_close(file: u64) -> i32\n\
+@extern sa_fs_file_read(file: u64, &buf: ptr, cap: u64) -> i32\n\
+@extern sa_fs_file_read_exact(file: u64, &buf: ptr, len: u64) -> i32\n\
+@extern sa_fs_file_write(file: u64, &buf: ptr, len: u64) -> i32\n\
+@extern sa_fs_file_write_all(file: u64, &buf: ptr, len: u64) -> i32\n\
+@extern sa_fs_file_flush(file: u64) -> i32\n\
+@extern sa_fs_file_sync(file: u64) -> i32\n\
+@extern sa_fs_file_sync_data(file: u64) -> i32\n\
+@extern sa_fs_file_truncate(file: u64, size: u64) -> i32\n\
+@extern sa_fs_file_seek(file: u64, whence: u32, offset: i64) -> i32\n\
+@extern sa_fs_metadata(&path: ptr, path_len: u64) -> u64!\n\
+@extern sa_fs_metadata_json(&path: ptr, path_len: u64) -> u64!\n\
+@extern sa_fs_metadata_is_file(m: u64) -> i32\n\
+@extern sa_fs_metadata_is_directory(m: u64) -> i32\n\
+@extern sa_fs_metadata_is_symlink(m: u64) -> i32\n\
+@extern sa_fs_metadata_len(m: u64) -> u64\n\
+@extern sa_fs_metadata_mode(m: u64) -> u32\n\
+@extern sa_fs_metadata_ino(m: u64) -> u64\n\
+@extern sa_fs_metadata_nlink(m: u64) -> u64\n\
+@extern sa_fs_metadata_rdev(m: u64) -> u64\n\
+@extern sa_fs_metadata_blksize(m: u64) -> u64\n\
+@extern sa_fs_metadata_modified_ms(m: u64) -> i64\n\
+@extern sa_fs_metadata_st_mtime(m: u64) -> i64\n\
+@extern sa_fs_metadata_st_mtime_nsec(m: u64) -> i64\n\
+@extern sa_fs_metadata_free(^m: u64) -> i32\n\
+@extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n\
+@extern sa_fmt_buffer_len(buffer: u64) -> u64\n\
+@extern sa_fmt_buffer_free(^buffer: u64) -> i32\n\
+@const P = utf8:\"%s\"\n\
+@const PMISS = utf8:\"%s\"\n\
+@const PDIR = utf8:\"%s\"\n\
+@const PNODIR = utf8:\"%s\"\n\
+@const DATA = utf8:\"hello fs\\n\"\n\
+@const XYZ = utf8:\"XYZ\"\n\
+@const BANG = utf8:\"!\"\n\
+@const NL = utf8:\"\\n\"\n\
+@chk(v: i64, want: i64) -> i64:\n\
+L_E:\n\
+    ok = eq v, want\n\
+    !v\n\
+    !want\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@main() -> i32!:\n\
+L_E:\n\
+    cnt = 0 as i64\n\
+    buf = alloc 64\n\
+    v = call @sa_fs_file_open(&PMISS, %d, 1)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_create(&P, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&PMISS, %d)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    t = call @sa_fs_metadata(&P, %d)\n\
+    m = ? t\n\
+    m2 = add m, 0\n\
+    v = call @sa_fs_metadata_is_file(m)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_is_directory(m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_is_symlink(m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_len(m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_mode(m)\n\
+    g = gt v, 0\n\
+    c = call @chk(g, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !g\n\
+    !v\n\
+    v = call @sa_fs_metadata_ino(m)\n\
+    g = gt v, 0\n\
+    c = call @chk(g, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !g\n\
+    !v\n\
+    v = call @sa_fs_metadata_nlink(m)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_rdev(m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_blksize(m)\n\
+    g = gt v, 0\n\
+    c = call @chk(g, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !g\n\
+    !v\n\
+    v = call @sa_fs_metadata_modified_ms(m)\n\
+    g = gt v, 0\n\
+    c = call @chk(g, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !g\n\
+    !v\n\
+    v = call @sa_fs_metadata_st_mtime(m)\n\
+    g = gt v, 0\n\
+    c = call @chk(g, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !g\n\
+    !v\n\
+    v = call @sa_fs_metadata_st_mtime_nsec(m)\n\
+    g = sge v, 0\n\
+    c = call @chk(g, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !g\n\
+    g = slt v, 1000000000\n\
+    c = call @chk(g, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !g\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_is_file(m2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_len(m2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !m2\n\
+    fd = call @sa_fs_file_open(&P, %d, 15)\n\
+    g = gt fd, 999999\n\
+    c = call @chk(g, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !g\n\
+    v = call @sa_fs_file_write_all(fd, &DATA, 9)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_write(fd, &XYZ, 3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_flush(fd)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_sync(fd)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_sync_data(fd)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_seek(fd, 0, 0)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_read(fd, &buf, 4)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    call @sa_print_bytes(&buf, 4)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    v = call @sa_fs_file_seek(fd, 1, 2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_read_exact(fd, &buf, 3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    call @sa_print_bytes(&buf, 3)\n\
+    v = call @sa_fs_file_seek(fd, 2, -3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_read_exact(fd, &buf, 3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    call @sa_print_bytes(&buf, 3)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    v = call @sa_fs_file_seek(fd, 9, 0)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_seek(fd, 0, -1)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_read_exact(fd, &buf, 1)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_close(fd)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_close(fd)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_read(fd, &buf, 4)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_write(fd, &XYZ, 3)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_seek(fd, 0, 0)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_sync(fd)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_truncate(fd, 1)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_flush(fd)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fd\n\
+    fd = call @sa_fs_file_open(&P, %d, 1)\n\
+    g = gt fd, 999999\n\
+    c = call @chk(g, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !g\n\
+    v = call @sa_fs_file_truncate(fd, 5)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&P, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_len(m)\n\
+    c = call @chk(v, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_seek(fd, 2, 0)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_read_exact(fd, &buf, 6)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_seek(fd, 0, 0)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_read(fd, &buf, 16)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    call @sa_print_bytes(&buf, 5)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    v = call @sa_fs_file_close(fd)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fd\n\
+    fd = call @sa_fs_file_open(&P, %d, 18)\n\
+    g = gt fd, 999999\n\
+    c = call @chk(g, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !g\n\
+    v = call @sa_fs_file_write_all(fd, &BANG, 1)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_close(fd)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fd\n\
+    t = call @sa_fs_metadata(&P, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_len(m)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_is_file(m)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata_json(&P, %d)\n\
+    j = ? t\n\
+    v = call @sa_fmt_buffer_len(j)\n\
+    g = gt v, 0\n\
+    c = call @chk(g, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !g\n\
+    !v\n\
+    p = call @sa_fmt_buffer_data(j)\n\
+    b0 = load p+0 as u8\n\
+    c = call @chk(b0, 123)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !b0\n\
+    !p\n\
+    v = call @sa_fmt_buffer_free(^j)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&PDIR, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_is_directory(m)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_is_file(m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_create(&PNODIR, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    fd = call @sa_fs_file_open(&PDIR, %d, 1)\n\
+    g = gt fd, 999999\n\
+    c = call @chk(g, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !g\n\
+    v = call @sa_fs_file_read(fd, &buf, 4)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_close(fd)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fd\n\
+    m = 99999 as u64\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_is_file(99999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    ok = eq cnt, 70\n\
+    !cnt\n\
+    !buf\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+L_N:\n\
+    !ok\n\
+    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    return 1\n\
+"
+           fs_path fs_miss dir fs_nodir
+           (String.length fs_miss) (String.length fs_path)
+           (String.length fs_miss) (String.length fs_path)
+           (String.length fs_path) (String.length fs_path)
+           (String.length fs_path) (String.length fs_path)
+           (String.length fs_path) (String.length fs_path)
+           (String.length dir) (String.length fs_nodir)
+           (String.length dir)
+       in
+       let fs_src = prog fs_src in
+       let run_interp () =
+         let m = Compile.load_source ~filename:"<test>" fs_src in
+         ignore (Compile.verify m);
+         let out = Buffer.create 256 in
+         let code =
+           Interp.run_module m ~argv:[] ~gas_limit:None
+             ~stdout:(Buffer.add_string out) ~stderr:(fun _ -> ())
+         in
+         (code, Buffer.contents out)
+       in
+       let (icode, iout) = run_interp () in
+       let (ncode, nout) = run_node "fs" fs_src `Esm in
+       (try Sys.remove fs_path with _ -> ());
+       report "js diff fs"
+         (icode = ncode && iout = nout && icode = 0)
+         (Printf.sprintf "interp=(%d,[%s]) node=(%d,[%s])" icode iout ncode
+            nout)
+     with
+     | Trap.Trap_exn r ->
+         report "js diff fs" false ("trap " ^ Trap.name r.Trap.trap)
+     | Emit_js.Emit_error msg -> report "js diff fs" false ("emit: " ^ msg)
+     | Interp.Runtime_error msg ->
+         report "js diff fs" false ("runtime: " ^ msg)
+     | Interp.Panic_exn (c, m) ->
+         report "js diff fs" false (Printf.sprintf "panic %d %s" c m));
     (* handle-1 write goes to stdout, mirroring the interpreter *)
     (try
        let src =
