@@ -101,14 +101,25 @@ net tcp/udp/addr parse-format，语义与错误码镜像 interp。
 wasm 对 wasm（http+ws+udp bind+addr）双 ok；普查复跑仍
 1927/1942（oracle 对 301/302 仍超时，无回归）。阻塞 op 上限
 默认 120s（WASM_NET_TIMEOUT_MS），interp 无限阻塞处宿主响亮
-失败。sa_std_net_* 大面、http2/3、netx 仍未提供（响亮抛错）。
+失败。http2/3、netx 仍未提供（响亮抛错）。
 详见 RESULT-WASM-UNIT7.md。单元 8 做 call 返回 provenance +
 free-list split/coalesce（见上内存段）：examples/
 release_provenance.sa 精确断言 split 偏移（256 切 32+32+160）、
 coalesce 后整块回归、^ptr/ptr!/call_indirect 返回回收复用、
 borrowed/interior/load stale alias/arena/float release
 no-op、500 轮双块 alloc/release 压力；普查复跑仍 1927/1942。
-详见 RESULT-WASM-UNIT8.md。
+详见 RESULT-WASM-UNIT8.md。单元 9 补 sa_std_net 大面（interp
+166 名分五小节逐节推报）：9a misc/addr（错误码/摘要/hostname/
+接口 JSON/解析/addr list/format/reverse/close/last_error）、
+9b tcp 核心（connect/timeout/listen/accept/read/peek/write/
+vectored/poll_wait）、9c tcp opts/clone/raw_fd/send_file
+（opts 存值照 interp、try_clone refcount 别名、raw_fd 无真
+socket、send_file 无 fs 句柄面恒 2）、9d udp 全族+sockopt
+透传+raw_socket（校验照 interp 后权限状态 4）、9e unix
+stream+datagram（datagram 由 worker 内 python3 helper 持
+socket，udp 族函数共表路由）。examples/std_net_*.sa 五例
+wasm 与 interp 双 ok；普查复跑仍 1927/1942，host 缺 0。
+详见 RESULT-WASM-UNIT9.md。
 
 ```bash
 dune build -j 2
