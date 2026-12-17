@@ -72832,6 +72832,2439 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* process whole-family expansion (IO backbone): 56 names
+     core-mirrored over the shared sa_fs_alloc counter with
+     proc/pidfd tables; fd arms consult the pidfd table.
+     Differential vs interpreter: core_proc_spawn (213
+     checks), core_proc_ext (160), core_proc_status (41),
+     core_proc_abort exit 134.  Spawn targets are
+     deterministic (/bin/true, /bin/false, /bin/echo,
+     /bin/cat, /bin/sh -c, /bin/sleep 5 killed); bidi
+     stdin is the interpreter quirk (child stdin is the
+     pipe write end, parent write handle is closed, cat
+     exits 1); groups/chroot pins admit the EPERM arm. *)
+  run_case "core_proc_spawn" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const TRUE = utf8:"/bin/true"
+@const FALSE = utf8:"/bin/false"
+@const ECHO = utf8:"/bin/echo"
+@const SLEEP = utf8:"/bin/sleep"
+@const CAT = utf8:"/bin/cat"
+@const SH = utf8:"/bin/sh"
+@const DASHC = utf8:"-c"
+@const SCRIPT = utf8:"echo out; echo err 1>&2; exit 3"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@const ABC = utf8:"abc"
+@const DOT = utf8:"."
+@const MISS = utf8:"/no_such_prog_xyz"
+@const BADDIR = utf8:"/no_such_dir_xyz"
+@const CUSTOM0 = utf8:"custom0"
+@const ROOTD = utf8:"/"
+@const TRUEB = utf8:"true"
+@const EMPTY = utf8:""
+@const PNUL = hex:\x2f\x62\x69\x6e\x00\x78
+@extern sa_std_process_run(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_run_cwd(argv: ptr, alen: u64, cwd: ptr, clen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_cwd(argv: ptr, alen: u64, cwd: ptr, clen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream(argv: ptr, alen: u64, outp: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_spawn_stream_cwd(argv: ptr, alen: u64, cwd: ptr, clen: u64, outp: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_spawn_bidi(argv: ptr, alen: u64, outp: ptr, outi: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_spawn_bidi_cwd(argv: ptr, alen: u64, cwd: ptr, clen: u64, outp: ptr, outi: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_process_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_send_process_group_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_kill_process_group(h: u64) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_into_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_kill(h: u64) -> i32
+@extern sa_std_pidfd_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_read_stdout(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_read_stderr(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_exec_capture(argv: ptr, alen: u64, code: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_exec_capture_cwd(argv: ptr, alen: u64, cwd: ptr, clen: u64, code: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern sa_std_fd_dup_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_fs_file_write(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> i64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkin2(v: i64, a: i64, b: i64) -> i64:
+L_ENTRY:
+    c = eq v, a
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq v, b
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !v
+    !a
+    !b
+    return 1
+L_N:
+    !c
+    !v
+    !a
+    !b
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    slot4 = alloc 8
+    buf = alloc 64
+    argv = alloc 64
+    neg = sub 0, 1
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_run(argv, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 1000000)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_std_process_wait(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait_raw(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_try_wait(h, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_try_wait_raw(h, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as u64
+    r = call @sa_std_process_child_id(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u32
+    c = call @chkge(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as u64
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as u64
+    r = call @sa_std_process_read_stderr(h, buf, 64, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    store argv+0, &FALSE as ptr
+    store argv+8, 10 as u64
+    r = call @sa_std_process_spawn(argv, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000001)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait_raw(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 256)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_read_stderr(h, buf, 64, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    r = call @sa_std_process_run_cwd(argv, 1, &DOT, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_std_process_wait(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &FALSE as ptr
+    store argv+8, 10 as u64
+    r = call @sa_std_process_spawn_cwd(argv, 1, &DOT, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_std_process_wait(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_run_cwd(argv, 1, &BADDIR, 16, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &MISS as ptr
+    store argv+8, 17 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn(argv, 1, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn(argv, 0, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &ECHO as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HI as ptr
+    store argv+24, 2 as u64
+    r = call @sa_std_process_spawn_stream(argv, 2, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    v = add h, 1
+    c = call @chk(outh, v)
+    cnt = add cnt, c
+    !c
+    v = add h, 2
+    c = call @chk(errh, v)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 10)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_read_stderr(h, buf, 64, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(outh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(errh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &ECHO as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HI as ptr
+    store argv+24, 2 as u64
+    r = call @sa_std_process_spawn_stream_cwd(argv, 2, &DOT, 1, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(outh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(errh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &CAT as ptr
+    store argv+8, 8 as u64
+    r = call @sa_std_process_spawn_bidi(argv, 1, slot, slot2, slot3, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    inh = load slot2+0 as u64
+    outh = load slot3+0 as u64
+    errh = load slot4+0 as u64
+    v = add h, 1
+    c = call @chk(inh, v)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_write(inh, &ABC, 3)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(inh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(outh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(errh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &CAT as ptr
+    store argv+8, 8 as u64
+    r = call @sa_std_process_spawn_bidi_cwd(argv, 1, &DOT, 1, slot, slot2, slot3, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    inh = load slot2+0 as u64
+    outh = load slot3+0 as u64
+    errh = load slot4+0 as u64
+    v = add h, 1
+    c = call @chk(inh, v)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_write(inh, &ABC, 3)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(inh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(outh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(errh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &SLEEP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    r = call @sa_std_process_spawn(argv, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_try_wait(h, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_try_wait_raw(h, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_send_signal(h, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_send_signal(h, 999)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_send_process_group_signal(h, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_kill_process_group(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_kill(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 137)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait_raw(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_kill(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &SLEEP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    r = call @sa_std_process_spawn(argv, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_std_process_send_signal(h, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait_raw(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 143)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &SLEEP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    r = call @sa_std_process_spawn(argv, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_std_process_pidfd(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    pf = load slot2+0 as u64
+    v = add h, 1
+    c = call @chk(pf, v)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_pidfd(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, pf)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_into_pidfd(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, pf)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_pidfd(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    pf2 = load slot2+0 as u64
+    c = call @chkne(pf2, pf)
+    cnt = add cnt, c
+    !c
+    store slot3+0, 77 as u64
+    store slot4+0, 77 as u64
+    r = call @sa_std_pidfd_try_wait(pf, slot3, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_send_signal(pf, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_kill(pf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_wait(pf, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as i32
+    c = call @chk(v, 137)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_wait_raw(pf, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as i32
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_try_wait_raw(pf, slot3, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(pf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_wait(pf, slot3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_wait(pf2, slot3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(pf2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    store argv+0, &SLEEP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    r = call @sa_std_process_spawn(argv, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_std_fd_dup_raw(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    pf = load slot2+0 as u64
+    v = add h, 1
+    c = call @chk(pf, v)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_fd_as_raw(pf, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as i32
+    c = call @chk(v, h)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_fd_into_raw(pf, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as i32
+    c = call @chk(v, h)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_try_wait(pf, slot3, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_fd_from_raw(pf, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    fh = load slot2+0 as u64
+    v = add pf, 1
+    c = call @chk(fh, v)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_fd_as_raw(fh, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as i32
+    c = call @chk(v, h)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_try_wait(fh, slot3, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_kill(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as i32
+    c = call @chk(v, 137)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(pf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(fh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(fh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &ECHO as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HI as ptr
+    store argv+24, 2 as u64
+    r = call @sa_std_process_exec_capture(argv, 2, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    r = call @sa_fmt_buffer_len(outh)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_len(errh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_fmt_buffer_data(outh)
+    c = call @chkp(p, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(p, 2, 10)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(outh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(errh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &SH as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPT as ptr
+    store argv+40, 31 as u64
+    r = call @sa_std_process_exec_capture(argv, 3, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 768)
+    cnt = add cnt, c
+    !c
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    r = call @sa_fmt_buffer_len(outh)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_len(errh)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    p = call @sa_fmt_buffer_data(outh)
+    c = call @chkp(p, 0, 111)
+    cnt = add cnt, c
+    !c
+    p = call @sa_fmt_buffer_data(errh)
+    c = call @chkp(p, 0, 101)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(outh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(errh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &ECHO as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HI as ptr
+    store argv+24, 2 as u64
+    r = call @sa_std_process_exec_capture_cwd(argv, 2, &DOT, 1, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    r = call @sa_fmt_buffer_len(outh)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(outh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fmt_buffer_free(errh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &MISS as ptr
+    store argv+8, 17 as u64
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_exec_capture(argv, 1, slot, slot2, slot3)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_exec_capture(argv, 0, slot, slot2, slot3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as u64
+    r = call @sa_std_process_child_id(424242, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(424242, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait_raw(424242, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_try_wait(424242, slot2, slot3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_try_wait_raw(424242, slot2, slot3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_kill(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_send_signal(424242, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_send_process_group_signal(424242, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_kill_process_group(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as u64
+    r = call @sa_std_process_pidfd(424242, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as u64
+    r = call @sa_std_process_into_pidfd(424242, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_kill(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_send_signal(424242, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_wait(424242, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_wait_raw(424242, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_try_wait(424242, slot2, slot3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_pidfd_try_wait_raw(424242, slot2, slot3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_read_stdout(424242, buf, 64, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_read_stderr(424242, buf, 64, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !argv
+    !buf
+    !slot4
+    !slot3
+    !slot2
+    !slot
+    !neg
+    ok = eq cnt, 213
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_proc_ext" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const TRUE = utf8:"/bin/true"
+@const FALSE = utf8:"/bin/false"
+@const ECHO = utf8:"/bin/echo"
+@const SLEEP = utf8:"/bin/sleep"
+@const CAT = utf8:"/bin/cat"
+@const SH = utf8:"/bin/sh"
+@const DASHC = utf8:"-c"
+@const SCRIPT = utf8:"echo out; echo err 1>&2; exit 3"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@const ABC = utf8:"abc"
+@const DOT = utf8:"."
+@const MISS = utf8:"/no_such_prog_xyz"
+@const BADDIR = utf8:"/no_such_dir_xyz"
+@const CUSTOM0 = utf8:"custom0"
+@const ROOTD = utf8:"/"
+@const TRUEB = utf8:"true"
+@const EMPTY = utf8:""
+@const PNUL = hex:\x2f\x62\x69\x6e\x00\x78
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern sa_std_process_read_stdout(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_send_process_group_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_kill_process_group(h: u64) -> i32
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+@extern sa_std_pidfd_kill(h: u64) -> i32
+@extern sa_std_process_exec_command_ext(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, uid: i64, hasuid: i64, gid: i64, hasgid: i64, groups: ptr, gcount: u64, hasgroups: i64, chroot: ptr, chrlen: u64, haschr: i64) -> i32
+@extern sa_std_process_run_command_ext(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, out: ptr) -> i32
+@extern sa_std_process_spawn_command_ext(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream_command_ext(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, out: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_run_command_ext_pidfd(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, cpfd: i64, out: ptr) -> i32
+@extern sa_std_process_spawn_command_ext_pidfd(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, cpfd: i64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream_command_ext_pidfd(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, cpfd: i64, out: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_run_command_ext_uid_gid(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, uid: i64, hasuid: i64, gid: i64, hasgid: i64, out: ptr) -> i32
+@extern sa_std_process_spawn_command_ext_uid_gid(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, uid: i64, hasuid: i64, gid: i64, hasgid: i64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream_command_ext_uid_gid(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, uid: i64, hasuid: i64, gid: i64, hasgid: i64, out: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_run_command_ext_groups(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, groups: ptr, gcount: u64, hasgroups: i64, out: ptr) -> i32
+@extern sa_std_process_spawn_command_ext_groups(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, groups: ptr, gcount: u64, hasgroups: i64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream_command_ext_groups(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, groups: ptr, gcount: u64, hasgroups: i64, out: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_run_command_ext_chroot(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, chr: ptr, chrlen: u64, haschr: i64, out: ptr) -> i32
+@extern sa_std_process_spawn_command_ext_chroot(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, chr: ptr, chrlen: u64, haschr: i64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream_command_ext_chroot(argv: ptr, alen: u64, cwd: ptr, clen: u64, hascwd: i64, arg0: ptr, a0len: u64, hasa0: i64, pgid: i64, haspgid: i64, setsid: i64, chr: ptr, chrlen: u64, haschr: i64, out: ptr, outo: ptr, oute: ptr) -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkin2(v: i64, a: i64, b: i64) -> i64:
+L_ENTRY:
+    c = eq v, a
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq v, b
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !v
+    !a
+    !b
+    return 1
+L_N:
+    !c
+    !v
+    !a
+    !b
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    slot4 = alloc 8
+    buf = alloc 64
+    argv = alloc 64
+    neg = sub 0, 1
+    uidv = call @sa_std_process_user_id()
+    gidv = call @sa_std_process_group_id()
+    grp = alloc 8
+    store grp+0, gidv as u32
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_run_command_ext(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_run_command_ext(argv, 1, &DOT, 1, 1, &CUSTOM0, 7, 1, 0, 0, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn_command_ext(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn_command_ext(argv, 1, &DOT, 1, 1, &CUSTOM0, 7, 1, 0, 0, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_spawn_stream_command_ext(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_spawn_stream_command_ext(argv, 1, &DOT, 1, 1, &CUSTOM0, 7, 1, 0, 0, 0, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_run_command_ext_pidfd(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_pidfd(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    pf = load slot4+0 as u64
+    v = add h, 1
+    c = call @chk(pf, v)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_run_command_ext_pidfd(argv, 1, &DOT, 1, 1, &CUSTOM0, 7, 1, 0, 0, 0, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_pidfd(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    pf = load slot4+0 as u64
+    v = add h, 1
+    c = call @chk(pf, v)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn_command_ext_pidfd(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_pidfd(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    pf = load slot4+0 as u64
+    v = add h, 1
+    c = call @chk(pf, v)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn_command_ext_pidfd(argv, 1, &DOT, 1, 1, &CUSTOM0, 7, 1, 0, 0, 0, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_pidfd(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    pf = load slot4+0 as u64
+    v = add h, 1
+    c = call @chk(pf, v)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_spawn_stream_command_ext_pidfd(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, 1, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_pidfd(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    pf = load slot4+0 as u64
+    v = add h, 1
+    c = call @chk(pf, v)
+    cnt = add cnt, c
+    !c
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_spawn_stream_command_ext_pidfd(argv, 1, &DOT, 1, 1, &CUSTOM0, 7, 1, 0, 0, 0, 1, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_pidfd(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    pf = load slot4+0 as u64
+    v = add h, 1
+    c = call @chk(pf, v)
+    cnt = add cnt, c
+    !c
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_run_command_ext_uid_gid(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, uidv, 1, gidv, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_run_command_ext_uid_gid(argv, 1, &DOT, 1, 1, &CUSTOM0, 7, 1, 0, 0, 0, uidv, 1, gidv, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn_command_ext_uid_gid(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, uidv, 1, gidv, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn_command_ext_uid_gid(argv, 1, &DOT, 1, 1, &CUSTOM0, 7, 1, 0, 0, 0, uidv, 1, gidv, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_spawn_stream_command_ext_uid_gid(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, uidv, 1, gidv, 1, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_spawn_stream_command_ext_uid_gid(argv, 1, &DOT, 1, 1, &CUSTOM0, 7, 1, 0, 0, 0, uidv, 1, gidv, 1, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_run_command_ext_groups(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, grp, 1, 1, slot)
+    c = call @chkin2(r, 0, 4)
+    cnt = add cnt, c
+    !c
+    c = eq r, 0
+    br c -> L_OK1, L_BAD1
+L_OK1:
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    jmp L_END1
+L_BAD1:
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+L_END1:
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn_command_ext_groups(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, grp, 1, 1, slot)
+    c = call @chkin2(r, 0, 4)
+    cnt = add cnt, c
+    !c
+    c = eq r, 0
+    br c -> L_OK2, L_BAD2
+L_OK2:
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    jmp L_END2
+L_BAD2:
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+L_END2:
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_spawn_stream_command_ext_groups(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, grp, 1, 1, slot, slot2, slot3)
+    c = call @chkin2(r, 0, 4)
+    cnt = add cnt, c
+    !c
+    c = eq r, 0
+    br c -> L_OK3, L_BAD3
+L_OK3:
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(outh, 1000000)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(errh, 1000000)
+    cnt = add cnt, c
+    !c
+    jmp L_END3
+L_BAD3:
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+L_END3:
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_run_command_ext_chroot(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, &ROOTD, 1, 1, slot)
+    c = call @chkin2(r, 0, 4)
+    cnt = add cnt, c
+    !c
+    c = eq r, 0
+    br c -> L_OK4, L_BAD4
+L_OK4:
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    jmp L_END4
+L_BAD4:
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+L_END4:
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn_command_ext_chroot(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, &ROOTD, 1, 1, slot)
+    c = call @chkin2(r, 0, 4)
+    cnt = add cnt, c
+    !c
+    c = eq r, 0
+    br c -> L_OK5, L_BAD5
+L_OK5:
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    jmp L_END5
+L_BAD5:
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+L_END5:
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    r = call @sa_std_process_spawn_stream_command_ext_chroot(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, &ROOTD, 1, 1, slot, slot2, slot3)
+    c = call @chkin2(r, 0, 4)
+    cnt = add cnt, c
+    !c
+    c = eq r, 0
+    br c -> L_OK6, L_BAD6
+L_OK6:
+    !c
+    h = load slot+0 as u64
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    outh = load slot2+0 as u64
+    errh = load slot3+0 as u64
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(outh, 1000000)
+    cnt = add cnt, c
+    !c
+    c = call @chkge(errh, 1000000)
+    cnt = add cnt, c
+    !c
+    jmp L_END6
+L_BAD6:
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+L_END6:
+    store argv+0, &SLEEP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    r = call @sa_std_process_spawn_command_ext(argv, 2, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 1, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_std_process_send_process_group_signal(h, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_kill_process_group(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 137)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &SLEEP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    r = call @sa_std_process_spawn_command_ext(argv, 2, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    r = call @sa_std_process_send_process_group_signal(h, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_kill_process_group(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_pidfd(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    pf = load slot2+0 as u64
+    r = call @sa_std_pidfd_kill(pf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 137)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    r = call @sa_std_process_exec_command_ext(argv, 1, &DOT, 1, 1, &CUSTOM0, 7, 1, 0, 1, 0, uidv, 1, gidv, 1, grp, 1, 0, &ROOTD, 1, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &FALSE as ptr
+    store argv+8, 10 as u64
+    r = call @sa_std_process_exec_command_ext(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, 0, 0, 0, 0, grp, 0, 0, &ROOTD, 1, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store argv+0, &MISS as ptr
+    store argv+8, 17 as u64
+    r = call @sa_std_process_exec_command_ext(argv, 1, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, 0, 0, 0, 0, grp, 0, 0, &ROOTD, 1, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exec_command_ext(argv, 0, &DOT, 1, 0, &CUSTOM0, 7, 0, 0, 0, 0, 0, 0, 0, 0, grp, 0, 0, &ROOTD, 1, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !grp
+    !argv
+    !buf
+    !slot4
+    !slot3
+    !slot2
+    !slot
+    !neg
+    ok = eq cnt, 160
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_proc_status" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const TRUE = utf8:"/bin/true"
+@const FALSE = utf8:"/bin/false"
+@const ECHO = utf8:"/bin/echo"
+@const SLEEP = utf8:"/bin/sleep"
+@const CAT = utf8:"/bin/cat"
+@const SH = utf8:"/bin/sh"
+@const DASHC = utf8:"-c"
+@const SCRIPT = utf8:"echo out; echo err 1>&2; exit 3"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@const ABC = utf8:"abc"
+@const DOT = utf8:"."
+@const MISS = utf8:"/no_such_prog_xyz"
+@const BADDIR = utf8:"/no_such_dir_xyz"
+@const CUSTOM0 = utf8:"custom0"
+@const ROOTD = utf8:"/"
+@const TRUEB = utf8:"true"
+@const EMPTY = utf8:""
+@const PNUL = hex:\x2f\x62\x69\x6e\x00\x78
+@extern sa_std_process_exit_status_code(raw: i64) -> i64
+@extern sa_std_process_exit_status_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_core_dumped(raw: i64) -> i64
+@extern sa_std_process_exit_status_stopped_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_continued(raw: i64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_std_process_parent_id() -> i64
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_run_cwd(argv: ptr, alen: u64, cwd: ptr, clen: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkin2(v: i64, a: i64, b: i64) -> i64:
+L_ENTRY:
+    c = eq v, a
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq v, b
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !v
+    !a
+    !b
+    return 1
+L_N:
+    !c
+    !v
+    !a
+    !b
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    slot4 = alloc 8
+    buf = alloc 64
+    argv = alloc 64
+    neg = sub 0, 1
+    r = call @sa_std_process_exit_status_code(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_code(256)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_code(9)
+    c = call @chk(r, 137)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_code(4991)
+    c = call @chk(r, 130)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_code(127)
+    c = call @chk(r, 130)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_code(128)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_code(neg)
+    c = call @chk(r, 127)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_signal(9)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_signal(256)
+    c = call @chk(r, -1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_signal(4991)
+    c = call @chk(r, -1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_signal(137)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_signal(0)
+    c = call @chk(r, -1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_core_dumped(137)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_core_dumped(9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_core_dumped(256)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_core_dumped(4991)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_stopped_signal(4991)
+    c = call @chk(r, 19)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_stopped_signal(9)
+    c = call @chk(r, -1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_stopped_signal(256)
+    c = call @chk(r, -1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_continued(65535)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_continued(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_continued(256)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_id()
+    c = call @chkge(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_parent_id()
+    c = call @chkge(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_user_id()
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_group_id()
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUEB as ptr
+    store argv+8, 4 as u64
+    r = call @sa_std_process_spawn(argv, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &EMPTY as ptr
+    store argv+8, 0 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn(argv, 1, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &PNUL as ptr
+    store argv+8, 6 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_spawn(argv, 1, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    store slot+0, 77 as u64
+    r = call @sa_std_process_run_cwd(argv, 1, &PNUL, 6, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    r = call @sa_std_process_spawn(argv, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000001)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_wait(h, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !argv
+    !buf
+    !slot4
+    !slot3
+    !slot2
+    !slot
+    !neg
+    ok = eq cnt, 41
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_proc_abort" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_std_process_abort() -> i32
+@main() -> i32:
+L_E:
+    r = call @sa_std_process_abort()
+    !r
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 134 "";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
