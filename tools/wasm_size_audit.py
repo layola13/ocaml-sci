@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WASM size-composition audit (unit 20a, extended 26a).
+"""WASM size-composition audit (unit 20a, extended 26a/28a).
 
 Builds examples/*.sa + corpus sample (every 8th demo, same口径 as
 wasm_bench.py) and parses each module: per-section bytes, locals
@@ -64,10 +64,11 @@ CALLBACK_IMPORTS = {"pthread_spawn", "sa_task_spawn",
                     "sa_sync_once_do", "sa_http_server_serve_threaded"}
 
 
-def decode_body(data, i, end, info):
+def decode_body(data, i, end, info, finfo=None):
     """Walk one function body (after locals) counting opcodes.
     Covers the emitter's opcode subset; unknown opcodes stop the
-    walk and count as decode_fail."""
+    walk and count as decode_fail. finfo, when given, collects
+    per-function local reference sets (unit 28a)."""
     ops = info["opcodes"]
     prev = []  # last (op, operand) pairs, newest last
     while i < end:
@@ -82,6 +83,17 @@ def decode_body(data, i, end, info):
             if op in (0x20, 0x21, 0x22):
                 info["local_ops"] += 1
             operand, i = uleb(data, i)
+            if op in (0x20, 0x21, 0x22):
+                if operand >= 128:
+                    info["local_ops_wide"] += 1
+                if finfo is not None:
+                    finfo[{0x20: "gets", 0x21: "sets",
+                           0x22: "tees"}[op]].add(operand)
+                    if op == 0x21:
+                        sc = finfo["set_counts"]
+                        sc[operand] = sc.get(operand, 0) + 1
+                    finfo["set_ops" if op == 0x21 else "get_ops"] += \
+                        1 if op != 0x22 else 0
         elif op == 0x0e:  # br_table
             cnt, i = uleb(data, i)
             for _ in range(cnt + 1):
@@ -102,6 +114,11 @@ def decode_body(data, i, end, info):
             operand, i = sleb(data, i)
             info["i64const_bytes"] += 1 + (i - start)
             info["i64const_n"] += 1
+            cv = info["const_vals"]
+            cv[operand] = cv.get(operand, 0) + 1
+            if i - start >= 4:
+                info["i64const_big"] += 1
+                info["i64const_big_bytes"] += 1 + (i - start)
         elif op == 0x43:
             i += 4
         elif op == 0x44:
@@ -140,6 +157,28 @@ def decode_body(data, i, end, info):
                 info["pat_wrap_mem"] += 1
             if pop == 0x42 and pval == 0 and op == 0x51:
                 info["pat_const0_eq"] += 1  # -> i64.eqz saves 2B
+            # unit 28a patterns
+            if pop == 0x42 and pval == 0 and op == 0x21:
+                info["pat_const0_set"] += 1  # wasm locals zero-init
+            if pop == 0x42 and op == 0x7c:
+                info["pat_const_add"] += 1
+            if pop == 0x20 and op == 0x50:
+                info["pat_get_eqz"] += 1
+            if pop == 0x50 and op in (0x04, 0x0d):
+                info["pat_eqz_branch"] += 1
+            if 0x46 <= pop <= 0x5a and op == 0xad:
+                info["pat_cmp_extend"] += 1  # bool materialize
+            if pop == 0xad and op in (0x21, 0x22):
+                info["pat_extend_set"] += 1
+            if pop == 0x20 and op == 0x20 and pval == operand:
+                info["pat_get_get_same"] += 1
+            if pop == 0x42 and op == 0x21:
+                info["pat_const_set"] += 1
+        if len(prev) >= 3:
+            (o1, v1), (o2, _v2), (o3, _v3) = prev[-3], prev[-2], prev[-1]
+            if o1 == 0x20 and o2 == 0x42 and o3 == 0x7c and op == 0x21 \
+                    and v1 == operand:
+                info["pat_inc_self"] += 1  # x = x + const
         if len(prev) >= 3 and 0x28 <= op <= 0x3e:
             (o1, _), (o2, v2), (o3, _) = prev[-3], prev[-2], prev[-1]
             if o1 == 0x42 and o2 == 0x7c and o3 == 0xa7:
@@ -164,7 +203,15 @@ def parse(data):
             "opcodes": {}, "call_indirect": 0, "i64const_bytes": 0,
             "i64const_n": 0, "local_ops": 0, "decode_fail": 0,
             "pat_set_get": 0, "pat_wrap_mem": 0, "pat_const0_eq": 0,
-            "pat_addconst_wrap_mem": 0, "pat_get_set_same": 0}
+            "pat_addconst_wrap_mem": 0, "pat_get_set_same": 0,
+            "pat_const0_set": 0, "pat_const_add": 0, "pat_get_eqz": 0,
+            "pat_eqz_branch": 0, "pat_cmp_extend": 0,
+            "pat_extend_set": 0, "pat_get_get_same": 0,
+            "pat_const_set": 0, "pat_inc_self": 0,
+            "local_ops_wide": 0, "const_vals": {},
+            "i64const_big": 0, "i64const_big_bytes": 0,
+            "unused_locals": 0, "setonly_locals": 0,
+            "setonly_sets": 0, "body_sizes": []}
     while i < len(data):
         sid = data[i]
         i += 1
@@ -272,7 +319,28 @@ def parse(data):
                 info["locals_grouped"] += uleb_len(len(grouped)) + sum(
                     uleb_len(c) + 1 for c, _ in grouped)
                 info["code_bodies"] += body_size
-                decode_body(data, k, body_start + body_size, info)
+                info["body_sizes"].append(body_size)
+                finfo = {"gets": set(), "sets": set(), "tees": set(),
+                         "set_ops": 0, "get_ops": 0, "set_counts": {}}
+                decode_body(data, k, body_start + body_size, info, finfo)
+                # unit 28a: declared non-param locals never referenced,
+                # and set-only locals (set could become drop)
+                n_params = 0
+                ty_idx = info["func_types"][info["imports"] + fi] \
+                    if info["imports"] + fi < len(info["func_types"]) \
+                    else None
+                if ty_idx is not None and ty_idx < len(info["type_entries"]):
+                    n_params = len(info["type_entries"][ty_idx][0])
+                n_decl = sum(c for c, _t in runs)
+                referenced = finfo["gets"] | finfo["sets"] | finfo["tees"]
+                for li in range(n_params, n_params + n_decl):
+                    if li not in referenced:
+                        info["unused_locals"] += 1
+                    elif li in finfo["sets"] and li not in finfo["gets"] \
+                            and li not in finfo["tees"]:
+                        info["setonly_locals"] += 1
+                        info["setonly_sets"] += \
+                            finfo["set_counts"].get(li, 0)
                 j = body_start + body_size
         elif sid == 11:
             nseg, j = uleb(data, i)
@@ -393,6 +461,26 @@ def report(label, items):
     agg("pat_set_get"); agg("pat_wrap_mem"); agg("pat_const0_eq")
     agg("pat_addconst_wrap_mem"); agg("pat_get_set_same")
     agg("i64const_n"); agg("i64const_bytes"); agg("decode_fail")
+    # unit 28a
+    for key in ("pat_const0_set", "pat_const_add", "pat_get_eqz",
+                "pat_eqz_branch", "pat_cmp_extend", "pat_extend_set",
+                "pat_get_get_same", "pat_const_set", "pat_inc_self",
+                "local_ops_wide", "i64const_big", "i64const_big_bytes",
+                "unused_locals", "setonly_locals", "setonly_sets",
+                "n_locals"):
+        agg(key)
+    stub_bytes = sum(r["stubs"] * 5 for r in rows)
+    print(f"  dead stub bytes (code 4 + function 1 each) {stub_bytes} "
+          f"({100*stub_bytes/tot:.2f}%)")
+    cv = {}
+    for r in rows:
+        for v, c in r["const_vals"].items():
+            cv[v] = cv.get(v, 0) + c
+    print("  top i64.const values: " + ", ".join(
+        f"{v}={c}" for v, c in sorted(cv.items(), key=lambda kv: -kv[1])[:12]))
+    print(f"  import module-name bytes {4 * sum(r['imports'] for r in rows)}"
+          f" (\"env\" per import), export name bytes "
+          f"{sum(sum(r['export_bytes'].values()) for r in rows)}")
     # types: entries never referenced by import/function sections,
     # and duplicate signatures
     unused_ty = dup_ty = 0
