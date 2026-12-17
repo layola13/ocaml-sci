@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-22),
+(* Bounded in-memory sqlite engine (db segment units 5-23),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 4 columns, <= 16 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -395,13 +395,15 @@ type my_result = {
    mismatch is SQLITE_ERROR (1) with nothing inserted, and
    a batch that would pass 16 rows is SQLITE_FULL (13)
    with nothing inserted), SELECT *|col,... FROM t [WHERE cond
-   [AND|OR cond]], UPDATE t SET col = v[, ...] [WHERE ...],
+   [(AND|OR) cond [(AND|OR) cond]]], UPDATE t SET
+   col = v[, ...] [WHERE ...],
    DELETE FROM t [WHERE ...], DROP TABLE [IF EXISTS] t,
    optional trailing semicolon.  Values: integer, real,
    'text' ('' escape), NULL, TRUE, FALSE, ? parameters
-   (unbound = NULL).  WHERE is one or two conditions
-   joined by AND or OR (same or different columns; AND
-   and OR never mix, no parentheses): a comparison
+   (unbound = NULL).  WHERE is one to three conditions
+   joined by AND/OR (same or different columns; mixed
+   AND/OR follows SQLite precedence, AND binding tighter
+   than OR; no parentheses): a comparison
    col op v with op one of = != <> < <= > >=, or
    col IS [NOT] v (IS equality: like = except NULL/NaN
    counts as a value, so NULL IS NULL hits, a NULL/NaN
@@ -411,8 +413,8 @@ type my_result = {
    parse, and ? IS NULL is SQLITE_ERROR), or
    col [NOT] BETWEEN v1 AND v2 (inclusive bounds, equal to
    col >= v1 AND col <= v2; the inner AND belongs to the
-   condition, so a BETWEEN condition still joins a second
-   condition with AND or OR on either side; three-valued
+   condition, so a BETWEEN condition still joins other
+   conditions with AND or OR on either side; three-valued
    as col >= v1 AND col <= v2, so a NULL/NaN bound is not
    true unless the other side is definitively false, in
    which case NOT BETWEEN hits), or
@@ -485,7 +487,7 @@ type my_result = {
    GROUP BY, or HAVING, COUNT(DISTINCT col), and ORDER BY
    a column outside the result are SQLITE_ERROR.
    A fifth table, a
-   third WHERE condition, and anything else (JOIN, ...)
+   fourth WHERE condition, and anything else (JOIN, ...)
    is SQLITE_ERROR (1);
    a full table is SQLITE_FULL (13); lifecycle misuse stays
    SQLITE_MISUSE (21).  No joins, indexes, transactions,
@@ -525,9 +527,11 @@ type sqlite_cond =
   | Sq_cond_like of string * bool * sqlite_value * char option
   | Sq_cond_glob of string * bool * sqlite_value
 
-(* 0, 1, or 2 conditions; the bool is true when two
-   conditions are joined by OR instead of AND. *)
-type sqlite_where = bool * sqlite_cond list
+(* 0 to 3 conditions as an OR of AND groups (SQLite
+   precedence: AND binds tighter than OR, so
+   a OR b AND c is [ [a]; [b; c] ] and a AND b OR c
+   is [ [a; b]; [c] ]); no WHERE is the empty list. *)
+type sqlite_where = sqlite_cond list list
 
 (* ORDER BY: (column, descending).  LIMIT/OFFSET values are
    non-negative integer literals or ? parameters. *)
@@ -799,11 +803,16 @@ let sq_parse (sql : string) : sqlite_parsed =
       end
     in
     if accept_kw "WHERE" then begin
-      let first = cond () in
-      if accept_kw "AND" then (false, [ first; cond () ])
-      else if accept_kw "OR" then (true, [ first; cond () ])
-      else (false, [ first ])
-    end else (false, [])
+      (* At most 3 conditions; a fourth connector is left
+         unconsumed and fails the trailing-token check. *)
+      let rec go groups cur n =
+        if n >= 3 then groups @ [ cur ]
+        else if accept_kw "AND" then go groups (cur @ [ cond () ]) (n + 1)
+        else if accept_kw "OR" then go (groups @ [ cur ]) [ cond () ] (n + 1)
+        else groups @ [ cur ]
+      in
+      go [] [ cond () ] 1
+    end else []
   in
   let limit_value () =
     skip ();
@@ -1187,7 +1196,7 @@ let sq_glob_matches text pat =
   in
   go 0 0 (-1) 0
 
-let sq_where_matches t binds (is_or, conds) row =
+let sq_where_matches t binds groups row =
   let one = function
     | Sq_cond_cmp (col, op, v) ->
         let i = Option.get (sq_col_index t col) in
@@ -1265,9 +1274,9 @@ let sq_where_matches t binds (is_or, conds) row =
              sq_glob_matches s p <> neg
          | _ -> false)
   in
-  if is_or then List.exists one conds else List.for_all one conds
+  groups = [] || List.exists (List.for_all one) groups
 
-let sq_validate_where t (_, conds) =
+let sq_validate_where t groups =
   List.iter
     (fun cond ->
        let c =
@@ -1281,7 +1290,7 @@ let sq_validate_where t (_, conds) =
          | Sq_cond_glob (c, _, _) -> c
        in
        if sq_col_index t c = None then raise (Sq_error 1))
-    conds
+    (List.concat groups)
 
 (* Reference validation shared by prepare/exec/query/step:
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)

@@ -131,8 +131,9 @@ sqlite SELECT ORDER BY + LIMIT/OFFSET（单元 11，interp 与 ASM
 sqlite WHERE OR（单元 12，interp 与 ASM 同语义：
 SELECT/UPDATE/DELETE 的 WHERE 可带 col op v OR col op v
 两条件（同列或异列、字面量或 ? 参数顺序绑定，与
-ORDER BY/LIMIT 可组合）；AND 与 OR 不混写、无括号、
-第三条件均报错 1；NULL/NaN 使该侧不真，另一侧真
+ORDER BY/LIMIT 可组合）；AND 与 OR 混写与第三条件
+当时报错 1（单元 23 起三条件、混合按 AND 优先，
+第四条件才报错），无括号；NULL/NaN 使该侧不真，另一侧真
 仍命中，两侧皆不真不命中；第二条件未知列 prepare
 即报错 1）、
 sqlite GROUP BY 聚合最小形（单元 13，interp 与 ASM 同语义：
@@ -249,6 +250,15 @@ LIKE 口径）。未闭合/空字符类（[]、[^]）、ESCAPE
 子句、未知列、第三条件均 prepare/query/exec 报错 1
 且 out 槽清零；? pattern 的坏类在 step/query/exec
 解析时报错）、
+sqlite 三条件 WHERE（单元 23，interp 与 ASM 同语义：
+WHERE 至多三条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB），同连接符三 AND/三 OR 与
+混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
+（a OR b AND c = a OR (b AND c)，a AND b OR c =
+(a AND b) OR c）；? 参数按书写顺序绑定；SELECT
+（ORDER BY/LIMIT/GROUP BY 组合）、UPDATE、DELETE 全
+支持。第四条件、括号、未知列（任一条件）均
+prepare/query/exec 报错 1 且 out 槽清零）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
