@@ -658,29 +658,35 @@ let () =
   (* unit 20: shared helpers collapse magic consts to 3
      (alloc x2 + release x1); exact lengths pin call-site counts,
      a wrongly-emitted release call would add 4B. unit 21
-     straight-line/fallthrough shrank each by 12-25B *)
+     straight-line/fallthrough shrank each by 12-25B; unit 26
+     table/element omission shrank each by a further 23-24B *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 3 && String.length oc = 779);
+    (count_occurrences oc magic_const = 3 && String.length oc = 755);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
-    (count_occurrences bc magic_const = 3 && String.length bc = 778);
+    (count_occurrences bc magic_const = 3 && String.length bc = 754);
   let ic = emit indirect_call in
   check "wasm call_indirect return release recycles"
     (count_occurrences ic magic_const = 3);
+  (* unit 26: no call_indirect / callback import / vtable -> no
+     table section, element section or "table" export *)
+  check "wasm table omitted without indirect/callback"
+    (not (contains oc "table"));
+  check "wasm table kept for call_indirect" (contains ic "table");
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 3 && String.length tc = 838);
+    (count_occurrences tc magic_const = 3 && String.length tc = 814);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 3 && String.length sa = 759);
+    (count_occurrences sa magic_const = 3 && String.length sa = 736);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 3 && String.length sp = 788);
+    (count_occurrences sp magic_const = 3 && String.length sp = 765);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 3 && String.length ec = 801);
+    (count_occurrences ec magic_const = 3 && String.length ec = 777);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"

@@ -295,11 +295,33 @@ let build_layout (m : module_) : layout =
            error "UnsupportedSysExit: call @sys_exit has no wasm lowering"
        | _ -> ())
     m.insts;
+  (* unit 26: the funcref table (table+element sections and the
+     "table" export, ~22B/module) is only materialized when a
+     reachable function call_indirects, a vtable const materializes
+     function indices, or a host-callback extern is imported (the
+     host enters through table.get; list mirrors callEntry users in
+     tools/wasm_host_ext.mjs + wasm_net_host.mjs).  The host already
+     tolerates a missing table export (?? null). *)
+  let callback_externs =
+    [ "pthread_spawn"; "sa_task_spawn"; "sa_task_spawn_supervised";
+      "sa_coop_run_main"; "sa_sync_once_do";
+      "sa_http_server_serve_threaded" ]
+  in
   let has_table =
-    Array.exists
-      (fun inst -> match inst.body with Call_indirect _ -> true | _ -> false)
-      m.insts
+    List.exists (fun s -> List.mem s.fname callback_externs) externs
     || List.exists (fun c -> c.ckind = VTable) m.consts
+    || List.exists
+         (fun s ->
+            Hashtbl.mem reachable s.fname
+            && (let (start, stop) = func_range m s in
+                let found = ref false in
+                for i = start to stop - 1 do
+                  match m.insts.(i).body with
+                  | Call_indirect _ -> found := true
+                  | _ -> ()
+                done;
+                !found))
+         defined
   in
   let const_addr = Hashtbl.create 64 in
   let cursor = ref 1024 in
@@ -2834,8 +2856,8 @@ let emit_wasm (m : module_) : string =
   if release_helper <> None then
     uleb_int sec (Hashtbl.find type_index_of ([ WI64 ], []));
   section out 3 sec;
-  (* table section: always, host callbacks (spawn/coop) need it *)
-  begin
+  (* table section: only when lay.has_table (unit 26) *)
+  if lay.has_table then begin
     let sec = Buffer.create 32 in
     vec_len sec 1;
     byte sec 0x70 (* funcref *);
@@ -2864,8 +2886,8 @@ let emit_wasm (m : module_) : string =
   section out 6 sec;
   (* export section *)
   let sec = Buffer.create 256 in
-  let exports = ref [ ("memory", 0x02, 0); ("heap", 0x03, 0);
-                        ("table", 0x01, 0) ] in
+  let exports = ref [ ("memory", 0x02, 0); ("heap", 0x03, 0) ] in
+  if lay.has_table then exports := !exports @ [ ("table", 0x01, 0) ];
   List.iter
     (fun s ->
        if (s.fname = "main" || s.fkind = Exported)
@@ -2882,8 +2904,8 @@ let emit_wasm (m : module_) : string =
        uleb_int sec idx)
     exports;
   section out 7 sec;
-  (* element section *)
-  begin
+  (* element section: only with the table (unit 26) *)
+  if lay.has_table then begin
     let sec = Buffer.create 256 in
     vec_len sec 1;
     uleb_int sec 0 (* active, table 0, offset expr *);
