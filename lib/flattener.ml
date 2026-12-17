@@ -881,10 +881,11 @@ let parse_base_offset tok ~file ~lineno =
           ~msg:(Printf.sprintf "offset '%s' is not a constant (#def or integer expected; use ptr_add for register offsets)" offs) ()
   end
 
-let append_inst ctx ln body raw =
+let append_inst ?asm_value_cast ctx ln body raw =
   ctx.expanded_counter <- ctx.expanded_counter + 1;
   let inst =
     { body;
+      asm_value_cast;
       source_line = ln.lineno;
       expanded_line = ctx.expanded_counter;
       upstream = ctx.pending_upstream;
@@ -1561,6 +1562,9 @@ let classify_assignment ctx ln lhs rhs =
               append_inst ctx ln
                 (Op { dst; op = Op_sitofp; a = src; b = None; c = None; target_ty = Some F64 })
                 ln.text
+          | [ _; "as"; "f64" ], Reg _ when ctx.asm_text ->
+              (* It is still an assignment for ownership checking. *)
+              append_inst ~asm_value_cast:F64 ctx ln (Assign { dst; src }) ln.text
           | _ -> append_inst ctx ln (Assign { dst; src }) ln.text))
 
 let classify_direct ctx ln t =

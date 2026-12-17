@@ -1,0 +1,25 @@
+// No integer source proof at this entry: the existing float copy stays a copy.
+@unchanged(value: f64) -> f64:
+entry:
+    result = value as f64
+    return result
+
+@main() -> i32:
+entry:
+    region = stack_alloc 16
+    store region+0, -21 as i64
+    store region+8, 0x8000000000000800 as u64
+    value = load region+0 as i64
+    saved = value
+    signed = saved as f64
+    value = load region+8 as u64
+    unsigned = value as f64
+    !region
+    same = call @unchanged(3.75)
+    a = fcmp_eq signed, -21.0
+    b = fcmp_eq unsigned, 9223372036854777856.0
+    c = fcmp_eq same, 3.75
+    typed = and a, b
+    correct = and typed, c
+    status = sub 1, correct
+    return status

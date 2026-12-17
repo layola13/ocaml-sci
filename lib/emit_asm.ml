@@ -919,9 +919,11 @@ let emit_function asm_calls m fsig texts =
   let ordered_lhs_types = Hashtbl.create 4 in
   (* Only a direct truncation supplies the pre-approved edge/call
      facts below. Joins, normal loads and copies prove width locally. *)
-  let block_widths : (string, [ `Direct of prim_type | `Local of prim_type ]) Hashtbl.t =
+  let block_widths :
+      (string, [ `Direct of prim_type | `Local of prim_type | `Physical of prim_type ]) Hashtbl.t =
     Hashtbl.create 4
   in
+  let ordered_f64_casts = Hashtbl.create 4 in
   let jump_widths = Hashtbl.create 4 in
   (* A direct, ordinary i64 leaf whose body only uses scalar frame slots
      cannot change another slot in its caller. A signature by itself, an
@@ -996,7 +998,7 @@ let emit_function asm_calls m fsig texts =
            let local = Hashtbl.create 4 in
            Hashtbl.iter (fun reg -> function
              | `Direct ty -> Hashtbl.replace local reg ty
-             | `Local _ -> ()) block_widths;
+             | `Local _ | `Physical _ -> ()) block_widths;
            Hashtbl.replace jump_widths i local
          end;
          Hashtbl.clear block_widths
@@ -1042,7 +1044,7 @@ let emit_function asm_calls m fsig texts =
         if not is_take && not (Hashtbl.mem fallible_payload base) then
           (match ty with
            | I8 | U8 | I16 | U16 | I32 | U32 | I64 | U64 | F32 | F64 ->
-               Hashtbl.replace block_widths dst (`Local ty)
+               Hashtbl.replace block_widths dst (`Physical ty)
            | _ -> ())
     | Atomic_load { dst; ty; _ } -> set_ty dst ty
     | Cmpxchg { dst; ok; ty; _ } ->
@@ -1053,16 +1055,35 @@ let emit_function asm_calls m fsig texts =
     | Borrow { dst; src; _ } ->
         set_ty dst (if find_const m src <> None then Ptr else ty_of_reg src)
     | Assign { dst; src } ->
-        set_ty dst (value_ty_of src);
-        (* A register assignment copies its bytes. Carry only width
-           already proved at this use, not a type guessed from reg_ty. *)
+        (* Carry only physical width already proved at this use. In
+           particular an ordinary return signature, earlier label, or
+           last textual binding cannot authorize a numeric conversion. *)
         let source_width = match src with
           | Reg r -> Hashtbl.find_opt block_widths r
           | _ -> None
         in
-        (match source_width with
-         | Some (`Direct ty | `Local ty) -> Hashtbl.replace block_widths dst (`Local ty)
-         | None -> Hashtbl.remove block_widths dst)
+        let cast =
+          if m.insts.(i).asm_value_cast = Some F64 then
+            match source_width with
+            | Some (`Direct (I8 | I16 | I32 | I64) |
+                    `Physical (I8 | I16 | I32 | I64)) -> Some Op_sitofp
+            | Some (`Direct (U8 | U16 | U32 | U64) |
+                    `Physical (U8 | U16 | U32 | U64)) -> Some Op_uitofp
+            | _ -> None
+          else None
+        in
+        (match cast with
+         | Some op ->
+             Hashtbl.replace ordered_f64_casts i op;
+             set_ty dst F64;
+             Hashtbl.replace block_widths dst (`Physical F64)
+         | None ->
+             set_ty dst (value_ty_of src);
+             (match source_width with
+              | Some (`Direct ty | `Physical ty) ->
+                  Hashtbl.replace block_widths dst (`Physical ty)
+              | Some (`Local ty) -> Hashtbl.replace block_widths dst (`Local ty)
+              | None -> Hashtbl.remove block_widths dst))
     | Op { dst; op; a; b; target_ty; _ } ->
         let unqualified_word_op =
           match op with
@@ -1074,7 +1095,7 @@ let emit_function asm_calls m fsig texts =
           | Imm _ | Imm_u _ -> Some I64
           | Reg r ->
               (match Hashtbl.find_opt block_widths r with
-               | Some (`Direct t | `Local t) when is_integer t -> Some t
+               | Some (`Direct t | `Local t | `Physical t) when is_integer t -> Some t
                | _ -> None)
           | Const_ref _ | Text_lit _ | Float_lit _ -> None
         in
@@ -1089,7 +1110,7 @@ let emit_function asm_calls m fsig texts =
         (match a with
          | Reg r when integer_op_uses_lhs_type op ->
              (match Hashtbl.find_opt block_widths r with
-              | Some (`Direct ty | `Local ty) when is_integer ty ->
+              | Some (`Direct ty | `Local ty | `Physical ty) when is_integer ty ->
                   Hashtbl.replace ordered_lhs_types i (ty, true)
               | _ when op <> Op_sext && !ordered_scalar_body ->
                   (match Hashtbl.find_opt reg_ty r with
@@ -1098,7 +1119,9 @@ let emit_function asm_calls m fsig texts =
               | _ -> ())
          | Reg r when op = Op_bitcast ->
              (match target_ty, Hashtbl.find_opt block_widths r with
-              | Some target, Some (`Local (F32 | F64 as source)) when is_integer target ->
+              | Some target, Some (`Local ((F32 | F64) as source) |
+                                   `Physical ((F32 | F64) as source))
+                when is_integer target ->
                   Hashtbl.replace ordered_lhs_types i (source, true)
               | _ -> ())
          | _ -> ());
@@ -1134,7 +1157,8 @@ let emit_function asm_calls m fsig texts =
          | Op_fptosi, Some I32 -> Hashtbl.replace block_widths dst (`Local I32)
          | Op_fpext, Some F64 ->
              (match a with
-              | Reg r when Hashtbl.find_opt block_widths r = Some (`Local F32) ->
+              | Reg r when
+                  List.mem (Hashtbl.find_opt block_widths r) [Some (`Local F32); Some (`Physical F32)] ->
                   Hashtbl.replace block_widths dst (`Local F64)
               | _ -> Hashtbl.remove block_widths dst)
          | (Op_sext | Op_zext), Some ty when is_integer ty ->
@@ -1146,7 +1170,7 @@ let emit_function asm_calls m fsig texts =
                 type here, not the type of a later use of the same slot.
                 It is not evidence for an edge or preservation across a call. *)
              (match source with
-              | Some (`Direct src | `Local src)
+              | Some (`Direct src | `Local src | `Physical src)
                 when (if op = Op_sext then Option.is_some (sign_extension_source_bits src ty)
                       else is_integer src && prim_type_bits src < prim_type_bits ty) ->
                   Hashtbl.replace block_widths dst (`Local ty)
@@ -1360,8 +1384,11 @@ let emit_function asm_calls m fsig texts =
          store_op ctx "rax" dst
      | Move_inst _ | Release _ -> ()
      | Assign { dst; src } ->
-         load_op ctx "rax" src;
-         store_op ctx "rax" dst
+         (match Hashtbl.find_opt ordered_f64_casts i with
+          | Some op -> emit_op ctx dst op src None None (Some F64)
+          | None ->
+              load_op ctx "rax" src;
+              store_op ctx "rax" dst)
      | Op { dst; op; a; b; c; target_ty } ->
          let lhs_at_use =
            match Hashtbl.find_opt ordered_lhs_types i with

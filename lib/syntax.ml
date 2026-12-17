@@ -301,6 +301,9 @@ type upstream_loc = { ufile : string; uline : int; ucol : int }
 
 type instruction = {
   body : body;
+  (* A native text assignment's explicit numeric target. This is
+     syntax, not evidence of the source register's representation. *)
+  asm_value_cast : prim_type option;
   source_line : int;
   expanded_line : int;
   upstream : upstream_loc option;

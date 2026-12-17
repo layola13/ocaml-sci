@@ -145,6 +145,7 @@ type upstream_loc = { ufile : string; uline : int; ucol : int }
 
 type instruction = {
   body : body;
+  asm_value_cast : prim_type option;
   source_line : int;
   expanded_line : int;
   upstream : upstream_loc option;
