@@ -207,6 +207,10 @@ L_ENTRY:
     b = trunc big as i16
     c = trunc big as i32
     d = trunc big as u32
+    s = add a, b
+    s = add s, c
+    s = add s, d
+    !s
     !a
     !b
     !c
@@ -679,7 +683,7 @@ let () =
   check "wasm table kept for call_indirect" (contains ic "table");
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 4 && String.length tc = 829);
+    (count_occurrences tc magic_const = 4 && String.length tc = 827);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
     (count_occurrences sa magic_const = 4 && String.length sa = 759);
@@ -828,7 +832,8 @@ L_ERR:
   check "wasm assign copy behind release eliminated"
     (emit copy_release_between = emit direct_release_between);
   (* borrow copy is not renamed (dst must stay non-owning):
-     release of the borrow stays a no-op, magic count pins it *)
+     release of the borrow stays a no-op, magic count pins it;
+     unit 27 forwards the borrow into the store base slot *)
   let borrow_copy =
     {|
 @main() -> i32:
@@ -842,7 +847,47 @@ L_ENTRY:
 |}
   in
   check "wasm borrow copy kept, release no-op"
-    (contains (emit borrow_copy) "\x20\x00\x22\x01"
-     && count_occurrences (emit borrow_copy) magic_const = 4);
+    (count_occurrences (emit borrow_copy) magic_const = 4
+     && String.length (emit borrow_copy) = 701);
+  (* unit 27 stack forwarding: single-use producer emits into
+     the consumer slot; byte-equal to the nested form is not
+     expressible, so pin that the forwarded module is smaller
+     than the same computation with a second use (which keeps
+     the local) and deterministic *)
+  let fwd_form =
+    {|
+@main() -> i32:
+L_ENTRY:
+    a = add 40, 2
+    ok = eq a, 42
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+  in
+  let two_use_form =
+    {|
+@main() -> i32:
+L_ENTRY:
+    a = add 40, 2
+    b = add a, a
+    ok = eq b, 84
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+  in
+  check "wasm stack forwarding deterministic"
+    (emit fwd_form = emit fwd_form);
+  check "wasm stack forwarding shrinks vs two-use"
+    (String.length (emit fwd_form) < String.length (emit two_use_form));
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

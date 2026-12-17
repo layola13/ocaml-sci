@@ -551,21 +551,53 @@ let emit_addr ctx b base offset =
     0
   end
 
-let emit_load ctx b dst base offset ty =
-  let mem_off = emit_addr ctx b base offset in
+(* unit 27: base already on the stack as i64 (forwarded producer);
+   same memarg offset folding as emit_addr *)
+let emit_addr_pushed b offset =
+  if offset >= 0L && offset < 0x8000_0000L then begin
+    byte b 0xa7 (* i32.wrap_i64 *);
+    Int64.to_int offset
+  end
+  else begin
+    if offset <> 0L then begin
+      i64_const b offset;
+      byte b 0x7c (* i64.add *)
+    end;
+    byte b 0xa7 (* i32.wrap_i64 *);
+    0
+  end
+
+let emit_load_gen ctx b dst_opt base_slot base offset ty =
+  let mem_off =
+    match base_slot with
+    | Some f -> f WI64; emit_addr_pushed b offset
+    | None -> emit_addr ctx b base offset
+  in
   let (op, align) = load_opcode ty in
   byte b op;
   uleb_int b align;
   uleb_int b mem_off;
-  set_reg ctx b dst
+  (match dst_opt with Some dst -> set_reg ctx b dst | None -> ())
 
-let emit_store ctx b base offset value ty =
-  let mem_off = emit_addr ctx b base offset in
-  emit_value_as ctx b value (wty_of_prim ty);
+let emit_load ctx b dst base offset ty =
+  emit_load_gen ctx b (Some dst) None base offset ty
+
+let emit_store_gen ctx b base_slot base offset value_slot value ty =
+  let mem_off =
+    match base_slot with
+    | Some f -> f WI64; emit_addr_pushed b offset
+    | None -> emit_addr ctx b base offset
+  in
+  (match value_slot with
+   | Some f -> f (wty_of_prim ty)
+   | None -> emit_value_as ctx b value (wty_of_prim ty));
   let (op, align) = store_opcode ty in
   byte b op;
   uleb_int b align;
   uleb_int b mem_off
+
+let emit_store ctx b base offset value ty =
+  emit_store_gen ctx b None base offset None value ty
 
 let unsigned_prim = function U8 | U16 | U32 | U64 -> true | _ -> false
 
@@ -601,40 +633,54 @@ let indirect_type lay reg_prim dst args carried_sig =
   in
   (params, results, fallible)
 
-let emit_op ctx b dst op a bop _cop target_ty =
-  let need_b () =
-    match bop with
-    | Some v -> v
-    | None -> error "wasm: op %s missing operand in @%s" (op_kind_name op) ctx.sig_.fname
+(* unit 27: dst_opt None leaves the result on the stack (single-use
+   stack forwarding); a_slot/b_slot emit an operand from a forwarded
+   producer instead of a local get *)
+let emit_op_gen ctx b dst_opt op a a_slot bop b_slot _cop target_ty =
+  let set_dst () =
+    match dst_opt with Some dst -> set_reg ctx b dst | None -> ()
+  in
+  let emit_a w =
+    match a_slot with
+    | Some f -> f w
+    | None -> emit_value_as ctx b a w
+  in
+  let emit_b w =
+    match b_slot with
+    | Some f -> f w
+    | None -> emit_value_as ctx b (match bop with
+        | Some v -> v
+        | None -> error "wasm: op %s missing operand in @%s"
+            (op_kind_name op) ctx.sig_.fname) w
   in
   let lhs_prim = value_prim ctx a in
   let int_bin opcode =
-    emit_value_as ctx b a WI64;
-    emit_value_as ctx b (need_b ()) WI64;
+    emit_a WI64;
+    emit_b WI64;
     byte b opcode;
     emit_target_trunc b target_ty;
-    set_reg ctx b dst
+    set_dst ()
   in
   let cmp opcode =
-    emit_value_as ctx b a WI64;
-    emit_value_as ctx b (need_b ()) WI64;
+    emit_a WI64;
+    emit_b WI64;
     byte b opcode;
     byte b 0xad (* i64.extend_i32_u *);
-    set_reg ctx b dst
+    set_dst ()
   in
   let float_bin opcode =
-    emit_value_as ctx b a WF64;
-    emit_value_as ctx b (need_b ()) WF64;
+    emit_a WF64;
+    emit_b WF64;
     byte b opcode;
     if target_ty = Some F32 then byte b 0xb6;
-    set_reg ctx b dst
+    set_dst ()
   in
   let fcmp opcode =
-    emit_value_as ctx b a WF64;
-    emit_value_as ctx b (need_b ()) WF64;
+    emit_a WF64;
+    emit_b WF64;
     byte b opcode;
     byte b 0xad;
-    set_reg ctx b dst
+    set_dst ()
   in
   match op with
   | Op_add -> int_bin 0x7c
@@ -651,33 +697,33 @@ let emit_op ctx b dst op a bop _cop target_ty =
   | Op_xor -> int_bin 0x85
   | Op_shl -> int_bin 0x86
   | Op_lshr ->
-      emit_value_as ctx b a WI64;
+      emit_a WI64;
       emit_trunc_to b (prim_type_bits lhs_prim) false;
-      emit_value_as ctx b (need_b ()) WI64;
+      emit_b WI64;
       byte b 0x88;
-      set_reg ctx b dst
+      set_dst ()
   | Op_ashr -> int_bin 0x87
   | Op_shr ->
       if unsigned_prim lhs_prim then begin
-        emit_value_as ctx b a WI64;
+        emit_a WI64;
         emit_trunc_to b (prim_type_bits lhs_prim) false;
-        emit_value_as ctx b (need_b ()) WI64;
+        emit_b WI64;
         byte b 0x88;
-        set_reg ctx b dst
+        set_dst ()
       end
       else int_bin 0x87
   | Op_neg ->
       i64_const b 0L;
-      emit_value_as ctx b a WI64;
+      emit_a WI64;
       byte b 0x7d;
       emit_target_trunc b target_ty;
-      set_reg ctx b dst
+      set_dst ()
   | Op_not ->
-      emit_value_as ctx b a WI64;
+      emit_a WI64;
       i64_const b (-1L);
       byte b 0x85;
       emit_target_trunc b target_ty;
-      set_reg ctx b dst
+      set_dst ()
   | Op_eq -> cmp 0x51
   | Op_ne -> cmp 0x52
   | Op_slt -> cmp 0x53
@@ -695,10 +741,10 @@ let emit_op ctx b dst op a bop _cop target_ty =
   | Op_fmul -> float_bin 0xa2
   | Op_fdiv -> float_bin 0xa3
   | Op_fneg ->
-      emit_value_as ctx b a WF64;
+      emit_a WF64;
       byte b 0x9a;
       if target_ty = Some F32 then byte b 0xb6;
-      set_reg ctx b dst
+      set_dst ()
   | Op_fcmp_eq -> fcmp 0x61
   | Op_fcmp_ne -> fcmp 0x62
   | Op_fcmp_lt -> fcmp 0x63
@@ -706,57 +752,57 @@ let emit_op ctx b dst op a bop _cop target_ty =
   | Op_fcmp_gt -> fcmp 0x64
   | Op_fcmp_ge -> fcmp 0x66
   | Op_trunc ->
-      emit_value_as ctx b a WI64;
+      emit_a WI64;
       (match target_ty with
        | Some ty ->
            emit_trunc_to b (prim_type_bits ty)
              (match ty with I1 | I8 | I16 | I32 | I64 -> true | _ -> false)
        | None -> ());
-      set_reg ctx b dst
+      set_dst ()
   | Op_zext ->
-      emit_value_as ctx b a WI64;
+      emit_a WI64;
       emit_trunc_to b (prim_type_bits lhs_prim) false;
-      set_reg ctx b dst
+      set_dst ()
   | Op_sext ->
-      emit_value_as ctx b a WI64;
+      emit_a WI64;
       (match target_ty with
        | Some ty -> emit_trunc_to b (prim_type_bits ty) true
        | None -> ());
-      set_reg ctx b dst
+      set_dst ()
   | Op_fptosi ->
-      emit_value_as ctx b a WF64;
+      emit_a WF64;
       byte b 0xb0;
       emit_target_trunc b target_ty;
-      set_reg ctx b dst
+      set_dst ()
   | Op_sitofp ->
-      emit_value_as ctx b a WI64;
+      emit_a WI64;
       byte b 0xb9;
       if target_ty = Some F32 then byte b 0xb6;
-      set_reg ctx b dst
+      set_dst ()
   | Op_uitofp ->
-      emit_value_as ctx b a WI64;
+      emit_a WI64;
       byte b 0xba;
       if target_ty = Some F32 then byte b 0xb6;
-      set_reg ctx b dst
+      set_dst ()
   | Op_fptrunc ->
-      emit_value_as ctx b a WF64;
+      emit_a WF64;
       if target_ty = Some F32 then byte b 0xb6;
-      set_reg ctx b dst
+      set_dst ()
   | Op_fpext ->
-      emit_value_as ctx b a WF64;
-      set_reg ctx b dst
+      emit_a WF64;
+      set_dst ()
   | Op_bitcast ->
       (match target_ty with
        | Some F64 ->
            if is_float lhs_prim then emit_value_as ctx b a WF64
            else begin
-             emit_value_as ctx b a WI64;
+             emit_a WI64;
              byte b 0xbf (* f64.reinterpret_i64 *)
            end
        | Some F32 ->
            if is_float lhs_prim then emit_value_as ctx b a WF32
            else begin
-             emit_value_as ctx b a WI64;
+             emit_a WI64;
              byte b 0xa7;
              byte b 0xbe (* f32.reinterpret_i32 *)
            end
@@ -767,14 +813,18 @@ let emit_op ctx b dst op a bop _cop target_ty =
                 byte b 0xbc (* i32.reinterpret_f32 *);
                 byte b 0xad (* i64.extend_i32_u *)
             | F64 ->
-                emit_value_as ctx b a WF64;
+                emit_a WF64;
                 byte b 0xbd (* i64.reinterpret_f64 *)
             | _ -> emit_value_as ctx b a WI64);
            emit_target_trunc b target_ty);
-      set_reg ctx b dst
+      set_dst ()
   | Op_add_v128 | Op_sub_v128 | Op_mul_v128 | Op_shuffle_v128
   | Op_extract_lane | Op_insert_lane | Op_ctsel | Op_ctsel_mask ->
       error "wasm: op %s not supported yet in @%s" (op_kind_name op) ctx.sig_.fname
+
+
+let emit_op ctx b dst op a bop cop target_ty =
+  emit_op_gen ctx b (Some dst) op a None bop None cop target_ty
 
 (* unit 22: depth of the structured construct claiming [target],
    if any (innermost handler wins) *)
@@ -841,18 +891,20 @@ let alloc_size_fold = function
          else Int64.logand (Int64.add n 15L) (-16L))
   | _ -> None
 
-let emit_alloc ctx b dst size =
+let emit_alloc_gen ctx b dst size size_slot =
   let cur = ctx.aux_local and prev = ctx.aux_local + 1
   and blk = ctx.aux_local + 2 and rem = ctx.aux_local + 3
   and sz = ctx.aux_local + 5 in
   byte b 0x02; byte b 0x40; (* block done (unit 27 fast path) *)
   (* tmp = align16(max(size,16)) *)
-  (match alloc_size_fold size with
-   | Some folded ->
+  (match (size_slot, alloc_size_fold size) with
+   | None, Some folded ->
        i64_const b folded;
        set_local b ctx.tmp_local
-   | None ->
-       emit_value_as ctx b size WI64;
+   | _ ->
+       (match size_slot with
+        | Some f -> f WI64
+        | None -> emit_value_as ctx b size WI64);
        set_local b ctx.tmp_local;
        get_local b ctx.tmp_local;
        i64_const b 16L;
@@ -1140,7 +1192,7 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
            byte b 0x10 (* call $alloc *);
            uleb_int b idx;
            set_reg ctx b dst
-       | None -> emit_alloc ctx b dst size)
+       | None -> emit_alloc_gen ctx b dst size None)
   | Load { dst; base; offset; ty; is_take = _ } ->
       if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
         get_local b (Hashtbl.find ctx.status_index base);
@@ -2257,11 +2309,348 @@ let rewrite_copies lay returns_owning (sig_ : func_sig) insts =
   in
   pass insts
 
+(* unit 27 single-use stack forwarding: a producer whose dst has
+   exactly one operand use, in the next instruction (modulo
+   release/move of unrelated registers when the producer cannot
+   trap), emits straight into the consumer's operand slot instead
+   of set/get through a local.  Owning / fallible dsts are
+   excluded (a later release or status read still needs the
+   local); consumer slots are positions whose other operands are
+   pure local gets, so evaluation order is unchanged. *)
+let producer_stackable ctx (inst : instruction) =
+  match inst.body with
+  | Op _ | Load _ | Atomic_load _ | Ptr_add _ -> true
+  | Assign { dst; src } ->
+      not (Hashtbl.mem ctx.status_index dst)
+      && (match src with
+          | Reg r -> not (Hashtbl.mem ctx.status_index r)
+          | _ -> true)
+  | Borrow { dst; src; _ } | Raw_cast { dst; src }
+  | Assume_safe { dst; src } ->
+      not (Hashtbl.mem ctx.status_index dst)
+      && not (Hashtbl.mem ctx.status_index src)
+  | Assume_borrow _ -> true
+  | Call { dst = Some _; func; _ } ->
+      (match Hashtbl.find_opt ctx.lay.sig_of func with
+       | Some s -> not s.return_fallible && s.return_ty <> Void
+       | None -> true)
+  | Call_indirect { dst = Some _; carried_sig; _ } ->
+      (match carried_sig with
+       | Some nm ->
+           (match Hashtbl.find_opt ctx.lay.sig_of nm with
+            | Some s -> not s.return_fallible
+            | None -> true)
+       | None -> true)
+  | Alloc _ -> ctx.alloc_helper <> None
+  | _ -> false
+
+let producer_traps (inst : instruction) =
+  match inst.body with
+  | Load _ | Atomic_load _ | Call _ | Call_indirect _ -> true
+  | Op { op; _ } ->
+      (match op with
+       | Op_sdiv | Op_udiv | Op_div | Op_srem | Op_urem | Op_rem
+       | Op_fptosi -> true
+       | _ -> false)
+  | _ -> false
+
+let emit_producer_stack ctx b (inst : instruction) =
+  match inst.body with
+  | Op { dst = _; op; a; b = bop; c = cop; target_ty } ->
+      emit_op_gen ctx b None op a None bop None cop target_ty
+  | Load { base; offset; ty; _ } ->
+      if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
+        get_local b (Hashtbl.find ctx.status_index base);
+        emit_convert b WI64 (wty_of_prim ty)
+      end
+      else if Hashtbl.mem ctx.fallible_regs base && offset = 8L then
+        emit_reg_as ctx b base (wty_of_prim ty)
+      else emit_load_gen ctx b None None base offset ty
+  | Atomic_load { base; offset; ty; _ } ->
+      emit_load_gen ctx b None None base offset ty
+  | Ptr_add { base; off; _ } ->
+      emit_reg_as ctx b base WI64;
+      emit_value_as ctx b off WI64;
+      byte b 0x7c (* i64.add *)
+  | Assign { dst; src } ->
+      emit_value_as ctx b src (wty_of_prim (prim_of_reg ctx dst))
+  | Borrow { dst; src; _ } ->
+      (match Hashtbl.find_opt ctx.lay.const_addr src with
+       | Some addr when not (Hashtbl.mem ctx.defined_regs src) ->
+           i64_const b (Int64.of_int addr);
+           emit_convert b WI64 (wty_of_prim (prim_of_reg ctx dst))
+       | _ -> emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst)))
+  | Raw_cast { dst; src } | Assume_safe { dst; src }
+  | Assume_borrow { dst; src; _ } ->
+      emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst))
+  | Call { func; args; _ } ->
+      let callee = Hashtbl.find_opt ctx.lay.sig_of func in
+      let idx =
+        match Hashtbl.find_opt ctx.lay.func_index func with
+        | Some i -> i
+        | None ->
+            error "wasm: call to unknown function @%s in @%s" func
+              ctx.sig_.fname
+      in
+      List.iteri
+        (fun i arg ->
+           let to_w =
+             match callee with
+             | Some s when i < List.length s.params ->
+                 wty_of_prim (List.nth s.params i).pty
+             | _ -> WI64
+           in
+           emit_value_as ctx b arg.aval to_w)
+        args;
+      byte b 0x10 (* call *);
+      uleb_int b idx
+  | Call_indirect { dst; fn; args; carried_sig } ->
+      let (params, results, _fallible) =
+        indirect_type ctx.lay ctx.reg_prim dst args carried_sig
+      in
+      List.iter2 (fun arg w -> emit_value_as ctx b arg.aval w) args params;
+      emit_value_as ctx b fn WI32;
+      let tidx =
+        match Hashtbl.find_opt ctx.type_index_of (params, results) with
+        | Some i -> i
+        | None ->
+            error "wasm: call_indirect type not registered in @%s"
+              ctx.sig_.fname
+      in
+      byte b 0x11 (* call_indirect *);
+      uleb_int b tidx;
+      uleb_int b 0
+  | Alloc { size; _ } ->
+      (match ctx.alloc_helper with
+       | Some idx ->
+           (match alloc_size_fold size with
+            | Some folded -> i64_const b folded
+            | None -> emit_value_as ctx b size WI64);
+           byte b 0x10 (* call $alloc *);
+           uleb_int b idx
+       | None -> assert false)
+  | _ -> assert false
+
+(* emit [consumer] with its operand [dst] supplied by [slot]
+   (which pushes the producer value converted to the requested
+   wty); false, emitting nothing, when there is no such slot *)
+let emit_consumer_slot ctx b seg_idx is_last consumer dst slot =
+  match consumer.body with
+  | Op { dst = c; op; a; b = bop; c = cop; target_ty } ->
+      if a = Reg dst then begin
+        emit_op_gen ctx b (Some c) op a (Some (slot b)) bop None cop target_ty;
+        true
+      end
+      else if bop = Some (Reg dst) then begin
+        emit_op_gen ctx b (Some c) op a None bop (Some (slot b)) cop target_ty;
+        true
+      end
+      else false
+  | Load { dst = c; base; offset; ty; _ } when base = dst ->
+      emit_load_gen ctx b (Some c) (Some (slot b)) base offset ty;
+      true
+  | Atomic_load { dst = c; base; offset; ty; _ } when base = dst ->
+      emit_load_gen ctx b (Some c) (Some (slot b)) base offset ty;
+      true
+  | Store { base; offset; value; ty } ->
+      let ty = match ty with Some t -> t | None -> I64 in
+      if base = dst then begin
+        emit_store_gen ctx b (Some (slot b)) base offset None value ty;
+        true
+      end
+      else if value = Reg dst then begin
+        emit_store_gen ctx b None base offset (Some (slot b)) value ty;
+        true
+      end
+      else false
+  | Atomic_store { base; offset; value; ty; _ } ->
+      let ty = match ty with Some t -> t | None -> I64 in
+      if base = dst then begin
+        emit_store_gen ctx b (Some (slot b)) base offset None value ty;
+        true
+      end
+      else if value = Reg dst then begin
+        emit_store_gen ctx b None base offset (Some (slot b)) value ty;
+        true
+      end
+      else false
+  | Call { dst = c; func; args } ->
+      if not (List.exists (fun arg -> arg.aval = Reg dst) args) then false
+      else begin
+        let callee = Hashtbl.find_opt ctx.lay.sig_of func in
+        let idx =
+          match Hashtbl.find_opt ctx.lay.func_index func with
+          | Some i -> i
+          | None ->
+              error "wasm: call to unknown function @%s in @%s" func
+                ctx.sig_.fname
+        in
+        List.iteri
+          (fun i arg ->
+             let to_w =
+               match callee with
+               | Some s when i < List.length s.params ->
+                   wty_of_prim (List.nth s.params i).pty
+               | _ -> WI64
+             in
+             if arg.aval = Reg dst then slot b to_w
+             else emit_value_as ctx b arg.aval to_w)
+          args;
+        byte b 0x10 (* call *);
+        uleb_int b idx;
+        let result_ty =
+          match callee with Some s -> s.return_ty | None -> I64
+        in
+        let fallible =
+          match callee with Some s -> s.return_fallible | None -> false
+        in
+        if fallible then
+          (match c with
+           | Some r ->
+               set_reg ctx b r;
+               (match Hashtbl.find_opt ctx.status_index r with
+                | Some si -> set_local b si
+                | None -> byte b 0x1a)
+           | None -> byte b 0x1a; byte b 0x1a)
+        else
+          (match c with
+           | Some r ->
+               if result_ty = Void then i64_const b 0L;
+               set_reg ctx b r
+           | None -> if result_ty <> Void then byte b 0x1a);
+        true
+      end
+  | Call_indirect { dst = c; fn; args; carried_sig } ->
+      if fn <> Reg dst
+         && not (List.exists (fun arg -> arg.aval = Reg dst) args)
+      then false
+      else begin
+        let (params, results, fallible) =
+          indirect_type ctx.lay ctx.reg_prim c args carried_sig
+        in
+        List.iter2
+          (fun arg w ->
+             if arg.aval = Reg dst then slot b w
+             else emit_value_as ctx b arg.aval w)
+          args params;
+        if fn = Reg dst then slot b WI32
+        else emit_value_as ctx b fn WI32;
+        let tidx =
+          match Hashtbl.find_opt ctx.type_index_of (params, results) with
+          | Some i -> i
+          | None ->
+              error "wasm: call_indirect type not registered in @%s"
+                ctx.sig_.fname
+        in
+        byte b 0x11 (* call_indirect *);
+        uleb_int b tidx;
+        uleb_int b 0;
+        if fallible then
+          (match c with
+           | Some r ->
+               set_reg ctx b r;
+               (match Hashtbl.find_opt ctx.status_index r with
+                | Some si -> set_local b si
+                | None -> byte b 0x1a)
+           | None -> byte b 0x1a; byte b 0x1a)
+        else (match c with Some r -> set_reg ctx b r | None -> ());
+        true
+      end
+  | Return (Some (Reg r)) when r = dst ->
+      if ctx.sig_.return_fallible then begin
+        let payload_w =
+          if ctx.sig_.return_ty = Void then WI64
+          else wty_of_prim ctx.sig_.return_ty
+        in
+        i64_const b 0L;
+        slot b payload_w
+      end
+      else
+        (match result_wtys ctx.sig_.return_ty with
+         | [ w ] -> slot b w
+         | [] -> slot b WI64; byte b 0x1a (* drop *)
+         | _ -> slot b WI64);
+      byte b 0x0f (* return *);
+      true
+  | Br { cond; then_label; else_label } when cond = dst ->
+      emit_br2 ctx b seg_idx is_last
+        (segment_of ctx then_label) (segment_of ctx else_label)
+        (fun () ->
+           slot b WI64;
+           byte b 0x50 (* i64.eqz *);
+           byte b 0x45 (* i32.eqz *));
+      true
+  | Br_null { reg; null_label; notnull_label } when reg = dst ->
+      emit_br2 ctx b seg_idx is_last
+        (segment_of ctx null_label) (segment_of ctx notnull_label)
+        (fun () -> slot b WI64; byte b 0x50 (* i64.eqz *));
+      true
+  | Alloc { dst = c; size = Reg r; _ } when r = dst ->
+      (match ctx.alloc_helper with
+       | Some idx ->
+           slot b WI64;
+           byte b 0x10 (* call $alloc *);
+           uleb_int b idx;
+           set_reg ctx b c
+       | None -> emit_alloc_gen ctx b c (Reg r) (Some (slot b)));
+      true
+  | Ptr_add { dst = c; base; off } ->
+      if base = dst then begin
+        slot b WI64;
+        emit_value_as ctx b off WI64;
+        byte b 0x7c;
+        set_reg ctx b c;
+        true
+      end
+      else if off = Reg dst then begin
+        emit_reg_as ctx b base WI64;
+        slot b WI64;
+        byte b 0x7c;
+        set_reg ctx b c;
+        true
+      end
+      else false
+  | Memcpy { dst = d; src; n } | Memmove { dst = d; src; n } ->
+      let opcode =
+        match consumer.body with Memcpy _ -> 10 | _ -> 12
+      in
+      if d <> Reg dst && src <> Reg dst && n <> Reg dst then false
+      else begin
+        (if d = Reg dst then slot b WI32
+         else emit_value_as ctx b d WI32);
+        (if src = Reg dst then slot b WI32
+         else emit_value_as ctx b src WI32);
+        (if n = Reg dst then slot b WI32
+         else emit_value_as ctx b n WI32);
+        byte b 0xfc;
+        uleb_int b opcode;
+        byte b 0x00;
+        byte b 0x00;
+        true
+      end
+  | Memset { dst = d; val_byte; n } ->
+      if d <> Reg dst && val_byte <> Reg dst && n <> Reg dst then false
+      else begin
+        (if d = Reg dst then slot b WI32
+         else emit_value_as ctx b d WI32);
+        (if val_byte = Reg dst then slot b WI32
+         else emit_value_as ctx b val_byte WI32);
+        (if n = Reg dst then slot b WI32
+         else emit_value_as ctx b n WI32);
+        byte b 0xfc;
+        uleb_int b 11 (* memory.fill *);
+        byte b 0x00;
+        true
+      end
+  | _ -> false
+
 (* emit one segment with unit-21 peephole fusion:
    - cmp whose only use is the following br: compare straight
      into the branch condition (no extend/set/get/eqz/eqz)
    - ptr_add whose only use is the following load/store base:
-     address computed inline (no set/get of the interior reg) *)
+     address computed inline (no set/get of the interior reg)
+   unit 27 adds single-use stack forwarding (above) and dead
+   pure-producer elimination *)
 let emit_segment ctx b seg_idx uses seg =
   let arr = Array.of_list seg in
   let n = Array.length arr in
@@ -2271,80 +2660,94 @@ let emit_segment ctx b seg_idx uses seg =
   let i = ref 0 in
   while !i < n do
     let inst = arr.(!i) in
-    let next = if !i + 1 < n then Some arr.(!i + 1) else None in
-    let fused =
-      match inst.body, next with
-      | Op { dst; op; a; b = Some bop; _ },
-        Some { body = Br { cond; then_label; else_label }; _ }
-        when cond = dst && uses_of dst = 1 ->
-          (match cmp_opcode ctx op a with
-           | Some (opcode, is_float) ->
-               emit_br2 ctx b seg_idx (!i + 1 = n - 1)
-                 (segment_of ctx then_label) (segment_of ctx else_label)
-                 (fun () ->
-                    let w = if is_float then WF64 else WI64 in
-                    emit_value_as ctx b a w;
-                    emit_value_as ctx b bop w;
-                    byte b opcode);
-               true
-           | None -> false)
-      | Ptr_add { dst; base; off },
-        Some { body = Load { dst = ld; base = lb; offset; ty; _ }; _ }
-        when lb = dst && uses_of dst = 1
-             && not (Hashtbl.mem ctx.fallible_regs dst) ->
-          emit_reg_as ctx b base WI64;
-          emit_value_as ctx b off WI64;
-          byte b 0x7c (* i64.add *);
-          let mem_off =
-            if offset >= 0L && offset < 0x8000_0000L
-            then Int64.to_int offset
-            else begin
-              if offset <> 0L then begin
-                i64_const b offset;
-                byte b 0x7c
-              end;
-              0
-            end
-          in
-          byte b 0xa7 (* i32.wrap_i64 *);
-          let (opcode, align) = load_opcode ty in
-          byte b opcode;
-          uleb_int b align;
-          uleb_int b mem_off;
-          set_reg ctx b ld;
-          true
-      | Ptr_add { dst; base; off },
-        Some { body = Store { base = sb; offset; value; ty }; _ }
-        when sb = dst && uses_of dst = 1
-             && value <> Reg dst ->
-          emit_reg_as ctx b base WI64;
-          emit_value_as ctx b off WI64;
-          byte b 0x7c (* i64.add *);
-          let mem_off =
-            if offset >= 0L && offset < 0x8000_0000L
-            then Int64.to_int offset
-            else begin
-              if offset <> 0L then begin
-                i64_const b offset;
-                byte b 0x7c
-              end;
-              0
-            end
-          in
-          byte b 0xa7 (* i32.wrap_i64 *);
-          let ty = match ty with Some t -> t | None -> I64 in
-          emit_value_as ctx b value (wty_of_prim ty);
-          let (opcode, align) = store_opcode ty in
-          byte b opcode;
-          uleb_int b align;
-          uleb_int b mem_off;
-          true
+    (* unit 27 dead pure producer: no operand uses, not owning
+       (no release reads the local), no status side effect *)
+    let dead =
+      match producer_dst inst.body with
+      | Some dst
+        when uses_of dst = 0
+             && not (Hashtbl.mem ctx.owning_regs dst)
+             && not (Hashtbl.mem ctx.status_index dst)
+             && not (producer_traps inst)
+             && producer_stackable ctx inst ->
+          (match inst.body with
+           | Call _ | Call_indirect _ | Alloc _ -> false
+           | _ -> true)
       | _ -> false
     in
-    if fused then i := !i + 2
+    if dead then incr i
     else begin
-      emit_inst ctx b seg_idx (!i = n - 1) inst;
-      incr i
+      (* consumer index: next inst, skipping release/move of
+         unrelated registers when the producer cannot trap *)
+      let dst_opt = producer_dst inst.body in
+      let j = ref (!i + 1) in
+      (match dst_opt with
+       | Some dst when uses_of dst = 1 && not (producer_traps inst) ->
+           while !j < n
+                 && (match arr.(!j).body with
+                     | Release reg | Move_inst reg -> reg <> dst
+                     | _ -> false)
+           do incr j done
+       | _ -> ());
+      let next = if !j < n then Some arr.(!j) else None in
+      let emit_intervening () =
+        for k = !i + 1 to !j - 1 do
+          emit_inst ctx b seg_idx false arr.(k)
+        done
+      in
+      let fused =
+        match inst.body, next with
+        | Op { dst; op; a; b = Some bop; _ },
+          Some { body = Br { cond; then_label; else_label }; _ }
+          when cond = dst && uses_of dst = 1 ->
+            (match cmp_opcode ctx op a with
+             | Some (opcode, is_float) ->
+                 emit_intervening ();
+                 emit_br2 ctx b seg_idx (!j = n - 1)
+                   (segment_of ctx then_label) (segment_of ctx else_label)
+                   (fun () ->
+                      let w = if is_float then WF64 else WI64 in
+                      emit_value_as ctx b a w;
+                      emit_value_as ctx b bop w;
+                      byte b opcode);
+                 true
+             | None -> false)
+        | _ -> false
+      in
+      if fused then i := !j + 1
+      else begin
+        (* unit 27 single-use stack forwarding *)
+        let forwarded =
+          match dst_opt, next with
+          | Some dst, Some consumer
+            when uses_of dst = 1
+                 && not (Hashtbl.mem ctx.owning_regs dst)
+                 && not (Hashtbl.mem ctx.fallible_regs dst)
+                 && not (Hashtbl.mem ctx.status_index dst)
+                 && producer_stackable ctx inst ->
+              let slot buf w =
+                emit_producer_stack ctx buf inst;
+                emit_convert buf (wty_of_prim (prim_of_reg ctx dst)) w
+              in
+              (* probe with a scratch buffer first: no slot must
+                 emit nothing *)
+              let scratch = Buffer.create 256 in
+              if emit_consumer_slot ctx scratch seg_idx (!j = n - 1)
+                   consumer dst slot
+              then begin
+                emit_intervening ();
+                Buffer.add_buffer b scratch;
+                true
+              end
+              else false
+          | _ -> false
+        in
+        if forwarded then i := !j + 1
+        else begin
+          emit_inst ctx b seg_idx (!i = n - 1) inst;
+          incr i
+        end
+      end
     end
   done
 
@@ -2937,7 +3340,7 @@ let emit_alloc_helper m lay type_index_of sig_ : Buffer.t =
   vec_len body 1;
   uleb_int body 9;
   byte body (wty_byte WI64);
-  emit_alloc ctx body "__dst" (Reg "__size");
+  emit_alloc_gen ctx body "__dst" (Reg "__size") None;
   get_local body 1;
   byte body 0x0b (* end function *);
   sized_body body
