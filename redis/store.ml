@@ -77,5 +77,8 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
        | "SDIFF", k::rest -> List.filter (fun v -> not (List.exists (fun k2 -> List.mem v (members k2)) rest)) (members k)
        | _ -> [] in
      Resp.Array (Some (List.map (fun v -> Resp.Bulk (Some v)) result))
+ | "GETSET"::_, _::k::v::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (let old=Hashtbl.find_opt tbl k in remove_all k; Hashtbl.replace tbl k v; Resp.Bulk old)
+ | "GETRANGE"::_, _::k::s::e::_ -> (match Hashtbl.find_opt tbl k with None->if exists k then Resp.Error wrong else Resp.Bulk (Some "") | Some v->let n=String.length v in let norm i=if i<0 then n+i else i in let s=max 0 (norm (try int_of_string s with _->n)) and e=min (n-1) (norm (try int_of_string e with _-> -1)) in Resp.Bulk (Some (if s>e||s>=n then "" else String.sub v s (e-s+1))))
+ | "SETRANGE"::_, _::k::off::v::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (try Some (int_of_string off) with _->None) with Some off when off>=0->let old=match Hashtbl.find_opt tbl k with Some o->o|None->"" in let need=off+String.length v in let buf=Bytes.make (max (String.length old) need) '\000' in Bytes.blit_string old 0 buf 0 (String.length old); Bytes.blit_string v 0 buf off (String.length v); let nv=Bytes.to_string buf in Hashtbl.replace tbl k nv; Resp.Int (Int64.of_int (String.length nv)) | _->Resp.Error "ERR offset is out of range")
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
