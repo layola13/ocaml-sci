@@ -395,14 +395,31 @@
      [sa_std_process_exit_status_stopped_signal]/
      [sa_std_process_exit_status_continued]/
      [sa_std_process_id]/[sa_std_process_parent_id]/
-     [sa_std_process_user_id]/[sa_std_process_group_id]:
+     [sa_std_process_user_id]/[sa_std_process_group_id]/
+     [sa_std_process_spawn_stream]/
+     [sa_std_process_spawn_stream_cwd]/
+     [sa_std_process_spawn_bidi]/
+     [sa_std_process_spawn_bidi_cwd]/
+     [sa_std_process_exec_capture]/
+     [sa_std_process_exec_capture_cwd]:
      each child held by a python3 supervisor since node has
      no synchronous waitpid, spawn inheriting stdio, run
      piping stdout/stderr and waiting before storing the
      handle, exec failure reported through a close-on-exec
      error pipe with the interpreter's errno mapping and
      no handle consumed, OCaml negative signal constants
-     translated, kill reaping while pidfd kill does not),
+     translated, kill reaping while pidfd kill does not,
+     spawn_stream/spawn_bidi handing out fs-table stream
+     handles for the pipes (stdout/stderr readable through
+     the fs read forms, writes failing 6, seek/at-forms 6,
+     close closing just that pipe end; the bidi stdin
+     handle mirrors the interpreter, which dups the
+     stdin pipe's write end onto the child's stdin and
+     closes both ends in the parent, so child stdin
+     reads fail EBADF and stdin stream reads/writes fail
+     2/6 through the fs forms and 6 through the std
+     forms), exec_capture draining stdout then stderr
+     into fmt buffers and storing the raw wait status),
      and
      the task surface ([sa_task_spawn]/
      [sa_task_spawn_supervised]/[sa_task_join]/
@@ -1891,6 +1908,7 @@ function __fs_file_close(h) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
   __fs_files.delete(Math.trunc(h));
+  if (e.proc) { __proc_stream_close_entry(e); return 0; }
   __fd_pos.delete(e.fd);
   try { __fs_need().closeSync(e.fd); } catch (err) {}
   return 0;
@@ -1898,6 +1916,7 @@ function __fs_file_close(h) {
 function __fs_file_read(h, ptr, cap) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) return __proc_stream_read(e, ptr, cap, -1, false);
   cap = Math.trunc(cap);
   if (cap <= 0) return 0;
   try {
@@ -1910,6 +1929,7 @@ function __fs_file_read(h, ptr, cap) {
 function __fs_file_read_exact(h, ptr, len) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) return __proc_stream_read_exact(e, ptr, len);
   len = Math.trunc(len);
   if (len < 0) return 6;
   try {
@@ -1928,6 +1948,7 @@ function __fs_file_read_exact(h, ptr, len) {
 function __fs_file_write(h, ptr, len) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) return __proc_stream_write(e, ptr, len, -1, false);
   len = Math.trunc(len);
   if (len < 0) return 6;
   try {
@@ -1947,6 +1968,7 @@ function __fs_file_write(h, ptr, len) {
 function __fs_file_sync(h) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) return 6;
   try { __fs_need().fsyncSync(e.fd); return 0; } catch (err) { return 6; }
 }
 function __fs_file_truncate(h, size) {
@@ -1959,6 +1981,10 @@ function __fs_file_truncate(h, size) {
 function __fs_file_seek(h, whence, offset) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) {
+    whence = Math.trunc(whence);
+    return whence >= 0 && whence <= 2 ? 6 : 1;
+  }
   whence = Math.trunc(whence); offset = Math.trunc(offset);
   let base;
   if (whence === 0) base = 0;
@@ -2490,6 +2516,7 @@ function __fs_chown(ptr, len, uid, gid, hasUid, hasGid) {
 function __fs_fchown(h, uid, gid, hasUid, hasGid) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) return __proc_stream_dead(e) ? 2 : 0;
   try {
     __fs_need().fchownSync(e.fd,
       hasUid ? (Math.trunc(uid) === -1 ? -1 : Math.trunc(uid) >>> 0) : -1,
@@ -2632,6 +2659,7 @@ function __std_fs_file_from_raw_fd(fdnum, out) {
 function __std_fs_file_read(h, ptr, cap, out) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) return __proc_stream_read(e, ptr, cap, out, true);
   cap = Math.trunc(cap);
   try {
     let n = 0;
@@ -2647,6 +2675,7 @@ function __std_fs_file_read(h, ptr, cap, out) {
 function __std_fs_file_read_at(h, ptr, cap, offset, out) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) return 6;
   cap = Math.trunc(cap); offset = Math.trunc(offset);
   /* Interpreter lseeks to offset first (negative fails 6, position
      untouched), reads, restores. */
@@ -2665,6 +2694,7 @@ function __std_fs_file_read_at(h, ptr, cap, offset, out) {
 function __std_fs_file_read_exact_at(h, ptr, len, offset) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) return 6;
   len = Math.trunc(len); offset = Math.trunc(offset);
   if (offset < 0) return 6;
   if (len < 0) { e.pos = offset; return 6; }
@@ -2683,6 +2713,7 @@ function __std_fs_file_read_exact_at(h, ptr, len, offset) {
 function __std_fs_file_write(h, ptr, len, out) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) return __proc_stream_write(e, ptr, len, out, true);
   len = Math.trunc(len);
   try {
     let n = 0;
@@ -2700,6 +2731,7 @@ function __std_fs_file_write(h, ptr, len, out) {
 function __std_fs_file_write_at(h, ptr, len, offset, out) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) return 6;
   len = Math.trunc(len); offset = Math.trunc(offset);
   if (offset < 0) return 6;
   try {
@@ -2715,6 +2747,7 @@ function __std_fs_file_write_at(h, ptr, len, offset, out) {
 function __std_fs_file_write_all_at(h, ptr, len, offset) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) return 6;
   len = Math.trunc(len); offset = Math.trunc(offset);
   if (offset < 0) return 6;
   let sent = 0;
@@ -2734,6 +2767,10 @@ function __std_fs_file_write_all_at(h, ptr, len, offset) {
 function __std_fs_file_seek(h, whence, offset, out) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) {
+    whence = Math.trunc(whence);
+    return whence >= 0 && whence <= 2 ? 6 : 1;
+  }
   whence = Math.trunc(whence); offset = Math.trunc(offset);
   let base;
   if (whence === 0) base = 0;
@@ -2763,6 +2800,7 @@ function __std_close(h) {
   const e = __fs_files.get(h);
   if (e) {
     __fs_files.delete(h);
+    if (e.proc) { __proc_stream_close_entry(e); return 0; }
     try { __fs_need().closeSync(e.fd); } catch (err) {}
     return 0;
   }
@@ -11361,6 +11399,12 @@ function __fd_dup(h, out) {
   __store(Math.trunc(out), "u64", 0);
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
+  if (e.proc) {
+    if (__proc_stream_dead(e)) return 6;
+    __store(Math.trunc(out), "u64",
+      __proc_stream_alloc(e.proc, e.which));
+    return 0;
+  }
   const fd2 = __dup_fd(e.fd);
   if (fd2 < 0) return 6;
   __store(Math.trunc(out), "u64", __alloc_fd_entry(fd2, e));
@@ -11611,7 +11655,37 @@ function __pidfd_proc(pf) {
    reaping the child.  read_stdout/read_stderr are 2
    for unknown handles and for spawn's inherited
    stdio, cap <= 0 stores u64 0, and a null out slot
-   is 6 after the read.  abort panics 134. */
+   is 6 after the read.  abort panics 134.
+   spawn_stream (mode 1) and spawn_bidi (mode 2) also
+   store fs-table stream handles for the pipe ends,
+   allocated after the process handle in stdin/stdout/
+   stderr order; the cwd forms read the cwd string
+   before zeroing the out slots and outside the error
+   mapping, so a null cwd pointer with positive length
+   throws instead of reporting 6.  Stream handles read
+   through sa_fs_file_read/read_exact and
+   sa_std_fs_file_read (a null std out slot is 6 after
+   the read), writes fail 6 (zero length succeeds),
+   seek and the _at forms fail 6, sync fails 6, dup
+   allocates a second stream handle for the same pipe
+   end, and closing a stream handle closes that pipe
+   end once its last dup is gone; process close closes
+   the pipes under any live stream handles, whose reads
+   then fail like a closed fd (2 fs form, 6 std form).
+   The bidi stdin handle mirrors the interpreter bug:
+   the stdin pipe's write end is dup'd onto the child's
+   stdin (its reads fail EBADF, so cat exits 1) and the
+   parent closes both ends, so the stdin stream handle
+   is dead (reads 2/6, writes 6, dup 6).  Closing the
+   original stdout/stderr stream handle also kills
+   read_stdout/read_stderr (6), which share that fd in
+   the interpreter, while a dup keeps stream reads
+   alive until the last close.
+   exec_capture drains stdout fully, then stderr (the
+   interpreter's order, with its pipe-buffer deadlock
+   profile), waits, stores the raw status as i32 and
+   the two outputs as fmt buffer handles, and removes
+   the process handle (still consumed). */
 const __PROC_HELPER = [
   "import base64,errno,os",
   "def send(s):",
@@ -11637,6 +11711,7 @@ const __PROC_HELPER = [
   "        return 1",
   "    return 6",
   "pid=-1",
+  "in_r=-1",
   "out_r=-1",
   "err_r=-1",
   "status=-1",
@@ -11650,6 +11725,8 @@ const __PROC_HELPER = [
   "            mode=int(parts[1])",
   "            cwd=None if parts[2]=='-' else (b'' if parts[2]=='+' else unb64(parts[2]))",
   "            argv=[unb64(x) for x in parts[3:]]",
+  "            if mode==2:",
+  "                in_r,in_w=os.pipe()",
   "            if mode>=1:",
   "                out_r,out_w=os.pipe()",
   "                err_r,err_w=os.pipe()",
@@ -11660,6 +11737,11 @@ const __PROC_HELPER = [
   "                try:",
   "                    os.close(3)",
   "                    os.close(xerr_r)",
+  "                    if mode==2:",
+  "                        os.close(in_r)",
+  "                        os.dup2(in_w,0)",
+  "                        if in_w>2:",
+  "                            os.close(in_w)",
   "                    if mode>=1:",
   "                        os.close(out_r)",
   "                        os.close(err_r)",
@@ -11687,6 +11769,10 @@ const __PROC_HELPER = [
   "                    except OSError:",
   "                        pass",
   "                os._exit(127)",
+  "            if mode==2:",
+  "                os.close(in_r)",
+  "                os.close(in_w)",
+  "                in_r=-1",
   "            if mode>=1:",
   "                os.close(out_w)",
   "                os.close(err_w)",
@@ -11735,8 +11821,20 @@ const __PROC_HELPER = [
   "                    send('ok %d %s'%(len(data),base64.b64encode(data).decode()))",
   "                except OSError:",
   "                    send('err')",
+  "        elif cmd=='closefd':",
+  "            fd=out_r if parts[1]=='0' else err_r",
+  "            if fd>=0:",
+  "                try:",
+  "                    os.close(fd)",
+  "                except OSError:",
+  "                    pass",
+  "            if parts[1]=='0':",
+  "                out_r=-1",
+  "            else:",
+  "                err_r=-1",
+  "            send('ok')",
   "        elif cmd=='close':",
-  "            for fd in (out_r,err_r):",
+  "            for fd in (in_r,out_r,err_r):",
   "                if fd>=0:",
   "                    try:",
   "                        os.close(fd)",
@@ -11802,39 +11900,33 @@ function __proc_parse_argv(argv, alen) {
   }
   return out;
 }
-function __proc_spawn(argv, alen, cwdPtr, cwdLen, hasCwd, mode, out, runWait) {
-  __store_out(out, "u64", 0);
-  let argvB, cwdB = null;
-  try {
-    argvB = __proc_parse_argv(argv, alen);
-    if (hasCwd) {
-      cwdLen = Math.trunc(cwdLen);
-      if (cwdLen <= 0) cwdB = new Uint8Array(0);
-      else {
-        if (Math.trunc(cwdPtr) === 0)
-          throw new Error("sa-js: cwd is null");
-        cwdB = __proc_cstr(__bytes(cwdPtr, cwdLen));
-      }
-    }
-  } catch (e) { return 6; }
-  if (argvB.length === 0) return 1;
+function __proc_parse_cwd(cwdPtr, cwdLen) {
+  cwdLen = Math.trunc(cwdLen);
+  if (cwdLen <= 0) return new Uint8Array(0);
+  if (Math.trunc(cwdPtr) === 0)
+    throw new Error("sa-js: cwd is null");
+  return __proc_cstr(__bytes(cwdPtr, cwdLen));
+}
+function __proc_spawn_core(argvB, cwdB, hasCwd, mode) {
   const cp = __node_cp();
-  if (!cp || !cp.spawn || !__node_fs()) return 6;
+  if (!cp || !cp.spawn || !__node_fs()) return { rc: 6 };
   let child;
   try {
     child = cp.spawn("python3", ["-c", __PROC_HELPER],
       { stdio: ["inherit", "inherit", "inherit", "pipe"] });
-  } catch (e) { return 6; }
+  } catch (e) { return { rc: 6 }; }
   child.on("error", function () {});
   const sock = child.stdio && child.stdio[3];
   const fd = sock && sock._handle && sock._handle.fd;
   if (typeof fd !== "number" || !__make_blocking(fd)) {
     try { child.kill(); } catch (e) {}
-    return 6;
+    return { rc: 6 };
   }
   if (child.unref) child.unref();
   if (sock.unref) sock.unref();
   const st = { pid: 0, pgid: -1, pidfd: -1, status: -1, mode: mode,
+               pipesClosed: false, streamRefs: [0, 0, 0],
+               origClosed: [false, false, false],
                sess: { child: child, fd: fd, buf: "" } };
   const resp = __proc_cmd(st,
     "spawn " + mode + " "
@@ -11842,19 +11934,175 @@ function __proc_spawn(argv, alen, cwdPtr, cwdLen, hasCwd, mode, out, runWait) {
     + argvB.map(__proc_b64).join(" "));
   if (!resp || resp === "err") {
     try { child.kill(); } catch (e) {}
-    return 6;
+    return { rc: 6 };
   }
   const parts = resp.split(" ");
   if (parts[0] === "err") {
     try { child.kill(); } catch (e) {}
-    return parseInt(parts[1], 10) || 6;
+    return { rc: parseInt(parts[1], 10) || 6 };
   }
   st.pid = parseInt(parts[1], 10);
   const h = __fs_next++;
   __procs.set(h, st);
-  if (runWait) __proc_do_wait(st);
-  __store_out(out, "u64", h);
+  return { rc: 0, h: h, st: st };
+}
+function __proc_spawn(argv, alen, cwdPtr, cwdLen, hasCwd, mode, out, runWait) {
+  __store_out(out, "u64", 0);
+  let argvB, cwdB = null;
+  try {
+    argvB = __proc_parse_argv(argv, alen);
+    if (hasCwd) cwdB = __proc_parse_cwd(cwdPtr, cwdLen);
+  } catch (e) { return 6; }
+  if (argvB.length === 0) return 1;
+  const r = __proc_spawn_core(argvB, cwdB, hasCwd, mode);
+  if (r.rc !== 0) return r.rc;
+  if (runWait) __proc_do_wait(r.st);
+  __store_out(out, "u64", r.h);
   return 0;
+}
+function __proc_stream_alloc(st, which, orig) {
+  const h = __fs_next++;
+  st.streamRefs[which]++;
+  __fs_files.set(h, { fd: -1, path: "", pos: 0, append: false,
+                      raw: true, proc: st, which: which,
+                      orig: !!orig });
+  return h;
+}
+function __proc_spawn_stream(argv, alen, cwdPtr, cwdLen, hasCwd, mode,
+                             outP, outI, outO, outE) {
+  let cwdB = null;
+  if (hasCwd) cwdB = __proc_parse_cwd(cwdPtr, cwdLen);
+  __store_out(outP, "u64", 0);
+  if (mode === 2) __store_out(outI, "u64", 0);
+  __store_out(outO, "u64", 0);
+  __store_out(outE, "u64", 0);
+  let argvB;
+  try { argvB = __proc_parse_argv(argv, alen); }
+  catch (e) { return 6; }
+  if (argvB.length === 0) return 1;
+  const r = __proc_spawn_core(argvB, cwdB, hasCwd, mode);
+  if (r.rc !== 0) return r.rc;
+  __store_out(outP, "u64", r.h);
+  if (mode === 2)
+    __store_out(outI, "u64", __proc_stream_alloc(r.st, 2, true));
+  __store_out(outO, "u64", __proc_stream_alloc(r.st, 0, true));
+  __store_out(outE, "u64", __proc_stream_alloc(r.st, 1, true));
+  return 0;
+}
+function __proc_read_all(st, which) {
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const resp = __proc_cmd(st, "read " + which + " 65536");
+    if (!resp || resp === "err") break;
+    const parts = resp.split(" ");
+    const n = parseInt(parts[1], 10) || 0;
+    if (n <= 0) break;
+    const data = Buffer.from(parts[2] || "", "base64");
+    chunks.push(data);
+    total += data.length;
+  }
+  return Buffer.concat(chunks, total);
+}
+function __proc_exec_capture(argv, alen, cwdPtr, cwdLen, hasCwd,
+                             outCode, outO, outE) {
+  let cwdB = null;
+  if (hasCwd) cwdB = __proc_parse_cwd(cwdPtr, cwdLen);
+  __store_out(outCode, "i32", 0);
+  __store_out(outO, "u64", 0);
+  __store_out(outE, "u64", 0);
+  let argvB;
+  try { argvB = __proc_parse_argv(argv, alen); }
+  catch (e) { return 6; }
+  if (argvB.length === 0) return 1;
+  const r = __proc_spawn_core(argvB, cwdB, hasCwd, 1);
+  if (r.rc !== 0) return r.rc;
+  const outB = __proc_read_all(r.st, 0);
+  const errB = __proc_read_all(r.st, 1);
+  const raw = __proc_do_wait(r.st);
+  if (raw < 0) return 6;
+  __store_out(outCode, "i32", raw);
+  __store_out(outO, "u64", __fmt_new(new Uint8Array(outB)));
+  __store_out(outE, "u64", __fmt_new(new Uint8Array(errB)));
+  __procs.delete(r.h);
+  r.st.pipesClosed = true;
+  __proc_cmd(r.st, "close");
+  if (r.st.sess) {
+    const fs = __node_fs();
+    if (fs) { try { fs.closeSync(r.st.sess.fd); } catch (e) {} }
+    r.st.sess = null;
+  }
+  return 0;
+}
+function __proc_stream_dead(e) {
+  return e.which === 2 || e.proc.pipesClosed || !e.proc.sess;
+}
+function __proc_stream_read(e, ptr, cap, out, stdForm) {
+  cap = Math.trunc(cap);
+  if (cap > 0 && !__proc_stream_dead(e)) {
+    const resp = __proc_cmd(e.proc,
+      "read " + e.which + " " + Math.min(cap, 65536));
+    if (!resp || resp === "err") return stdForm ? 6 : 2;
+    const parts = resp.split(" ");
+    const data = Buffer.from(parts[2] || "", "base64");
+    const n = parseInt(parts[1], 10) || 0;
+    if (data.length > 0 && Math.trunc(ptr) !== 0) {
+      try { __mem.set(data, Math.trunc(ptr)); }
+      catch (err) { return 6; }
+    }
+    if (stdForm) {
+      if (Math.trunc(out) === 0) return 6;
+      if (out > 0) __store(out, "u64", n);
+    }
+    return 0;
+  }
+  if (cap > 0) return stdForm ? 6 : 2;
+  if (stdForm) {
+    if (Math.trunc(out) === 0) return 6;
+    if (out > 0) __store(out, "u64", 0);
+  }
+  return 0;
+}
+function __proc_stream_read_exact(e, ptr, len) {
+  len = Math.trunc(len);
+  if (len < 0) return 6;
+  const chunks = [];
+  let got = 0;
+  while (got < len) {
+    if (__proc_stream_dead(e)) return 6;
+    const resp = __proc_cmd(e.proc,
+      "read " + e.which + " " + Math.min(len - got, 65536));
+    if (!resp || resp === "err") return 6;
+    const parts = resp.split(" ");
+    const n = parseInt(parts[1], 10) || 0;
+    if (n <= 0) return 6;
+    chunks.push(Buffer.from(parts[2] || "", "base64"));
+    got += n;
+  }
+  if (len > 0 && Math.trunc(ptr) !== 0) {
+    try { __mem.set(Buffer.concat(chunks, got), Math.trunc(ptr)); }
+    catch (err) { return 6; }
+  }
+  return 0;
+}
+function __proc_stream_write(e, ptr, len, out, stdForm) {
+  len = Math.trunc(len);
+  if (len < 0) return 6;
+  if (len === 0) {
+    if (stdForm) {
+      if (Math.trunc(out) === 0) return 6;
+      if (out > 0) __store(out, "u64", 0);
+    }
+    return 0;
+  }
+  return 6;
+}
+function __proc_stream_close_entry(e) {
+  const st = e.proc;
+  if (e.orig) st.origClosed[e.which] = true;
+  if (--st.streamRefs[e.which] <= 0 && e.which !== 2
+      && !st.pipesClosed && st.sess)
+    __proc_cmd(st, "closefd " + e.which);
 }
 function __proc_exit_code(raw) {
   raw = Math.trunc(raw);
@@ -11990,12 +12238,14 @@ function __proc_read_pipe(h, which, buf, cap, out) {
     try { __store_out(out, "u64", 0); } catch (e) { return 6; }
     return 0;
   }
+  if (st.origClosed && st.origClosed[which]) return 6;
   const resp = __proc_cmd(st, "read " + which + " " + Math.min(cap, 65536));
   if (!resp || resp === "err") return 6;
   const parts = resp.split(" ");
   const data = Buffer.from(parts[2] || "", "base64");
   try {
-    if (data.length > 0) __mem.set(data, Math.trunc(buf));
+    if (data.length > 0 && Math.trunc(buf) !== 0)
+      __mem.set(data, Math.trunc(buf));
     __store_out(out, "u64", parseInt(parts[1], 10) || 0);
   } catch (e) { return 6; }
   return 0;
@@ -12008,6 +12258,7 @@ function __proc_close(h) {
   }
   const st = __procs.get(h);
   if (!st) return 2;
+  st.pipesClosed = true;
   __proc_cmd(st, "close");
   if (st.sess) {
     const fs = __node_fs();
@@ -14948,6 +15199,37 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__proc_spawn(%s, %s, %s, %s, true, 1, %s, true)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_process_spawn_stream" ->
+           assign
+             (Printf.sprintf
+                "__proc_spawn_stream(%s, %s, 0, 0, false, 1, %s, 0, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_process_spawn_stream_cwd" ->
+           assign
+             (Printf.sprintf
+                "__proc_spawn_stream(%s, %s, %s, %s, true, 1, %s, 0, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_std_process_spawn_bidi" ->
+           assign
+             (Printf.sprintf
+                "__proc_spawn_stream(%s, %s, 0, 0, false, 2, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_std_process_spawn_bidi_cwd" ->
+           assign
+             (Printf.sprintf
+                "__proc_spawn_stream(%s, %s, %s, %s, true, 2, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7))
+       | "sa_std_process_exec_capture" ->
+           assign
+             (Printf.sprintf
+                "__proc_exec_capture(%s, %s, 0, 0, false, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_process_exec_capture_cwd" ->
+           assign
+             (Printf.sprintf
+                "__proc_exec_capture(%s, %s, %s, %s, true, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
        | "sa_std_process_child_id" ->
            assign
              (Printf.sprintf "__proc_child_id(%s, %s)"
