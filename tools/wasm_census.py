@@ -41,9 +41,9 @@ ENV = dict(os.environ, SA_STD_PATH=os.path.join(CORPUS, "sa_std"))
 T = 6  # per-stage timeout, seconds
 
 
-def run(cmd, cwd):
+def run(cmd, cwd, timeout=None):
     try:
-        p = subprocess.run(cmd, cwd=cwd, env=ENV, timeout=T,
+        p = subprocess.run(cmd, cwd=cwd, env=ENV, timeout=timeout or T,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
@@ -124,6 +124,13 @@ def one(item):
     with tempfile.TemporaryDirectory() as td:
         with peer(name):
             orc, oout, oerr = run([SA, "run", src], td)
+            if orc == "timeout":
+                # One retry at 3x: a slow-but-finite oracle (js/963
+                # stringbuf, ~2s CPU alone) exceeds T under parallel
+                # load; a truly hung oracle still times out and stays
+                # oracle_fail. The retry is recorded, not silent.
+                rec["oracle_retry"] = True
+                orc, oout, oerr = run([SA, "run", src], td, timeout=T * 3)
         rec["oracle_rc"] = orc
         wasm = os.path.join(td, "c.wasm")
         brc, _bout, berr = run([SA, "build-wasm", src, "-o", wasm], td)
