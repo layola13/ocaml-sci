@@ -1,0 +1,36 @@
+@const FRACTION = utf8:"0.3"
+@const UNIT_VALUE = utf8:"  -12.5ms"
+@const EXPONENT = utf8:"12.5e-1tail"
+@const TIE_DOWN = utf8:"9007199254740993"
+@const TIE_UP = utf8:"9007199254740995"
+@const LONG_FRACTION = utf8:"1.23456789012345678901234567890123456789"
+
+@extern sa_parse_float(ptr: ptr, len: u64) -> f64
+
+@main() -> i32:
+entry:
+    fraction = call @sa_parse_float(&FRACTION, 3)
+    unit_value = call @sa_parse_float(&UNIT_VALUE, 9)
+    exponent_value = call @sa_parse_float(&EXPONENT, 11)
+    tie_down = call @sa_parse_float(&TIE_DOWN, 16)
+    tie_up = call @sa_parse_float(&TIE_UP, 16)
+    long_fraction = call @sa_parse_float(&LONG_FRACTION, 40)
+    fraction_bits = bitcast fraction as u64
+    fraction_ok = eq fraction_bits, 0x3fd3333333333333
+    unit_bits = bitcast unit_value as u64
+    unit_ok = eq unit_bits, 0xc029000000000000
+    exponent_bits = bitcast exponent_value as u64
+    exponent_ok = eq exponent_bits, 0x3ff4000000000000
+    tie_down_bits = bitcast tie_down as u64
+    tie_down_ok = eq tie_down_bits, 0x4340000000000000
+    tie_up_bits = bitcast tie_up as u64
+    tie_up_ok = eq tie_up_bits, 0x4340000000000002
+    long_bits = bitcast long_fraction as u64
+    long_ok = eq long_bits, 0x3ff3c0ca428c59fb
+    formatted = and fraction_ok, unit_ok
+    scaled = and exponent_ok, long_ok
+    ties = and tie_down_ok, tie_up_ok
+    decimal_ok = and formatted, scaled
+    all_ok = and decimal_ok, ties
+    status = sub 1, all_ok
+    return status

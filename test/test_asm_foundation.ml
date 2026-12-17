@@ -1757,6 +1757,17 @@ entry:
   then failwith "the public boolean layout alone needs the checked caller buffer copy"
 
 
+let native_decimal_prefix_rounding () =
+  let m = Flattener.parse_file "test/fixtures/native_parse_decimal/main.sa" in
+  ignore (Compile.verify m);
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  if List.length (List.filter (String.equal "call sa_parse_float") lines) <> 6
+     || not (List.for_all (fun line -> List.mem line lines)
+               ["sa_parse_float:"; "jz .Lpf_nan"; ".Lpf_division_bit:";
+                "sbb rax, [rsi+r8*8]"; "test r12b, 1"; "movq xmm0, rax"])
+  then failwith "the public decimal parser must produce its rounded binary64 result"
+
+
 let native_fmt_bytes_sizing () =
   let m = Flattener.parse_file "test/fixtures/native_fmt_bytes_sizing/main.sa" in
   ignore (Compile.verify m);
@@ -2392,6 +2403,8 @@ let () =
         ("native-std-fmt-bool-contract", native_std_fmt_bool_contract)
     | [_; "native-fmt-bytes-sizing"] ->
         ("native-fmt-bytes-sizing", native_fmt_bytes_sizing)
+    | [_; "native-decimal-prefix-rounding"] ->
+        ("native-decimal-prefix-rounding", native_decimal_prefix_rounding)
     | [_; "native-fmt-uppercase-hex"] -> ("native-fmt-uppercase-hex", native_fmt_uppercase_hex)
     | [_; "native-record-copy"] -> ("native-record-copy", native_record_copy)
     | [_; "native-container-module"] -> ("native-container-module", native_container_module)
