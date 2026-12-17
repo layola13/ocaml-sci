@@ -35,6 +35,9 @@
      conversion and field access exact vs the interpreter; now/
      instant/sleep are wall/monotonic shapes, not absolute values),
      [sa_std_last_error] (set by the [finish_std] externs),
+     the [sa_env_*] surface (process.env plus an overrides table
+     mirroring the interpreter: set/remove never mutate the host
+     environment; cwd/exe/args are host shapes),
      [sa_mem_copy]/[sa_mem_free]/[sa_mem_realloc], C
      [malloc]/[free]/[realloc]/[memcpy]/[memmove]/[memset]/[memcmp]/
      [strlen], and [sa_num_*_checked] are provided with interpreter
@@ -985,6 +988,204 @@ function __time_utc_now(out) {
 function __time_buffer_free(h) {
   return __finish(__fmt_buffers.delete(Math.trunc(h)) ? 0 : 2);
 }
+const __env_overrides = new Map();
+function __env_base() {
+  return (typeof process !== "undefined" && process.env) ? process.env : {};
+}
+function __env_lookup(k) {
+  if (__env_overrides.has(k)) return __env_overrides.get(k);
+  const e = __env_base();
+  return Object.prototype.hasOwnProperty.call(e, k) ? String(e[k]) : null;
+}
+function __env_str(ptr, len) {
+  const b = __bytes(ptr, len);
+  let out = "";
+  for (let i = 0; i < b.length; i++) out += String.fromCharCode(b[i]);
+  return out;
+}
+function __env_key_ok(k) {
+  return k !== "" && !k.includes("\0") && !k.includes("=");
+}
+function __env_get(ptr, len) {
+  const k = __env_str(ptr, len);
+  if (!__env_key_ok(k)) return 0;
+  const v = __env_lookup(k);
+  return v === null ? 0 : __fmt_text(v);
+}
+function __env_has(ptr, len) {
+  const k = __env_str(ptr, len);
+  if (!__env_key_ok(k)) return 1;
+  return __env_lookup(k) === null ? 3 : 0;
+}
+function __env_set_var(kp, kl, vp, vl) {
+  const k = __env_str(kp, kl);
+  if (!__env_key_ok(k)) return 1;
+  __env_overrides.set(k, __env_str(vp, vl));
+  return 0;
+}
+function __env_remove_var(ptr, len) {
+  const k = __env_str(ptr, len);
+  if (!__env_key_ok(k)) return 1;
+  __env_overrides.set(k, null);
+  return 0;
+}
+function __env_current_dir() {
+  let d = "";
+  try { d = process.cwd(); } catch (e) { d = ""; }
+  return __fmt_text(d);
+}
+function __env_set_current_dir(ptr, len) {
+  try { process.chdir(__env_str(ptr, len)); return 0; }
+  catch (e) { return 3; }
+}
+function __env_temp_dir() {
+  for (const k of ["TMPDIR", "TMP", "TEMP"]) {
+    const v = __env_lookup(k);
+    if (v !== null && v !== "") return __fmt_text(v);
+  }
+  return __fmt_text("/tmp");
+}
+function __env_current_exe() {
+  const x = (typeof process !== "undefined" && process.execPath)
+    ? process.execPath : "";
+  return __fmt_text(x);
+}
+function __env_home_dir() {
+  const v = __env_lookup("HOME");
+  return v === null ? 0 : __fmt_text(v);
+}
+function __json_escape(s) {
+  let out = "\"";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i], code = s.charCodeAt(i);
+    if (c === "\"") out += "\\\"";
+    else if (c === "\\") out += "\\\\";
+    else if (c === "\n") out += "\\n";
+    else if (c === "\r") out += "\\r";
+    else if (c === "\t") out += "\\t";
+    else if (code < 0x20)
+      out += "\\u" + code.toString(16).padStart(4, "0");
+    else out += c;
+  }
+  return out + "\"";
+}
+function __json_str_array(parts) {
+  return "[" + parts.map(__json_escape).join(",") + "]";
+}
+function __env_args() {
+  return (typeof process !== "undefined" && process.argv)
+    ? process.argv.slice() : [];
+}
+function __env_args_json() { return __fmt_text(__json_str_array(__env_args())); }
+function __env_argc() { return __env_args().length; }
+function __env_vars_json() {
+  const base = [];
+  const seen = new Set();
+  for (const [k, raw] of Object.entries(__env_base())) {
+    if (k === "") continue;
+    seen.add(k);
+    if (__env_overrides.has(k)) {
+      const v = __env_overrides.get(k);
+      if (v !== null) base.push([k, v]);
+    } else base.push([k, String(raw)]);
+  }
+  for (const [k, v] of __env_overrides) {
+    if (v !== null && !seen.has(k)) base.push([k, v]);
+  }
+  const body = base.map(([k, v]) =>
+    "{\"key\":" + __json_escape(k) + ",\"value\":" + __json_escape(v) + "}"
+  ).join(",");
+  return __fmt_text("[" + body + "]");
+}
+function __env_split_paths(ptr, len) {
+  return __fmt_text(__json_str_array(__env_str(ptr, len).split(":")));
+}
+function __parse_json_str_array(s) {
+  const n = s.length;
+  let pos = 0;
+  const skipWs = () => {
+    while (pos < n && " \t\n\r".includes(s[pos])) pos++;
+  };
+  function parseString() {
+    if (pos >= n || s[pos] !== "\"") return null;
+    pos++;
+    let out = "";
+    while (pos < n) {
+      const c = s[pos];
+      if (c === "\"") { pos++; return out; }
+      if (c === "\\") {
+        pos++;
+        if (pos >= n) return null;
+        const e = s[pos];
+        if (e === "\"") out += "\"";
+        else if (e === "\\") out += "\\";
+        else if (e === "/") out += "/";
+        else if (e === "b") out += "\b";
+        else if (e === "f") out += "\f";
+        else if (e === "n") out += "\n";
+        else if (e === "r") out += "\r";
+        else if (e === "t") out += "\t";
+        else if (e === "u") {
+          if (pos + 4 >= n) return null;
+          const hex = s.slice(pos + 1, pos + 5);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) return null;
+          let cp = parseInt(hex, 16);
+          pos += 4;
+          if (cp >= 0xd800 && cp <= 0xdbff && pos + 6 < n
+              && s[pos + 1] === "\\" && s[pos + 2] === "u") {
+            const hex2 = s.slice(pos + 3, pos + 7);
+            const cp1 = /^[0-9a-fA-F]{4}$/.test(hex2)
+              ? parseInt(hex2, 16) : -1;
+            if (cp1 >= 0xdc00 && cp1 <= 0xdfff) {
+              pos += 6;
+              cp = 0x10000 + ((cp - 0xd800) << 10) + (cp1 - 0xdc00);
+            }
+          }
+          out += String.fromCodePoint(cp);
+        } else return null;
+        pos++;
+      } else { out += c; pos++; }
+    }
+    return null;
+  }
+  skipWs();
+  if (pos >= n || s[pos] !== "[") return null;
+  pos++;
+  skipWs();
+  const acc = [];
+  for (;;) {
+    if (pos < n && s[pos] === "]") { pos++; return acc; }
+    const item = parseString();
+    if (item === null) return null;
+    acc.push(item);
+    skipWs();
+    if (pos < n && s[pos] === ",") { pos++; skipWs(); }
+    else if (pos < n && s[pos] === "]") { pos++; return acc; }
+    else return null;
+  }
+}
+function __env_join_paths(ptr, len) {
+  const parts = __parse_json_str_array(__env_str(ptr, len));
+  if (parts === null) return 0;
+  if (parts.some(x => x.includes("\0"))) return 0;
+  return __fmt_text(parts.join(":"));
+}
+function __env_xdg_home(key, subdir) {
+  const v = __env_lookup(key);
+  if (v !== null && v !== "") return __fmt_text(v);
+  const home = __env_lookup("HOME");
+  if (home === null) return 0;
+  const h = home === "" ? "/" : home;
+  return __fmt_text(h.endsWith("/") ? h + subdir : h + "/" + subdir);
+}
+function __env_xdg_dirs(key, dflt) {
+  const v = __env_lookup(key);
+  return __fmt_text(v !== null && v !== "" ? v : dflt);
+}
+function __env_buffer_free(h) {
+  __fmt_buffers.delete(Math.trunc(h));
+  return 0;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -1439,6 +1640,49 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__fmt_len(%s)" (arg 0))
        | "sa_time_buffer_free" ->
            assign (Printf.sprintf "__time_buffer_free(%s)" (arg 0))
+       | "sa_env_get" ->
+           assign (Printf.sprintf "__env_get(%s, %s)" (arg 0) (arg 1))
+       | "sa_env_has" ->
+           assign (Printf.sprintf "__env_has(%s, %s)" (arg 0) (arg 1))
+       | "sa_env_set_var" ->
+           assign
+             (Printf.sprintf "__env_set_var(%s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_env_remove_var" ->
+           assign (Printf.sprintf "__env_remove_var(%s, %s)" (arg 0) (arg 1))
+       | "sa_env_current_dir" -> assign "__env_current_dir()"
+       | "sa_env_set_current_dir" ->
+           assign
+             (Printf.sprintf "__env_set_current_dir(%s, %s)" (arg 0) (arg 1))
+       | "sa_env_temp_dir" -> assign "__env_temp_dir()"
+       | "sa_env_current_exe" -> assign "__env_current_exe()"
+       | "sa_env_home_dir" -> assign "__env_home_dir()"
+       | "sa_env_args_json" -> assign "__env_args_json()"
+       | "sa_env_argc" -> assign "__env_argc()"
+       | "sa_env_vars_json" -> assign "__env_vars_json()"
+       | "sa_env_split_paths_json" ->
+           assign (Printf.sprintf "__env_split_paths(%s, %s)" (arg 0) (arg 1))
+       | "sa_env_join_paths_json" ->
+           assign (Printf.sprintf "__env_join_paths(%s, %s)" (arg 0) (arg 1))
+       | "sa_env_xdg_data_home_dir" ->
+           assign "__env_xdg_home(\"XDG_DATA_HOME\", \".local/share\")"
+       | "sa_env_xdg_config_home_dir" ->
+           assign "__env_xdg_home(\"XDG_CONFIG_HOME\", \".config\")"
+       | "sa_env_xdg_state_home_dir" ->
+           assign "__env_xdg_home(\"XDG_STATE_HOME\", \".local/state\")"
+       | "sa_env_xdg_cache_home_dir" ->
+           assign "__env_xdg_home(\"XDG_CACHE_HOME\", \".cache\")"
+       | "sa_env_xdg_data_dirs" ->
+           assign
+             "__env_xdg_dirs(\"XDG_DATA_DIRS\", \"/usr/local/share/:/usr/share/\")"
+       | "sa_env_xdg_config_dirs" ->
+           assign "__env_xdg_dirs(\"XDG_CONFIG_DIRS\", \"/etc/xdg\")"
+       | "sa_env_buffer_data" ->
+           assign (Printf.sprintf "__fmt_data(%s)" (arg 0))
+       | "sa_env_buffer_len" ->
+           assign (Printf.sprintf "__fmt_len(%s)" (arg 0))
+       | "sa_env_buffer_free" ->
+           assign (Printf.sprintf "__env_buffer_free(%s)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -1446,7 +1690,7 @@ let call_js ctx dst func args =
                 ("sa-js: unsupported extern '" ^ other
                  ^ "' (js provides print/exit/argv, sa_math_*, sa_fmt_*, \
                     sa_str_*/sa_string_*, sa_parse_float, \
-                    sa_unicode_normalize, sa_bytes_buffer_*, sa_time_*, \
+                    sa_unicode_normalize, sa_bytes_buffer_*, sa_time_*, sa_env_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 

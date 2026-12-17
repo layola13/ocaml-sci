@@ -24724,9 +24724,329 @@ L_E:\n\
                   !ok\n\
                   call @sa_print_bytes(&ERR_MSG, 4)\n\
                   return 1\n");
+        ("env",
+         "@extern sa_env_get(&k: ptr, klen: u64) -> u64\n\
+         @extern sa_env_has(&k: ptr, klen: u64) -> i32\n\
+         @extern sa_env_set_var(&k: ptr, klen: u64, &v: ptr, vlen: u64) -> i32\n\
+         @extern sa_env_remove_var(&k: ptr, klen: u64) -> i32\n\
+         @extern sa_env_current_dir() -> u64\n\
+         @extern sa_env_set_current_dir(&p: ptr, plen: u64) -> i32\n\
+         @extern sa_env_temp_dir() -> u64\n\
+         @extern sa_env_current_exe() -> u64\n\
+         @extern sa_env_home_dir() -> u64\n\
+         @extern sa_env_args_json() -> u64\n\
+         @extern sa_env_argc() -> i64\n\
+         @extern sa_env_vars_json() -> u64\n\
+         @extern sa_env_split_paths_json(&p: ptr, plen: u64) -> u64\n\
+         @extern sa_env_join_paths_json(&p: ptr, plen: u64) -> u64\n\
+         @extern sa_env_xdg_data_home_dir() -> u64\n\
+         @extern sa_env_xdg_config_home_dir() -> u64\n\
+         @extern sa_env_xdg_state_home_dir() -> u64\n\
+         @extern sa_env_xdg_cache_home_dir() -> u64\n\
+         @extern sa_env_xdg_data_dirs() -> u64\n\
+         @extern sa_env_xdg_config_dirs() -> u64\n\
+         @extern sa_env_buffer_data(h: u64) -> &ptr\n\
+         @extern sa_env_buffer_len(h: u64) -> u64\n\
+         @extern sa_env_buffer_free(h: u64) -> i32\n\
+         @const KA = utf8:\"SA_JS_ENV_A\"\n\
+         @const KB = utf8:\"SA_JS_ENV_B\"\n\
+         @const KE = utf8:\"SA_JS_ENV_EMPTY\"\n\
+         @const KM = utf8:\"SA_JS_ENV_MISS\"\n\
+         @const KBAD = utf8:\"A=B\"\n\
+         @const VB = utf8:\"setval\"\n\
+         @const VO = utf8:\"over\"\n\
+         @const SP = utf8:\"/a:/b::/c\"\n\
+         @const JP = utf8:\"[\\\"/a\\\",\\\"/b c\\\",\\\"\\\"]\"\n\
+         @const JT = utf8:\"[\\\"/x\\\",]\"\n\
+         @const JI = utf8:\"junk\"\n\
+         @const JN = utf8:\"[\\\"a\\\\u0000b\\\"]\"\n\
+         @const DOT = utf8:\".\"\n\
+         @const NODIR = utf8:\"/nonexistent-sa-js-xyz\"\n\
+         @const NL = utf8:\"\\n\"\n"
+         ^ prog
+             "@chk(v: i64, want: i64) -> i64:\n\
+             L_E:\n\
+                 ok = eq v, want\n\
+                 !v\n\
+                 !want\n\
+                 br ok -> L_Y, L_N\n\
+             L_Y:\n\
+                 !ok\n\
+                 return 1\n\
+             L_N:\n\
+                 !ok\n\
+                 return 0\n\
+             @emit_h(^h: u64) -> i64:\n\
+             L_E:\n\
+                 p = call @sa_env_buffer_data(h)\n\
+                 n = call @sa_env_buffer_len(h)\n\
+                 call @sa_print_bytes(&p, n)\n\
+                 call @sa_print_bytes(&NL, 1)\n\
+                 r = call @sa_env_buffer_free(h)\n\
+                 !p\n\
+                 !n\n\
+                 !h\n\
+                 return r\n\
+             @main() -> i32:\n\
+             L_E:\n\
+                 cnt = 0 as i64\n\
+                 h = call @sa_env_get(&KA, 11)\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 h = call @sa_env_temp_dir()\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 h = call @sa_env_home_dir()\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 h = call @sa_env_xdg_data_home_dir()\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 h = call @sa_env_xdg_config_home_dir()\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 h = call @sa_env_xdg_state_home_dir()\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 h = call @sa_env_xdg_cache_home_dir()\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 h = call @sa_env_xdg_data_dirs()\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 h = call @sa_env_xdg_config_dirs()\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 h = call @sa_env_split_paths_json(&SP, 9)\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 h = call @sa_env_split_paths_json(&SP, 0)\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 h = call @sa_env_join_paths_json(&JP, 16)\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 h = call @sa_env_join_paths_json(&JT, 7)\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 v = call @sa_env_has(&KA, 11)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_has(&KM, 14)\n\
+                 c = call @chk(v, 3)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_has(&KBAD, 3)\n\
+                 c = call @chk(v, 1)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_get(&KBAD, 3)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_get(&KA, 0)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_has(&KE, 15)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 h = call @sa_env_get(&KE, 15)\n\
+                 v = call @sa_env_buffer_len(h)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 r = call @sa_env_buffer_free(h)\n\
+                 !r\n\
+                 !h\n\
+                 v = call @sa_env_set_var(&KB, 11, &VB, 6)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 h = call @sa_env_get(&KB, 11)\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 v = call @sa_env_set_var(&KA, 11, &VO, 4)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 h = call @sa_env_get(&KA, 11)\n\
+                 r = call @emit_h(^h)\n\
+                 !r\n\
+                 v = call @sa_env_remove_var(&KA, 11)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_has(&KA, 11)\n\
+                 c = call @chk(v, 3)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_get(&KA, 11)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_set_var(&KBAD, 3, &VB, 6)\n\
+                 c = call @chk(v, 1)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_remove_var(&KBAD, 3)\n\
+                 c = call @chk(v, 1)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_remove_var(&KB, 11)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_join_paths_json(&JI, 4)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_join_paths_json(&JN, 12)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 h = call @sa_env_current_dir()\n\
+                 n = call @sa_env_buffer_len(h)\n\
+                 v = sgt n, 0\n\
+                 c = call @chk(v, 1)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 !n\n\
+                 r = call @sa_env_buffer_free(h)\n\
+                 !r\n\
+                 !h\n\
+                 v = call @sa_env_set_current_dir(&DOT, 1)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_set_current_dir(&NODIR, 22)\n\
+                 c = call @chk(v, 3)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 h = call @sa_env_current_exe()\n\
+                 n = call @sa_env_buffer_len(h)\n\
+                 v = sgt n, 0\n\
+                 c = call @chk(v, 1)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 !n\n\
+                 r = call @sa_env_buffer_free(h)\n\
+                 !r\n\
+                 !h\n\
+                 h = call @sa_env_args_json()\n\
+                 n = call @sa_env_buffer_len(h)\n\
+                 v = sgt n, 2\n\
+                 c = call @chk(v, 1)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 !n\n\
+                 r = call @sa_env_buffer_free(h)\n\
+                 !r\n\
+                 !h\n\
+                 h = call @sa_env_vars_json()\n\
+                 n = call @sa_env_buffer_len(h)\n\
+                 v = sgt n, 2\n\
+                 c = call @chk(v, 1)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 !n\n\
+                 r = call @sa_env_buffer_free(h)\n\
+                 !r\n\
+                 !h\n\
+                 v = call @sa_env_argc()\n\
+                 w = sge v, 1\n\
+                 c = call @chk(w, 1)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !w\n\
+                 !v\n\
+                 h = call @sa_env_temp_dir()\n\
+                 p = call @sa_env_buffer_data(h)\n\
+                 w = sgt p, 0\n\
+                 c = call @chk(w, 1)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !w\n\
+                 !p\n\
+                 v = call @sa_env_buffer_free(h)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_buffer_free(h)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_buffer_len(h)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 v = call @sa_env_buffer_data(h)\n\
+                 c = call @chk(v, 0)\n\
+                 cnt = add cnt, c\n\
+                 !c\n\
+                 !v\n\
+                 !h\n\
+                 ok = eq cnt, 29\n\
+                 !cnt\n\
+                 br ok -> L_Y, L_N\n\
+             L_Y:\n\
+                 !ok\n\
+                 call @sa_print_bytes(&OK_MSG, 3)\n\
+                 return 0\n\
+             L_N:\n\
+                 !ok\n\
+                 call @sa_print_bytes(&ERR_MSG, 4)\n\
+                 return 1\n");
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
+    (* fixed env for the env differential: interpreter reads the
+       test process env, node inherits it *)
+    let saved_env =
+      List.map
+        (fun k -> (k, Sys.getenv_opt k))
+        [ "HOME"; "TMPDIR"; "SA_JS_ENV_A"; "SA_JS_ENV_EMPTY";
+          "XDG_DATA_HOME"; "XDG_CONFIG_HOME"; "XDG_STATE_HOME";
+          "XDG_CACHE_HOME"; "XDG_DATA_DIRS"; "XDG_CONFIG_DIRS" ]
+    in
+    Unix.putenv "SA_JS_ENV_A" "hello-env";
+    Unix.putenv "SA_JS_ENV_EMPTY" "";
+    Unix.putenv "TMPDIR" "/tmp/sa-js-tmpdir";
+    Unix.putenv "HOME" "/home/sa-js";
+    Unix.putenv "XDG_DATA_HOME" "/xdg/data";
+    Unix.putenv "XDG_CONFIG_HOME" "";
+    Unix.putenv "XDG_STATE_HOME" "";
+    Unix.putenv "XDG_CACHE_HOME" "";
+    Unix.putenv "XDG_DATA_DIRS" "";
+    Unix.putenv "XDG_CONFIG_DIRS" "/etc/xdg-test:/etc/xdg2";
     List.iter
       (fun (name, src) ->
         try
@@ -24742,6 +25062,9 @@ L_E:\n\
         | Emit_js.Emit_error msg ->
             report ("js diff " ^ name) false ("emit: " ^ msg))
       cases;
+    List.iter
+      (fun (k, v) -> Unix.putenv k (match v with Some x -> x | None -> ""))
+      saved_env;
     (* cjs format runs the same hello *)
     (try
        let (_, src) = List.hd cases in
