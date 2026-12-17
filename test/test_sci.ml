@@ -8086,7 +8086,7 @@ let test_asm_e2e () =
          0, "ok\n");
         ("netlegacy",
          prelude ^
-         "@extern sa_std_net_tcp_listen(&host: ptr, host_len: u64, port: u32, &out_handle: ptr, &out_bound_port: ptr) -> i32\n\
+         "@extern sa_std_net_tcp_listen(host: ptr, host_len: u64, port: u32, out_handle: ptr, out_bound_port: ptr) -> i32\n\
          @extern sa_std_net_tcp_connect(&host: ptr, host_len: u64, port: u32, &out_handle: ptr) -> i32\n\
          @extern sa_std_net_tcp_accept(listener: u64, &out_handle: ptr) -> i32\n\
          @extern sa_net_tcp_stream_peer_addr(stream: u64) -> i32\n\
@@ -14241,7 +14241,7 @@ let tls_server_src_template = {|
 @const ALPN = utf8:"h2,http/1.1"
 @const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
-@extern sa_std_net_tcp_listen(&host: ptr, host_len: u64, port: u32, &out_handle: ptr, &out_bound_port: ptr) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, host_len: u64, port: u32, out_handle: ptr, out_bound_port: ptr) -> i32
 @extern sa_std_net_tcp_accept(listener: u64, &out_handle: ptr) -> i32
 @extern sa_std_tls_server_supported(&out: ptr) -> i32
 @extern sa_std_tls_server_ctx_create(&cert_path: ptr, cert_path_len: u64, &key_path: ptr, key_path_len: u64, &out_ctx: ptr) -> i32
@@ -15376,7 +15376,7 @@ let tls_mtls_src_template = {|
 @const NEEDLE3 = utf8:",\"serial_hex\":\""
 @const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
-@extern sa_std_net_tcp_listen(&host: ptr, host_len: u64, port: u32, &out_handle: ptr, &out_bound_port: ptr) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, host_len: u64, port: u32, out_handle: ptr, out_bound_port: ptr) -> i32
 @extern sa_std_net_tcp_accept(listener: u64, &out_handle: ptr) -> i32
 @extern sa_std_tls_server_ctx_create(&cert_path: ptr, cert_path_len: u64, &key_path: ptr, key_path_len: u64, &out_ctx: ptr) -> i32
 @extern sa_std_tls_server_ctx_require_client_cert(ctx: u64, &ca_path: ptr, ca_path_len: u64) -> i32
@@ -59483,7 +59483,7 @@ L_N:
 |}) 0 "ok\n";
   (* stub_f_net_listen pin replaced by the net segment-one
      core mirror: listen now binds for real *)
-  run_case "stub_f_net_listen" (prelude ^ {|@extern sa_std_net_tcp_listen(&host: ptr, host_len: u64, port: u32, &out_handle: ptr, &out_bound_port: ptr) -> i32
+  run_case "stub_f_net_listen" (prelude ^ {|@extern sa_std_net_tcp_listen(host: ptr, host_len: u64, port: u32, out_handle: ptr, out_bound_port: ptr) -> i32
 @const HOST = utf8:"127.0.0.1"
 @main() -> i32:
 L_E:
