@@ -198,7 +198,17 @@ owning dst 的 release）重命名生产者 dst 并删拷贝，自拷贝/
 provenance/status 语义。合成例体积 -8/-8/-12B、examples
 总 -24B、语料抽样不变；perf 进程内 ABAB 与 A/A 噪声内持平
 （V8 已合并 get/set），普查仍 1942/1942。详见
-RESULT-WASM-UNIT23.md。
+RESULT-WASM-UNIT23.md。单元 24 与 js 差分复跑（sunny-js
+aefe310e）：一致 1865→1898（js 宿主面长齐 +33），js_wrong
+23 逐例未变，wasm_wrong 仍 0，普查仍 1942/1942。详见
+RESULT-WASM-UNIT24.md。单元 25 宿主启动再优化：复测宿主
+开销仅 ~1.6ms，wasm_run.mjs 自身 parse 0.75ms 占半；unit6
+宿主面（fmt/chan/sync/multipart 等 ~20KB）拆
+tools/wasm_host_ext.mjs 与 net 宿主同法懒加载（名字前缀
+路由、另一文件兜底），核心 30354→10638B、parse
+0.75→0.26ms，hello ABAB -0.8ms；census/diff/bench spawn
+带 NODE_COMPILE_CACHE 再 -1.0ms。普查仍 1942/1942。详见
+RESULT-WASM-UNIT25.md。
 
 ```bash
 dune build -j 2

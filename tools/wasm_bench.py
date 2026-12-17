@@ -31,7 +31,10 @@ SA = os.path.join(ROOT, "_build/default/bin/main.exe")
 HOST = os.path.join(ROOT, "tools/wasm_run.mjs")
 CORPUS = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/workspace/sci-corpus")
 REPS = int(sys.argv[2]) if len(sys.argv) > 2 else 9
-ENV = dict(os.environ, SA_STD_PATH=os.path.join(CORPUS, "sa_std"))
+ENV = dict(os.environ, SA_STD_PATH=os.path.join(CORPUS, "sa_std"),
+           # unit 25: V8 compile cache for the node host scripts
+           NODE_COMPILE_CACHE=os.path.join(
+               tempfile.gettempdir(), "wasm_node_ccache"))
 TMP = tempfile.mkdtemp(prefix="wasm_bench_")
 
 
