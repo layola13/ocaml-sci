@@ -24051,9 +24051,11 @@ let test_emit_c () =
      (rsa jwk, x509 cn pins below) expanded into core under
      muse 60335 and now pins interpreter values (r=0 out_len=31;
      r=1 out_len untouched, sum 78); the AES-GCM pin likewise
-     expanded (order 2, r=0 out_len=16, sum 16).  Inventory and expansion
+     expanded (order 2, r=0 out_len=16, sum 16); the ECDSA pin
+     likewise expanded (order 4, zero pk off-curve r=1,
+     out_valid cleared, sum 1).  Inventory and expansion
      order in RESULT-ruili-c-stub-b-20261217.md. *)
-  run_case "stub_b_ecdsa_verify" (prelude ^ {|@extern sa_ecdsa_p256_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32
+  run_case "core_ecdsa_pin" (prelude ^ {|@extern sa_ecdsa_p256_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32
 @const PK = utf8:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 @const SIG = utf8:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 @const MSG = utf8:"hi"
@@ -24064,7 +24066,7 @@ L_E:
     r = call @sa_ecdsa_p256_verify(&PK, &MSG, 2, &SIG, &slot)
     v = load slot+0 as u64
     s = add r, v
-    ok = eq s, 76
+    ok = eq s, 1
     !r
     !v
     !s
@@ -28267,6 +28269,482 @@ L_E:
     !buf
     !neg
     done = eq cnt, 33
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* B-class ECDSA P-256 expansion (muse 60335, order 4): the
+     three sa_ecdsa_p256_* names mirror lib/interp.ml in core over
+     the generic 8x32-limb field core (sa_cx_fe_*, shared with the
+     Ed25519 order) plus SHA-256/HMAC for RFC 6979 deterministic
+     sign.  Sources hand-verified against the interpreter (sa run
+     ok) before landing here; sign vector is RFC 6979 P-256
+     "sample" plus priv=1/n-1 cross-checked with a reference
+     implementation.  Plain ptr params (not &ptr) so the probes
+     can pass null for the guard paths. *)
+  run_case "core_ecdsa_sign" (prelude ^ {|@const PRIV = hex:\xc9\xaf\xa9\xd8\x45\xba\x75\x16\x6b\x5c\x21\x57\x67\xb1\xd6\x93\x4e\x50\xc3\xdb\x36\xe8\x9b\x12\x7b\x8a\x62\x2b\x12\x0f\x67\x21
+@const PRIV1 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01
+@const PRIVNM1 = hex:\xff\xff\xff\xff\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xbc\xe6\xfa\xad\xa7\x17\x9e\x84\xf3\xb9\xca\xc2\xfc\x63\x25\x50
+@const PRIVN = hex:\xff\xff\xff\xff\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xbc\xe6\xfa\xad\xa7\x17\x9e\x84\xf3\xb9\xca\xc2\xfc\x63\x25\x51
+@const PRIV0 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const SAMPLE = utf8:"sample"
+@const HELLO = utf8:"hello"
+@const EMPTY = utf8:""
+@extern sa_ecdsa_p256_sign(priv: ptr, msg: ptr, msg_len: u64, out_sig: ptr) -> i32
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    out = alloc 64
+    buf = alloc 64
+    neg = sub 0, 1
+    r = call @sa_ecdsa_p256_sign(&PRIV, &SAMPLE, 6, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 239)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 212)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 22)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 32, 247)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 168)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_sign(&PRIV, &SAMPLE, 6, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 239)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 168)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_sign(&PRIV1, &HELLO, 5, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 254)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 135)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 32, 68)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 85)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_sign(&PRIV1, &EMPTY, 0, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 14)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 60)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_sign(&PRIV1, 0, 0, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 14)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_sign(&PRIVNM1, &HELLO, 5, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 63, 77)
+    cnt = add cnt, c
+    !c
+    store out+0, 77 as u8
+    r = call @sa_ecdsa_p256_sign(&PRIV0, &HELLO, 5, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store out+0, 77 as u8
+    r = call @sa_ecdsa_p256_sign(&PRIVN, &HELLO, 5, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store out+0, 77 as u8
+    r = call @sa_ecdsa_p256_sign(0, &HELLO, 5, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store out+0, 77 as u8
+    r = call @sa_ecdsa_p256_sign(&PRIV, &HELLO, neg, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store out+0, 77 as u8
+    r = call @sa_ecdsa_p256_sign(&PRIV, 0, 5, &out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_p256_sign(&PRIV, &HELLO, 5, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    memcpy buf, &PRIV1, 32
+    r = call @sa_ecdsa_p256_sign(&buf, &HELLO, 5, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 254)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 63, 85)
+    cnt = add cnt, c
+    !c
+    !neg
+    !out
+    !buf
+    done = eq cnt, 36
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_ecdsa_verify" (prelude ^ {|@const PK = hex:\x60\xfe\xd4\xba\x25\x5a\x9d\x31\xc9\x61\xeb\x74\xc6\x35\x6d\x68\xc0\x49\xb8\x92\x3b\x61\xfa\x6c\xe6\x69\x62\x2e\x60\xf2\x9f\xb6\x79\x03\xfe\x10\x08\xb8\xbc\x99\xa4\x1a\xe9\xe9\x56\x28\xbc\x64\xf2\xf1\xb2\x0c\x2d\x7e\x9f\x51\x77\xa3\xc2\x94\xd4\x46\x22\x99
+@const SIG = hex:\xef\xd4\x8b\x2a\xac\xb6\xa8\xfd\x11\x40\xdd\x9c\xd4\x5e\x81\xd6\x9d\x2c\x87\x7b\x56\xaa\xf9\x91\xc3\x4d\x0e\xa8\x4e\xaf\x37\x16\xf7\xcb\x1c\x94\x2d\x65\x7c\x41\xd4\x36\xc7\xa1\xb6\xe2\x9f\x65\xf3\xe9\x00\xdb\xb9\xaf\xf4\x06\x4d\xc4\xab\x2f\x84\x3a\xcd\xa8
+@const PKG = hex:\x6b\x17\xd1\xf2\xe1\x2c\x42\x47\xf8\xbc\xe6\xe5\x63\xa4\x40\xf2\x77\x03\x7d\x81\x2d\xeb\x33\xa0\xf4\xa1\x39\x45\xd8\x98\xc2\x96\x4f\xe3\x42\xe2\xfe\x1a\x7f\x9b\x8e\xe7\xeb\x4a\x7c\x0f\x9e\x16\x2b\xce\x33\x57\x6b\x31\x5e\xce\xcb\xb6\x40\x68\x37\xbf\x51\xf5
+@const DIGEST = hex:\xaf\x2b\xdb\xe1\xaa\x9b\x6e\xc1\xe2\xad\xe1\xd6\x94\xf4\x1f\xc7\x1a\x83\x1d\x02\x68\xe9\x89\x15\x62\x11\x3d\x8a\x62\xad\xd1\xbf
+@const SIG0R = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xf7\xcb\x1c\x94\x2d\x65\x7c\x41\xd4\x36\xc7\xa1\xb6\xe2\x9f\x65\xf3\xe9\x00\xdb\xb9\xaf\xf4\x06\x4d\xc4\xab\x2f\x84\x3a\xcd\xa8
+@const SIG0S = hex:\xef\xd4\x8b\x2a\xac\xb6\xa8\xfd\x11\x40\xdd\x9c\xd4\x5e\x81\xd6\x9d\x2c\x87\x7b\x56\xaa\xf9\x91\xc3\x4d\x0e\xa8\x4e\xaf\x37\x16\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const SIGNR = hex:\xff\xff\xff\xff\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xbc\xe6\xfa\xad\xa7\x17\x9e\x84\xf3\xb9\xca\xc2\xfc\x63\x25\x51\xf7\xcb\x1c\x94\x2d\x65\x7c\x41\xd4\x36\xc7\xa1\xb6\xe2\x9f\x65\xf3\xe9\x00\xdb\xb9\xaf\xf4\x06\x4d\xc4\xab\x2f\x84\x3a\xcd\xa8
+@const SIGNS = hex:\xef\xd4\x8b\x2a\xac\xb6\xa8\xfd\x11\x40\xdd\x9c\xd4\x5e\x81\xd6\x9d\x2c\x87\x7b\x56\xaa\xf9\x91\xc3\x4d\x0e\xa8\x4e\xaf\x37\x16\xff\xff\xff\xff\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xbc\xe6\xfa\xad\xa7\x17\x9e\x84\xf3\xb9\xca\xc2\xfc\x63\x25\x51
+@const PKZERO = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const PKXP = hex:\xff\xff\xff\xff\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x4f\xe3\x42\xe2\xfe\x1a\x7f\x9b\x8e\xe7\xeb\x4a\x7c\x0f\x9e\x16\x2b\xce\x33\x57\x6b\x31\x5e\xce\xcb\xb6\x40\x68\x37\xbf\x51\xf5
+@const PKYP = hex:\x6b\x17\xd1\xf2\xe1\x2c\x42\x47\xf8\xbc\xe6\xe5\x63\xa4\x40\xf2\x77\x03\x7d\x81\x2d\xeb\x33\xa0\xf4\xa1\x39\x45\xd8\x98\xc2\x96\xff\xff\xff\xff\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff
+@const SAMPLE = utf8:"sample"
+@const HELLO = utf8:"hello"
+@extern sa_ecdsa_p256_verify(pk: ptr, msg: ptr, msg_len: u64, sig: ptr, out_valid: ptr) -> i32
+@extern sa_ecdsa_p256_verify_prehashed(pk: ptr, digest: ptr, sig: ptr, out_valid: ptr) -> i32
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    valid = alloc 8
+    buf = alloc 64
+    neg = sub 0, 1
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PK, &SAMPLE, 6, &SIG, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PK, 0, 0, &SIG, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify_prehashed(&PK, &DIGEST, &SIG, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    memcpy buf, &SIG, 64
+    q = add buf, 40
+    tv = load q+0 as u8
+    tv2 = xor tv, 1
+    store q+0, tv2 as u8
+    !q
+    !tv
+    !tv2
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PK, &SAMPLE, 6, &buf, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PK, &HELLO, 5, &SIG, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PKG, &SAMPLE, 6, &SIG, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PK, &SAMPLE, 6, &SIG0R, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PK, &SAMPLE, 6, &SIG0S, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PK, &SAMPLE, 6, &SIGNR, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PK, &SAMPLE, 6, &SIGNS, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PKZERO, &SAMPLE, 6, &SIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PKXP, &SAMPLE, 6, &SIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PKYP, &SAMPLE, 6, &SIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(0, &SAMPLE, 6, &SIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PK, &SAMPLE, 6, 0, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PK, &SAMPLE, neg, &SIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify(&PK, 0, 6, &SIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_p256_verify(&PK, &SAMPLE, 6, &SIG, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify_prehashed(&PK, 0, &SIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify_prehashed(0, &DIGEST, &SIG, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify_prehashed(&PK, &DIGEST, 0, &valid)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_p256_verify_prehashed(&PK, &DIGEST, &SIG, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    memcpy buf, &DIGEST, 32
+    q = add buf, 0
+    tv = load q+0 as u8
+    tv2 = xor tv, 1
+    store q+0, tv2 as u8
+    !q
+    !tv
+    !tv2
+    store valid+0, 77 as u64
+    r = call @sa_ecdsa_p256_verify_prehashed(&PK, &buf, &SIG, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !neg
+    !valid
+    !buf
+    done = eq cnt, 44
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
