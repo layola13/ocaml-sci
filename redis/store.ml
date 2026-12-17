@@ -56,6 +56,50 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
                | [] -> 0
                | k::restks -> List.length (List.filter (fun v -> List.for_all (fun k2 -> List.mem v (members k2)) restks) (members k)) in
              Resp.Int (Int64.of_int (if lim>0 && card>lim then lim else card))))
+ | "SRANDMEMBER"::_, _::k::rest ->
+   (match rest with
+    | [] ->
+      (match Hashtbl.find_opt sets k with
+       | Some h -> let ms=Hashtbl.fold (fun v () a->v::a) h [] in (match ms with []->Resp.Bulk None|_->Resp.Bulk (Some (List.nth ms (Random.int (List.length ms)))))
+       | None -> if exists k then Resp.Error wrong else Resp.Bulk None)
+    | [cs] ->
+      (match (try Some (int_of_string cs) with _->None) with
+       | None -> Resp.Error "ERR value is not an integer or out of range"
+       | Some cnt ->
+         (match Hashtbl.find_opt sets k with
+          | None -> if exists k then Resp.Error wrong else Resp.Array (Some [])
+          | Some h ->
+            let ms=Hashtbl.fold (fun v () a->v::a) h [] in
+            let n=List.length ms in
+            if cnt>=0 then
+              let shuffled=List.map (fun v->(Random.bits (),v)) ms |> List.sort compare |> List.map snd in
+              let rec take i=function []->[]|x::r->if i<=0 then [] else x::take (i-1) r in
+              Resp.Array (Some (List.map (fun v->Resp.Bulk (Some v)) (take (min cnt n) shuffled)))
+            else if n=0 then Resp.Array (Some [])
+            else Resp.Array (Some (List.init (-cnt) (fun _->Resp.Bulk (Some (List.nth ms (Random.int n))))))))
+    | _ -> Resp.Error "ERR syntax error")
+ | "SPOP"::_, _::k::rest ->
+   (match rest with
+    | [] ->
+      (match Hashtbl.find_opt sets k with
+       | Some h -> let ms=Hashtbl.fold (fun v () a->v::a) h [] in (match ms with []->remove_all k; Resp.Bulk None|_->let v=List.nth ms (Random.int (List.length ms)) in Hashtbl.remove h v; if Hashtbl.length h=0 then remove_all k; Resp.Bulk (Some v))
+       | None -> if exists k then Resp.Error wrong else Resp.Bulk None)
+    | [cs] ->
+      (match (try Some (int_of_string cs) with _->None) with
+       | None -> Resp.Error "ERR value is not an integer or out of range"
+       | Some cnt when cnt<0 -> Resp.Error "ERR value is out of range, must be positive"
+       | Some cnt ->
+         (match Hashtbl.find_opt sets k with
+          | None -> if exists k then Resp.Error wrong else Resp.Array (Some [])
+          | Some h ->
+            let ms=Hashtbl.fold (fun v () a->v::a) h [] in
+            let shuffled=List.map (fun v->(Random.bits (),v)) ms |> List.sort compare |> List.map snd in
+            let rec take i=function []->[]|x::r->if i<=0 then [] else x::take (i-1) r in
+            let popped=take (min cnt (List.length ms)) shuffled in
+            List.iter (fun v->Hashtbl.remove h v) popped;
+            if Hashtbl.length h=0 then remove_all k;
+            Resp.Array (Some (List.map (fun v->Resp.Bulk (Some v)) popped))))
+    | _ -> Resp.Error "ERR syntax error")
  | "ZADD"::_, _::k::sc::m::_ -> let h=match Hashtbl.find_opt zsets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace zsets k h;h in let isnew=not(Hashtbl.mem h m) in Hashtbl.replace h m (float_of_string sc); Resp.Int (if isnew then 1L else 0L)
  | "ZSCORE"::_, _::k::m::_ -> Resp.Bulk (match Hashtbl.find_opt zsets k with Some h->(match Hashtbl.find_opt h m with Some f->Some (Printf.sprintf "%g" f)|None->None)|None->None)
  | "ZREM"::_, _::k::ms -> Resp.Int (Int64.of_int (match Hashtbl.find_opt zsets k with Some h->let n=List.fold_left (fun a m->if Hashtbl.mem h m then (Hashtbl.remove h m;a+1) else a) 0 ms in if Hashtbl.length h=0 then remove_all k; n|None->0))
