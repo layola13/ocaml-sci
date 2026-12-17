@@ -1,4 +1,4 @@
-# WASM 后端（xiaohuoche-wasm 分支，单元 1）
+# WASM 后端（xiaohuoche-wasm 分支，单元 1-2）
 
 `sa build-wasm prog.sa -o prog.wasm` 直接把 SA IR 发射为
 WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
@@ -14,12 +14,19 @@ WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
 - 函数结果同此映射：i32/u32 等结果以 i64 返回（JS 侧 BigInt），
   void 无结果。`@main` 与 `@export` 函数导出，内存导出为 `memory`。
 - `@extern` 从 `env` 模块导入同名函数；指针/i64 跨界为 BigInt。
-  `tools/wasm_run.mjs` 是 Node 宿主示例（提供 `sa_print_bytes`）。
+  `tools/wasm_run.mjs` 是 Node 宿主：print 家族
+  （sa_print_bytes/sys_print/sa_std_println）、sa_time_unix_*/
+  instant_ns/sleep_*、sa_env_has/set_var/remove_var（interp
+  返回码）、sa_modstate_get/set_u64、sa_math_*（f64）；未提供
+  的 extern 调用时响亮抛错。fallible 导出返回 [status,payload]，
+  宿主退出码 = status 非零取 status 否则 payload。
 
 ## 内存与控制流
 
 - `@const` 字节放在 offset 1024 起的 active data segment
   （utf8/hex/struct/repeat；vtable 槽存被调函数 index 的 i64）。
+  文本字面量值（`"..."` 操作数）去重 intern 在 @const 之后同一
+  data segment 区，值为其地址（单元 2）。
 - `alloc`/`stack_alloc` 由可变 i64 heap global bump 分配，
   不足时 `memory.grow`；本单元 `release` 为 no-op（只分配不回收）。
 - 标签/跳转是任意 CFG，降为 dispatch loop（pc local + br_table
@@ -38,16 +45,15 @@ memset（memory.copy/fill）。
 
 ## 响亮报错（未覆盖，不静默误编译）
 
-- fallible `try`、native 逃逸、va_*、rdtsc、v128/ctsel op、
-  文本字面量值；
+- fallible `try`、native 逃逸、va_*、rdtsc、v128/ctsel op；
 - `@sys_exit` 调用（与 sci build-wasm 一致，报 UnsupportedSysExit）。
 
 ## 验证
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 9 项
-for e in hello fib vtable loop_mem; do
+./_build/default/test/test_wasm.exe          # 结构测试 12 项
+for e in hello fib vtable loop_mem host_text; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
 done

@@ -109,6 +109,28 @@ L_ENTRY:
     return 0
 |}
 
+let text_host =
+  {|
+@extern sa_std_println(&msg: ptr, len: u64) -> i64
+@extern sa_time_unix_ms() -> i64
+@main() -> i32:
+L_ENTRY:
+    msg = "text-lit"
+    r = call @sa_std_println(&msg, 8)
+    !msg
+    !r
+    now = call @sa_time_unix_ms()
+    ok = sgt now, 0
+    !now
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+
 let () =
   let h = emit hello in
   check "wasm hello magic" (has_magic h);
@@ -128,5 +150,10 @@ let () =
      check "wasm sys_exit rejected loudly" false
    with Emit_wasm.Emit_error msg ->
      check "wasm sys_exit rejected loudly" (contains msg "UnsupportedSysExit"));
+  let th = emit text_host in
+  check "wasm text literal interned" (contains th "text-lit");
+  check "wasm host externs imported"
+    (contains th "sa_std_println" && contains th "sa_time_unix_ms");
+  check "wasm text emit deterministic" (emit text_host = th);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

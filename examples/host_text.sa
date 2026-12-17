@@ -1,0 +1,39 @@
+// text literal + host extern surface probe (wasm unit 2)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_println(&msg: ptr, len: u64) -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_env_has(&key: ptr, len: u64) -> i64
+@extern sa_math_sqrt(x: f64) -> f64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PATH_KEY = utf8:"PATH"
+@main() -> i32:
+L_ENTRY:
+    msg = "text-lit"
+    r = call @sa_std_println(&msg, 8)
+    !msg
+    !r
+    now = call @sa_time_unix_ms()
+    t_ok = sgt now, 0
+    !now
+    has = call @sa_env_has(&PATH_KEY, 4)
+    e_ok = eq has, 0
+    !has
+    root = call @sa_math_sqrt(144.0)
+    m_ok = fcmp_eq root, 12.0
+    !root
+    ok1 = and t_ok, e_ok
+    !t_ok
+    !e_ok
+    ok = and ok1, m_ok
+    !ok1
+    !m_ok
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

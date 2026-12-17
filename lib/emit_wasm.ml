@@ -89,6 +89,8 @@ type layout = {
   func_index : (string, int) Hashtbl.t;
   sig_of : (string, func_sig) Hashtbl.t;
   const_addr : (string, int) Hashtbl.t;
+  text_addr : (string, int) Hashtbl.t;
+  texts : (int * string) list;
   heap_base : int;
   memory_pages : int;
   has_table : bool;
@@ -119,6 +121,43 @@ let const_bytes lay_index (c : const_decl) : string =
       Buffer.contents b
 
 let align_up n a = (n + a - 1) / a * a
+
+(* every Text_lit operand in the module, first-seen order *)
+let collect_texts (m : module_) : string list =
+  let seen = Hashtbl.create 16 in
+  let order = ref [] in
+  let add = function
+    | Text_lit t ->
+        if not (Hashtbl.mem seen t) then begin
+          Hashtbl.add seen t ();
+          order := t :: !order
+        end
+    | _ -> ()
+  in
+  let add_opt = function Some v -> add v | None -> () in
+  Array.iter
+    (fun inst ->
+       match inst.body with
+       | Alloc { size; _ } -> add size
+       | Store { value; _ } -> add value
+       | Atomic_store { value; _ } -> add value
+       | Cmpxchg { expected; new_value; _ } -> add expected; add new_value
+       | Atomic_rmw { value; _ } -> add value
+       | Assign { src; _ } -> add src
+       | Op { a; b; c; _ } -> add a; add_opt b; add_opt c
+       | Ptr_add { off; _ } -> add off
+       | Call { args; _ } -> List.iter (fun arg -> add arg.aval) args
+       | Call_indirect { fn; args; _ } ->
+           add fn; List.iter (fun arg -> add arg.aval) args
+       | Panic v -> add v
+       | Panic_msg { code; msg; len } -> add code; add_opt msg; add_opt len
+       | Return v -> add_opt v
+       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+           add dst; add src; add n
+       | Memset { dst; val_byte; n } -> add dst; add val_byte; add n
+       | _ -> ())
+    m.insts;
+  List.rev !order
 
 let build_layout (m : module_) : layout =
   let sig_of = Hashtbl.create 64 in
@@ -151,9 +190,20 @@ let build_layout (m : module_) : layout =
          cursor := !cursor + String.length (const_bytes func_index c)
        end)
     m.consts;
+  (* text literals interned after @const bytes, same data segments *)
+  let text_addr = Hashtbl.create 16 in
+  let texts = ref [] in
+  List.iter
+    (fun t ->
+       cursor := align_up !cursor 8;
+       Hashtbl.add text_addr t !cursor;
+       texts := (!cursor, t) :: !texts;
+       cursor := !cursor + String.length t)
+    (collect_texts m);
   let heap_base = align_up !cursor 16 in
   let memory_pages = max 1 ((heap_base + 65535) / 65536) in
-  { func_index; sig_of; const_addr; heap_base; memory_pages; has_table; defined; externs }
+  { func_index; sig_of; const_addr; text_addr; texts = List.rev !texts;
+    heap_base; memory_pages; has_table; defined; externs }
 
 (* ---------- per-function emission ---------- *)
 
@@ -231,7 +281,12 @@ let emit_value ctx b v =
            byte b 0x42;
            sleb b (Int64.of_int addr)
        | None -> error "wasm: unknown const &%s in @%s" cname ctx.sig_.fname)
-  | Text_lit t -> error "wasm: text literal value %S not supported yet in @%s" t ctx.sig_.fname
+  | Text_lit t ->
+      (match Hashtbl.find_opt ctx.lay.text_addr t with
+       | Some addr ->
+           byte b 0x42;
+           sleb b (Int64.of_int addr)
+       | None -> error "wasm: text literal not interned in @%s" ctx.sig_.fname)
 
 let emit_value_as ctx b v to_w =
   emit_value ctx b v;
@@ -1101,6 +1156,9 @@ let emit_wasm (m : module_) : string =
              if bytes = "" then None else Some (addr, bytes)
          | None -> None)
       m.consts
+    @ List.filter_map
+        (fun (addr, t) -> if t = "" then None else Some (addr, t))
+        lay.texts
   in
   if data_segs <> [] then begin
     let sec = Buffer.create 1024 in
