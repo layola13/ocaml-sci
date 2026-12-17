@@ -24050,7 +24050,8 @@ let test_emit_c () =
      77, sum 76; unicode i64 sentinel -1).  The DER family
      (rsa jwk, x509 cn pins below) expanded into core under
      muse 60335 and now pins interpreter values (r=0 out_len=31;
-     r=1 out_len untouched, sum 78).  Inventory and expansion
+     r=1 out_len untouched, sum 78); the AES-GCM pin likewise
+     expanded (order 2, r=0 out_len=16, sum 16).  Inventory and expansion
      order in RESULT-ruili-c-stub-b-20261217.md. *)
   run_case "stub_b_ecdsa_verify" (prelude ^ {|@extern sa_ecdsa_p256_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32
 @const PK = utf8:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
@@ -24127,7 +24128,7 @@ L_N:
     !ok
     return 1
 |}) 0 "ok\n";
-  run_case "stub_b_aes_gcm_encrypt" (prelude ^ {|@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+  run_case "core_aes_gcm_pin" (prelude ^ {|@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
 @const KEY = utf8:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 @const NONCE = utf8:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 @const EMPTY = utf8:""
@@ -24139,7 +24140,7 @@ L_E:
     r = call @sa_aes_gcm_encrypt(&KEY, 16, &NONCE, &EMPTY, 0, &EMPTY, 0, &out, 64, &slot)
     v = load slot+0 as u64
     s = add r, v
-    ok = eq s, 76
+    ok = eq s, 16
     !r
     !v
     !s
@@ -27180,6 +27181,637 @@ L_E:
     !olen
     !algo
     done = eq cnt, 43
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* B-class AES-GCM expansion (muse 60335, order 2): the two
+     sa_aes_gcm_* names mirror lib/interp.ml in core (AES-128/256,
+     12-byte nonce, out = ct||tag16, out_len written before the
+     cap/out/key-length checks, cap short returns 9, bad params 1,
+     tag mismatch 4 with out untouched).  Sources hand-verified
+     against the interpreter (sa run ok) before landing here;
+     vectors cross-checked with OpenSSL EVP (zero key/nonce empty
+     and 16B, AES-256 empty, McGrew-Viega case 4 with AAD, custom
+     AES-256/AAD/37B).  Plain ptr params (not &ptr) so the probes
+     can pass null for the guard paths. *)
+  run_case "core_aes_gcm_enc" (prelude ^ {|@const KEY128 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const KEY256 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const NONCE = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const PT16 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const KEYF = hex:\xfe\xff\xe9\x92\x86\x65\x73\x1c\x6d\x6a\x8f\x94\x67\x30\x83\x08
+@const NONCE2 = hex:\xca\xfe\xba\xbe\xfa\xce\xdb\xad\xde\xca\xf8\x88
+@const PT60 = hex:\xd9\x31\x32\x25\xf8\x84\x06\xe5\xa5\x59\x09\xc5\xaf\xf5\x26\x9a\x86\xa7\xa9\x53\x15\x34\xf7\xda\x2e\x4c\x30\x3d\x8a\x31\x8a\x72\x1c\x3c\x0c\x95\x95\x68\x09\x53\x2f\xcf\x0e\x24\x49\xa6\xb5\x25\xb1\x6a\xed\xf5\xaa\x0d\xe6\x57\xba\x63\x7b\x39
+@const AAD20 = hex:\xfe\xed\xfa\xce\xde\xad\xbe\xef\xfe\xed\xfa\xce\xde\xad\xbe\xef\xab\xad\xda\xd2
+@const KEYSEQ = hex:\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f
+@const NONCESEQ = hex:\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b
+@const PT37 = hex:\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24
+@const AADHD = utf8:"header-data"
+@const EMPTY = utf8:""
+@extern sa_aes_gcm_encrypt(key: ptr, key_len: u64, nonce: ptr, aad: ptr, aad_len: u64, pt: ptr, pt_len: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    out = alloc 128
+    slot = alloc 8
+    neg = sub 0, 1
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &EMPTY, 0, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 88)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 90)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &PT16, 16, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 16, 171)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 31, 223)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&KEY256, 32, &NONCE, &EMPTY, 0, &EMPTY, 0, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 139)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&KEYF, 16, &NONCE2, &AAD20, 20, &PT60, 60, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 76)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 66)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 59, 145)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 60, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 75, 71)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&KEYSEQ, 32, &NONCESEQ, &AADHD, 11, &PT37, 37, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 53)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 71)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 36, 139)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 37, 135)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 52, 148)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &PT16, 16, &out, 32, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &PT16, 16, &out, 31, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &EMPTY, 0, &out, neg, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_aes_gcm_encrypt(&KEY128, 15, &NONCE, &EMPTY, 0, &EMPTY, 0, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_aes_gcm_encrypt(&KEY128, 24, &NONCE, &EMPTY, 0, &EMPTY, 0, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_aes_gcm_encrypt(&KEY128, 0, &NONCE, &EMPTY, 0, &EMPTY, 0, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_aes_gcm_encrypt(0, 0, &NONCE, &EMPTY, 0, &EMPTY, 0, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_aes_gcm_encrypt(&KEY128, 15, &NONCE, &EMPTY, 0, &EMPTY, 0, &out, 8, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_encrypt(0, 16, &NONCE, &EMPTY, 0, &EMPTY, 0, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, 0, &EMPTY, 0, &EMPTY, 0, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, 0, 3, &EMPTY, 0, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &EMPTY, 0, 0, 3, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &EMPTY, neg, &EMPTY, 0, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &EMPTY, neg, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, 0, 0, 0, 0, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 88)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &EMPTY, 0, 0, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &EMPTY, 0, &out, 128, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    !neg
+    !out
+    !slot
+    done = eq cnt, 68
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_aes_gcm_dec" (prelude ^ {|@const KEY128 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const NONCE = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const CT2 = hex:\x03\x88\xda\xce\x60\xb6\xa3\x92\xf3\x28\xc2\xb9\x71\xb2\xfe\x78\xab\x6e\x47\xd4\x2c\xec\x13\xbd\xf5\x3a\x67\xb2\x12\x57\xbd\xdf
+@const CT5 = hex:\x47\x03\xd4\x18\xc1\xe0\xc4\x1c\x85\x48\x9d\x80\xbd\xe4\x76\x62\x93\xc7\x95\x27\xe4\x6e\x49\x6b\x20\x7e\xff\x9e\x01\x74\x1e\xad\x21\x31\x8c\xdf\x8b\x87\x17\x61\x11\x62\xe5\x3e\x24\xd5\x59\x9a\x14\xd5\xbb\x8b\x94
+@const CT4 = hex:\x42\x83\x1e\xc2\x21\x77\x74\x24\x4b\x72\x21\xb7\x84\xd0\xd4\x9c\xe3\xaa\x21\x2f\x2c\x02\xa4\xe0\x35\xc1\x7e\x23\x29\xac\xa1\x2e\x21\xd5\x14\xb2\x54\x66\x93\x1c\x7d\x8f\x6a\x5a\xac\x84\xaa\x05\x1b\xa3\x0b\x39\x6a\x0a\xac\x97\x3d\x58\xe0\x91\x5b\xc9\x4f\xbc\x32\x21\xa5\xdb\x94\xfa\xe9\x5a\xe7\x12\x1a\x47
+@const TAG1 = hex:\x58\xe2\xfc\xce\xfa\x7e\x30\x61\x36\x7f\x1d\x57\xa4\xe7\x45\x5a
+@const BADTAG = hex:\x03\x88\xda\xce\x60\xb6\xa3\x92\xf3\x28\xc2\xb9\x71\xb2\xfe\x78\xab\x6e\x47\xd4\x2c\xec\x13\xbd\xf5\x3a\x67\xb2\x12\x57\xbd\xde
+@const BADCT = hex:\x02\x88\xda\xce\x60\xb6\xa3\x92\xf3\x28\xc2\xb9\x71\xb2\xfe\x78\xab\x6e\x47\xd4\x2c\xec\x13\xbd\xf5\x3a\x67\xb2\x12\x57\xbd\xdf
+@const KEYF = hex:\xfe\xff\xe9\x92\x86\x65\x73\x1c\x6d\x6a\x8f\x94\x67\x30\x83\x08
+@const NONCE2 = hex:\xca\xfe\xba\xbe\xfa\xce\xdb\xad\xde\xca\xf8\x88
+@const AAD20 = hex:\xfe\xed\xfa\xce\xde\xad\xbe\xef\xfe\xed\xfa\xce\xde\xad\xbe\xef\xab\xad\xda\xd2
+@const KEYSEQ = hex:\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f
+@const NONCESEQ = hex:\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b
+@const AADHD = utf8:"header-data"
+@const EMPTY = utf8:""
+@extern sa_aes_gcm_decrypt(key: ptr, key_len: u64, nonce: ptr, aad: ptr, aad_len: u64, ct: ptr, ct_len: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    out = alloc 128
+    slot = alloc 8
+    neg = sub 0, 1
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &CT2, 32, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_decrypt(&KEYSEQ, 32, &NONCESEQ, &AADHD, 11, &CT5, 53, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 37)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 36, 36)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_decrypt(&KEYF, 16, &NONCE2, &AAD20, 20, &CT4, 76, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 217)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 59, 57)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &TAG1, 16, &out, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    store out+15, 78 as u8
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &BADTAG, 32, &out, 128, &slot)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 78)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    store out+15, 78 as u8
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &BADCT, 32, &out, 128, &slot)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 78)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    store out+15, 78 as u8
+    r = call @sa_aes_gcm_decrypt(&KEYSEQ, 32, &NONCESEQ, &EMPTY, 0, &CT5, 53, &out, 128, &slot)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 78)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 37)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &CT2, 15, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &CT2, 0, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &CT2, 32, &out, 15, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &CT2, 32, &out, 16, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &TAG1, 16, &out, neg, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_aes_gcm_decrypt(&KEY128, 15, &NONCE, &EMPTY, 0, &CT2, 32, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &CT2, 32, 0, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, 0, &EMPTY, 0, &CT2, 32, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &EMPTY, 0, 0, 32, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_decrypt(0, 16, &NONCE, &EMPTY, 0, &CT2, 32, &out, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store out+0, 77 as u8
+    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &EMPTY, 0, &CT2, 32, &out, 128, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 77)
+    cnt = add cnt, c
+    !c
+    !neg
+    !out
+    !slot
+    done = eq cnt, 52
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
