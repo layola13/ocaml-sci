@@ -66119,6 +66119,7 @@ L_E:
     store cell+0, 0 as i64
     store cell2+0, 10 as i64
     store zcell+0, 0 as i64
+    zp = 0
     vt = &W_VT
     fncell = load vt+0 as ptr
     raw = *fncell
@@ -66156,7 +66157,7 @@ L_E:
     !c
     !v
     store slot+0, 777 as i64
-    st = call @sa_task_spawn(*zcell, cell, &slot)
+    st = call @sa_task_spawn(*zp, cell, &slot)
     c = call @chk(st, 2)
     cnt = add cnt, c
     !c
@@ -66398,7 +66399,7 @@ L_E:
     cnt = add cnt, c
     !c
     !v
-    st = call @sa_coop_run_main(*zcell, cell)
+    st = call @sa_coop_run_main(*zp, cell)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
@@ -66454,7 +66455,7 @@ L_E:
     cnt = add cnt, c
     !c
     !st
-    ph2 = call @pthread_spawn(*zcell, *cell2)
+    ph2 = call @pthread_spawn(*zp, *cell2)
     c = call @chk(ph2, 100005)
     cnt = add cnt, c
     !c
@@ -66483,7 +66484,7 @@ L_E:
     cnt = add cnt, c
     !c
     !v
-    st = call @pthread_spawn_detached(*zcell, cell)
+    st = call @pthread_spawn_detached(*zp, cell)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
@@ -66636,6 +66637,7 @@ L_E:
     slots = alloc 32
     store cell+0, 0 as i64
     store zcell+0, 0 as i64
+    zp = 0
     vt = &W_VT
     fncell = load vt+0 as ptr
     raw = *fncell
@@ -67572,7 +67574,7 @@ L_E:
     c = call @chk(oc2, 100008)
     cnt = add cnt, c
     !c
-    st = call @sa_sync_once_do(oc2, *zcell, cell)
+    st = call @sa_sync_once_do(oc2, *zp, cell)
     c = call @chk(st, 2)
     cnt = add cnt, c
     !c
