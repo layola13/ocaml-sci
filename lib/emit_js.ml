@@ -249,7 +249,20 @@
      interpreter's stored-block encoding, while decode is a
      superset that also eats those stored streams -- but it
      verifies CRC/Adler/NLEN and rejects gzip trailing junk
-     where the interpreter ignores them),
+     where the interpreter ignores them), the crypto small
+     surface ([sa_md5]/[sa_sha1]/[sa_sha256]/[sa_sha384]/
+     [sa_sha512], [sa_hmac_sha1]/[sa_hmac_sha256]/
+     [sa_hmac_sha512] plus the [_hex] forms,
+     [sa_pbkdf2_hmac_sha256], [sa_hkdf_sha256],
+     [sa_crypto_random_bytes], [sa_crypto_timing_safe_equal],
+     [sa_base64url_encode]/[sa_base64url_decode]; node crypto
+     for hash/hmac/kdf/random, base64url hand-ported;
+     null/negative-length/cap error codes and check order
+     mirror the interpreter, incl. negative digest lengths
+     hashing the empty input, hex cap overflow as 9 with the
+     needed length stored, base64url unsigned cap compare,
+     trailing [=] stripping and valid-prefix writes on a bad
+     decode group, random failure as 6),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -8496,6 +8509,215 @@ function __comp_decode(fmt, ptr, len, out) {
   __store(Math.trunc(out), "u64", h);
   return 0;
 }
+let __crypto = undefined;
+function __node_crypto() {
+  if (__crypto !== undefined) return __crypto;
+  __crypto = null;
+  try {
+    if (typeof process !== "undefined" && process.getBuiltinModule)
+      __crypto = process.getBuiltinModule("node:crypto");
+    else if (typeof require !== "undefined") __crypto = require("node:crypto");
+  } catch (e) { __crypto = null; }
+  return __crypto;
+}
+function __crypto_bytes(ptr, len) {
+  len = Math.trunc(len);
+  if (len <= 0) return new Uint8Array(0);
+  if (Math.trunc(ptr) === 0) throw new Error("sa-js: null data pointer");
+  return __bytes(ptr, len);
+}
+function __crypto_write(ptr, bytes) {
+  __mem.set(bytes, Math.trunc(ptr));
+}
+function __digest(algo, ptr, len, out) {
+  len = Math.trunc(len);
+  if (Math.trunc(out) === 0) return 1;
+  if (len > 0 && Math.trunc(ptr) === 0) return 1;
+  const crypto = __node_crypto();
+  if (!crypto) throw new Error("sa-js: sa_" + algo + " needs node crypto");
+  try {
+    const d = crypto.createHash(algo).update(__crypto_bytes(ptr, len)).digest();
+    __crypto_write(out, d);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __hmac(algo, kptr, klen, mptr, mlen, out) {
+  klen = Math.trunc(klen); mlen = Math.trunc(mlen);
+  if (Math.trunc(out) === 0) return 1;
+  if ((klen > 0 && Math.trunc(kptr) === 0)
+      || (mlen > 0 && Math.trunc(mptr) === 0)) return 1;
+  const crypto = __node_crypto();
+  if (!crypto) throw new Error("sa-js: sa_hmac_" + algo + " needs node crypto");
+  try {
+    const d = crypto.createHmac(algo, __crypto_bytes(kptr, klen))
+      .update(__crypto_bytes(mptr, mlen)).digest();
+    __crypto_write(out, d);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __hmac_hex(algo, need, kptr, klen, mptr, mlen, out, cap, outlen) {
+  klen = Math.trunc(klen); mlen = Math.trunc(mlen); cap = Math.trunc(cap);
+  if (Math.trunc(outlen) === 0) return 1;
+  __store(Math.trunc(outlen), "u64", need);
+  if (cap < need) return 9;
+  if ((klen > 0 && Math.trunc(kptr) === 0)
+      || (mlen > 0 && Math.trunc(mptr) === 0)
+      || Math.trunc(out) === 0) return 1;
+  const crypto = __node_crypto();
+  if (!crypto)
+    throw new Error("sa-js: sa_hmac_" + algo + "_hex needs node crypto");
+  try {
+    const hex = crypto.createHmac(algo, __crypto_bytes(kptr, klen))
+      .update(__crypto_bytes(mptr, mlen)).digest("hex");
+    __crypto_write(out, __encoder.encode(hex));
+    return 0;
+  } catch (e) { return 1; }
+}
+function __pbkdf2(pptr, plen, sptr, slen, iterations, out, outlen) {
+  plen = Math.trunc(plen); slen = Math.trunc(slen);
+  iterations = Math.trunc(iterations); outlen = Math.trunc(outlen);
+  if (iterations < 1 || outlen < 0) return 1;
+  if (outlen > 0 && Math.trunc(out) === 0) return 1;
+  if ((plen > 0 && Math.trunc(pptr) === 0)
+      || (slen > 0 && Math.trunc(sptr) === 0)) return 1;
+  const crypto = __node_crypto();
+  if (!crypto) throw new Error("sa-js: sa_pbkdf2_hmac_sha256 needs node crypto");
+  try {
+    const pw = __crypto_bytes(pptr, plen);
+    const salt = __crypto_bytes(sptr, slen);
+    if (outlen > 0)
+      __crypto_write(out,
+        crypto.pbkdf2Sync(pw, salt, iterations, outlen, "sha256"));
+    return 0;
+  } catch (e) { return 1; }
+}
+function __hkdf(sptr, slen, iptr, ilen, fptr, flen, out, outlen) {
+  slen = Math.trunc(slen); ilen = Math.trunc(ilen);
+  flen = Math.trunc(flen); outlen = Math.trunc(outlen);
+  if (outlen < 0 || outlen > 255 * 32) return 1;
+  if (outlen > 0 && Math.trunc(out) === 0) return 1;
+  if ((slen > 0 && Math.trunc(sptr) === 0)
+      || (ilen > 0 && Math.trunc(iptr) === 0)
+      || (flen > 0 && Math.trunc(fptr) === 0)) return 1;
+  const crypto = __node_crypto();
+  if (!crypto) throw new Error("sa-js: sa_hkdf_sha256 needs node crypto");
+  try {
+    const salt = __crypto_bytes(sptr, slen);
+    const ikm = __crypto_bytes(iptr, ilen);
+    const info = __crypto_bytes(fptr, flen);
+    if (outlen > 0)
+      __crypto_write(out, new Uint8Array(
+        crypto.hkdfSync("sha256", ikm, salt, info, outlen)));
+    return 0;
+  } catch (e) { return 1; }
+}
+function __crypto_random(ptr, len) {
+  len = Math.trunc(len);
+  if (len === 0) return 0;
+  if (Math.trunc(ptr) === 0) return 1;
+  const crypto = __node_crypto();
+  if (!crypto)
+    throw new Error("sa-js: sa_crypto_random_bytes needs node crypto");
+  try {
+    __crypto_write(ptr, crypto.randomBytes(len));
+    return 0;
+  } catch (e) { return 6; }
+}
+function __timing_safe_equal(aptr, alen, bptr, blen, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(Math.trunc(out), "u32", 0);
+  alen = Math.trunc(alen); blen = Math.trunc(blen);
+  try {
+    const a = __crypto_bytes(aptr, alen);
+    const b = __crypto_bytes(bptr, blen);
+    if (alen === blen && a.length === b.length) {
+      let diff = 0;
+      for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+      if (diff === 0) __store(Math.trunc(out), "u32", 1);
+    }
+    return 0;
+  } catch (e) { return 1; }
+}
+const __b64url_tbl =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+function __b64url_encode(ptr, len, out, cap, outlen) {
+  len = Math.trunc(len);
+  if (len < 0 || (len > 0 && Math.trunc(ptr) === 0)) return 1;
+  if (Math.trunc(outlen) === 0) return 1;
+  try {
+    const data = __crypto_bytes(ptr, len);
+    let enc = "";
+    let i = 0;
+    while (i + 3 <= data.length) {
+      const b0 = data[i], b1 = data[i + 1], b2 = data[i + 2];
+      enc += __b64url_tbl[b0 >> 2]
+        + __b64url_tbl[((b0 & 3) << 4) | (b1 >> 4)]
+        + __b64url_tbl[((b1 & 15) << 2) | (b2 >> 6)]
+        + __b64url_tbl[b2 & 63];
+      i += 3;
+    }
+    const rem = data.length - i;
+    if (rem === 1) {
+      const b0 = data[i];
+      enc += __b64url_tbl[b0 >> 2] + __b64url_tbl[(b0 & 3) << 4];
+    } else if (rem === 2) {
+      const b0 = data[i], b1 = data[i + 1];
+      enc += __b64url_tbl[b0 >> 2]
+        + __b64url_tbl[((b0 & 3) << 4) | (b1 >> 4)]
+        + __b64url_tbl[(b1 & 15) << 2];
+    }
+    const encb = __encoder.encode(enc);
+    __store(Math.trunc(outlen), "u64", encb.length);
+    if (encb.length > __u(Math.trunc(cap))) return 9;
+    if (Math.trunc(out) === 0) return 1;
+    __crypto_write(out, encb);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __b64url_val(c) {
+  if (c >= 65 && c <= 90) return c - 65;
+  if (c >= 97 && c <= 122) return c - 71;
+  if (c >= 48 && c <= 57) return c + 4;
+  if (c === 45) return 62;
+  if (c === 95) return 63;
+  return -1;
+}
+function __b64url_decode(ptr, len, out, cap, outlen) {
+  len = Math.trunc(len);
+  if (len < 0 || (len > 0 && Math.trunc(ptr) === 0)) return 1;
+  try {
+    const raw = __crypto_bytes(ptr, len);
+    let n = raw.length;
+    while (n > 0 && raw[n - 1] === 61) n--;
+    if (Math.trunc(outlen) === 0) return 1;
+    if (n % 4 === 1) return 1;
+    const need = Math.floor(n / 4) * 3 + (n % 4 === 2 ? 1 : n % 4 === 3 ? 2 : 0);
+    __store(Math.trunc(outlen), "u64", need);
+    if (need > __u(Math.trunc(cap))) return 9;
+    if (Math.trunc(out) === 0) return 1;
+    const dec = [];
+    let bad = false;
+    let i = 0;
+    while (i < n && !bad) {
+      const take = Math.min(4, n - i);
+      const v = [];
+      for (let j = 0; j < take; j++) v.push(__b64url_val(raw[i + j]));
+      if (v.some((x) => x < 0)) bad = true;
+      else if (take === 4) {
+        dec.push((v[0] << 2) | (v[1] >> 4),
+                 ((v[1] & 15) << 4) | (v[2] >> 2),
+                 ((v[2] & 3) << 6) | v[3]);
+      } else if (take === 3) {
+        dec.push((v[0] << 2) | (v[1] >> 4), ((v[1] & 15) << 4) | (v[2] >> 2));
+      } else if (take === 2) {
+        dec.push((v[0] << 2) | (v[1] >> 4));
+      }
+      i += take;
+    }
+    __crypto_write(out, new Uint8Array(dec));
+    return bad ? 1 : 0;
+  } catch (e) { return 1; }
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -10202,6 +10424,47 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf
                 "(__comp_buffers.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+       | "sa_md5" | "sa_sha1" | "sa_sha256" | "sa_sha384" | "sa_sha512" ->
+           assign
+             (Printf.sprintf "__digest(%s, %s, %s, %s)"
+                (js_string (String.sub func 3 (String.length func - 3)))
+                (arg 0) (arg 1) (arg 2))
+       | "sa_hmac_sha1" | "sa_hmac_sha256" | "sa_hmac_sha512" ->
+           assign
+             (Printf.sprintf "__hmac(%s, %s, %s, %s, %s, %s)"
+                (js_string (String.sub func 8 (String.length func - 8)))
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_hmac_sha1_hex" | "sa_hmac_sha256_hex" ->
+           assign
+             (Printf.sprintf "__hmac_hex(%s, %d, %s, %s, %s, %s, %s, %s, %s)"
+                (js_string
+                   (if func = "sa_hmac_sha1_hex" then "sha1" else "sha256"))
+                (if func = "sa_hmac_sha1_hex" then 40 else 64)
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_pbkdf2_hmac_sha256" ->
+           assign
+             (Printf.sprintf "__pbkdf2(%s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_hkdf_sha256" ->
+           assign
+             (Printf.sprintf "__hkdf(%s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7))
+       | "sa_crypto_random_bytes" ->
+           assign
+             (Printf.sprintf "__crypto_random(%s, %s)" (arg 0) (arg 1))
+       | "sa_crypto_timing_safe_equal" ->
+           assign
+             (Printf.sprintf "__timing_safe_equal(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_base64url_encode" ->
+           assign
+             (Printf.sprintf "__b64url_encode(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_base64url_decode" ->
+           assign
+             (Printf.sprintf "__b64url_decode(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -10225,6 +10488,8 @@ let call_js ctx dst func args =
                     sa_json_stream_*, sa_regex_*, sa_toml_*, \
                     sa_yaml_*, sa_cookie_* value+jar layers, \
                     sa_std_multipart_*, sa_std_compress_*, \
+                    sa_md5/sa_sha*/sa_hmac_*/sa_pbkdf2_hmac_sha256/\
+                    sa_hkdf_sha256/sa_crypto_*/sa_base64url_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 

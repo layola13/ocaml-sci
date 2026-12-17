@@ -7980,6 +7980,764 @@ L_N:
     return 1
 |jscomp}
 
+(* crypto small surface: md5/sha1/sha256/sha384/sha512,
+   hmac (+hex), pbkdf2/hkdf, random (shape only: zero region
+   becomes nonzero, error codes exact), timing_safe_equal,
+   base64url encode/decode.  Known-answer vectors compare via
+   memcmp; null/negative-length/cap error codes and check
+   order mirror the interpreter (negative digest/hmac lengths
+   hash the empty input, hex cap is signed, base64url cap is
+   unsigned, bad decode group keeps the valid prefix). *)
+let crypto_src =
+  prog
+    {jscrypto|@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_md5(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_sha1(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_sha384(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_sha512(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_hmac_sha1(&key: ptr, key_len: u64, &msg: ptr, msg_len: u64, &out: ptr) -> i32
+@extern sa_hmac_sha256(&key: ptr, key_len: u64, &msg: ptr, msg_len: u64, &out: ptr) -> i32
+@extern sa_hmac_sha512(&key: ptr, key_len: u64, &msg: ptr, msg_len: u64, &out: ptr) -> i32
+@extern sa_hmac_sha1_hex(&key: ptr, key_len: u64, &msg: ptr, msg_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_hmac_sha256_hex(&key: ptr, key_len: u64, &msg: ptr, msg_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_pbkdf2_hmac_sha256(&pw: ptr, pw_len: u64, &salt: ptr, salt_len: u64, iterations: u32, &out: ptr, out_len: u64) -> i32
+@extern sa_hkdf_sha256(&salt: ptr, salt_len: u64, &ikm: ptr, ikm_len: u64, &info: ptr, info_len: u64, &out: ptr, out_len: u64) -> i32
+@extern sa_crypto_random_bytes(&out: ptr, len: u64) -> i32
+@extern sa_crypto_timing_safe_equal(&a: ptr, a_len: u64, &b: ptr, b_len: u64, &out: ptr) -> i32
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_base64url_decode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@const ABC = hex:\x61\x62\x63
+@const KEY = hex:\x6b\x65\x79
+@const MSG = hex:\x54\x68\x65\x20\x71\x75\x69\x63\x6b\x20\x62\x72\x6f\x77\x6e\x20\x66\x6f\x78\x20\x6a\x75\x6d\x70\x73\x20\x6f\x76\x65\x72\x20\x74\x68\x65\x20\x6c\x61\x7a\x79\x20\x64\x6f\x67
+@const ABD = hex:\x61\x62\x64
+@const AB = hex:\x61\x62
+@const D_MD5 = hex:\x90\x01\x50\x98\x3c\xd2\x4f\xb0\xd6\x96\x3f\x7d\x28\xe1\x7f\x72
+@const D_SHA1 = hex:\xa9\x99\x3e\x36\x47\x06\x81\x6a\xba\x3e\x25\x71\x78\x50\xc2\x6c\x9c\xd0\xd8\x9d
+@const D_SHA256 = hex:\xba\x78\x16\xbf\x8f\x01\xcf\xea\x41\x41\x40\xde\x5d\xae\x22\x23\xb0\x03\x61\xa3\x96\x17\x7a\x9c\xb4\x10\xff\x61\xf2\x00\x15\xad
+@const D_SHA384 = hex:\xcb\x00\x75\x3f\x45\xa3\x5e\x8b\xb5\xa0\x3d\x69\x9a\xc6\x50\x07\x27\x2c\x32\xab\x0e\xde\xd1\x63\x1a\x8b\x60\x5a\x43\xff\x5b\xed\x80\x86\x07\x2b\xa1\xe7\xcc\x23\x58\xba\xec\xa1\x34\xc8\x25\xa7
+@const D_SHA512 = hex:\xdd\xaf\x35\xa1\x93\x61\x7a\xba\xcc\x41\x73\x49\xae\x20\x41\x31\x12\xe6\xfa\x4e\x89\xa9\x7e\xa2\x0a\x9e\xee\xe6\x4b\x55\xd3\x9a\x21\x92\x99\x2a\x27\x4f\xc1\xa8\x36\xba\x3c\x23\xa3\xfe\xeb\xbd\x45\x4d\x44\x23\x64\x3c\xe8\x0e\x2a\x9a\xc9\x4f\xa5\x4c\xa4\x9f
+@const D_SHA256_EMPTY = hex:\xe3\xb0\xc4\x42\x98\xfc\x1c\x14\x9a\xfb\xf4\xc8\x99\x6f\xb9\x24\x27\xae\x41\xe4\x64\x9b\x93\x4c\xa4\x95\x99\x1b\x78\x52\xb8\x55
+@const H_SHA1 = hex:\xde\x7c\x9b\x85\xb8\xb7\x8a\xa6\xbc\x8a\x7a\x36\xf7\x0a\x90\x70\x1c\x9d\xb4\xd9
+@const H_SHA256 = hex:\xf7\xbc\x83\xf4\x30\x53\x84\x24\xb1\x32\x98\xe6\xaa\x6f\xb1\x43\xef\x4d\x59\xa1\x49\x46\x17\x59\x97\x47\x9d\xbc\x2d\x1a\x3c\xd8
+@const H_SHA512 = hex:\xb4\x2a\xf0\x90\x57\xba\xc1\xe2\xd4\x17\x08\xe4\x8a\x90\x2e\x09\xb5\xff\x7f\x12\xab\x42\x8a\x4f\xe8\x66\x53\xc7\x3d\xd2\x48\xfb\x82\xf9\x48\xa5\x49\xf7\xb7\x91\xa5\xb4\x19\x15\xee\x4d\x1e\xc3\x93\x53\x57\xe4\xe2\x31\x72\x50\xd0\x37\x2a\xfa\x2e\xbe\xeb\x3a
+@const H_SHA256_EMPTY = hex:\xb6\x13\x67\x9a\x08\x14\xd9\xec\x77\x2f\x95\xd7\x78\xc3\x5f\xc5\xff\x16\x97\xc4\x93\x71\x56\x53\xc6\xc7\x12\x14\x42\x92\xc5\xad
+@const HX_SHA1 = hex:\x64\x65\x37\x63\x39\x62\x38\x35\x62\x38\x62\x37\x38\x61\x61\x36\x62\x63\x38\x61\x37\x61\x33\x36\x66\x37\x30\x61\x39\x30\x37\x30\x31\x63\x39\x64\x62\x34\x64\x39
+@const HX_SHA256 = hex:\x66\x37\x62\x63\x38\x33\x66\x34\x33\x30\x35\x33\x38\x34\x32\x34\x62\x31\x33\x32\x39\x38\x65\x36\x61\x61\x36\x66\x62\x31\x34\x33\x65\x66\x34\x64\x35\x39\x61\x31\x34\x39\x34\x36\x31\x37\x35\x39\x39\x37\x34\x37\x39\x64\x62\x63\x32\x64\x31\x61\x33\x63\x64\x38
+@const PW = hex:\x70\x61\x73\x73\x77\x6f\x72\x64
+@const SALT = hex:\x73\x61\x6c\x74
+@const PBK = hex:\xc5\xe4\x78\xd5\x92\x88\xc8\x41\xaa\x53\x0d\xb6\x84\x5c\x4c\x8d\x96\x28\x93\xa0\x01\xce\x4e\x11\xa4\x96\x38\x73\xaa\x98\x13\x4a\xf7\xad\x98\xc1\xb4\x58\xce\x3f
+@const HK_SALT = hex:\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c
+@const HK_IKM = hex:\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b
+@const HK_INFO = hex:\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9
+@const HK_OUT = hex:\x3c\xb2\x5f\x25\xfa\xac\xd5\x7a\x90\x43\x4f\x64\xd0\x36\x2f\x2a\x2d\x2d\x0a\x90\xcf\x1a\x5a\x4c\x5d\xb0\x2d\x56\xec\xc4\xc5\xbf\x34\x00\x72\x08\xd5\xb8\x87\x18\x58\x65
+@const HK_OUT_NOSALT = hex:\xab\xba\xfb\x13\xf5\xc1\xbc\x48\x9d\x42\x03\x13\x58\x17\x95\x6d\xd5\x21\xb3\x9e\x3b\xd6\x1d\x1c\xc8\x5c\xef\x88\x4d\x1f\x8e\x2e\x2c\xa9\xc1\x9f\x23\xdf\x62\x0d\xd3\x94
+@const D1 = hex:\x68\x65\x6c\x6c\x6f\x3f
+@const E1 = hex:\x61\x47\x56\x73\x62\x47\x38\x5f
+@const E2 = hex:\x61\x47\x56\x73\x62\x47\x38\x5f\x3d\x3d\x3d\x3d
+@const E3 = hex:\x41\x3d\x3d\x3d
+@const E4 = hex:\x23\x23\x23\x23
+@const E5 = hex:\x61\x47\x56\x73\x23\x23\x23\x23
+@const HEL = hex:\x68\x65\x6c
+@const QQ = hex:\x51\x51
+@const QUE = hex:\x51\x55\x45
+@const AA = hex:\x41\x41
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@orsum(&p: ptr, n: i64) -> i64:
+L_E:
+    acc = 0 as i64
+    i = 0 as i64
+    jmp L_H
+L_H:
+    done = sge i, n
+    br done -> L_D, L_B
+L_B:
+    !done
+    q = ptr_add p, i
+    b = load q+0 as u8
+    !q
+    acc2 = or acc, b
+    !acc
+    !b
+    acc = acc2
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_H
+L_D:
+    !done
+    !i
+    !n
+    !p
+    return acc
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    buf = alloc 256
+    slot = alloc 8
+    np = 0 as ptr
+    v = call @sa_md5(&ABC, 3, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &D_MD5, 16)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_sha1(&ABC, 3, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &D_SHA1, 20)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_sha256(&ABC, 3, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &D_SHA256, 32)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_sha384(&ABC, 3, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &D_SHA384, 48)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_sha512(&ABC, 3, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &D_SHA512, 64)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_sha256(&np, 0, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &D_SHA256_EMPTY, 32)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_sha256(&ABC, -5, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &D_SHA256_EMPTY, 32)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_sha256(&np, 3, &buf)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_sha256(&ABC, 3, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha1(&KEY, 3, &MSG, 43, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &H_SHA1, 20)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha256(&KEY, 3, &MSG, 43, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &H_SHA256, 32)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha512(&KEY, 3, &MSG, 43, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &H_SHA512, 64)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha256(&np, 0, &np, 0, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &H_SHA256_EMPTY, 32)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha256(&KEY, -1, &MSG, -2, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &H_SHA256_EMPTY, 32)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha256(&np, 3, &MSG, 43, &buf)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha256(&KEY, 3, &np, 43, &buf)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha256(&KEY, 3, &MSG, 43, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha1_hex(&KEY, 3, &MSG, 43, &buf, 128, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &HX_SHA1, 40)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha1_hex(&KEY, 3, &MSG, 43, &buf, 10, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha1_hex(&KEY, 3, &MSG, 43, &buf, -1, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha1_hex(&KEY, 3, &MSG, 43, &buf, 128, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha1_hex(&KEY, 3, &MSG, 43, &np, 128, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha1_hex(&np, 3, &MSG, 43, &buf, 128, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha256_hex(&KEY, 3, &MSG, 43, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &HX_SHA256, 64)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hmac_sha256_hex(&KEY, 3, &MSG, 43, &buf, 63, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pbkdf2_hmac_sha256(&PW, 8, &SALT, 4, 4096, &buf, 40)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &PBK, 40)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pbkdf2_hmac_sha256(&PW, 8, &SALT, 4, 0, &buf, 32)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pbkdf2_hmac_sha256(&PW, 8, &SALT, 4, 1, &buf, -1)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pbkdf2_hmac_sha256(&PW, 8, &SALT, 4, 1, &np, 32)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pbkdf2_hmac_sha256(&PW, 8, &SALT, 4, 1, &np, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pbkdf2_hmac_sha256(&np, 8, &SALT, 4, 1, &buf, 32)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hkdf_sha256(&HK_SALT, 13, &HK_IKM, 22, &HK_INFO, 10, &buf, 42)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &HK_OUT, 42)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hkdf_sha256(&np, 0, &HK_IKM, 22, &HK_INFO, 10, &buf, 42)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &HK_OUT_NOSALT, 42)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hkdf_sha256(&SALT, 4, &PW, 8, &ABC, 3, &buf, 8161)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hkdf_sha256(&SALT, 4, &PW, 8, &ABC, 3, &buf, -1)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hkdf_sha256(&SALT, 4, &PW, 8, &ABC, 3, &np, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_hkdf_sha256(&SALT, 4, &np, 8, &ABC, 3, &buf, 32)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    rp = ptr_add buf, 128
+    v = call @orsum(&rp, 32)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_crypto_random_bytes(&rp, 32)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    t = call @orsum(&rp, 32)
+    v = gt t, 0
+    !t
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !rp
+    v = call @sa_crypto_random_bytes(&np, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_crypto_random_bytes(&np, 5)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_crypto_random_bytes(&buf, -1)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_crypto_random_bytes(&np, -1)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    v = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABC, 3, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    v = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABD, 3, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    v = call @sa_crypto_timing_safe_equal(&ABC, 3, &AB, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    v = call @sa_crypto_timing_safe_equal(&np, 0, &np, 0, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    v = call @sa_crypto_timing_safe_equal(&np, -1, &np, -1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    v = call @sa_crypto_timing_safe_equal(&np, -1, &np, 0, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABC, 3, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    v = call @sa_crypto_timing_safe_equal(&np, 3, &ABC, 3, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_encode(&D1, 6, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &E1, 8)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_encode(&D1, 6, &buf, 7, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_encode(&D1, 6, &buf, -1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_encode(&D1, 6, &np, 8, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_encode(&np, 0, &buf, 0, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    v = call @sa_base64url_encode(&np, 1, &buf, 64, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_encode(&D1, 6, &buf, 64, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    v = call @sa_base64url_encode(&D1, -1, &buf, 64, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_decode(&E1, 8, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &D1, 6)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_decode(&E2, 12, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &D1, 6)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    v = call @sa_base64url_decode(&E3, 4, &buf, 64, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_decode(&E4, 4, &buf, 2, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_decode(&E5, 8, &buf, 64, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &HEL, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_decode(&E1, 8, &np, 5, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_decode(&E1, 8, &np, 6, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_decode(&np, 0, &buf, 0, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_decode(&np, 0, &np, 0, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_decode(&E1, 8, &buf, 64, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    v = call @sa_base64url_decode(&E1, -1, &buf, 64, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_decode(&QQ, 2, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_base64url_decode(&QUE, 3, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @memcmp(&buf, &AA, 2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    ok = eq cnt, 124
+    !cnt
+    !buf
+    !slot
+    !np
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|jscrypto}
+
 let tls_src =
   prog
     "@extern sa_std_tls_client_config_new(&out: ptr) -> i32\n\
@@ -9238,6 +9996,7 @@ let test_interp () =
   expect_run "malformed negative table interp" malformed_src 0 "ok\n";
   expect_run "toml scalar hardening interp" tomlscalar_src 0 "ok\n";
   expect_run "multipart interp" multipart_src 0 "ok\n";
+  expect_run "crypto interp" crypto_src 0 "ok\n";
   expect_run "ip/time p0 interp" iptime_src 0 "ok\n";
   expect_run "url parse p0 interp" url_src 0 "ok\n";
   expect_run "time p1 civil/iso interp" timep1_src 0 "ok\n";
@@ -35821,6 +36580,7 @@ L_N:\n\
         ("cookie_jar", cookie_jar_src);
         ("multipart", multipart_src);
         ("compress", compress_src);
+        ("crypto", crypto_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
