@@ -34,5 +34,8 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "LPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match !r with x::xs->r:=xs;Some x|[]->None)|None->None)
  | "RPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match List.rev !r with x::xs->r:=List.rev xs;Some x|[]->None)|None->None)
  | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs|None->0))
+ | "KEYS"::_, _::pat::_ -> let all=Hashtbl.fold (fun k _ a->k::a) tbl (Hashtbl.fold (fun k _ a->k::a) hashes []) in Resp.Array (Some (List.map (fun k->Resp.Bulk (Some k)) (if pat="*" then all else List.filter (fun k->k=pat) all)))
+ | "FLUSHALL"::_, _ -> Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Resp.Simple "OK"
+ | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
