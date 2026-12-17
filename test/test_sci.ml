@@ -24022,6 +24022,97 @@ let test_emit_c () =
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
+  (* stub high-frequency pure-function inventory (2026-12-17):
+     the corpus sweep's dynamically called weak-stub externs split
+     into pure-small candidates (stateless, interpreter semantics
+     mirrorable in core), pure-heavy crypto/unicode, capability
+     probes, constant-JSON buffers, handle trees and IO/stateful.
+     Core expansion is a semantic ruling for muse; these pins
+     document that the pure candidates still weak-stub today
+     (interpreter values in comments, verified by manual sa run). *)
+  (* interpreter: parse "192.168.0.1" -> 1, out bytes 192,168,0,1 *)
+  run_case "stub_pure_net_ipv4_parse"
+    (prelude
+     ^ "@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32\n\
+        @const IP = utf8:\"192.168.0.1\"\n\
+        @main() -> i32:\nL_E:\n    buf = alloc 4\n\
+        \    r = call @sa_net_ipv4_parse_ascii(&IP, 11, &buf)\n\
+        \    ok = eq r, -1\n    !r\n    !buf\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* interpreter: encode "hi" -> 0, out_len 3 ("aGk") *)
+  run_case "stub_pure_base64url_encode"
+    (prelude
+     ^ "@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32\n\
+        @const HI = utf8:\"hi\"\n\
+        @main() -> i32:\nL_E:\n    out = alloc 8\n    slot = alloc 8\n\
+        \    r = call @sa_base64url_encode(&HI, 2, &out, 8, &slot)\n\
+        \    ok = eq r, -1\n    !r\n    !out\n    !slot\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* interpreter: month(0)=0 (0-based), date(0)=1, year(0)=1970;
+     signed sentinel -1 collides with no valid month *)
+  run_case "stub_pure_time_get_month"
+    (prelude
+     ^ "@extern sa_time_get_month(ms: i64) -> i64\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_time_get_month(0)\n\
+        \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* interpreter: find "cd" in "abcd" -> 2, miss -> hlen;
+     unsigned sentinel 0 reads as found-at-0 *)
+  run_case "stub_pure_mfind_u8"
+    (prelude
+     ^ "@extern sa_mfind_u8(&hay: ptr, hlen: u64, &ndl: ptr, nlen: u64) -> u64\n\
+        @const HAY = utf8:\"abcd\"\n@const NDL = utf8:\"cd\"\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_mfind_u8(&HAY, 4, &NDL, 2)\n\
+        \    ok = eq r, 0\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* interpreter: hexdec "ff00" -> 2 bytes written;
+     unsigned sentinel 0 reads as empty decode *)
+  run_case "stub_pure_hexdec"
+    (prelude
+     ^ "@extern sa_hexdec(&in: ptr, len: u64, &out: ptr) -> u64\n\
+        @const HEX = utf8:\"ff00\"\n\
+        @main() -> i32:\nL_E:\n    out = alloc 4\n\
+        \    r = call @sa_hexdec(&HEX, 4, &out)\n\
+        \    ok = eq r, 0\n    !r\n    !out\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* capability probe: interpreter stores u32 1 and returns 0
+     (-22 on null out); stub returns -1 and leaves out untouched.
+     Mirroring the constant in core would claim http2 support the
+     C program does not have: ruling item, pinned not expanded. *)
+  run_case "stub_capability_http2_supported"
+    (prelude
+     ^ "@extern sa_std_http2_supported(&out: ptr) -> i32\n\
+        @main() -> i32:\nL_E:\n    slot = alloc 8\n\
+        \    store slot+0, 77 as u64\n\
+        \    r = call @sa_std_http2_supported(&slot)\n\
+        \    v = load slot+0 as u64\n    s = add r, v\n\
+        \    ok = eq s, 76\n    !r\n    !v\n    !s\n    !slot\n\
+        \    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* sa_math_* family (23 names, unexercised by the corpus sweep):
+     interpreter floor(2.75)=2.0; stub sentinel 0.0.  libm has the
+     same names minus the sa_math_ prefix (floor/ceil/sqrt/...);
+     direct resolve would need the link step to carry -lm. *)
+  run_case "stub_pure_math_floor"
+    (prelude
+     ^ "@extern sa_math_floor(x: f64) -> f64\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_math_floor(2.75)\n\
+        \    ok = fcmp_eq r, 0.0\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
   (* core linkage inventory: core definitions must be weak on
      GNU/Clang so a linked sa_std runtime strong symbol overrides
      them (standalone linking keeps the inline interpreter
