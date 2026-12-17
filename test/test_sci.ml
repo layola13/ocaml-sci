@@ -24001,13 +24001,14 @@ let test_emit_c () =
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
-  (* interpreter-implemented extern, weak-stubbed in C: known
-     divergence pin (interpreter returns 4.0 and exits 0) *)
-  run_case "stub_impl_sqrt_sentinel"
+  (* sa_math_sqrt libm-direct (A-class expansion, muse 60270):
+     interpreter and generated C both return 4.0; link needs -lm,
+     which the harness carries *)
+  run_case "core_math_sqrt_pin"
     (prelude
      ^ "@extern sa_math_sqrt(x: f64) -> f64\n\
         @main() -> i32:\nL_E:\n    r = call @sa_math_sqrt(16.0)\n\
-        \    ok = fcmp_eq r, 0.0\n    !r\n    br ok -> L_Y, L_N\n\
+        \    ok = fcmp_eq r, 4.0\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
@@ -24019,69 +24020,6 @@ let test_emit_c () =
      ^ "@extern sa_fmt_i64() -> u64\n\
         @main() -> i32:\nL_E:\n    r = call @sa_fmt_i64()\n\
         \    ok = eq r, 0\n    !r\n    br ok -> L_Y, L_N\n\
-        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
-        L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
-  (* stub high-frequency pure-function inventory (2026-12-17):
-     the corpus sweep's dynamically called weak-stub externs split
-     into pure-small candidates (stateless, interpreter semantics
-     mirrorable in core), pure-heavy crypto/unicode, capability
-     probes, constant-JSON buffers, handle trees and IO/stateful.
-     Core expansion is a semantic ruling for muse; these pins
-     document that the pure candidates still weak-stub today
-     (interpreter values in comments, verified by manual sa run). *)
-  (* interpreter: parse "192.168.0.1" -> 1, out bytes 192,168,0,1 *)
-  run_case "stub_pure_net_ipv4_parse"
-    (prelude
-     ^ "@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32\n\
-        @const IP = utf8:\"192.168.0.1\"\n\
-        @main() -> i32:\nL_E:\n    buf = alloc 4\n\
-        \    r = call @sa_net_ipv4_parse_ascii(&IP, 11, &buf)\n\
-        \    ok = eq r, -1\n    !r\n    !buf\n    br ok -> L_Y, L_N\n\
-        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
-        L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
-  (* interpreter: encode "hi" -> 0, out_len 3 ("aGk") *)
-  run_case "stub_pure_base64url_encode"
-    (prelude
-     ^ "@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32\n\
-        @const HI = utf8:\"hi\"\n\
-        @main() -> i32:\nL_E:\n    out = alloc 8\n    slot = alloc 8\n\
-        \    r = call @sa_base64url_encode(&HI, 2, &out, 8, &slot)\n\
-        \    ok = eq r, -1\n    !r\n    !out\n    !slot\n    br ok -> L_Y, L_N\n\
-        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
-        L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
-  (* interpreter: month(0)=0 (0-based), date(0)=1, year(0)=1970;
-     signed sentinel -1 collides with no valid month *)
-  run_case "stub_pure_time_get_month"
-    (prelude
-     ^ "@extern sa_time_get_month(ms: i64) -> i64\n\
-        @main() -> i32:\nL_E:\n    r = call @sa_time_get_month(0)\n\
-        \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
-        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
-        L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
-  (* interpreter: find "cd" in "abcd" -> 2, miss -> hlen;
-     unsigned sentinel 0 reads as found-at-0 *)
-  run_case "stub_pure_mfind_u8"
-    (prelude
-     ^ "@extern sa_mfind_u8(&hay: ptr, hlen: u64, &ndl: ptr, nlen: u64) -> u64\n\
-        @const HAY = utf8:\"abcd\"\n@const NDL = utf8:\"cd\"\n\
-        @main() -> i32:\nL_E:\n    r = call @sa_mfind_u8(&HAY, 4, &NDL, 2)\n\
-        \    ok = eq r, 0\n    !r\n    br ok -> L_Y, L_N\n\
-        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
-        L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
-  (* interpreter: hexdec "ff00" -> 2 bytes written;
-     unsigned sentinel 0 reads as empty decode *)
-  run_case "stub_pure_hexdec"
-    (prelude
-     ^ "@extern sa_hexdec(&in: ptr, len: u64, &out: ptr) -> u64\n\
-        @const HEX = utf8:\"ff00\"\n\
-        @main() -> i32:\nL_E:\n    out = alloc 4\n\
-        \    r = call @sa_hexdec(&HEX, 4, &out)\n\
-        \    ok = eq r, 0\n    !r\n    !out\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
@@ -24101,18 +24039,2268 @@ let test_emit_c () =
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
-  (* sa_math_* family (23 names, unexercised by the corpus sweep):
-     interpreter floor(2.75)=2.0; stub sentinel 0.0.  libm has the
-     same names minus the sa_math_ prefix (floor/ceil/sqrt/...);
-     direct resolve would need the link step to carry -lm. *)
-  run_case "stub_pure_math_floor"
-    (prelude
-     ^ "@extern sa_math_floor(x: f64) -> f64\n\
-        @main() -> i32:\nL_E:\n    r = call @sa_math_floor(2.75)\n\
-        \    ok = fcmp_eq r, 0.0\n    !r\n    br ok -> L_Y, L_N\n\
-        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
-        L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+  (* A-class core expansion (muse 60270 ruling): the 17 pure-small
+     candidates + same-family neighbours from the stub inventory
+     RESULT, sa_math libm-direct (link -lm) with hypot/log2 core
+     mirrors.  Sources differential-verified against the
+     interpreter (sa run) before encoding; each check folds
+     into fails, output lines pin text surfaces byte for byte. *)
+  run_case "core_net_parse" (prelude ^ {|@const NL_MSG = utf8:"\n"
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_ipv6_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_socket_addr_v4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_socket_addr_v6_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@const T0 = utf8:"192.168.0.1"
+@const T1 = utf8:"01.002.3.4"
+@const T2 = utf8:"256.1.1.1"
+@const T3 = utf8:"1.2.3"
+@const T4 = utf8:"1.2.3.4.5"
+@const T5 = utf8:"1.2.3.x"
+@const T6 = utf8:"99999999999999999999.1.1.1"
+@const TIP = utf8:"1.2.3.4"
+@const T8 = utf8:"::1"
+@const T9 = utf8:"2001:db8::1"
+@const T10 = utf8:"::ffff:1.2.3.4"
+@const T11 = utf8:"1:2:3:4:5:6:7:8"
+@const T12 = utf8:"1::2::3"
+@const T13 = utf8:"12345::"
+@const T14 = utf8:"1:2:3:4:5:6:7:8:9"
+@const T15 = utf8:"fe80::1%5"
+@const T16 = utf8:"fe80::1%4294967296"
+@const T17 = utf8:"fe80::1%"
+@const T18 = utf8:"::"
+@const T19 = utf8:"10.0.0.1:8080"
+@const T20 = utf8:"10.0.0.1:65536"
+@const T21 = utf8:"10.0.0.1"
+@const T22 = utf8:"10.0.0.1:"
+@const T23 = utf8:":80"
+@const T24 = utf8:"[::1]:443"
+@const T25 = utf8:"[fe80::1%7]:9"
+@const T26 = utf8:"::1:443"
+@const T27 = utf8:"[::1]443"
+@const T28 = utf8:"[::1]:"
+@const T29 = utf8:"[]:80"
+@main() -> i32:
+L_E:
+    fails = 0
+    z = 0
+    buf = alloc 32
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv4_parse_ascii(&T0, 11, &buf)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u32
+    ok = eq v, 16820416
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv4_parse_ascii(&T1, 10, &buf)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u32
+    ok = eq v, 67305985
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv4_parse_ascii(&T2, 9, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv4_parse_ascii(&T3, 5, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv4_parse_ascii(&T4, 9, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv4_parse_ascii(&T5, 7, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv4_parse_ascii(&T6, 26, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_net_ipv4_parse_ascii(&TIP, 7, &z)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_net_ipv4_parse_ascii(&z, 7, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv6_parse_ascii(&T8, 3, &buf)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+8 as u64
+    ok = eq v, 281474976710656
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv6_parse_ascii(&T9, 11, &buf)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u16
+    ok = eq v, 8193
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+2 as u16
+    ok = eq v, 3512
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+14 as u16
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv6_parse_ascii(&T10, 14, &buf)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+10 as u16
+    ok = eq v, 65535
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+12 as u16
+    ok = eq v, 258
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+14 as u16
+    ok = eq v, 772
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv6_parse_ascii(&T11, 15, &buf)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u16
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+14 as u16
+    ok = eq v, 8
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv6_parse_ascii(&T12, 7, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv6_parse_ascii(&T13, 7, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv6_parse_ascii(&T14, 17, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv6_parse_ascii(&T15, 9, &buf)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u16
+    ok = eq v, 65152
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv6_parse_ascii(&T16, 18, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv6_parse_ascii(&T17, 8, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_ipv6_parse_ascii(&T18, 2, &buf)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+8 as u64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    r = call @sa_net_socket_addr_v4_parse_ascii(&T19, 13, &buf)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u32
+    ok = eq v, 16777226
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+4 as u16
+    ok = eq v, 8080
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+6 as u16
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    r = call @sa_net_socket_addr_v4_parse_ascii(&T20, 14, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    r = call @sa_net_socket_addr_v4_parse_ascii(&T21, 8, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    r = call @sa_net_socket_addr_v4_parse_ascii(&T22, 9, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    r = call @sa_net_socket_addr_v4_parse_ascii(&T23, 3, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_socket_addr_v6_parse_ascii(&T24, 9, &buf)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+16 as u64
+    ok = eq v, 443
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+24 as u32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+14 as u16
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_socket_addr_v6_parse_ascii(&T25, 13, &buf)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+16 as u16
+    ok = eq v, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+24 as u32
+    ok = eq v, 7
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_socket_addr_v6_parse_ascii(&T26, 7, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+24 as u64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_socket_addr_v6_parse_ascii(&T27, 8, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_socket_addr_v6_parse_ascii(&T28, 6, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i64
+    store buf+8, -1 as i64
+    store buf+16, -1 as i64
+    store buf+24, -1 as i64
+    r = call @sa_net_socket_addr_v6_parse_ascii(&T29, 5, &buf)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq fails, 0
+    br ok -> L_Y, L_N
+L_Y:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    return 1
+|}) 0 {|ok
+|};
+  run_case "core_net_format" (prelude ^ {|@const NL_MSG = utf8:"\n"
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_ipv6_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_socket_addr_v6_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_ipv4_format_ascii(&addr: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_net_ipv6_format_ascii(&addr: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_net_socket_addr_v4_format_ascii(&addr: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_net_socket_addr_v6_format_ascii(&addr: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@const T0 = utf8:"192.168.0.1"
+@const T1 = utf8:"192.168.0.1"
+@const T2 = utf8:"192.168.0.1"
+@const T3 = utf8:"::1"
+@const T4 = utf8:"2001:db8::1"
+@const T5 = utf8:"::"
+@const T6 = utf8:"2001:0:0:1:0:0:0:1"
+@const T7 = utf8:"1:2:3:4:5:6:7:8"
+@const T8 = utf8:"0:0:1:0:0:0:0:1"
+@const T9 = utf8:"[::1]:443"
+@const T10 = utf8:"[fe80::1%7]:9"
+@const T11 = utf8:"[::1]:443"
+@main() -> i32:
+L_E:
+    fails = 0
+    z = 0
+    addr = alloc 32
+    out = alloc 64
+    slot = alloc 8
+    r = call @sa_net_ipv4_parse_ascii(&T0, 11, &addr)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_ipv4_format_ascii(&addr, &out, 64, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 11
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 11)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_net_ipv4_parse_ascii(&T1, 11, &addr)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_ipv4_format_ascii(&addr, &out, 5, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 5)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_net_ipv4_parse_ascii(&T2, 11, &addr)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_ipv4_format_ascii(&addr, &out, -1, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 11
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 11)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_net_ipv6_parse_ascii(&T3, 3, &addr)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_ipv6_format_ascii(&addr, &out, 64, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 3)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_net_ipv6_parse_ascii(&T4, 11, &addr)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_ipv6_format_ascii(&addr, &out, 64, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 11
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 11)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_net_ipv6_parse_ascii(&T5, 2, &addr)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_ipv6_format_ascii(&addr, &out, 64, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 2)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_net_ipv6_parse_ascii(&T6, 18, &addr)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_ipv6_format_ascii(&addr, &out, 64, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 13
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 13)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_net_ipv6_parse_ascii(&T7, 15, &addr)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_ipv6_format_ascii(&addr, &out, 64, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 15
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 15)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_net_ipv6_parse_ascii(&T8, 15, &addr)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_ipv6_format_ascii(&addr, &out, 64, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 8
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 8)
+    call @sa_print_bytes(&NL_MSG, 1)
+    store addr+0, 0 as u64
+    store addr+0, 10 as u8
+    store addr+3, 1 as u8
+    store addr+4, 8080 as u16
+    r = call @sa_net_socket_addr_v4_format_ascii(&addr, &out, 64, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 13
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 13)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_net_socket_addr_v6_parse_ascii(&T9, 9, &addr)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_socket_addr_v6_format_ascii(&addr, &out, 64, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 9)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_net_socket_addr_v6_parse_ascii(&T10, 13, &addr)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_socket_addr_v6_format_ascii(&addr, &out, 64, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 13
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 13)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_net_socket_addr_v6_parse_ascii(&T11, 9, &addr)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_socket_addr_v6_format_ascii(&addr, &out, 4, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 4)
+    call @sa_print_bytes(&NL_MSG, 1)
+    store slot+0, 77 as u64
+    r = call @sa_net_ipv4_format_ascii(&z, &out, 64, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_net_ipv4_format_ascii(&addr, &out, 64, &z)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_net_ipv4_format_ascii(&addr, &z, 64, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq fails, 0
+    br ok -> L_Y, L_N
+L_Y:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    return 1
+|}) 0 {|192.168.0.1
+192.1
+192.168.0.1
+::1
+2001:db8::1
+::
+2001:0:0:1::1
+1:2:3:4:5:6:7:8
+0:0:1::1
+10.0.0.1:8080
+[::1]:443
+[fe80::1%7]:9
+[::1
+ok
+|};
+  run_case "core_base64url" (prelude ^ {|@const NL_MSG = utf8:"\n"
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_base64url_decode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@const T0 = utf8:"hi"
+@const T1 = utf8:"h"
+@const T2 = utf8:"hi!"
+@const T3 = utf8:""
+@const T4 = utf8:"hi"
+@const T5 = utf8:"hi"
+@const THI = utf8:"hi"
+@const T7 = utf8:"aGk"
+@const T8 = utf8:"aGk="
+@const T9 = utf8:"aGk==="
+@const T10 = utf8:"aA"
+@const T11 = utf8:"a"
+@const T12 = utf8:"aGkh"
+@const T13 = utf8:"aGk!"
+@const T14 = utf8:"aGkh!abc"
+@const T15 = utf8:"aGk"
+@const T16 = utf8:"-_8"
+@const T17 = utf8:""
+@const T18 = utf8:"===="
+@const TAGK = utf8:"aGk"
+@main() -> i32:
+L_E:
+    fails = 0
+    z = 0
+    out = alloc 64
+    slot = alloc 8
+    raw = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_base64url_encode(&T0, 2, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 3)
+    call @sa_print_bytes(&NL_MSG, 1)
+    store slot+0, 77 as u64
+    r = call @sa_base64url_encode(&T1, 1, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 2)
+    call @sa_print_bytes(&NL_MSG, 1)
+    store slot+0, 77 as u64
+    r = call @sa_base64url_encode(&T2, 3, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 4)
+    call @sa_print_bytes(&NL_MSG, 1)
+    store slot+0, 77 as u64
+    r = call @sa_base64url_encode(&T3, 0, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_base64url_encode(&T4, 2, &out, 2, &slot)
+    ok = eq r, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_base64url_encode(&T5, 2, &out, 3, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 3)
+    call @sa_print_bytes(&NL_MSG, 1)
+    store raw+0, 251 as u8
+    store raw+1, 255 as u8
+    r = call @sa_base64url_encode(&raw, 2, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 3)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_base64url_encode(&THI, 2, &out, 8, &z)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_base64url_encode(&THI, 2, &z, 8, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_base64url_encode(&z, 2, &out, 8, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_base64url_encode(&THI, -1, &out, 8, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_base64url_decode(&T7, 3, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 2)
+    call @sa_print_bytes(&NL_MSG, 1)
+    store slot+0, 77 as u64
+    r = call @sa_base64url_decode(&T8, 4, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 2)
+    call @sa_print_bytes(&NL_MSG, 1)
+    store slot+0, 77 as u64
+    r = call @sa_base64url_decode(&T9, 6, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 2)
+    call @sa_print_bytes(&NL_MSG, 1)
+    store slot+0, 77 as u64
+    r = call @sa_base64url_decode(&T10, 2, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 1)
+    call @sa_print_bytes(&NL_MSG, 1)
+    store slot+0, 77 as u64
+    r = call @sa_base64url_decode(&T11, 1, &out, 8, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 77
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_base64url_decode(&T12, 4, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 3)
+    call @sa_print_bytes(&NL_MSG, 1)
+    store slot+0, 77 as u64
+    r = call @sa_base64url_decode(&T13, 4, &out, 8, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_base64url_decode(&T14, 8, &out, 8, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 6
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 3)
+    call @sa_print_bytes(&NL_MSG, 1)
+    store slot+0, 77 as u64
+    r = call @sa_base64url_decode(&T15, 3, &out, 1, &slot)
+    ok = eq r, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_base64url_decode(&T16, 3, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load out+0 as u16
+    ok = eq v, 65531
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_base64url_decode(&T17, 0, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as u64
+    r = call @sa_base64url_decode(&T18, 4, &out, 8, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load slot+0 as u64
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_base64url_decode(&TAGK, 3, &z, 8, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_base64url_decode(&TAGK, 3, &out, 8, &z)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_base64url_decode(&z, 3, &out, 8, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq fails, 0
+    br ok -> L_Y, L_N
+L_Y:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    return 1
+|}) 0 {|aGk
+aA
+aGkh
+aGk
+-_8
+hi
+hi
+hi
+h
+hi!
+hi!
+ok
+|};
+  run_case "core_b64_hex_mfind" (prelude ^ {|@const NL_MSG = utf8:"\n"
+@extern sa_b64dec(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_b64dec_simd(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_hexdec(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_hexdec_simd(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_mfind_u8(&hay: ptr, hlen: u64, &ndl: ptr, nlen: u64) -> u64
+@extern sa_mfind_u32(&hay: ptr, cnt: u64, needle: u32) -> u64
+@const T0 = utf8:"aGk="
+@const T1 = utf8:"aGkh"
+@const T2 = utf8:"aG!k"
+@const T3 = utf8:"####"
+@const T4 = utf8:"aGk="
+@const T5 = utf8:"+/8="
+@const T6 = utf8:"a"
+@const T7 = utf8:"ff00"
+@const T8 = utf8:"FF0"
+@const T9 = utf8:"zz"
+@const T10 = utf8:"0g"
+@const T11 = utf8:"ff"
+@const HAY = utf8:"abcd"
+@const T13 = utf8:"cd"
+@const T14 = utf8:"xy"
+@const T15 = utf8:""
+@const T16 = utf8:"abcde"
+@const T17 = utf8:"a"
+@main() -> i32:
+L_E:
+    fails = 0
+    z = 0
+    out = alloc 64
+    r = call @sa_b64dec(&T0, 4, &out)
+    ok = eq r, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 2)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_b64dec_simd(&T1, 4, &out)
+    ok = eq r, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 3)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_b64dec(&T2, 4, &out)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&out, 1)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_b64dec(&T3, 4, &out)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_b64dec(&T4, 4, &z)
+    ok = eq r, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_b64dec(&T5, 4, &out)
+    ok = eq r, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load out+0 as u16
+    ok = eq v, 65531
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_b64dec(&T6, 1, &out)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_hexdec(&T7, 4, &out)
+    ok = eq r, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load out+0 as u16
+    ok = eq v, 255
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_hexdec_simd(&T8, 3, &out)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load out+0 as u16
+    ok = eq v, 255
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_hexdec(&T9, 2, &out)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_hexdec(&T10, 2, &out)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_hexdec(&T11, 2, &z)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_hexdec(&z, 2, &out)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_mfind_u8(&HAY, 4, &T13, 2)
+    ok = eq r, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_mfind_u8(&HAY, 4, &T14, 2)
+    ok = eq r, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_mfind_u8(&HAY, 4, &T15, 0)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_mfind_u8(&HAY, 4, &T16, 5)
+    ok = eq r, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_mfind_u8(&HAY, 4, &T17, 1)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_mfind_u8(&HAY, 4, &z, 2)
+    ok = eq r, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_mfind_u8(&z, 4, &HAY, 1)
+    ok = eq r, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    store out+0, 10 as u32
+    store out+4, 20 as u32
+    store out+8, 30 as u32
+    r = call @sa_mfind_u32(&out, 3, 20)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_mfind_u32(&out, 3, 99)
+    ok = eq r, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_mfind_u32(&z, 3, 20)
+    ok = eq r, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_mfind_u32(&out, 0, 20)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq fails, 0
+    br ok -> L_Y, L_N
+L_Y:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    return 1
+|}) 0 {|hi
+hi!
+h
+ok
+|};
+  run_case "core_ws" (prelude ^ {|@const NL_MSG = utf8:"\n"
+@extern sa_std_ws_frame_parse(&data: ptr, dlen: u64, &fin: ptr, &opcode: ptr, &masked: ptr, &pstart: ptr, &plen: ptr, &consumed: ptr, &mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, plen: u64, &mask: ptr) -> i32
+@main() -> i32:
+L_E:
+    fails = 0
+    z = 0
+    fr = alloc 512
+    fin = alloc 8
+    op = alloc 8
+    mk = alloc 8
+    ps = alloc 8
+    pl = alloc 8
+    cs = alloc 8
+    mask = alloc 8
+    store fr+0, 129 as u8
+    store fr+1, 2 as u8
+    store fr+2, 104 as u8
+    store fr+3, 105 as u8
+    r = call @sa_std_ws_frame_parse(&fr, 4, &fin, &op, &mk, &ps, &pl, &cs, &mask)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load fin+0 as u8
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load op+0 as u8
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load mk+0 as u8
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load ps+0 as u64
+    ok = eq v, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load pl+0 as u64
+    ok = eq v, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load cs+0 as u64
+    ok = eq v, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load mask+0 as u32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store fr+0, 129 as u8
+    store fr+1, 130 as u8
+    store fr+2, 1 as u8
+    store fr+3, 2 as u8
+    store fr+4, 3 as u8
+    store fr+5, 4 as u8
+    store fr+6, 105 as u8
+    store fr+7, 107 as u8
+    r = call @sa_std_ws_frame_parse(&fr, 8, &fin, &op, &mk, &ps, &pl, &cs, &mask)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load mk+0 as u8
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load ps+0 as u64
+    ok = eq v, 6
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load pl+0 as u64
+    ok = eq v, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load cs+0 as u64
+    ok = eq v, 8
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load mask+0 as u32
+    ok = eq v, 67305985
+    bad = sub 1, ok
+    fails = add fails, bad
+    store fr+0, 2 as u8
+    store fr+1, 126 as u8
+    store fr+2, 1 as u8
+    store fr+3, 0 as u8
+    r = call @sa_std_ws_frame_parse(&fr, 4, &fin, &op, &mk, &ps, &pl, &cs, &mask)
+    ok = eq r, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    memset fr, 65, 512
+    store fr+0, 130 as u8
+    store fr+1, 126 as u8
+    store fr+2, 1 as u8
+    store fr+3, 0 as u8
+    r = call @sa_std_ws_frame_parse(&fr, 260, &fin, &op, &mk, &ps, &pl, &cs, &mask)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load fin+0 as u8
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load op+0 as u8
+    ok = eq v, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load ps+0 as u64
+    ok = eq v, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load pl+0 as u64
+    ok = eq v, 256
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load cs+0 as u64
+    ok = eq v, 260
+    bad = sub 1, ok
+    fails = add fails, bad
+    store fr+0, 130 as u8
+    store fr+1, 127 as u8
+    store fr+2, 0 as u8
+    store fr+3, 0 as u8
+    store fr+4, 0 as u8
+    store fr+5, 0 as u8
+    store fr+6, 0 as u8
+    store fr+7, 0 as u8
+    store fr+8, 0 as u8
+    store fr+9, 5 as u8
+    store fr+10, 65 as u8
+    store fr+11, 66 as u8
+    store fr+12, 67 as u8
+    store fr+13, 68 as u8
+    store fr+14, 69 as u8
+    r = call @sa_std_ws_frame_parse(&fr, 15, &fin, &op, &mk, &ps, &pl, &cs, &mask)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load ps+0 as u64
+    ok = eq v, 10
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load pl+0 as u64
+    ok = eq v, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load cs+0 as u64
+    ok = eq v, 15
+    bad = sub 1, ok
+    fails = add fails, bad
+    store fr+0, 129 as u8
+    r = call @sa_std_ws_frame_parse(&fr, 1, &fin, &op, &mk, &ps, &pl, &cs, &mask)
+    ok = eq r, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    store fr+0, 129 as u8
+    store fr+1, 126 as u8
+    store fr+2, 0 as u8
+    r = call @sa_std_ws_frame_parse(&fr, 3, &fin, &op, &mk, &ps, &pl, &cs, &mask)
+    ok = eq r, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    store fr+0, 129 as u8
+    store fr+1, 130 as u8
+    store fr+2, 1 as u8
+    store fr+3, 2 as u8
+    r = call @sa_std_ws_frame_parse(&fr, 4, &fin, &op, &mk, &ps, &pl, &cs, &mask)
+    ok = eq r, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    store fr+0, 130 as u8
+    store fr+1, 127 as u8
+    store fr+2, 0 as u8
+    store fr+3, 0 as u8
+    store fr+4, 0 as u8
+    store fr+5, 0 as u8
+    store fr+6, 5 as u8
+    store fr+7, 245 as u8
+    store fr+8, 225 as u8
+    store fr+9, 1 as u8
+    r = call @sa_std_ws_frame_parse(&fr, 10, &fin, &op, &mk, &ps, &pl, &cs, &mask)
+    ok = eq r, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    store fr+0, 105 as u8
+    store fr+1, 107 as u8
+    store mask+0, 1 as u8
+    store mask+1, 2 as u8
+    store mask+2, 3 as u8
+    store mask+3, 4 as u8
+    r = call @sa_std_ws_unmask(&fr, 2, &mask)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&fr, 2)
+    call @sa_print_bytes(&NL_MSG, 1)
+    r = call @sa_std_ws_unmask(&fr, -1, &mask)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_std_ws_unmask(&z, 2, &mask)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_std_ws_unmask(&fr, 0, &mask)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq fails, 0
+    br ok -> L_Y, L_N
+L_Y:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    return 1
+|}) 0 {|hi
+ok
+|};
+  run_case "core_url" (prelude ^ {|@const NL_MSG = utf8:"\n"
+@extern sa_std_url_parse(&url: ptr, ulen: u64, &scheme: ptr, scheme_cap: u64, &scheme_len: ptr, &host: ptr, host_cap: u64, &host_len: ptr, &path: ptr, path_cap: u64, &path_len: ptr, &port: ptr) -> i32
+@const T0 = utf8:"https://user@example.com:8443/path?q=1"
+@const T1 = utf8:"http://example.com"
+@const T2 = utf8:"ws://[::1]:9000/x"
+@const T3 = utf8:"wss://[::1]/"
+@const T4 = utf8:"http://[::1]junk/"
+@const T5 = utf8:"http://h:+8_0/"
+@const T6 = utf8:"http://[::1]:bad/"
+@const T7 = utf8:"http://h:65536/"
+@const T8 = utf8:"http://h:/"
+@const T9 = utf8:"example.com/x"
+@const T10 = utf8:"://h/"
+@const T11 = utf8:"http:///x"
+@const T12 = utf8:"ftp://h:21/a/b"
+@const TU = utf8:"https://example.com/x"
+@main() -> i32:
+L_E:
+    fails = 0
+    z = 0
+    sch = alloc 64
+    host = alloc 64
+    path = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    port = alloc 8
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T0, 38, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load sl+0 as u64
+    ok = eq n, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&sch, 5)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load hl+0 as u64
+    ok = eq n, 11
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&host, 11)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load pl+0 as u64
+    ok = eq n, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&path, 9)
+    call @sa_print_bytes(&NL_MSG, 1)
+    v = load port+0 as u32
+    ok = eq v, 8443
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T1, 18, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load sl+0 as u64
+    ok = eq n, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&sch, 4)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load hl+0 as u64
+    ok = eq n, 11
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&host, 11)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load pl+0 as u64
+    ok = eq n, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&path, 1)
+    call @sa_print_bytes(&NL_MSG, 1)
+    v = load port+0 as u32
+    ok = eq v, 80
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T2, 17, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load sl+0 as u64
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&sch, 2)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load hl+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&host, 3)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load pl+0 as u64
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&path, 2)
+    call @sa_print_bytes(&NL_MSG, 1)
+    v = load port+0 as u32
+    ok = eq v, 9000
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T3, 12, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load sl+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&sch, 3)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load hl+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&host, 3)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load pl+0 as u64
+    ok = eq n, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&path, 1)
+    call @sa_print_bytes(&NL_MSG, 1)
+    v = load port+0 as u32
+    ok = eq v, 443
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T4, 17, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load sl+0 as u64
+    ok = eq n, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&sch, 4)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load hl+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&host, 3)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load pl+0 as u64
+    ok = eq n, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&path, 1)
+    call @sa_print_bytes(&NL_MSG, 1)
+    v = load port+0 as u32
+    ok = eq v, 80
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T5, 14, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load sl+0 as u64
+    ok = eq n, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&sch, 4)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load hl+0 as u64
+    ok = eq n, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&host, 1)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load pl+0 as u64
+    ok = eq n, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&path, 1)
+    call @sa_print_bytes(&NL_MSG, 1)
+    v = load port+0 as u32
+    ok = eq v, 80
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T6, 17, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T7, 15, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T8, 10, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T9, 13, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T10, 5, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T11, 9, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store pl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&T12, 14, &sch, 64, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load sl+0 as u64
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&sch, 3)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load hl+0 as u64
+    ok = eq n, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&host, 1)
+    call @sa_print_bytes(&NL_MSG, 1)
+    n = load pl+0 as u64
+    ok = eq n, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&path, 4)
+    call @sa_print_bytes(&NL_MSG, 1)
+    v = load port+0 as u32
+    ok = eq v, 21
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sl+0, 77 as u64
+    store hl+0, 77 as u64
+    store port+0, 77 as u64
+    r = call @sa_std_url_parse(&TU, 21, &sch, 2, &sl, &host, 64, &hl, &path, 64, &pl, &port)
+    ok = eq r, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load sl+0 as u64
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load hl+0 as u64
+    ok = eq n, 77
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load port+0 as u64
+    ok = eq v, 77
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_std_url_parse(&TU, 21, &sch, 64, &sl, &host, 3, &hl, &path, 64, &pl, &port)
+    ok = eq r, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load sl+0 as u64
+    ok = eq n, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load hl+0 as u64
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_std_url_parse(&TU, 21, &z, 0, &sl, &host, 64, &hl, &path, 64, &pl, &z)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = load sl+0 as u64
+    ok = eq n, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq fails, 0
+    br ok -> L_Y, L_N
+L_Y:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    return 1
+|}) 0 {|https
+example.com
+/path?q=1
+http
+example.com
+/
+ws
+::1
+/x
+wss
+::1
+/
+http
+::1
+/
+http
+h
+/
+ftp
+h
+/a/b
+ok
+|};
+  run_case "core_time" (prelude ^ {|@const NL_MSG = utf8:"\n"
+@extern sa_time_get_full_year(ms: i64) -> i64
+@extern sa_time_get_month(ms: i64) -> i64
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_hours(ms: i64) -> i64
+@extern sa_time_get_minutes(ms: i64) -> i64
+@extern sa_time_get_seconds(ms: i64) -> i64
+@extern sa_time_get_milliseconds(ms: i64) -> i64
+@extern sa_time_get_day(ms: i64) -> i64
+@extern sa_time_set_field(ms: i64, field: i64, value: i64) -> i64
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_parse_iso(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_time_format_utc(ms: i64, fmt: i64) -> u64
+@extern sa_fmt_buffer_data(buffer: u64) -> &ptr
+@extern sa_fmt_buffer_len(buffer: u64) -> u64
+@extern sa_fmt_buffer_free(^buffer: u64) -> i32
+@const T0 = utf8:"2023-11-14T22:13:20.123Z"
+@const T1 = utf8:"2020-02-29"
+@const T2 = utf8:"2021-02-29"
+@const T3 = utf8:"2020-01-01+05:00"
+@const T4 = utf8:"2020-01-01 01:02:03.5"
+@const T5 = utf8:"2020-01-01T00:00:00.1234Z"
+@const T6 = utf8:"2020-01-01T24:00:00Z"
+@const T7 = utf8:"2020-13-01"
+@const T8 = utf8:"2020-01-01junk"
+@const T9 = utf8:"2020-01-01Z"
+@const TISO = utf8:"2020-01-01"
+@main() -> i32:
+L_E:
+    fails = 0
+    z = 0
+    slot = alloc 8
+    r = call @sa_time_get_full_year(0)
+    ok = eq r, 1970
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_month(0)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_date(0)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_hours(0)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_minutes(0)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_seconds(0)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_milliseconds(0)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_day(0)
+    ok = eq r, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_full_year(-1)
+    ok = eq r, 1969
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_month(-1)
+    ok = eq r, 11
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_date(-1)
+    ok = eq r, 31
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_hours(-1)
+    ok = eq r, 23
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_minutes(-1)
+    ok = eq r, 59
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_seconds(-1)
+    ok = eq r, 59
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_milliseconds(-1)
+    ok = eq r, 999
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_day(-1)
+    ok = eq r, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_full_year(1700000000123)
+    ok = eq r, 2023
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_month(1700000000123)
+    ok = eq r, 10
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_date(1700000000123)
+    ok = eq r, 14
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_hours(1700000000123)
+    ok = eq r, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_minutes(1700000000123)
+    ok = eq r, 13
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_seconds(1700000000123)
+    ok = eq r, 20
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_milliseconds(1700000000123)
+    ok = eq r, 123
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_get_day(1700000000123)
+    ok = eq r, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_set_field(0, 0, 2024)
+    ok = eq r, 1704067200000
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_set_field(0, 1, 13)
+    ok = eq r, 34214400000
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_set_field(0, 2, 32)
+    ok = eq r, 2678400000
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_set_field(0, 3, 25)
+    ok = eq r, 90000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_set_field(0, 4, 90)
+    ok = eq r, 5400000
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_set_field(0, 5, 90)
+    ok = eq r, 90000
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_set_field(0, 6, 1500)
+    ok = eq r, 1500
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_set_field(12345, 9, 7)
+    ok = eq r, 12345
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_set_field(0, 1, -1)
+    ok = eq r, -2678400000
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_set_field(0, 0, 1969)
+    ok = eq r, -31536000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_time_iso_from_unix_ms(0)
+    d = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    ok = eq n, 24
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&d, n)
+    call @sa_print_bytes(&NL_MSG, 1)
+    f = call @sa_fmt_buffer_free(^h)
+    ok = eq f, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_time_iso_from_unix_ms(-1)
+    d = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    ok = eq n, 24
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&d, n)
+    call @sa_print_bytes(&NL_MSG, 1)
+    f = call @sa_fmt_buffer_free(^h)
+    ok = eq f, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_time_iso_from_unix_ms(1700000000123)
+    d = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    ok = eq n, 24
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&d, n)
+    call @sa_print_bytes(&NL_MSG, 1)
+    f = call @sa_fmt_buffer_free(^h)
+    ok = eq f, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as i64
+    r = call @sa_time_parse_iso(&T0, 24, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i64
+    ok = eq v, 1700000000123
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as i64
+    r = call @sa_time_parse_iso(&T1, 10, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i64
+    ok = eq v, 1582934400000
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as i64
+    r = call @sa_time_parse_iso(&T2, 10, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as i64
+    r = call @sa_time_parse_iso(&T3, 16, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i64
+    ok = eq v, 1577818800000
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as i64
+    r = call @sa_time_parse_iso(&T4, 21, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i64
+    ok = eq v, 1577840523500
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as i64
+    r = call @sa_time_parse_iso(&T5, 25, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as i64
+    r = call @sa_time_parse_iso(&T6, 20, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as i64
+    r = call @sa_time_parse_iso(&T7, 10, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as i64
+    r = call @sa_time_parse_iso(&T8, 14, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as i64
+    r = call @sa_time_parse_iso(&T9, 11, &slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i64
+    ok = eq v, 1577836800000
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_time_parse_iso(&TISO, 10, &z)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as i64
+    r = call @sa_time_parse_iso(&z, 10, &slot)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_time_format_utc(0, 0)
+    d = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    ok = eq n, 62
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&d, n)
+    call @sa_print_bytes(&NL_MSG, 1)
+    f = call @sa_fmt_buffer_free(^h)
+    ok = eq f, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_time_format_utc(0, 1)
+    d = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    ok = eq n, 15
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&d, n)
+    call @sa_print_bytes(&NL_MSG, 1)
+    f = call @sa_fmt_buffer_free(^h)
+    ok = eq f, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_time_format_utc(0, 2)
+    d = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    ok = eq n, 46
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&d, n)
+    call @sa_print_bytes(&NL_MSG, 1)
+    f = call @sa_fmt_buffer_free(^h)
+    ok = eq f, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_time_format_utc(0, 3)
+    d = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    ok = eq n, 29
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&d, n)
+    call @sa_print_bytes(&NL_MSG, 1)
+    f = call @sa_fmt_buffer_free(^h)
+    ok = eq f, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_time_format_utc(0, 9)
+    d = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @sa_print_bytes(&d, n)
+    call @sa_print_bytes(&NL_MSG, 1)
+    f = call @sa_fmt_buffer_free(^h)
+    ok = eq f, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq fails, 0
+    br ok -> L_Y, L_N
+L_Y:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    return 1
+|}) 0 {|1970-01-01T00:00:00.000Z
+1969-12-31T23:59:59.999Z
+2023-11-14T22:13:20.123Z
+Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time)
+Thu Jan 01 1970
+00:00:00 GMT+0000 (Coordinated Universal Time)
+Thu, 01 Jan 1970 00:00:00 GMT
+
+ok
+|};
+  run_case "core_math" (prelude ^ {|@const NL_MSG = utf8:"\n"
+@extern sa_math_floor(x: f64) -> f64
+@extern sa_math_ceil(x: f64) -> f64
+@extern sa_math_sqrt(x: f64) -> f64
+@extern sa_math_sin(x: f64) -> f64
+@extern sa_math_cos(x: f64) -> f64
+@extern sa_math_tan(x: f64) -> f64
+@extern sa_math_asin(x: f64) -> f64
+@extern sa_math_acos(x: f64) -> f64
+@extern sa_math_atan(x: f64) -> f64
+@extern sa_math_sinh(x: f64) -> f64
+@extern sa_math_cosh(x: f64) -> f64
+@extern sa_math_tanh(x: f64) -> f64
+@extern sa_math_exp(x: f64) -> f64
+@extern sa_math_log(x: f64) -> f64
+@extern sa_math_log10(x: f64) -> f64
+@extern sa_math_expm1(x: f64) -> f64
+@extern sa_math_log1p(x: f64) -> f64
+@extern sa_math_atan2(x: f64, y: f64) -> f64
+@extern sa_math_pow(x: f64, y: f64) -> f64
+@extern sa_math_frexp(x: f64, &exp: ptr) -> f64
+@extern sa_math_hypot(x: f64, y: f64) -> f64
+@extern sa_math_log2(x: f64) -> f64
+@main() -> i32:
+L_E:
+    fails = 0
+    z = 0
+    slot = alloc 8
+    r = call @sa_math_floor(2.75)
+    ok = fcmp_eq r, 2.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_floor(-2.5)
+    ok = fcmp_eq r, -3.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_ceil(2.25)
+    ok = fcmp_eq r, 3.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_ceil(-2.5)
+    ok = fcmp_eq r, -2.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_sqrt(16.0)
+    ok = fcmp_eq r, 4.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_sin(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_sin(1.0)
+    ok = fcmp_eq r, 0.8414709848078965
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_cos(0.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_cos(1.0)
+    ok = fcmp_eq r, 0.5403023058681398
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_tan(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_asin(0.5)
+    ok = fcmp_eq r, 0.5235987755982989
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_acos(0.5)
+    ok = fcmp_eq r, 1.0471975511965979
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_atan(1.0)
+    ok = fcmp_eq r, 0.7853981633974483
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_atan2(1.0, 1.0)
+    ok = fcmp_eq r, 0.7853981633974483
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_sinh(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_sinh(1.0)
+    ok = fcmp_eq r, 1.1752011936438014
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_cosh(0.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_tanh(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_tanh(1.0)
+    ok = fcmp_eq r, 0.7615941559557649
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_exp(0.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_exp(1.0)
+    ok = fcmp_eq r, 2.718281828459045
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_log(1.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_log(10.0)
+    ok = fcmp_eq r, 2.302585092994046
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_log10(1000.0)
+    ok = fcmp_eq r, 3.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_expm1(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_expm1(1.0)
+    ok = fcmp_eq r, 1.718281828459045
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_log1p(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_log1p(1.0)
+    ok = fcmp_eq r, 0.6931471805599453
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_pow(2.0, 10.0)
+    ok = fcmp_eq r, 1024.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_pow(9.0, 0.5)
+    ok = fcmp_eq r, 3.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_hypot(3.0, 4.0)
+    ok = fcmp_eq r, 5.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_log2(8.0)
+    ok = fcmp_eq r, 3.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_log2(1024.0)
+    ok = fcmp_eq r, 10.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_log2(0.5)
+    ok = fcmp_eq r, -1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 77 as i64
+    r = call @sa_math_frexp(8.0, &slot)
+    ok = fcmp_eq r, 0.5
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_math_frexp(0.0, &slot)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load slot+0 as i32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store slot+0, 9214871658872686752 as i64
+    x = load slot+0 as f64
+    r = call @sa_math_hypot(x, x)
+    ok = fcmp_gt r, x
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq fails, 0
+    br ok -> L_Y, L_N
+L_Y:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    return 1
+|}) 0 {|ok
+|};
   (* core linkage inventory: core definitions must be weak on
      GNU/Clang so a linked sa_std runtime strong symbol overrides
      them (standalone linking keeps the inline interpreter
