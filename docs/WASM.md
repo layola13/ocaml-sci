@@ -78,7 +78,8 @@ memset（memory.copy/fill）。
 
 ## 响亮报错（未覆盖，不静默误编译）
 
-- native 逃逸、va_*、rdtsc、v128/ctsel op；
+- 非空模板 native 逃逸（空模板为 no-op，与 interp/asm 一致）、
+  va_*、rdtsc、v128/ctsel op；
 - `@sys_exit` 调用（与 sci build-wasm 一致，报 UnsupportedSysExit）。
 
 ## 验证
@@ -129,7 +130,15 @@ server handshake/probe buffer）；10c http2 h2c client 真连接
 10e netx reactor（accept/http/ws/raw 分类 ticket 队列）。
 examples/http2_misc.sa、http2_client.sa、quic_misc.sa、
 netx_server.sa wasm 与 interp 双 ok。
-详见 RESULT-WASM-UNIT10.md。
+详见 RESULT-WASM-UNIT10.md。单元 11 合并 bear 最新头，普查
+差分零差异。单元 12 分诊 mismatch 3：全 oracle 侧（973
+random 53-bit 网格、hashmap/hashset interp Release 无 escape
+分析），修 interp 后普查 1929/1942、mismatch 0。单元 13
+分诊 build_fail 8：117 空模板 native 逃逸 wasm 改 no-op
+（照 interp/asm，非空仍响亮）、6 预期拒绝 demo 普查改
+both-reject 逐字相同错误记 pass；普查 1937/1942、
+build_fail 0，余 oracle_fail 5（301/302×2 oracle 超时 +
+963 并行负载超时抖动）。详见 RESULT-WASM-UNIT13.md。
 
 ```bash
 dune build -j 2
