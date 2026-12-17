@@ -29,5 +29,9 @@ let exec args = match List.map String.uppercase_ascii args, args with
  | "EXPIRE"::_, _::k::sec::_ -> if Hashtbl.mem tbl k then (Hashtbl.replace expiry k (Unix.gettimeofday() +. float_of_string sec); Resp.Int 1L) else Resp.Int 0L
  | "TTL"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t->Resp.Int (Int64.of_float (max 0. (t -. Unix.gettimeofday())))|None->Resp.Int (if Hashtbl.mem tbl k then -1L else -2L))
  | "PERSIST"::_, _::k::_ -> if Hashtbl.mem expiry k then (Hashtbl.remove expiry k; Resp.Int 1L) else Resp.Int 0L
+ | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;a+1) else a) 0 fs|None->0))
+ | "LPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match !r with x::xs->r:=xs;Some x|[]->None)|None->None)
+ | "RPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match List.rev !r with x::xs->r:=List.rev xs;Some x|[]->None)|None->None)
+ | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs|None->0))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"

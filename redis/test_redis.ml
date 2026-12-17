@@ -23,4 +23,6 @@ let () =
  Aof.append "/tmp/kit-redis.aof" ["SET";"ak";"av"];
  check "aof" (Aof.replay "/tmp/kit-redis.aof" >= 1);
  check "aofget" (Store.exec ["GET";"ak"] = Resp.Bulk (Some "av"));
+ check "lpop" (Store.exec ["LPOP";"l"] = Resp.Bulk (Some "b"));
+ check "hdel" (Store.exec ["HDEL";"h";"f"] = Resp.Int 1L);
  print_endline "redis tests OK"
