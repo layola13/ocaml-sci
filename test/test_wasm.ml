@@ -666,13 +666,14 @@ let () =
      table/element omission shrank each by a further 23-24B;
      unit 26 offset folding + tee/eqz peephole by 55-67B;
      unit 27 alloc exact-fit fast path adds one magic store
-     (4 total) and +82B of fast-path bodies *)
+     (4 total) and +82B of fast-path bodies; unit 28 local
+     compaction shrank each by a further 2-5B *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 4 && String.length oc = 776);
+    (count_occurrences oc magic_const = 4 && String.length oc = 772);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
-    (count_occurrences bc magic_const = 4 && String.length bc = 781);
+    (count_occurrences bc magic_const = 4 && String.length bc = 776);
   let ic = emit indirect_call in
   check "wasm call_indirect return release recycles"
     (count_occurrences ic magic_const = 4);
@@ -683,17 +684,17 @@ let () =
   check "wasm table kept for call_indirect" (contains ic "table");
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 4 && String.length tc = 827);
+    (count_occurrences tc magic_const = 4 && String.length tc = 823);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 4 && String.length sa = 759);
+    (count_occurrences sa magic_const = 4 && String.length sa = 756);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 4 && String.length sp = 788);
+    (count_occurrences sp magic_const = 4 && String.length sp = 786);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 4 && String.length ec = 798);
+    (count_occurrences ec magic_const = 4 && String.length ec = 793);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"
@@ -863,7 +864,7 @@ L_ENTRY:
   in
   check "wasm borrow copy kept, release no-op"
     (count_occurrences (emit borrow_copy) magic_const = 4
-     && String.length (emit borrow_copy) = 701);
+     && String.length (emit borrow_copy) = 697);
   (* unit 27 stack forwarding: single-use producer emits into
      the consumer slot; byte-equal to the nested form is not
      expressible, so pin that the forwarded module is smaller
@@ -922,6 +923,28 @@ L_ERR:
     return 1
 |}
   in
+  (* unit 28 local compaction: a set-only register (call result
+     never read) drops its local, the set rewrites to drop, so
+     the module matches the same source discarding via !r *)
+  check "wasm local compaction set-only byte-equal"
+    (emit {|
+@live() -> i64:
+L_ENTRY:
+    return 9
+@main() -> i32:
+L_ENTRY:
+    r = call @live()
+    return 0
+|} = emit {|
+@live() -> i64:
+L_ENTRY:
+    return 9
+@main() -> i32:
+L_ENTRY:
+    r = call @live()
+    !r
+    return 0
+|});
   check "wasm bitcast forwarding emits operand const"
     (contains (emit bitcast_fwd) "\x42\x7f\x51");
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;

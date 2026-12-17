@@ -2862,7 +2862,18 @@ let rec emit_range ctx b uses segments targets lo hi =
    is in the decoded instruction stream, so a pair split by
    end/else never rewrites (tee would leave a value at the block
    end).  Unknown opcodes abort the rewrite for that body. *)
-let peephole_body (s : string) : string =
+(* unit 26c peephole + unit 28 local compaction over one emitted
+   function body (locals declaration + code).  Peephole:
+   local.set x; local.get x -> local.tee x, i64.const 0; i64.eq
+   -> i64.eqz (i64.ne -> eqz;eqz).  Compaction: non-param locals
+   never referenced (forwarded/dead-eliminated registers, the pc
+   local in dispatch-free bodies, unused aux scratch) drop out of
+   the declaration and the rest renumber; set-only locals rewrite
+   local.set -> drop; get-only i32/i64 locals are the zero-init
+   constant, so local.get -> const 0.  Adjacency is in the decoded
+   instruction stream, so a pair split by end/else never rewrites;
+   unknown opcodes abort the whole pass for that body. *)
+let peephole_body (n_params : int) (s : string) : string =
   let n = String.length s in
   let get i = Char.code s.[i] in
   let read_uleb i =
@@ -2890,13 +2901,16 @@ let peephole_body (s : string) : string =
     go i 0L 0
   in
   try
-    (* skip locals declaration *)
+    (* parse locals declaration into per-local type bytes *)
     let (nruns, i) = read_uleb 0 in
     let i = ref i in
+    let extra_tys = ref [] in
     for _ = 1 to nruns do
-      let (_, j) = read_uleb !i in
+      let (cnt, j) = read_uleb !i in
+      for _ = 1 to cnt do extra_tys := get j :: !extra_tys done;
       i := j + 1
     done;
+    let extra_tys = Array.of_list (List.rev !extra_tys) in
     let locals_end = !i in
     (* decode to (op, operand, start, stop) list *)
     let insts = ref [] in
@@ -2952,8 +2966,74 @@ let peephole_body (s : string) : string =
       insts := (op, !operand, start, !i) :: !insts
     done;
     let insts = Array.of_list (List.rev !insts) in
+    (* unit 28 local compaction: classify each extra local *)
+    let n_extra = Array.length extra_tys in
+    let gets = Array.make (n_params + n_extra) false in
+    let sets = Array.make (n_params + n_extra) false in
+    let tees = Array.make (n_params + n_extra) false in
+    Array.iter
+      (fun (op, operand, _, _) ->
+         let idx = Int64.to_int operand in
+         if idx < n_params + n_extra then
+           match op with
+           | 0x20 -> gets.(idx) <- true
+           | 0x21 -> sets.(idx) <- true
+           | 0x22 -> tees.(idx) <- true
+           | _ -> ())
+      insts;
+    (* remap.(idx) = new index, or -1 when the local drops out;
+       params always keep their index *)
+    let remap = Array.make (n_params + n_extra) (-1) in
+    for idx = 0 to n_params - 1 do remap.(idx) <- idx done;
+    let next_idx = ref n_params in
+    let kept_tys = ref [] in
+    for e = 0 to n_extra - 1 do
+      let idx = n_params + e in
+      let ty = extra_tys.(e) in
+      let keep =
+        tees.(idx)
+        || (gets.(idx) && sets.(idx))
+        || (gets.(idx) && ty <> 0x7e && ty <> 0x7f)
+      in
+      if keep then begin
+        remap.(idx) <- !next_idx;
+        incr next_idx;
+        kept_tys := ty :: !kept_tys
+      end
+    done;
+    let kept_tys = List.rev !kept_tys in
     let out = Buffer.create n in
-    Buffer.add_substring out s 0 locals_end;
+    if List.length kept_tys = n_extra then
+      Buffer.add_substring out s 0 locals_end
+    else begin
+      let runs =
+        List.fold_left
+          (fun acc ty ->
+             match acc with
+             | (cnt, ty') :: rest when ty' = ty -> (cnt + 1, ty) :: rest
+             | _ -> (1, ty) :: acc)
+          [] kept_tys
+        |> List.rev
+      in
+      vec_len out (List.length runs);
+      List.iter
+        (fun (cnt, ty) -> uleb_int out cnt; byte out ty)
+        runs
+    end;
+    let emit_local_op op idx =
+      (* idx is an original local index; dropped locals rewrite
+         set -> drop and get -> const 0 (classification above) *)
+      if remap.(idx) >= 0 then begin
+        byte out op;
+        uleb_int out remap.(idx)
+      end
+      else if op = 0x21 then byte out 0x1a (* drop *)
+      else if op = 0x20 then begin
+        byte out (if extra_tys.(idx - n_params) = 0x7f then 0x41 else 0x42);
+        byte out 0x00
+      end
+      else raise Exit (* tee of a dropped local: cannot happen *)
+    in
     let k = ref 0 in
     while !k < Array.length insts do
       let (op, operand, start, stop) = insts.(!k) in
@@ -2963,8 +3043,9 @@ let peephole_body (s : string) : string =
       match (op, next) with
       | 0x21, Some (0x20, operand2, _, _)
         when operand = operand2 ->
+          (* tee target is kept by classification (get+set) *)
           byte out 0x22 (* local.tee *);
-          uleb_int out (Int64.to_int operand);
+          uleb_int out remap.(Int64.to_int operand);
           k := !k + 2
       | 0x42, Some (0x51, _, _, _) when operand = 0L ->
           byte out 0x50 (* i64.eqz *);
@@ -2973,6 +3054,9 @@ let peephole_body (s : string) : string =
           byte out 0x50 (* i64.eqz *);
           byte out 0x45 (* i32.eqz *);
           k := !k + 2
+      | (0x20 | 0x21 | 0x22), _ ->
+          emit_local_op op (Int64.to_int operand);
+          incr k
       | _ ->
           Buffer.add_substring out s start (stop - start);
           incr k
@@ -3308,7 +3392,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
        for _ = 1 to 4 do byte body 0 done
    | _ -> i64_const body 0L);
   byte body 0x0b (* end function *);
-  let body = peephole_body (Buffer.contents body) in
+  let body = peephole_body n_params (Buffer.contents body) in
   let sized = Buffer.create (String.length body + 8) in
   uleb_int sized (String.length body);
   Buffer.add_string sized body;
@@ -3331,7 +3415,8 @@ let helper_ctx m lay type_index_of sig_ local_index tmp_local tmp32_local
     nest = ref 0; handlers = ref []; no_dispatch = ref false }
 
 let sized_body body =
-  let body = peephole_body (Buffer.contents body) in
+  (* both helpers take one i64 param *)
+  let body = peephole_body 1 (Buffer.contents body) in
   let sized = Buffer.create (String.length body + 8) in
   uleb_int sized (String.length body);
   Buffer.add_string sized body;
