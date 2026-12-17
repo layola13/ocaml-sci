@@ -6,10 +6,15 @@
 // status when non-zero, else the payload (interp/asm convention).
 // Usage: node tools/wasm_run.mjs prog.wasm [exportName]
 import { readFileSync, writeFileSync } from "node:fs";
-import { totalmem, availableParallelism, userInfo } from "node:os";
-import { gzipSync, gunzipSync, deflateSync, inflateSync,
-         deflateRawSync, inflateRawSync } from "node:zlib";
-import { makeNetEnv } from "./wasm_net_host.mjs";
+import { createRequire } from "node:module";
+// Unit 18 startup: net host (4754 lines, ~13ms parse), zlib and os
+// load lazily on first use; a hello-class program pays none of it.
+// require(esm) loads the .mjs net host synchronously at first net
+// call, which is the only point the wasm side can observe it.
+const require = createRequire(import.meta.url);
+let zlib = null, osMod = null;
+const Z = () => (zlib ??= require("node:zlib"));
+const OS = () => (osMod ??= require("node:os"));
 
 const path = process.argv[2];
 let entry = "main";
@@ -261,8 +266,8 @@ const envTarget = {
     dlsym: () => hostMalloc(8),
     dlclose: () => 0n,
     // npm os/path/util (interp semantics)
-    npm_totalmem: () => BigInt(totalmem()),
-    npm_parallelism: () => BigInt(availableParallelism()),
+    npm_totalmem: () => BigInt(OS().totalmem()),
+    npm_parallelism: () => BigInt(OS().availableParallelism()),
     npm_isabs(ptr, len) {
       return len > 0n && memBytes(ptr, 1)[0] === 0x2f ? 1n : 0n;
     },
@@ -320,7 +325,7 @@ const envTarget = {
     os_user_info() {
       const h = nextHandle++;
       let uname = "user";
-      try { uname = userInfo().username || "user"; } catch {}
+      try { uname = OS().userInfo().username || "user"; } catch {}
       handles.set(h, uname);
       return BigInt(h);
     },
@@ -582,9 +587,9 @@ const envTarget = {
     sa_std_compress_encode(fmt, ptr, len, outp) {
       const data = memBytes(ptr, len);
       let out;
-      if (fmt === 1n) out = gzipSync(data);
-      else if (fmt === 2n) out = deflateSync(data);
-      else if (fmt === 3n) out = deflateRawSync(data);
+      if (fmt === 1n) out = Z().gzipSync(data);
+      else if (fmt === 2n) out = Z().deflateSync(data);
+      else if (fmt === 3n) out = Z().deflateRawSync(data);
       else if (fmt === 4n) return 8n;
       else return 1n;
       const h = nextHandle++;
@@ -596,9 +601,9 @@ const envTarget = {
       const data = memBytes(ptr, len);
       let out;
       try {
-        if (fmt === 1n) out = gunzipSync(data);
-        else if (fmt === 2n) out = inflateSync(data);
-        else if (fmt === 3n) out = inflateRawSync(data);
+        if (fmt === 1n) out = Z().gunzipSync(data);
+        else if (fmt === 2n) out = Z().inflateSync(data);
+        else if (fmt === 3n) out = Z().inflateRawSync(data);
         else if (fmt === 4n) return 8n;
         else return 1n;
       } catch { return 1n; }
@@ -779,27 +784,41 @@ const envTarget = {
 
 };
 // net/http host surface (unit 7): real sockets via worker bridge,
-// interp semantics; see tools/wasm_net_host.mjs.
-Object.assign(envTarget, makeNetEnv({
-  memBytes, memStr, hostAlloc, storeU64, storeU32,
-  loadU64,
-  allocHandle: () => nextHandle++,
-  allocFmt: (text) => fmtHandle(text),
-  callEntry,
-  sleepMs,
-  dataView: () => new DataView(memory.buffer),
-  writeMem: (ptr, buf) => new Uint8Array(memory.buffer).set(buf, Number(ptr)),
-  stdoutWrite: (text) => process.stdout.write(text),
-}));
+// interp semantics; see tools/wasm_net_host.mjs. Loaded on first
+// call to a name envTarget does not provide (unit 18 lazy load);
+// instantiation only needs a callable per import, so the proxy
+// wrapper below satisfies it without parsing the net host.
+let netLoaded = false;
+const loadNet = () => {
+  if (netLoaded) return;
+  netLoaded = true;
+  const { makeNetEnv } = require("./wasm_net_host.mjs");
+  Object.assign(envTarget, makeNetEnv({
+    memBytes, memStr, hostAlloc, storeU64, storeU32,
+    loadU64,
+    allocHandle: () => nextHandle++,
+    allocFmt: (text) => fmtHandle(text),
+    callEntry,
+    sleepMs,
+    dataView: () => new DataView(memory.buffer),
+    writeMem: (ptr, buf) =>
+      new Uint8Array(memory.buffer).set(buf, Number(ptr)),
+    stdoutWrite: (text) => process.stdout.write(text),
+  }));
+};
 const env = new Proxy(envTarget, {
   get(target, name) {
     if (name in target) return target[name];
     return (...args) => {
+      loadNet();
+      const fn = envTarget[name];
+      if (typeof fn === "function") return fn(...args);
       throw new Error(`env.${String(name)} not provided by wasm_run host`);
     };
   },
 });
-const { instance } = await WebAssembly.instantiate(bytes, { env });
+const instance = new WebAssembly.Instance(
+  new WebAssembly.Module(bytes), { env });
 memory = instance.exports.memory;
 heapGlobal = instance.exports.heap ?? null;
 table = instance.exports.table ?? null;
