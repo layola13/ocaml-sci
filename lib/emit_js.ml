@@ -466,7 +466,46 @@
      returning 1 when cap is below it, and copying only
      through a non-null buffer, unknown handles reading
      as ["user"] and handles sharing the string table
-     [ee_new]/[sa_js_value_release] use);
+     [ee_new]/[sa_js_value_release] use), the pty surface
+     ([sa_pty_spawn]/[sa_pty_read]/[sa_pty_write]/
+     [sa_pty_poll]/[sa_pty_resize]/[sa_pty_winsize]/
+     [sa_pty_pid]/[sa_pty_kill]/[sa_pty_try_wait]/
+     [sa_pty_close]: each session is a python3 supervisor
+     holding the ptmx master and the child pid -- node has
+     no pty/ioctl and no synchronous waitpid -- serving
+     commands over a socketpair made blocking by a
+     one-shot fcntl helper; the child gets the slave as
+     controlling terminal via setsid/TIOCSCTTY and exec
+     failure exits 127, handles from the interpreter's
+     own counter starting at 1, spawn validating argv
+     entries before reading strings with the out slot
+     zeroed first, read/write/poll/pid zeroing their out
+     before the buffer/handle checks, winsize validating
+     outs without zeroing, EOF read 0 with zero bytes,
+     poll events 1 readable / 2 hangup, try_wait reaping
+     once (second is 6), close removing without killing;
+     without python3 spawn is 6), and the net ascii
+     address codecs ([sa_net_ipv4_parse_ascii]/
+     [sa_net_ipv6_parse_ascii]/
+     [sa_net_socket_addr_v4_parse_ascii]/
+     [sa_net_socket_addr_v6_parse_ascii]/
+     [sa_net_ipv4_format_ascii]/
+     [sa_net_ipv6_format_ascii]/
+     [sa_net_socket_addr_v4_format_ascii]/
+     [sa_net_socket_addr_v6_format_ascii]: the
+     interpreter's parsers exactly -- ipv4 any-width
+     parts with leading zeros and saturation past 255,
+     ipv6 single "::", 1-4 digit hex groups, ipv4 tail
+     last only, little-endian segments, "%zone" decimal
+     u32 scope or interface name via
+     /sys/class/net/<name>/ifindex, last-colon/last-
+     bracket socket splits, any-width saturating ports;
+     parse zeroing its out block first and reporting
+     0/1, format zeroing out_len first, negative cap
+     unbounded, cap overflow copying the truncated
+     prefix with out_len left 0, ipv6 format compressing
+     the longest zero run of at least two with no
+     ipv4-mapped special case);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -11495,6 +11534,634 @@ function __pidfd_try_wait(pf, ready, out) {
   if (!__pidfd_proc(pf)) return 2;
   return 6;
 }
+/* PTY sessions (sa_pty_*) and net ascii address codecs
+   (sa_net_ipv4/ipv6/socket_addr_v4/v6 parse/format_ascii),
+   mirroring the interpreter.  Node has no pty, no ioctl and
+   no synchronous waitpid (the exit event needs the event
+   loop the synchronous SA program never yields to), so each
+   session is a python3 supervisor process: it opens
+   /dev/ptmx, unlocks the slave, sets the window size,
+   forks the child onto the slave as controlling terminal
+   (setsid + TIOCSCTTY, execvpe, failure exits 127 exactly
+   as in the interpreter) and then serves read/write/poll/
+   resize/winsize/kill/try_wait/close commands over fd 3,
+   a socketpair whose node end is made blocking through a
+   one-shot python3 fcntl (node sets pipe ends O_NONBLOCK
+   and has no fcntl of its own).  Without python3 spawn
+   reports 6 where the interpreter would succeed.
+   Handles come from the interpreter's own pty counter
+   starting at 1, never reused.  Status codes and check
+   order mirror the interpreter: spawn zeroes the out slot
+   before validating file/argv (null out 1 with no store,
+   argv entries validated before any string is read, a
+   negative entry length 1), read/write/poll/pid zero
+   their out before the null-buffer and handle checks,
+   winsize validates both outs without zeroing them,
+   try_wait zeroes ready/status first and a second
+   try_wait after reaping is 6, master read at EOF (EIO)
+   is 0 with zero bytes, poll events are 1 readable /
+   2 hangup-or-error with EINTR as ok-zero, kill masks
+   the signal to u32, and close removes the session
+   (second close 2) without killing or reaping the child.
+   The ascii codecs are the interpreter's parsers exactly:
+   ipv4 parts any width with leading zeros allowed and
+   per-digit saturation past 255, ipv6 with at most one
+   "::" (a second is invalid even inside the tail), hex
+   groups 1-4 digits, an ipv4 tail only as the last group,
+   segments stored little-endian, "%zone" scope with
+   decimal u32 (overflow invalid) or an interface name
+   resolved through /sys/class/net/<name>/ifindex (the
+   if_nametoindex value), socket forms splitting at the
+   last colon / last bracket, ports any width saturating
+   past 65535.  Parse zeroes the out block before reading
+   the text and reports 0/1 (null out 0, null text with a
+   positive length 0); format zeroes out_len first,
+   reports 0 for null addr/buffer/out_len, treats a
+   negative cap as unbounded, and on cap overflow copies
+   the truncated prefix, leaves out_len 0 and reports 0.
+   Ipv6 format compresses the longest run of at least two
+   zero segments (first on ties) with no ipv4-mapped
+   special case. */
+const __ptys = new Map();
+let __pty_next = 1;
+const __PTY_HELPER = [
+  "import base64,errno,fcntl,os,select,struct",
+  "def send(s):",
+  "    data=(s+'\\n').encode()",
+  "    while data:",
+  "        data=data[os.write(3,data):]",
+  "def readcmd():",
+  "    line=b''",
+  "    while not line.endswith(b'\\n'):",
+  "        chunk=os.read(3,65536)",
+  "        if not chunk:",
+  "            return None",
+  "        line+=chunk",
+  "    return line.decode().strip().split(' ')",
+  "def unb64(tok):",
+  "    return b'' if tok=='-' else base64.b64decode(tok)",
+  "master=-1",
+  "pid=-1",
+  "while True:",
+  "    parts=readcmd()",
+  "    if parts is None:",
+  "        break",
+  "    cmd=parts[0]",
+  "    try:",
+  "        if cmd=='spawn':",
+  "            cols=int(parts[1]); rows=int(parts[2])",
+  "            file=unb64(parts[3])",
+  "            argv=[unb64(x) for x in parts[4:]]",
+  "            master=os.open('/dev/ptmx',os.O_RDWR|os.O_NOCTTY)",
+  "            num=struct.unpack('I',fcntl.ioctl(master,0x80045430,struct.pack('I',0)))[0]",
+  "            fcntl.ioctl(master,0x40045431,struct.pack('i',0))",
+  "            slave=os.open('/dev/pts/%d'%num,os.O_RDWR|os.O_NOCTTY)",
+  "            fcntl.ioctl(master,0x5414,struct.pack('HHHH',rows,cols,0,0))",
+  "            pid=os.fork()",
+  "            if pid==0:",
+  "                try:",
+  "                    os.close(master)",
+  "                    os.close(3)",
+  "                    os.setsid()",
+  "                    os.dup2(slave,0)",
+  "                    os.dup2(slave,1)",
+  "                    os.dup2(slave,2)",
+  "                    if slave>2:",
+  "                        os.close(slave)",
+  "                    try:",
+  "                        fcntl.ioctl(0,0x540E,0)",
+  "                    except OSError:",
+  "                        pass",
+  "                    os.execvpe(file,argv,os.environ)",
+  "                except BaseException:",
+  "                    pass",
+  "                os._exit(127)",
+  "            os.close(slave)",
+  "            send('ok %d'%pid)",
+  "        elif cmd=='read':",
+  "            try:",
+  "                data=os.read(master,int(parts[1]))",
+  "                send('ok %d %s'%(len(data),base64.b64encode(data).decode()))",
+  "            except OSError as e:",
+  "                if e.errno in (errno.EIO,errno.EINTR):",
+  "                    send('ok 0 -')",
+  "                else:",
+  "                    send('err')",
+  "        elif cmd=='write':",
+  "            data=unb64(parts[1])",
+  "            written=0",
+  "            failed=0",
+  "            while written<len(data):",
+  "                try:",
+  "                    n=os.write(master,data[written:])",
+  "                except OSError:",
+  "                    failed=1",
+  "                    break",
+  "                if n<=0:",
+  "                    failed=1",
+  "                    break",
+  "                written+=n",
+  "            send(('err ' if failed else 'ok ')+str(written))",
+  "        elif cmd=='poll':",
+  "            timeout=int(parts[1])",
+  "            poller=select.poll()",
+  "            poller.register(master,select.POLLIN)",
+  "            try:",
+  "                ev=poller.poll(timeout if timeout>=0 else None)",
+  "            except InterruptedError:",
+  "                ev=[]",
+  "            events=0",
+  "            for _fd,revents in ev:",
+  "                if revents&select.POLLIN:",
+  "                    events|=1",
+  "                if revents&(select.POLLHUP|select.POLLERR):",
+  "                    events|=2",
+  "            send('ok %d'%events)",
+  "        elif cmd=='resize':",
+  "            fcntl.ioctl(master,0x5414,struct.pack('HHHH',int(parts[2]),int(parts[1]),0,0))",
+  "            send('ok')",
+  "        elif cmd=='winsize':",
+  "            rows,cols=struct.unpack('HHHH',fcntl.ioctl(master,0x5413,struct.pack('HHHH',0,0,0,0)))[:2]",
+  "            send('ok %d %d'%(cols,rows))",
+  "        elif cmd=='kill':",
+  "            os.kill(pid,int(parts[1]))",
+  "            send('ok')",
+  "        elif cmd=='trywait':",
+  "            wpid,status=os.waitpid(pid,os.WNOHANG)",
+  "            if wpid==0:",
+  "                send('ok 0 0')",
+  "            elif os.WIFEXITED(status):",
+  "                send('ok 1 %d'%os.WEXITSTATUS(status))",
+  "            elif os.WIFSIGNALED(status):",
+  "                send('ok 1 %d'%(128+os.WTERMSIG(status)))",
+  "            elif os.WIFSTOPPED(status):",
+  "                send('ok 1 %d'%(0x7f|(os.WSTOPSIG(status)<<8)))",
+  "            else:",
+  "                send('ok 1 0')",
+  "        elif cmd=='close':",
+  "            try:",
+  "                os.close(master)",
+  "            except OSError:",
+  "                pass",
+  "            send('ok')",
+  "            break",
+  "        else:",
+  "            send('err')",
+  "    except Exception:",
+  "        try:",
+  "            send('err')",
+  "        except Exception:",
+  "            break",
+].join("\n");
+function __make_blocking(fd) {
+  const cp = __node_cp();
+  if (!cp || !cp.spawnSync) return false;
+  const script = "import fcntl,os\n"
+    + "fl=fcntl.fcntl(3,fcntl.F_GETFL)\n"
+    + "fcntl.fcntl(3,fcntl.F_SETFL,fl&~os.O_NONBLOCK)\n";
+  try {
+    const r = cp.spawnSync("python3", ["-c", script],
+      { stdio: ["ignore", "ignore", "ignore", fd] });
+    return !r.error && r.status === 0;
+  } catch (e) { return false; }
+}
+function __pty_cmd(sess, line) {
+  const fs = __node_fs();
+  if (!fs) return null;
+  try { fs.writeSync(sess.fd, line + "\n"); }
+  catch (e) { return null; }
+  for (;;) {
+    const idx = sess.buf.indexOf("\n");
+    if (idx >= 0) {
+      const resp = sess.buf.slice(0, idx);
+      sess.buf = sess.buf.slice(idx + 1);
+      return resp;
+    }
+    const chunk = Buffer.alloc(65536);
+    let n;
+    try { n = fs.readSync(sess.fd, chunk, 0, 65536, null); }
+    catch (e) {
+      if (e && e.code === "EAGAIN") {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+        continue;
+      }
+      return null;
+    }
+    if (n === 0) return null;
+    sess.buf += chunk.toString("utf8", 0, n);
+  }
+}
+function __pty_b64(bytes) {
+  return bytes.length === 0 ? "-"
+    : Buffer.from(bytes).toString("base64");
+}
+function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  file = Math.trunc(file);
+  argv = Math.trunc(argv);
+  fileLen = Math.trunc(fileLen);
+  argvLen = Math.trunc(argvLen);
+  if (file === 0 || fileLen <= 0 || argv === 0 || argvLen <= 0)
+    return 1;
+  const entries = [];
+  try {
+    for (let i = 0; i < argvLen; i++) {
+      const sp = __load(argv + i * 16, "ptr");
+      const slen = __load(argv + i * 16 + 8, "i64");
+      if (Math.trunc(sp) === 0 || slen < 0) return 1;
+      entries.push([sp, slen]);
+    }
+  } catch (e) { return 1; }
+  let fileB, argvB;
+  try {
+    fileB = __bytes(file, fileLen);
+    argvB = entries.map(function (e) { return __bytes(e[0], e[1]); });
+  } catch (e) { return 6; }
+  const cp = __node_cp();
+  if (!cp || !cp.spawn || !__node_fs()) return 6;
+  let child;
+  try {
+    child = cp.spawn("python3", ["-c", __PTY_HELPER],
+      { stdio: ["ignore", "ignore", "inherit", "pipe"] });
+  } catch (e) { return 6; }
+  child.on("error", function () {});
+  const sock = child.stdio && child.stdio[3];
+  const fd = sock && sock._handle && sock._handle.fd;
+  if (typeof fd !== "number" || !__make_blocking(fd)) {
+    try { child.kill(); } catch (e) {}
+    return 6;
+  }
+  if (child.unref) child.unref();
+  if (sock.unref) sock.unref();
+  const sess = { child: child, fd: fd, pid: 0, buf: "" };
+  const resp = __pty_cmd(sess,
+    "spawn " + (Math.trunc(cols) & 0xFFFF) + " "
+    + (Math.trunc(rows) & 0xFFFF) + " " + __pty_b64(fileB) + " "
+    + argvB.map(__pty_b64).join(" "));
+  if (!resp || !resp.startsWith("ok ")) {
+    try { child.kill(); } catch (e) {}
+    return 6;
+  }
+  sess.pid = parseInt(resp.slice(3), 10);
+  const h = __pty_next++;
+  __ptys.set(h, sess);
+  __store(out, "u64", h);
+  return 0;
+}
+function __pty_read(h, buf, cap, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  buf = Math.trunc(buf);
+  if (buf === 0) return 1;
+  const sess = __ptys.get(Math.trunc(h));
+  if (!sess) return 2;
+  cap = Math.trunc(cap);
+  if (cap <= 0) return 0;
+  const resp = __pty_cmd(sess, "read " + Math.min(cap, 65536));
+  if (!resp || resp === "err") return 6;
+  const parts = resp.split(" ");
+  const data = Buffer.from(parts[2] || "", "base64");
+  try { if (data.length > 0) __mem.set(data, buf); }
+  catch (e) { return 6; }
+  __store(out, "u64", parseInt(parts[1], 10));
+  return 0;
+}
+function __pty_write(h, buf, len, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  buf = Math.trunc(buf);
+  if (buf === 0) return 1;
+  const sess = __ptys.get(Math.trunc(h));
+  if (!sess) return 2;
+  len = Math.trunc(len);
+  if (len < 0) return 6;
+  if (len === 0) return 0;
+  let data;
+  try { data = __bytes(buf, len); } catch (e) { return 6; }
+  const resp = __pty_cmd(sess, "write " + __pty_b64(data));
+  if (!resp) return 6;
+  const parts = resp.split(" ");
+  __store(out, "u64", parseInt(parts[1], 10) || 0);
+  return parts[0] === "ok" ? 0 : 6;
+}
+function __pty_poll(h, timeoutMs, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u32", 0);
+  const sess = __ptys.get(Math.trunc(h));
+  if (!sess) return 2;
+  const resp = __pty_cmd(sess, "poll " + (Math.trunc(timeoutMs) | 0));
+  if (!resp || resp === "err") return 6;
+  __store(out, "u32", parseInt(resp.split(" ")[1], 10));
+  return 0;
+}
+function __pty_resize(h, cols, rows) {
+  const sess = __ptys.get(Math.trunc(h));
+  if (!sess) return 2;
+  const resp = __pty_cmd(sess,
+    "resize " + (Math.trunc(cols) & 0xFFFF) + " "
+    + (Math.trunc(rows) & 0xFFFF));
+  return resp === "ok" ? 0 : 6;
+}
+function __pty_winsize(h, outCols, outRows) {
+  outCols = Math.trunc(outCols);
+  outRows = Math.trunc(outRows);
+  if (outCols === 0 || outRows === 0) return 1;
+  const sess = __ptys.get(Math.trunc(h));
+  if (!sess) return 2;
+  const resp = __pty_cmd(sess, "winsize");
+  if (!resp || resp === "err") return 6;
+  const parts = resp.split(" ");
+  __store(outCols, "u16", parseInt(parts[1], 10));
+  __store(outRows, "u16", parseInt(parts[2], 10));
+  return 0;
+}
+function __pty_pid(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "i32", 0);
+  const sess = __ptys.get(Math.trunc(h));
+  if (!sess) return 2;
+  __store(out, "i32", sess.pid);
+  return 0;
+}
+function __pty_kill(h, sig) {
+  const sess = __ptys.get(Math.trunc(h));
+  if (!sess) return 2;
+  const resp = __pty_cmd(sess, "kill " + (Math.trunc(sig) >>> 0));
+  return resp === "ok" ? 0 : 6;
+}
+function __pty_try_wait(h, outReady, outCode) {
+  outReady = Math.trunc(outReady);
+  outCode = Math.trunc(outCode);
+  if (outReady === 0 || outCode === 0) return 1;
+  __store(outReady, "u32", 0);
+  __store(outCode, "i32", 0);
+  const sess = __ptys.get(Math.trunc(h));
+  if (!sess) return 2;
+  const resp = __pty_cmd(sess, "trywait");
+  if (!resp || resp === "err") return 6;
+  const parts = resp.split(" ");
+  __store(outReady, "u32", parseInt(parts[1], 10));
+  __store(outCode, "i32", parseInt(parts[2], 10));
+  return 0;
+}
+function __pty_close(h) {
+  h = Math.trunc(h);
+  const sess = __ptys.get(h);
+  if (!sess) return 2;
+  __ptys.delete(h);
+  __pty_cmd(sess, "close");
+  const fs = __node_fs();
+  if (fs) { try { fs.closeSync(sess.fd); } catch (e) {} }
+  try { sess.child.kill(); } catch (e) {}
+  return 0;
+}
+function __latin1(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++)
+    s += String.fromCharCode(bytes[i]);
+  return s;
+}
+function __parse_ipv4(s) {
+  const parts = s.split(".");
+  if (parts.length !== 4) return null;
+  const out = new Uint8Array(4);
+  for (let i = 0; i < 4; i++) {
+    const p = parts[i];
+    if (p.length === 0) return null;
+    let v = 0;
+    for (let j = 0; j < p.length; j++) {
+      const c = p.charCodeAt(j);
+      if (c < 48 || c > 57) return null;
+      v = Math.min(256, v * 10 + (c - 48));
+    }
+    if (v > 255) return null;
+    out[i] = v;
+  }
+  return out;
+}
+function __hex_group(p) {
+  if (p.length === 0 || p.length > 4) return null;
+  let v = 0;
+  for (let j = 0; j < p.length; j++) {
+    const c = p.charCodeAt(j);
+    let d;
+    if (c >= 48 && c <= 57) d = c - 48;
+    else if (c >= 97 && c <= 102) d = c - 87;
+    else if (c >= 65 && c <= 70) d = c - 55;
+    else return null;
+    v = v * 16 + d;
+  }
+  return v;
+}
+function __ipv6_groups(parts, allowV4) {
+  if (parts.length === 0) return [];
+  const last = parts[parts.length - 1];
+  let head = parts;
+  let tail = [];
+  if (allowV4 && last.indexOf(".") >= 0) {
+    const ip4 = __parse_ipv4(last);
+    if (!ip4) return null;
+    tail = [(ip4[0] << 8) | ip4[1], (ip4[2] << 8) | ip4[3]];
+    head = parts.slice(0, parts.length - 1);
+  }
+  const groups = [];
+  for (const p of head) {
+    const v = __hex_group(p);
+    if (v === null) return null;
+    groups.push(v);
+  }
+  return groups.concat(tail);
+}
+function __parse_ipv6(s) {
+  const dbl = s.indexOf("::");
+  let groups;
+  if (dbl >= 0 && s.indexOf("::", dbl + 2) >= 0) return null;
+  if (dbl >= 0) {
+    const left = dbl === 0 ? [] : s.slice(0, dbl).split(":");
+    const rightStr = s.slice(dbl + 2);
+    const right = rightStr === "" ? [] : rightStr.split(":");
+    const lg = __ipv6_groups(left, false);
+    const rg = __ipv6_groups(right, true);
+    if (!lg || !rg) return null;
+    const total = lg.length + rg.length;
+    if (total > 7) return null;
+    groups = lg.concat(new Array(8 - total).fill(0), rg);
+  } else {
+    groups = __ipv6_groups(s.split(":"), true);
+    if (!groups || groups.length !== 8) return null;
+  }
+  const out = new Uint8Array(16);
+  for (let i = 0; i < 8; i++) {
+    out[2 * i] = groups[i] & 0xFF;
+    out[2 * i + 1] = groups[i] >> 8;
+  }
+  return out;
+}
+function __parse_scope_zone(zone) {
+  if (zone.length === 0) return null;
+  let digits = true;
+  for (let j = 0; j < zone.length; j++) {
+    const c = zone.charCodeAt(j);
+    if (c < 48 || c > 57) { digits = false; break; }
+  }
+  if (digits) {
+    let v = 0;
+    for (let j = 0; j < zone.length; j++) {
+      v = v * 10 + (zone.charCodeAt(j) - 48);
+      if (v > 4294967295) return null;
+    }
+    return v;
+  }
+  if (zone.length >= 16 || zone.indexOf("\0") >= 0
+      || zone.indexOf("/") >= 0)
+    return null;
+  const fs = __node_fs();
+  if (!fs) return null;
+  try {
+    const idx = parseInt(
+      fs.readFileSync("/sys/class/net/" + zone + "/ifindex", "utf8"),
+      10);
+    return idx > 0 ? idx : null;
+  } catch (e) { return null; }
+}
+function __parse_ipv6_scoped(s) {
+  const si = s.indexOf("%");
+  if (si < 0) {
+    const b = __parse_ipv6(s);
+    return b ? [b, 0] : null;
+  }
+  const b = __parse_ipv6(s.slice(0, si));
+  const scope = __parse_scope_zone(s.slice(si + 1));
+  return b && scope !== null ? [b, scope] : null;
+}
+function __parse_port(s) {
+  if (s.length === 0) return null;
+  let v = 0;
+  for (let j = 0; j < s.length; j++) {
+    const c = s.charCodeAt(j);
+    if (c < 48 || c > 57) return null;
+    v = Math.min(65536, v * 10 + (c - 48));
+  }
+  return v <= 65535 ? v : null;
+}
+function __format_ipv6(bytes16) {
+  const segs = [];
+  for (let i = 0; i < 8; i++)
+    segs.push((bytes16[2 * i + 1] << 8) | bytes16[2 * i]);
+  let bestStart = -1, bestLen = 0, curStart = -1, curLen = 0;
+  for (let i = 0; i < 8; i++) {
+    if (segs[i] === 0) {
+      if (curStart < 0) { curStart = i; curLen = 1; }
+      else curLen++;
+      if (curLen > bestLen) { bestLen = curLen; bestStart = curStart; }
+    } else { curStart = -1; curLen = 0; }
+  }
+  const hex = function (v) { return v.toString(16); };
+  if (bestLen < 2) return segs.map(hex).join(":");
+  const left = segs.slice(0, bestStart).map(hex).join(":");
+  const right = segs.slice(bestStart + bestLen).map(hex).join(":");
+  return left + "::" + right;
+}
+function __net_ascii_parse(kind, ptr, len, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 0;
+  const size = kind === 0 ? 4 : kind === 1 ? 16 : kind === 2 ? 8 : 32;
+  __mem.fill(0, out, out + size);
+  ptr = Math.trunc(ptr);
+  len = Math.trunc(len);
+  if (ptr === 0 && len > 0) return 0;
+  let text;
+  try { text = __latin1(__bytes(ptr, len)); }
+  catch (e) { return 0; }
+  let bytes = null;
+  if (kind === 0) {
+    bytes = __parse_ipv4(text);
+  } else if (kind === 1) {
+    const r = __parse_ipv6_scoped(text);
+    bytes = r ? r[0] : null;
+  } else if (kind === 2) {
+    const ci = text.lastIndexOf(":");
+    if (ci >= 0) {
+      const ip4 = __parse_ipv4(text.slice(0, ci));
+      const port = __parse_port(text.slice(ci + 1));
+      if (ip4 && port !== null) {
+        bytes = new Uint8Array(8);
+        bytes.set(ip4, 0);
+        bytes[4] = port & 0xFF;
+        bytes[5] = port >> 8;
+      }
+    }
+  } else {
+    if (text.length >= 4 && text[0] === "[") {
+      const close = text.lastIndexOf("]");
+      if (close > 0 && close + 1 < text.length
+          && text[close + 1] === ":") {
+        const ipFull = text.slice(1, close);
+        if (ipFull !== "") {
+          const r = __parse_ipv6_scoped(ipFull);
+          const port = __parse_port(text.slice(close + 2));
+          if (r && port !== null) {
+            bytes = new Uint8Array(32);
+            bytes.set(r[0], 0);
+            bytes[16] = port & 0xFF;
+            bytes[17] = port >> 8;
+            const scope = r[1];
+            bytes[24] = scope & 0xFF;
+            bytes[25] = (scope >> 8) & 0xFF;
+            bytes[26] = (scope >> 16) & 0xFF;
+            bytes[27] = (scope >> 24) & 0xFF;
+          }
+        }
+      }
+    }
+  }
+  if (!bytes) return 0;
+  __mem.set(bytes, out);
+  return 1;
+}
+function __net_ascii_format(kind, addr, buf, cap, outLen) {
+  outLen = Math.trunc(outLen);
+  if (outLen === 0) return 0;
+  __store(outLen, "u64", 0);
+  addr = Math.trunc(addr);
+  buf = Math.trunc(buf);
+  if (addr === 0 || buf === 0) return 0;
+  const need = kind === 0 ? 4 : kind === 2 ? 6 : 16;
+  const bytes = __bytes(addr, need);
+  let text;
+  if (kind === 0) {
+    text = bytes[0] + "." + bytes[1] + "." + bytes[2] + "." + bytes[3];
+  } else if (kind === 1) {
+    text = __format_ipv6(bytes);
+  } else if (kind === 2) {
+    const port = bytes[4] | (bytes[5] << 8);
+    text = bytes[0] + "." + bytes[1] + "." + bytes[2] + "."
+      + bytes[3] + ":" + port;
+  } else {
+    const portB = __bytes(addr + 16, 2);
+    const scopeB = __bytes(addr + 24, 4);
+    const port = portB[0] | (portB[1] << 8);
+    const scope = (scopeB[0] | (scopeB[1] << 8) | (scopeB[2] << 16)
+      | (scopeB[3] << 24)) >>> 0;
+    text = "[" + __format_ipv6(bytes)
+      + (scope !== 0 ? "%" + scope : "") + "]:" + port;
+  }
+  const capN = Math.trunc(cap) < 0 ? Infinity : Math.trunc(cap);
+  const enc = __encoder.encode(text);
+  if (enc.length > capN) {
+    if (capN > 0) __mem.set(enc.subarray(0, capN), buf);
+    return 0;
+  }
+  __mem.set(enc, buf);
+  __store(outLen, "u64", enc.length);
+  return 1;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -13660,6 +14327,80 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__ui_username(%s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pty_spawn" ->
+           assign
+             (Printf.sprintf
+                "__pty_spawn(%s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5)
+                (arg 6))
+       | "sa_pty_read" ->
+           assign
+             (Printf.sprintf "__pty_read(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pty_write" ->
+           assign
+             (Printf.sprintf "__pty_write(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pty_poll" ->
+           assign
+             (Printf.sprintf "__pty_poll(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_pty_resize" ->
+           assign
+             (Printf.sprintf "__pty_resize(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_pty_winsize" ->
+           assign
+             (Printf.sprintf "__pty_winsize(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_pty_pid" ->
+           assign
+             (Printf.sprintf "__pty_pid(%s, %s)" (arg 0) (arg 1))
+       | "sa_pty_kill" ->
+           assign
+             (Printf.sprintf "__pty_kill(%s, %s)" (arg 0) (arg 1))
+       | "sa_pty_try_wait" ->
+           assign
+             (Printf.sprintf "__pty_try_wait(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_pty_close" ->
+           assign (Printf.sprintf "__pty_close(%s)" (arg 0))
+       | "sa_net_ipv4_parse_ascii" ->
+           assign
+             (Printf.sprintf "__net_ascii_parse(0, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_ipv6_parse_ascii" ->
+           assign
+             (Printf.sprintf "__net_ascii_parse(1, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_socket_addr_v4_parse_ascii" ->
+           assign
+             (Printf.sprintf "__net_ascii_parse(2, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_socket_addr_v6_parse_ascii" ->
+           assign
+             (Printf.sprintf "__net_ascii_parse(3, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_ipv4_format_ascii" ->
+           assign
+             (Printf.sprintf
+                "__net_ascii_format(0, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_net_ipv6_format_ascii" ->
+           assign
+             (Printf.sprintf
+                "__net_ascii_format(1, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_net_socket_addr_v4_format_ascii" ->
+           assign
+             (Printf.sprintf
+                "__net_ascii_format(2, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_net_socket_addr_v6_format_ascii" ->
+           assign
+             (Printf.sprintf
+                "__net_ascii_format(3, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -13695,7 +14436,8 @@ let call_js ctx dst func args =
                     sa_coop_*/sa_modstate_*/sa_test_*/sa_js_*/ee_*/\
                     fd_open/fd_read/fd_close/signal/sqlite3_*/\
                     dlopen/dlsym/dlclose/npm_*/os_user_info/\
-                    ui_username, \
+                    ui_username/sa_pty_*/sa_net_ipv4_*/\
+                    sa_net_ipv6_*/sa_net_socket_addr_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 

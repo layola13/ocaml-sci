@@ -9886,6 +9886,1107 @@ L_N:
     return 1
 |}
 
+let netascii_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const T0 = utf8:"192.168.0.1"
+@const T1 = utf8:"001.02.3.255"
+@const T2 = utf8:"00000000000000000001.2.3.4"
+@const T3 = utf8:"256.1.1.1"
+@const T4 = utf8:"1.2.3"
+@const T5 = utf8:"1.2.3.4.5"
+@const T6 = utf8:"1..2.3"
+@const T7 = utf8:" 1.2.3.4"
+@const T8 = utf8:"1.2.3.4 "
+@const T9 = utf8:"1.2.3.-4"
+@const T10 = utf8:"999999999999999999999.1.1.1"
+@const T11 = utf8:"1.2.3.4"
+@const T12 = utf8:"::"
+@const T13 = utf8:"::1"
+@const T14 = utf8:"1::"
+@const T15 = utf8:"2001:db8::1"
+@const T16 = utf8:"1:2:3:4:5:6:7:8"
+@const T17 = utf8:"ABCD::EF"
+@const T18 = utf8:"::ffff:1.2.3.4"
+@const T19 = utf8:"1:2:3:4:5:6:1.2.3.4"
+@const T20 = utf8:"1:2:3:4:5:6:7:8:9"
+@const T21 = utf8:"1::2::3"
+@const T22 = utf8:"12345::"
+@const T23 = utf8:"gggg::"
+@const T24 = utf8:"1:2:3:4:5:6:7:1.2.3.4"
+@const T25 = utf8:"::ffff:256.1.1.1"
+@const T26 = utf8:"1::2::"
+@const T27 = utf8:"::ffff:1.2.3"
+@const T28 = utf8:"fe80::1%5"
+@const T29 = utf8:"fe80::1%lo"
+@const T30 = utf8:"fe80::1%0"
+@const T31 = utf8:"fe80::1%4294967295"
+@const T32 = utf8:"fe80::1%4294967296"
+@const T33 = utf8:"fe80::1%"
+@const T34 = utf8:"fe80::1%bogus_iface_xyz"
+@const T35 = utf8:"1%2"
+@const T36 = utf8:"1.2.3.4:80"
+@const T37 = utf8:"1.2.3.4:00080"
+@const T38 = utf8:"1.2.3.4:65535"
+@const T39 = utf8:":80"
+@const T40 = utf8:"1.2.3.4:"
+@const T41 = utf8:"1.2.3.4:65536"
+@const T42 = utf8:"1.2.3.4:80:90"
+@const T43 = utf8:"1.2.3.4"
+@const T44 = utf8:"[::1]:443"
+@const T45 = utf8:"[fe80::1%5]:80"
+@const T46 = utf8:"[fe80::1%lo]:80"
+@const T47 = utf8:"[::1]443"
+@const T48 = utf8:"::1:443"
+@const T49 = utf8:"[]:80"
+@const T50 = utf8:"[::1]:"
+@const T51 = utf8:"[::1]:65536"
+@const T52 = utf8:"[[::1]]:80"
+@const T53 = utf8:"[::1]:80x"
+@const T54 = utf8:"::ffff:1.2.3.4"
+@const T55 = utf8:"2001:db8:0:0:1:0:0:1"
+@const T56 = utf8:"1:0:2:3:4:5:6:7"
+@const T57 = utf8:"::"
+@const T58 = utf8:"1.2.3.4:80"
+@const T59 = utf8:"[fe80::1%5]:80"
+@const T60 = utf8:"[::1]:443"
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_ipv6_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_socket_addr_v4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_socket_addr_v6_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_ipv4_format_ascii(&addr: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_net_ipv6_format_ascii(&addr: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_net_socket_addr_v4_format_ascii(&addr: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_net_socket_addr_v6_format_ascii(&addr: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    out = alloc 64
+    addr = alloc 64
+    buf = alloc 64
+    olen = alloc 8
+    np = 0 as ptr
+    v = call @sa_net_ipv4_parse_ascii(&T0, 11, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 192)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 168)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_parse_ascii(&T1, 12, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 255)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_parse_ascii(&T2, 26, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 1)
+    cnt = add cnt, c
+    !c
+    store out+0, 170 as u8
+    store out+3, 170 as u8
+    v = call @sa_net_ipv4_parse_ascii(&T3, 9, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_parse_ascii(&T4, 5, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_parse_ascii(&T5, 9, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_parse_ascii(&T6, 6, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_parse_ascii(&T7, 8, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_parse_ascii(&T8, 8, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_parse_ascii(&T9, 8, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_parse_ascii(&T10, 27, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_parse_ascii(&T11, 0, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_parse_ascii(&np, 0, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store out+0, 170 as u8
+    v = call @sa_net_ipv4_parse_ascii(&np, 3, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_parse_ascii(&T11, 7, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T12, 2, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T13, 3, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 14, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T14, 3, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T15, 11, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 184)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 14, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T16, 15, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 14, 8)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T17, 8, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 0, 205)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 171)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 14, 239)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T18, 14, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 10, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 11, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 12, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 13, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 14, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 3)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T19, 19, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T20, 17, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T21, 7, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T22, 7, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T23, 6, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T24, 21, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T25, 16, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T26, 6, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T27, 12, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T28, 9, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T29, 10, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T30, 9, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T31, 18, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T32, 18, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T33, 8, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T34, 23, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T35, 3, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&np, 3, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v4_parse_ascii(&T36, 10, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 7, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v4_parse_ascii(&T37, 13, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 80)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v4_parse_ascii(&T38, 13, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 255)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v4_parse_ascii(&T39, 3, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v4_parse_ascii(&T40, 8, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v4_parse_ascii(&T41, 13, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v4_parse_ascii(&T42, 13, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v4_parse_ascii(&T43, 7, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_parse_ascii(&T44, 9, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 14, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 16, 187)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 17, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 24, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_parse_ascii(&T45, 14, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 24, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 25, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_parse_ascii(&T46, 15, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 24, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_parse_ascii(&T47, 8, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_parse_ascii(&T48, 7, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_parse_ascii(&T49, 5, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_parse_ascii(&T50, 6, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_parse_ascii(&T51, 11, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_parse_ascii(&T52, 10, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_parse_ascii(&T53, 9, &out)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store addr+0, 192 as u8
+    store addr+1, 168 as u8
+    store addr+2, 0 as u8
+    store addr+3, 1 as u8
+    v = call @sa_net_ipv4_format_ascii(&addr, &buf, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 0, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 49)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_format_ascii(&addr, &buf, 11, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_net_ipv4_format_ascii(&addr, &buf, 10, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 9, 46)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_format_ascii(&addr, &buf, 0, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_net_ipv4_format_ascii(&addr, &buf, -1, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    store olen+0, 99 as i64
+    v = call @sa_net_ipv4_format_ascii(&np, &buf, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_net_ipv4_format_ascii(&addr, &np, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv4_format_ascii(&addr, &buf, 64, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T54, 14, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_format_ascii(&out, &buf, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 14)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 0, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 52)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_format_ascii(&out, &buf, 5, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 4, 102)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T55, 20, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_format_ascii(&out, &buf, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 8, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 49)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_parse_ascii(&T56, 15, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_format_ascii(&out, &buf, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_net_ipv6_parse_ascii(&T57, 2, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_ipv6_format_ascii(&out, &buf, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_net_socket_addr_v4_parse_ascii(&T58, 10, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v4_format_ascii(&out, &buf, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 9, 48)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_parse_ascii(&T59, 14, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_format_ascii(&out, &buf, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 14)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 8, 37)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 53)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_parse_ascii(&T60, 9, &out)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_socket_addr_v6_format_ascii(&out, &buf, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 154
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let pty2_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const ECHO = utf8:"/bin/echo"
+@const HELLO = utf8:"pty-hello"
+@const CAT = utf8:"/bin/cat"
+@const SH = utf8:"/bin/sh"
+@const DASHC = utf8:"-c"
+@const EXIT42 = utf8:"exit 42"
+@const EMPTY = utf8:""
+@const INPUT = utf8:"hello\n"
+@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u16, rows: u16, &out_handle: ptr) -> i32
+@extern sa_pty_read(handle: u64, &buf: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_pty_write(handle: u64, &buf: ptr, len: u64, &out_written: ptr) -> i32
+@extern sa_pty_poll(handle: u64, timeout_ms: i32, &out_events: ptr) -> i32
+@extern sa_pty_resize(handle: u64, cols: u16, rows: u16) -> i32
+@extern sa_pty_winsize(handle: u64, &out_cols: ptr, &out_rows: ptr) -> i32
+@extern sa_pty_pid(handle: u64, &out_pid: ptr) -> i32
+@extern sa_pty_kill(handle: u64, sig: u32) -> i32
+@extern sa_pty_try_wait(handle: u64, &out_done: ptr, &out_status: ptr) -> i32
+@extern sa_pty_close(^handle: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_done(handle: u64) -> i64:
+L_E:
+    slot = alloc 16
+    slot2 = alloc 16
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 600
+    br rdone -> L_TO, L_TRY
+L_TRY:
+    !rdone
+    st = call @sa_pty_try_wait(handle, &slot, &slot2)
+    !st
+    done = load slot+0 as u32
+    isd = eq done, 1
+    !done
+    br isd -> L_DONE, L_POLL
+L_POLL:
+    !isd
+    st = call @sa_pty_poll(handle, 50, &ev)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_DONE:
+    !isd
+    status = load slot2+0 as i32
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !handle
+    return status
+L_TO:
+    !rdone
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !handle
+    return -1
+@drain_eof(handle: u64, &buf: ptr) -> i64:
+L_E:
+    slot = alloc 16
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 200
+    br rdone -> L_NO, L_POLL
+L_POLL:
+    !rdone
+    st = call @sa_pty_poll(handle, 100, &ev)
+    !st
+    st = call @sa_pty_read(handle, &buf, 512, &slot)
+    !st
+    n = load slot+0 as i64
+    is0 = eq n, 0
+    !n
+    br is0 -> L_YES, L_NEXT
+L_NEXT:
+    !is0
+    rounds = add rounds, 1
+    jmp L_H
+L_YES:
+    !is0
+    !slot
+    !ev
+    !rounds
+    !handle
+    !buf
+    return 1
+L_NO:
+    !rdone
+    !slot
+    !ev
+    !rounds
+    !handle
+    !buf
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 16
+    slot2 = alloc 16
+    argv = alloc 64
+    buf = alloc 512
+    np = 0 as ptr
+    store argv+0, &ECHO as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 9 as u64
+    v = call @sa_pty_spawn(&ECHO, 9, &argv, 2, 80, 24, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as u64
+    v = call @sa_pty_spawn(&np, 9, &argv, 2, 80, 24, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pty_spawn(&ECHO, 9, &np, 2, 80, 24, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store argv+0, np as ptr
+    v = call @sa_pty_spawn(&ECHO, 9, &argv, 2, 80, 24, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store argv+0, &ECHO as ptr
+    store argv+8, -1 as u64
+    v = call @sa_pty_spawn(&ECHO, 9, &argv, 2, 80, 24, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store argv+8, 9 as u64
+    v = call @sa_pty_spawn(&ECHO, 9, &argv, 2, 0, 0, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    h1 = load slot+0 as u64
+    c = call @chk(h1, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_pty_winsize(h1, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u16
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u16
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pty_read(h1, &buf, 16, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as u64
+    v = call @sa_pty_read(h1, &np, 16, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as u64
+    v = call @sa_pty_read(h1, &buf, 0, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pty_read(h1, &buf, -1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_pty_write(h1, &INPUT, 6, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_pty_write(h1, &np, 6, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as u64
+    v = call @sa_pty_write(h1, &INPUT, -1, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as u64
+    v = call @sa_pty_write(h1, &INPUT, 0, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pty_poll(h1, 0, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 777 as u64
+    v = call @sa_pty_winsize(h1, &np, &slot2)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pty_pid(h1, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_pty_try_wait(h1, &np, &slot2)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_pty_pid(h1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    pidv = load slot+0 as i32
+    pos = sgt pidv, 0
+    !pidv
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    v = call @wait_done(h1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as u64
+    store slot2+0, 888 as u64
+    v = call @sa_pty_try_wait(h1, &slot, &slot2)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @drain_eof(h1, &buf)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as u64
+    v = call @sa_pty_read(h1, &buf, 512, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    h1b = add h1, 0
+    v = call @sa_pty_close(^h1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as u64
+    v = call @sa_pty_pid(h1b, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pty_close(^h1b)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    store argv+0, &CAT as ptr
+    store argv+8, 8 as u64
+    v = call @sa_pty_spawn(&CAT, 8, &argv, 1, 80, 24, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as u64
+    c = call @chk(h2, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_pty_kill(h2, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_pty_kill(h2, 99999)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_pty_try_wait(h2, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_pty_kill(h2, 9)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @wait_done(h2)
+    c = call @chk(v, 137)
+    cnt = add cnt, c
+    !c
+    v = call @sa_pty_close(^h2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &ECHO as ptr
+    store argv+8, 9 as u64
+    store argv+16, &EMPTY as ptr
+    store argv+24, 0 as u64
+    v = call @sa_pty_spawn(&ECHO, 9, &argv, 2, 80, 24, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    h3 = load slot+0 as u64
+    c = call @chk(h3, 3)
+    cnt = add cnt, c
+    !c
+    v = call @wait_done(h3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_pty_close(^h3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store argv+0, &SH as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &EXIT42 as ptr
+    store argv+40, 7 as u64
+    v = call @sa_pty_spawn(&SH, 7, &argv, 3, 80, 24, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    h4 = load slot+0 as u64
+    c = call @chk(h4, 4)
+    cnt = add cnt, c
+    !c
+    v = call @wait_done(h4)
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    v = call @sa_pty_close(^h4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 58
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let httpasync_src = "@const URL = utf8:\"http://127.0.0.1:9/x\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_req_new(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32\n@extern sa_http_client_req_send_async(req: ptr, &out_op: ptr) -> u32\n@extern sa_http_client_async_poll(op: ptr, &out_ready: ptr) -> u32\n@extern sa_http_client_async_take_response(op: ptr, &out_resp: ptr) -> u32\n@extern sa_http_client_async_free(op: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    oslot = alloc 8\n    rslot = alloc 8\n    ready = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new(client, 1, &URL, 20, &qslot)\n    req = load qslot+0 as i64\n    r = call @sa_http_client_req_send_async(req, &oslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    op = load oslot+0 as i64\n    big = gt op, 0\n    c = call @chk(big, 1)\n    cnt = add cnt, c\n    !c\n    !big\n    r = call @sa_http_client_async_poll(op, &ready)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load ready+0 as u8\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_take_response(op, &rslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_free(op)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_poll(op, &ready)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_send_async(0, &oslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    !oslot\n    !rslot\n    !ready\n    done = eq cnt, 8\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpjoined_src = "@const TARGET = utf8:\"http://127.0.0.1:18099/v1\"\n@const PATH = utf8:\"v1/chat\"\n@const KEY = utf8:\"sk-test\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_req_new_joined(client: ptr, method: u8, &target: ptr, target_len: u64, &path: ptr, path_len: u64, preserve_base_path: u8, &out_req: ptr) -> u32\n@extern sa_http_client_req_add_openai_auth(req: ptr, &key: ptr, key_len: u64) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new_joined(client, 1, &TARGET, 25, &PATH, 7, 1, &qslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    req = load qslot+0 as i64\n    big = gt req, 0\n    c = call @chk(big, 1)\n    cnt = add cnt, c\n    !c\n    !big\n    r = call @sa_http_client_req_add_openai_auth(req, &KEY, 7)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_add_openai_auth(req, &KEY, 0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_new_joined(0, 1, &TARGET, 25, &PATH, 7, 0, &qslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_add_openai_auth(0, &KEY, 7)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    done = eq cnt, 7\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpfetch_src = "@const URL_BAD = utf8:\"ftp://127.0.0.1/x\"\n@const URL_CLOSED = utf8:\"http://127.0.0.1:9/x\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_fetch_bytes(&url: ptr, url_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_http_client_resp_header_count(resp: ptr) -> u64\n@extern sa_http_client_resp_header_at(resp: ptr, index: u64, &out_name: ptr, &out_name_len: ptr, &out_val: ptr, &out_val_len: ptr) -> u32\n@extern sa_http_client_resp_body_slice(resp: ptr, &out_body: ptr, &out_len: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    buf = alloc 256\n    olen = alloc 8\n    nslot = alloc 8\n    nlslot = alloc 8\n    vslot = alloc 8\n    vlslot = alloc 8\n    r = call @sa_http_fetch_bytes(&URL_BAD, 17, &buf, 256, &olen)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_fetch_bytes(&URL_CLOSED, 19, &buf, 256, &olen)\n    c = call @chk(r, 6)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    n = call @sa_http_client_resp_header_count(0)\n    c = call @chk(n, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_resp_header_at(0, 0, &nslot, &nlslot, &vslot, &vlslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_resp_body_slice(0, &nslot, &nlslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !buf\n    !olen\n    !nslot\n    !nlslot\n    !vslot\n    !vlslot\n    done = eq cnt, 6\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
@@ -41942,6 +43043,27 @@ L_N:\n\
            (getlogin is environment-dependent), exact
            otherwise *)
         ("npmpack", npmpack_src);
+        (* pty + net ascii: the existing pty vector (unknown
+           handles 2, spawn/read_until/wait_done over echo and
+           cat, winsize/resize, kill 9 -> 137, missing exec
+           127, PATH-search spawn; pid shape-only, output
+           contains-checked, handle sequence exact) plus
+           pty2 null-out/buffer and check-order edges (spawn
+           argv entry validation, cap/len zero and negative,
+           winsize outs untouched on null, second try_wait
+           6 after reaping, EOF read 0, kill 0 ok / 99999 6,
+           empty argv entry, sh -c exit 42), and the net
+           ascii codecs (ipp1 vector plus netascii: ipv4
+           any-width/leading-zero/saturation, ipv6 single
+           "::"/hex-group/ipv4-tail/scope-zone incl. %lo,
+           socket last-colon/last-bracket splits, format
+           zero-run compression ties, cap overflow prefix
+           copy with out_len 0, negative cap unbounded,
+           null addr/buffer/out_len 0); exact *)
+        ("pty", pty_src);
+        ("pty2", pty2_src);
+        ("ipp1", ipp1_src);
+        ("netascii", netascii_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
