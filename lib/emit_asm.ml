@@ -29061,10 +29061,25 @@ e ".Lws2c_utf8_valid:";
       e "    mov r13d, 1";
       e "    dec rax";
       e "    mov [rsp+296], rax";
+      (* W1 recovery step2: probe readiness with poll first;
+         the 64-slot carry scan runs only for fds poll says
+         are not readable (carry-pending claim). The old
+         order paid up to 64 carry compares per parked fd
+         per scan pass on the hot ready path. *)
+      e "    mov dword ptr [rsp+304], eax";
+      e "    mov word ptr [rsp+308], 1";
+      e "    mov word ptr [rsp+310], 0";
+      e "    lea rdi, [rsp+304]";
+      e "    mov esi, 1";
+      e "    xor edx, edx";
+      e "    mov eax, 7";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    jg .Lh_acc_claim";
       e "    xor r11d, r11d";
       e ".Lh_acc_carrychk:";
       e "    cmp r11, 64";
-      e "    jae .Lh_acc_pollfd";
+      e "    jae .Lh_acc_recnext";
       e "    mov rcx, r15";
       e "    add rcx, r11";
       e "    lea rax, [rip + sa_hs_carry_fd]";
@@ -29077,18 +29092,6 @@ e ".Lws2c_utf8_valid:";
       e ".Lh_acc_carrychknext:";
       e "    inc r11";
       e "    jmp .Lh_acc_carrychk";
-      e ".Lh_acc_pollfd:";
-      e "    mov rax, [rsp+296]";
-      e "    mov dword ptr [rsp+304], eax";
-      e "    mov word ptr [rsp+308], 1";
-      e "    mov word ptr [rsp+310], 0";
-      e "    lea rdi, [rsp+304]";
-      e "    mov esi, 1";
-      e "    xor edx, edx";
-      e "    mov eax, 7";
-      e "    syscall";
-      e "    test rax, rax";
-      e "    jg .Lh_acc_claim";
       e ".Lh_acc_recnext:";
       e "    inc r14";
       e "    jmp .Lh_acc_recscan";
@@ -29105,32 +29108,15 @@ e ".Lws2c_utf8_valid:";
       e "    mov rax, [rsp+296]";
       e "    mov [rsp+16], rax";
       e "    mov qword ptr [rsp+248], 1";
-      (* TCP_NODELAY: head and body go out in separate sends;
-         Nagle + delayed ACK would stall small responses ~40ms *)
-      e "    mov dword ptr [rsp+312], 1";
-      e "    mov rdi, rax";
-      e "    mov esi, 6";
-      e "    mov edx, 1";
-      e "    lea r10, [rsp+312]";
-      e "    mov r8d, 4";
-      e "    mov eax, 54";
-      e "    syscall";
-      (* GT probe claim bounds the recycled head parse with
-         a 50ms receive timeout *)
-      e "    mov qword ptr [rsp+312], 30";
-      e "    mov qword ptr [rsp+320], 0";
-      e "    cmp qword ptr [rsp+848], 0";
-      e "    je .Lh_acc_rcvto2";
-      e "    mov qword ptr [rsp+312], 0";
-      e "    mov qword ptr [rsp+320], 50000";
-      e ".Lh_acc_rcvto2:";
-      e "    mov rdi, [rsp+16]";
-      e "    mov esi, 1";
-      e "    mov edx, 20";
-      e "    lea r10, [rsp+312]";
-      e "    mov r8d, 16";
-      e "    mov eax, 54";
-      e "    syscall";
+      (* W1 recovery (muse 61465 ruling a): no per-claim
+         setsockopt on recycled claims. TCP_NODELAY was set
+         at fresh accept and persists on the fd; the head
+         parse bound (GT probe claim: 50ms on the try path,
+         30s plain) is enforced by a poll probe before each
+         recv in .Lh_acc_recvloop with MSG_DONTWAIT, which
+         preserves the per-recv idle-bound semantics of the
+         old RCVTIMEO without two setsockopt syscalls per
+         claim. *)
       e "    jmp .Lh_acc_carrytake";
       e ".Lh_acc_scanend:";
       e "    test r13d, r13d";
@@ -29316,9 +29302,13 @@ e ".Lws2c_utf8_valid:";
       e "    mov r8d, 16";
       e "    mov eax, 54";
       e "    syscall";
-      (* TCP_NODELAY: see recycled-claim site *)
+      (* TCP_NODELAY: head and body go out in separate sends;
+         Nagle + delayed ACK would stall small responses ~40ms.
+         rdi must reload the fd: rax holds the RCVTIMEO
+         setsockopt return value here (the old recycled-claim
+         NODELAY masked this fresh-site bug) *)
       e "    mov dword ptr [rsp+312], 1";
-      e "    mov rdi, rax";
+      e "    mov rdi, [rsp+16]";
       e "    mov esi, 6";
       e "    mov edx, 1";
       e "    lea r10, [rsp+312]";
@@ -29368,6 +29358,32 @@ e ".Lws2c_utf8_valid:";
       e "    mov rax, [rsp+32]";
       e "    cmp rax, 253952";
       e "    jae .Lh_acc_recvdone";
+      (* poll-probe bound for recycled claims (see claim
+         site): poll 50ms (try) / 30s (plain) before recv;
+         timeout takes the same .Lh_acc_eof path an
+         RCVTIMEO expiry took *)
+      e "    cmp qword ptr [rsp+248], 1";
+      e "    jne .Lh_acc_recvgo";
+      e "    mov rax, [rsp+16]";
+      e "    mov dword ptr [rsp+304], eax";
+      e "    mov word ptr [rsp+308], 1";
+      e "    mov word ptr [rsp+310], 0";
+      e "    lea rdi, [rsp+304]";
+      e "    mov esi, 1";
+      e "    mov edx, 30000";
+      e "    cmp qword ptr [rsp+848], 0";
+      e "    je .Lh_acc_probe";
+      e "    mov edx, 50";
+      e ".Lh_acc_probe:";
+      e "    mov eax, 7";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    jle .Lh_acc_eof";
+      e "    movzx eax, word ptr [rsp+310]";
+      e "    test eax, 25";
+      e "    jz .Lh_acc_recvloop";
+      e ".Lh_acc_recvgo:";
+      e "    mov rax, [rsp+32]";
       e "    mov rdi, [rsp+16]";
       e "    lea rsi, [r12+rax]";
       e "    mov rdx, 262144";
@@ -29377,13 +29393,28 @@ e ".Lws2c_utf8_valid:";
       e "    mov edx, 8192";
       e ".Lh_acc_go:";
       e "    xor r10d, r10d";
+      e "    cmp qword ptr [rsp+248], 1";
+      e "    jne .Lh_acc_flags";
+      e "    mov r10d, 64";
+      e ".Lh_acc_flags:";
       e "    xor r8d, r8d";
       e "    xor r9d, r9d";
       e "    mov eax, 45";
       e "    syscall";
+      e "    cmp rax, -11";
+      e "    je .Lh_acc_eagain";
       e "    test rax, rax";
       e "    jle .Lh_acc_eof";
       e "    add [rsp+32], rax";
+      e "    jmp .Lh_acc_gotdata";
+      e ".Lh_acc_eagain:";
+      (* MSG_DONTWAIT raced the poll probe: re-probe instead
+         of treating it as EOF; the fresh path never sets
+         DONTWAIT, so its EAGAIN still means RCVTIMEO expiry *)
+      e "    cmp qword ptr [rsp+248], 1";
+      e "    je .Lh_acc_recvloop";
+      e "    jmp .Lh_acc_eof";
+      e ".Lh_acc_gotdata:";
       (* RFC 9112: ignore empty lines before the request line
          (a pipelined request may follow the previous head's
          trailing CRLF) *)

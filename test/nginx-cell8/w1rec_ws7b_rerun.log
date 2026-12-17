@@ -1,0 +1,13 @@
+== b rc=0
+  S1=0
+  S2=0 op=1 len=3 sum=322
+  S3=2 op=0 len=0 sum=0
+  S4=0 op=1 len=3 sum=346
+  S5=2 wr=0
+  S6=2
+  S7=2 ev=4
+  S8=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  frame fin=1 op=8 form=0 masked=1 len=5 sum=582 head=b'\x03\xe8srv'
+  ev: client-eof
