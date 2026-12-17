@@ -14510,6 +14510,1910 @@ L_BAD:
 |}
 
 
+let udp2_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const HOST4 = utf8:"127.0.0.1"
+@const BADH = utf8:"a..b"
+@const HELLO = utf8:"hello"
+@const XY = utf8:"xy"
+@const Q1 = utf8:"q"
+@const FPATH = utf8:"/tmp/sa-js-udp2-raw.txt"
+@extern sa_std_net_udp_bind(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_net_udp_connect(sock: u64, &host: ptr, host_len: u64, port: u32) -> i32
+@extern sa_std_net_udp_send(sock: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_recv(sock: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_recv_from(sock: u64, &buf: ptr, cap: u64, &out: ptr, &out_addr: ptr) -> i32
+@extern sa_std_net_udp_local_addr(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_peek(sock: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_peek_from(sock: u64, &buf: ptr, cap: u64, &out: ptr, &out_addr: ptr) -> i32
+@extern sa_std_net_udp_send_vectored(sock: u64, &iovs: ptr, count: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_send_to_vectored(sock: u64, &iovs: ptr, count: u64, &host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_net_udp_recv_from_vectored(sock: u64, &iovs: ptr, count: u64, &out: ptr, &out_addr: ptr) -> i32
+@extern sa_std_net_udp_recv_msg(sock: u64, &buf: ptr, cap: u64, &out_len: ptr, &out_peer: ptr, &out_local: ptr, &a6: ptr, &a7: ptr, &a8: ptr) -> i32
+@extern sa_std_net_udp_recv_multi(sock: u64, &buf: ptr, buf_cap: u64, slot: u64, max_msgs: u64, &out_count: ptr, &lens: ptr, &addrs: ptr) -> i32
+@extern sa_std_net_udp_try_clone(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_from_raw_fd(fd: i64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_nonblocking(sock: u64, enabled: i64) -> i32
+@extern sa_std_net_udp_take_error(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_join_multicast_v4(sock: u64, &h: ptr, hlen: u64, &i: ptr, ilen: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v4(sock: u64, &h: ptr, hlen: u64, &i: ptr, ilen: u64) -> i32
+@extern sa_std_net_udp_join_multicast_v6(sock: u64, &h: ptr, hlen: u64, idx: u32) -> i32
+@extern sa_std_net_udp_leave_multicast_v6(sock: u64, &h: ptr, hlen: u64, idx: u32) -> i32
+@extern sa_std_net_udp_set_read_timeout(sock: u64, v: i64) -> i32
+@extern sa_std_net_udp_read_timeout(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_write_timeout(sock: u64, v: i64) -> i32
+@extern sa_std_net_udp_write_timeout(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_broadcast(sock: u64, v: i64) -> i32
+@extern sa_std_net_udp_broadcast(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_ttl(sock: u64, v: i64) -> i32
+@extern sa_std_net_udp_ttl(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_stream_ttl(stream: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_recv_buffer_size(sock: u64, v: i64) -> i32
+@extern sa_std_net_udp_recv_buffer_size(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_send_buffer_size(sock: u64, v: i64) -> i32
+@extern sa_std_net_udp_send_buffer_size(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v4(sock: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v4(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_ttl_v4(sock: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_ttl_v4(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v6(sock: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v6(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_hops_v6(sock: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_hops_v6(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_only_v6(sock: u64, v: i64) -> i32
+@extern sa_std_net_udp_only_v6(sock: u64, &out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v4(sock: u64, &addr: ptr) -> i32
+@extern sa_std_net_udp_multicast_if_v4(sock: u64, &addr: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v6(sock: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_if_v6(sock: u64, &out: ptr) -> i32
+@extern sa_std_close(handle: u64) -> i32
+@extern sa_net_addr_port(addr: u64) -> u32
+@extern sa_net_addr_family(addr: u64) -> u32
+@extern sa_std_last_error() -> i32
+@extern sa_std_fs_open_write(&path: ptr, path_len: u64, trunc: i32, &out: ptr) -> i32
+@extern sa_std_fs_open_read(&path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_std_fs_file_read(file: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_fs_file_write(file: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_fd_as_raw(handle: u64, &out: ptr) -> i32
+@extern sa_std_fd_into_raw(handle: u64, &out: ptr) -> i32
+@extern sa_std_fd_dup(handle: u64, &out: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    ok = ne v, 0
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    ah = alloc 8
+    ah2 = alloc 8
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    slot4 = alloc 8
+    buf = alloc 256
+    buf2 = alloc 256
+    iovs = alloc 64
+    lens = alloc 64
+    addrs = alloc 64
+    np = 0 as ptr
+    v = call @sa_net_addr_port(999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_take_error(999, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_peek(999, &buf, 8, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store ah+0, 777 as i64
+    v = call @sa_std_net_udp_peek_from(999, &buf, 8, &slot, &ah)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_send_vectored(999, &iovs, 0, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_send_to_vectored(999, &iovs, 0, &HOST4, 9, 9, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store ah+0, 777 as i64
+    v = call @sa_std_net_udp_recv_from_vectored(999, &iovs, 0, &slot, &ah)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_send_vectored(999, &iovs, 1, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_send_to_vectored(999, &iovs, 1, &HOST4, 9, 9, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store ah+0, 777 as i64
+    v = call @sa_std_net_udp_recv_from_vectored(999, &iovs, 1, &slot, &ah)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store ah+0, 777 as i64
+    store ah2+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    store slot4+0, 777 as i64
+    v = call @sa_std_net_udp_recv_msg(999, &buf, 8, &slot, &ah, &ah2, &slot2, &slot3, &slot4)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load ah2+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 777 as i64
+    v = call @sa_std_net_udp_recv_msg(999, &buf, 8, &np, &ah, &ah2, &slot2, &slot3, &slot4)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store lens+0, 777 as i64
+    store addrs+0, 777 as i64
+    v = call @sa_std_net_udp_recv_multi(999, &buf, 24, 8, 2, &slot, &lens, &addrs)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load lens+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load addrs+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv_multi(999, &buf, 24, 8, 2, &np, &lens, &addrs)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv_multi(999, &buf, 24, 8, 2, &slot, &np, &addrs)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv_multi(999, &buf, 24, 8, 0, &slot, &lens, &addrs)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv_multi(999, &buf, 24, 8, 65, &slot, &lens, &addrs)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv_multi(999, &buf, 24, 0, 2, &slot, &lens, &addrs)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv_multi(999, &buf, 15, 8, 2, &slot, &lens, &addrs)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_join_multicast_v4(999, &HOST4, 9, &HOST4, 9)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_leave_multicast_v4(999, &np, 0, &np, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_join_multicast_v6(999, &HOST4, 9, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_leave_multicast_v6(999, &np, 0, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_read_timeout(999, 111)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_read_timeout(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_write_timeout(999, 222)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_write_timeout(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 222)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_broadcast(999, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_broadcast(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_ttl(999, 44)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_ttl(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 44)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_recv_buffer_size(999, 4096)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv_buffer_size(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4096)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_send_buffer_size(999, 8192)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_send_buffer_size(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 8192)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_multicast_loop_v4(999, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_multicast_loop_v4(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_multicast_ttl_v4(999, 5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_multicast_ttl_v4(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_multicast_loop_v6(999, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_multicast_loop_v6(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_multicast_hops_v6(999, 6)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_multicast_hops_v6(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_only_v6(999, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_only_v6(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_tcp_stream_ttl(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 44)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_ttl(998, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_multicast_if_v6(999, 7)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, -1 as i64
+    v = call @sa_std_net_udp_multicast_if_v6(999, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    store buf+0, 10 as u8
+    store buf+1, 0 as u8
+    store buf+2, 0 as u8
+    store buf+3, 9 as u8
+    v = call @sa_std_net_udp_set_multicast_if_v4(999, &buf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store buf2+0, 0 as u8
+    store buf2+1, 0 as u8
+    store buf2+2, 0 as u8
+    store buf2+3, 0 as u8
+    v = call @sa_std_net_udp_multicast_if_v4(999, &buf2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf2, 0, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf2, 1, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf2, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf2, 3, 9)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_multicast_if_v4(999, &np)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_multicast_if_v4(999, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store buf2+0, 0 as u8
+    store buf2+1, 0 as u8
+    store buf2+2, 0 as u8
+    store buf2+3, 0 as u8
+    v = call @sa_std_net_udp_multicast_if_v4(999, &buf2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf2, 0, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf2, 3, 9)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_nonblocking(999, 1)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_try_clone(999, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_from_raw_fd(-1, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_bind(&HOST4, 9, 0, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000000)
+    cnt = add cnt, c
+    !c
+    r1 = load ah+0 as i64
+    v = call @sa_std_net_udp_local_addr(r1, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000001)
+    cnt = add cnt, c
+    !c
+    ada = load ah+0 as i64
+    v = call @sa_net_addr_port(ada)
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    pr1 = add v, 0
+    !v
+    v = call @sa_std_net_udp_bind(&HOST4, 9, 0, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000002)
+    cnt = add cnt, c
+    !c
+    s1 = load ah+0 as i64
+    v = call @sa_std_net_udp_connect(s1, &HOST4, 9, pr1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_take_error(r1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_peek(r1, &buf, -1, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store ah+0, 777 as i64
+    v = call @sa_std_net_udp_peek_from(r1, &buf, -1, &slot, &ah)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s1, &HELLO, 5, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_peek(r1, &buf, 0, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_peek(r1, &buf, 0, &np)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_peek(r1, &buf, 3, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 108)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_peek_from(r1, &buf, 64, &slot, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000003)
+    cnt = add cnt, c
+    !c
+    ada = load ah+0 as i64
+    v = call @sa_net_addr_family(ada)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_peek(r1, &np, 5, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_peek(r1, &buf, 5, &np)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    store ah+0, 777 as i64
+    v = call @sa_std_net_udp_peek_from(r1, &buf, 5, &np, &ah)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_peek_from(r1, &buf, 5, &slot, &np)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(r1, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    store iovs+0, &HELLO as ptr
+    store iovs+8, 2 as u64
+    store iovs+16, &XY as ptr
+    store iovs+24, 2 as u64
+    store iovs+32, &HELLO as ptr
+    store iovs+40, 0 as u64
+    store iovs+48, &HELLO as ptr
+    store iovs+56, -2 as i64
+    v = call @sa_std_net_udp_send_vectored(s1, &iovs, 4, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    store iovs+0, &buf as ptr
+    store iovs+8, 2 as u64
+    store iovs+16, &buf2 as ptr
+    store iovs+24, 8 as u64
+    v = call @sa_std_net_udp_recv_from_vectored(r1, &iovs, 2, &slot, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000005)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf2, 0, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf2, 1, 121)
+    cnt = add cnt, c
+    !c
+    store iovs+0, &Q1 as ptr
+    store iovs+8, 1 as u64
+    store iovs+16, &np as ptr
+    store iovs+24, 3 as u64
+    v = call @sa_std_net_udp_send_vectored(s1, &iovs, 2, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(r1, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 113)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_send_vectored(s1, &iovs, -1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send_vectored(s1, &np, 1, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_send_vectored(s1, &iovs, 0, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store ah+0, 777 as i64
+    v = call @sa_std_net_udp_recv_from_vectored(r1, &iovs, -1, &slot, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store ah+0, 777 as i64
+    v = call @sa_std_net_udp_recv_from_vectored(r1, &np, 1, &slot, &ah)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store iovs+0, &XY as ptr
+    store iovs+8, 2 as u64
+    store iovs+16, &HELLO as ptr
+    store iovs+24, 0 as u64
+    store iovs+32, &Q1 as ptr
+    store iovs+40, 1 as u64
+    v = call @sa_std_net_udp_send_to_vectored(s1, &iovs, 3, &HOST4, 9, pr1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(r1, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 120)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv_from(r1, &buf, 8, &slot, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000006)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(r1, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 113)
+    cnt = add cnt, c
+    !c
+    store iovs+0, &Q1 as ptr
+    store iovs+8, 1 as u64
+    store iovs+16, &HELLO as ptr
+    store iovs+24, -1 as i64
+    v = call @sa_std_net_udp_send_to_vectored(s1, &iovs, 2, &HOST4, 9, pr1, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(r1, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_send_to_vectored(s1, &iovs, -1, &BADH, 4, 9, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_send_to_vectored(s1, &iovs, -1, &HOST4, 9, pr1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send_to_vectored(s1, &np, 1, &HOST4, 9, pr1, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s1, &HELLO, 5, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s1, &XY, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    store iovs+0, &buf as ptr
+    store iovs+8, 0 as u64
+    store iovs+16, &buf2 as ptr
+    store iovs+24, 8 as u64
+    v = call @sa_std_net_udp_recv_from_vectored(r1, &iovs, 2, &slot, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000007)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf2, 0, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf2, 1, 121)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s1, &Q1, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store iovs+0, &buf as ptr
+    store iovs+8, 8 as u64
+    store iovs+16, &buf2 as ptr
+    store iovs+24, -1 as i64
+    v = call @sa_std_net_udp_recv_from_vectored(r1, &iovs, 2, &slot, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000008)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s1, &HELLO, 5, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store ah+0, 777 as i64
+    store ah2+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    store slot4+0, 777 as i64
+    v = call @sa_std_net_udp_recv_msg(r1, &buf, 3, &slot, &ah, &ah2, &slot2, &slot3, &slot4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 108)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000009)
+    cnt = add cnt, c
+    !c
+    v = load ah2+0 as i64
+    c = call @chk(v, 1000010)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u32
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    ada = load ah2+0 as i64
+    v = call @sa_net_addr_port(ada)
+    c = call @chk(v, pr1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_udp_send(s1, &XY, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv_msg(r1, &buf, 0, &slot, &np, &np, &np, &np, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_peek(r1, &buf, 8, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(r1, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s1, &Q1, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot4+0, 777 as i64
+    v = call @sa_std_net_udp_recv_msg(r1, &buf, -1, &slot, &np, &np, &np, &np, &slot4)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot4+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(r1, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s1, &HELLO, 5, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv_msg(r1, &np, 5, &slot, &np, &np, &np, &np, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s1, &HELLO, 5, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s1, &XY, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s1, &Q1, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store lens+0, 777 as i64
+    store lens+8, 777 as i64
+    store addrs+0, 777 as i64
+    store addrs+8, 777 as i64
+    v = call @sa_std_net_udp_recv_multi(r1, &buf, 24, 8, 2, &slot, &lens, &addrs)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load lens+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = load lens+8 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load addrs+0 as i64
+    c = call @chk(v, 1000011)
+    cnt = add cnt, c
+    !c
+    v = load addrs+8 as i64
+    c = call @chk(v, 1000012)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 121)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv_multi(r1, &buf, 24, 8, 2, &slot, &lens, &addrs)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load lens+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 113)
+    cnt = add cnt, c
+    !c
+    v = load addrs+0 as i64
+    c = call @chk(v, 1000013)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s1, &XY, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store lens+0, 777 as i64
+    v = call @sa_std_net_udp_recv_multi(r1, &np, 16, 8, 2, &slot, &lens, &np)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load lens+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s1, &Q1, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv_multi(r1, &buf, 16, 8, 2, &slot, &lens, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load lens+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_ttl(r1, 99)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(r1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(s1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_take_error(r1, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_peek(r1, &buf, 8, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_ttl(r1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 99)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_bind(&HOST4, 9, 0, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000014)
+    cnt = add cnt, c
+    !c
+    r2 = load ah+0 as i64
+    v = call @sa_std_net_udp_local_addr(r2, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000015)
+    cnt = add cnt, c
+    !c
+    ada = load ah+0 as i64
+    v = call @sa_net_addr_port(ada)
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    pr2 = add v, 0
+    !v
+    v = call @sa_std_net_udp_bind(&HOST4, 9, 0, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000016)
+    cnt = add cnt, c
+    !c
+    s2 = load ah+0 as i64
+    v = call @sa_std_net_udp_connect(s2, &HOST4, 9, pr2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_nonblocking(r2, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_peek(r2, &buf, 8, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store ah+0, 777 as i64
+    v = call @sa_std_net_udp_peek_from(r2, &buf, 8, &slot, &ah)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv(r2, &buf, 8, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv_msg(r2, &buf, 8, &slot, &np, &np, &np, &np, &np)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv_multi(r2, &buf, 16, 8, 2, &slot, &lens, &np)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_try_clone(r2, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000017)
+    cnt = add cnt, c
+    !c
+    c2 = load ah+0 as i64
+    v = call @sa_std_net_udp_peek(c2, &buf, 8, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_nonblocking(c2, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s2, &HELLO, 5, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_peek(r2, &buf, 8, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(r2, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(c2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s2, &XY, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(r2, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(r2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(s2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_from_raw_fd(9999, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000018)
+    cnt = add cnt, c
+    !c
+    rb = load ah+0 as i64
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_take_error(rb, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_peek(rb, &buf, 8, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_peek_from(rb, &buf, 8, &slot, &ah)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(rb, &HELLO, 5, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv(rb, &buf, 8, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv_from(rb, &buf, 8, &slot, &ah)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    store iovs+0, &HELLO as ptr
+    store iovs+8, 5 as u64
+    v = call @sa_std_net_udp_send_vectored(rb, &iovs, 1, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send_to_vectored(rb, &iovs, 1, &HOST4, 9, 9, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    store iovs+0, &buf as ptr
+    store iovs+8, 8 as u64
+    v = call @sa_std_net_udp_recv_from_vectored(rb, &iovs, 1, &slot, &ah)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv_msg(rb, &buf, 8, &slot, &np, &np, &np, &np, &np)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_recv_multi(rb, &buf, 16, 8, 2, &slot, &lens, &np)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_set_nonblocking(rb, 1)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_try_clone(rb, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_std_net_udp_local_addr(rb, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_connect(rb, &HOST4, 9, 9)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(rb)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(rb)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_fs_open_write(&FPATH, 23, 1, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000019)
+    cnt = add cnt, c
+    !c
+    fh = load ah+0 as i64
+    v = call @sa_std_fd_as_raw(fh, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    fdv = load slot+0 as i32
+    v = call @sa_std_net_udp_from_raw_fd(fdv, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000020)
+    cnt = add cnt, c
+    !c
+    rawf = load ah+0 as i64
+    store iovs+0, &HELLO as ptr
+    store iovs+8, 5 as u64
+    store iovs+16, &XY as ptr
+    store iovs+24, 2 as u64
+    v = call @sa_std_net_udp_send_vectored(rawf, &iovs, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(rawf, &buf, 8, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_peek(rawf, &buf, 8, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(rawf, &HELLO, 5, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_try_clone(rawf, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000021)
+    cnt = add cnt, c
+    !c
+    rawf2 = load ah+0 as i64
+    v = call @sa_std_close(rawf)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(fh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_fs_open_read(&FPATH, 23, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000022)
+    cnt = add cnt, c
+    !c
+    fh2 = load ah+0 as i64
+    v = call @sa_std_fd_as_raw(fh2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    fdv2 = load slot+0 as i32
+    v = call @sa_std_net_udp_from_raw_fd(fdv2, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000023)
+    cnt = add cnt, c
+    !c
+    rawr = load ah+0 as i64
+    v = call @sa_std_net_udp_recv(rawr, &buf, 4, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 108)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_fs_file_read(fh2, &buf, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 120)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_try_clone(rawr, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000024)
+    cnt = add cnt, c
+    !c
+    rawr2 = load ah+0 as i64
+    v = call @sa_std_net_udp_recv(rawr2, &buf, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 121)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(rawr, &buf, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store iovs+0, &Q1 as ptr
+    store iovs+8, 1 as u64
+    v = call @sa_std_net_udp_send_vectored(rawr, &iovs, 1, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(rawr)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(rawr2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(fh2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(rawf2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_bind(&HOST4, 9, 0, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000025)
+    cnt = add cnt, c
+    !c
+    r3 = load ah+0 as i64
+    v = call @sa_std_net_udp_local_addr(r3, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000026)
+    cnt = add cnt, c
+    !c
+    ada = load ah+0 as i64
+    v = call @sa_net_addr_port(ada)
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    pr3 = add v, 0
+    !v
+    v = call @sa_std_net_udp_bind(&HOST4, 9, 0, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000027)
+    cnt = add cnt, c
+    !c
+    s3 = load ah+0 as i64
+    v = call @sa_std_net_udp_connect(s3, &HOST4, 9, pr3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_fd_as_raw(s3, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_fd_into_raw(s3, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    sfd = load slot+0 as i32
+    v = call @sa_std_net_udp_send(s3, &HELLO, 5, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_from_raw_fd(sfd, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000028)
+    cnt = add cnt, c
+    !c
+    s3b = load ah+0 as i64
+    v = call @sa_std_net_udp_send(s3b, &HELLO, 5, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(r3, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_fd_dup(s3b, &ah)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load ah+0 as i64
+    c = call @chk(v, 1000029)
+    cnt = add cnt, c
+    !c
+    duph = load ah+0 as i64
+    v = call @sa_std_fs_file_write(duph, &XY, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(r3, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 120)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(duph)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_send(s3b, &Q1, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_net_udp_recv(r3, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(s3b)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(r3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 410
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let tcp3_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const HOST4 = utf8:"127.0.0.1"
@@ -52115,6 +54019,47 @@ L_N:\n\
            touching sa_std_last_error; exact otherwise,
            bound ports shape-only *)
         ("tcp3", tcp3_src);
+        (* udp step4 (the remaining sa_std_net_udp_*
+           names): options bookkeeping per bare handle
+           (unknown included, ttl sharing the tcp key,
+           values surviving close, multicast_if_v4
+           little-endian bytes with null set 6 / null get
+           dropping, multicast_if_v6 u32 store),
+           join/leave multicast always 0, take_error
+           known/unknown split, peek cap 0 waiting and
+           not consuming, peek_from peer handles exact,
+           negative caps 6 with slots untouched, null
+           buffer/out/address-out forms, vectored count
+           0 storing 0 and returning 1 even for unknown
+           handles, negative counts (send_to still
+           resolving first), send_vectored zero/negative
+           iovecs sending no datagram vs send_to_vectored
+           empty datagram and negative iovec 6 after the
+           earlier ones, recv_from_vectored short stop
+           and zero-length iovec consuming, null iovs /
+           null iovec buffer 6, recv_msg null out_len 1,
+           slot zeroing before the unknown check,
+           truncation flags 8, cap 0 not consuming,
+           negative cap 6 after the peek, peer then
+           local address handles exact, recv_multi
+           validation 1s, queued datagrams with lens and
+           peer handles exact, ready-only later messages,
+           null buffer 6 after consuming with lens
+           unstored, nonblocking peek/recv/recv_msg/
+           recv_multi 6 with try_clone sharing the flag
+           and accepting after the clone closes,
+           from_raw_fd negative 2, bogus fd operations 6
+           with take_error 0, a real file fd writing
+           through send_vectored and reading through
+           recv with the position shared with the fs
+           handle and its clone, supervisor-socket
+           as_raw/into_raw/from_raw_fd and fd_dup
+           roundtrips (raw fd values shape-only), none
+           of the family touching sa_std_last_error;
+           senders connect before sending and pairs are
+           fresh per phase like the udp core test; exact
+           otherwise, bound ports shape-only *)
+        ("udp2", udp2_src);
         (* process core: unknown-handle 2s with slots
            untouched or zeroed per name, spawn true/false/
            sleep/sh with handles from the shared 1000000
@@ -57271,6 +59216,59 @@ L_N:\n\
          (Printf.sprintf "codes=%d,%d,%d,%d,%d,%d,%d" c1 c2 c3 c4 c5 c6 c7)
      with Emit_js.Emit_error msg ->
        report "js tcp3 panics" false ("emit: " ^ msg));
+    (* a null out slot in the udp option-get, take_error
+       (known handle), try_clone, from_raw_fd and
+       vectored-count-0 forms throws like the
+       interpreter's store-to-non-pointer error *)
+    (try
+       let hdr =
+         "@extern sa_std_net_udp_bind(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32\n\
+          @extern sa_std_net_udp_ttl(sock: u64, &out: ptr) -> i32\n\
+          @extern sa_std_net_udp_multicast_if_v6(sock: u64, &out: ptr) -> i32\n\
+          @extern sa_std_net_udp_take_error(sock: u64, &out: ptr) -> i32\n\
+          @extern sa_std_net_udp_try_clone(sock: u64, &out: ptr) -> i32\n\
+          @extern sa_std_net_udp_from_raw_fd(fd: i64, &out: ptr) -> i32\n\
+          @extern sa_std_net_udp_send_vectored(sock: u64, &iovs: ptr, count: u64, &out: ptr) -> i32\n\
+          @const HOST4 = utf8:\"127.0.0.1\"\n"
+       in
+       let mk body =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    slot = alloc 8\n    np = 0 as ptr\n"
+         ^ body
+         ^ "    !st\n    !np\n    !slot\n    return 0\n"
+       in
+       let (c1, _) =
+         run_node "udp2ttlnull"
+           (mk "    st = call @sa_std_net_udp_ttl(999, &np)\n") `Esm
+       in
+       let (c2, _) =
+         run_node "udp2mif6null"
+           (mk "    st = call @sa_std_net_udp_multicast_if_v6(999, &np)\n") `Esm
+       in
+       let (c3, _) =
+         run_node "udp2takeerrnull"
+           (mk "    st = call @sa_std_net_udp_bind(&HOST4, 9, 0, &slot)\n\
+                h = load slot+0 as i64\n\
+                st = call @sa_std_net_udp_take_error(h, &np)\n\
+                !h\n") `Esm
+       in
+       let (c4, _) =
+         run_node "udp2clonenull"
+           (mk "    st = call @sa_std_net_udp_try_clone(999, &np)\n") `Esm
+       in
+       let (c5, _) =
+         run_node "udp2rawnull"
+           (mk "    st = call @sa_std_net_udp_from_raw_fd(9999, &np)\n") `Esm
+       in
+       let (c6, _) =
+         run_node "udp2vecnull"
+           (mk "    st = call @sa_std_net_udp_send_vectored(999, &slot, 0, &np)\n") `Esm
+       in
+       report "js udp2 panics"
+         (c1 <> 0 && c2 <> 0 && c3 <> 0 && c4 <> 0 && c5 <> 0 && c6 <> 0)
+         (Printf.sprintf "codes=%d,%d,%d,%d,%d,%d" c1 c2 c3 c4 c5 c6)
+     with Emit_js.Emit_error msg ->
+       report "js udp2 panics" false ("emit: " ^ msg));
     (* unknown extern fails loudly at run time, never silently *)
     (try
        let src =

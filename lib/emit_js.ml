@@ -691,7 +691,26 @@
      flag), try_clone duplicating the socket, none of
      the family touching [sa_std_last_error];
      without python3 connect_timeout reports 3 and
-     supervisor-socket operations 6);
+     supervisor-socket operations 6),
+     the rest of the net udp family (peek/peek_from,
+     send/send_to/recv_from vectored, recv_msg,
+     recv_multi, try_clone/from_raw_fd/set_nonblocking,
+     take_error, join/leave multicast always 0, and
+     every option getter/setter incl. multicast
+     loop/ttl/hops/if/only_v6, completing
+     [sa_std_net_udp_*]): options share the tcp
+     bookkeeping table, peek cap 0 waits without
+     consuming, vectored count 0 stores 0 and returns
+     1 even for unknown handles with per-iovec datagram
+     semantics (send zero/negative lengths sending
+     nothing, send_to zero sending an empty datagram,
+     recv_from zero consuming), recv_msg peeking first
+     for its truncation flag with peer/local handles in
+     order, recv_multi blocking on the first datagram
+     and ready-only after with a null buffer 6 after
+     consuming, raw file fds reading/writing through
+     recv/send_vectored and 6 elsewhere, none touching
+     [sa_std_last_error]);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -3000,7 +3019,7 @@ function __std_close(h) {
   if (__net_udps.has(h)) {
     const id = __net_udps.get(h);
     __net_udps.delete(h);
-    __net_cmd("close " + id);
+    __net_entry_close(id);
     return 0;
   }
   const e = __fs_files.get(h);
@@ -13708,7 +13727,7 @@ const __NET_HELPER = [
   "        break",
   "    cmd=parts[0]",
   "    try:",
-  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecv','addr','peek','nonblock','dup') and int(parts[1]) not in socks:",
+  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup') and int(parts[1]) not in socks:",
   "            raise OSError(9,'bad id')",
   "        if cmd=='listen' or cmd=='connect':",
   "            fam=socket.AF_INET6 if parts[1]=='6' else socket.AF_INET",
@@ -13762,6 +13781,12 @@ const __NET_HELPER = [
   "            send('ok %d'%socks[int(parts[1])].send(data))",
   "        elif cmd=='urecvfrom':",
   "            data,peer=socks[int(parts[1])].recvfrom(int(parts[2]))",
+  "            send('ok %d %s %s'%(len(data),b64(data),addr_of(peer)))",
+  "        elif cmd=='upeekfrom':",
+  "            data,peer=socks[int(parts[1])].recvfrom(int(parts[2]),socket.MSG_PEEK)",
+  "            send('ok %d %s %s'%(len(data),b64(data),addr_of(peer)))",
+  "        elif cmd=='urecvfromnb':",
+  "            data,peer=socks[int(parts[1])].recvfrom(int(parts[2]),socket.MSG_DONTWAIT)",
   "            send('ok %d %s %s'%(len(data),b64(data),addr_of(peer)))",
   "        elif cmd=='urecv':",
   "            data=socks[int(parts[1])].recv(int(parts[2]))",
@@ -14085,6 +14110,7 @@ function __net_udp_bind(hostPtr, hostLen, port, out) {
   return 0;
 }
 function __net_udp_connect_na(id, na) {
+  if (typeof id !== "number") return 6;
   const wire = __net_na_wire(na);
   if (wire === null) return 6;
   const resp = __net_cmd("uconnect " + id + " " + wire);
@@ -14121,6 +14147,7 @@ function __net_udp_send_resp(resp, out) {
 function __net_udp_send(sh, buf, len, out) {
   const id = __net_udps.get(Math.trunc(sh));
   if (id === undefined) return 2;
+  if (typeof id !== "number") return 6;
   const data = __net_udp_payload(buf, len);
   if (data === null) return 6;
   return __net_udp_send_resp(__net_cmd("usend " + id + " "
@@ -14131,6 +14158,7 @@ function __net_udp_send_to(sh, buf, len, hostPtr, hostLen, port, out) {
   if (id === undefined) return 2;
   const na = __net_udp_resolve(hostPtr, hostLen, Math.trunc(port));
   if (!na) return 6;
+  if (typeof id !== "number") return 6;
   const wire = __net_na_wire(na);
   if (wire === null) return 6;
   const data = __net_udp_payload(buf, len);
@@ -14142,6 +14170,7 @@ function __net_udp_send_to_addr(sh, buf, len, ah, out) {
   const id = __net_udps.get(Math.trunc(sh));
   const na = __net_addrs.get(Math.trunc(ah));
   if (id === undefined || !na) return 2;
+  if (typeof id !== "number") return 6;
   const wire = __net_na_wire(na);
   if (wire === null) return 6;
   const data = __net_udp_payload(buf, len);
@@ -14167,6 +14196,18 @@ function __net_udp_recv(sh, buf, cap, out) {
     __store(out, "u64", 0);
     return 0;
   }
+  if (typeof id !== "number") {
+    /* from_raw_fd file entry: recv is fs_read_into */
+    const data = __net_entry_read(id, cap);
+    if (data === null) return 6;
+    buf = Math.trunc(buf);
+    if (buf !== 0 && data.length > 0) {
+      try { __mem.set(data, buf); } catch (e) { return 6; }
+    }
+    if (out === 0) return 6;
+    __store(out, "u64", data.length);
+    return 0;
+  }
   const resp = __net_cmd("urecv " + id + " " + cap);
   if (!resp || !resp.startsWith("ok ")) return 6;
   const parts = resp.split(" ");
@@ -14180,6 +14221,7 @@ function __net_udp_recv_from(sh, buf, cap, out, addrOut) {
   if (id === undefined) return 2;
   cap = Math.trunc(cap);
   if (cap < 0) return 6;
+  if (typeof id !== "number") return 6;
   const resp = __net_cmd("urecvfrom " + id + " " + cap);
   if (!resp || !resp.startsWith("ok ")) return 6;
   const parts = resp.split(" ");
@@ -14583,6 +14625,350 @@ function __net_tcp_send_file(sh, fh, offset, count, outSent, outOffset) {
     sent += n;
   }
   return finish(0);
+}
+
+/* Net udp step4: the rest of sa_std_net_udp_* (peek/
+   peek_from, send/send_to/recv_from vectored, recv_msg,
+   recv_multi, try_clone, from_raw_fd, set_nonblocking,
+   take_error, join/leave multicast, and every option
+   getter/setter), mirroring the interpreter.  Options
+   are the same bookkeeping table as tcp, keyed by the
+   bare handle (setters always 0 even for unknown
+   handles, getters store the remembered value or 0,
+   ttl sharing the tcp key, entries surviving close);
+   multicast_if_v4 packs four address bytes little-
+   endian (a null set pointer is 6, a null get pointer
+   drops the bytes), multicast_if_v6 stores a u32, and
+   join/leave multicast always return 0 ignoring every
+   argument.  take_error checks the udp table (unknown
+   2, slot untouched).  peek cap 0 stores 0 at once
+   without waiting or consuming while peek_from cap 0
+   waits and allocates the peer address; a negative
+   cap is 6 with slots untouched, a null buffer drops
+   the peeked bytes, a null out is 6 after the peek
+   (peek_from then allocating no address) and a null
+   address out is 6 after allocating it.  Vectored
+   count 0 stores 0 and returns 1 even for unknown
+   handles (a null out there throws); negative counts
+   store 0 and return 0 (send_to still resolving the
+   host first, a bad host 6); send_vectored is one
+   write per iovec so zero/negative iovec lengths send
+   no datagram, send_to_vectored one sendto per iovec
+   so a zero length sends an empty datagram and a
+   negative length is 6 after the earlier ones,
+   recv_from_vectored one recvfrom per iovec stopping
+   at the first short datagram, a zero length
+   consuming a datagram and a negative length 6 after
+   the earlier ones; a null iovec buffer drops read
+   data and fails a send with 6 after the earlier
+   iovecs.  recv_msg with a null out_len is 1 before
+   anything, else the out_len and the nonzero
+   control/flags slots are zeroed before the handle
+   check (unknown 2), it peeks the whole datagram
+   first (so a negative cap is 6 only after a datagram
+   arrives, unconsumed), cap 0 consumes nothing, the
+   flags slot gets 8 when the datagram was truncated,
+   and the peer then local address handles allocate in
+   that order only for nonzero outs.  recv_multi with
+   a null out_count is 1, else it is zeroed before the
+   null-lens / max_msgs outside 1..64 / slot <= 0 /
+   buf_cap < slot*max_msgs checks (all 1) and the
+   unknown check (2); the first datagram blocks, later
+   ones only while ready, each truncated to slot,
+   lens and (for a nonzero addrs) peer handles stored
+   per message, a null buffer reporting 6 after
+   consuming a nonempty datagram (the interpreter's
+   ptr_add on null raises) with that message's lens
+   and address unstored and out_count still 0.
+   from_raw_fd wraps unchecked (negative 2) like tcp:
+   a supervisor socket's synthetic fd rewraps the same
+   socket, a real file fd reads through recv and
+   writes through send_vectored with its position
+   shared with the fs handle and its clone, and every
+   other operation on a raw entry is 6; try_clone
+   duplicates the socket (sharing the nonblocking
+   flag) or the raw fd, set_nonblocking is real.
+   None of the family touches sa_std_last_error.
+   Without python3 supervisor-socket operations are 6
+   where the interpreter would succeed. */
+function __net_opt_get_u32(h, key, out) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  const m = __net_opts.get(Math.trunc(h));
+  __store(out, "u32", m && m.has(key) ? m.get(key) : 0);
+  return 0;
+}
+function __net_udp_take_error(sh, out) {
+  if (!__net_udps.has(Math.trunc(sh))) return 2;
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  return 0;
+}
+function __net_udp_peek(sh, buf, cap, out, from, addrOut) {
+  const entry = __net_udps.get(Math.trunc(sh));
+  if (entry === undefined) return 2;
+  cap = Math.trunc(cap);
+  out = Math.trunc(out);
+  if (typeof entry !== "number") return 6;
+  if (cap < 0) return 6;
+  /* cap 0 still waits for a datagram (Linux recv with
+     MSG_PEEK); python's recv(0) short-circuits, so go
+     through recvfrom and drop the peer */
+  const resp = __net_cmd((from || cap === 0 ? "upeekfrom " : "peek ")
+                         + entry + " " + cap);
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  const parts = resp.split(" ");
+  if (!__net_udp_recv_copy(parts, buf)) return 6;
+  if (out === 0) return 6;
+  __store(out, "u64", parseInt(parts[1], 10));
+  if (from) {
+    const na = __net_na_from(parseInt(parts[3], 10), parts[4],
+                             parseInt(parts[5], 10));
+    const ah = __net_alloc_addr(na);
+    addrOut = Math.trunc(addrOut);
+    if (addrOut === 0) return 6;
+    __store(addrOut, "u64", ah);
+  }
+  return 0;
+}
+function __net_iovec(iovs, i) {
+  try {
+    return [Math.trunc(__load(iovs + i * 16, "ptr")),
+            Math.trunc(__load(iovs + i * 16 + 8, "i64"))];
+  } catch (e) { return null; }
+}
+function __net_udp_send_vectored(sh, iovs, count, out) {
+  count = Math.trunc(count);
+  out = Math.trunc(out);
+  if (count === 0) {
+    if (out === 0) throw new Error("sa-js: store to non-pointer");
+    __store(out, "u64", 0);
+    return 1;
+  }
+  const entry = __net_udps.get(Math.trunc(sh));
+  if (entry === undefined) return 2;
+  if (count < 0) {
+    if (out === 0) return 6;
+    __store(out, "u64", 0);
+    return 0;
+  }
+  iovs = Math.trunc(iovs);
+  if (iovs === 0) return 6;
+  let total = 0;
+  for (let i = 0; i < count; i++) {
+    const iov = __net_iovec(iovs, i);
+    if (iov === null) return 6;
+    if (iov[1] <= 0) continue;
+    if (iov[0] === 0) return 6;
+    let data;
+    try { data = __bytes(iov[0], iov[1]); } catch (e) { return 6; }
+    const n = __net_entry_write_all(entry, data);
+    if (n === null) return 6;
+    total += n;
+  }
+  if (out === 0) return 6;
+  __store(out, "u64", total);
+  return 0;
+}
+function __net_udp_send_to_vectored(sh, iovs, count, hostPtr,
+                                    hostLen, port, out) {
+  count = Math.trunc(count);
+  out = Math.trunc(out);
+  if (count === 0) {
+    if (out === 0) throw new Error("sa-js: store to non-pointer");
+    __store(out, "u64", 0);
+    return 1;
+  }
+  const entry = __net_udps.get(Math.trunc(sh));
+  if (entry === undefined) return 2;
+  const na = __net_udp_resolve(hostPtr, hostLen, Math.trunc(port));
+  if (!na) return 6;
+  if (count < 0) {
+    if (out === 0) return 6;
+    __store(out, "u64", 0);
+    return 0;
+  }
+  if (typeof entry !== "number") return 6;
+  const wire = __net_na_wire(na);
+  if (wire === null) return 6;
+  iovs = Math.trunc(iovs);
+  if (iovs === 0) return 6;
+  let total = 0;
+  for (let i = 0; i < count; i++) {
+    const iov = __net_iovec(iovs, i);
+    if (iov === null) return 6;
+    if (iov[1] < 0) return 6;
+    let data = new Uint8Array(0);
+    if (iov[1] > 0) {
+      if (iov[0] === 0) return 6;
+      try { data = __bytes(iov[0], iov[1]); } catch (e) { return 6; }
+    }
+    const resp = __net_cmd("usendto " + entry + " " + wire + " "
+                           + __pty_b64(data));
+    if (!resp || !resp.startsWith("ok ")) return 6;
+    total += parseInt(resp.split(" ")[1], 10);
+  }
+  if (out === 0) return 6;
+  __store(out, "u64", total);
+  return 0;
+}
+function __net_udp_recv_from_vectored(sh, iovs, count, out, addrOut) {
+  count = Math.trunc(count);
+  out = Math.trunc(out);
+  if (count === 0) {
+    if (out === 0) throw new Error("sa-js: store to non-pointer");
+    __store(out, "u64", 0);
+    return 1;
+  }
+  const entry = __net_udps.get(Math.trunc(sh));
+  if (entry === undefined) return 2;
+  if (count < 0) {
+    if (out === 0) return 6;
+    __store(out, "u64", 0);
+    return 0;
+  }
+  if (typeof entry !== "number") return 6;
+  iovs = Math.trunc(iovs);
+  if (iovs === 0) return 6;
+  let total = 0;
+  let peer = null;
+  for (let i = 0; i < count; i++) {
+    const iov = __net_iovec(iovs, i);
+    if (iov === null) return 6;
+    if (iov[1] < 0) return 6;
+    const resp = __net_cmd("urecvfrom " + entry + " " + iov[1]);
+    if (!resp || !resp.startsWith("ok ")) return 6;
+    const parts = resp.split(" ");
+    if (!__net_udp_recv_copy(parts, iov[0])) return 6;
+    peer = parts;
+    const n = parseInt(parts[1], 10);
+    total += n;
+    if (n < iov[1]) break;
+  }
+  if (out === 0) return 6;
+  __store(out, "u64", total);
+  const na = __net_na_from(parseInt(peer[3], 10), peer[4],
+                           parseInt(peer[5], 10));
+  const ah = __net_alloc_addr(na);
+  addrOut = Math.trunc(addrOut);
+  if (addrOut === 0) return 6;
+  __store(addrOut, "u64", ah);
+  return 0;
+}
+function __net_udp_recv_msg(sh, buf, cap, outLen, outPeer, outLocal,
+                            arg6, arg7, arg8) {
+  outLen = Math.trunc(outLen);
+  if (outLen === 0) return 1;
+  __store(outLen, "u64", 0);
+  arg6 = Math.trunc(arg6);
+  arg7 = Math.trunc(arg7);
+  arg8 = Math.trunc(arg8);
+  if (arg6 !== 0) __store(arg6, "u32", 0);
+  if (arg7 !== 0) __store(arg7, "u64", 0);
+  if (arg8 !== 0) __store(arg8, "u32", 0);
+  const entry = __net_udps.get(Math.trunc(sh));
+  if (entry === undefined) return 2;
+  if (typeof entry !== "number") return 6;
+  const resp = __net_cmd("upeekfrom " + entry + " 70000");
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  const parts = resp.split(" ");
+  const pn = parseInt(parts[1], 10);
+  cap = Math.trunc(cap);
+  if (cap < 0) return 6;
+  const flags = pn > cap ? 8 : 0;
+  let n = 0;
+  if (cap > 0) {
+    const resp2 = __net_cmd("urecvfrom " + entry + " " + cap);
+    if (!resp2 || !resp2.startsWith("ok ")) return 6;
+    const parts2 = resp2.split(" ");
+    if (!__net_udp_recv_copy(parts2, buf)) return 6;
+    n = parseInt(parts2[1], 10);
+  }
+  __store(outLen, "u64", n);
+  outPeer = Math.trunc(outPeer);
+  if (outPeer !== 0) {
+    const na = __net_na_from(parseInt(parts[3], 10), parts[4],
+                             parseInt(parts[5], 10));
+    __store(outPeer, "u64", __net_alloc_addr(na));
+  }
+  outLocal = Math.trunc(outLocal);
+  if (outLocal !== 0) {
+    const resp3 = __net_cmd("addr " + entry + " 0");
+    if (!resp3 || !resp3.startsWith("ok ")) return 6;
+    const parts3 = resp3.split(" ");
+    const na = __net_na_from(parseInt(parts3[1], 10), parts3[2],
+                             parseInt(parts3[3], 10));
+    __store(outLocal, "u64", __net_alloc_addr(na));
+  }
+  if (arg8 !== 0) __store(arg8, "u32", flags);
+  return 0;
+}
+function __net_udp_recv_multi(sh, buf, bufCap, slot, maxMsgs,
+                              outCount, lens, addrs) {
+  outCount = Math.trunc(outCount);
+  if (outCount === 0) return 1;
+  __store(outCount, "u64", 0);
+  lens = Math.trunc(lens);
+  if (lens === 0) return 1;
+  maxMsgs = Math.trunc(maxMsgs);
+  slot = Math.trunc(slot);
+  bufCap = Math.trunc(bufCap);
+  if (maxMsgs <= 0 || maxMsgs > 64) return 1;
+  if (slot <= 0) return 1;
+  if (bufCap < slot * maxMsgs) return 1;
+  const entry = __net_udps.get(Math.trunc(sh));
+  if (entry === undefined) return 2;
+  if (typeof entry !== "number") return 6;
+  buf = Math.trunc(buf);
+  addrs = Math.trunc(addrs);
+  let count = 0;
+  while (count < maxMsgs) {
+    const resp = __net_cmd((count === 0 ? "urecvfrom " : "urecvfromnb ")
+                           + entry + " " + slot);
+    if (!resp || !resp.startsWith("ok ")) {
+      if (count > 0 && resp === "err 11") break;
+      return 6;
+    }
+    const parts = resp.split(" ");
+    const data = Buffer.from(parts[2] || "", "base64");
+    if (data.length > 0) {
+      if (buf === 0) return 6;
+      try { __mem.set(data, buf + count * slot); }
+      catch (e) { return 6; }
+    }
+    const n = parseInt(parts[1], 10);
+    __store(lens + count * 8, "u64", n);
+    if (addrs !== 0) {
+      const na = __net_na_from(parseInt(parts[3], 10), parts[4],
+                               parseInt(parts[5], 10));
+      __store(addrs + count * 8, "u64", __net_alloc_addr(na));
+    }
+    count++;
+  }
+  __store(outCount, "u64", count);
+  return 0;
+}
+function __net_udp_set_mif4(sh, ptr) {
+  ptr = Math.trunc(ptr);
+  if (ptr === 0) return 6;
+  let bytes;
+  try { bytes = __bytes(ptr, 4); } catch (e) { return 6; }
+  const packed = bytes[0] + bytes[1] * 256 + bytes[2] * 65536
+    + bytes[3] * 16777216;
+  return __net_opt_set(sh, "mif4", packed);
+}
+function __net_udp_mif4(sh, ptr) {
+  const m = __net_opts.get(Math.trunc(sh));
+  const v = m && m.has("mif4") ? m.get("mif4") : 0;
+  ptr = Math.trunc(ptr);
+  if (ptr !== 0) {
+    try {
+      __mem.set([v & 255, (v >> 8) & 255, (v >> 16) & 255,
+                 Math.floor(v / 16777216) & 255], ptr);
+    } catch (e) {}
+  }
+  return 0;
 }
 
 function __argv() {
@@ -17330,6 +17716,158 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__net_tcp_addr(__net_udps, %s, %s, 1)"
                 (arg 0) (arg 1))
+       | "sa_std_net_udp_peek" ->
+           assign
+             (Printf.sprintf "__net_udp_peek(%s, %s, %s, %s, false, 0)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_udp_peek_from" ->
+           assign
+             (Printf.sprintf "__net_udp_peek(%s, %s, %s, %s, true, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_net_udp_send_vectored" ->
+           assign
+             (Printf.sprintf "__net_udp_send_vectored(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_udp_send_to_vectored" ->
+           assign
+             (Printf.sprintf "__net_udp_send_to_vectored(%s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_std_net_udp_recv_from_vectored" ->
+           assign
+             (Printf.sprintf "__net_udp_recv_from_vectored(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_net_udp_recv_msg" ->
+           assign
+             (Printf.sprintf "__net_udp_recv_msg(%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6) (arg 7) (arg 8))
+       | "sa_std_net_udp_recv_multi" ->
+           assign
+             (Printf.sprintf "__net_udp_recv_multi(%s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6) (arg 7))
+       | "sa_std_net_udp_try_clone" ->
+           assign
+             (Printf.sprintf "__net_tcp_try_clone(__net_udps, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_from_raw_fd" ->
+           assign
+             (Printf.sprintf "__net_tcp_from_raw_fd(__net_udps, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_nonblocking" ->
+           assign
+             (Printf.sprintf "__net_set_nonblocking(__net_udps, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_take_error" ->
+           assign
+             (Printf.sprintf "__net_udp_take_error(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_join_multicast_v4" -> assign "0"
+       | "sa_std_net_udp_leave_multicast_v4" -> assign "0"
+       | "sa_std_net_udp_join_multicast_v6" -> assign "0"
+       | "sa_std_net_udp_leave_multicast_v6" -> assign "0"
+       | "sa_std_net_udp_set_read_timeout" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"rtime\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_read_timeout" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"rtime\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_write_timeout" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"wtime\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_write_timeout" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"wtime\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_broadcast" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"bcast\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_broadcast" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"bcast\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_ttl" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"ttl\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_ttl" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"ttl\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_recv_buffer_size" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"rcvbuf\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_recv_buffer_size" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"rcvbuf\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_send_buffer_size" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"sndbuf\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_send_buffer_size" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"sndbuf\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_multicast_loop_v4" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"mloop4\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_multicast_loop_v4" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"mloop4\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_multicast_ttl_v4" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"mttl4\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_multicast_ttl_v4" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"mttl4\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_multicast_loop_v6" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"mloop6\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_multicast_loop_v6" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"mloop6\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_multicast_hops_v6" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"mhops6\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_multicast_hops_v6" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"mhops6\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_only_v6" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"onlyv6\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_only_v6" ->
+           assign
+             (Printf.sprintf "__net_opt_get(%s, \"onlyv6\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_multicast_if_v6" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"mif6\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_multicast_if_v6" ->
+           assign
+             (Printf.sprintf "__net_opt_get_u32(%s, \"mif6\", %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_set_multicast_if_v4" ->
+           assign
+             (Printf.sprintf "__net_udp_set_mif4(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_udp_multicast_if_v4" ->
+           assign
+             (Printf.sprintf "__net_udp_mif4(%s, %s)"
+                (arg 0) (arg 1))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -17372,10 +17910,7 @@ let call_js ctx dst func args =
                     sa_net_unix_addr_*/\
                     sa_std_net_unix_addr_from_*/\
                     sa_std_net_tcp_*/\
-                    sa_std_net_udp_bind/sa_std_net_udp_connect*/\
-                    sa_std_net_udp_send*/sa_std_net_udp_recv*/\
-                    sa_std_net_udp_local_addr/\
-                    sa_std_net_udp_peer_addr, \
+                    sa_std_net_udp_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
