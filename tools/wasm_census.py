@@ -5,9 +5,12 @@ For each demos/{rosetta,js}/<name>/main.sa under the sci corpus:
   oracle  = `sa run main.sa`            (stdout + rc)
   subject = `sa build-wasm` + `node tools/wasm_run.mjs`
 Classes: pass | mismatch (silent wrong output/rc: miscompile suspect)
-  | build_fail (loud emit/flatten error) | host_missing (node host
-  lacks an extern) | wasm_trap | timeout | oracle_fail (interp itself
-  fails/times out, no verdict) | no_main.
+  | build_fail (loud emit/flatten error the oracle does not share)
+  | host_missing (node host lacks an extern) | wasm_trap | timeout
+  | oracle_fail (interp itself fails/times out, no verdict) | no_main.
+A build failure whose stderr is byte-identical to the oracle's
+nonzero-rc rejection is pass (both reject alike: expected-reject
+demos), not build_fail.
 Usage: wasm_census.py [corpus_root] [out.jsonl] [jobs]
 Env: SA_STD_PATH defaults to <corpus>/sa_std.
 """
@@ -54,8 +57,14 @@ def one(item):
             rec["stage"] = "build"
             return rec
         if brc != 0:
-            rec["class"] = "build_fail"
-            rec["err"] = berr.decode("utf-8", "replace").strip()[:300]
+            berr_s = berr.decode("utf-8", "replace").strip()
+            oerr_s = oerr.decode("utf-8", "replace").strip()
+            if orc != "timeout" and orc != 0 and berr_s and berr_s == oerr_s:
+                rec["class"] = "pass"  # both reject alike, identical error
+                rec["note"] = "both reject, identical front-end error"
+            else:
+                rec["class"] = "build_fail"
+                rec["err"] = berr_s[:300]
             return rec
         wrc, wout, werr = run(["node", HOST, wasm], td)
         rec["wasm_rc"] = wrc
