@@ -23910,6 +23910,54 @@ let test_emit_c () =
         \    ok = eq v, 41\n    !a\n    !v\n"
      ^ ok_tail)
     0 "ok\nlive=0\n";
+  (* printf variadic: extra args must reach libc in C variadic form.
+     A float slot passed as uint64 goes in a GP register while %f
+     reads XMM, printing 0 and shifting every later GP argument;
+     tracked F32/F64 extras convert via sa_f64 (f32 slots hold f64
+     bits), ptr extras cast to void*, integers keep the uint64 slot
+     (%d reads the low 32 bits, %ld the full slot). *)
+  run_case "printf_mix"
+    (prelude
+     ^ "@extern printf(&fmt: ptr, ...) -> i32\n\
+        @const PFMT = utf8:\"d=%d ld=%ld s=%s f=%f x=%x u=%u c=%c\\n\"\n\
+        @const PSTR = utf8:\"hi\"\n\
+        @main() -> i32:\nL_E:\n    x = 1.5 as f64\n\
+        \    r = call @printf(&PFMT, -7, 1234567890123, &PSTR, x, 255, 42, 65)\n\
+        \    !r\n    !x\n    return 0\n")
+    0 "d=-7 ld=1234567890123 s=hi f=1.500000 x=ff u=42 c=A\n";
+  run_case "printf_floats"
+    (prelude
+     ^ "@extern printf(&fmt: ptr, ...) -> i32\n\
+        @const PFMT = utf8:\"f32=%.2f lit=%.1f d=%d g=%g\\n\"\n\
+        @main() -> i32:\nL_E:\n    p = alloc 8\n\
+        \    store p+0, 1065353216 as i32\n\
+        \    y = load p+0 as f32\n\
+        \    r = call @printf(&PFMT, y, 2.5, 9, -0.25)\n\
+        \    !r\n    !y\n    !p\n    return 0\n")
+    0 "f32=1.00 lit=2.5 d=9 g=-0.25\n";
+  run_case "printf_narrow"
+    (prelude
+     ^ "@extern printf(&fmt: ptr, ...) -> i32\n\
+        @const PFMT = utf8:\"i8=%d u8=%u i32=%d u32=%u i16=%d\\n\"\n\
+        @main() -> i32:\nL_E:\n    p = alloc 16\n\
+        \    store p+0, 255 as u8\n    b = load p+0 as i8\n\
+        \    store p+1, 200 as u8\n    c = load p+1 as u8\n\
+        \    store p+4, -3 as i32\n    d = load p+4 as i32\n\
+        \    store p+8, -1 as i32\n    e = load p+8 as u32\n\
+        \    store p+12, -2 as i16\n    g = load p+12 as i16\n\
+        \    r = call @printf(&PFMT, b, c, d, e, g)\n\
+        \    !r\n    !b\n    !c\n    !d\n    !e\n    !g\n    !p\n\
+        \    return 0\n")
+    0 "i8=-1 u8=200 i32=-3 u32=4294967295 i16=-2\n";
+  run_case "printf_variadic_stub_float"
+    (prelude
+     ^ "@extern sa_std_missing_variadic(&fmt: ptr, ...) -> i32\n\
+        @main() -> i32:\nL_E:\n    x = 1.5 as f64\n\
+        \    r = call @sa_std_missing_variadic(&OK_MSG, x, 2)\n\
+        \    ok = eq r, -1\n    !r\n    !x\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
   let contains hay needle =
     let lh = String.length hay and ln = String.length needle in
     let rec go i =
