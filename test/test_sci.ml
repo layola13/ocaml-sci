@@ -59481,6 +59481,8 @@ L_N:
     !ok
     return 1
 |}) 0 "ok\n";
+  (* stub_f_net_listen pin replaced by the net segment-one
+     core mirror: listen now binds for real *)
   run_case "stub_f_net_listen" (prelude ^ {|@extern sa_std_net_tcp_listen(&host: ptr, host_len: u64, port: u32, &out_handle: ptr, &out_bound_port: ptr) -> i32
 @const HOST = utf8:"127.0.0.1"
 @main() -> i32:
@@ -59489,15 +59491,21 @@ L_E:
     slot2 = alloc 8
     store slot+0, 77 as u64
     store slot2+0, 88 as u64
-    r = call @sa_std_net_tcp_listen(&HOST, 9, 0, &slot, &slot2)
+    r = call @sa_std_net_tcp_listen(&HOST, 9, 0, slot, slot2)
     v = load slot+0 as u64
-    w = load slot2+0 as u64
-    s = add r, v
-    s = add s, w
-    ok = eq s, 164
+    w = load slot2+0 as u32
+    a = eq r, 0
+    b = eq v, 1000000
+    c = slt 0, w
+    s = add a, b
+    s = add s, c
+    ok = eq s, 3
     !r
     !v
     !w
+    !a
+    !b
+    !c
     !s
     !slot
     !slot2
