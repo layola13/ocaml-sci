@@ -24229,164 +24229,3282 @@ L_N:
     !ok
     return 1
 |}) 0 "ok\n";
-  (* D-class constant JSON/buffer inventory pins (2026-12-17):
-     interpreter values hand-verified via sa run (constants r=0
-     handle=1000000 len=651, status len=260, default settings
-     len=201, packed {"headerTableSize":4096,"enablePush":true}
-     r=0 len=12, quic capabilities len=237, tls_server status
-     len=88; producers clear the out slot first, bad packed JSON
-     r=-22 slot=0; cross-family buffer_len=0/data=null).
-     Generated C weak-stubs every D name: producer r=-1 with the
-     out slot untouched (preset 77, sum 76), buffer_len u64
-     sentinel 0 (collides with invalid/empty), buffer_data null.
-     Inventory in RESULT-ruili-c-stub-d-20261217.md; no
-     expansion here. *)
-  run_case "stub_d_http2_constants" (prelude ^ {|@extern sa_std_http2_constants_json(&out: ptr) -> i32
-@main() -> i32:
-L_E:
-    slot = alloc 8
-    store slot+0, 77 as u64
-    r = call @sa_std_http2_constants_json(&slot)
-    v = load slot+0 as u64
-    s = add r, v
-    ok = eq s, 76
-    !r
-    !v
-    !s
-    !slot
-    br ok -> L_Y, L_N
+  (* D-class whole-family core expansion (muse 60582, no split):
+     constant producers 11 + nghttp2_version + packed/unpacked
+     settings + buffer data/len/free 8 families x 3, over a new
+     sa_probe table beside sa_fmt with the shared fs_next counter
+     (base 1000000, E/F reuse shape).  Expected values hand-verified
+     against the interpreter via sa run: constant texts verbatim
+     (len + weighted byte checksum), handle sequence 1000000..,
+     cross-family len=0/data=null, free cross/missing/double -22
+     (ssh 2, free(0)=0 except ssh 2), packed settings validation
+     and append order incl. customSettings OCaml int_of_string key
+     quirks (+9/0o11/1_0 accepted, spaces rejected), duplicate-key
+     replace, depth>128 reject; unpacked field order, id 6 dual
+     field, customSettings last.  Inventory in
+     RESULT-ruili-c-stub-d-20261217.md. *)
+  run_case "core_d_consts" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
 L_Y:
-    !ok
-    call @sa_print_bytes(&OK_MSG, 3)
-    return 0
-L_N:
-    !ok
+    !c
     return 1
-|}) 0 "ok\n";
-  run_case "stub_d_http2_status_buffer" (prelude ^ {|@extern sa_std_http2_status_json(&out: ptr) -> i32
-@extern sa_std_http2_buffer_len(h: u64) -> u64
-@extern sa_std_http2_buffer_data(h: u64) -> ptr
-@main() -> i32:
-L_E:
-    slot = alloc 8
-    store slot+0, 77 as u64
-    r = call @sa_std_http2_status_json(&slot)
-    v = load slot+0 as u64
-    s = add r, v
-    l = call @sa_std_http2_buffer_len(77)
-    p = call @sa_std_http2_buffer_data(77)
-    t = add s, l
-    u = add t, p
-    ok = eq u, 76
-    !r
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
     !v
-    !s
-    !l
-    !p
+    return c
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
     !t
-    !u
-    !slot
-    br ok -> L_Y, L_N
-L_Y:
-    !ok
-    call @sa_print_bytes(&OK_MSG, 3)
-    return 0
-L_N:
-    !ok
-    return 1
-|}) 0 "ok\n";
-  run_case "stub_d_http2_default_settings" (prelude ^ {|@extern sa_std_http2_get_default_settings_json(&out: ptr) -> i32
-@main() -> i32:
-L_E:
-    slot = alloc 8
-    store slot+0, 77 as u64
-    r = call @sa_std_http2_get_default_settings_json(&slot)
-    v = load slot+0 as u64
-    s = add r, v
-    ok = eq s, 76
-    !r
-    !v
-    !s
-    !slot
-    br ok -> L_Y, L_N
-L_Y:
-    !ok
-    call @sa_print_bytes(&OK_MSG, 3)
-    return 0
-L_N:
-    !ok
-    return 1
-|}) 0 "ok\n";
-  run_case "stub_d_http2_packed_settings" (prelude ^ {|@extern sa_std_http2_get_packed_settings(&j: ptr, jlen: u64, &out: ptr) -> i32
-@const SETJ = utf8:"{\"headerTableSize\":4096,\"enablePush\":true}"
-@main() -> i32:
-L_E:
-    slot = alloc 8
-    store slot+0, 77 as u64
-    r = call @sa_std_http2_get_packed_settings(&SETJ, 42, &slot)
-    v = load slot+0 as u64
-    s = add r, v
-    ok = eq s, 76
-    !r
-    !v
-    !s
-    !slot
-    br ok -> L_Y, L_N
-L_Y:
-    !ok
-    call @sa_print_bytes(&OK_MSG, 3)
-    return 0
-L_N:
-    !ok
-    return 1
-|}) 0 "ok\n";
-  run_case "stub_d_quic_capabilities" (prelude ^ {|@extern sa_std_quic_capabilities_json(&out: ptr) -> i32
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+
+@extern sa_std_quic_buffer_data(h: u64) -> ptr
 @extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_dtls_buffer_data(h: u64) -> ptr
+@extern sa_std_dtls_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_http2_buffer_data(h: u64) -> ptr
+@extern sa_std_http2_buffer_len(h: u64) -> u64
+@extern sa_std_ws_client_buffer_data(h: u64) -> ptr
+@extern sa_std_ws_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_quic_capabilities_json(out: ptr) -> i32
+@extern sa_std_quic_constants_json(out: ptr) -> i32
+@extern sa_std_http3_constants_json(out: ptr) -> i32
+@extern sa_std_dtls_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_http2_status_json(out: ptr) -> i32
+@extern sa_std_tls_client_status_json(out: ptr) -> i32
+@extern sa_std_http2_constants_json(out: ptr) -> i32
+@extern sa_std_http2_get_default_settings_json(out: ptr) -> i32
+@extern sa_std_http2_sensitive_headers(out: ptr) -> i32
+@extern sa_std_ws_client_status_json(out: ptr) -> i32
+@extern sa_std_http2_nghttp2_version_json(out: ptr) -> i32
 @main() -> i32:
 L_E:
+    cnt = 0
     slot = alloc 8
+    neg = sub 0, 1
+    neg6 = sub 0, 6
     store slot+0, 77 as u64
     r = call @sa_std_quic_capabilities_json(&slot)
-    v = load slot+0 as u64
-    s = add r, v
-    l = call @sa_std_quic_buffer_len(77)
-    t = add s, l
-    ok = eq t, 76
-    !r
-    !v
-    !s
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000000)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_quic_buffer_len(h)
+    c = call @chk(l, 237)
+    cnt = add cnt, c
+    !c
     !l
-    !t
-    !slot
-    br ok -> L_Y, L_N
-L_Y:
-    !ok
-    call @sa_print_bytes(&OK_MSG, 3)
-    return 0
-L_N:
-    !ok
-    return 1
-|}) 0 "ok\n";
-  run_case "stub_d_tls_server_status" (prelude ^ {|@extern sa_std_tls_server_status_json(&out: ptr) -> i32
-@main() -> i32:
-L_E:
-    slot = alloc 8
+    p = call @sa_std_quic_buffer_data(h)
+    s = call @sum(&p, 237, 0, 0)
+    c = call @chk(s, 2600977)
+    cnt = add cnt, c
+    !c
+    !s
+    !p
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_quic_constants_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000001)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_quic_buffer_len(h)
+    c = call @chk(l, 298)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_quic_buffer_data(h)
+    s = call @sum(&p, 298, 0, 0)
+    c = call @chk(s, 3054734)
+    cnt = add cnt, c
+    !c
+    !s
+    !p
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http3_constants_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000002)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_quic_buffer_len(h)
+    c = call @chk(l, 108)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_quic_buffer_data(h)
+    s = call @sum(&p, 108, 0, 0)
+    c = call @chk(s, 404096)
+    cnt = add cnt, c
+    !c
+    !s
+    !p
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_dtls_status_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000003)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_dtls_buffer_len(h)
+    c = call @chk(l, 82)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_dtls_buffer_data(h)
+    s = call @sum(&p, 82, 0, 0)
+    c = call @chk(s, 320925)
+    cnt = add cnt, c
+    !c
+    !s
+    !p
+    l = call @sa_std_quic_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_quic_buffer_data(h)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
     store slot+0, 77 as u64
     r = call @sa_std_tls_server_status_json(&slot)
-    v = load slot+0 as u64
-    s = add r, v
-    ok = eq s, 76
-    !r
-    !v
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000004)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_tls_server_buffer_len(h)
+    c = call @chk(l, 88)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_tls_server_buffer_data(h)
+    s = call @sum(&p, 88, 0, 0)
+    c = call @chk(s, 369880)
+    cnt = add cnt, c
+    !c
     !s
+    !p
+    l = call @sa_std_quic_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_quic_buffer_data(h)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_status_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000005)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 260)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    s = call @sum(&p, 260, 0, 0)
+    c = call @chk(s, 3197028)
+    cnt = add cnt, c
+    !c
+    !s
+    !p
+    l = call @sa_std_quic_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_quic_buffer_data(h)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_tls_client_status_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000006)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_tls_client_buffer_len(h)
+    c = call @chk(l, 90)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_tls_client_buffer_data(h)
+    s = call @sum(&p, 90, 0, 0)
+    c = call @chk(s, 387854)
+    cnt = add cnt, c
+    !c
+    !s
+    !p
+    l = call @sa_std_quic_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_quic_buffer_data(h)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_constants_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000007)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 651)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    s = call @sum(&p, 651, 0, 0)
+    c = call @chk(s, 14923725)
+    cnt = add cnt, c
+    !c
+    !s
+    !p
+    l = call @sa_std_quic_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_quic_buffer_data(h)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_default_settings_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000008)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 201)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    s = call @sum(&p, 201, 0, 0)
+    c = call @chk(s, 1747099)
+    cnt = add cnt, c
+    !c
+    !s
+    !p
+    l = call @sa_std_quic_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_quic_buffer_data(h)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_sensitive_headers(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000009)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 88)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    s = call @sum(&p, 88, 0, 0)
+    c = call @chk(s, 344123)
+    cnt = add cnt, c
+    !c
+    !s
+    !p
+    l = call @sa_std_quic_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_quic_buffer_data(h)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_ws_client_status_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000010)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_ws_client_buffer_len(h)
+    c = call @chk(l, 79)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_ws_client_buffer_data(h)
+    s = call @sum(&p, 79, 0, 0)
+    c = call @chk(s, 281258)
+    cnt = add cnt, c
+    !c
+    !s
+    !p
+    l = call @sa_std_quic_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_quic_buffer_data(h)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    r = call @sa_std_http2_constants_json(0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_nghttp2_version_json(&slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_http2_nghttp2_version_json(0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !neg
+    !neg6
     !slot
-    br ok -> L_Y, L_N
-L_Y:
-    !ok
+    done = eq cnt, 70
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
     call @sa_print_bytes(&OK_MSG, 3)
     return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_d_buffer_free" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
 L_N:
-    !ok
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@extern sa_std_quic_buffer_data(h: u64) -> ptr
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_std_dtls_buffer_data(h: u64) -> ptr
+@extern sa_std_dtls_buffer_len(h: u64) -> u64
+@extern sa_std_dtls_buffer_free(h: u64) -> i32
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_free(h: u64) -> i32
+@extern sa_std_http2_buffer_data(h: u64) -> ptr
+@extern sa_std_http2_buffer_len(h: u64) -> u64
+@extern sa_std_http2_buffer_free(h: u64) -> i32
+@extern sa_std_ws_client_buffer_data(h: u64) -> ptr
+@extern sa_std_ws_client_buffer_len(h: u64) -> u64
+@extern sa_std_ws_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_http2_constants_json(out: ptr) -> i32
+@extern sa_std_quic_capabilities_json(out: ptr) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    neg = sub 0, 1
+    neg6 = sub 0, 6
+    l = call @sa_std_quic_buffer_len(999999)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_quic_buffer_data(999999)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_std_quic_buffer_free(999999)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_quic_buffer_free(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_quic_buffer_free(neg)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_quic_buffer_len(neg)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    l = call @sa_std_dtls_buffer_len(999999)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_dtls_buffer_data(999999)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_std_dtls_buffer_free(999999)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_dtls_buffer_free(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_dtls_buffer_free(neg)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_dtls_buffer_len(neg)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    l = call @sa_std_tls_server_buffer_len(999999)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_tls_server_buffer_data(999999)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_std_tls_server_buffer_free(999999)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tls_server_buffer_free(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tls_server_buffer_free(neg)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_tls_server_buffer_len(neg)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    l = call @sa_std_http2_buffer_len(999999)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(999999)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_std_http2_buffer_free(999999)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_http2_buffer_free(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_http2_buffer_free(neg)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_http2_buffer_len(neg)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    l = call @sa_std_ws_client_buffer_len(999999)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_ws_client_buffer_data(999999)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_std_ws_client_buffer_free(999999)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_ws_client_buffer_free(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_ws_client_buffer_free(neg)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_ws_client_buffer_len(neg)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    l = call @sa_std_tls_client_buffer_len(999999)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_tls_client_buffer_data(999999)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_std_tls_client_buffer_free(999999)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tls_client_buffer_free(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tls_client_buffer_free(neg)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_tls_client_buffer_len(neg)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    l = call @sa_std_tls_shaped_buffer_len(999999)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_tls_shaped_buffer_data(999999)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_std_tls_shaped_buffer_free(999999)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tls_shaped_buffer_free(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tls_shaped_buffer_free(neg)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_tls_shaped_buffer_len(neg)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    l = call @sa_std_ssh_buffer_len(999999)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_ssh_buffer_data(999999)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_std_ssh_buffer_free(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_ssh_buffer_free(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_ssh_buffer_free(neg)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_ssh_buffer_len(neg)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    r = call @sa_std_http2_constants_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_quic_buffer_free(h)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_ssh_buffer_free(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 651)
+    cnt = add cnt, c
+    !c
+    !l
+    r = call @sa_std_http2_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_http2_buffer_free(h)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    r = call @sa_std_quic_capabilities_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000001)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_quic_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_tls_server_status_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    c = call @chk(h, 1000002)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tls_server_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    !neg
+    !neg6
+    !slot
+    done = eq cnt, 63
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_d_packed" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@extern sa_std_http2_get_packed_settings(j: ptr, jlen: u64, out: ptr) -> i32
+@extern sa_std_http2_buffer_data(h: u64) -> ptr
+@extern sa_std_http2_buffer_len(h: u64) -> u64
+@const P1 = utf8:"{\"headerTableSize\":4096,\"enablePush\":true}"
+@const P2 = utf8:"{}"
+@const P3 = utf8:"{"
+@const P4 = utf8:"{\"customSettings\":{\"9\":7,\"1\":5,\"0x10\":3}}"
+@const P5 = utf8:"{\"customSettings\":{\"100\":0,\"101\":1,\"102\":2,\"103\":3,\"104\":4,\"105\":5,\"106\":6,\"107\":7,\"108\":8,\"109\":9,\"110\":10}}"
+@const P6 = utf8:"{\"customSettings\":[1]}"
+@const P7 = utf8:"{\"customSettings\":{\"0\":1}}"
+@const P8 = utf8:"{\"customSettings\":{\"65536\":1}}"
+@const P9 = utf8:"{\"customSettings\":{\"abc\":1}}"
+@const P10 = utf8:"{\"customSettings\":{\"9\":-1}}"
+@const P11 = utf8:"{\"customSettings\":{\"9\":4294967296}}"
+@const P12 = utf8:"{\"customSettings\":{\"9\":1.5}}"
+@const P13 = utf8:"{\"customSettings\":{\"9\":2.0}}"
+@const P14 = utf8:"{\"maxFrameSize\":16383}"
+@const P15 = utf8:"{\"maxFrameSize\":16777216}"
+@const P16 = utf8:"{\"initialWindowSize\":2147483648}"
+@const P17 = utf8:"{\"headerTableSize\":4294967295}"
+@const P18 = utf8:"{\"headerTableSize\":4294967296}"
+@const P19 = utf8:"{\"enablePush\":1}"
+@const P20 = utf8:"{\"maxHeaderSize\":111,\"maxHeaderListSize\":222}"
+@const P21 = utf8:"{\"maxHeaderListSize\":222}"
+@const P22 = utf8:"{\"headerTableSize\":1,\"headerTableSize\":2}"
+@const P23 = utf8:"{\"unknownKey\":[1,2,{\"x\":\"y\"}],\"headerTableSize\":3}"
+@const P24 = utf8:"[1]"
+@const P25 = utf8:"{}x"
+@const P26 = utf8:"  {  \"headerTableSize\" : 5 }  "
+@const P27 = utf8:"{\"headerTableSize\":1e2}"
+@const P28 = utf8:"{\"headerTableSize\":01}"
+@const P29 = utf8:"{\"headerTableSize\":+1}"
+@const P30 = utf8:"{\"headerTableSize\":.5}"
+@const P31 = utf8:"{\"headerTableSize\":1.}"
+@const P32 = utf8:"{\"headerTableSize\":-0}"
+@const P33 = utf8:"{\"headerTable\\u0053ize\":9}"
+@const P34 = utf8:"{\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+@const P35 = utf8:"{\"customSettings\":{\"9\":7},\"headerTableSize\":1,\"maxConcurrentStreams\":3,\"initialWindowSize\":4,\"maxFrameSize\":16384,\"maxHeaderSize\":6,\"enablePush\":false,\"enableConnectProtocol\":true}"
+@const P36 = utf8:"{\"customSettings\":{\"+9\":7}}"
+@const P37 = utf8:"{\"customSettings\":{\" 9\":7}}"
+@const P38 = utf8:"{\"customSettings\":{\"9 \":7}}"
+@const P39 = utf8:"{\"customSettings\":{\"0o11\":7}}"
+@const P40 = utf8:"{\"customSettings\":{\"1_0\":7}}"
+@const P41 = utf8:"{\"headerTableSize\":1e400}"
+@const P42 = utf8:"{\"headerTableSize\":99999999999999999999999}"
+@const P43 = utf8:"{\"enableConnectProtocol\":true}"
+@const P44 = utf8:""
+@const P45 = utf8:"{\"customSettings\":{\"9\":7,\"9\":8}}"
+@const P46 = utf8:"{\"customSettings\":{\"10_\":7}}"
+@const P47 = utf8:"{\"customSettings\":{\"0x_10\":7}}"
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    neg = sub 0, 1
+    neg6 = sub 0, 6
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P1, 42, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 12)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 16)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 6, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 7, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 8, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 9, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 10, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 11, 1)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P2, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 0)
+    cnt = add cnt, c
+    !c
+    !l
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P3, 1, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P4, 41, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 12)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 7)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 6, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 7, 16)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 8, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 9, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 10, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 11, 3)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P5, 109, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P6, 22, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P7, 26, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P8, 30, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P9, 28, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P10, 27, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P11, 35, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P12, 28, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P13, 28, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P14, 22, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P15, 25, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P16, 32, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P17, 30, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 255)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P18, 30, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P19, 16, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P20, 45, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 111)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P21, 25, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 222)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P22, 41, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P23, 50, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 3)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P24, 3, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P25, 3, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P26, 30, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 5)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P27, 23, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 100)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P28, 22, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P29, 22, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P30, 22, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P31, 22, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P32, 22, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P33, 26, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P34, 266, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P35, 180, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 48)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 7)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 6, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 7, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 8, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 9, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 10, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 11, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 12, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 13, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 14, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 15, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 16, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 17, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 18, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 19, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 20, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 21, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 22, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 23, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 24, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 25, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 26, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 27, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 28, 64)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 29, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 30, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 31, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 32, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 33, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 34, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 35, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 36, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 37, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 38, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 39, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 40, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 41, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 42, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 43, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 44, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 45, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 46, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 47, 1)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P36, 27, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 7)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P37, 27, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P38, 27, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P39, 29, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 7)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P40, 28, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 7)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P41, 25, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P42, 43, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P43, 30, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 1)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P44, 0, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P45, 32, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 8)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P46, 28, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 6)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 7)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(&P47, 30, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_packed_settings(0, 5, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_http2_get_packed_settings(&P2, neg, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_http2_get_packed_settings(&P2, 2, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !neg
+    !neg6
+    !slot
+    done = eq cnt, 266
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_d_unpacked" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@extern sa_std_http2_get_unpacked_settings_json(b: ptr, blen: u64, out: ptr) -> i32
+@extern sa_std_http2_buffer_data(h: u64) -> ptr
+@extern sa_std_http2_buffer_len(h: u64) -> u64
+@const U1 = hex:\x00\x01\x00\x00\x10\x00\x00\x02\x00\x00\x00\x01
+@const U2 = hex:
+@const U3 = hex:\x00\x06\x00\x00\x00\x6f
+@const U4 = hex:\x00\x09\x00\x00\x00\x07\x00\x10\x00\x00\x00\x03
+@const U5 = hex:\x00\x09\x00\x00\x00\x07\x00\x01\x00\x00\x00\x05
+@const U6 = hex:\x00\x01\x00\x00\x00\x05\x00\x01\x00\x00\x00\x06
+@const U7 = hex:\x00\x02\x00\x00\x00\x02
+@const U8 = hex:\x00\x02\x00\x00\x00\x00
+@const U9 = hex:\x00\x03\xff\xff\xff\xff
+@const U10 = hex:\x00\x08\x00\x00\x00\x01\x00\x04\x00\x00\x00\x04\x00\x05\x00\x00\x40\x00
+@const U11 = hex:\x00\x01\x00
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    neg = sub 0, 1
+    neg6 = sub 0, 6
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_unpacked_settings_json(&U1, 12, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 42)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 6, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 7, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 8, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 9, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 10, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 11, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 12, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 13, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 14, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 15, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 16, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 17, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 18, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 19, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 20, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 21, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 22, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 23, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 24, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 25, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 26, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 27, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 28, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 29, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 30, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 31, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 32, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 33, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 34, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 35, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 36, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 37, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 38, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 39, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 40, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 41, 125)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_unpacked_settings_json(&U2, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 2)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 125)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_unpacked_settings_json(&U3, 6, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 45)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 6, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 7, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 8, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 9, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 10, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 11, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 12, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 13, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 14, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 15, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 16, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 17, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 18, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 19, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 20, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 21, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 22, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 23, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 24, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 25, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 26, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 27, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 28, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 29, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 30, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 31, 76)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 32, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 33, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 34, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 35, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 36, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 37, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 38, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 39, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 40, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 41, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 42, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 43, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 44, 125)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_unpacked_settings_json(&U4, 12, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 33)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 6, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 7, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 8, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 9, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 10, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 11, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 12, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 13, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 14, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 15, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 16, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 17, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 18, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 19, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 20, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 21, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 22, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 23, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 24, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 25, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 26, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 27, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 28, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 29, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 30, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 31, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 32, 125)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_unpacked_settings_json(&U5, 12, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 46)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 6, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 7, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 8, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 9, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 10, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 11, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 12, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 13, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 14, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 15, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 16, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 17, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 18, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 19, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 20, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 21, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 22, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 23, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 24, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 25, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 26, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 27, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 28, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 29, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 30, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 31, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 32, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 33, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 34, 103)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 35, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 36, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 37, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 38, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 39, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 40, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 41, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 42, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 43, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 44, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 45, 125)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_unpacked_settings_json(&U6, 12, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 41)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 6, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 7, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 8, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 9, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 10, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 11, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 12, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 13, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 14, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 15, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 16, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 17, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 18, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 19, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 20, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 21, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 22, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 23, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 24, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 25, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 26, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 27, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 28, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 29, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 30, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 31, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 32, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 33, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 34, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 35, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 36, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 37, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 38, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 39, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 40, 125)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_unpacked_settings_json(&U7, 6, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 19)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 6, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 7, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 8, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 9, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 10, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 11, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 12, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 13, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 14, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 15, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 16, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 17, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 18, 125)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_unpacked_settings_json(&U8, 6, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 20)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 6, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 7, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 8, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 9, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 10, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 11, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 12, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 13, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 14, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 15, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 16, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 17, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 18, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 19, 125)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_unpacked_settings_json(&U9, 6, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 35)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 67)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 6, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 7, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 8, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 9, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 10, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 11, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 12, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 13, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 14, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 15, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 16, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 17, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 18, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 19, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 20, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 21, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 22, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 23, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 24, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 25, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 26, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 27, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 28, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 29, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 30, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 31, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 32, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 33, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 34, 125)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_unpacked_settings_json(&U10, 18, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as u64
+    l = call @sa_std_http2_buffer_len(h)
+    c = call @chk(l, 73)
+    cnt = add cnt, c
+    !c
+    !l
+    p = call @sa_std_http2_buffer_data(h)
+    c = call @chkb(&p, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 1, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 2, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 3, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 4, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 5, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 6, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 7, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 8, 67)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 9, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 10, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 11, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 12, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 13, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 14, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 15, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 16, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 17, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 18, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 19, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 20, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 21, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 22, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 23, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 24, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 25, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 26, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 27, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 28, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 29, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 30, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 31, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 32, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 33, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 34, 116)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 35, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 36, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 37, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 38, 87)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 39, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 40, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 41, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 42, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 43, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 44, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 45, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 46, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 47, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 48, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 49, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 50, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 51, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 52, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 53, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 54, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 55, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 56, 70)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 57, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 58, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 59, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 60, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 61, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 62, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 63, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 64, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 65, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 66, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 67, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 68, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 69, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 70, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 71, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&p, 72, 125)
+    cnt = add cnt, c
+    !c
+    !p
+    !h
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_unpacked_settings_json(&U11, 3, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_get_unpacked_settings_json(0, 0, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_http2_get_unpacked_settings_json(&U1, neg6, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_http2_get_unpacked_settings_json(&U1, 12, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !neg
+    !neg6
+    !slot
+    done = eq cnt, 382
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
 
