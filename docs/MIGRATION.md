@@ -121,7 +121,8 @@ sqlite INSERT 列清单 + 多行 VALUES（单元 10，interp 与 ASM
 列、arity 不符、超过 8 行均报错 1 且一行不插，批次使表
 超过 16 行报错 13 且一行不插；无列清单旧形保持）、
 sqlite SELECT ORDER BY + LIMIT/OFFSET（单元 11，interp 与 ASM
-同语义：ORDER BY 单列 [ASC|DESC]，未知排序列 prepare 即
+同语义：ORDER BY 单列 [ASC|DESC]（当时第二键报错，
+单元 27 起两键），未知排序列 prepare 即
 报错 1，排序按 SQLite 类型序数值 < text < blob、NULL/NaN
 最小（ASC 首、DESC 尾），同值稳定保插入序；LIMIT n
 [OFFSET m]，n/m 为非负整数字面量或 ? 参数，负数/实数/
@@ -298,6 +299,14 @@ agg op value，两侧聚合均写全形、不引别名、可为不同
 引用/未知列/坏形、无聚合查询的 HAVING 均
 prepare/query/exec 报错 1 且 out 槽清零，
 query_json/step_json 产过滤后的组行）、
+sqlite 两键 ORDER BY（单元 27，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]]，至多两键、
+各带方向，NULL/NaN 每键最小（ASC 首、DESC 尾）、
+同值稳定保插入序；与 WHERE/GROUP BY/HAVING/DISTINCT/
+LIMIT/OFFSET 可组合，聚合查询两键均须指别名或分组列，
+DISTINCT 两键均须指结果列。第三键、任一键未知列/
+序数/尾逗号均 prepare/query/exec 报错 1 且 out 槽
+清零，query_json/step_json 按两键字典序产行）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

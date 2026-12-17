@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-26),
+(* Bounded in-memory sqlite engine (db segment units 5-27),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 4 columns, <= 16 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -462,7 +462,8 @@ type my_result = {
    condition not true (never matches any operator,
    including !=), so an OR still hits when the other side
    is true and an AND never hits.  SELECT may add
-   ORDER BY col [ASC|DESC] (single column; NULL/NaN smallest,
+   ORDER BY col [ASC|DESC][, col2 [ASC|DESC]] (at most two
+   keys, each with its own direction; NULL/NaN smallest,
    so ASC puts NULLs first, DESC last; stable for equal keys)
    and LIMIT n [OFFSET m] (non-negative integer literal or ?
    parameter; a parameter must bind a non-negative integer).
@@ -554,9 +555,10 @@ type sqlite_cond =
    four-condition form; no WHERE is ([], [], 0). *)
 type sqlite_where = sqlite_cond list * bool list * int
 
-(* ORDER BY: (column, descending).  LIMIT/OFFSET values are
+(* ORDER BY: up to two (column, descending) keys in written
+   order; [] is no ORDER BY.  LIMIT/OFFSET values are
    non-negative integer literals or ? parameters. *)
-type sqlite_order = (string * bool) option
+type sqlite_order = (string * bool) list
 type sqlite_limit = sqlite_value option
 
 (* SELECT item: plain column or aggregate, optional AS alias.
@@ -892,13 +894,17 @@ let sq_parse (sql : string) : sqlite_parsed =
     let order =
       if accept_kw "ORDER" then begin
         expect_kw "BY";
-        let col = name () in
-        let desc =
-          if accept_kw "DESC" then true
-          else begin ignore (accept_kw "ASC"); false end
+        let key () =
+          let col = name () in
+          let desc =
+            if accept_kw "DESC" then true
+            else begin ignore (accept_kw "ASC"); false end
+          in
+          (col, desc)
         in
-        Some (col, desc)
-      end else None
+        let first = key () in
+        if accept_char ',' then [ first; key () ] else [ first ]
+      end else []
     in
     let limit =
       if accept_kw "LIMIT" then Some (limit_value ()) else None
@@ -1477,9 +1483,8 @@ let sq_validate db = function
                      | Sq_max c | Sq_avg c), _) -> check c)
              items;
            sq_validate_where t where;
-           (match order with
-            | None -> ()
-            | Some (c, _) ->
+           List.iter
+             (fun (c, _) ->
                 if agg_query then begin
                   let alias_hit =
                     List.exists
@@ -1520,7 +1525,8 @@ let sq_validate db = function
                                 items
                             in
                             if not hit then raise (Sq_error 1)
-                end))
+                end)
+             order)
   | Sq_update (tname, sets, where) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
@@ -1746,17 +1752,15 @@ let sq_select db binds = function
                     | Sq_item_agg _ -> assert false)
                   items
           in
-          let order_idx =
-            Option.map (fun (c, _) -> col_idx c) order
+          let order_idxs =
+            List.map (fun (c, _) -> col_idx c) order
           in
           List.map
             (fun row ->
-               let key =
-                 match order_idx with
-                 | Some i -> List.nth row i
-                 | None -> Sq_null
+               let keys =
+                 List.map (fun i -> List.nth row i) order_idxs
                in
-               (key, List.map (fun i -> List.nth row i) idxs))
+               (keys, List.map (fun i -> List.nth row i) idxs))
             filtered
         end else begin
           (* groups in first-appearance order; pure aggregate is
@@ -1808,24 +1812,24 @@ let sq_select db binds = function
                          if is_or then a || b else a && b)
                   groups
           in
-          let order_item =
-            match order with
-            | None -> None
-            | Some (c, _) ->
-                let rec find i = function
-                  | [] -> None
-                  | it :: rest ->
-                      let a =
-                        match it with
-                        | Sq_item_col (_, a) -> a
-                        | Sq_item_agg (_, a) -> a
-                      in
-                      (match a with
-                       | Some a when sq_upper a = sq_upper c ->
-                           Some i
-                       | _ -> find (i + 1) rest)
-                in
-                find 0 items
+          let order_items =
+            List.map
+              (fun (c, _) ->
+                 let rec find i = function
+                   | [] -> None
+                   | it :: rest ->
+                       let a =
+                         match it with
+                         | Sq_item_col (_, a) -> a
+                         | Sq_item_agg (_, a) -> a
+                       in
+                       (match a with
+                        | Some a when sq_upper a = sq_upper c ->
+                            Some i
+                        | _ -> find (i + 1) rest)
+                 in
+                 find 0 items)
+              order
           in
           List.map
             (fun (key, rows) ->
@@ -1836,12 +1840,14 @@ let sq_select db binds = function
                      | Sq_item_agg (agg, _) -> agg_cell agg rows)
                    items
                in
-               let okey =
-                 match order_item with
-                 | Some i -> List.nth out i
-                 | None -> key
+               let okeys =
+                 List.map
+                   (function
+                     | Some i -> List.nth out i
+                     | None -> key)
+                   order_items
                in
-               (okey, out))
+               (okeys, out))
             groups
         end
       in
@@ -1866,12 +1872,20 @@ let sq_select db binds = function
       in
       let sorted =
         match order with
-        | None -> results
-        | Some (_, desc) ->
+        | [] -> results
+        | _ ->
             List.stable_sort
               (fun (a, _) (b, _) ->
-                 let c = sq_sort_cmp a b in
-                 if desc then -c else c)
+                 let rec cmp keys_a keys_b dirs =
+                   match keys_a, keys_b, dirs with
+                   | [], [], [] -> 0
+                   | x :: ra, y :: rb, (_, desc) :: rd ->
+                       let c = sq_sort_cmp x y in
+                       if c <> 0 then if desc then -c else c
+                       else cmp ra rb rd
+                   | _ -> 0
+                 in
+                 cmp a b order)
               results
       in
       let dropped =
