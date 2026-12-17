@@ -16,7 +16,7 @@
 @const H2N = utf8:"x-alpha"
 @const H2V = utf8:"a2"
 @const CTN = utf8:"content-length"
-@const CTV = utf8:"5"
+@const CTV = utf8:"9"
 @const DIGITS = utf8:"0123456789"
 @const NL = utf8:"\n"
 
@@ -39,12 +39,19 @@ L_ENTRY:
     ahcl = call @sa_http_server_resp_add_header_v2(resp, &CTN, 14, &CTV, 1)
     head1 = call @sa_http_server_resp_send_head_v2(resp, 5, 5000)
     head2 = call @sa_http_server_resp_send_head_v2(resp, 5, 5000)
+    dslot = stack_alloc 8
     d_ahcl = add &DIGITS, ahcl
-    call @sa_print_bytes(&d_ahcl, 1)
+    b_ahcl = load d_ahcl+0 as u8
+    store dslot+0, b_ahcl as u8
+    call @sa_print_bytes(&dslot, 1)
     d_head1 = add &DIGITS, head1
-    call @sa_print_bytes(&d_head1, 1)
+    b_head1 = load d_head1+0 as u8
+    store dslot+0, b_head1 as u8
+    call @sa_print_bytes(&dslot, 1)
     d_head2 = add &DIGITS, head2
-    call @sa_print_bytes(&d_head2, 1)
+    b_head2 = load d_head2+0 as u8
+    store dslot+0, b_head2 as u8
+    call @sa_print_bytes(&dslot, 1)
     call @sa_print_bytes(&NL, 1)
     call @sa_http_server_resp_free_v2(resp)
     call @sa_http_server_req_free(^req)
@@ -54,7 +61,9 @@ L_ENTRY:
     resp2 = load resp_slot+0 as ptr
     head3 = call @sa_http_server_resp_send_head_v2(resp2, 0, 5000)
     d_head3 = add &DIGITS, head3
-    call @sa_print_bytes(&d_head3, 1)
+    b_head3 = load d_head3+0 as u8
+    store dslot+0, b_head3 as u8
+    call @sa_print_bytes(&dslot, 1)
     call @sa_print_bytes(&NL, 1)
     call @sa_http_server_resp_free_v2(resp2)
     call @sa_http_server_req_free(^req2)
