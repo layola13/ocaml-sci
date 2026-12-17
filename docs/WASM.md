@@ -225,11 +225,21 @@ fallible/status dst 排除，不可 trap 者可跨无关 release，
 cmp-br 融合亦跨 release）；dead 纯 producer 消除。
 进程内 ABAB 中位15 累计：fib28 4.10→1.79ms（0.436x）、
 alloc500k 2.88→1.82ms（0.631x）、loop20m/mem20 持平，
-普查仍 1942/1942。详见 RESULT-WASM-UNIT27.md。
+普查仍 1942/1942。详见 RESULT-WASM-UNIT27.md。单元 28
+体积再优化：审计扩未用/set-only local 与 const/模式
+普查。死 defined 函数彻底删除（索引经 func_index
+重映射，unit16 的 4B 桩取消）；函数体后处理 local
+压缩（未引用删声明重编号、set-only 改 drop、get-only
+改 const 0，含 pc/aux scratch）；heap magic 缩至
+32 位（每 alloc/release 站 -5B）。语料抽样总
+134633→130612B（-3.0%）、中位 531→514B，examples
+总 30867→30515B，普查仍 1942/1942。export/import
+名缩短（约 3200B）属宿主契约变更，未做待裁。详见
+RESULT-WASM-UNIT28.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 60 项
+./_build/default/test/test_wasm.exe          # 结构测试 62 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
