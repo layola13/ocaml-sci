@@ -63,6 +63,29 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "HGETALL"::_, _::k::_ -> (match Hashtbl.find_opt hashes k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->Resp.Array (Some (Hashtbl.fold (fun f v a->Resp.Bulk (Some f)::Resp.Bulk (Some v)::a) h [])))
  | "SMEMBERS"::_, _::k::_ -> (match Hashtbl.find_opt sets k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->Resp.Array (Some (Hashtbl.fold (fun v () a->Resp.Bulk (Some v)::a) h [])))
  | "ZRANGE"::_, _::k::s::e::rest -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->let sorted=Hashtbl.fold (fun m sc a->(sc,m)::a) h [] |> List.sort (fun (a,x) (b,y)->if a<>b then compare a b else compare x y) in let n=List.length sorted in let norm i=if i<0 then n+i else i in let s=max 0 (norm (int_of_string s)) and e=min (n-1) (norm (int_of_string e)) in let withscores=List.exists (fun x->String.uppercase_ascii x="WITHSCORES") rest in Resp.Array (Some (List.mapi (fun i v->(i,v)) sorted |> List.filter (fun (i,_)->i>=s&&i<=e) |> List.concat_map (fun (_,(sc,m))->if withscores then [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]))))
+ | "ZREVRANGE"::_, _::k::s::e::rest -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->let sorted=Hashtbl.fold (fun m sc a->(sc,m)::a) h [] |> List.sort (fun (a,x) (b,y)->if a<>b then compare b a else compare y x) in let n=List.length sorted in let norm i=if i<0 then n+i else i in let s=max 0 (norm (try int_of_string s with _->n)) and e=min (n-1) (norm (try int_of_string e with _-> -1)) in let withscores=List.exists (fun x->String.uppercase_ascii x="WITHSCORES") rest in Resp.Array (Some (List.mapi (fun i v->(i,v)) sorted |> List.filter (fun (i,_)->i>=s&&i<=e) |> List.concat_map (fun (_,(sc,m))->if withscores then [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]))))
+ | (("ZRANGEBYSCORE"|"ZREVRANGEBYSCORE") as cmd)::_, _::k::b1::b2::rest ->
+   (match Hashtbl.find_opt zsets k with
+    | None -> if exists k then Resp.Error wrong else Resp.Array (Some [])
+    | Some h ->
+      let bound s = let excl=String.length s>0&&s.[0]='(' in let s=if excl then String.sub s 1 (String.length s-1) else s in let v=match String.lowercase_ascii s with "-inf"->neg_infinity|"+inf"|"inf"->infinity|_->(try float_of_string s with _->nan) in (v,excl) in
+      let (lo,lo_excl),(hi,hi_excl) = if cmd="ZRANGEBYSCORE" then (bound b1,bound b2) else (bound b2,bound b1) in
+      if classify_float lo=FP_nan||classify_float hi=FP_nan then Resp.Error "ERR min or max is not a float"
+      else
+        let rec opts withscores limit = function
+          | [] -> Some (withscores,limit)
+          | x::r when String.uppercase_ascii x="WITHSCORES" -> opts true limit r
+          | x::off::cnt::r when String.uppercase_ascii x="LIMIT" ->
+            (match (try Some (int_of_string off,int_of_string cnt) with _->None) with Some (o,c)->opts withscores (Some (o,c)) r|None->None)
+          | _ -> None in
+        (match opts false None rest with
+         | None -> Resp.Error "ERR syntax error"
+         | Some (withscores,limit) ->
+           let sorted=Hashtbl.fold (fun m sc a->(sc,m)::a) h []
+             |> List.filter (fun (sc,_)->(if lo_excl then sc>lo else sc>=lo)&&(if hi_excl then sc<hi else sc<=hi))
+             |> List.sort (fun (a,x) (b,y)->if a<>b then (if cmd="ZRANGEBYSCORE" then compare a b else compare b a) else (if cmd="ZRANGEBYSCORE" then compare x y else compare y x)) in
+           let sorted=match limit with None->sorted|Some (off,cnt)->List.mapi (fun i v->(i,v)) sorted |> List.filter (fun (i,_)->i>=off&&(cnt<0||i<off+cnt)) |> List.map snd in
+           Resp.Array (Some (List.concat_map (fun (sc,m)->if withscores then [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]) sorted))))
  | "HLEN"::_, _::k::_ -> (match Hashtbl.find_opt hashes k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
  | "SCARD"::_, _::k::_ -> (match Hashtbl.find_opt sets k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
  | "ZCARD"::_, _::k::_ -> (match Hashtbl.find_opt zsets k with Some h->Resp.Int (Int64.of_int (Hashtbl.length h))|None->if exists k then Resp.Error wrong else Resp.Int 0L)
