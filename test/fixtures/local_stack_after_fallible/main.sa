@@ -1,0 +1,26 @@
+@unit_price() -> i64!:
+entry:
+    return 37
+
+@restocked_total() -> i64!:
+entry:
+    slot = call @unit_price()
+    price = ? slot
+    !slot
+    slot = stack_alloc 16
+    store slot+0, price as i64
+    store slot+8, 91 as i64
+    first = load slot+0 as i64
+    second = load slot+8 as i64
+    !slot
+    total = add first, second
+    return total
+
+@main() -> i32!:
+entry:
+    reply = call @restocked_total()
+    total = ? reply
+    !reply
+    correct = eq total, 128
+    status = sub 1, correct
+    return status

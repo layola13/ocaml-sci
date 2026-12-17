@@ -1073,6 +1073,25 @@ entry:
      ["call sa_f_line_adjustment"; "setl al"; "call sa_f_line_count"; "seta al"] then
     failwith "a local comparison must use the declared type of the call that wrote its operand"
 
+let local_stack_after_fallible () =
+  let m = Flattener.parse_file "test/fixtures/local_stack_after_fallible/main.sa" in
+  ignore (Compile.verify m);
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  let rec locate = function
+    | "sa_f_restocked_total:" :: rest -> count [] rest
+    | _ :: rest -> locate rest
+    | [] -> []
+  and count seen = function
+    | [] | "sa_f_main:" :: _ -> List.rev seen
+    | ("mov rax, [rax]" | "mov rax, [rax + 8]" as line) :: rest ->
+        count (line :: seen) rest
+    | _ :: rest -> count seen rest
+  in
+  if not (List.mem "call sa_f_unit_price" lines) ||
+     locate lines <> ["mov rax, [rax]"; "mov rax, [rax + 8]"] then
+    failwith "a fresh stack binding must read its actual two fields"
+
+
 let fallible_local_scalar_payload () =
   let m = parse {|@discount_delta() -> i8!:
 entry:
@@ -2425,6 +2444,8 @@ let () =
         ("branch-call-result-width", branch_call_result_width)
     | [_; "fallible-local-scalar-payload"] ->
         ("fallible-local-scalar-payload", fallible_local_scalar_payload)
+    | [_; "local-stack-after-fallible"] ->
+        ("local-stack-after-fallible", local_stack_after_fallible)
     | [_; "local-f64-call-result"] -> ("local-f64-call-result", local_f64_call_result)
     | [_; "mixed-stack-formal-width"] -> ("mixed-stack-formal-width", mixed_stack_formal_width)
     | [_; "integer-width-across-scalar-leaves"] ->

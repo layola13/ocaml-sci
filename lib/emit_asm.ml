@@ -845,13 +845,16 @@ let emit_function m fsig texts =
     else None
   in
   let entry_targeted = ref false in
+  let single_source_block = ref true in
   let note_target label =
+    single_source_block := false;
     if entry_label = Some label then entry_targeted := true
   in
   let add_other label = Hashtbl.replace other_incoming label () in
   for i = lo to hi - 1 do
     match m.insts.(i).body with
     | Label label ->
+        if i <> lo then single_source_block := false;
         Hashtbl.replace labels label i;
         if i = lo || not (is_terminator m.insts.(i - 1).body) then
           add_other label
@@ -866,8 +869,15 @@ let emit_function m fsig texts =
         note_target null_label; note_target notnull_label;
         add_other null_label; add_other notnull_label
     | Native _ -> opaque_flow := true
+    | Call_indirect _ -> single_source_block := false
     | _ -> ()
   done;
+  (* A stack allocation replaces the representation on its only
+     continuing path. At labelled joins or opaque transfers, a textual
+     allocation alone says nothing about another incoming path. *)
+  let tracks_stack_replacements =
+    fsig.fkind = Normal && !single_source_block && not !opaque_flow
+  in
   let known_joins = Hashtbl.create 4 in
   if not !opaque_flow then
     Hashtbl.iter (fun label entry ->
@@ -992,7 +1002,10 @@ let emit_function m fsig texts =
             Hashtbl.replace block_widths p.pname (`Local t)
         | _ -> ()) fsig.params;
     match body with
-    | Alloc { dst; _ } -> set_ty dst Ptr
+    | Alloc { dst; stack; _ } ->
+        set_ty dst Ptr;
+        if stack && tracks_stack_replacements then
+          Hashtbl.remove fallible_payload dst
     | Load { dst; base; ty; is_take; _ } ->
         set_ty dst ty;
         (* Physical integer loads establish a local width. A fallible
@@ -1199,6 +1212,7 @@ let emit_function m fsig texts =
          emit ctx "    syscall";
          emit ctx (Printf.sprintf "%s:" l_done)
      | Alloc { dst; size; stack = true } ->
+         if tracks_stack_replacements then Hashtbl.remove ctx.fallible_regs dst;
          (match size with
           | Imm n | Imm_u n ->
               let sz = ((Int64.to_int n + 15) / 16) * 16 in
