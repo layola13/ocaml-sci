@@ -128,7 +128,27 @@
      slices, partial input before end_input returns 9 from
      scanner_next without advancing, invalid returns 1,
      unknown handles 2 / stream_next 4294967295, token struct
-     prefilled kind 4294967295 / null slice / len 0),
+     prefilled kind 4294967295 / null slice / len 0), the
+     [sa_regex_*] surface (compile/match/group_ptr/group_len/
+     group_start/group_count/free/match_free/match_all/
+     match_list_count/match_list_at/match_list_free/replace/
+     replace_all/buffer_data/buffer_len/buffer_free/split/
+     split_count/split_ptr/split_len/split_free; the interpreter's
+     own backtracking engine ported line for line rather than JS
+     RegExp, whose dialect differs: cflags 1=ERE (clear=BRE with
+     \( \) \| \+ \? \{n,m\}), 2=icase, 4=newline (dot and
+     negated classes exclude LF and ^/$ anchor at line bounds;
+     without it dot matches LF), \\d is a literal d while
+     \\w/\\s/\\b/\\B/\\</\\> and backrefs work, a+? is a
+     stacked greedy repeat not lazy, alternation is leftmost-first
+     not POSIX longest, interval bounds cap at 255, the POSIX
+     class name scan skips its first letter exactly as there so
+     [[:alpha:]] fails to compile while [[:aalpha:]] is the alpha
+     class, pattern text truncates at the first NUL while match
+     text containing NUL never matches, replacement expansion is
+     $$/$&/$`/$'/$n/$nn as there, split keeps capture pieces with
+     unmatched groups as null pieces, handles from the shared
+     1000000 counter, invalid handles return 0 / frees return 2),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -3411,6 +3431,639 @@ function __json_stream_get_slice_len(h) {
 function __json_stream_free(h) {
   return __json_streams.delete(Math.trunc(h)) ? 0 : 2;
 }
+const __regexes = new Map();
+const __regex_matches = new Map();
+const __regex_lists = new Map();
+const __regex_buffers = new Map();
+const __regex_splits = new Map();
+function __rx_class_pred(name, code) {
+  const az = code >= 97 && code <= 122, AZ = code >= 65 && code <= 90;
+  const dg = code >= 48 && code <= 57;
+  switch (name) {
+    case "alpha": return az || AZ;
+    case "digit": return dg;
+    case "alnum": return az || AZ || dg;
+    case "upper": return AZ;
+    case "lower": return az;
+    case "space": return code === 32 || code === 9 || code === 10 ||
+      code === 12 || code === 13;
+    case "blank": return code === 32 || code === 9;
+    case "punct": return (code >= 33 && code <= 47) ||
+      (code >= 58 && code <= 64) || (code >= 91 && code <= 96) ||
+      (code >= 123 && code <= 126);
+    case "cntrl": return code < 32 || code === 127;
+    case "xdigit": return dg || (code >= 97 && code <= 102) ||
+      (code >= 65 && code <= 70);
+    case "graph": return code >= 33 && code <= 126;
+    case "print": return code >= 32 && code <= 126;
+    default: throw new Error("rx compile");
+  }
+}
+function __rx_bitmap(pred) {
+  const bm = new Uint8Array(32);
+  for (let code = 0; code < 256; code++)
+    if (pred(code)) bm[code >> 3] |= 1 << (code & 7);
+  return bm;
+}
+function __rx_word_bitmap(neg) {
+  return __rx_bitmap(code => {
+    const is = (code >= 97 && code <= 122) || (code >= 65 && code <= 90) ||
+      (code >= 48 && code <= 57) || code === 95;
+    return is !== neg;
+  });
+}
+function __rx_space_bitmap(neg) {
+  return __rx_bitmap(code => {
+    const is = code === 32 || code === 9 || code === 10 || code === 11 ||
+      code === 12 || code === 13;
+    return is !== neg;
+  });
+}
+/* Parser: a line-for-line port of the interpreter's rx_parse_pattern
+   (BRE when cflags&1 is clear, ERE when set; icase cflags&2, newline
+   cflags&4).  Quirks are mirrored, not fixed: \d is a literal d,
+   dot matches newline unless the newline flag is set, a+? is a
+   stacked repeat (greedy, not lazy), and the POSIX class name scan
+   skips its first letter exactly as there ([[:alpha:]] fails to
+   compile, [[:aalpha:]] is the alpha class). */
+function __rx_parse(s, extended, newline) {
+  const n = s.length;
+  let pos = 0, ngroups = 0;
+  const err = () => { throw new Error("rx compile"); };
+  const peek = () => pos < n ? s[pos] : -1;
+  const peek2 = () => pos + 1 < n ? s[pos + 1] : -1;
+  const bump = () => pos < n ? s[pos++] : -1;
+  const isAltSep = () => extended ? peek() === 124
+    : peek() === 92 && peek2() === 124;
+  const isGroupClose = () => extended ? peek() === 41
+    : peek() === 92 && peek2() === 41;
+  function parseAlt() {
+    const first = parseConcat();
+    if (isAltSep()) {
+      pos += extended ? 1 : 2;
+      return ["alt", first, parseAlt()];
+    }
+    return first;
+  }
+  function parseConcat() {
+    let accAny = false, last = ["empty"];
+    while (pos < n && !isAltSep() && !isGroupClose()) {
+      const item = parseRepeat(!accAny);
+      accAny = true;
+      last = last[0] === "empty" ? item : ["concat", last, item];
+    }
+    return last;
+  }
+  function parseRepeat(firstInConcat) {
+    let node = parseAtom(firstInConcat);
+    const quantAhead = () => {
+      const c = peek();
+      if (c === 42) return true;
+      if (extended) return c === 43 || c === 63 || c === 123;
+      return c === 92 && (peek2() === 43 || peek2() === 63 || peek2() === 123);
+    };
+    while (quantAhead()) {
+      const c = peek();
+      if (c === 42) { pos++; node = ["repeat", node, 0, -1]; }
+      else if (c === 43) { pos++; node = ["repeat", node, 1, -1]; }
+      else if (c === 63) { pos++; node = ["repeat", node, 0, 1]; }
+      else if (c === 123) { pos++; node = parseInterval(node); }
+      else {
+        pos++;
+        const c2 = bump();
+        if (c2 === 43) node = ["repeat", node, 1, -1];
+        else if (c2 === 63) node = ["repeat", node, 0, 1];
+        else if (c2 === 123) node = parseInterval(node);
+        else err();
+      }
+    }
+    return node;
+  }
+  function parseInterval(node) {
+    const readUint = () => {
+      let acc = 0n, any = false;
+      while (pos < n && s[pos] >= 48 && s[pos] <= 57) {
+        acc = BigInt.asIntN(63, acc * 10n + BigInt(s[pos] - 48));
+        any = true;
+        pos++;
+      }
+      return any ? Number(acc) : null;
+    };
+    const lo = readUint();
+    if (lo === null) err();
+    let hi;
+    if (peek() === 44) {
+      pos++;
+      const v = readUint();
+      hi = v === null ? -1 : v;
+    } else hi = lo;
+    const closeOk = extended ? peek() === 125
+      : peek() === 92 && peek2() === 125;
+    if (!closeOk) err();
+    pos += extended ? 1 : 2;
+    if (lo > 255 || hi > 255 || (hi >= 0 && hi < lo)) err();
+    return ["repeat", node, lo, hi];
+  }
+  function parseEscape() {
+    const c2 = bump();
+    if (c2 < 0) err();
+    if (c2 >= 49 && c2 <= 57) {
+      const g = c2 - 48;
+      if (g > ngroups) err();
+      return ["backref", g];
+    }
+    if (c2 === 98) return ["wb", 0];
+    if (c2 === 66) return ["wb", 1];
+    if (c2 === 60) return ["wb", 2];
+    if (c2 === 62) return ["wb", 3];
+    if (c2 === 119) return ["class", __rx_word_bitmap(false)];
+    if (c2 === 87) return ["class", __rx_word_bitmap(true)];
+    if (c2 === 115) return ["class", __rx_space_bitmap(false)];
+    if (c2 === 83) return ["class", __rx_space_bitmap(true)];
+    return ["char", c2];
+  }
+  function parseAtom(first) {
+    const c = bump();
+    if (c < 0) return ["empty"];
+    if (c === 40 && extended) {
+      const slot = ++ngroups;
+      const body = parseAlt();
+      if (isGroupClose()) { pos++; return ["group", slot, body]; }
+      err();
+    }
+    if (c === 92 && !extended && peek() === 40) {
+      pos++;
+      const slot = ++ngroups;
+      const body = parseAlt();
+      if (isGroupClose()) { pos += 2; return ["group", slot, body]; }
+      err();
+    }
+    if (c === 92) return parseEscape();
+    if (c === 46) return ["any", !newline];
+    if (c === 91) return ["class", parseClass()];
+    if (c === 94) return extended || first ? ["bol"] : ["char", 94];
+    if (c === 36) {
+      const atEnd = pos >= n || isAltSep() || isGroupClose();
+      return extended || atEnd ? ["eol"] : ["char", 36];
+    }
+    if (extended && (c === 42 || c === 43 || c === 63)) err();
+    return ["char", c];
+  }
+  function parseClass() {
+    const bm = new Uint8Array(32);
+    let negate = false;
+    if (peek() === 94) { negate = true; pos++; }
+    let first = true;
+    const setChar = code => { bm[code >> 3] |= 1 << (code & 7); };
+    for (;;) {
+      const c = peek();
+      if (c < 0) err();
+      if (c === 93 && !first) { pos++; break; }
+      first = false;
+      parseClassItem(setChar);
+    }
+    if (negate) {
+      for (let i = 0; i < 32; i++) bm[i] = 255 - bm[i];
+      if (newline) bm[10 >> 3] &= 255 - (1 << (10 & 7));
+    }
+    return bm;
+  }
+  function parseClassItem(setChar) {
+    const c1 = bump();
+    if (c1 < 0) err();
+    if (c1 === 91 && peek() === 58) {
+      pos += 2;
+      const start = pos;
+      let e = start;
+      for (;;) {
+        if (e + 1 >= n) err();
+        if (s[e] === 58 && s[e + 1] === 93) break;
+        e++;
+      }
+      let name = "";
+      for (let i = start; i < e; i++) name += String.fromCharCode(s[i]);
+      pos = e + 2;
+      for (let code = 0; code < 256; code++)
+        if (__rx_class_pred(name, code)) setChar(code);
+    } else if (c1 === 91 && (peek() === 46 || peek() === 61)) {
+      pos++;
+      const x = bump();
+      if (x < 0) err();
+      setChar(x);
+      if (bump() < 0 || bump() < 0) err();
+    } else if (peek() === 45) {
+      pos++;
+      const c2 = peek();
+      if (c2 === 93) { setChar(c1); setChar(45); }
+      else if (c2 >= 0) {
+        pos++;
+        if (c2 < c1) err();
+        for (let code = c1; code <= c2; code++) setChar(code);
+      } else err();
+    } else setChar(c1);
+  }
+  const ast = parseAlt();
+  if (pos < n) err();
+  return [ast, ngroups];
+}
+function __rx_compile_ast(ast, ngroups, icase, newline) {
+  const prog = [];
+  const emit = inst => { prog.push(inst); return prog.length - 1; };
+  function gen(node) {
+    switch (node[0]) {
+      case "empty": break;
+      case "char": emit(["char", node[1]]); break;
+      case "any": emit(["any", node[1]]); break;
+      case "class": emit(["class", node[1]]); break;
+      case "bol": emit(["bol"]); break;
+      case "eol": emit(["eol"]); break;
+      case "group":
+        emit(["save", node[1] * 2]);
+        gen(node[2]);
+        emit(["save", node[1] * 2 + 1]);
+        break;
+      case "concat": gen(node[1]); gen(node[2]); break;
+      case "alt": {
+        const splitAt = emit(["split", 0, 0]);
+        const branchA = prog.length;
+        gen(node[1]);
+        const jmpAt = emit(["jmp", 0]);
+        const branchB = prog.length;
+        prog[splitAt] = ["split", branchA, branchB];
+        gen(node[2]);
+        prog[jmpAt] = ["jmp", prog.length];
+        break;
+      }
+      case "repeat": {
+        const body = node[1], lo = node[2], hi = node[3];
+        if (hi < 0) {
+          if (lo === 0) {
+            const splitAt = emit(["split", 0, 0]);
+            const bodyPc = prog.length;
+            gen(body);
+            emit(["jmp", splitAt]);
+            prog[splitAt] = ["split", bodyPc, prog.length];
+          } else {
+            for (let i = 2; i <= lo; i++) gen(body);
+            const bodyPc = prog.length;
+            gen(body);
+            const splitAt = emit(["split", bodyPc, 0]);
+            prog[splitAt] = ["split", bodyPc, prog.length];
+          }
+        } else {
+          for (let i = 1; i <= lo; i++) gen(body);
+          const patches = [];
+          for (let i = 0; i < hi - lo; i++) {
+            const splitAt = emit(["split", 0, 0]);
+            patches.push(splitAt);
+            prog[splitAt] = ["split", prog.length, 0];
+            gen(body);
+          }
+          const after = prog.length;
+          for (const p of patches) prog[p] = ["split", prog[p][1], after];
+        }
+        break;
+      }
+      case "backref": emit(["backref", node[1]]); break;
+      case "wb": emit(["wb", node[1]]); break;
+    }
+  }
+  emit(["save", 0]);
+  gen(ast);
+  emit(["save", 1]);
+  emit(["match"]);
+  return { insts: prog, ngroups: ngroups, icase: icase, newline: newline };
+}
+function __rx_lower(c) { return c >= 65 && c <= 90 ? c + 32 : c; }
+function __rx_upper(c) { return c >= 97 && c <= 122 ? c - 32 : c; }
+function __rx_char_eq(icase, a, b) {
+  return icase ? __rx_lower(a) === __rx_lower(b) : a === b;
+}
+function __rx_is_word(c) {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) ||
+    (c >= 48 && c <= 57) || c === 95;
+}
+/* Backtracking VM ported from rx_exec, including the 2000000-step
+   cap per start position (a capped start simply fails, then the
+   next start is tried) and leftmost-first alternation. */
+function __rx_exec(prog, text, rangeStart, rangeEnd) {
+  const insts = prog.insts, ntext = text.length;
+  const caps = new Array(2 * (prog.ngroups + 1)).fill(-1);
+  let steps = 0;
+  const bolOk = sp => sp === rangeStart ||
+    (prog.newline && sp > 0 && sp <= ntext && text[sp - 1] === 10);
+  const eolOk = sp => sp === rangeEnd ||
+    (prog.newline && sp < rangeEnd && text[sp] === 10);
+  const wordAt = sp => sp >= 0 && sp < ntext && __rx_is_word(text[sp]);
+  function run(pc, sp) {
+    if (++steps > 2000000) return false;
+    const inst = insts[pc];
+    switch (inst[0]) {
+      case "char":
+        return sp < rangeEnd &&
+          __rx_char_eq(prog.icase, text[sp], inst[1]) && run(pc + 1, sp + 1);
+      case "any":
+        return sp < rangeEnd && (inst[1] || text[sp] !== 10) &&
+          run(pc + 1, sp + 1);
+      case "class": {
+        if (sp >= rangeEnd) return false;
+        const bm = inst[1], c = text[sp];
+        const test = ch => (bm[ch >> 3] & (1 << (ch & 7))) !== 0;
+        const ok = test(c) || (prog.icase &&
+          (test(__rx_upper(c)) || test(__rx_lower(c))));
+        return ok && run(pc + 1, sp + 1);
+      }
+      case "bol": return bolOk(sp) && run(pc + 1, sp);
+      case "eol": return eolOk(sp) && run(pc + 1, sp);
+      case "save": {
+        const old = caps[inst[1]];
+        caps[inst[1]] = sp;
+        if (run(pc + 1, sp)) return true;
+        caps[inst[1]] = old;
+        return false;
+      }
+      case "split": return run(inst[1], sp) || run(inst[2], sp);
+      case "jmp": return run(inst[1], sp);
+      case "match": return true;
+      case "backref": {
+        const gs = caps[inst[1] * 2], ge = caps[inst[1] * 2 + 1];
+        if (gs < 0 || ge < 0) return false;
+        const len = ge - gs;
+        if (sp + len > rangeEnd) return false;
+        for (let i = 0; i < len; i++)
+          if (!__rx_char_eq(prog.icase, text[sp + i], text[gs + i]))
+            return false;
+        return run(pc + 1, sp + len);
+      }
+      case "wb": {
+        const before = wordAt(sp - 1), after = wordAt(sp);
+        const ok = inst[1] === 0 ? before !== after
+          : inst[1] === 1 ? before === after
+          : inst[1] === 2 ? !before && after
+          : before && !after;
+        return ok && run(pc + 1, sp);
+      }
+    }
+    return false;
+  }
+  for (let start = rangeStart; start <= rangeEnd; start++) {
+    caps.fill(-1);
+    steps = 0;
+    if (run(0, start)) return caps.slice();
+  }
+  return null;
+}
+function __rx_groups(caps, ngroups) {
+  const groups = [];
+  for (let i = 0; i <= ngroups; i++) {
+    const so = caps[i * 2], eo = caps[i * 2 + 1];
+    groups.push(so < 0 || eo < 0 ? null : [so, eo]);
+  }
+  return groups;
+}
+function __rx_collect(prog, text) {
+  const n = text.length, acc = [];
+  let pos = 0;
+  while (pos <= n) {
+    const caps = __rx_exec(prog, text, pos, n);
+    if (caps === null) break;
+    const groups = __rx_groups(caps, prog.ngroups);
+    const ms = groups[0] ? groups[0][0] : pos;
+    const me = groups[0] ? groups[0][1] : pos;
+    acc.push(groups);
+    pos = me === ms ? me + 1 : me;
+  }
+  return acc;
+}
+function __rx_expand(parts, text, groups, replacement) {
+  const total = groups.length - 1;
+  const appendGroup = idx => {
+    if (idx < groups.length && groups[idx] !== null)
+      parts.push(text.subarray(groups[idx][0], groups[idx][1]));
+  };
+  const n = replacement.length;
+  let i = 0;
+  while (i < n) {
+    const c = replacement[i];
+    if (c !== 36 || i + 1 >= n) {
+      parts.push(replacement.subarray(i, i + 1));
+      i++;
+      continue;
+    }
+    const next = replacement[i + 1];
+    if (next === 36) { parts.push(replacement.subarray(i, i + 1)); i += 2; }
+    else if (next === 38) { appendGroup(0); i += 2; }
+    else if (next === 96) {
+      if (groups[0] !== null) parts.push(text.subarray(0, groups[0][0]));
+      i += 2;
+    } else if (next === 39) {
+      if (groups[0] !== null)
+        parts.push(text.subarray(groups[0][1], text.length));
+      i += 2;
+    } else if (next >= 49 && next <= 57) {
+      const d1 = next - 48;
+      let consumed = 0;
+      if (i + 2 < n && replacement[i + 2] >= 48 && replacement[i + 2] <= 57) {
+        const nn = d1 * 10 + (replacement[i + 2] - 48);
+        if (nn >= 1 && nn <= total) { appendGroup(nn); consumed = 3; }
+      }
+      if (consumed === 0 && d1 <= total) { appendGroup(d1); consumed = 2; }
+      if (consumed === 0) { parts.push(replacement.subarray(i, i + 1)); i++; }
+      else i += consumed;
+    } else {
+      parts.push(replacement.subarray(i, i + 1));
+      i++;
+    }
+  }
+}
+function __rx_concat(parts) {
+  let total = 0;
+  for (const p of parts) total += p.length;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { out.set(p, off); off += p.length; }
+  return out;
+}
+function __rx_build_replace(prog, text, replacement, global) {
+  const parts = [];
+  if (!global) {
+    const caps = __rx_exec(prog, text, 0, text.length);
+    if (caps === null) parts.push(text);
+    else {
+      const groups = __rx_groups(caps, prog.ngroups);
+      const ms = groups[0] ? groups[0][0] : 0;
+      const me = groups[0] ? groups[0][1] : 0;
+      parts.push(text.subarray(0, ms));
+      __rx_expand(parts, text, groups, replacement);
+      parts.push(text.subarray(me, text.length));
+    }
+  } else {
+    let last = 0;
+    for (const groups of __rx_collect(prog, text)) {
+      const ms = groups[0] ? groups[0][0] : last;
+      const me = groups[0] ? groups[0][1] : last;
+      parts.push(text.subarray(last, ms));
+      __rx_expand(parts, text, groups, replacement);
+      last = me;
+    }
+    parts.push(text.subarray(last, text.length));
+  }
+  return __rx_concat(parts);
+}
+function __rx_build_split(prog, text, limit) {
+  const n = text.length;
+  const limitN = limit === 0 ? Infinity : limit;
+  const pieces = [];
+  let count = 0, done = false;
+  const push = o => { pieces.push(o); count++; };
+  if (n === 0) {
+    if (__rx_exec(prog, text, 0, 0) === null) push([0, 0]);
+  } else {
+    let p = 0, q = 0;
+    while (!done && q <= n) {
+      const caps = __rx_exec(prog, text, q, n);
+      if (caps === null) { q = n + 1; break; }
+      const groups = __rx_groups(caps, prog.ngroups);
+      const ms = groups[0] ? groups[0][0] : q;
+      const me = groups[0] ? groups[0][1] : q;
+      if (me === p) {
+        q = me + 1;
+      } else {
+        push([p, ms]);
+        if (count >= limitN) done = true;
+        else {
+          for (let gi = 1; gi < groups.length && !done; gi++) {
+            push(groups[gi]);
+            if (count >= limitN) done = true;
+          }
+          if (!done) { p = me; q = me; }
+        }
+      }
+    }
+    if (!done) push([p, n]);
+  }
+  return pieces;
+}
+function __rx_text(ptr, len) {
+  if (Math.trunc(len) > 0 && Math.trunc(ptr) === 0) return null;
+  const text = __bytes(ptr, len);
+  return text.includes(0) ? null : text;
+}
+function __regex_compile(ptr, len, flags) {
+  try {
+    if (Math.trunc(len) > 0 && Math.trunc(ptr) === 0) return 0;
+    let pat = __bytes(ptr, len);
+    const zi = pat.indexOf(0);
+    if (zi >= 0) pat = pat.subarray(0, zi);
+    const cflags = Math.trunc(flags);
+    const parsed = __rx_parse(pat, (cflags & 1) !== 0, (cflags & 4) !== 0);
+    const prog = __rx_compile_ast(parsed[0], parsed[1],
+      (cflags & 2) !== 0, (cflags & 4) !== 0);
+    const h = __fs_next++;
+    __regexes.set(h, prog);
+    return h;
+  } catch (e) { return 0; }
+}
+function __regex_match(re, ptr, len) {
+  const prog = __regexes.get(Math.trunc(re));
+  if (prog === undefined) return 0;
+  try {
+    const text = __rx_text(ptr, len);
+    if (text === null) return 0;
+    const caps = __rx_exec(prog, text, 0, text.length);
+    if (caps === null) return 0;
+    const h = __fs_next++;
+    __regex_matches.set(h,
+      { text: text, groups: __rx_groups(caps, prog.ngroups) });
+    return h;
+  } catch (e) { return 0; }
+}
+function __regex_group(re, idx, what) {
+  const md = __regex_matches.get(Math.trunc(re));
+  const gi = Math.trunc(idx);
+  if (md === undefined || gi < 0 || gi >= md.groups.length) return 0;
+  const g = md.groups[gi];
+  if (g === null) return 0;
+  if (what === 0) return __intern(md.text.subarray(g[0], g[1]));
+  if (what === 1) return g[1] - g[0];
+  return g[0];
+}
+function __regex_group_count(re) {
+  const prog = __regexes.get(Math.trunc(re));
+  return prog === undefined ? 0 : prog.ngroups + 1;
+}
+function __regex_match_all(re, ptr, len) {
+  const prog = __regexes.get(Math.trunc(re));
+  if (prog === undefined) return 0;
+  try {
+    const text = __rx_text(ptr, len);
+    if (text === null) return 0;
+    const h = __fs_next++;
+    __regex_lists.set(h, { text: text, matches: __rx_collect(prog, text) });
+    return h;
+  } catch (e) { return 0; }
+}
+function __regex_match_list_count(l) {
+  const ld = __regex_lists.get(Math.trunc(l));
+  return ld === undefined ? 0 : ld.matches.length;
+}
+function __regex_match_list_at(l, idx) {
+  const ld = __regex_lists.get(Math.trunc(l));
+  const i = Math.trunc(idx);
+  if (ld === undefined || i < 0 || i >= ld.matches.length) return 0;
+  const h = __fs_next++;
+  __regex_matches.set(h, { text: ld.text, groups: ld.matches[i] });
+  return h;
+}
+function __regex_replace(re, ptr, len, rptr, rlen, global) {
+  const prog = __regexes.get(Math.trunc(re));
+  if (prog === undefined) return 0;
+  try {
+    if ((Math.trunc(len) > 0 && Math.trunc(ptr) === 0) ||
+        (Math.trunc(rlen) > 0 && Math.trunc(rptr) === 0)) return 0;
+    const text = __bytes(ptr, len);
+    if (text.includes(0)) return 0;
+    const repl = __bytes(rptr, rlen);
+    const out = __rx_build_replace(prog, text, repl, global);
+    const h = __fs_next++;
+    __regex_buffers.set(h, out);
+    return h;
+  } catch (e) { return 0; }
+}
+function __regex_buffer_data(b) {
+  const buf = __regex_buffers.get(Math.trunc(b));
+  return buf === undefined ? 0 : __intern(buf);
+}
+function __regex_buffer_len(b) {
+  const buf = __regex_buffers.get(Math.trunc(b));
+  return buf === undefined ? 0 : buf.length;
+}
+function __regex_split(re, ptr, len, limit) {
+  const prog = __regexes.get(Math.trunc(re));
+  if (prog === undefined) return 0;
+  try {
+    const text = __rx_text(ptr, len);
+    if (text === null) return 0;
+    const h = __fs_next++;
+    __regex_splits.set(h,
+      { text: text, pieces: __rx_build_split(prog, text, Math.trunc(limit)) });
+    return h;
+  } catch (e) { return 0; }
+}
+function __regex_split_count(l) {
+  const sd = __regex_splits.get(Math.trunc(l));
+  return sd === undefined ? 0 : sd.pieces.length;
+}
+function __regex_split_piece(l, idx, what) {
+  const sd = __regex_splits.get(Math.trunc(l));
+  const i = Math.trunc(idx);
+  if (sd === undefined || i < 0 || i >= sd.pieces.length) return 0;
+  const piece = sd.pieces[i];
+  if (piece === null) return 0;
+  return what === 0
+    ? __intern(sd.text.subarray(piece[0], piece[1]))
+    : piece[1] - piece[0];
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -4505,6 +5158,81 @@ let call_js ctx dst func args =
              (Printf.sprintf "__json_stream_get_slice_len(%s)" (arg 0))
        | "sa_json_stream_free" ->
            assign (Printf.sprintf "__json_stream_free(%s)" (arg 0))
+       | "sa_regex_compile" ->
+           assign
+             (Printf.sprintf "__regex_compile(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_regex_match" ->
+           assign
+             (Printf.sprintf "__regex_match(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_regex_group_ptr" ->
+           assign
+             (Printf.sprintf "__regex_group(%s, %s, 0)" (arg 0) (arg 1))
+       | "sa_regex_group_len" ->
+           assign
+             (Printf.sprintf "__regex_group(%s, %s, 1)" (arg 0) (arg 1))
+       | "sa_regex_group_start" ->
+           assign
+             (Printf.sprintf "__regex_group(%s, %s, 2)" (arg 0) (arg 1))
+       | "sa_regex_group_count" ->
+           assign (Printf.sprintf "__regex_group_count(%s)" (arg 0))
+       | "sa_regex_free" ->
+           assign
+             (Printf.sprintf "(__regexes.delete(Math.trunc(%s)) ? 0 : 2)"
+                (arg 0))
+       | "sa_regex_match_free" ->
+           assign
+             (Printf.sprintf
+                "(__regex_matches.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+       | "sa_regex_match_all" ->
+           assign
+             (Printf.sprintf "__regex_match_all(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_regex_match_list_count" ->
+           assign (Printf.sprintf "__regex_match_list_count(%s)" (arg 0))
+       | "sa_regex_match_list_at" ->
+           assign
+             (Printf.sprintf "__regex_match_list_at(%s, %s)" (arg 0)
+                (arg 1))
+       | "sa_regex_match_list_free" ->
+           assign
+             (Printf.sprintf
+                "(__regex_lists.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+       | "sa_regex_replace" ->
+           assign
+             (Printf.sprintf "__regex_replace(%s, %s, %s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_regex_replace_all" ->
+           assign
+             (Printf.sprintf "__regex_replace(%s, %s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_regex_buffer_data" ->
+           assign (Printf.sprintf "__regex_buffer_data(%s)" (arg 0))
+       | "sa_regex_buffer_len" ->
+           assign (Printf.sprintf "__regex_buffer_len(%s)" (arg 0))
+       | "sa_regex_buffer_free" ->
+           assign
+             (Printf.sprintf
+                "(__regex_buffers.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+       | "sa_regex_split" ->
+           assign
+             (Printf.sprintf "__regex_split(%s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_regex_split_count" ->
+           assign (Printf.sprintf "__regex_split_count(%s)" (arg 0))
+       | "sa_regex_split_ptr" ->
+           assign
+             (Printf.sprintf "__regex_split_piece(%s, %s, 0)" (arg 0)
+                (arg 1))
+       | "sa_regex_split_len" ->
+           assign
+             (Printf.sprintf "__regex_split_piece(%s, %s, 1)" (arg 0)
+                (arg 1))
+       | "sa_regex_split_free" ->
+           assign
+             (Printf.sprintf
+                "(__regex_splits.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -4523,7 +5251,7 @@ let call_js ctx dst func args =
                     sa_fs_chroot/sa_fs_watch_*/sa_std_fs_*/sa_std_close, \
                     sa_json_parse/kind/get/set/push/stringify core, \
                     sa_json_writer_*, sa_json_scanner_*, \
-                    sa_json_stream_*, \
+                    sa_json_stream_*, sa_regex_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
