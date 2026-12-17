@@ -24200,6 +24200,57 @@ let test_emit_c () =
      && contains core_c "#define SA_CORE_LINK __attribute__((weak))"
      && contains core_c "#define SA_CORE_LINK static"
      && contains core_c "static void sa_print_bytes");
+  (* examples/corpus differential sweep (184 programs): bare &const
+     borrow must address the sa_const_ array, never a zero local slot;
+     non-finite float literals must not emit bare inf/nan; undeclared
+     sys intrinsics (interp/emit_asm accept them without @extern) must
+     link against the builtin definitions *)
+  run_case "const_borrow"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    q = &OK_MSG\n    b = load q+0 as u8\n\
+        \    ok = eq b, 111\n    !b\n    !q\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "const_borrow_vtable"
+    (prelude
+     ^ "@const VT = vtable { call = @dbl }\n\
+        @dbl(x: i64) -> i64:\nL_E:\n    y = add x, x\n    !x\n    return y\n\
+        @main() -> i32:\nL_E:\n    vt = &VT\n    fn = load vt+0 as ptr\n\
+        \    r = call_indirect fn(21)\n    ok = eq r, 42\n    !fn\n    !r\n\
+        \    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "float_inf_literal"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    x = 1.0e400 as f64\n\
+        \    ok = fcmp_gt x, 1.0e308\n    !x\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "sys_intrinsic_undeclared"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    n = call @sys_argc()\n\
+        \    ok = eq n, 1\n    !n\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "sys_write_read_file"
+    (prelude
+     ^ "@const PATH = utf8:\"sa_c_probe_tmp.txt\"\n\
+        @const PAYLOAD = utf8:\"saasm\"\n\
+        @main() -> i32:\nL_E:\n\
+        \    w = call @sys_write_file(*PATH, 18, *PAYLOAD, 5)\n\
+        \    len_slot = stack_alloc 8\n\
+        \    buf = call @sys_read_file(*PATH, 18, *len_slot)\n\
+        \    n = load len_slot+0 as u64\n    b0 = load buf+0 as u8\n\
+        \    b4 = load buf+4 as u8\n    s = add w, n\n    s2 = add s, b0\n\
+        \    t = add s2, b4\n    ok = eq t, 234\n    !w\n    !n\n    !b0\n\
+        \    !b4\n    !s\n    !s2\n    !t\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
   (* unsupported instruction must fail loudly, never silently emit *)
   let loud =
     try
