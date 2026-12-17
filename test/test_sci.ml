@@ -78519,6 +78519,1578 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* std_net+net_plain whole-family expansion segment three
+     (IO backbone cut 3/4, unix both generations): 46 names
+     core-mirrored over the shared sa_fs_alloc counter; unix
+     listener/stream/datagram reuse net kinds 1/2/3 like the
+     interpreter net_listeners/net_streams/net_udps, unix
+     addr handles get their own table beside net_addrs.
+     Differential vs interpreter with socket paths in the
+     suite cwd (removed at probe start/end):
+     core_net_unix_std (209 checks), core_net_unix_addr
+     (76), fallible addr_free double-free exit 2. *)
+  run_case "core_net_unix_std" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const S1 = utf8:"sa_c_unix_s1.sock"
+@const S2 = utf8:"sa_c_unix_s2.sock"
+@const D1 = utf8:"sa_c_unix_d1.sock"
+@const D2 = utf8:"sa_c_unix_d2.sock"
+@const MISS = utf8:"sa_c_unix_missing.sock"
+@const ABS1 = utf8:"sa_c_unix_abs1"
+@const EMPTY = utf8:""
+@const PING = utf8:"ping"
+@const PONG = utf8:"pong"
+@extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_passcred(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_unix_datagram_bind(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_datagram_bind_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_datagram_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_connect(h: u64, p: ptr, plen: u64) -> i32
+@extern sa_std_net_unix_datagram_connect_addr(h: u64, a: u64) -> i32
+@extern sa_std_net_unix_datagram_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_datagram_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_datagram_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_datagram_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_datagram_set_passcred(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_datagram_passcred(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_datagram_set_mark(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_datagram_shutdown(h: u64, how: i64) -> i32
+@extern sa_std_net_unix_datagram_send_to(h: u64, buf: ptr, len: u64, p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_datagram_send_to_addr(h: u64, buf: ptr, len: u64, a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_datagram_recv_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_datagram_peek_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_datagram_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_is_unnamed(a: u64) -> i64
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_abstract_len(a: u64) -> i64
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    buf = alloc 64
+    neg = sub 0, 1
+    r = call @sa_fs_remove_file(&S1, 17)
+    !r
+    r = call @sa_fs_remove_file(&S2, 17)
+    !r
+    r = call @sa_fs_remove_file(&D1, 17)
+    !r
+    r = call @sa_fs_remove_file(&D2, 17)
+    !r
+    r = call @sa_std_net_unix_listen(&S1, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000000)
+    cnt = add cnt, c
+    !c
+    !v
+    lh = 1000000
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_listen(&S1, 17, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_connect(&MISS, 22, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_connect(&S1, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000001)
+    cnt = add cnt, c
+    !c
+    !v
+    ch = 1000001
+    r = call @sa_std_net_unix_accept_addr(lh, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000002)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 1000003)
+    cnt = add cnt, c
+    !c
+    !v
+    ah = 1000002
+    r = call @sa_net_unix_addr_kind(1000003)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_is_unnamed(1000003)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_listener_local_addr(lh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000004)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000004)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_path_len(1000004)
+    c = call @chk(r, 17)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_stream_local_addr(ch, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000005)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000005)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_stream_peer_addr(ch, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000006)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000006)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_path_len(1000006)
+    c = call @chk(r, 17)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_stream_peer_addr(ah, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000007)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000007)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_write(ch, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_read(ah, buf, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 103)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_net_unix_pair(slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000008)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 1000009)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = 1000008
+    p2 = 1000009
+    r = call @sa_std_net_tcp_stream_write(p1, &PONG, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_read(p2, buf, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 103)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_net_unix_listener_try_clone(lh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000010)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_connect(&S1, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000011)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_accept(1000010, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000012)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_stream_try_clone(ch, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000013)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_listener_from_raw_fd(neg, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_stream_from_raw_fd(neg, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_datagram_from_raw_fd(neg, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_stream_from_raw_fd(0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000014)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_stream_set_passcred(ch, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_stream_passcred(ch, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_stream_passcred(424242, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_stream_set_mark(ch, 7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_stream_peer_cred(ch, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chkge(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chkge(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chkge(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_stream_peer_cred(424242, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chkge(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_datagram_unbound(slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000015)
+    cnt = add cnt, c
+    !c
+    !v
+    dg1 = 1000015
+    r = call @sa_std_net_unix_datagram_bind(&D1, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000016)
+    cnt = add cnt, c
+    !c
+    !v
+    dg2 = 1000016
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_datagram_bind(&D1, 17, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_datagram_connect(dg1, &D1, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_send_to(dg1, &PING, 4, &D1, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_datagram_recv_from(dg2, buf, 64, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 1000017)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000017)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkp(buf, 0, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 103)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_net_unix_datagram_send_to(dg1, &PONG, 4, &D1, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_datagram_peek_from(dg2, buf, 64, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 1000018)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_datagram_recv_from(dg2, buf, 64, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 1000019)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 103)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_net_unix_datagram_pair(slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000020)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 1000021)
+    cnt = add cnt, c
+    !c
+    !v
+    dp1 = 1000020
+    dp2 = 1000021
+    r = call @sa_std_net_unix_addr_from_pathname(&D1, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000022)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000022)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_path_len(1000022)
+    c = call @chk(r, 17)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_unbound(slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000023)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_datagram_connect_addr(1000023, 1000022)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_send_to_addr(1000023, &PING, 4, 1000022, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_datagram_recv_from(dg2, buf, 64, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 1000024)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_datagram_local_addr(dg2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000025)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000025)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_path_len(1000025)
+    c = call @chk(r, 17)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_peer_addr(dg1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000026)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000026)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_try_clone(dg2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000027)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_datagram_shutdown(dp1, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_shutdown(424242, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_shutdown(dp1, 99)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_set_passcred(dg2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_passcred(dg2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_datagram_set_mark(dg2, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_peer_cred(dg2, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chkge(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_accept(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_listener_local_addr(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_listener_try_clone(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_stream_local_addr(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_stream_peer_addr(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_stream_try_clone(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_datagram_try_clone(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_datagram_local_addr(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_datagram_peer_addr(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_listen_addr(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_connect_addr(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_std_net_unix_datagram_bind_addr(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_std_net_unix_accept_addr(424242, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_datagram_connect(424242, &D1, 17)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_connect_addr(424242, 1000022)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_connect_addr(dg1, 424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_send_to(424242, &PING, 4, &D1, 17, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_send_to_addr(424242, &PING, 4, 1000022, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_send_to_addr(dg1, &PING, 4, 424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_recv_from(424242, buf, 64, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_peek_from(424242, buf, 64, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_addr_from_pathname(&S2, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000028)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_listen_addr(1000028, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000029)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_connect_addr(1000028, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000030)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_accept(1000029, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000031)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_addr_from_pathname(&D2, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000032)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_datagram_bind_addr(1000032, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000033)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_addr_from_abstract_name(&ABS1, 14, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000034)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000034)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_abstract_len(1000034)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_path_len(1000034)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_listen_addr(1000034, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000035)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_connect_addr(1000034, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000036)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_unix_accept_addr(1000035, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000037)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 1000038)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000038)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_listener_local_addr(1000035, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000039)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000039)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_path_len(1000039)
+    c = call @chk(r, 15)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_addr_from_pathname(&EMPTY, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000040)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000040)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_is_unnamed(1000040)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(lh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(lh)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_file_close(ch)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(dg2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(dg2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_remove_file(&S1, 17)
+    !r
+    r = call @sa_fs_remove_file(&S2, 17)
+    !r
+    r = call @sa_fs_remove_file(&D1, 17)
+    !r
+    r = call @sa_fs_remove_file(&D2, 17)
+    !r
+    done = eq cnt, 209
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_net_unix_addr" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const S1 = utf8:"sa_c_unix_s1.sock"
+@const ABS1 = utf8:"sa_c_unix_abs1"
+@const EMPTY = utf8:""
+@const ANUL = hex:"\x61\x00\x62"
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_is_unnamed(a: u64) -> i64
+@extern sa_net_unix_addr_path_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_abstract_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_abstract_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    r = call @sa_std_net_unix_addr_from_pathname(&S1, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000000)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000000)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_is_unnamed(1000000)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_path_len(1000000)
+    c = call @chk(r, 17)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_abstract_len(1000000)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    pp = call @sa_net_unix_addr_path_ptr(1000000)
+    c = call @chkp(pp, 0, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 1, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 2, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 3, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 4, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 5, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 6, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 7, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 8, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 9, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 10, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 11, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 12, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 13, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 14, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 15, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 16, 107)
+    cnt = add cnt, c
+    !c
+    pp2 = call @sa_net_unix_addr_path_ptr(1000000)
+    d = sub pp, pp2
+    c = call @chk(d, 0)
+    cnt = add cnt, c
+    !c
+    !d
+    r = call @sa_std_net_unix_addr_from_pathname(&S1, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000001)
+    cnt = add cnt, c
+    !c
+    !v
+    pp3 = call @sa_net_unix_addr_path_ptr(1000001)
+    d = sub pp, pp3
+    c = call @chk(d, 0)
+    cnt = add cnt, c
+    !c
+    !d
+    ap = call @sa_net_unix_addr_abstract_ptr(1000000)
+    c = call @chk(ap, 0)
+    cnt = add cnt, c
+    !c
+    !ap
+    r = call @sa_std_net_unix_addr_from_abstract_name(&ABS1, 14, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000002)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000002)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_is_unnamed(1000002)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_abstract_len(1000002)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_path_len(1000002)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    ap = call @sa_net_unix_addr_abstract_ptr(1000002)
+    c = call @chkp(ap, 0, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 1, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 2, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 3, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 4, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 5, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 6, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 7, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 8, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 9, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 10, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 11, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 12, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap, 13, 49)
+    cnt = add cnt, c
+    !c
+    pp4 = call @sa_net_unix_addr_path_ptr(1000002)
+    c = call @chk(pp4, 0)
+    cnt = add cnt, c
+    !c
+    !pp4
+    r = call @sa_std_net_unix_addr_from_abstract_name(&ANUL, 3, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000003)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000003)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_abstract_len(1000003)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    ap2 = call @sa_net_unix_addr_abstract_ptr(1000003)
+    c = call @chkp(ap2, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap2, 1, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(ap2, 2, 98)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_net_unix_addr_from_pathname(&EMPTY, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000004)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000004)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_is_unnamed(1000004)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_path_len(1000004)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_addr_from_abstract_name(&EMPTY, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000005)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_net_unix_addr_kind(1000005)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_is_unnamed(1000005)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_abstract_len(1000005)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_kind(424242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_is_unnamed(424242)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_path_len(424242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_abstract_len(424242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mp = call @sa_net_unix_addr_path_ptr(424242)
+    c = call @chk(mp, 0)
+    cnt = add cnt, c
+    !c
+    !mp
+    mp = call @sa_net_unix_addr_abstract_ptr(424242)
+    c = call @chk(mp, 0)
+    cnt = add cnt, c
+    !c
+    !mp
+    fr = call @sa_net_unix_addr_free(1000000)
+    fv = ? fr
+    c = call @chk(fv, 0)
+    cnt = add cnt, c
+    !c
+    !fv
+    r = call @sa_net_unix_addr_kind(1000000)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_unix_addr_is_unnamed(1000000)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    pp5 = call @sa_net_unix_addr_path_ptr(1000001)
+    d = sub pp, pp5
+    c = call @chk(d, 0)
+    cnt = add cnt, c
+    !c
+    !d
+    done = eq cnt, 76
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_net_unix_free" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const S1 = utf8:"sa_c_unix_s1.sock"
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@main() -> i32!:
+L_E:
+    slot = alloc 8
+    r = call @sa_std_net_unix_addr_from_pathname(&S1, 17, slot)
+    !r
+    h = load slot+0 as u64
+    fr = call @sa_net_unix_addr_free(h)
+    fv = ? fr
+    !fv
+    fr2 = call @sa_net_unix_addr_free(h)
+    fv2 = ? fr2
+    return fv2
+|}) 2 "";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
