@@ -1,4 +1,4 @@
-# WASM 后端（xiaohuoche-wasm 分支，单元 1-7）
+# WASM 后端（xiaohuoche-wasm 分支，单元 1-8）
 
 `sa build-wasm prog.sa -o prog.wasm` 直接把 SA IR 发射为
 WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
@@ -33,11 +33,28 @@ WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
   文本字面量值（`"..."` 操作数）去重 intern 在 @const 之后同一
   data segment 区，值为其地址（单元 2）。
 - `alloc`/`stack_alloc`：16 字节头块（[size][magic/next] 在用户
-  指针前），first-fit free-list 优先回收块，不足时 heap global
-  bump + `memory.grow`。`release` 保守 provenance（与 bear F4
-  对齐）：仅静态拥有 alloc 块的寄存器（alloc/assign 链）回收，
-  且校验 heap 范围+头 magic；借用/内部指针、浮点寄存器、重复
-  release 均为 no-op。call 返回的指针暂不回收（泄漏，不误放）。
+  指针前），地址有序 first-fit free-list 优先回收块，不足时 heap
+  global bump + `memory.grow`（单元 8）：alloc 对过大回收块
+  split（余块 >= 头+16 保持 free），release 与物理相邻的 free
+  邻居 coalesce。`release` provenance 是 must-owning 分析（单元
+  8）：寄存器非参数且每个定义都产生 owned 堆块才回收——heap
+  alloc（stack_alloc 在本后端 heap-backed，照常回收；
+  arena_alloc ownership 已离开到 arena，除外）、assign/try/
+  raw-cast/assume-safe 链、null assign、`^ptr`（Move）call 返回、
+  must-return-owning 的 defined callee（每条 return 给 owning
+  寄存器或 null，call graph 最小不动点，递归本身不证明
+  ownership；含 `ptr!` try 结果）、untracked extern ptr 返回、
+  call_indirect 返回（carried sig 指向 borrowed-return callee
+  时除外）。值逃逸过的寄存器（store 成值、by-value/move/raw
+  传参、transfer；assign/try/raw-cast/borrow alias 传播）release
+  也不发码——ownership 已随逃逸目标走，SA 代码常把 call 返回的
+  handle 存 slot 后 release 寄存器再 load 回来，真回收会 free
+  掉 slot 仍指向的块（962/964 vec 实证）。借用（`&ptr` 返回/
+  borrow/assume-borrow）/内部指针（ptr_add）/load/arena/浮点
+  寄存器 release 不发码；
+  发码的 release 仍校验 heap 范围+头 magic+块 size（对齐、>=16、
+  不越 heap top），重复 release、const 指针、stale alias 均为
+  no-op，不 double-free。
 - fallible 函数多值返回 (i64 status, payload)；fallible 调用
   结果寄存器带 companion status local，`load r+0`=status、
   `load r+8`=payload。`try`（`v = ? r`）status 非零时：fallible
@@ -85,12 +102,18 @@ wasm 对 wasm（http+ws+udp bind+addr）双 ok；普查复跑仍
 1927/1942（oracle 对 301/302 仍超时，无回归）。阻塞 op 上限
 默认 120s（WASM_NET_TIMEOUT_MS），interp 无限阻塞处宿主响亮
 失败。sa_std_net_* 大面、http2/3、netx 仍未提供（响亮抛错）。
-详见 RESULT-WASM-UNIT7.md。
+详见 RESULT-WASM-UNIT7.md。单元 8 做 call 返回 provenance +
+free-list split/coalesce（见上内存段）：examples/
+release_provenance.sa 精确断言 split 偏移（256 切 32+32+160）、
+coalesce 后整块回归、^ptr/ptr!/call_indirect 返回回收复用、
+borrowed/interior/load stale alias/arena/float release
+no-op、500 轮双块 alloc/release 压力；普查复跑仍 1927/1942。
+详见 RESULT-WASM-UNIT8.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 19 项
-for e in hello fib vtable loop_mem host_text try_release argv_fs; do
+./_build/default/test/test_wasm.exe          # 结构测试 27 项
+for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
 done

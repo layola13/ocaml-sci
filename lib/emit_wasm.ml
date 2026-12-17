@@ -20,8 +20,18 @@
    alloc/stack_alloc use a first-fit free list over 16-byte-header
    blocks ([size][magic/next] before the user pointer), falling back
    to bump allocation from a mutable i64 heap global (memory.grow on
-   demand); release validates heap range + header magic before
-   recycling, so double-release / const-pointer release are no-ops.
+   demand).  The free list is address-ordered: alloc splits an
+   oversized block (remainder >= header+16 stays free), release
+   coalesces with physically adjacent free neighbours.  Release
+   provenance is a must-owning analysis over every definition of the
+   register (alloc, assign/try/raw-cast chains, ^ptr and
+   must-return-owning call results, call_indirect results, untracked
+   extern ptr results); borrowed/interior/load/arena/float
+   releases emit nothing, and neither does releasing a register
+   whose value escaped (stored to memory, passed by value/move/raw,
+   transferred) since ownership then lives with the escape target.  Emitted release still validates heap
+   range + header magic + block size before recycling, so
+   double-release / const-pointer / stale-alias release are no-ops.
    Fallible functions return multi-value (i64 status, payload);
    a fallible call result register carries a companion status local,
    try propagates (status,payload) in a fallible caller and the bare
@@ -229,7 +239,7 @@ type fctx = {
   pc_local : int;
   tmp_local : int;
   tmp32_local : int;
-  aux_local : int; (* 3 i64 scratch: cur, prev, blk *)
+  aux_local : int; (* 6 i64 scratch: cur, prev, blk, rem, next, size *)
   status_index : (string, int) Hashtbl.t;
   fallible_regs : (string, bool) Hashtbl.t;
   owning_regs : (string, bool) Hashtbl.t;
@@ -633,8 +643,16 @@ let addr_of b local off =
   if off <> 0 then begin i64_const b (Int64.of_int off); byte b 0x7c end;
   byte b 0xa7
 
+(* store the i64 pushed by [push] at [local]+off *)
+let store_i64_at b local off push =
+  addr_of b local off;
+  push ();
+  byte b 0x37; uleb_int b 3; uleb_int b 0
+
 let emit_alloc ctx b dst size =
-  let cur = ctx.aux_local and prev = ctx.aux_local + 1 and blk = ctx.aux_local + 2 in
+  let cur = ctx.aux_local and prev = ctx.aux_local + 1
+  and blk = ctx.aux_local + 2 and rem = ctx.aux_local + 3
+  and sz = ctx.aux_local + 5 in
   (* tmp = align16(max(size,16)) *)
   emit_value_as ctx b size WI64;
   set_local b ctx.tmp_local;
@@ -651,24 +669,43 @@ let emit_alloc ctx b dst size =
   i64_const b 0L; set_reg ctx b dst;
   global_get b 1; set_local b cur;
   i64_const b 0L; set_local b prev;
-  (* block search_done / loop search *)
+  (* block search_done / loop search: first fit over the
+     address-ordered free list *)
   byte b 0x02; byte b 0x40;
   byte b 0x03; byte b 0x40;
   get_local b cur; byte b 0x50 (* eqz *); byte b 0x0d; uleb_int b 1;
-  load_i64_at b cur 0;
+  load_i64_at b cur 0; set_local b sz;
+  get_local b sz;
   get_local b ctx.tmp_local;
   byte b 0x59 (* i64.ge_s *);
+  byte b 0x04; byte b 0x40; (* if fit *)
+  (* split when the remainder holds a header + minimum payload *)
+  get_local b sz; get_local b ctx.tmp_local; byte b 0x7d;
+  i64_const b 32L; byte b 0x59 (* i64.ge_s *);
+  byte b 0x04; byte b 0x40; (* if split *)
+  get_local b cur; i64_const b 16L; byte b 0x7c;
+  get_local b ctx.tmp_local; byte b 0x7c; set_local b rem;
+  store_i64_at b rem 0 (fun () ->
+      get_local b sz; get_local b ctx.tmp_local; byte b 0x7d;
+      i64_const b 16L; byte b 0x7d);
+  store_i64_at b rem 8 (fun () -> load_i64_at b cur 8);
+  (* link the remainder in place of cur *)
+  get_local b prev; byte b 0x50;
   byte b 0x04; byte b 0x40;
-  (* unlink: prev=0 ? head=next : store(prev+8,next) *)
+  get_local b rem; global_set b 1;
+  byte b 0x05 (* else *);
+  store_i64_at b prev 8 (fun () -> get_local b rem);
+  byte b 0x0b;
+  store_i64_at b cur 0 (fun () -> get_local b ctx.tmp_local);
+  byte b 0x05 (* else: take the whole block, unlink cur *);
   get_local b prev; byte b 0x50;
   byte b 0x04; byte b 0x40;
   load_i64_at b cur 8; global_set b 1;
   byte b 0x05 (* else *);
-  addr_of b prev 8; load_i64_at b cur 8;
-  byte b 0x37; uleb_int b 3; uleb_int b 0;
+  store_i64_at b prev 8 (fun () -> load_i64_at b cur 8);
   byte b 0x0b;
-  addr_of b cur 8; i64_const b heap_magic;
-  byte b 0x37; uleb_int b 3; uleb_int b 0;
+  byte b 0x0b (* end if split *);
+  store_i64_at b cur 8 (fun () -> i64_const b heap_magic);
   get_local b cur; i64_const b 16L; byte b 0x7c; set_reg ctx b dst;
   byte b 0x0c; uleb_int b 2 (* br search_done *);
   byte b 0x0b (* end if fit *);
@@ -699,28 +736,85 @@ let emit_alloc ctx b dst size =
   byte b 0xa7;
   byte b 0x40; byte b 0x00; byte b 0x1a;
   byte b 0x0b;
-  addr_of b blk 0; get_local b ctx.tmp_local;
-  byte b 0x37; uleb_int b 3; uleb_int b 0;
-  addr_of b blk 8; i64_const b heap_magic;
-  byte b 0x37; uleb_int b 3; uleb_int b 0;
+  store_i64_at b blk 0 (fun () -> get_local b ctx.tmp_local);
+  store_i64_at b blk 8 (fun () -> i64_const b heap_magic);
   get_local b blk; i64_const b 16L; byte b 0x7c; set_reg ctx b dst;
   byte b 0x0b (* end if bump *)
 
 let emit_release ctx b r =
-  let blk = ctx.aux_local + 2 in
+  let cur = ctx.aux_local and prev = ctx.aux_local + 1
+  and blk = ctx.aux_local + 2 and nxt = ctx.aux_local + 4
+  and sz = ctx.aux_local + 5 in
   byte b 0x02; byte b 0x40; (* block done *)
   emit_reg_as ctx b r WI64; byte b 0x50; byte b 0x0d; uleb_int b 0;
   emit_reg_as ctx b r WI64; i64_const b 16L; byte b 0x7d; set_local b blk;
   get_local b blk; i64_const b (Int64.of_int ctx.lay.heap_base);
   byte b 0x54 (* lt_u *); byte b 0x0d; uleb_int b 0;
-  get_local b blk; global_get b 0;
-  byte b 0x5a (* ge_u *); byte b 0x0d; uleb_int b 0;
+  (* the whole 16-byte header must lie below the heap top *)
+  get_local b blk; global_get b 0; i64_const b 16L; byte b 0x7d;
+  byte b 0x56 (* gt_u *); byte b 0x0d; uleb_int b 0;
   load_i64_at b blk 8; i64_const b heap_magic;
   byte b 0x52 (* ne *); byte b 0x0d; uleb_int b 0;
-  addr_of b blk 8; global_get b 1;
-  byte b 0x37; uleb_int b 3; uleb_int b 0;
+  load_i64_at b blk 0; set_local b sz;
+  get_local b sz; i64_const b 16L;
+  byte b 0x54 (* lt_u *); byte b 0x0d; uleb_int b 0;
+  get_local b sz; i64_const b 15L; byte b 0x83 (* and *);
+  byte b 0x50 (* i64.eqz *); byte b 0x45 (* i32.eqz *);
+  byte b 0x0d; uleb_int b 0;
+  (* payload must end at or below the heap top *)
+  get_local b sz;
+  global_get b 0; get_local b blk; byte b 0x7d;
+  i64_const b 16L; byte b 0x7d;
+  byte b 0x56 (* gt_u *); byte b 0x0d; uleb_int b 0;
+  (* address-ordered insertion point: prev < blk <= cur *)
+  i64_const b 0L; set_local b prev;
+  global_get b 1; set_local b cur;
+  byte b 0x02; byte b 0x40; (* block scan_done *)
+  byte b 0x03; byte b 0x40; (* loop scan *)
+  get_local b cur; byte b 0x50; byte b 0x0d; uleb_int b 1;
+  get_local b cur; get_local b blk;
+  byte b 0x5a (* ge_u *); byte b 0x0d; uleb_int b 1;
+  get_local b cur; set_local b prev;
+  load_i64_at b cur 8; set_local b cur;
+  byte b 0x0c; uleb_int b 0 (* br scan *);
+  byte b 0x0b (* end loop *);
+  byte b 0x0b (* end block *);
+  get_local b cur; get_local b blk;
+  byte b 0x51 (* eq: already on the free list *);
+  byte b 0x0d; uleb_int b 0;
+  get_local b cur; set_local b nxt;
+  (* coalesce with the next neighbour when physically adjacent *)
+  get_local b blk; i64_const b 16L; byte b 0x7c;
+  get_local b sz; byte b 0x7c;
+  get_local b cur; byte b 0x51 (* eq *);
+  byte b 0x04; byte b 0x40;
+  get_local b sz; i64_const b 16L; byte b 0x7c;
+  load_i64_at b cur 0; byte b 0x7c; set_local b sz;
+  load_i64_at b cur 8; set_local b nxt;
+  byte b 0x0b;
+  (* coalesce into the prev neighbour when physically adjacent *)
+  get_local b prev; byte b 0x50; byte b 0x45 (* i32.eqz *);
+  byte b 0x04; byte b 0x40;
+  get_local b prev; i64_const b 16L; byte b 0x7c;
+  load_i64_at b prev 0; byte b 0x7c;
+  get_local b blk; byte b 0x51 (* eq *);
+  byte b 0x04; byte b 0x40;
+  store_i64_at b prev 0 (fun () ->
+      load_i64_at b prev 0; i64_const b 16L; byte b 0x7c;
+      get_local b sz; byte b 0x7c);
+  store_i64_at b prev 8 (fun () -> get_local b nxt);
+  byte b 0x0c; uleb_int b 2 (* br done *);
+  byte b 0x0b;
+  byte b 0x0b;
+  store_i64_at b blk 0 (fun () -> get_local b sz);
+  store_i64_at b blk 8 (fun () -> get_local b nxt);
+  get_local b prev; byte b 0x50;
+  byte b 0x04; byte b 0x40;
   get_local b blk; global_set b 1;
-  byte b 0x0b
+  byte b 0x05 (* else *);
+  store_i64_at b prev 8 (fun () -> get_local b blk);
+  byte b 0x0b;
+  byte b 0x0b (* end block done *)
 
 let emit_inst ctx b seg_idx (inst : instruction) =
   match inst.body with
@@ -807,9 +901,10 @@ let emit_inst ctx b seg_idx (inst : instruction) =
        | Some si, Some di -> get_local b si; set_local b di
        | _ -> ())
   | Release r ->
-      (* conservative provenance (bear F4 parity): only registers
-         statically owning an alloc block recycle; borrowed/interior
-         pointers (ptr_add, borrow, load) release as no-op *)
+      (* must-owning provenance (see owning_regs_of): borrowed /
+         interior / load / arena / float registers emit
+         nothing; owning registers recycle through the runtime
+         range+magic+size validation in emit_release *)
       if is_float (prim_of_reg ctx r) || not (Hashtbl.mem ctx.owning_regs r)
       then ()
       else emit_release ctx b r
@@ -1208,7 +1303,177 @@ let collect_regs (sig_ : func_sig) (insts : instruction list) =
     insts;
   List.rev !order
 
-let emit_function m lay type_index_of (sig_ : func_sig) : Buffer.t =
+(* ---------- ownership provenance (release) ----------
+
+   A register is owning when it is not a parameter and *every*
+   definition of it produces an owned heap block: alloc (stack_alloc
+   is heap-backed in this backend, so it recycles like alloc;
+   arena_alloc ownership already left to the arena), assign / try /
+   raw-cast / assume-safe chains from an owning register, a null
+   assign, or a call result that transfers ownership.  Call results
+   transfer ownership when the callee is declared ^ptr (Move), when
+   a defined callee must-return-owning (every return yields an
+   owning register or null; least fixpoint over the call graph, so
+   recursion alone never proves ownership), or when an extern
+   returns an untracked ptr (host pointers carry no wasm header, so
+   the runtime magic/range check in emit_release decides).
+   call_indirect results are owning (the referee binds them active);
+   a carried signature naming a borrowed-return callee overrides.
+   Borrow / assume-borrow / load / ptr_add / op / parameter
+   definitions are never owning, so releasing those registers emits
+   nothing and cannot free a borrowed or interior pointer.
+   Escape: storing an owning register as a value, passing it by
+   value/move/raw, or transferring it moves ownership to the escape
+   target (the slot/struct/callee), so a later release of the
+   register (or an assign/try/raw-cast/borrow alias of it) must not
+   free the block -- SA code routinely stores a call-returned handle
+   in a slot, releases the register, and loads it back later.
+   Returning an owning register is the one escape that transfers
+   ownership to the caller and still proves must-return-owning. *)
+
+let call_result_owning lay returns_owning func =
+  match Hashtbl.find_opt lay.sig_of func with
+  | None -> false
+  | Some cs ->
+      if is_float cs.return_ty || cs.return_ty = Void then false
+      else if cs.return_cap = Some Move && cs.return_ty = Ptr then true
+      else if Hashtbl.mem returns_owning func then true
+      else
+        cs.fkind = External && cs.return_ty = Ptr
+        && cs.return_cap <> Some Borrow
+
+let indirect_result_owning lay returns_owning carried_sig =
+  match carried_sig with
+  | Some nm -> call_result_owning lay returns_owning nm
+  | None -> true
+
+let def_dsts = function
+  | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+  | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
+  | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
+  | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+  | Atomic_rmw { dst; _ } | Rdtsc dst -> [ dst ]
+  | Cmpxchg { dst; ok; _ } ->
+      dst :: (match ok with Some r -> [ r ] | None -> [])
+  | Call { dst = Some dst; _ } | Call_indirect { dst = Some dst; _ } ->
+      [ dst ]
+  | _ -> []
+
+let def_owning lay returns_owning owning = function
+  | Alloc { arena; _ } -> not arena
+  | Assign { src = Reg r; _ } -> Hashtbl.mem owning r
+  | Assign { src = Imm 0L; _ } | Assign { src = Imm_u 0L; _ } -> true
+  | Try_op { src; _ } -> Hashtbl.mem owning src
+  | Raw_cast { src; _ } | Assume_safe { src; _ } ->
+      Hashtbl.mem owning src
+  | Call { func; _ } -> call_result_owning lay returns_owning func
+  | Call_indirect { carried_sig; _ } ->
+      indirect_result_owning lay returns_owning carried_sig
+  | _ -> false
+
+let owning_regs_of lay returns_owning (sig_ : func_sig) insts =
+  let defs = Hashtbl.create 64 in
+  List.iter
+    (fun inst ->
+       List.iter
+         (fun dst ->
+            let prev =
+              match Hashtbl.find_opt defs dst with
+              | Some bodies -> bodies
+              | None -> []
+            in
+            Hashtbl.replace defs dst (inst.body :: prev))
+         (def_dsts inst.body))
+    insts;
+  let params = Hashtbl.create 8 in
+  List.iter (fun prm -> Hashtbl.replace params prm.pname true) sig_.params;
+  let owning = Hashtbl.create 16 in
+  for _pass = 1 to 16 do
+    Hashtbl.iter
+      (fun r bodies ->
+         if (not (Hashtbl.mem params r)) && not (Hashtbl.mem owning r)
+            && List.for_all (def_owning lay returns_owning owning) bodies
+         then Hashtbl.add owning r true)
+      defs
+  done;
+  owning
+
+let escaped_regs_of insts =
+  let escaped = Hashtbl.create 16 in
+  let mark r = Hashtbl.replace escaped r true in
+  let mark_value = function Reg r -> mark r | _ -> () in
+  let aliases = ref [] in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Store { value; _ } -> mark_value value
+       | Atomic_store { value; _ } -> mark_value value
+       | Cmpxchg { expected; new_value; _ } ->
+           mark_value expected; mark_value new_value
+       | Atomic_rmw { value; _ } -> mark_value value
+       | Call { args; _ } | Call_indirect { args; _ } ->
+           List.iter
+             (fun arg ->
+                match arg.acap with
+                | Borrow -> ()
+                | By_value | Move | Raw -> mark_value arg.aval)
+             args
+       | Transfer { value_reg; _ } -> mark value_reg
+       | Assign { dst; src = Reg r } -> aliases := (dst, r) :: !aliases
+       | Try_op { dst; src } -> aliases := (dst, src) :: !aliases
+       | Raw_cast { dst; src } | Assume_safe { dst; src }
+       | Assume_borrow { dst; src; _ } | Borrow { dst; src; _ } ->
+           aliases := (dst, src) :: !aliases
+       | _ -> ())
+    insts;
+  for _pass = 1 to 16 do
+    List.iter
+      (fun (a, b) ->
+         if Hashtbl.mem escaped a then mark b;
+         if Hashtbl.mem escaped b then mark a)
+      !aliases
+  done;
+  escaped
+
+let returns_owning_of (sig_ : func_sig) insts owning =
+  if sig_.return_ty = Void || is_float sig_.return_ty then false
+  else
+    List.for_all
+      (fun inst ->
+         match inst.body with
+         | Return (Some (Reg r)) -> Hashtbl.mem owning r
+         | Return (Some (Imm 0L)) | Return (Some (Imm_u 0L)) -> true
+         | Return None -> true (* void payload is 0 *)
+         | Return (Some _) -> false
+         | Early_return -> false
+         | _ -> true)
+      insts
+
+let compute_returns_owning m lay =
+  let returns_owning = Hashtbl.create 16 in
+  let changed = ref true in
+  let rounds = ref 0 in
+  while !changed && !rounds < 16 do
+    incr rounds;
+    changed := false;
+    List.iter
+      (fun s ->
+         if not (Hashtbl.mem returns_owning s.fname) then begin
+           let (start, stop) = func_range m s in
+           let insts =
+             List.init (stop - start) (fun i -> m.insts.(start + i))
+           in
+           let owning = owning_regs_of lay returns_owning s insts in
+           if returns_owning_of s insts owning then begin
+             Hashtbl.add returns_owning s.fname true;
+             changed := true
+           end
+         end)
+      lay.defined
+  done;
+  returns_owning
+
+let emit_function m lay type_index_of returns_owning (sig_ : func_sig) : Buffer.t =
   let (start, stop) = func_range m sig_ in
   let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
   (* split into label segments *)
@@ -1266,18 +1531,9 @@ let emit_function m lay type_index_of (sig_ : func_sig) : Buffer.t =
          | _ -> ())
       insts
   done;
-  let owning_regs = Hashtbl.create 8 in
-  for _pass = 1 to 4 do
-    List.iter
-      (fun inst ->
-         match inst.body with
-         | Alloc { dst; _ } -> Hashtbl.replace owning_regs dst true
-         | Assign { dst; src = Reg r } ->
-             if Hashtbl.mem owning_regs r then
-               Hashtbl.replace owning_regs dst true
-         | _ -> ())
-      insts
-  done;
+  let owning_regs = owning_regs_of lay returns_owning sig_ insts in
+  let escaped_regs = escaped_regs_of insts in
+  Hashtbl.iter (fun r _ -> Hashtbl.remove owning_regs r) escaped_regs;
   let defined_regs = Hashtbl.create 64 in
   List.iter (fun p -> Hashtbl.replace defined_regs p.pname true) sig_.params;
   List.iter
@@ -1314,7 +1570,7 @@ let emit_function m lay type_index_of (sig_ : func_sig) : Buffer.t =
   let body = Buffer.create 1024 in
   (* locals: regs beyond params, then pc (i32), tmp (i64) *)
   let extra_regs = List.filteri (fun i _ -> i >= n_params) regs in
-  vec_len body (List.length extra_regs + List.length status_regs + 6);
+  vec_len body (List.length extra_regs + List.length status_regs + 9);
   List.iter
     (fun r ->
        uleb_int body 1;
@@ -1329,9 +1585,9 @@ let emit_function m lay type_index_of (sig_ : func_sig) : Buffer.t =
   byte body (wty_byte WI64); (* tmp *)
   uleb_int body 1;
   byte body (wty_byte WI32); (* tmp32 *)
-  for _ = 1 to 3 do
+  for _ = 1 to 6 do
     uleb_int body 1;
-    byte body (wty_byte WI64) (* aux cur/prev/blk *)
+    byte body (wty_byte WI64) (* aux cur/prev/blk/rem/next/size *)
   done;
   (* dispatch loop *)
   byte body 0x03 (* loop *);
@@ -1376,6 +1632,7 @@ let emit_function m lay type_index_of (sig_ : func_sig) : Buffer.t =
 
 let emit_wasm (m : module_) : string =
   let lay = build_layout m in
+  let returns_owning = compute_returns_owning m lay in
   (* collect function types *)
   let types = ref [] in
   let type_index_of = Hashtbl.create 16 in
@@ -1516,7 +1773,8 @@ let emit_wasm (m : module_) : string =
   let sec = Buffer.create 4096 in
   vec_len sec (List.length lay.defined);
   List.iter
-    (fun s -> Buffer.add_buffer sec (emit_function m lay type_index_of s))
+    (fun s -> Buffer.add_buffer sec
+       (emit_function m lay type_index_of returns_owning s))
     lay.defined;
   section out 10 sec;
   (* data section *)

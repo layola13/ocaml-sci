@@ -1,0 +1,319 @@
+// call-return provenance + free-list split/coalesce probe (wasm unit 8)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const VT = vtable { make = @make_buf }
+
+@make_buf() -> ^ptr:
+L_E:
+    p = alloc 64
+    store p+0, 77 as i64
+    return p
+
+@maybe_buf(which: i64) -> ptr!:
+L_E:
+    c = eq which, 0
+    br c -> L_NULL, L_ALLOC
+L_NULL:
+    !which
+    !c
+    null = 0 as ptr
+    return null
+L_ALLOC:
+    !which
+    !c
+    p = alloc 64
+    store p+0, 88 as i64
+    return p
+
+@choose_left(&left: ptr, &right: ptr) -> &ptr:
+L_E:
+    !right
+    return left
+
+@main() -> i32:
+L_E:
+    // split: 256 block carved 32 + 32 + 160 at exact offsets
+    big = alloc 256
+    big_addr = add big, 0
+    !big
+    s1 = alloc 32
+    c14 = eq s1, big_addr
+    s2 = alloc 32
+    s2_expect = add big_addr, 48
+    c15 = eq s2, s2_expect
+    !s2_expect
+    s3 = alloc 160
+    s3_expect = add big_addr, 96
+    c16 = eq s3, s3_expect
+    !s3_expect
+    store s1+0, 11 as i64
+    store s2+0, 22 as i64
+    store s3+0, 33 as i64
+    s1v = load s1+0 as i64
+    s2v = load s2+0 as i64
+    s3v = load s3+0 as i64
+    c17a = eq s1v, 11
+    c17b = eq s2v, 22
+    c17c = eq s3v, 33
+    !s1v
+    !s2v
+    !s3v
+    // coalesce: release middle, head, tail; whole 256 comes back
+    !s2
+    !s1
+    !s3
+    big2 = alloc 256
+    c18 = eq big2, big_addr
+    !big_addr
+    store big2+0, 99 as i64
+    big2v = load big2+0 as i64
+    c19 = eq big2v, 99
+    !big2v
+    !big2
+    // direct call ^ptr return: release recycles, next alloc reuses
+    p = call @make_buf()
+    pv = load p+0 as i64
+    c1 = eq pv, 77
+    !pv
+    p_addr = add p, 0
+    !p
+    q = alloc 64
+    c2 = eq q, p_addr
+    !p_addr
+    !q
+    // fallible ptr! return via try: release recycles
+    one = 1 as i64
+    r = call @maybe_buf(one)
+    !one
+    v = ? r
+    vv = load v+0 as i64
+    c3 = eq vv, 88
+    !vv
+    v_addr = add v, 0
+    !v
+    !r
+    q2 = alloc 64
+    c4 = eq q2, v_addr
+    !v_addr
+    !q2
+    // call_indirect return: release recycles
+    vt = &VT
+    fn = load vt+0 as ptr
+    p3 = call_indirect fn()
+    !fn
+    !vt
+    p3v = load p3+0 as i64
+    c5 = eq p3v, 77
+    !p3v
+    p3_addr = add p3, 0
+    !p3
+    q3 = alloc 64
+    c6 = eq q3, p3_addr
+    !p3_addr
+    !q3
+    // borrowed &ptr return: release is no-op, owner stays valid
+    left = alloc 64
+    right = alloc 64
+    store left+0, 9 as i64
+    store right+0, 4 as i64
+    chosen = call @choose_left(&left, &right)
+    !chosen
+    lv = load left+0 as i64
+    c7 = eq lv, 9
+    !lv
+    left_addr = add left, 0
+    !left
+    !right
+    q4 = alloc 64
+    c8 = eq q4, left_addr
+    !left_addr
+    !q4
+    // interior ptr_add: release is no-op, base stays valid
+    p5 = alloc 64
+    store p5+0, 55 as i64
+    inner = ptr_add p5, 16
+    !inner
+    p5v = load p5+0 as i64
+    c9 = eq p5v, 55
+    !p5v
+    p5_addr = add p5, 0
+    !p5
+    q5 = alloc 64
+    c10 = eq q5, p5_addr
+    !p5_addr
+    !q5
+    // double release: fallible r/v above already released one block
+    // twice (magic no-op).  Storing p6 into a slot escapes it, so
+    // !p6 must not free the block the slot still points at, and a
+    // loaded stale alias must not free anything either.
+    p6 = alloc 64
+    slot = alloc 8
+    store slot+0, p6 as ptr
+    loaded = load slot+0 as ptr
+    p6_addr = add p6, 0
+    !p6
+    q6 = alloc 64
+    c11 = ne q6, p6_addr
+    store q6+0, 66 as i64
+    !loaded
+    r6 = alloc 64
+    c12 = ne r6, p6_addr
+    !p6_addr
+    q6v = load q6+0 as i64
+    c13 = eq q6v, 66
+    !q6v
+    !q6
+    !r6
+    !slot
+    // stack_alloc is heap-backed here: release recycles.
+    // arena_alloc ownership left to the arena: release is no-op.
+    sbuf = stack_alloc 64
+    store sbuf+0, 7 as i64
+    sbufv = load sbuf+0 as i64
+    c20 = eq sbufv, 7
+    !sbufv
+    sbuf_addr = add sbuf, 0
+    !sbuf
+    t = alloc 64
+    c21 = eq t, sbuf_addr
+    !sbuf_addr
+    !t
+    abuf = arena_alloc 64
+    store abuf+0, 8 as i64
+    abufv = load abuf+0 as i64
+    c22 = eq abufv, 8
+    !abufv
+    abuf_addr = add abuf, 0
+    !abuf
+    t2 = alloc 64
+    c23 = ne t2, abuf_addr
+    !abuf_addr
+    !t2
+    // float release: no-op
+    f = fadd 1.0, 0.5
+    c24 = fcmp_eq f, 1.5
+    !f
+    // split/coalesce pressure: 500 rounds of two live blocks whose
+    // releases coalesce and whose next allocs split the same span
+    i = 0
+    acc = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, 500
+    br done -> L_DONE, L_BODY
+L_BODY:
+    !done
+    a = alloc 40
+    b = alloc 24
+    store a+0, i as i64
+    bi = add i, 1000
+    store b+0, bi as i64
+    !bi
+    av = load a+0 as i64
+    bv = load b+0 as i64
+    s = add av, bv
+    !av
+    !bv
+    !a
+    !b
+    acc2 = add acc, s
+    !acc
+    !s
+    acc = acc2
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_DONE:
+    !done
+    !i
+    c25 = eq acc, 749500
+    !acc
+    ok_a = and c1, c2
+    !c1
+    !c2
+    ok_b = and c3, c4
+    !c3
+    !c4
+    ok_c = and c5, c6
+    !c5
+    !c6
+    ok_d = and c7, c8
+    !c7
+    !c8
+    ok_e = and c9, c10
+    !c9
+    !c10
+    ok_f = and c11, c12
+    !c11
+    !c12
+    ok_g = and c13, c14
+    !c13
+    !c14
+    ok_h = and c15, c16
+    !c15
+    !c16
+    ok_i = and c17a, c17b
+    !c17a
+    !c17b
+    ok_j = and c17c, c18
+    !c17c
+    !c18
+    ok_k = and c19, c20
+    !c19
+    !c20
+    ok_l = and c21, c22
+    !c21
+    !c22
+    ok_m = and c23, c24
+    !c23
+    !c24
+    ok_ab = and ok_a, ok_b
+    !ok_a
+    !ok_b
+    ok_cd = and ok_c, ok_d
+    !ok_c
+    !ok_d
+    ok_ef = and ok_e, ok_f
+    !ok_e
+    !ok_f
+    ok_gh = and ok_g, ok_h
+    !ok_g
+    !ok_h
+    ok_ij = and ok_i, ok_j
+    !ok_i
+    !ok_j
+    ok_kl = and ok_k, ok_l
+    !ok_k
+    !ok_l
+    ok_1 = and ok_ab, ok_cd
+    !ok_ab
+    !ok_cd
+    ok_2 = and ok_ef, ok_gh
+    !ok_ef
+    !ok_gh
+    ok_3 = and ok_ij, ok_kl
+    !ok_ij
+    !ok_kl
+    ok_4 = and ok_1, ok_2
+    !ok_1
+    !ok_2
+    ok_5 = and ok_3, ok_m
+    !ok_3
+    !ok_m
+    ok_6 = and ok_4, ok_5
+    !ok_4
+    !ok_5
+    ok = and ok_6, c25
+    !ok_6
+    !c25
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

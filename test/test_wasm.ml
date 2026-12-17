@@ -28,6 +28,20 @@ let contains s sub =
   let rec go i = i + k <= n && (String.sub s i k = sub || go (i + 1)) in
   k = 0 || go 0
 
+let count_occurrences s sub =
+  let n = String.length s and k = String.length sub in
+  let rec go i acc =
+    if i + k > n then acc
+    else go (i + 1) (if String.sub s i k = sub then acc + 1 else acc)
+  in
+  go 0 0
+
+(* i64.const heap_magic: two per alloc site (free-list fit and bump
+   header stores) and one per emitted owning release (header
+   compare); a non-owning release emits nothing, so the count pins
+   the provenance analysis *)
+let magic_const = "\x42\xf8\xac\xd1\x91\xd1\x81\xfc\x8b\xda\x00"
+
 let hello =
   {|
 @extern sa_print_bytes(&msg: ptr, len: u64) -> void
@@ -259,6 +273,141 @@ L_ERR:
     return 1
 |}
 
+
+let owning_call =
+  {|
+@make_buf() -> ^ptr:
+L_E:
+    p = alloc 64
+    store p+0, 77 as i64
+    return p
+@main() -> i32:
+L_E:
+    p = call @make_buf()
+    !p
+    q = alloc 64
+    !q
+    return 0
+|}
+
+let borrowed_call =
+  {|
+@choose_left(&left: ptr, &right: ptr) -> &ptr:
+L_E:
+    !right
+    return left
+@main() -> i32:
+L_E:
+    left = alloc 64
+    right = alloc 64
+    chosen = call @choose_left(&left, &right)
+    !chosen
+    !left
+    !right
+    return 0
+|}
+
+let indirect_call =
+  {|
+@const VT = vtable { make = @make_buf }
+@make_buf() -> ^ptr:
+L_E:
+    p = alloc 64
+    store p+0, 77 as i64
+    return p
+@main() -> i32:
+L_E:
+    vt = &VT
+    fn = load vt+0 as ptr
+    p = call_indirect fn()
+    !fn
+    !vt
+    !p
+    return 0
+|}
+
+let try_call =
+  {|
+@maybe_buf(which: i64) -> ptr!:
+L_E:
+    c = eq which, 0
+    br c -> L_NULL, L_ALLOC
+L_NULL:
+    !which
+    !c
+    null = 0 as ptr
+    return null
+L_ALLOC:
+    !which
+    !c
+    p = alloc 64
+    store p+0, 88 as i64
+    return p
+@main() -> i32:
+L_E:
+    one = 1 as i64
+    r = call @maybe_buf(one)
+    !one
+    v = ? r
+    !v
+    !r
+    q = alloc 64
+    !q
+    return 0
+|}
+
+let stack_arena =
+  {|
+@main() -> i32:
+L_E:
+    s = stack_alloc 64
+    !s
+    a = arena_alloc 64
+    !a
+    b = alloc 64
+    !b
+    return 0
+|}
+
+let split_pressure =
+  {|
+@main() -> i32:
+L_E:
+    big = alloc 256
+    !big
+    s1 = alloc 32
+    s2 = alloc 32
+    store s1+0, 11 as i64
+    store s2+0, 22 as i64
+    !s2
+    !s1
+    big2 = alloc 256
+    !big2
+    return 0
+|}
+
+
+let escaped_call =
+  {|
+@make_buf() -> ^ptr:
+L_E:
+    p = alloc 64
+    store p+0, 77 as i64
+    return p
+@main() -> i32:
+L_E:
+    p = call @make_buf()
+    slot = stack_alloc 8
+    store slot+0, p as ptr
+    !p
+    q = alloc 64
+    !q
+    h = load slot+0 as ptr
+    !h
+    !slot
+    return 0
+|}
+
 let () =
   let h = emit hello in
   check "wasm hello magic" (has_magic h);
@@ -299,5 +448,27 @@ let () =
     (contains hh "sa_http_client_new" && contains hh "sa_http_server_new"
      && contains hh "sa_net_tcp_connect");
   check "wasm http emit deterministic" (emit http_host = hh);
+  let oc = emit owning_call in
+  check "wasm ^ptr call return release recycles"
+    (count_occurrences oc magic_const = 6);
+  let bc = emit borrowed_call in
+  check "wasm &ptr borrowed return release is no-op"
+    (count_occurrences bc magic_const = 6);
+  let ic = emit indirect_call in
+  check "wasm call_indirect return release recycles"
+    (count_occurrences ic magic_const = 3);
+  let tc = emit try_call in
+  check "wasm ptr! try result release recycles"
+    (count_occurrences tc magic_const = 7);
+  let sa = emit stack_arena in
+  check "wasm stack release recycles, arena release is no-op"
+    (count_occurrences sa magic_const = 8);
+  let sp = emit split_pressure in
+  check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
+  check "wasm split/coalesce magic sites"
+    (count_occurrences sp magic_const = 12);
+  let ec = emit escaped_call in
+  check "wasm escaped call return release is no-op"
+    (count_occurrences ec magic_const = 8);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
