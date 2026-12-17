@@ -889,5 +889,25 @@ L_ERR:
     (emit fwd_form = emit fwd_form);
   check "wasm stack forwarding shrinks vs two-use"
     (String.length (emit fwd_form) < String.length (emit two_use_form));
+  (* bitcast operand must come from the forwarded slot, not a
+     get of the never-written producer local (census 344) *)
+  let bitcast_fwd =
+    {|
+@main() -> i32:
+L_ENTRY:
+    max = 18446744073709551615 as u64
+    s = bitcast max as i64
+    ok = eq s, -1
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+  in
+  check "wasm bitcast forwarding emits operand const"
+    (contains (emit bitcast_fwd) "\x42\x7f\x51");
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

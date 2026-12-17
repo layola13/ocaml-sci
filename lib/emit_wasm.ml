@@ -794,13 +794,13 @@ let emit_op_gen ctx b dst_opt op a a_slot bop b_slot _cop target_ty =
   | Op_bitcast ->
       (match target_ty with
        | Some F64 ->
-           if is_float lhs_prim then emit_value_as ctx b a WF64
+           if is_float lhs_prim then emit_a WF64
            else begin
              emit_a WI64;
              byte b 0xbf (* f64.reinterpret_i64 *)
            end
        | Some F32 ->
-           if is_float lhs_prim then emit_value_as ctx b a WF32
+           if is_float lhs_prim then emit_a WF32
            else begin
              emit_a WI64;
              byte b 0xa7;
@@ -809,13 +809,13 @@ let emit_op_gen ctx b dst_opt op a a_slot bop b_slot _cop target_ty =
        | _ ->
            (match lhs_prim with
             | F32 ->
-                emit_value_as ctx b a WF32;
+                emit_a WF32;
                 byte b 0xbc (* i32.reinterpret_f32 *);
                 byte b 0xad (* i64.extend_i32_u *)
             | F64 ->
                 emit_a WF64;
                 byte b 0xbd (* i64.reinterpret_f64 *)
-            | _ -> emit_value_as ctx b a WI64);
+            | _ -> emit_a WI64);
            emit_target_trunc b target_ty);
       set_dst ()
   | Op_add_v128 | Op_sub_v128 | Op_mul_v128 | Op_shuffle_v128
