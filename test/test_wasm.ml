@@ -155,6 +155,89 @@ L_ERR:
     return 1
 |}
 
+let narrow_stores =
+  {|
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 64
+    store buf+0, 1 as i8
+    store buf+2, 2 as i16
+    store buf+4, 3 as i32
+    a = load buf+0 as i8
+    b = load buf+2 as i16
+    c = load buf+4 as i32
+    s = add a, b
+    t = add s, c
+    ok = eq t, 6
+    !a
+    !b
+    !c
+    !s
+    !t
+    !buf
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+
+let fcmp_borrow_indirect =
+  {|
+@const VT = vtable { mul = @mul_int }
+@mul_int(&self: ptr, n: i64) -> f64:
+L_ENTRY:
+    fac = load self+0 as f64
+    nf = sitofp n as f64
+    p = fmul nf, fac
+    !self
+    !n
+    !fac
+    !nf
+    return p
+@render(&item: ptr, n: i64) -> f64:
+L_ENTRY:
+    vt = &VT
+    fn = load vt+0 as ptr
+    result = call_indirect fn(&item, n)
+    !fn
+    !vt
+    !item
+    !n
+    return result
+@main() -> i32:
+L_ENTRY:
+    cell = alloc 8
+    two_i = 2 as i32
+    two_f = sitofp two_i as f64
+    store cell+0, two_f as f64
+    four = 4 as i64
+    result = call @render(&cell, four)
+    eight_i = 8 as i32
+    eight_f = sitofp eight_i as f64
+    le = fcmp_le result, eight_f
+    gt = fcmp_gt result, eight_f
+    ok = and le, gt
+    !cell
+    !two_i
+    !two_f
+    !four
+    !result
+    !eight_i
+    !eight_f
+    !le
+    !gt
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 1
+L_ERR:
+    !ok
+    return 0
+|}
+
 let () =
   let h = emit hello in
   check "wasm hello magic" (has_magic h);
@@ -182,5 +265,13 @@ let () =
   let tr = emit try_release in
   check "wasm try/release magic" (has_magic tr);
   check "wasm try emit deterministic" (emit try_release = tr);
+  let ns = emit narrow_stores in
+  check "wasm i64.store8/16/32 opcodes"
+    (contains ns "\x3c\x00\x00" && contains ns "\x3d\x01\x00"
+     && contains ns "\x3e\x02\x00");
+  let fb = emit fcmp_borrow_indirect in
+  check "wasm borrow const emits const addr" (contains fb "\x42\x80\x08");
+  check "wasm indirect f64 result type"
+    (contains fb "\x60\x02\x7e\x7e\x01\x7c");
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

@@ -233,6 +233,7 @@ type fctx = {
   status_index : (string, int) Hashtbl.t;
   fallible_regs : (string, bool) Hashtbl.t;
   owning_regs : (string, bool) Hashtbl.t;
+  defined_regs : (string, bool) Hashtbl.t;
   n_segments : int;
   segment_of_label : (string, int) Hashtbl.t;
   type_index_of : (wty list * wty list, int) Hashtbl.t;
@@ -362,9 +363,9 @@ let load_opcode = function
   | _ -> (0x29, 3) (* i64.load *)
 
 let store_opcode = function
-  | I8 | U8 | I1 -> (0x3a, 0) (* i64.store8 *)
-  | I16 | U16 -> (0x3b, 1)
-  | I32 | U32 -> (0x3c, 2)
+  | I8 | U8 | I1 -> (0x3c, 0) (* i64.store8 *)
+  | I16 | U16 -> (0x3d, 1)
+  | I32 | U32 -> (0x3e, 2)
   | F32 -> (0x38, 2)
   | F64 -> (0x39, 3)
   | _ -> (0x37, 3) (* i64.store *)
@@ -394,6 +395,38 @@ let emit_store ctx b base offset value ty =
   uleb_int b 0
 
 let unsigned_prim = function U8 | U16 | U32 | U64 -> true | _ -> false
+
+(* call_indirect wasm type: param wtys from argument prims, result
+   wty from dst prim (inferred); fallible adds leading i64 status *)
+let indirect_type lay reg_prim dst args carried_sig =
+  let fallible =
+    match carried_sig with
+    | Some nm ->
+        (match Hashtbl.find_opt lay.sig_of nm with
+         | Some cs -> cs.return_fallible
+         | None -> false)
+    | None -> false
+  in
+  let arg_wty = function
+    | Reg r ->
+        wty_of_prim (match Hashtbl.find_opt reg_prim r with
+                     | Some t -> t | None -> I64)
+    | Float_lit _ -> WF64
+    | _ -> WI64
+  in
+  let params = List.map (fun arg -> arg_wty arg.aval) args in
+  let dst_wty =
+    match dst with
+    | Some r ->
+        wty_of_prim (match Hashtbl.find_opt reg_prim r with
+                     | Some t -> t | None -> I64)
+    | None -> WI64
+  in
+  let results =
+    if fallible then [ WI64; dst_wty ]
+    else match dst with Some _ -> [ dst_wty ] | None -> []
+  in
+  (params, results, fallible)
 
 let emit_op ctx b dst op a bop _cop target_ty =
   let need_b () =
@@ -496,8 +529,8 @@ let emit_op ctx b dst op a bop _cop target_ty =
   | Op_fcmp_eq -> fcmp 0x61
   | Op_fcmp_ne -> fcmp 0x62
   | Op_fcmp_lt -> fcmp 0x63
-  | Op_fcmp_le -> fcmp 0x64
-  | Op_fcmp_gt -> fcmp 0x65
+  | Op_fcmp_le -> fcmp 0x65
+  | Op_fcmp_gt -> fcmp 0x64
   | Op_fcmp_ge -> fcmp 0x66
   | Op_trunc ->
       emit_value_as ctx b a WI64;
@@ -542,21 +575,28 @@ let emit_op ctx b dst op a bop _cop target_ty =
   | Op_bitcast ->
       (match target_ty with
        | Some F64 ->
-           emit_value_as ctx b a WI64;
-           byte b 0xbf (* f64.reinterpret_i64 *)
-       | Some F32 ->
-           emit_value_as ctx b a WI64;
-           byte b 0xa7;
-           byte b 0xbc (* f32.reinterpret_i32 *)
-       | Some ty when is_float ty ->
-           emit_value_as ctx b a WF64;
-           byte b 0xbd
-       | _ ->
-           if is_float lhs_prim then begin
-             emit_value_as ctx b a WF64;
-             byte b 0xbd (* i64.reinterpret_f64 *)
+           if is_float lhs_prim then emit_value_as ctx b a WF64
+           else begin
+             emit_value_as ctx b a WI64;
+             byte b 0xbf (* f64.reinterpret_i64 *)
            end
-           else emit_value_as ctx b a WI64;
+       | Some F32 ->
+           if is_float lhs_prim then emit_value_as ctx b a WF32
+           else begin
+             emit_value_as ctx b a WI64;
+             byte b 0xa7;
+             byte b 0xbe (* f32.reinterpret_i32 *)
+           end
+       | _ ->
+           (match lhs_prim with
+            | F32 ->
+                emit_value_as ctx b a WF32;
+                byte b 0xbc (* i32.reinterpret_f32 *);
+                byte b 0xad (* i64.extend_i32_u *)
+            | F64 ->
+                emit_value_as ctx b a WF64;
+                byte b 0xbd (* i64.reinterpret_f64 *)
+            | _ -> emit_value_as ctx b a WI64);
            emit_target_trunc b target_ty);
       set_reg ctx b dst
   | Op_add_v128 | Op_sub_v128 | Op_mul_v128 | Op_shuffle_v128
@@ -755,7 +795,13 @@ let emit_inst ctx b seg_idx (inst : instruction) =
       uleb_int b 0
   | Fence _ -> ()
   | Borrow { dst; src; mut = _ } ->
-      emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst));
+      (* `dst = &CONST` flattens to Borrow with src = const name;
+         interp resolves frame first, then const table *)
+      (match Hashtbl.find_opt ctx.lay.const_addr src with
+       | Some addr when not (Hashtbl.mem ctx.defined_regs src) ->
+           i64_const b (Int64.of_int addr);
+           emit_convert b WI64 (wty_of_prim (prim_of_reg ctx dst))
+       | _ -> emit_reg_as ctx b src (wty_of_prim (prim_of_reg ctx dst)));
       set_reg ctx b dst;
       (match (Hashtbl.find_opt ctx.status_index src, Hashtbl.find_opt ctx.status_index dst) with
        | Some si, Some di -> get_local b si; set_local b di
@@ -845,21 +891,12 @@ let emit_inst ctx b seg_idx (inst : instruction) =
              set_reg ctx b r
          | None -> if result_ty <> Void then byte b 0x1a)
   | Call_indirect { dst; fn; args; carried_sig } ->
-      List.iter (fun arg -> emit_value_as ctx b arg.aval WI64) args;
+      let (params, results, fallible) =
+        indirect_type ctx.lay ctx.reg_prim dst args carried_sig
+      in
+      List.iter2
+        (fun arg w -> emit_value_as ctx b arg.aval w) args params;
       emit_value_as ctx b fn WI32;
-      let params = List.map (fun _ -> WI64) args in
-      let fallible =
-        match carried_sig with
-        | Some nm ->
-            (match Hashtbl.find_opt ctx.lay.sig_of nm with
-             | Some cs -> cs.return_fallible
-             | None -> false)
-        | None -> false
-      in
-      let results =
-        if fallible then [ WI64; WI64 ]
-        else match dst with Some _ -> [ WI64 ] | None -> []
-      in
       let tidx =
         match Hashtbl.find_opt ctx.type_index_of (params, results) with
         | Some i -> i
@@ -1041,7 +1078,69 @@ let infer_reg_prims lay (sig_ : func_sig) (insts : instruction list) =
                | None -> I64
              in
              set r t
-         | Call_indirect { dst = Some r; _ } -> set r I64
+         | Call_indirect { dst = Some r; args; carried_sig; _ } ->
+             let carried_ty =
+               match carried_sig with
+               | Some nm ->
+                   (match Hashtbl.find_opt lay.sig_of nm with
+                    | Some cs -> Some cs.return_ty
+                    | None -> None)
+               | None -> None
+             in
+             let usage_ty = ref None in
+             List.iter
+               (fun inst2 ->
+                  if !usage_ty = None then
+                    match inst2.body with
+                    | Return (Some (Reg r2)) when r2 = r ->
+                        if sig_.return_ty <> Void then
+                          usage_ty := Some sig_.return_ty
+                    | Op { op; a; b; _ }
+                      when (a = Reg r || b = Some (Reg r))
+                           && (match op with
+                               | Op_fadd | Op_fsub | Op_fmul | Op_fdiv
+                               | Op_fneg | Op_fcmp_eq | Op_fcmp_ne
+                               | Op_fcmp_lt | Op_fcmp_le | Op_fcmp_gt
+                               | Op_fcmp_ge | Op_fptosi | Op_fptrunc -> true
+                               | _ -> false) ->
+                        usage_ty := Some F64
+                    | Store { value = Reg r2; ty = Some t; _ } when r2 = r ->
+                        usage_ty := Some t
+                    | Call { func; args; _ } ->
+                        (match Hashtbl.find_opt lay.sig_of func with
+                         | Some cs ->
+                             List.iteri
+                               (fun i arg ->
+                                  if arg.aval = Reg r
+                                     && i < List.length cs.params then
+                                    usage_ty :=
+                                      Some (List.nth cs.params i).pty)
+                               args
+                         | None -> ())
+                    | Br { cond; _ } when cond = r -> usage_ty := Some I1
+                    | _ -> ())
+               insts;
+             let arg_float =
+               List.fold_left
+                 (fun acc arg ->
+                    match acc, arg.aval with
+                    | Some _, _ -> acc
+                    | None, Reg ar ->
+                        (match get ar with
+                         | (F32 | F64) as t -> Some t
+                         | _ -> None)
+                    | None, Float_lit _ -> Some F64
+                    | None, _ -> None)
+                 None args
+             in
+             set r (match carried_ty with
+                    | Some t when t <> Void -> t
+                    | _ ->
+                        (match !usage_ty, arg_float with
+                         | Some F64, Some F32 -> F32
+                         | Some t, _ -> t
+                         | None, Some t -> t
+                         | None, None -> I64))
          | Try_op { dst; src } -> set dst (get src)
          | _ -> ())
       insts
@@ -1179,6 +1278,22 @@ let emit_function m lay type_index_of (sig_ : func_sig) : Buffer.t =
          | _ -> ())
       insts
   done;
+  let defined_regs = Hashtbl.create 64 in
+  List.iter (fun p -> Hashtbl.replace defined_regs p.pname true) sig_.params;
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Alloc { dst; _ } | Load { dst; _ }
+       | Atomic_load { dst; _ } | Borrow { dst; _ } | Assign { dst; _ }
+       | Op { dst; _ } | Ptr_add { dst; _ } | Try_op { dst; _ }
+       | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+       | Assume_borrow { dst; _ } | Cmpxchg { dst; _ }
+       | Atomic_rmw { dst; _ } | Rdtsc dst ->
+           Hashtbl.replace defined_regs dst true
+       | Call { dst = Some dst; _ } | Call_indirect { dst = Some dst; _ } ->
+           Hashtbl.replace defined_regs dst true
+       | _ -> ())
+    insts;
   let status_regs =
     List.filter (fun r -> Hashtbl.mem fallible_regs r) regs
   in
@@ -1192,7 +1307,8 @@ let emit_function m lay type_index_of (sig_ : func_sig) : Buffer.t =
   let aux_local = tmp32_local + 1 in
   let ctx =
     { m; lay; sig_; local_index; reg_prim; pc_local; tmp_local; tmp32_local;
-      aux_local; status_index; fallible_regs; owning_regs; n_segments;
+      aux_local; status_index; fallible_regs; owning_regs; defined_regs;
+      n_segments;
       segment_of_label; type_index_of }
   in
   let body = Buffer.create 1024 in
@@ -1280,26 +1396,23 @@ let emit_wasm (m : module_) : string =
        let (p, r) = sig_type s in
        ignore (register_type p r))
     (lay.externs @ lay.defined);
-  (* call_indirect types: i64 args, i64 result iff dst *)
-  Array.iter
-    (fun inst ->
-       match inst.body with
-       | Call_indirect { dst; args; carried_sig; _ } ->
-           let fallible =
-             match carried_sig with
-             | Some nm ->
-                 (match Hashtbl.find_opt lay.sig_of nm with
-                  | Some cs -> cs.return_fallible
-                  | None -> false)
-             | None -> false
-           in
-           ignore
-             (register_type
-                (List.map (fun _ -> WI64) args)
-                (if fallible then [ WI64; WI64 ]
-                 else match dst with Some _ -> [ WI64 ] | None -> []))
-       | _ -> ())
-    m.insts;
+  (* call_indirect types, typed like emission (float params/results) *)
+  List.iter
+    (fun s ->
+       let (start, stop) = func_range m s in
+       let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
+       let reg_prim = infer_reg_prims lay s insts in
+       List.iter
+         (fun inst ->
+            match inst.body with
+            | Call_indirect { dst; args; carried_sig; _ } ->
+                let (params, results, _fallible) =
+                  indirect_type lay reg_prim dst args carried_sig
+                in
+                ignore (register_type params results)
+            | _ -> ())
+         insts)
+    lay.defined;
   let types = Array.of_list (List.rev !types) in
   let out = Buffer.create 4096 in
   Buffer.add_string out "\x00asm\x01\x00\x00\x00";
