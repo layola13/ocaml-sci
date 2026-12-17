@@ -241,11 +241,17 @@ RESULT-WASM-UNIT28.md。单元 29 启动再优化：复测宿主
 懒加载（probe 句柄状态 core 持有保跨面读回，
 packSettings 经 core 懒传 net client），http2_misc
 ABAB 99.2→85.1/86.8ms。普查仍 1942/1942。详见
-RESULT-WASM-UNIT29.md。
+RESULT-WASM-UNIT29.md。单元 30 性能再优化：fallthrough
+if{br} 折 br_if（语料 353 处，perf 持平、体积 -6~-9B/模块）；
+链式栈转发（ptr_add→load→op、call→add，consumer dst 单用
+递归转发，no-op release 可被 trap producer 跳过，后段 gap
+只跳 no-op release 防提前释放）；release 堆顶回退定价为负
+（alloc500k 1.142x）已回退。ABAB fib28 0.952x、其余持平，
+普查仍 1942/1942。详见 RESULT-WASM-UNIT30.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 62 项
+./_build/default/test/test_wasm.exe          # 结构测试 63 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
