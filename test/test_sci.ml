@@ -8922,6 +8922,192 @@ L_BAD:
     return 1
 |jsaesbcrypt}
 
+let pem_src =
+  {jspem|@const LABEL = utf8:"PUBLIC KEY"
+@const BADLABEL = utf8:"PRIVATE KEY"
+@const X = utf8:"X"
+@const PEM = utf8:"junk\n-----BEGIN PUBLIC KEY-----\nProc-Type: 4,ENCRYPTED\n\nAAECAwQFBgcICQoLDA0O\nDxAREhMUFRYXGBkaGxwdHh8=\n-----END PUBLIC KEY-----\ntail\n"
+@const BAD = utf8:"-----BEGIN X-----\n!!!!\n-----END X-----\n"
+@const NOEND = utf8:"-----BEGIN X-----\nAAEC\n"
+@const SHORT = utf8:"-----BEGIN X-----\nabc\n-----END X-----\n"
+@const CRLF = utf8:"-----BEGIN X-----\r\n  AAEC \r\n-----END X-----\r\n"
+@const EMPTY = utf8:"-----BEGIN X-----\n\n-----END X-----\n"
+@const NOLAB = utf8:"-----BEGIN -----\nAAEC\n-----END -----\n"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_pem_decode(&pem: ptr, pem_len: u64, &label: ptr, label_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    buf = alloc 128
+    slot = alloc 8
+    np = 0
+    neg = sub 0, 1
+    r = call @sa_pem_decode(&PEM, 132, &LABEL, 10, &buf, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 15)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 31)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pem_decode(&PEM, 132, &LABEL, 10, &buf, 10, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_pem_decode(&PEM, 132, &BADLABEL, 11, &buf, 128, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_pem_decode(&BAD, 39, &X, 1, &buf, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pem_decode(&NOEND, 23, &X, 1, &buf, 128, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as i64
+    r = call @sa_pem_decode(&SHORT, 38, &X, 1, &buf, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pem_decode(&CRLF, 45, &X, 1, &buf, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pem_decode(&EMPTY, 35, &X, 1, &buf, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pem_decode(&NOLAB, 37, &X, 0, &buf, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pem_decode(&PEM, 132, &LABEL, 10, &buf, 128, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pem_decode(&PEM, 132, &LABEL, 10, &np, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pem_decode(&PEM, neg, &LABEL, 10, &buf, 128, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pem_decode(&PEM, 132, &LABEL, 10, &buf, neg, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    !neg
+    !buf
+    !slot
+    done = eq cnt, 30
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|jspem}
+
 let sig2_src =
   {jssig|@const PRIV = hex:\xc9\xaf\xa9\xd8\x45\xba\x75\x16\x6b\x5c\x21\x57\x67\xb1\xd6\x93\x4e\x50\xc3\xdb\x36\xe8\x9b\x12\x7b\x8a\x62\x2a\x12\x0f\x67\x21
 @const PK = hex:\xdf\xc4\x9d\xd7\xb0\x8e\x0a\x81\x68\x71\xa7\xed\x92\x1e\x5c\x97\xcc\xa5\x36\x40\x5d\x04\x65\xf7\xe7\x1d\xa4\x07\x62\x78\xce\xec\x02\x76\x6c\x3b\x9e\x68\xe9\x8e\x06\xd5\xf6\x28\x59\xe6\xc9\x91\xff\x69\x05\x4b\xd9\x4d\x30\xdf\x3a\x4a\x1b\x5f\x31\x04\x0a\x02
@@ -37251,6 +37437,8 @@ L_N:\n\
         ("ecsign", ecsign_src);
         ("edsign", edsign_src);
         ("sig2", sig2_src);
+        ("x509", x509_src);
+        ("pem", pem_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

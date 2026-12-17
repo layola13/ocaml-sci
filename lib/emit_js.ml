@@ -268,7 +268,19 @@
      [sa_ecdsa_signature_raw_to_der], [sa_ed25519_public_key]/
      [sa_ed25519_sign]/[sa_ed25519_verify]/
      [sa_ed25519_public_key_from_spki]/
-     [sa_ed25519_seed_from_pkcs8]; P-256 and Ed25519 hand-ported
+     [sa_ed25519_seed_from_pkcs8], the x509 reader surface
+     ([sa_x509_spki]/[sa_x509_subject]/[sa_x509_subject_cn]/
+     [sa_x509_public_key]/[sa_x509_validity]; DER walk ported from
+     the interpreter: [0xA0] version strip, subject/spki full TLVs,
+     CN from the first matching RDN value (UTF8/Printable/IA5/
+     Teletex tags, absent CN is 3 with out_len 0, malformed RDN
+     walk is 1), public-key algo codes rsa 1/ec 2/ed25519 3/
+     rsa-pss 4 stored before the cap check, UTCTime/GeneralizedTime
+     Z-only validity as unix seconds, cap overflow 9 with needed
+     length stored) and [sa_pem_decode] (first BEGIN/END label
+     block, header lines with ':' and blank lines skipped, strict
+     multiple-of-4 base64, absent block 3 with out_len 0, cap
+     overflow 9); P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
      off-curve/undecodable key or R returns 1, out-of-range r/s
@@ -9043,7 +9055,8 @@ function __der_read(bytes, st) {
   }
   if (len < 0 || hdr + len > n) return null;
   st.pos = hdr + len;
-  return { tag: tag, content: bytes.subarray(hdr, hdr + len) };
+  return { tag: tag, content: bytes.subarray(hdr, hdr + len),
+           full: bytes.subarray(start, hdr + len) };
 }
 function __der_top(bytes, tag) {
   const st = { pos: 0 };
@@ -9497,6 +9510,196 @@ function __ecdsa_sig_raw_to_der(raw, out, cap, outlen) {
   if (Math.trunc(out) === 0) return 1;
   try {
     __crypto_write(out, der);
+    return 0;
+  } catch (e) { return 1; }
+}
+const __oid_rsa = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+const __oid_rsa_pss = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a];
+const __oid_cn = [0x55, 0x04, 0x03];
+/* x509 reader ported from the interpreter: outer SEQ -> tbs SEQ,
+   optional [0] version, then serial/sigalg/issuer/validity/
+   subject/spki. */
+function __x509_parts(cert) {
+  const outer = __der_top(cert, 0x30);
+  const top = outer ? __der_children(outer) : null;
+  if (!top || top.length < 1) return null;
+  let kids = __der_children(top[0]);
+  if (!kids) return null;
+  if (kids.length > 0 && kids[0].tag === 0xa0) kids = kids.slice(1);
+  if (kids.length < 6) return null;
+  return { validity: kids[3], subject: kids[4], spki: kids[5] };
+}
+function __x509_write_out(out, cap, outlen, data) {
+  if (Math.trunc(outlen) === 0) return 1;
+  __store(Math.trunc(outlen), "u64", data.length);
+  if (data.length > Math.trunc(cap)) return 9;
+  if (Math.trunc(out) === 0) return 1;
+  __crypto_write(out, data);
+  return 0;
+}
+function __x509_subject_cn(subject) {
+  const st = { pos: 0 };
+  while (st.pos < subject.content.length) {
+    const rdn = __der_read(subject.content, st);
+    if (!rdn || rdn.tag !== 0x31) return { err: true };
+    const st2 = { pos: 0 };
+    while (st2.pos < rdn.content.length) {
+      const atv = __der_read(rdn.content, st2);
+      if (!atv) return { err: true };
+      const kids = __der_children(atv);
+      if (!kids || kids.length < 2) return { err: true };
+      if (__der_oid_is(kids[0], __oid_cn)) {
+        const v = kids[1];
+        if (v.tag === 0x0c || v.tag === 0x13 || v.tag === 0x16
+            || v.tag === 0x14) return { cn: v.content };
+        return { err: true };
+      }
+    }
+  }
+  return {};
+}
+function __x509_days_from_civil(y0, m, d) {
+  const y = m <= 2 ? y0 - 1 : y0;
+  const era = y >= 0 ? Math.trunc(y / 400) : -Math.trunc((-y + 399) / 400);
+  const yoe = y - era * 400;
+  const mp = m > 2 ? m - 3 : m + 9;
+  const doy = Math.trunc((153 * mp + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.trunc(yoe / 4) - Math.trunc(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+function __x509_parse_uint(b) {
+  if (b.length === 0) return null;
+  let v = 0;
+  for (let i = 0; i < b.length; i++) {
+    const c = b.charCodeAt(i);
+    if (c < 48 || c > 57) return null;
+    v = v * 10 + c - 48;
+  }
+  return v;
+}
+function __x509_parse_time(e) {
+  let s = "";
+  for (let i = 0; i < e.content.length; i++)
+    s += String.fromCharCode(e.content[i]);
+  let year, rest;
+  if (e.tag === 0x17) {
+    if (s.length !== 13 || s[12] !== "Z") return null;
+    const yy = __x509_parse_uint(s.slice(0, 2));
+    if (yy === null) return null;
+    year = yy < 50 ? 2000 + yy : 1900 + yy;
+    rest = s.slice(2, 12);
+  } else if (e.tag === 0x18) {
+    if (s.length !== 15 || s[14] !== "Z") return null;
+    year = __x509_parse_uint(s.slice(0, 4));
+    if (year === null) return null;
+    rest = s.slice(4, 14);
+  } else return null;
+  const mo = __x509_parse_uint(rest.slice(0, 2));
+  const dy = __x509_parse_uint(rest.slice(2, 4));
+  const hh = __x509_parse_uint(rest.slice(4, 6));
+  const mi = __x509_parse_uint(rest.slice(6, 8));
+  const ss = __x509_parse_uint(rest.slice(8, 10));
+  if (mo === null || dy === null || hh === null || mi === null
+      || ss === null) return null;
+  if (mo < 1 || mo > 12 || dy < 1 || dy > 31 || hh > 23 || mi > 59
+      || ss > 60) return null;
+  return __x509_days_from_civil(year, mo, dy) * 86400
+    + hh * 3600 + mi * 60 + ss;
+}
+function __x509_field(kind, cert, clen, out, cap, outlen) {
+  clen = Math.trunc(clen);
+  if (clen < 0 || (clen > 0 && Math.trunc(cert) === 0)) return 1;
+  try {
+    const parts = __x509_parts(__bytes(cert, clen));
+    if (!parts) return 1;
+    if (kind === 0) return __x509_write_out(out, cap, outlen, parts.spki.full);
+    if (kind === 1)
+      return __x509_write_out(out, cap, outlen, parts.subject.full);
+    const r = __x509_subject_cn(parts.subject);
+    if (r.cn) return __x509_write_out(out, cap, outlen, r.cn);
+    if (r.err) return 1;
+    if (Math.trunc(outlen) === 0) return 1;
+    __store(Math.trunc(outlen), "u64", 0);
+    return 3;
+  } catch (e) { return 1; }
+}
+function __x509_public_key(cert, clen, out, cap, outlen, outAlgo) {
+  if (Math.trunc(outAlgo) === 0) return 1;
+  clen = Math.trunc(clen);
+  if (clen < 0 || (clen > 0 && Math.trunc(cert) === 0)) return 1;
+  try {
+    const parts = __x509_parts(__bytes(cert, clen));
+    if (!parts) return 1;
+    const kids = __der_children(parts.spki);
+    if (!kids || kids.length < 2) return 1;
+    const alg = __der_children(kids[0]);
+    if (!alg || alg.length < 1) return 1;
+    const algo = __der_oid_is(alg[0], __oid_rsa) ? 1
+      : __der_oid_is(alg[0], __oid_ec) ? 2
+      : __der_oid_is(alg[0], __oid_ed25519) ? 3
+      : __der_oid_is(alg[0], __oid_rsa_pss) ? 4 : 0;
+    if (algo === 0) return 1;
+    const bits = kids[1];
+    if (bits.tag !== 0x03 || bits.content.length === 0
+        || bits.content[0] !== 0) return 1;
+    __store(Math.trunc(outAlgo), "u32", algo);
+    return __x509_write_out(out, cap, outlen, bits.content.subarray(1));
+  } catch (e) { return 1; }
+}
+function __x509_validity(cert, clen, outNb, outNa) {
+  if (Math.trunc(outNb) === 0 || Math.trunc(outNa) === 0) return 1;
+  clen = Math.trunc(clen);
+  if (clen < 0 || (clen > 0 && Math.trunc(cert) === 0)) return 1;
+  try {
+    const parts = __x509_parts(__bytes(cert, clen));
+    if (!parts) return 1;
+    const kids = __der_children(parts.validity);
+    if (!kids || kids.length < 2) return 1;
+    const nb = __x509_parse_time(kids[0]);
+    const na = __x509_parse_time(kids[1]);
+    if (nb === null || na === null) return 1;
+    __store(Math.trunc(outNb), "i64", nb);
+    __store(Math.trunc(outNa), "i64", na);
+    return 0;
+  } catch (e) { return 1; }
+}
+/* PEM decode ported from the interpreter: first BEGIN/END block
+   for the label, blank and ':' header lines skipped, strict
+   multiple-of-4 base64 (negative lengths read as empty). */
+function __pem_decode(pem, pemLen, label, labelLen, out, cap, outlen) {
+  if (Math.trunc(outlen) === 0) return 1;
+  try {
+    const latin1 = (ptr, len) => {
+      const b = __crypto_bytes(ptr, len);
+      let s = "";
+      for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+      return s;
+    };
+    const text = latin1(pem, pemLen);
+    const lab = latin1(label, labelLen);
+    const begin = "-----BEGIN " + lab + "-----";
+    const end = "-----END " + lab + "-----";
+    const bpos = text.indexOf(begin);
+    if (bpos < 0) { __store(Math.trunc(outlen), "u64", 0); return 3; }
+    const bodyStart = bpos + begin.length;
+    const epos = text.indexOf(end, bodyStart);
+    if (epos < 0) { __store(Math.trunc(outlen), "u64", 0); return 3; }
+    let b64 = "";
+    for (const rawLine of text.slice(bodyStart, epos).split("\n")) {
+      const line = rawLine.replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/g, "");
+      if (line === "" || line.includes(":")) continue;
+      b64 += line;
+    }
+    const codes = new Uint8Array(b64.length);
+    for (let i = 0; i < b64.length; i++) codes[i] = b64.charCodeAt(i) & 255;
+    if (b64.length !== codes.length) return 1;
+    for (let i = 0; i < b64.length; i++)
+      if (b64.charCodeAt(i) > 255) return 1;
+    const decoded = __b64_decode_strict(codes);
+    __store(Math.trunc(outlen), "u64", decoded.length);
+    if (decoded.length > Math.trunc(cap)) return 9;
+    if (Math.trunc(out) === 0) return 1;
+    __crypto_write(out, decoded);
     return 0;
   } catch (e) { return 1; }
 }
@@ -11307,6 +11510,24 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__ecdsa_sig_raw_to_der(%s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_x509_spki" | "sa_x509_subject" | "sa_x509_subject_cn" ->
+           assign
+             (Printf.sprintf "__x509_field(%d, %s, %s, %s, %s, %s)"
+                (if func = "sa_x509_spki" then 0
+                 else if func = "sa_x509_subject" then 1 else 2)
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_x509_public_key" ->
+           assign
+             (Printf.sprintf "__x509_public_key(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_x509_validity" ->
+           assign
+             (Printf.sprintf "__x509_validity(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pem_decode" ->
+           assign
+             (Printf.sprintf "__pem_decode(%s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -11332,7 +11553,8 @@ let call_js ctx dst func args =
                     sa_std_multipart_*, sa_std_compress_*, \
                     sa_md5/sa_sha*/sa_hmac_*/sa_pbkdf2_hmac_sha256/\
                     sa_hkdf_sha256/sa_crypto_*/sa_base64url_*/\
-                    sa_aes_gcm_*/sa_bcrypt_*/sa_ecdsa_*/sa_ed25519_*, \
+                    sa_aes_gcm_*/sa_bcrypt_*/sa_ecdsa_*/sa_ed25519_*/\
+                    sa_x509_*/sa_pem_decode, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
