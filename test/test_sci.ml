@@ -24376,7 +24376,104 @@ let test_emit_c () =
        "@extern sa_foo(x: i64) -> i64\n\
         @foo(x: i64) -> i64:\nL_E:\n    return x\n\
         @main() -> i32:\nL_E:\n    r = call @sa_foo(1)\n\
-        \    !r\n    return 0\n")
+        \    !r\n    return 0\n");
+  (* tracked-type merge (2026-12-17): a register redefined with
+     different tracked types on merging branches.  The interpreter
+     follows the executed path (zext masks to that path's source
+     width, printf extra converts by that path's type); a single
+     text-order type silently computes wrong on one path.  Same
+     zext mask width / same printf conversion class on both paths
+     stays fine; a real conflict must fail loudly (Emit_error),
+     never pick the textually last definition. *)
+  run_case "merge_zext_same_bits"
+    (prelude
+     ^ "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
+        \    store p+0, 255 as u8\n    cond = ne c, 0\n\
+        \    br cond -> L_A, L_B\n\
+        L_A:\n    !cond\n    x = load p+0 as i8\n    jmp L_M\n\
+        L_B:\n    !cond\n    x = load p+0 as u8\n    jmp L_M\n\
+        L_M:\n    w = zext x as u64\n    !x\n    !p\n    return w\n\
+        @main() -> i32:\nL_E:\n    a = call @f(1)\n    b = call @f(0)\n\
+        \    ok1 = eq a, 255\n    ok2 = eq b, 255\n\
+        \    s = add ok1, ok2\n    ok = eq s, 2\n\
+        \    !a\n    !b\n    !ok1\n    !ok2\n    !s\n\
+        \    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "merge_printf_int_widths"
+    (prelude
+     ^ "@extern printf(&fmt: ptr, ...) -> i32\n\
+        @const PFMT = utf8:\"v=%ld\\n\"\n\
+        @g(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
+        \    store p+0, -1 as i32\n    cond = ne c, 0\n\
+        \    br cond -> L_A, L_B\n\
+        L_A:\n    !cond\n    x = load p+0 as i8\n    jmp L_M\n\
+        L_B:\n    !cond\n    x = load p+0 as u32\n    jmp L_M\n\
+        L_M:\n    r = call @printf(&PFMT, x)\n    !r\n    !x\n    !p\n\
+        \    return 0\n\
+        @main() -> i32:\nL_E:\n    a = call @g(1)\n    b = call @g(0)\n\
+        \    !a\n    !b\n    return 0\n")
+    0 "v=-1\nv=4294967295\n";
+  run_case "merge_printf_float_widths"
+    (prelude
+     ^ "@extern printf(&fmt: ptr, ...) -> i32\n\
+        @const PFMT = utf8:\"v=%f\\n\"\n\
+        @g(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
+        \    store p+0, 1065353216 as i32\n    cond = ne c, 0\n\
+        \    br cond -> L_A, L_B\n\
+        L_A:\n    !cond\n    x = load p+0 as f32\n    jmp L_M\n\
+        L_B:\n    !cond\n    x = 2.5 as f64\n    jmp L_M\n\
+        L_M:\n    r = call @printf(&PFMT, x)\n    !r\n    !x\n    !p\n\
+        \    return 0\n\
+        @main() -> i32:\nL_E:\n    a = call @g(1)\n    b = call @g(0)\n\
+        \    !a\n    !b\n    return 0\n")
+    0 "v=1.000000\nv=2.500000\n";
+  (* straight-line redefinition: the first zext must mask to the
+     i8 width in force at that point, not the u64 redefinition
+     textually after it *)
+  run_case "zext_redefine_track"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+        \    store p+0, 511 as u64\n    x = load p+0 as i8\n\
+        \    w1 = zext x as u64\n    x = load p+0 as u64\n\
+        \    w2 = zext x as u64\n    ok1 = eq w1, 255\n\
+        \    ok2 = eq w2, 511\n    s = add ok1, ok2\n\
+        \    ok = eq s, 2\n    !p\n    !x\n    !w1\n    !w2\n\
+        \    !ok1\n    !ok2\n    !s\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  check "emit_c merge zext diff bits fails loudly"
+    (emit_fails
+       "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
+        \    store p+0, 511 as u64\n    cond = ne c, 0\n\
+        \    br cond -> L_A, L_B\n\
+        L_A:\n    !cond\n    x = load p+0 as i8\n    jmp L_M\n\
+        L_B:\n    !cond\n    x = load p+0 as u64\n    jmp L_M\n\
+        L_M:\n    w = zext x as u64\n    !x\n    !p\n    return w\n\
+        @main() -> i32:\nL_E:\n    r = call @f(1)\n    !r\n    return 0\n");
+  check "emit_c merge printf float/int fails loudly"
+    (emit_fails
+       "@extern printf(&fmt: ptr, ...) -> i32\n\
+        @const PFMT = utf8:\"v=%f d=%d\\n\"\n\
+        @g(c: i64) -> i64:\nL_E:\n    cond = ne c, 0\n\
+        \    br cond -> L_A, L_B\n\
+        L_A:\n    !cond\n    y = 1.5 as f64\n    jmp L_M\n\
+        L_B:\n    !cond\n    y = 7 as i64\n    jmp L_M\n\
+        L_M:\n    r = call @printf(&PFMT, y, 42)\n    !r\n    !y\n\
+        \    return 0\n\
+        @main() -> i32:\nL_E:\n    r = call @g(1)\n    !r\n    return 0\n");
+  check "emit_c loop-carried zext diff bits fails loudly"
+    (emit_fails
+       "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+        \    store p+0, 511 as u64\n    x = load p+0 as i8\n\
+        \    i = 0 as i64\n    jmp L_H\n\
+        L_H:\n    c = slt i, 2\n    br c -> L_B, L_X\n\
+        L_B:\n    !c\n    x = load p+0 as u64\n\
+        \    i = add i, 1\n    jmp L_H\n\
+        L_X:\n    !c\n    w = zext x as u64\n\
+        \    !x\n    !i\n    !p\n    !w\n    return 0\n")
 
 let () =
   test_emit_c ();
