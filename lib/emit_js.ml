@@ -57,7 +57,14 @@
      is the interpreter's strict multiple-of-4 form and runs before
      the file is touched), [sa_fs_read_file_view] (out ptr/len
      slots zeroed first) and the [sa_fs_read_buffer_*] trio over
-     the same fmt-buffer table,
+     the same fmt-buffer table, the [sa_fs_read_dir_json]/
+     [sa_fs_read_dir_entries] directory surface with
+     [sa_fs_dir_buffer_*]/[sa_fs_dir_entries_*]/[sa_fs_dir_entry_*]
+     accessors and the [sa_std_fs_read_dir_*] out-slot forms
+     (readdir OS order, "."/".." skipped, max-entries cap after
+     opendir so a missing dir errors even at cap 0, kind codes
+     reg 1/dir 2/lnk 3/other 255, entry handles from the same
+     1000000 counter, names kept as raw bytes),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -1318,6 +1325,7 @@ function __exit_code(v) {
 }
 const __fs_files = new Map();
 const __fs_metas = new Map();
+const __fs_entries = new Map();
 let __fs_next = 1000000;
 function __fs_need() {
   const fs = __node_fs();
@@ -1630,6 +1638,162 @@ function __fs_read_file_view(ptr, len, maxb, outPtr, outLen) {
     return 0;
   } catch (e) { return __fs_err(e); }
 }
+function __fs_dir_names(ptr, len, maxe) {
+  /* Interpreter: opendir first (missing dir errors even at maxe 0),
+     then readdir in OS order skipping "." and "..", capped at
+     maxe.  Names stay raw bytes (buffer encoding) so non-UTF-8
+     names survive exactly as in the interpreter. */
+  const fs = __fs_need();
+  const path = Buffer.from(__bytes(ptr, len));
+  /* opendirSync/readSync, not readdirSync: the latter sorts by
+     name, the interpreter's Unix.readdir is raw OS order. */
+  const dh = fs.opendirSync(path, { encoding: "buffer" });
+  const names = [];
+  try {
+    while (names.length < maxe) {
+      const ent = dh.readSync();
+      if (!ent) break;
+      const s = ent.name.toString("latin1");
+      if (s !== "." && s !== "..") names.push(ent.name);
+    }
+  } finally { try { dh.closeSync(); } catch (e) {} }
+  return { path: path, names: names };
+}
+function __fs_entry_stat(path, name) {
+  try {
+    const full = Buffer.concat([path, Buffer.from("/"), name]);
+    const st = __fs_need().lstatSync(full, { bigint: true });
+    const kind = st.isFile() ? 1 : st.isDirectory() ? 2
+      : st.isSymbolicLink() ? 3 : 255;
+    return { kind: kind, ino: Number(st.ino),
+             isDir: st.isDirectory(), isFile: st.isFile() };
+  } catch (e) {
+    return { kind: 255, ino: 0, isDir: false, isFile: false };
+  }
+}
+function __fs_json_escape_bytes(name) {
+  const out = [34];
+  for (const c of name) {
+    if (c === 34) out.push(92, 34);
+    else if (c === 92) out.push(92, 92);
+    else if (c === 10) out.push(92, 110);
+    else if (c === 13) out.push(92, 114);
+    else if (c === 9) out.push(92, 116);
+    else if (c < 0x20) {
+      const hex = c.toString(16).padStart(4, "0");
+      out.push(92, 117);
+      for (const h of hex) out.push(h.charCodeAt(0));
+    } else out.push(c);
+  }
+  out.push(34);
+  return Uint8Array.from(out);
+}
+function __fs_dir_json_bytes(ptr, len, maxe) {
+  const d = __fs_dir_names(ptr, len, Math.trunc(maxe));
+  const parts = [__encoder.encode("{\"entries\":[")];
+  d.names.forEach(function (n, i) {
+    const st = __fs_entry_stat(d.path, n);
+    if (i > 0) parts.push(__encoder.encode(","));
+    parts.push(__encoder.encode("{\"name\":"));
+    parts.push(__fs_json_escape_bytes(n));
+    parts.push(__encoder.encode(
+      ",\"isDirectory\":" + st.isDir + ",\"isFile\":" + st.isFile + "}"));
+  });
+  parts.push(__encoder.encode("]}"));
+  let total = 0;
+  for (const p of parts) total += p.length;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { out.set(p, off); off += p.length; }
+  return out;
+}
+function __fs_read_dir_json(ptr, len, maxe) {
+  try { return [0, __fmt_new(__fs_dir_json_bytes(ptr, len, maxe))]; }
+  catch (e) { return [__fs_err(e), 0]; }
+}
+function __fs_read_dir_entries(ptr, len, maxe) {
+  try {
+    const d = __fs_dir_names(ptr, len, Math.trunc(maxe));
+    const entries = d.names.map(function (n) {
+      const st = __fs_entry_stat(d.path, n);
+      return { name: Uint8Array.from(n), kind: st.kind, ino: st.ino };
+    });
+    const h = __fs_next++;
+    __fs_entries.set(h, entries);
+    return [0, h];
+  } catch (e) { return [__fs_err(e), 0]; }
+}
+function __fs_dir_entries_len(h) {
+  const es = __fs_entries.get(Math.trunc(h));
+  return es ? es.length : 0;
+}
+function __fs_dir_entries_entry(eh, idx, nameSlot, lenSlot, kindSlot) {
+  const es = __fs_entries.get(Math.trunc(eh));
+  if (!es) return 2;
+  idx = Math.trunc(idx);
+  if (idx < 0 || idx >= es.length) return 3;
+  const e = es[idx];
+  __store(nameSlot, "ptr", __intern(e.name));
+  __store(lenSlot, "u64", e.name.length);
+  __store(kindSlot, "u32", e.kind);
+  return 0;
+}
+function __fs_dir_entries_free(h) {
+  __fs_entries.delete(Math.trunc(h));
+  return 0;
+}
+function __fs_dir_entries_bulk(h, out, cap) {
+  cap = Math.trunc(cap);
+  if (cap <= 0 || Math.trunc(out) === 0) return 0;
+  const es = __fs_entries.get(Math.trunc(h));
+  if (!es) return 0;
+  const n = Math.min(cap, es.length);
+  for (let i = 0; i < n; i++) {
+    const e = es[i];
+    const str = __alloc(16);
+    __store(str, "ptr", __intern(e.name));
+    __store(str + 8, "u64", e.name.length);
+    const rec = __alloc(24);
+    __store(rec, "ptr", str);
+    __store(rec + 8, "u64", e.kind === 2 ? 1 : 0);
+    __store(rec + 16, "i64", e.kind);
+    __store(Math.trunc(out) + i * 8, "ptr", rec);
+  }
+  return n;
+}
+function __fs_dir_entry_field(h, field) {
+  const es = __fs_entries.get(Math.trunc(h));
+  if (!es || es.length === 0) return 0;
+  const e = es[0];
+  if (field === 0) return __intern(e.name);
+  if (field === 1) return e.name.length;
+  if (field === 2) return e.kind;
+  return e.ino;
+}
+function __std_fs_read_dir_json(ptr, len, maxe, out) {
+  __store(out, "u64", 0);
+  try {
+    __store(out, "u64", __fmt_new(__fs_dir_json_bytes(ptr, len, maxe)));
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __std_fs_read_dir_entries(ptr, len, maxe, out) {
+  __store(out, "u64", 0);
+  const r = __fs_read_dir_entries(ptr, len, maxe);
+  if (r[0] !== 0) return r[0];
+  __store(out, "u64", r[1]);
+  return 0;
+}
+function __std_fs_dir_entries_get(eh, idx, out) {
+  const es = __fs_entries.get(Math.trunc(eh));
+  if (!es) return 2;
+  idx = Math.trunc(idx);
+  if (idx < 0 || idx >= es.length) return 3;
+  const h = __fs_next++;
+  __fs_entries.set(h, [es[idx]]);
+  __store(out, "u64", h);
+  return 0;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -1783,6 +1947,7 @@ let call_js ctx dst func args =
     func = "sa_fs_metadata" || func = "sa_fs_metadata_json"
     || func = "sa_fs_read_file" || func = "sa_fs_read_to_string"
     || func = "sa_fs_read_file_base64"
+    || func = "sa_fs_read_dir_json" || func = "sa_fs_read_dir_entries"
   in
   let declared_fallible =
     match find_sig ctx.m func with
@@ -2307,6 +2472,55 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__fmt_len(Math.trunc(%s))" (arg 0))
        | "sa_fs_read_buffer_free" ->
            assign (Printf.sprintf "__fmt_free(Math.trunc(%s))" (arg 0))
+       | "sa_fs_read_dir_json" ->
+           assign
+             (Printf.sprintf "__fs_read_dir_json(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_fs_dir_buffer_data" ->
+           assign (Printf.sprintf "__fmt_data(Math.trunc(%s))" (arg 0))
+       | "sa_fs_dir_buffer_len" ->
+           assign (Printf.sprintf "__fmt_len(Math.trunc(%s))" (arg 0))
+       | "sa_fs_dir_buffer_free" ->
+           assign (Printf.sprintf "__fmt_free(Math.trunc(%s))" (arg 0))
+       | "sa_fs_read_dir_entries" ->
+           assign
+             (Printf.sprintf "__fs_read_dir_entries(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_fs_dir_entries_len" ->
+           assign (Printf.sprintf "__fs_dir_entries_len(%s)" (arg 0))
+       | "sa_fs_dir_entries_entry" ->
+           assign
+             (Printf.sprintf
+                "__fs_dir_entries_entry(%s, %s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_fs_dir_entries_free" ->
+           assign (Printf.sprintf "__fs_dir_entries_free(%s)" (arg 0))
+       | "sa_fs_dir_entries_bulk" ->
+           assign
+             (Printf.sprintf "__fs_dir_entries_bulk(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_fs_dir_entry_name_ptr" | "sa_fs_dir_entry_file_name_ptr" ->
+           assign (Printf.sprintf "__fs_dir_entry_field(%s, 0)" (arg 0))
+       | "sa_fs_dir_entry_name_len" | "sa_fs_dir_entry_file_name_len" ->
+           assign (Printf.sprintf "__fs_dir_entry_field(%s, 1)" (arg 0))
+       | "sa_fs_dir_entry_kind" ->
+           assign (Printf.sprintf "__fs_dir_entry_field(%s, 2)" (arg 0))
+       | "sa_fs_dir_entry_ino" ->
+           assign (Printf.sprintf "__fs_dir_entry_field(%s, 3)" (arg 0))
+       | "sa_fs_dir_entry_free" ->
+           assign (Printf.sprintf "__fs_dir_entries_free(%s)" (arg 0))
+       | "sa_std_fs_read_dir_json" ->
+           assign
+             (Printf.sprintf "__std_fs_read_dir_json(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_fs_read_dir_entries" ->
+           assign
+             (Printf.sprintf "__std_fs_read_dir_entries(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_fs_dir_entries_get" ->
+           assign
+             (Printf.sprintf "__std_fs_dir_entries_get(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -2316,7 +2530,8 @@ let call_js ctx dst func args =
                     sa_str_*/sa_string_*, sa_parse_float, \
                     sa_unicode_normalize, sa_bytes_buffer_*, sa_time_*, sa_env_*, \
                     sa_io_*, sa_fs_file_*/sa_fs_metadata*/\
-                    sa_fs_read_*/sa_fs_write_*, \
+                    sa_fs_read_*/sa_fs_write_*/sa_fs_dir_*/\
+                    sa_std_fs_read_dir_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 

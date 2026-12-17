@@ -26369,6 +26369,685 @@ L_N:\n\
          report "js diff fs2" false ("runtime: " ^ msg)
      | Interp.Panic_exn (c, m) ->
          report "js diff fs2" false (Printf.sprintf "panic %d %s" c m));
+    (* read_dir surface: json/entries/bulk/entry accessors and the
+       sa_std_fs out-slot forms, same temp subdir both sides *)
+    (try
+       let d_path = Filename.concat dir "fs3" in
+       let empty_path = Filename.concat dir "fs3_empty" in
+       let file_path = Filename.concat d_path "a.txt" in
+       let miss_path = Filename.concat dir "fs3_missing_xyz" in
+       let cleanup_fs3 () =
+         List.iter
+           (fun n -> try Sys.remove (Filename.concat d_path n) with _ -> ())
+           [ "a.txt"; "bb.log"; "lnk" ];
+         (try Unix.rmdir (Filename.concat d_path "sub") with _ -> ());
+         (try Unix.rmdir d_path with _ -> ());
+         (try Unix.rmdir empty_path with _ -> ())
+       in
+       cleanup_fs3 ();
+       Unix.mkdir d_path 0o755;
+       Unix.mkdir empty_path 0o755;
+       Unix.mkdir (Filename.concat d_path "sub") 0o755;
+       let write_small name text =
+         let oc = open_out_bin (Filename.concat d_path name) in
+         output_string oc text;
+         close_out oc
+       in
+       write_small "a.txt" "hello\n";
+       write_small "bb.log" "log\n";
+       Unix.symlink "a.txt" (Filename.concat d_path "lnk");
+       let fs3_src =
+         Printf.sprintf
+           "@extern sa_fs_read_dir_json(&path: ptr, path_len: u64, max_entries: i64) -> u64!\n\
+@extern sa_fs_dir_buffer_data(buffer: u64) -> &ptr\n\
+@extern sa_fs_dir_buffer_len(buffer: u64) -> u64\n\
+@extern sa_fs_dir_buffer_free(^buffer: u64) -> i32\n\
+@extern sa_fs_read_dir_entries(&path: ptr, path_len: u64, max_entries: i64) -> u64!\n\
+@extern sa_fs_dir_entries_len(entries: u64) -> u64\n\
+@extern sa_fs_dir_entries_entry(entries: u64, idx: i64, &name: ptr, &name_len: ptr, &kind: ptr) -> i32\n\
+@extern sa_fs_dir_entries_free(^entries: u64) -> i32\n\
+@extern sa_fs_dir_entries_bulk(entries: u64, &dst: ptr, cap: u64) -> u64\n\
+@extern sa_fs_dir_entry_name_ptr(entry: u64) -> &ptr\n\
+@extern sa_fs_dir_entry_file_name_ptr(entry: u64) -> &ptr\n\
+@extern sa_fs_dir_entry_name_len(entry: u64) -> u64\n\
+@extern sa_fs_dir_entry_file_name_len(entry: u64) -> u64\n\
+@extern sa_fs_dir_entry_kind(entry: u64) -> u32\n\
+@extern sa_fs_dir_entry_ino(entry: u64) -> u64\n\
+@extern sa_fs_dir_entry_free(^entry: u64) -> i32\n\
+@extern sa_std_fs_read_dir_json(&path: ptr, path_len: u64, max_entries: i64, &out: ptr) -> i32\n\
+@extern sa_std_fs_read_dir_entries(&path: ptr, path_len: u64, max_entries: i64, &out: ptr) -> i32\n\
+@extern sa_std_fs_dir_entries_get(entries: u64, idx: i64, &out: ptr) -> i32\n\
+@const D = utf8:\"%s\"\n\
+@const FILEP = utf8:\"%s\"\n\
+@const MISS = utf8:\"%s\"\n\
+@const EMPTY = utf8:\"%s\"\n\
+@const NL = utf8:\"\\n\"\n\
+@chk(v: i64, want: i64) -> i64:\n\
+L_E:\n\
+    ok = eq v, want\n\
+    !v\n\
+    !want\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@main() -> i32!:\n\
+L_E:\n\
+    cnt = 0 as i64\n\
+    slot = alloc 8\n\
+    s1 = alloc 8\n\
+    s2 = alloc 8\n\
+    s3 = alloc 8\n\
+    arr = alloc 64\n\
+    t = call @sa_fs_read_dir_json(&D, %d, 100)\n\
+    h = ? t\n\
+    h2 = add h, 0\n\
+    n = call @sa_fs_dir_buffer_len(h)\n\
+    w = sgt n, 14\n\
+    c = call @chk(w, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !w\n\
+    p = call @sa_fs_dir_buffer_data(h)\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_fs_dir_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_buffer_len(h2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_buffer_data(h2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !h2\n\
+    t = call @sa_fs_read_dir_json(&D, %d, 2)\n\
+    h = ? t\n\
+    n = call @sa_fs_dir_buffer_len(h)\n\
+    p = call @sa_fs_dir_buffer_data(h)\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_fs_dir_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_dir_json(&D, %d, 0)\n\
+    h = ? t\n\
+    v = call @sa_fs_dir_buffer_len(h)\n\
+    c = call @chk(v, 14)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_dir_json(&D, %d, -1)\n\
+    h = ? t\n\
+    v = call @sa_fs_dir_buffer_len(h)\n\
+    c = call @chk(v, 14)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_dir_json(&MISS, %d, 0)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    t = call @sa_fs_read_dir_json(&FILEP, %d, 100)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    t = call @sa_fs_read_dir_json(&EMPTY, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_dir_buffer_len(h)\n\
+    c = call @chk(v, 14)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_dir_entries(&D, %d, 100)\n\
+    e = ? t\n\
+    e2 = add e, 0\n\
+    v = call @sa_fs_dir_entries_len(e)\n\
+    c = call @chk(v, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    i = 0 as i64\n\
+    ksum = 0 as i64\n\
+    lsum = 0 as i64\n\
+    jmp L_C\n\
+L_C:\n\
+    lt = slt i, 4\n\
+    br lt -> L_B, L_D\n\
+L_B:\n\
+    !lt\n\
+    v = call @sa_fs_dir_entries_entry(e, i, &s1, &s2, &s3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    kp = load s3+0 as u32\n\
+    ksum = add ksum, kp\n\
+    !kp\n\
+    nl = load s2+0 as u64\n\
+    lsum = add lsum, nl\n\
+    np = load s1+0 as ptr\n\
+    call @sa_print_bytes(&np, nl)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !np\n\
+    !nl\n\
+    i = add i, 1\n\
+    jmp L_C\n\
+L_D:\n\
+    !lt\n\
+    !i\n\
+    c = call @chk(ksum, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !ksum\n\
+    c = call @chk(lsum, 17)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !lsum\n\
+    v = call @sa_fs_dir_entries_entry(e, 4, &s1, &s2, &s3)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entries_entry(e, -1, &s1, &s2, &s3)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entries_entry(99999, 0, &s1, &s2, &s3)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entries_bulk(e, &arr, 4)\n\
+    c = call @chk(v, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    ksum = 0 as i64\n\
+    lsum = 0 as i64\n\
+    dsum = 0 as i64\n\
+    rec = load arr+0 as ptr\n\
+    strp = load rec+0 as ptr\n\
+    nl = load strp+8 as u64\n\
+    lsum = add lsum, nl\n\
+    !nl\n\
+    !strp\n\
+    isd = load rec+8 as u64\n\
+    dsum = add dsum, isd\n\
+    !isd\n\
+    kp = load rec+16 as i64\n\
+    ksum = add ksum, kp\n\
+    !kp\n\
+    !rec\n\
+    rec = load arr+8 as ptr\n\
+    strp = load rec+0 as ptr\n\
+    nl = load strp+8 as u64\n\
+    lsum = add lsum, nl\n\
+    !nl\n\
+    !strp\n\
+    isd = load rec+8 as u64\n\
+    dsum = add dsum, isd\n\
+    !isd\n\
+    kp = load rec+16 as i64\n\
+    ksum = add ksum, kp\n\
+    !kp\n\
+    !rec\n\
+    rec = load arr+16 as ptr\n\
+    strp = load rec+0 as ptr\n\
+    nl = load strp+8 as u64\n\
+    lsum = add lsum, nl\n\
+    !nl\n\
+    !strp\n\
+    isd = load rec+8 as u64\n\
+    dsum = add dsum, isd\n\
+    !isd\n\
+    kp = load rec+16 as i64\n\
+    ksum = add ksum, kp\n\
+    !kp\n\
+    !rec\n\
+    rec = load arr+24 as ptr\n\
+    strp = load rec+0 as ptr\n\
+    nl = load strp+8 as u64\n\
+    lsum = add lsum, nl\n\
+    !nl\n\
+    !strp\n\
+    isd = load rec+8 as u64\n\
+    dsum = add dsum, isd\n\
+    !isd\n\
+    kp = load rec+16 as i64\n\
+    ksum = add ksum, kp\n\
+    !kp\n\
+    !rec\n\
+    c = call @chk(ksum, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !ksum\n\
+    c = call @chk(lsum, 17)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !lsum\n\
+    c = call @chk(dsum, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !dsum\n\
+    rec = load arr+0 as ptr\n\
+    strp = load rec+0 as ptr\n\
+    np = load strp+0 as ptr\n\
+    nl = load strp+8 as u64\n\
+    call @sa_print_bytes(&np, nl)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !np\n\
+    !nl\n\
+    !strp\n\
+    !rec\n\
+    v = call @sa_fs_dir_entries_bulk(e, &arr, 2)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entries_bulk(e, &arr, 0)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entries_bulk(99999, &arr, 4)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_dir_entries(&D, %d, 2)\n\
+    ec = ? t\n\
+    ec2 = add ec, 0\n\
+    v = call @sa_fs_dir_entries_len(ec)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entries_free(^ec)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entries_len(ec2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !ec2\n\
+    t = call @sa_fs_read_dir_entries(&MISS, %d, 100)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    t = call @sa_fs_read_dir_entries(&EMPTY, %d, 100)\n\
+    ee = ? t\n\
+    ee2 = add ee, 0\n\
+    v = call @sa_fs_dir_entries_len(ee)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entry_name_len(ee)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entry_kind(ee)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entry_ino(ee)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entry_name_ptr(ee)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_dir_entries_get(ee, 0, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 777)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_fs_dir_entries_free(^ee)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !ee2\n\
+    v = call @sa_fs_dir_entries_entry(e, 0, &s1, &s2, &s3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    nl0 = load s2+0 as u64\n\
+    k0 = load s3+0 as u32\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_dir_entries_get(e, 0, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    g = load slot+0 as u64\n\
+    g2 = add g, 0\n\
+    v = call @sa_fs_dir_entry_name_len(g)\n\
+    c = call @chk(v, nl0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !nl0\n\
+    v = call @sa_fs_dir_entry_file_name_len(g)\n\
+    w = call @sa_fs_dir_entry_name_len(g)\n\
+    c = call @chk(v, w)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !w\n\
+    v = call @sa_fs_dir_entry_kind(g)\n\
+    c = call @chk(v, k0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !k0\n\
+    v = call @sa_fs_dir_entry_ino(g)\n\
+    w = sgt v, 0\n\
+    c = call @chk(w, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !w\n\
+    !v\n\
+    p = call @sa_fs_dir_entry_name_ptr(g)\n\
+    w = sgt p, 0\n\
+    c = call @chk(w, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !w\n\
+    n = call @sa_fs_dir_entry_name_len(g)\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    p = call @sa_fs_dir_entry_file_name_ptr(g)\n\
+    w = sgt p, 0\n\
+    c = call @chk(w, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !w\n\
+    !p\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_dir_entries_get(e, 99, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 777)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_dir_entries_get(99999, 0, &slot)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 777)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_fs_dir_entry_free(^g)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entry_name_len(g2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entry_kind(g2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entry_ino(g2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entry_name_ptr(g2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !g2\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_dir_json(&D, %d, 100, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    n = call @sa_fs_dir_buffer_len(h)\n\
+    p = call @sa_fs_dir_buffer_data(h)\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    h2 = add h, 0\n\
+    v = call @sa_fs_dir_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !h2\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_dir_json(&MISS, %d, 100, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_dir_entries(&D, %d, 100, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    e3 = load slot+0 as u64\n\
+    e32 = add e3, 0\n\
+    v = call @sa_fs_dir_entries_len(e3)\n\
+    c = call @chk(v, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entries_free(^e3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !e32\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_dir_entries(&MISS, %d, 100, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_fs_dir_entries_free(^e)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entries_len(e2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entries_entry(e2, 0, &s1, &s2, &s3)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !e2\n\
+    v = call @sa_fs_dir_buffer_len(99999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_buffer_data(99999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    m = 99999 as u64\n\
+    v = call @sa_fs_dir_buffer_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entry_name_len(99999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entry_kind(99999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entry_ino(99999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entry_name_ptr(99999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_dir_entries_len(99999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    ok = eq cnt, 82\n\
+    !cnt\n\
+    !slot\n\
+    !s1\n\
+    !s2\n\
+    !s3\n\
+    !arr\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+L_N:\n\
+    !ok\n\
+    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    return 1\n\
+           "
+           d_path file_path miss_path empty_path
+           (String.length d_path) (String.length d_path) (String.length d_path) (String.length d_path) (String.length miss_path) (String.length file_path) (String.length empty_path) (String.length d_path) (String.length d_path) (String.length miss_path) (String.length empty_path) (String.length d_path) (String.length miss_path) (String.length d_path) (String.length miss_path)
+       in
+       let fs3_src = prog fs3_src in
+       let run_interp () =
+         let m = Compile.load_source ~filename:"<test>" fs3_src in
+         ignore (Compile.verify m);
+         let out = Buffer.create 256 in
+         let code =
+           Interp.run_module m ~argv:[] ~gas_limit:None
+             ~stdout:(Buffer.add_string out) ~stderr:(fun _ -> ())
+         in
+         (code, Buffer.contents out)
+       in
+       let (icode, iout) = run_interp () in
+       let (ncode, nout) = run_node "fs3" fs3_src `Esm in
+       cleanup_fs3 ();
+       report "js diff fs3"
+         (icode = ncode && iout = nout && icode = 0)
+         (Printf.sprintf "interp=(%d,[%s]) node=(%d,[%s])" icode iout ncode
+            nout)
+     with
+     | Trap.Trap_exn r ->
+         report "js diff fs3" false ("trap " ^ Trap.name r.Trap.trap)
+     | Emit_js.Emit_error msg -> report "js diff fs3" false ("emit: " ^ msg)
+     | Interp.Runtime_error msg ->
+         report "js diff fs3" false ("runtime: " ^ msg)
+     | Interp.Panic_exn (c, m) ->
+         report "js diff fs3" false (Printf.sprintf "panic %d %s" c m));
     (* handle-1 write goes to stdout, mirroring the interpreter *)
     (try
        let src =
