@@ -1589,6 +1589,37 @@ entry:
   if not (List.mem "call sa_math_pow" lines && scaling lines) then
     failwith "native power must separate the fraction from its integer scaling"
 
+let native_signed_power () =
+  let m = parse {|@extern sa_math_pow(base: f64, exponent: f64) -> f64
+@main() -> i32:
+entry:
+    odd = call @sa_math_pow(-3.0, 3.0)
+    even = call @sa_math_pow(-3.0, 4.0)
+    inverse = call @sa_math_pow(-2.0, -3.0)
+    unit = call @sa_math_pow(-3.0, 0.0)
+    a = fcmp_eq odd, -27.0
+    b = fcmp_eq even, 81.0
+    c = fcmp_eq inverse, -0.125
+    d = fcmp_eq unit, 1.0
+    ab = and a, b
+    cd = and c, d
+    ok = and ab, cd
+    status = sub 1, ok
+    return status
+|} in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let rec has_magnitude = function
+    | "mov [rsp], rax" :: "mov [rsp+8], rsi" ::
+      "fld qword ptr [rsp+8]" :: "fld qword ptr [rsp]" :: "fyl2x" :: _ -> true
+    | _ :: rest -> has_magnitude rest
+    | [] -> false
+  in
+  if List.length (List.filter (String.equal "call sa_math_pow") lines) <> 4 ||
+     not (has_magnitude lines) ||
+     not (List.for_all (fun line -> List.mem line lines)
+       ["btr rax, 63"; "bts rdx, 52"; "shl r10, 63"; "or rax, r10"]) then
+    failwith "native signed powers must scale the magnitude and restore only the odd sign"
+
 let decimal_exponent_in_mixed_call () =
   let source price = {|#def e1 = 2
 @remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
@@ -2698,6 +2729,7 @@ let () =
         ("native-math-hyperbolic-pair", native_math_hyperbolic_pair)
     | [_; "native-math-circular-inverse"] -> ("native-math-circular-inverse", native_math_circular_inverse)
     | [_; "native-checked-i64"] -> ("native-checked-i64", native_checked_i64)
+    | [_; "native-signed-power"] -> ("native-signed-power", native_signed_power)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "signed-to-f32-rounds-at-conversion"] ->
