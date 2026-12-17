@@ -27713,8 +27713,6 @@ let emit_builtins m buf =
       e "    call .Lsv2_resp_slot";
       e "    test rax, rax";
       e "    jz .Lsv2_send_invalid";
-      e "    cmp qword ptr [rax+40], 0";
-      e "    jne .Lsv2_send_closed";
       e "    mov rdi, [rax]";
       e "    mov [rsp], edi";
       e "    mov word ptr [rsp+4], 4";
@@ -27756,6 +27754,10 @@ let emit_builtins m buf =
       e "    jmp .Lsv2_send_out";
       e ".Lsv2_send_go:";
       e "    mov rdi, rbx";
+      e "    call .Lsv2_resp_slot";
+      e "    cmp qword ptr [rax+40], 0";
+      e "    jne .Lsv2_send_closed";
+      e "    mov rdi, rbx";
       e "    mov rsi, r12";
       e "    mov rdx, r13";
       e "    call sa_http_server_resp_send";
@@ -27789,10 +27791,6 @@ let emit_builtins m buf =
       e "    call .Lsv2_resp_slot";
       e "    test rax, rax";
       e "    jz .Lsv2_head_invalid";
-      e "    cmp qword ptr [rax+40], 0";
-      e "    jne .Lsv2_head_closed";
-      e "    cmp qword ptr [rax+16], 0";
-      e "    jne .Lsv2_head_closed";
       e "    mov rdi, [rax]";
       e "    mov [rsp], edi";
       e "    mov word ptr [rsp+4], 4";
@@ -27832,6 +27830,10 @@ let emit_builtins m buf =
       e ".Lsv2_head_go:";
       e "    mov rdi, rbx";
       e "    call .Lsv2_resp_slot";
+      e "    cmp qword ptr [rax+40], 0";
+      e "    jne .Lsv2_head_closed";
+      e "    cmp qword ptr [rax+16], 0";
+      e "    jne .Lsv2_head_closed";
       e "    mov rdi, rax";
       e "    mov rsi, r12";
       e "    call .Lh_resp_headers";
@@ -28198,10 +28200,6 @@ let emit_builtins m buf =
       e "    test rax, rax";
       e "    jz .Lsv2_file_invalid";
       e "    mov qword ptr [rsp], rax";
-      e "    cmp qword ptr [rax+40], 0";
-      e "    jne .Lsv2_file_closed";
-      e "    cmp qword ptr [rax+16], 0";
-      e "    jne .Lsv2_file_closed";
       e "    mov rdi, [rax]";
       e "    mov [rsp+24], edi";
       e "    mov word ptr [rsp+28], 4";
@@ -28240,6 +28238,10 @@ let emit_builtins m buf =
       e "    jmp .Lsv2_file_out";
       e ".Lsv2_file_go:";
       e "    mov rax, qword ptr [rsp]";
+      e "    cmp qword ptr [rax+40], 0";
+      e "    jne .Lsv2_file_closed";
+      e "    cmp qword ptr [rax+16], 0";
+      e "    jne .Lsv2_file_closed";
       e "    mov rdi, rax";
       e "    mov rsi, r14";
       e "    call .Lh_resp_headers";
