@@ -154,6 +154,8 @@ async function handle(req) {
     case "setopt": {
       const c = conns.get(req.id);
       if (c && req.nodelay !== undefined) c.sock.setNoDelay(!!req.nodelay);
+      if (c && req.keepalive !== undefined)
+        c.sock.setKeepAlive(!!req.keepalive, req.keepaliveDelayMs ?? 0);
       return {};
     }
     case "poll": {
@@ -2762,6 +2764,147 @@ export function makeNetEnv(H) {
       });
       storeU64(outCount, BigInt(readyTotal));
       return 0n;
+    },
+  });
+  // ---- 9c: tcp opts / clone / raw_fd / send_file ----
+  // Opt setters/getters mirror interp: stored per handle, no handle
+  // validation, always status 0 (except nonblocking / take_error /
+  // clone, which validate). try_clone aliases the entry with a
+  // refcount (node cannot dup); from_raw_fd has no real socket in
+  // the wasm host, so I/O on it fails 6 and close succeeds.
+  const optPair = (setName, getName, key, onSet) => {
+    env[setName] = (h, v) => {
+      optSet(h, key, v);
+      if (onSet) onSet(h, v);
+      return 0n;
+    };
+    env[getName] = (h, out) => { storeOut(out, optGet(h, key)); return 0n; };
+  };
+  optPair("sa_std_net_tcp_stream_set_read_timeout",
+          "sa_std_net_tcp_stream_read_timeout", "rtime");
+  optPair("sa_std_net_tcp_stream_set_write_timeout",
+          "sa_std_net_tcp_stream_write_timeout", "wtime");
+  optPair("sa_std_net_tcp_stream_set_nodelay",
+          "sa_std_net_tcp_stream_nodelay", "nodelay", (h, v) => {
+            const s = streams.get(Number(h));
+            if (s && s.id !== undefined)
+              rpc({ op: "setopt", id: s.id, nodelay: v !== 0n }, 5000);
+          });
+  optPair("sa_std_net_tcp_stream_set_ttl",
+          "sa_std_net_tcp_stream_ttl", "ttl");
+  optPair("sa_std_net_tcp_stream_set_recv_buffer_size",
+          "sa_std_net_tcp_stream_recv_buffer_size", "rcvbuf");
+  optPair("sa_std_net_tcp_stream_set_send_buffer_size",
+          "sa_std_net_tcp_stream_send_buffer_size", "sndbuf");
+  optPair("sa_std_net_tcp_stream_set_quickack",
+          "sa_std_net_tcp_stream_quickack", "quickack");
+  optPair("sa_std_net_tcp_stream_set_deferaccept",
+          "sa_std_net_tcp_stream_deferaccept", "deferaccept");
+  optPair("sa_std_net_tcp_stream_set_keepalive",
+          "sa_std_net_tcp_stream_keepalive", "keepalive", (h, v) => {
+            const s = streams.get(Number(h));
+            if (s && s.id !== undefined)
+              rpc({ op: "setopt", id: s.id, keepalive: v !== 0n }, 5000);
+          });
+  optPair("sa_std_net_tcp_listener_set_ttl",
+          "sa_std_net_tcp_listener_ttl", "ttl");
+  optPair("sa_std_net_tcp_listener_set_only_v6",
+          "sa_std_net_tcp_listener_only_v6", "onlyv6");
+  Object.assign(env, {
+    sa_std_net_tcp_stream_set_linger(h, enabled, timeoutNs) {
+      optSet(h, "linger_on", enabled);
+      optSet(h, "linger_ns", timeoutNs);
+      return 0n;
+    },
+    sa_std_net_tcp_stream_linger(h, outEnabled, outTimeoutNs) {
+      storeOut(outEnabled, optGet(h, "linger_on"));
+      storeOut(outTimeoutNs, optGet(h, "linger_ns"));
+      return 0n;
+    },
+    sa_std_net_tcp_stream_set_keepalive_params(h, idle, intvl, cnt) {
+      optSet(h, "ka_idle", idle);
+      optSet(h, "ka_intvl", intvl);
+      optSet(h, "ka_cnt", cnt);
+      const s = streams.get(Number(h));
+      if (s && s.id !== undefined)
+        rpc({ op: "setopt", id: s.id, keepalive: true,
+              keepaliveDelayMs: Number(idle) * 1000 }, 5000);
+      return 0n;
+    },
+    sa_std_net_tcp_listener_set_reuseaddr(h, v) {
+      optSet(h, "reuseaddr", v); return 0n;
+    },
+    sa_std_net_tcp_listener_set_reuseport(h, v) {
+      optSet(h, "reuseport", v); return 0n;
+    },
+    sa_std_net_tcp_stream_set_nonblocking(h, enabled) {
+      const s = streams.get(Number(h));
+      if (!s) return 2n;
+      s.nonblocking = enabled !== 0n;
+      return 0n;
+    },
+    sa_std_net_tcp_listener_set_nonblocking(h, enabled) {
+      const l = listeners.get(Number(h));
+      if (!l) return 2n;
+      l.nonblocking = enabled !== 0n;
+      return 0n;
+    },
+    sa_std_net_tcp_stream_take_error(h, outError) {
+      storeOut(outError, 0);
+      return 0n;
+    },
+    sa_std_net_tcp_listener_take_error(h, outError) {
+      if (!listeners.has(Number(h))) return 2n;
+      storeOut(outError, 0);
+      return 0n;
+    },
+    sa_std_net_tcp_stream_try_clone(h, outHandle) {
+      storeOut(outHandle, 0);
+      const s = streams.get(Number(h));
+      if (!s) return 2n;
+      s.refs = (s.refs ?? 1) + 1;
+      const nh = allocHandle();
+      streams.set(nh, s);
+      storeOut(outHandle, nh);
+      return 0n;
+    },
+    sa_std_net_tcp_listener_try_clone(h, outHandle) {
+      storeOut(outHandle, 0);
+      const l = listeners.get(Number(h));
+      if (!l) return 2n;
+      l.refs = (l.refs ?? 1) + 1;
+      const nh = allocHandle();
+      listeners.set(nh, l);
+      storeOut(outHandle, nh);
+      return 0n;
+    },
+    sa_std_net_tcp_stream_from_raw_fd(fd, outHandle) {
+      storeOut(outHandle, 0);
+      if (Number(fd) < 0) return 2n;
+      const h = allocHandle();
+      streams.set(h, { rawFd: Number(fd), opts: {}, refs: 1,
+                       nonblocking: false });
+      storeOut(outHandle, h);
+      return 0n;
+    },
+    sa_std_net_tcp_listener_from_raw_fd(fd, outHandle) {
+      storeOut(outHandle, 0);
+      if (Number(fd) < 0) return 2n;
+      const h = allocHandle();
+      listeners.set(h, { rawFd: Number(fd), opts: {}, refs: 1,
+                         nonblocking: false });
+      storeOut(outHandle, h);
+      return 0n;
+    },
+    // interp needs an fs file handle; the wasm host has no fs file
+    // handle surface, so this validates in interp order and
+    // returns 2 (documented divergence, never a fake send).
+    sa_std_net_tcp_stream_send_file(stream, file, offset, count,
+                                    outSent, outNextOffset) {
+      if (outSent === 0n) return 1n;
+      storeU64(outSent, 0n);
+      if (outNextOffset !== 0n) storeU64(outNextOffset, BigInt(offset));
+      return 2n;
     },
   });
   function streamOpt(sh, key, v) {
