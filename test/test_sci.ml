@@ -24022,6 +24022,56 @@ let test_emit_c () =
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
+  (* core linkage inventory: core definitions must be weak on
+     GNU/Clang so a linked sa_std runtime strong symbol overrides
+     them (standalone linking keeps the inline interpreter
+     semantics); builtin definitions stay static by convention, so
+     a runtime strong symbol of the same name is NOT picked up. *)
+  run_case
+    ~rt:"#include <stdint.h>\nuint64_t sa_modstate_get_u64(uint64_t k) { (void)k; return 99; }\n"
+    "core_override_modstate"
+    (prelude
+     ^ "@extern sa_modstate_set_u64(key: u64, value: u64) -> i32\n\
+        @extern sa_modstate_get_u64(key: u64) -> u64\n\
+        @main() -> i32:\nL_E:\n    rc = call @sa_modstate_set_u64(7, 42)\n\
+        \    !rc\n    g = call @sa_modstate_get_u64(7)\n\
+        \    ok = eq g, 99\n    !g\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case
+    ~rt:"#include <stdint.h>\n#include <stdio.h>\nstruct sa_fallible { uint64_t status; uint64_t value; };\nstruct sa_fallible sa_std_println(void *msg, uint64_t len) { (void)msg; (void)len; fputs(\"RT\\n\", stdout); return (struct sa_fallible){ 0, 0 }; }\n"
+    "core_override_println"
+    (prelude
+     ^ "@extern sa_std_println(&msg: ptr, len: u64) -> i32!\n\
+        @const HI_MSG = utf8:\"hi\"\n\
+        @main() -> i32:\nL_E:\n    s = call @sa_std_println(&HI_MSG, 2)\n\
+        \    v = ? s\n    !s\n    !v\n    return 0\n")
+    0 "RT\n";
+  run_case
+    ~rt:"#include <stdint.h>\nuint64_t sa_fmt_i64(int64_t v, int64_t base) { (void)v; (void)base; return 7; }\nvoid *sa_fmt_buffer_data(uint64_t h) { (void)h; return (void *)\"zz\"; }\nuint64_t sa_fmt_buffer_len(uint64_t h) { (void)h; return 2; }\nint32_t sa_fmt_buffer_free(uint64_t h) { (void)h; return 0; }\n"
+    "core_override_fmt_family"
+    (prelude
+     ^ "@extern sa_fmt_i64(v: i64, base: i64) -> u64\n\
+        @extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n\
+        @extern sa_fmt_buffer_len(buffer: u64) -> u64\n\
+        @extern sa_fmt_buffer_free(^buffer: u64) -> i32\n\
+        @main() -> i32:\nL_E:\n    h = call @sa_fmt_i64(42, 10)\n\
+        \    d = call @sa_fmt_buffer_data(h)\n\
+        \    n = call @sa_fmt_buffer_len(h)\n\
+        \    call @sa_print_bytes(&d, n)\n    !d\n    !n\n\
+        \    f = call @sa_fmt_buffer_free(^h)\n    !f\n    return 0\n")
+    0 "zz";
+  run_case
+    ~rt:"#include <stdint.h>\n#include <stdio.h>\nvoid sa_print_bytes(void *msg, uint64_t len) { (void)msg; (void)len; fputs(\"RT\\n\", stdout); }\nint64_t sys_argc(void) { return 99; }\n"
+    "builtin_no_override"
+    (prelude
+     ^ "@extern sys_argc() -> i64\n\
+        @main() -> i32:\nL_E:\n    n = call @sys_argc()\n\
+        \    bad = eq n, 99\n    !n\n    br bad -> L_N, L_Y\n\
+        L_Y:\n    !bad\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !bad\n    return 1\n")
+    0 "ok\n";
   (* libc names the generated C itself calls must resolve against
      libc, never weak-stub: a stub exit overrides libc exit for
      the whole program (sa_panic, libc teardown: diagnostic flood
@@ -24136,6 +24186,20 @@ let test_emit_c () =
     (not (contains str_c "L_E:")
      && contains str_c "L_Y:"
      && contains str_c "L_N:");
+  (* core definitions carry SA_CORE_LINK (weak on GNU/Clang, static
+     elsewhere), never plain static; builtin stays static *)
+  let core_c =
+    emit_src
+      (prelude
+       ^ "@extern sa_modstate_get_u64(key: u64) -> u64\n\
+          @main() -> i32:\nL_E:\n    g = call @sa_modstate_get_u64(7)\n\
+          \    !g\n    return 0\n")
+  in
+  check "emit_c core weak linkage"
+    (contains core_c "SA_CORE_LINK uint64_t sa_modstate_get_u64"
+     && contains core_c "#define SA_CORE_LINK __attribute__((weak))"
+     && contains core_c "#define SA_CORE_LINK static"
+     && contains core_c "static void sa_print_bytes");
   (* unsupported instruction must fail loudly, never silently emit *)
   let loud =
     try
