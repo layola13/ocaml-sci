@@ -102,4 +102,10 @@ surface, `sa_std_http2_*`/`http3_*`, `sa_std_ws_client_*`,
   split/coalesce (from unit 6 list).
 - `sa_std_net_*` / http2 / http3 / netx host surface if a
   segment calls for it.
-- test_sci full rerun after bear merge: see merge commit.
+- bear advanced to `47b6f6a` (quic QI0-QI2, arena_alloc,
+  fn-size guard); merged clean (zero wasm-file overlap), one
+  emit_wasm pattern fix for Alloc.arena. dune build -j2 rc=0,
+  test_wasm 19/19, loopback pair re-verified post-merge.
+  test_sci full: 479 passed / 6 failed / 0 skipped — all 6
+  are bear quic cases failing on this machine for missing
+  libngtcp2.so.9 (apt install libngtcp2-9), not wasm.
