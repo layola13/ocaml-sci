@@ -32,6 +32,22 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "EXPIRE"::_, _::k::sec::_ -> if exists k then (let sec=float_of_string sec in if sec<=0. then remove_all k else Hashtbl.replace expiry k (Unix.gettimeofday() +. sec); Resp.Int 1L) else Resp.Int 0L
  | "TTL"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k->Resp.Int (Int64.of_float (max 0. (t -. Unix.gettimeofday())))|_->Resp.Int (if exists k then -1L else -2L))
  | "PERSIST"::_, _::k::_ -> if Hashtbl.mem expiry k then (Hashtbl.remove expiry k; Resp.Int 1L) else Resp.Int 0L
+ | (("PEXPIRE"|"EXPIREAT"|"PEXPIREAT") as cmd)::_, _::k::v::_ ->
+   (match (try Some (float_of_string v) with _ -> None) with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some v ->
+      if not (exists k) then Resp.Int 0L
+      else
+        let deadline = match cmd with
+          | "PEXPIRE" -> Unix.gettimeofday() +. v /. 1000.
+          | "EXPIREAT" -> v
+          | _ -> v /. 1000. in
+        if deadline <= Unix.gettimeofday() then remove_all k
+        else Hashtbl.replace expiry k deadline;
+        Resp.Int 1L)
+ | "PTTL"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (max 0. ((t -. Unix.gettimeofday()) *. 1000.))) | _ -> Resp.Int (if exists k then -1L else -2L))
+ | "EXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float t) | _ -> Resp.Int (if exists k then -1L else -2L))
+ | "PEXPIRETIME"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k -> Resp.Int (Int64.of_float (t *. 1000.)) | _ -> Resp.Int (if exists k then -1L else -2L))
  | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "LPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match !r with x::xs->r:=xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
  | "RPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match List.rev !r with x::xs->r:=List.rev xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
