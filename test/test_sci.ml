@@ -27545,7 +27545,7 @@ L_BAD:
      settings parser is the same sa_cx_jparse_document core.
      Expected values verified against the interpreter (sa run)
      before encoding: node access/mutation/alias/cross-table
-     in core_json_node (149 checks), stringify/buffer/writer
+     in core_json_node (150 checks), stringify/buffer/writer
      pretty/escape/str-arr/nonportable in core_json_writer
      (231 checks), stream/scanner tokens in core_json_stream
      (158 checks), parse rejects/depth/scalars in
@@ -27859,8 +27859,13 @@ L_E:
     cnt = add cnt, c
     !c
     !r
-    v = load slot+0 as i64
-    c = call @chk(v, -9223372036854775808)
+    v = load slot+7 as u8
+    c = call @chk(v, 128)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u8
+    c = call @chk(v, 0)
     cnt = add cnt, c
     !c
     !v
@@ -28467,7 +28472,7 @@ L_E:
     !slot
     !slot2
     !neg
-    done = eq cnt, 149
+    done = eq cnt, 150
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -28685,6 +28690,7 @@ L_E:
     !c
     !v
     !buf
+    nz = fmul -1.0, 0.0
     o = call @sa_json_parse(&EMPTYOBJ, 2)
     c = call @chk(o, 1000002)
     cnt = add cnt, c
@@ -28729,7 +28735,7 @@ L_E:
     c = call @chk(o, 1000004)
     cnt = add cnt, c
     !c
-    r = call @sa_json_object_set_f64(o, &KF, 1, -0.0)
+    r = call @sa_json_object_set_f64(o, &KF, 1, nz)
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
@@ -29835,6 +29841,7 @@ L_E:
     !root
     !slot
     !neg
+    !nz
     done = eq cnt, 231
     !cnt
     br done -> L_OK, L_BAD

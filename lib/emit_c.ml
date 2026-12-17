@@ -25,7 +25,9 @@
      x509 spki/subject/cn/public_key; the E-class multipart
      whole family (18 names, next_handle base 100000) and
      regex whole family (22 names, fs_next base 1000000,
-     self-written BRE/ERE VM);
+     self-written BRE/ERE VM) and json whole family (64 names,
+     fs_next base 1000000, node/buffer/writer/stream/scanner
+     tables over the shared sa_cx_jparse_document parser);
      sa_math_* forward to libm
      except hypot/log2, which mirror the interpreter algorithm --
      link generated C using sa_math_* with -lm).
@@ -358,7 +360,42 @@ let core_externs =
     "sa_regex_split_count";
     "sa_regex_split_ptr";
     "sa_regex_split_len";
-    "sa_regex_split_free" ]
+    "sa_regex_split_free";
+    (* E-class json whole-family expansion (muse 60634,
+       third of multipart/regex/json/toml/yaml, ts not
+       mirrored): 64 names over the shared fs_next counter
+       (base 1000000, shared with the D-class probe and regex
+       families), node/buffer/writer/stream/scanner tables *)
+    "sa_json_array_get"; "sa_json_array_push_bool";
+    "sa_json_array_push_f64"; "sa_json_array_push_i64";
+    "sa_json_array_push_node"; "sa_json_array_push_null";
+    "sa_json_array_push_string"; "sa_json_as_bool"; "sa_json_as_f64";
+    "sa_json_as_i64"; "sa_json_buffer_data"; "sa_json_buffer_free";
+    "sa_json_buffer_len"; "sa_json_free"; "sa_json_kind";
+    "sa_json_object_get"; "sa_json_object_get_bool";
+    "sa_json_object_get_f64"; "sa_json_object_get_i64";
+    "sa_json_object_get_string"; "sa_json_object_key_at";
+    "sa_json_object_remove"; "sa_json_object_set_bool";
+    "sa_json_object_set_f64"; "sa_json_object_set_i64";
+    "sa_json_object_set_node"; "sa_json_object_set_null";
+    "sa_json_object_set_string"; "sa_json_parse";
+    "sa_json_scanner_end_input"; "sa_json_scanner_feed";
+    "sa_json_scanner_free"; "sa_json_scanner_new"; "sa_json_scanner_next";
+    "sa_json_stream_free"; "sa_json_stream_get_slice_len";
+    "sa_json_stream_get_slice_ptr"; "sa_json_stream_new";
+    "sa_json_stream_next"; "sa_json_string_len"; "sa_json_string_ptr";
+    "sa_json_stringify"; "sa_json_value_count";
+    "sa_json_writer_begin_array"; "sa_json_writer_begin_object";
+    "sa_json_writer_end_array"; "sa_json_writer_end_object";
+    "sa_json_writer_field_bool"; "sa_json_writer_field_f64";
+    "sa_json_writer_field_i64"; "sa_json_writer_field_node";
+    "sa_json_writer_field_null"; "sa_json_writer_field_string";
+    "sa_json_writer_finish"; "sa_json_writer_finish_buffer";
+    "sa_json_writer_free"; "sa_json_writer_new";
+    "sa_json_writer_object_field"; "sa_json_writer_write_bool";
+    "sa_json_writer_write_f64"; "sa_json_writer_write_i64";
+    "sa_json_writer_write_node"; "sa_json_writer_write_null";
+    "sa_json_writer_write_string" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -486,6 +523,41 @@ let regex_externs =
     "sa_regex_split_ptr";
     "sa_regex_split_len";
     "sa_regex_split_free" ]
+
+(* E-class json names whose core definition needs the
+   sa_cx_json_*/sa_fs_* helper block *)
+let json_externs =
+  [
+    "sa_json_array_get"; "sa_json_array_push_bool";
+    "sa_json_array_push_f64"; "sa_json_array_push_i64";
+    "sa_json_array_push_node"; "sa_json_array_push_null";
+    "sa_json_array_push_string"; "sa_json_as_bool"; "sa_json_as_f64";
+    "sa_json_as_i64"; "sa_json_buffer_data"; "sa_json_buffer_free";
+    "sa_json_buffer_len"; "sa_json_free"; "sa_json_kind";
+    "sa_json_object_get"; "sa_json_object_get_bool";
+    "sa_json_object_get_f64"; "sa_json_object_get_i64";
+    "sa_json_object_get_string"; "sa_json_object_key_at";
+    "sa_json_object_remove"; "sa_json_object_set_bool";
+    "sa_json_object_set_f64"; "sa_json_object_set_i64";
+    "sa_json_object_set_node"; "sa_json_object_set_null";
+    "sa_json_object_set_string"; "sa_json_parse";
+    "sa_json_scanner_end_input"; "sa_json_scanner_feed";
+    "sa_json_scanner_free"; "sa_json_scanner_new"; "sa_json_scanner_next";
+    "sa_json_stream_free"; "sa_json_stream_get_slice_len";
+    "sa_json_stream_get_slice_ptr"; "sa_json_stream_new";
+    "sa_json_stream_next"; "sa_json_string_len"; "sa_json_string_ptr";
+    "sa_json_stringify"; "sa_json_value_count";
+    "sa_json_writer_begin_array"; "sa_json_writer_begin_object";
+    "sa_json_writer_end_array"; "sa_json_writer_end_object";
+    "sa_json_writer_field_bool"; "sa_json_writer_field_f64";
+    "sa_json_writer_field_i64"; "sa_json_writer_field_node";
+    "sa_json_writer_field_null"; "sa_json_writer_field_string";
+    "sa_json_writer_finish"; "sa_json_writer_finish_buffer";
+    "sa_json_writer_free"; "sa_json_writer_new";
+    "sa_json_writer_object_field"; "sa_json_writer_write_bool";
+    "sa_json_writer_write_f64"; "sa_json_writer_write_i64";
+    "sa_json_writer_write_node"; "sa_json_writer_write_null";
+    "sa_json_writer_write_string" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -6579,94 +6651,27 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
   let regex_present =
     List.exists (fun s -> List.mem s.fname regex_externs) externs
   in
-  if probe_present || regex_present then emit {|/* Shared fs_next handle counter (base 1000000, append-only,
+  let json_present =
+    List.exists (fun s -> List.mem s.fname json_externs) externs
+  in
+  if probe_present || regex_present || json_present then
+    emit {|/* Shared fs_next handle counter (base 1000000, append-only,
    never reused): the D-class probe family and the E-class
-   regex family allocate from the same sequence as the
+   regex/json families allocate from the same sequence as the
    interpreter fs_next, so interleaved handles keep the
    interpreter numbering. */
 static uint64_t sa_fs_next SA_UNUSED = 1000000;
 static SA_UNUSED uint64_t sa_fs_alloc(void) { return sa_fs_next++; }
 |};
-  if probe_present then emit {|/* D-class whole-family core helpers (muse 60582, no split): constant
-   producers, packed/unpacked settings and the buffer data/len/free
-   arms of all eight probe families, mirrored from lib/interp.ml.
-   Handles come from the shared fs_next counter (base 1000000,
-   append-only, never reused) so the E/F handle families can share
-   the same allocation sequence; the sa_probe table is separate from
-   sa_fmt (different base, family tags, free codes).  Capability
-   claim texts are mirrored verbatim per the no-split ruling. */
-typedef struct {
-  uint64_t h;
-  int fam;
-  char *data;
-  uint64_t len;
-} sa_probe_ent;
-static sa_probe_ent *sa_probe_ents SA_UNUSED;
-static uint64_t sa_probe_n SA_UNUSED;
-static SA_UNUSED sa_probe_ent *sa_cx_probe_find(int fam, uint64_t h) {
-  for (uint64_t i = 0; i < sa_probe_n; i++)
-    if (sa_probe_ents[i].h == h && sa_probe_ents[i].fam == fam &&
-        sa_probe_ents[i].data)
-      return &sa_probe_ents[i];
-  return 0;
-}
-static SA_UNUSED uint64_t sa_cx_probe_new(int fam, const char *data,
-                                          uint64_t len) {
-  sa_probe_ents = realloc(sa_probe_ents,
-                          (sa_probe_n + 1) * sizeof(sa_probe_ent));
-  char *copy = malloc(len ? (size_t)len : 1);
-  if (len) memcpy(copy, data, (size_t)len);
-  uint64_t h = sa_fs_alloc();
-  sa_probe_ents[sa_probe_n].h = h;
-  sa_probe_ents[sa_probe_n].fam = fam;
-  sa_probe_ents[sa_probe_n].data = copy;
-  sa_probe_ents[sa_probe_n].len = len;
-  sa_probe_n++;
-  return h;
-}
-static SA_UNUSED int32_t sa_cx_probe_const(int fam, const char *text,
-                                           void *out) {
-  if (!out) return -22;
-  *(uint64_t *)out = 0;
-  uint64_t len = 0;
-  while (text[len]) len++;
-  *(uint64_t *)out = sa_cx_probe_new(fam, text, len);
-  return 0;
-}
-static SA_UNUSED int32_t sa_cx_probe_version(void *out) {
-  if (!out) return -22;
-  *(uint64_t *)out = 0;
-  return -22;
-}
-static SA_UNUSED void *sa_cx_probe_data(int fam, uint64_t h) {
-  if ((int64_t)h < 0) return (void *)0;
-  sa_probe_ent *e = sa_cx_probe_find(fam, h);
-  return e ? (void *)e->data : (void *)0;
-}
-static SA_UNUSED uint64_t sa_cx_probe_len(int fam, uint64_t h) {
-  if ((int64_t)h < 0) return 0;
-  sa_probe_ent *e = sa_cx_probe_find(fam, h);
-  return e ? e->len : 0;
-}
-static SA_UNUSED int32_t sa_cx_probe_free(int fam, uint64_t h) {
-  /* fam 7 is ssh: its free arm returns 2 on any miss (h=0 too);
-     the other seven return 0 for h=0 and -22 on miss */
-  if (h == 0) return fam == 7 ? 2 : 0;
-  if ((int64_t)h < 0) return fam == 7 ? 2 : -22;
-  sa_probe_ent *e = sa_cx_probe_find(fam, h);
-  if (!e) return fam == 7 ? 2 : -22;
-  free(e->data);
-  e->data = 0;
-  e->len = 0;
-  return 0;
-}
-/* Minimal JSON document parser for packed settings: a faithful
-   mirror of the interpreter json_parse_document subset the settings
-   arm observes (kind tags 0 null/1 bool/2 i64/3 f64/5 string/
-   6 array/7 object, duplicate keys replace in place keeping first
-   position, depth > 128 rejects, i64 overflow falls back to f64,
-   non-finite f64 rejects, string escapes incl. surrogate pairs).
-   It does not expand the E-class json family. */
+  if probe_present || json_present then emit {|/* Shared JSON document parser: a faithful mirror of the
+   interpreter json_parse_document (kind tags 0 null/1 bool/2 i64/
+   3 f64/5 string/6 array/7 object, duplicate keys replace in
+   place keeping first position, depth > 128 rejects, i64
+   overflow falls back to f64, non-finite f64 rejects, string
+   escapes incl. surrogate pairs).  The D-class packed settings
+   arm and the E-class json whole family share this one parser
+   core; packed adds its settings layer on top, json adds the
+   node/buffer/writer/stream/scanner tables below. */
 typedef struct sa_cx_jval {
   int jk;
   int jb;
@@ -7028,6 +7033,80 @@ static SA_UNUSED sa_cx_jval *sa_cx_jassoc(sa_cx_jval *obj,
     if (obj->jo_key_lens[i] == klen &&
         memcmp(obj->jo_keys[i], key, (size_t)klen) == 0)
       return obj->jo_vals[i];
+  return 0;
+}
+|};
+  if probe_present then emit {|/* D-class whole-family core helpers (muse 60582, no split): constant
+   producers, packed/unpacked settings and the buffer data/len/free
+   arms of all eight probe families, mirrored from lib/interp.ml.
+   Handles come from the shared fs_next counter (base 1000000,
+   append-only, never reused) so the E/F handle families can share
+   the same allocation sequence; the sa_probe table is separate from
+   sa_fmt (different base, family tags, free codes).  Capability
+   claim texts are mirrored verbatim per the no-split ruling. */
+typedef struct {
+  uint64_t h;
+  int fam;
+  char *data;
+  uint64_t len;
+} sa_probe_ent;
+static sa_probe_ent *sa_probe_ents SA_UNUSED;
+static uint64_t sa_probe_n SA_UNUSED;
+static SA_UNUSED sa_probe_ent *sa_cx_probe_find(int fam, uint64_t h) {
+  for (uint64_t i = 0; i < sa_probe_n; i++)
+    if (sa_probe_ents[i].h == h && sa_probe_ents[i].fam == fam &&
+        sa_probe_ents[i].data)
+      return &sa_probe_ents[i];
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_probe_new(int fam, const char *data,
+                                          uint64_t len) {
+  sa_probe_ents = realloc(sa_probe_ents,
+                          (sa_probe_n + 1) * sizeof(sa_probe_ent));
+  char *copy = malloc(len ? (size_t)len : 1);
+  if (len) memcpy(copy, data, (size_t)len);
+  uint64_t h = sa_fs_alloc();
+  sa_probe_ents[sa_probe_n].h = h;
+  sa_probe_ents[sa_probe_n].fam = fam;
+  sa_probe_ents[sa_probe_n].data = copy;
+  sa_probe_ents[sa_probe_n].len = len;
+  sa_probe_n++;
+  return h;
+}
+static SA_UNUSED int32_t sa_cx_probe_const(int fam, const char *text,
+                                           void *out) {
+  if (!out) return -22;
+  *(uint64_t *)out = 0;
+  uint64_t len = 0;
+  while (text[len]) len++;
+  *(uint64_t *)out = sa_cx_probe_new(fam, text, len);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_probe_version(void *out) {
+  if (!out) return -22;
+  *(uint64_t *)out = 0;
+  return -22;
+}
+static SA_UNUSED void *sa_cx_probe_data(int fam, uint64_t h) {
+  if ((int64_t)h < 0) return (void *)0;
+  sa_probe_ent *e = sa_cx_probe_find(fam, h);
+  return e ? (void *)e->data : (void *)0;
+}
+static SA_UNUSED uint64_t sa_cx_probe_len(int fam, uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  sa_probe_ent *e = sa_cx_probe_find(fam, h);
+  return e ? e->len : 0;
+}
+static SA_UNUSED int32_t sa_cx_probe_free(int fam, uint64_t h) {
+  /* fam 7 is ssh: its free arm returns 2 on any miss (h=0 too);
+     the other seven return 0 for h=0 and -22 on miss */
+  if (h == 0) return fam == 7 ? 2 : 0;
+  if ((int64_t)h < 0) return fam == 7 ? 2 : -22;
+  sa_probe_ent *e = sa_cx_probe_find(fam, h);
+  if (!e) return fam == 7 ? 2 : -22;
+  free(e->data);
+  e->data = 0;
+  e->len = 0;
   return 0;
 }
 /* OCaml int_of_string_opt on a 63-bit int: optional sign, 0x/0o/0b
@@ -10425,6 +10504,1459 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
   return 0;
 }
 |};
+  if json_present then emit {|/* E-class json whole-family core helpers (muse 60634, third of
+   multipart/regex/json/toml/yaml; ts not mirrored): all 64
+   sa_json_* names mirrored from lib/interp.ml over the shared
+   fs_next counter (base 1000000).  Five tables (nodes, buffers,
+   writers, streams, scanners); a handle miss in one table never
+   hits another, and cross-family handles (probe/regex) miss
+   here.  Node handles alias the same jval (object/array get
+   registers the child pointer under a fresh handle), so free
+   only retires the handle and never releases the tree, matching
+   the interpreter where the parent keeps the child alive;
+   set_node/push_node clone.  Buffer data likewise stays alive
+   after buffer_free (interpreter intern_text survival), only
+   the handle retires.  The document parser is the shared
+   sa_cx_jparse_document core also used by packed settings. */
+typedef struct {
+  uint64_t h;
+  sa_cx_jval *v;
+  int alive;
+} sa_cx_json_node_ent;
+static sa_cx_json_node_ent *sa_cx_json_nodes SA_UNUSED;
+static uint64_t sa_cx_json_nodes_n SA_UNUSED;
+typedef struct {
+  uint64_t h;
+  char *data;
+  uint64_t len;
+  int alive;
+} sa_cx_json_buf_ent;
+static sa_cx_json_buf_ent *sa_cx_json_bufs SA_UNUSED;
+static uint64_t sa_cx_json_bufs_n SA_UNUSED;
+typedef struct {
+  sa_cx_jbuf buf;
+  int ws;
+  int esc_unicode;
+  int nonportable;
+  int str_arr;
+  int *stack;
+  uint64_t stack_n;
+  uint64_t *counts;
+  int started;
+  int complete;
+  int pending;
+  uint64_t result;
+} sa_cx_jwriter;
+typedef struct {
+  uint64_t h;
+  sa_cx_jwriter *w;
+  int alive;
+} sa_cx_json_writer_ent;
+static sa_cx_json_writer_ent *sa_cx_json_writers SA_UNUSED;
+static uint64_t sa_cx_json_writers_n SA_UNUSED;
+typedef struct {
+  uint64_t h;
+  char *text;
+  uint64_t len;
+  uint64_t cap;
+  uint64_t pos;
+  char *slice;
+  uint64_t slice_len;
+  int has_slice;
+  int ended;
+  int alive;
+} sa_cx_json_stream_ent;
+static sa_cx_json_stream_ent *sa_cx_json_streams SA_UNUSED;
+static uint64_t sa_cx_json_streams_n SA_UNUSED;
+static sa_cx_json_stream_ent *sa_cx_json_scanners SA_UNUSED;
+static uint64_t sa_cx_json_scanners_n SA_UNUSED;
+static SA_UNUSED char *sa_cx_json_dup(const void *p, uint64_t n) {
+  char *copy = malloc(n ? (size_t)n + 1 : 1);
+  if (n) memcpy(copy, p, (size_t)n);
+  copy[n] = 0;
+  return copy;
+}
+static SA_UNUSED sa_cx_jval *sa_cx_json_find_node(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_json_nodes_n; i++)
+    if (sa_cx_json_nodes[i].h == h && sa_cx_json_nodes[i].alive)
+      return sa_cx_json_nodes[i].v;
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_json_new_node(sa_cx_jval *v) {
+  sa_cx_json_nodes = realloc(sa_cx_json_nodes,
+      (sa_cx_json_nodes_n + 1) * sizeof(sa_cx_json_node_ent));
+  uint64_t h = sa_fs_alloc();
+  sa_cx_json_nodes[sa_cx_json_nodes_n].h = h;
+  sa_cx_json_nodes[sa_cx_json_nodes_n].v = v;
+  sa_cx_json_nodes[sa_cx_json_nodes_n].alive = 1;
+  sa_cx_json_nodes_n++;
+  return h;
+}
+static SA_UNUSED sa_cx_json_buf_ent *sa_cx_json_find_buf(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_json_bufs_n; i++)
+    if (sa_cx_json_bufs[i].h == h && sa_cx_json_bufs[i].alive)
+      return &sa_cx_json_bufs[i];
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_json_new_buf(const char *data,
+                                             uint64_t len) {
+  sa_cx_json_bufs = realloc(sa_cx_json_bufs,
+      (sa_cx_json_bufs_n + 1) * sizeof(sa_cx_json_buf_ent));
+  uint64_t h = sa_fs_alloc();
+  sa_cx_json_bufs[sa_cx_json_bufs_n].h = h;
+  sa_cx_json_bufs[sa_cx_json_bufs_n].data = sa_cx_json_dup(data, len);
+  sa_cx_json_bufs[sa_cx_json_bufs_n].len = len;
+  sa_cx_json_bufs[sa_cx_json_bufs_n].alive = 1;
+  sa_cx_json_bufs_n++;
+  return h;
+}
+static SA_UNUSED sa_cx_jwriter *sa_cx_json_find_writer(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_json_writers_n; i++)
+    if (sa_cx_json_writers[i].h == h && sa_cx_json_writers[i].alive)
+      return sa_cx_json_writers[i].w;
+  return 0;
+}
+static SA_UNUSED sa_cx_json_stream_ent *sa_cx_json_find_stream_in(
+    sa_cx_json_stream_ent *ents, uint64_t n, uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < n; i++)
+    if (ents[i].h == h && ents[i].alive) return &ents[i];
+  return 0;
+}
+/* bytes_of_ptr mirror: len <= 0 is the empty string with no
+   dereference; a null pointer with len > 0 fails.  Returns 0 on
+   failure, else a malloc'd copy (len_out set). */
+static SA_UNUSED char *sa_cx_json_bytes(void *p, int64_t len,
+                                        uint64_t *len_out) {
+  if (len <= 0) {
+    *len_out = 0;
+    return sa_cx_json_dup("", 0);
+  }
+  if (!p) return 0;
+  *len_out = (uint64_t)len;
+  return sa_cx_json_dup(p, (uint64_t)len);
+}
+static SA_UNUSED sa_cx_jval *sa_cx_json_clone(sa_cx_jval *v) {
+  sa_cx_jval *c = sa_cx_jnew(v->jk);
+  c->jb = v->jb;
+  c->ji = v->ji;
+  c->jf = v->jf;
+  c->js = sa_cx_json_dup(v->js ? v->js : "", v->js_len);
+  c->js_len = v->js_len;
+  if (v->ja_n) {
+    c->ja = malloc(v->ja_n * sizeof(sa_cx_jval *));
+    for (uint64_t i = 0; i < v->ja_n; i++)
+      c->ja[i] = sa_cx_json_clone(v->ja[i]);
+    c->ja_n = v->ja_n;
+  }
+  if (v->jo_n) {
+    c->jo_keys = malloc(v->jo_n * sizeof(char *));
+    c->jo_key_lens = malloc(v->jo_n * sizeof(uint64_t));
+    c->jo_vals = malloc(v->jo_n * sizeof(sa_cx_jval *));
+    for (uint64_t i = 0; i < v->jo_n; i++) {
+      c->jo_keys[i] = sa_cx_json_dup(v->jo_keys[i], v->jo_key_lens[i]);
+      c->jo_key_lens[i] = v->jo_key_lens[i];
+      c->jo_vals[i] = sa_cx_json_clone(v->jo_vals[i]);
+    }
+    c->jo_n = v->jo_n;
+  }
+  return c;
+}
+static SA_UNUSED int64_t sa_cx_json_assoc_at(sa_cx_jval *obj,
+                                             const char *key,
+                                             uint64_t klen) {
+  for (uint64_t i = 0; i < obj->jo_n; i++)
+    if (obj->jo_key_lens[i] == klen &&
+        memcmp(obj->jo_keys[i], key, (size_t)klen) == 0)
+      return (int64_t)i;
+  return -1;
+}
+/* json_f64_text mirror: shortest round-trip digits via %.*e,
+   always fixed notation (no exponent, no trailing .0), sign from
+   the bit pattern; non-finite fails. */
+static SA_UNUSED int sa_cx_json_f64_text(sa_cx_jbuf *b, double v) {
+  uint64_t bits;
+  memcpy(&bits, &v, sizeof bits);
+  uint64_t mag = bits & 0x7fffffffffffffffULL;
+  if (mag >= 0x7ff0000000000000ULL) return 0;
+  double av;
+  memcpy(&av, &mag, sizeof av);
+  char etxt[64];
+  int ndig = 17;
+  for (int d = 1; d <= 17; d++) {
+    snprintf(etxt, sizeof etxt, "%.*e", d - 1, av);
+    double back = strtod(etxt, 0);
+    uint64_t bb;
+    memcpy(&bb, &back, sizeof bb);
+    if (bb == mag) { ndig = d; break; }
+  }
+  if (ndig == 17) snprintf(etxt, sizeof etxt, "%.16e", av);
+  char digits[24];
+  int n = 0;
+  const char *p = etxt;
+  while (*p && *p != 'e') {
+    if (*p != '.') digits[n++] = *p;
+    p++;
+  }
+  int exp10 = atoi(p + 1);
+  while (n > 1 && digits[n - 1] == '0') n--;
+  if (bits >> 63) sa_cx_jbuf_put(b, '-');
+  if (exp10 >= n - 1) {
+    for (int i = 0; i < n; i++) sa_cx_jbuf_put(b, digits[i]);
+    for (int i = 0; i < exp10 - (n - 1); i++) sa_cx_jbuf_put(b, '0');
+  } else if (exp10 >= 0) {
+    for (int i = 0; i <= exp10; i++) sa_cx_jbuf_put(b, digits[i]);
+    sa_cx_jbuf_put(b, '.');
+    for (int i = exp10 + 1; i < n; i++) sa_cx_jbuf_put(b, digits[i]);
+  } else {
+    sa_cx_jbuf_put(b, '0');
+    sa_cx_jbuf_put(b, '.');
+    for (int i = 0; i < -exp10 - 1; i++) sa_cx_jbuf_put(b, '0');
+    for (int i = 0; i < n; i++) sa_cx_jbuf_put(b, digits[i]);
+  }
+  return 1;
+}
+static SA_UNUSED void sa_cx_jbuf_puts(sa_cx_jbuf *b, const char *s) {
+  while (*s) sa_cx_jbuf_put(b, (unsigned char)*s++);
+}
+static SA_UNUSED void sa_cx_jbuf_putn(sa_cx_jbuf *b, const char *s,
+                                      uint64_t n) {
+  for (uint64_t i = 0; i < n; i++) sa_cx_jbuf_put(b, (unsigned char)s[i]);
+}
+/* json_escape_append mirror, including the escape_unicode UTF-8
+   validation quirks (lead byte ranges without overlong checks,
+   continuation shape only). */
+static SA_UNUSED int sa_cx_json_escape(sa_cx_jbuf *b, const char *s,
+                                       uint64_t n, int escape_unicode) {
+  static const char hexd[] = "0123456789abcdef";
+  sa_cx_jbuf_put(b, '"');
+  uint64_t i = 0;
+  while (i < n) {
+    unsigned char c = (unsigned char)s[i];
+    if (c == 34) { sa_cx_jbuf_puts(b, "\\\""); i++; }
+    else if (c == 92) { sa_cx_jbuf_puts(b, "\\\\"); i++; }
+    else if (c == 10) { sa_cx_jbuf_puts(b, "\\n"); i++; }
+    else if (c == 13) { sa_cx_jbuf_puts(b, "\\r"); i++; }
+    else if (c == 9) { sa_cx_jbuf_puts(b, "\\t"); i++; }
+    else if (c == 8) { sa_cx_jbuf_puts(b, "\\b"); i++; }
+    else if (c == 12) { sa_cx_jbuf_puts(b, "\\f"); i++; }
+    else if (c < 32) {
+      sa_cx_jbuf_puts(b, "\\u00");
+      sa_cx_jbuf_put(b, hexd[(c >> 4) & 15]);
+      sa_cx_jbuf_put(b, hexd[c & 15]);
+      i++;
+    } else if (escape_unicode && c >= 128) {
+      int cp;
+      uint64_t adv;
+      if (c >= 240 && i + 3 < n) {
+        unsigned char c1 = (unsigned char)s[i + 1];
+        unsigned char c2 = (unsigned char)s[i + 2];
+        unsigned char c3 = (unsigned char)s[i + 3];
+        if ((c1 & 192) != 128 || (c2 & 192) != 128 ||
+            (c3 & 192) != 128)
+          return 0;
+        cp = ((c & 7) << 18) | ((c1 & 63) << 12) | ((c2 & 63) << 6) |
+             (c3 & 63);
+        adv = 4;
+      } else if (c >= 224 && i + 2 < n) {
+        unsigned char c1 = (unsigned char)s[i + 1];
+        unsigned char c2 = (unsigned char)s[i + 2];
+        if ((c1 & 192) != 128 || (c2 & 192) != 128) return 0;
+        cp = ((c & 15) << 12) | ((c1 & 63) << 6) | (c2 & 63);
+        adv = 3;
+      } else if (c >= 192 && i + 1 < n) {
+        unsigned char c1 = (unsigned char)s[i + 1];
+        if ((c1 & 192) != 128) return 0;
+        cp = ((c & 31) << 6) | (c1 & 63);
+        adv = 2;
+      } else return 0;
+      if (cp > 65535) {
+        int v = cp - 65536;
+        int hi = 55296 | (v >> 10);
+        int lo = 56320 | (v & 1023);
+        sa_cx_jbuf_puts(b, "\\u");
+        sa_cx_jbuf_put(b, hexd[(hi >> 12) & 15]);
+        sa_cx_jbuf_put(b, hexd[(hi >> 8) & 15]);
+        sa_cx_jbuf_put(b, hexd[(hi >> 4) & 15]);
+        sa_cx_jbuf_put(b, hexd[hi & 15]);
+        sa_cx_jbuf_puts(b, "\\u");
+        sa_cx_jbuf_put(b, hexd[(lo >> 12) & 15]);
+        sa_cx_jbuf_put(b, hexd[(lo >> 8) & 15]);
+        sa_cx_jbuf_put(b, hexd[(lo >> 4) & 15]);
+        sa_cx_jbuf_put(b, hexd[lo & 15]);
+      } else {
+        sa_cx_jbuf_puts(b, "\\u");
+        sa_cx_jbuf_put(b, hexd[(cp >> 12) & 15]);
+        sa_cx_jbuf_put(b, hexd[(cp >> 8) & 15]);
+        sa_cx_jbuf_put(b, hexd[(cp >> 4) & 15]);
+        sa_cx_jbuf_put(b, hexd[cp & 15]);
+      }
+      i += adv;
+    } else {
+      sa_cx_jbuf_put(b, c);
+      i++;
+    }
+  }
+  sa_cx_jbuf_put(b, '"');
+  return 1;
+}
+static SA_UNUSED int sa_cx_json_stringify(sa_cx_jbuf *b, int esc,
+                                          sa_cx_jval *v) {
+  char tmp[32];
+  switch (v->jk) {
+    case 0: sa_cx_jbuf_puts(b, "null"); return 1;
+    case 1: sa_cx_jbuf_puts(b, v->jb ? "true" : "false"); return 1;
+    case 2:
+      snprintf(tmp, sizeof tmp, "%lld", (long long)v->ji);
+      sa_cx_jbuf_puts(b, tmp);
+      return 1;
+    case 3: return sa_cx_json_f64_text(b, v->jf);
+    case 4: sa_cx_jbuf_putn(b, v->js, v->js_len); return 1;
+    case 5: return sa_cx_json_escape(b, v->js, v->js_len, esc);
+    case 6: {
+      sa_cx_jbuf_put(b, '[');
+      for (uint64_t i = 0; i < v->ja_n; i++) {
+        if (i) sa_cx_jbuf_put(b, ',');
+        if (!sa_cx_json_stringify(b, esc, v->ja[i])) return 0;
+      }
+      sa_cx_jbuf_put(b, ']');
+      return 1;
+    }
+    case 7: {
+      sa_cx_jbuf_put(b, '{');
+      for (uint64_t i = 0; i < v->jo_n; i++) {
+        if (i) sa_cx_jbuf_put(b, ',');
+        if (!sa_cx_json_escape(b, v->jo_keys[i], v->jo_key_lens[i],
+                               esc))
+          return 0;
+        sa_cx_jbuf_put(b, ':');
+        if (!sa_cx_json_stringify(b, esc, v->jo_vals[i])) return 0;
+      }
+      sa_cx_jbuf_put(b, '}');
+      return 1;
+    }
+    default: return 0;
+  }
+}
+/* ---- node family ---- */
+static SA_UNUSED uint64_t sa_cx_json_parse(void *p, int64_t len) {
+  uint64_t n;
+  char *data = sa_cx_json_bytes(p, len, &n);
+  if (!data) return 0;
+  sa_cx_jval *v = sa_cx_jparse_document((const unsigned char *)data, n);
+  free(data);
+  if (!v) return 0;
+  return sa_cx_json_new_node(v);
+}
+static SA_UNUSED uint32_t sa_cx_json_kind(uint64_t h) {
+  sa_cx_jval *v = sa_cx_json_find_node(h);
+  return v ? (uint32_t)v->jk : 4294967295U;
+}
+static SA_UNUSED int32_t sa_cx_json_object_get(uint64_t h, void *key,
+                                               int64_t klen,
+                                               void *out) {
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  sa_cx_jval *v = sa_cx_json_find_node(h);
+  if (!v || v->jk != 7) return 2;
+  uint64_t kn;
+  char *k = sa_cx_json_bytes(key, klen, &kn);
+  if (!k) return 1;
+  if (kn == 0) { free(k); return 1; }
+  int64_t at = sa_cx_json_assoc_at(v, k, kn);
+  free(k);
+  if (at < 0) return 3;
+  *(uint64_t *)out = sa_cx_json_new_node(v->jo_vals[at]);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_array_get(uint64_t h, int64_t idx,
+                                              void *out) {
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  sa_cx_jval *v = sa_cx_json_find_node(h);
+  if (!v || v->jk != 6) return 2;
+  if (idx < 0 || (uint64_t)idx >= v->ja_n) return 3;
+  *(uint64_t *)out = sa_cx_json_new_node(v->ja[idx]);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_object_key_at(uint64_t h,
+                                                  int64_t idx,
+                                                  void *out_ptr,
+                                                  void *out_len) {
+  if (!out_ptr || !out_len) return 1;
+  *(void **)out_ptr = 0;
+  *(uint64_t *)out_len = 0;
+  sa_cx_jval *v = sa_cx_json_find_node(h);
+  if (!v || v->jk != 7) return 2;
+  if (idx < 0 || (uint64_t)idx >= v->jo_n) return 3;
+  *(void **)out_ptr = v->jo_keys[idx];
+  *(uint64_t *)out_len = v->jo_key_lens[idx];
+  return 0;
+}
+/* shared object-child lookup for get_string/get_bool/get_i64/
+   get_f64: returns child or 0 with *code set.  The interpreter
+   get_bool/i64/f64 arms crash (uncaught Not_found) on an empty
+   key or unreadable key bytes; C returns 3 (missing) instead,
+   registered divergence.  get_string returns 1 there. */
+static SA_UNUSED sa_cx_jval *sa_cx_json_obj_child(uint64_t h, void *key,
+                                                  int64_t klen,
+                                                  int empty_code,
+                                                  int32_t *code) {
+  uint64_t kn;
+  char *k = sa_cx_json_bytes(key, klen, &kn);
+  if (!k || kn == 0) {
+    free(k);
+    *code = empty_code;
+    return 0;
+  }
+  sa_cx_jval *v = sa_cx_json_find_node(h);
+  if (!v || v->jk != 7) {
+    free(k);
+    *code = 2;
+    return 0;
+  }
+  int64_t at = sa_cx_json_assoc_at(v, k, kn);
+  free(k);
+  if (at < 0) {
+    *code = 3;
+    return 0;
+  }
+  return v->jo_vals[at];
+}
+static SA_UNUSED int32_t sa_cx_json_object_get_string(
+    uint64_t h, void *key, int64_t klen, void *out_ptr,
+    void *out_len) {
+  if (!out_ptr || !out_len) return 1;
+  *(void **)out_ptr = 0;
+  *(uint64_t *)out_len = 0;
+  int32_t code;
+  sa_cx_jval *child = sa_cx_json_obj_child(h, key, klen, 1, &code);
+  if (!child) return code;
+  if (child->jk != 5 && child->jk != 4) return 1;
+  *(void **)out_ptr = child->js;
+  *(uint64_t *)out_len = child->js_len;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_get_bool(int is_obj, uint64_t h,
+                                             void *key, int64_t klen,
+                                             void *out) {
+  if (!out) return 1;
+  *(uint8_t *)out = 0;
+  sa_cx_jval *child;
+  if (is_obj) {
+    int32_t code;
+    child = sa_cx_json_obj_child(h, key, klen, 3, &code);
+    if (!child) return code;
+  } else {
+    child = sa_cx_json_find_node(h);
+    if (!child) return 2;
+  }
+  if (child->jk != 1) return 1;
+  *(uint8_t *)out = child->jb ? 1 : 0;
+  return 0;
+}
+static SA_UNUSED int sa_cx_json_conv_i64(sa_cx_jval *c, int64_t *out) {
+  if (c->jk == 2) { *out = c->ji; return 1; }
+  if (c->jk == 3) {
+    double f = c->jf;
+    uint64_t bits;
+    memcpy(&bits, &f, sizeof bits);
+    if ((bits & 0x7fffffffffffffffULL) >= 0x7ff0000000000000ULL)
+      return 0;
+    /* Float.round f = f, spelled without libm for |f| < 2^63;
+       at exactly 2^63 the interpreter check passes (the literal
+       9223372036854775807.0 rounds to 2^63) and Int64.of_float
+       wraps to INT64_MIN, mirrored explicitly */
+    if (f == 9223372036854775808.0) {
+      *out = (int64_t)0x8000000000000000ULL;
+      return 1;
+    }
+    if (f > 9223372036854775808.0 || f < -9223372036854775808.0)
+      return 0;
+    int64_t iv = (int64_t)f;
+    if ((double)iv != f) return 0;
+    *out = iv;
+    return 1;
+  }
+  if (c->jk == 4) {
+    /* OCaml Int64.of_string: optional sign, 0x/0o/0b, underscores */
+    char *tmp = sa_cx_json_dup(c->js, c->js_len);
+    int64_t v;
+    int ok = 0;
+    /* reuse the 63-bit ocaml_int shape but at 64-bit range */
+    {
+      const char *s = tmp;
+      uint64_t n = c->js_len, i = 0;
+      int neg = 0;
+      if (i < n && (s[i] == '+' || s[i] == '-')) {
+        neg = s[i] == '-';
+        i++;
+      }
+      int base = 10;
+      if (i + 1 < n && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) {
+        base = 16; i += 2;
+      } else if (i + 1 < n && s[i] == '0' && (s[i + 1] == 'o' || s[i + 1] == 'O')) {
+        base = 8; i += 2;
+      } else if (i + 1 < n && s[i] == '0' && (s[i + 1] == 'b' || s[i + 1] == 'B')) {
+        base = 2; i += 2;
+      }
+      uint64_t acc = 0;
+      int digits = 0;
+      ok = 1;
+      for (; i < n; i++) {
+        char ch = s[i];
+        if (ch == '_') {
+          if (!digits) { ok = 0; break; }
+          continue;
+        }
+        int d;
+        if (ch >= '0' && ch <= '9') d = ch - '0';
+        else if (ch >= 'a' && ch <= 'f') d = ch - 'a' + 10;
+        else if (ch >= 'A' && ch <= 'F') d = ch - 'A' + 10;
+        else { ok = 0; break; }
+        if (d >= base) { ok = 0; break; }
+        if (acc > (0xFFFFFFFFFFFFFFFFULL - (uint64_t)d) / (uint64_t)base) {
+          ok = 0; break;
+        }
+        acc = acc * (uint64_t)base + (uint64_t)d;
+        digits++;
+      }
+      if (!digits) ok = 0;
+      uint64_t limit = neg ? 0x8000000000000000ULL
+                           : 0x7fffffffffffffffULL;
+      if (acc > limit) ok = 0;
+      v = neg ? (int64_t)(0 - acc) : (int64_t)acc;
+    }
+    free(tmp);
+    if (!ok) return 0;
+    *out = v;
+    return 1;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_get_i64(int is_obj, uint64_t h,
+                                            void *key, int64_t klen,
+                                            void *out) {
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  sa_cx_jval *child;
+  if (is_obj) {
+    int32_t code;
+    child = sa_cx_json_obj_child(h, key, klen, 3, &code);
+    if (!child) return code;
+  } else {
+    child = sa_cx_json_find_node(h);
+    if (!child) return 2;
+  }
+  int64_t iv;
+  if (!sa_cx_json_conv_i64(child, &iv)) return 1;
+  *(int64_t *)out = iv;
+  return 0;
+}
+static SA_UNUSED int sa_cx_json_conv_f64(sa_cx_jval *c, double *out) {
+  if (c->jk == 2) { *out = (double)c->ji; return 1; }
+  if (c->jk == 3) {
+    uint64_t bits;
+    memcpy(&bits, &c->jf, sizeof bits);
+    if ((bits & 0x7fffffffffffffffULL) >= 0x7ff0000000000000ULL)
+      return 0;
+    *out = c->jf;
+    return 1;
+  }
+  if (c->jk == 4) {
+    char *tmp = sa_cx_json_dup(c->js, c->js_len);
+    char *end = 0;
+    double f = strtod(tmp, &end);
+    int ok = end && *end == 0 && end != tmp;
+    free(tmp);
+    if (!ok) return 0;
+    uint64_t bits;
+    memcpy(&bits, &f, sizeof bits);
+    if ((bits & 0x7fffffffffffffffULL) >= 0x7ff0000000000000ULL)
+      return 0;
+    *out = f;
+    return 1;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_get_f64(int is_obj, uint64_t h,
+                                            void *key, int64_t klen,
+                                            void *out) {
+  if (!out) return 1;
+  *(double *)out = 0.0;
+  sa_cx_jval *child;
+  if (is_obj) {
+    int32_t code;
+    child = sa_cx_json_obj_child(h, key, klen, 3, &code);
+    if (!child) return code;
+  } else {
+    child = sa_cx_json_find_node(h);
+    if (!child) return 2;
+  }
+  double f;
+  if (!sa_cx_json_conv_f64(child, &f)) return 1;
+  *(double *)out = f;
+  return 0;
+}
+/* set/push child builders: kind selects the value form; returns
+   0 with *code set on failure (1 bad bytes, 2 bad child node) */
+static SA_UNUSED sa_cx_jval *sa_cx_json_make_child(int kind, void *data,
+                                                   int64_t dlen,
+                                                   int64_t iv, double fv,
+                                                   uint64_t child_h,
+                                                   int32_t *code) {
+  sa_cx_jval *v;
+  switch (kind) {
+    case 5: {
+      uint64_t n;
+      char *s = sa_cx_json_bytes(data, dlen, &n);
+      if (!s) { *code = 1; return 0; }
+      v = sa_cx_jnew(5);
+      v->js = s;
+      v->js_len = n;
+      return v;
+    }
+    case 2: v = sa_cx_jnew(2); v->ji = iv; return v;
+    case 3: v = sa_cx_jnew(3); v->jf = fv; return v;
+    case 1: v = sa_cx_jnew(1); v->jb = iv != 0; return v;
+    case 0: return sa_cx_jnew(0);
+    default: {
+      sa_cx_jval *cv = sa_cx_json_find_node(child_h);
+      if (!cv) { *code = 2; return 0; }
+      return sa_cx_json_clone(cv);
+    }
+  }
+}
+static SA_UNUSED int32_t sa_cx_json_object_set(int kind, uint64_t h,
+                                               void *key, int64_t klen,
+                                               void *data, int64_t dlen,
+                                               int64_t iv, double fv,
+                                               uint64_t child_h) {
+  uint64_t kn;
+  char *k = sa_cx_json_bytes(key, klen, &kn);
+  if (!k || kn == 0) { free(k); return 1; }
+  sa_cx_jval *root = sa_cx_json_find_node(h);
+  if (!root || root->jk != 7) { free(k); return 2; }
+  int32_t code;
+  sa_cx_jval *child =
+      sa_cx_json_make_child(kind, data, dlen, iv, fv, child_h, &code);
+  if (!child) { free(k); return code; }
+  int64_t at = sa_cx_json_assoc_at(root, k, kn);
+  if (at >= 0) {
+    root->jo_vals[at] = child;
+    free(k);
+  } else {
+    root->jo_keys = realloc(root->jo_keys,
+        (root->jo_n + 1) * sizeof(char *));
+    root->jo_key_lens = realloc(root->jo_key_lens,
+        (root->jo_n + 1) * sizeof(uint64_t));
+    root->jo_vals = realloc(root->jo_vals,
+        (root->jo_n + 1) * sizeof(sa_cx_jval *));
+    root->jo_keys[root->jo_n] = k;
+    root->jo_key_lens[root->jo_n] = kn;
+    root->jo_vals[root->jo_n] = child;
+    root->jo_n++;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_object_remove(uint64_t h, void *key,
+                                                  int64_t klen) {
+  uint64_t kn;
+  char *k = sa_cx_json_bytes(key, klen, &kn);
+  if (!k || kn == 0) { free(k); return 1; }
+  sa_cx_jval *root = sa_cx_json_find_node(h);
+  if (!root || root->jk != 7) { free(k); return 2; }
+  int64_t at = sa_cx_json_assoc_at(root, k, kn);
+  free(k);
+  if (at < 0) return 3;
+  for (uint64_t i = (uint64_t)at + 1; i < root->jo_n; i++) {
+    root->jo_keys[i - 1] = root->jo_keys[i];
+    root->jo_key_lens[i - 1] = root->jo_key_lens[i];
+    root->jo_vals[i - 1] = root->jo_vals[i];
+  }
+  root->jo_n--;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_array_push(int kind, uint64_t h,
+                                               void *data, int64_t dlen,
+                                               int64_t iv, double fv,
+                                               uint64_t child_h) {
+  sa_cx_jval *root = sa_cx_json_find_node(h);
+  if (!root || root->jk != 6) return 2;
+  int32_t code;
+  sa_cx_jval *child =
+      sa_cx_json_make_child(kind, data, dlen, iv, fv, child_h, &code);
+  if (!child) return code;
+  root->ja = realloc(root->ja, (root->ja_n + 1) * sizeof(sa_cx_jval *));
+  root->ja[root->ja_n++] = child;
+  return 0;
+}
+static SA_UNUSED void *sa_cx_json_string_ptr(uint64_t h) {
+  sa_cx_jval *v = sa_cx_json_find_node(h);
+  if (!v || (v->jk != 5 && v->jk != 4)) return 0;
+  return v->js;
+}
+static SA_UNUSED uint64_t sa_cx_json_string_len(uint64_t h) {
+  sa_cx_jval *v = sa_cx_json_find_node(h);
+  if (!v || (v->jk != 5 && v->jk != 4)) return 0;
+  return v->js_len;
+}
+static SA_UNUSED int32_t sa_cx_json_value_count(uint64_t h, void *out) {
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  sa_cx_jval *v = sa_cx_json_find_node(h);
+  if (!v) return 2;
+  if (v->jk == 6) { *(uint64_t *)out = v->ja_n; return 0; }
+  if (v->jk == 7) { *(uint64_t *)out = v->jo_n; return 0; }
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_json_free_node(uint64_t h) {
+  if ((int64_t)h < 0) return 2;
+  for (uint64_t i = 0; i < sa_cx_json_nodes_n; i++)
+    if (sa_cx_json_nodes[i].h == h && sa_cx_json_nodes[i].alive) {
+      sa_cx_json_nodes[i].alive = 0;
+      return 0;
+    }
+  return 2;
+}
+static SA_UNUSED int32_t sa_cx_json_stringify_node(uint64_t h,
+                                                   void *out) {
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  sa_cx_jval *v = sa_cx_json_find_node(h);
+  if (!v) return 2;
+  sa_cx_jbuf b;
+  b.buf = 0; b.len = 0; b.cap = 0;
+  if (!sa_cx_json_stringify(&b, 0, v)) {
+    free(b.buf);
+    return 1;
+  }
+  *(uint64_t *)out = sa_cx_json_new_buf(b.buf ? b.buf : "", b.len);
+  free(b.buf);
+  return 0;
+}
+static SA_UNUSED void *sa_cx_json_buffer_data(uint64_t h) {
+  sa_cx_json_buf_ent *e = sa_cx_json_find_buf(h);
+  return e ? (void *)e->data : (void *)0;
+}
+static SA_UNUSED uint64_t sa_cx_json_buffer_len(uint64_t h) {
+  sa_cx_json_buf_ent *e = sa_cx_json_find_buf(h);
+  return e ? e->len : 0;
+}
+static SA_UNUSED int32_t sa_cx_json_buffer_free(uint64_t h) {
+  sa_cx_json_buf_ent *e = sa_cx_json_find_buf(h);
+  if (!e) return 2;
+  e->alive = 0;
+  return 0;
+}
+/* ---- writer family ---- */
+static SA_UNUSED const char *sa_cx_json_indent_unit(int ws) {
+  switch (ws) {
+    case 1: return " ";
+    case 2: return "  ";
+    case 3: return "   ";
+    case 4: return "    ";
+    case 5: return "        ";
+    case 6: return "\t";
+    default: return "";
+  }
+}
+static SA_UNUSED void sa_cx_jw_indent(sa_cx_jwriter *w, uint64_t depth) {
+  const char *unit = sa_cx_json_indent_unit(w->ws);
+  for (uint64_t i = 0; i < depth; i++) sa_cx_jbuf_puts(&w->buf, unit);
+}
+static SA_UNUSED int sa_cx_jw_sep(sa_cx_jwriter *w) {
+  if (w->stack_n == 0) return 1;
+  if (w->stack[w->stack_n - 1] == 7 && w->pending) {
+    w->pending = 0;
+    return 0;
+  }
+  uint64_t count = w->counts[w->stack_n - 1];
+  if (count > 0) sa_cx_jbuf_put(&w->buf, ',');
+  if (w->ws != 0) {
+    sa_cx_jbuf_put(&w->buf, '\n');
+    sa_cx_jw_indent(w, w->stack_n);
+  }
+  return 1;
+}
+static SA_UNUSED void sa_cx_jw_after_value(sa_cx_jwriter *w,
+                                           int consumed) {
+  w->started = 1;
+  if (w->stack_n == 0) w->complete = 1;
+  else if (consumed) w->counts[w->stack_n - 1]++;
+}
+static SA_UNUSED int sa_cx_jw_string_text(sa_cx_jwriter *w,
+                                          const char *data, uint64_t n,
+                                          sa_cx_jbuf *out) {
+  if (w->str_arr) {
+    char tmp[16];
+    sa_cx_jbuf_put(out, '[');
+    for (uint64_t i = 0; i < n; i++) {
+      if (i) sa_cx_jbuf_put(out, ',');
+      snprintf(tmp, sizeof tmp, "%d", (unsigned char)data[i]);
+      sa_cx_jbuf_puts(out, tmp);
+    }
+    sa_cx_jbuf_put(out, ']');
+    return 1;
+  }
+  return sa_cx_json_escape(out, data, n, w->esc_unicode);
+}
+static SA_UNUSED int sa_cx_jw_f64_text(sa_cx_jwriter *w, double v,
+                                       sa_cx_jbuf *out) {
+  if (sa_cx_json_f64_text(out, v)) return 1;
+  if (!w->nonportable) return 0;
+  uint64_t bits;
+  memcpy(&bits, &v, sizeof bits);
+  const char *word =
+      (bits & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL ? "nan"
+      : (bits >> 63) ? "-inf" : "inf";
+  return sa_cx_json_escape(out, word, strlen(word), 0);
+}
+static SA_UNUSED int sa_cx_json_stringify_pretty(sa_cx_jwriter *w,
+                                                  sa_cx_jbuf *b,
+                                                  sa_cx_jval *v,
+                                                  uint64_t depth) {
+  char tmp[32];
+  switch (v->jk) {
+    case 0: sa_cx_jbuf_puts(b, "null"); return 1;
+    case 1: sa_cx_jbuf_puts(b, v->jb ? "true" : "false"); return 1;
+    case 2:
+      snprintf(tmp, sizeof tmp, "%lld", (long long)v->ji);
+      sa_cx_jbuf_puts(b, tmp);
+      return 1;
+    case 3: return sa_cx_jw_f64_text(w, v->jf, b);
+    case 4: sa_cx_jbuf_putn(b, v->js, v->js_len); return 1;
+    case 5: return sa_cx_json_escape(b, v->js, v->js_len,
+                                     w->esc_unicode);
+    case 6: {
+      sa_cx_jbuf_put(b, '[');
+      for (uint64_t i = 0; i < v->ja_n; i++) {
+        if (w->ws != 0) {
+          if (i) sa_cx_jbuf_put(b, ',');
+          sa_cx_jbuf_put(b, '\n');
+          const char *unit = sa_cx_json_indent_unit(w->ws);
+          for (uint64_t d = 0; d < depth + 1; d++)
+            sa_cx_jbuf_puts(b, unit);
+        } else if (i) sa_cx_jbuf_put(b, ',');
+        if (!sa_cx_json_stringify_pretty(w, b, v->ja[i], depth + 1))
+          return 0;
+      }
+      if (w->ws != 0 && v->ja_n) {
+        sa_cx_jbuf_put(b, '\n');
+        const char *unit = sa_cx_json_indent_unit(w->ws);
+        for (uint64_t d = 0; d < depth; d++) sa_cx_jbuf_puts(b, unit);
+      }
+      sa_cx_jbuf_put(b, ']');
+      return 1;
+    }
+    case 7: {
+      sa_cx_jbuf_put(b, '{');
+      for (uint64_t i = 0; i < v->jo_n; i++) {
+        if (w->ws != 0) {
+          if (i) sa_cx_jbuf_put(b, ',');
+          sa_cx_jbuf_put(b, '\n');
+          const char *unit = sa_cx_json_indent_unit(w->ws);
+          for (uint64_t d = 0; d < depth + 1; d++)
+            sa_cx_jbuf_puts(b, unit);
+        } else if (i) sa_cx_jbuf_put(b, ',');
+        if (!sa_cx_json_escape(b, v->jo_keys[i], v->jo_key_lens[i],
+                               w->esc_unicode))
+          return 0;
+        sa_cx_jbuf_puts(b, w->ws != 0 ? ": " : ":");
+        if (!sa_cx_json_stringify_pretty(w, b, v->jo_vals[i],
+                                         depth + 1))
+          return 0;
+      }
+      if (w->ws != 0 && v->jo_n) {
+        sa_cx_jbuf_put(b, '\n');
+        const char *unit = sa_cx_json_indent_unit(w->ws);
+        for (uint64_t d = 0; d < depth; d++) sa_cx_jbuf_puts(b, unit);
+      }
+      sa_cx_jbuf_put(b, '}');
+      return 1;
+    }
+    default: return 0;
+  }
+}
+static SA_UNUSED int sa_cx_jw_object_field(sa_cx_jwriter *w,
+                                           const char *key,
+                                           uint64_t klen) {
+  if (w->stack_n == 0 || w->stack[w->stack_n - 1] != 7) return 0;
+  /* the interpreter appends separator/indent before validating
+     the key text, so a bad key leaves partial output */
+  if (w->counts[w->stack_n - 1] > 0) sa_cx_jbuf_put(&w->buf, ',');
+  if (w->ws != 0) {
+    sa_cx_jbuf_put(&w->buf, '\n');
+    sa_cx_jw_indent(w, w->stack_n);
+  }
+  sa_cx_jbuf qt;
+  qt.buf = 0; qt.len = 0; qt.cap = 0;
+  if (!sa_cx_jw_string_text(w, key, klen, &qt)) {
+    free(qt.buf);
+    return 0;
+  }
+  sa_cx_jbuf_putn(&w->buf, qt.buf ? qt.buf : "", qt.len);
+  free(qt.buf);
+  sa_cx_jbuf_puts(&w->buf, w->ws != 0 ? ": " : ":");
+  w->pending = 1;
+  w->counts[w->stack_n - 1]++;
+  return 1;
+}
+static SA_UNUSED uint64_t sa_cx_jw_finish_internal(sa_cx_jwriter *w,
+                                                   int *ok) {
+  if (w->result != 0) {
+    *ok = 1;
+    return w->result;
+  }
+  if (!w->started || !w->complete || w->stack_n != 0) {
+    *ok = 0;
+    return 0;
+  }
+  uint64_t h = sa_cx_json_new_buf(w->buf.buf ? w->buf.buf : "",
+                                  w->buf.len);
+  w->result = h;
+  *ok = 1;
+  return h;
+}
+static SA_UNUSED sa_cx_jwriter *sa_cx_json_writer_of(uint64_t h) {
+  sa_cx_jwriter *w = sa_cx_json_find_writer(h);
+  if (!w || w->result != 0) return 0;
+  return w;
+}
+static SA_UNUSED int32_t sa_cx_json_writer_new(int64_t ws, int64_t str_arr,
+                                               int64_t esc,
+                                               int64_t nonport,
+                                               void *out) {
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  if (ws < 0 || ws > 6) return 1;
+  sa_cx_jwriter *w = calloc(1, sizeof(sa_cx_jwriter));
+  w->ws = (int)ws;
+  w->str_arr = str_arr != 0;
+  w->esc_unicode = esc != 0;
+  w->nonportable = nonport != 0;
+  sa_cx_json_writers = realloc(sa_cx_json_writers,
+      (sa_cx_json_writers_n + 1) * sizeof(sa_cx_json_writer_ent));
+  uint64_t h = sa_fs_alloc();
+  sa_cx_json_writers[sa_cx_json_writers_n].h = h;
+  sa_cx_json_writers[sa_cx_json_writers_n].w = w;
+  sa_cx_json_writers[sa_cx_json_writers_n].alive = 1;
+  sa_cx_json_writers_n++;
+  *(uint64_t *)out = h;
+  return 0;
+}
+/* write-kind: 0 begin_object, 1 begin_array, 2 bool, 3 i64,
+   4 f64, 5 string, 6 null, 7 node */
+static SA_UNUSED int32_t sa_cx_json_writer_write(int kind, uint64_t h,
+                                                 int64_t iv, double fv,
+                                                 void *data, int64_t dlen,
+                                                 uint64_t node_h) {
+  sa_cx_jwriter *w = sa_cx_json_writer_of(h);
+  if (!w) return 2;
+  if (w->complete && w->stack_n == 0) return 1;
+  if (kind == 0 || kind == 1) {
+    int has_parent = w->stack_n != 0;
+    int consumed = sa_cx_jw_sep(w);
+    sa_cx_jbuf_put(&w->buf, kind == 0 ? '{' : '[');
+    w->stack = realloc(w->stack, (w->stack_n + 1) * sizeof(int));
+    w->counts = realloc(w->counts, (w->stack_n + 1) * sizeof(uint64_t));
+    w->stack[w->stack_n] = kind == 0 ? 7 : 6;
+    w->counts[w->stack_n] = 0;
+    w->stack_n++;
+    w->started = 1;
+    w->complete = 0;
+    if (has_parent && consumed && w->stack_n >= 2)
+      w->counts[w->stack_n - 2]++;
+    return 0;
+  }
+  sa_cx_jbuf text;
+  text.buf = 0; text.len = 0; text.cap = 0;
+  int ok = 1;
+  char tmp[32];
+  switch (kind) {
+    case 2: sa_cx_jbuf_puts(&text, iv != 0 ? "true" : "false"); break;
+    case 3:
+      snprintf(tmp, sizeof tmp, "%lld", (long long)iv);
+      sa_cx_jbuf_puts(&text, tmp);
+      break;
+    case 4: ok = sa_cx_jw_f64_text(w, fv, &text); break;
+    case 6: sa_cx_jbuf_puts(&text, "null"); break;
+    case 5: {
+      uint64_t n;
+      char *s = sa_cx_json_bytes(data, dlen, &n);
+      if (!s) ok = 0;
+      else {
+        ok = sa_cx_jw_string_text(w, s, n, &text);
+        free(s);
+      }
+      break;
+    }
+    default: {
+      sa_cx_jval *v = sa_cx_json_find_node(node_h);
+      if (!v) ok = 0;
+      else ok = sa_cx_json_stringify_pretty(w, &text, v, w->stack_n);
+      break;
+    }
+  }
+  if (!ok) {
+    free(text.buf);
+    return 1;
+  }
+  int consumed = sa_cx_jw_sep(w);
+  sa_cx_jbuf_putn(&w->buf, text.buf ? text.buf : "", text.len);
+  free(text.buf);
+  sa_cx_jw_after_value(w, consumed);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_writer_end(int want, uint64_t h) {
+  sa_cx_jwriter *w = sa_cx_json_writer_of(h);
+  if (!w) return 2;
+  if (w->stack_n == 0) return 1;
+  if (w->stack[w->stack_n - 1] != want) return 1;
+  uint64_t count = w->counts[w->stack_n - 1];
+  w->stack_n--;
+  if (w->ws != 0 && count > 0) {
+    sa_cx_jbuf_put(&w->buf, '\n');
+    sa_cx_jw_indent(w, w->stack_n);
+  }
+  sa_cx_jbuf_put(&w->buf, want == 7 ? '}' : ']');
+  if (w->stack_n == 0) w->complete = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_writer_object_field(
+    uint64_t h, void *key, int64_t klen) {
+  sa_cx_jwriter *w = sa_cx_json_writer_of(h);
+  if (!w) return 2;
+  if (w->complete && w->stack_n == 0) return 1;
+  uint64_t kn;
+  char *k = sa_cx_json_bytes(key, klen, &kn);
+  if (!k) return 1;
+  int ok = sa_cx_jw_object_field(w, k, kn);
+  free(k);
+  return ok ? 0 : 1;
+}
+/* field-kind: 5 string, 1 bool, 2 i64, 3 f64, 0 null, 7 node */
+static SA_UNUSED int32_t sa_cx_json_writer_field(int kind, uint64_t h,
+                                                 void *key, int64_t klen,
+                                                 void *data, int64_t dlen,
+                                                 int64_t iv, double fv,
+                                                 uint64_t node_h) {
+  sa_cx_jwriter *w = sa_cx_json_writer_of(h);
+  if (!w) return 2;
+  if (w->complete && w->stack_n == 0) return 1;
+  uint64_t kn;
+  char *k = sa_cx_json_bytes(key, klen, &kn);
+  if (!k) return 1;
+  sa_cx_jbuf text;
+  text.buf = 0; text.len = 0; text.cap = 0;
+  int ok = 1;
+  char tmp[32];
+  switch (kind) {
+    case 5: {
+      uint64_t n;
+      char *s = sa_cx_json_bytes(data, dlen, &n);
+      if (!s) ok = 0;
+      else {
+        ok = sa_cx_jw_string_text(w, s, n, &text);
+        free(s);
+      }
+      break;
+    }
+    case 1: sa_cx_jbuf_puts(&text, iv != 0 ? "true" : "false"); break;
+    case 2:
+      snprintf(tmp, sizeof tmp, "%lld", (long long)iv);
+      sa_cx_jbuf_puts(&text, tmp);
+      break;
+    case 3: ok = sa_cx_jw_f64_text(w, fv, &text); break;
+    case 0: sa_cx_jbuf_puts(&text, "null"); break;
+    default: {
+      sa_cx_jval *v = sa_cx_json_find_node(node_h);
+      if (!v) ok = 0;
+      else ok = sa_cx_json_stringify_pretty(w, &text, v, w->stack_n);
+      break;
+    }
+  }
+  if (!ok) {
+    free(text.buf);
+    free(k);
+    return 1;
+  }
+  if (!sa_cx_jw_object_field(w, k, kn)) {
+    free(text.buf);
+    free(k);
+    return 1;
+  }
+  free(k);
+  sa_cx_jbuf_putn(&w->buf, text.buf ? text.buf : "", text.len);
+  free(text.buf);
+  w->pending = 0;
+  w->started = 1;
+  if (w->stack_n == 0) w->complete = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_writer_finish(uint64_t h, void *out) {
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  sa_cx_jwriter *w = sa_cx_json_find_writer(h);
+  if (!w) return 2;
+  int ok;
+  uint64_t bh = sa_cx_jw_finish_internal(w, &ok);
+  if (!ok) return 1;
+  *(uint64_t *)out = bh;
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_json_writer_finish_buffer(uint64_t h) {
+  sa_cx_jwriter *w = sa_cx_json_find_writer(h);
+  if (!w) return 0;
+  int ok;
+  uint64_t bh = sa_cx_jw_finish_internal(w, &ok);
+  return ok ? bh : 0;
+}
+static SA_UNUSED int32_t sa_cx_json_writer_free(uint64_t h) {
+  if ((int64_t)h < 0) return 2;
+  for (uint64_t i = 0; i < sa_cx_json_writers_n; i++)
+    if (sa_cx_json_writers[i].h == h && sa_cx_json_writers[i].alive) {
+      sa_cx_json_writers[i].alive = 0;
+      return 0;
+    }
+  return 2;
+}
+/* ---- stream/scanner family ---- */
+/* scan token: status 0 ok, 1 partial, 2 invalid; slice malloc'd
+   when has_slice.  Kinds: 0 {, 1 }, 2 [, 3 ], 4 true, 5 false,
+   6 null, 7 number, 9 string, 15 EOF. */
+static SA_UNUSED int sa_cx_json_scan_string(const char *text, uint64_t n,
+                                            uint64_t start,
+                                            char **out, uint64_t *out_len,
+                                            uint64_t *endpos) {
+  /* returns 0 ok, 1 partial (End_of_file), 2 invalid */
+  uint64_t i = start + 1;
+  sa_cx_jbuf b;
+  b.buf = 0; b.len = 0; b.cap = 0;
+  for (;;) {
+    if (i >= n) { free(b.buf); return 1; }
+    unsigned char c = (unsigned char)text[i];
+    if (c == '"') {
+      i++;
+      *out = b.buf ? b.buf : sa_cx_json_dup("", 0);
+      *out_len = b.len;
+      *endpos = i;
+      return 0;
+    }
+    if (c == '\\') {
+      i++;
+      if (i >= n) { free(b.buf); return 1; }
+      char e = text[i];
+      i++;
+      switch (e) {
+        case '"': sa_cx_jbuf_put(&b, '"'); break;
+        case '\\': sa_cx_jbuf_put(&b, '\\'); break;
+        case '/': sa_cx_jbuf_put(&b, '/'); break;
+        case 'b': sa_cx_jbuf_put(&b, '\b'); break;
+        case 'f': sa_cx_jbuf_put(&b, '\f'); break;
+        case 'n': sa_cx_jbuf_put(&b, '\n'); break;
+        case 'r': sa_cx_jbuf_put(&b, '\r'); break;
+        case 't': sa_cx_jbuf_put(&b, '\t'); break;
+        case 'u': {
+          if (i + 4 > n) { free(b.buf); return 1; }
+          int cp = 0;
+          for (int k = 0; k < 4; k++) {
+            int hv = sa_cx_jhexval((unsigned char)text[i]);
+            if (hv < 0) { free(b.buf); return 2; }
+            cp = cp * 16 + hv;
+            i++;
+          }
+          if (cp >= 55296 && cp <= 56319) {
+            if (i + 1 < n && text[i] == '\\' && text[i + 1] == 'u') {
+              i += 2;
+              if (i + 4 > n) { free(b.buf); return 1; }
+              int lo = 0;
+              for (int k = 0; k < 4; k++) {
+                int hv = sa_cx_jhexval((unsigned char)text[i]);
+                if (hv < 0) { free(b.buf); return 2; }
+                lo = lo * 16 + hv;
+                i++;
+              }
+              if (lo < 56320 || lo > 57343) {
+                free(b.buf);
+                return 2;
+              }
+              sa_cx_jbuf_utf8(&b, 65536 + ((cp - 55296) << 10) +
+                                      (lo - 56320));
+            } else {
+              free(b.buf);
+              return 2;
+            }
+          } else if (cp >= 56320 && cp <= 57343) {
+            free(b.buf);
+            return 2;
+          } else sa_cx_jbuf_utf8(&b, cp);
+          break;
+        }
+        default: free(b.buf); return 2;
+      }
+    } else if (c < 32) {
+      free(b.buf);
+      return 2;
+    } else {
+      sa_cx_jbuf_put(&b, c);
+      i++;
+    }
+  }
+}
+static SA_UNUSED int sa_cx_json_scan_number(const char *text, uint64_t n,
+                                            uint64_t start,
+                                            uint64_t *endpos) {
+  uint64_t i = start;
+  if (i < n && text[i] == '-') i++;
+  if (i >= n) return 1;
+  if (text[i] < '0' || text[i] > '9') return 2;
+  if (text[i] == '0') i++;
+  else while (i < n && text[i] >= '0' && text[i] <= '9') i++;
+  if (i < n && text[i] == '.') {
+    i++;
+    if (i >= n) return 1;
+    if (text[i] < '0' || text[i] > '9') return 2;
+    while (i < n && text[i] >= '0' && text[i] <= '9') i++;
+  }
+  if (i < n && (text[i] == 'e' || text[i] == 'E')) {
+    i++;
+    if (i < n && (text[i] == '+' || text[i] == '-')) i++;
+    if (i >= n) return 1;
+    if (text[i] < '0' || text[i] > '9') return 2;
+    while (i < n && text[i] >= '0' && text[i] <= '9') i++;
+  }
+  *endpos = i;
+  return 0;
+}
+static SA_UNUSED int sa_cx_json_scan_token(const char *text, uint64_t n,
+                                           uint64_t start, int ended,
+                                           int64_t *kind, char **slice,
+                                           uint64_t *slice_len,
+                                           int *has_slice,
+                                           uint64_t *newpos) {
+  uint64_t i = start;
+  *slice = 0;
+  *slice_len = 0;
+  *has_slice = 0;
+  while (i < n && (text[i] == ' ' || text[i] == '\t' ||
+                   text[i] == '\n' || text[i] == '\r' ||
+                   text[i] == ',' || text[i] == ':'))
+    i++;
+  if (i >= n) {
+    if (ended) {
+      *kind = 15;
+      *newpos = n;
+      return 0;
+    }
+    *kind = 100;
+    *newpos = n;
+    return 1;
+  }
+  char c = text[i];
+  if (c == '{') { *kind = 0; *newpos = i + 1; return 0; }
+  if (c == '}') { *kind = 1; *newpos = i + 1; return 0; }
+  if (c == '[') { *kind = 2; *newpos = i + 1; return 0; }
+  if (c == ']') { *kind = 3; *newpos = i + 1; return 0; }
+  if (c == 't' || c == 'f' || c == 'n') {
+    const char *word = c == 't' ? "true" : c == 'f' ? "false" : "null";
+    uint64_t wl = strlen(word);
+    if (i + wl > n) {
+      if (ended) { *kind = -1; *newpos = i; return 2; }
+      *kind = 100;
+      *newpos = i;
+      return 1;
+    }
+    if (memcmp(text + i, word, (size_t)wl) == 0) {
+      *kind = c == 't' ? 4 : c == 'f' ? 5 : 6;
+      *newpos = i + wl;
+      return 0;
+    }
+    *kind = -1;
+    *newpos = i;
+    return 2;
+  }
+  if (c == '"') {
+    uint64_t endpos;
+    int st = sa_cx_json_scan_string(text, n, i, slice, slice_len,
+                                    &endpos);
+    if (st == 1) {
+      if (ended) { *kind = -1; *newpos = i; return 2; }
+      *kind = 100;
+      *newpos = i;
+      return 1;
+    }
+    if (st == 2) { *kind = -1; *newpos = i; return 2; }
+    *kind = 9;
+    *has_slice = 1;
+    *newpos = endpos;
+    return 0;
+  }
+  if (c == '-' || (c >= '0' && c <= '9')) {
+    uint64_t endpos;
+    int st = sa_cx_json_scan_number(text, n, i, &endpos);
+    if (st == 1) {
+      if (ended) { *kind = -1; *newpos = i; return 2; }
+      *kind = 100;
+      *newpos = i;
+      return 1;
+    }
+    if (st == 2) { *kind = -1; *newpos = i; return 2; }
+    if (endpos >= n && !ended) {
+      *kind = 100;
+      *newpos = endpos;
+      return 1;
+    }
+    *kind = 7;
+    *slice = sa_cx_json_dup(text + i, endpos - i);
+    *slice_len = endpos - i;
+    *has_slice = 1;
+    *newpos = endpos;
+    return 0;
+  }
+  *kind = -1;
+  *newpos = i;
+  return 2;
+}
+static SA_UNUSED uint64_t sa_cx_json_stream_new(void *p, int64_t len) {
+  if (len > 0 && !p) return 0;
+  uint64_t n;
+  char *text = sa_cx_json_bytes(p, len, &n);
+  if (!text) return 0;
+  sa_cx_json_streams = realloc(sa_cx_json_streams,
+      (sa_cx_json_streams_n + 1) * sizeof(sa_cx_json_stream_ent));
+  uint64_t h = sa_fs_alloc();
+  sa_cx_json_stream_ent *e = &sa_cx_json_streams[sa_cx_json_streams_n];
+  e->h = h;
+  e->text = text;
+  e->len = n;
+  e->cap = n;
+  e->pos = 0;
+  e->slice = 0;
+  e->slice_len = 0;
+  e->has_slice = 0;
+  e->ended = 1;
+  e->alive = 1;
+  sa_cx_json_streams_n++;
+  return h;
+}
+static SA_UNUSED uint32_t sa_cx_json_stream_next(uint64_t h) {
+  sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(
+      sa_cx_json_streams, sa_cx_json_streams_n, h);
+  if (!e) return 4294967295U;
+  int64_t kind;
+  char *slice;
+  uint64_t slice_len, newpos;
+  int has_slice;
+  int st = sa_cx_json_scan_token(e->text, e->len, e->pos, 1, &kind,
+                                 &slice, &slice_len, &has_slice,
+                                 &newpos);
+  if (st != 0) return 4294967295U;
+  e->pos = newpos;
+  e->slice = slice;
+  e->slice_len = slice_len;
+  e->has_slice = has_slice;
+  return (uint32_t)kind;
+}
+static SA_UNUSED void *sa_cx_json_stream_slice_ptr(uint64_t h) {
+  sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(
+      sa_cx_json_streams, sa_cx_json_streams_n, h);
+  if (!e || !e->has_slice) return 0;
+  return e->slice;
+}
+static SA_UNUSED uint64_t sa_cx_json_stream_slice_len(uint64_t h) {
+  sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(
+      sa_cx_json_streams, sa_cx_json_streams_n, h);
+  if (!e || !e->has_slice) return 0;
+  return e->slice_len;
+}
+static SA_UNUSED int32_t sa_cx_json_stream_free_in(
+    sa_cx_json_stream_ent *ents, uint64_t n, uint64_t h) {
+  sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(ents, n, h);
+  if (!e) return 2;
+  e->alive = 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_scanner_new(void *out) {
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  sa_cx_json_scanners = realloc(sa_cx_json_scanners,
+      (sa_cx_json_scanners_n + 1) * sizeof(sa_cx_json_stream_ent));
+  uint64_t h = sa_fs_alloc();
+  sa_cx_json_stream_ent *e = &sa_cx_json_scanners[sa_cx_json_scanners_n];
+  e->h = h;
+  e->text = sa_cx_json_dup("", 0);
+  e->len = 0;
+  e->cap = 0;
+  e->pos = 0;
+  e->slice = 0;
+  e->slice_len = 0;
+  e->has_slice = 0;
+  e->ended = 0;
+  e->alive = 1;
+  sa_cx_json_scanners_n++;
+  *(uint64_t *)out = h;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_scanner_feed(uint64_t h, void *p,
+                                                 int64_t len) {
+  sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(
+      sa_cx_json_scanners, sa_cx_json_scanners_n, h);
+  if (!e) return 2;
+  if (e->ended) return 1;
+  if (len > 0 && !p) return 1;
+  uint64_t n;
+  char *data = sa_cx_json_bytes(p, len, &n);
+  if (!data) return 1;
+  if (e->len + n + 1 > e->cap) {
+    e->cap = (e->len + n + 1) * 2;
+    e->text = realloc(e->text, (size_t)e->cap);
+  }
+  memcpy(e->text + e->len, data, (size_t)n);
+  e->len += n;
+  e->text[e->len] = 0;
+  free(data);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_scanner_end_input(uint64_t h) {
+  sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(
+      sa_cx_json_scanners, sa_cx_json_scanners_n, h);
+  if (!e) return 2;
+  e->ended = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_scanner_next(uint64_t h, void *tok) {
+  if (!tok) return 1;
+  *(uint32_t *)tok = 4294967295U;
+  *(void **)((char *)tok + 8) = 0;
+  *(uint64_t *)((char *)tok + 16) = 0;
+  sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(
+      sa_cx_json_scanners, sa_cx_json_scanners_n, h);
+  if (!e) return 2;
+  int64_t kind;
+  char *slice;
+  uint64_t slice_len, newpos;
+  int has_slice;
+  int st = sa_cx_json_scan_token(e->text, e->len, e->pos, e->ended,
+                                 &kind, &slice, &slice_len, &has_slice,
+                                 &newpos);
+  if (st == 1) return 9;
+  if (st == 2) return 1;
+  e->pos = newpos;
+  e->slice = slice;
+  e->slice_len = slice_len;
+  e->has_slice = has_slice;
+  *(uint32_t *)tok = (uint32_t)kind;
+  if (has_slice) {
+    *(void **)((char *)tok + 8) = slice;
+    *(uint64_t *)((char *)tok + 16) = slice_len;
+  }
+  return 0;
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -11192,6 +12724,330 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
                 (u64_p 0) (int_p 1) )
       | "sa_regex_split_free" when n >= 1 ->
           Some ([], Printf.sprintf "sa_cx_rx_free_split(%s)" (u64_p 0))
+      (* E-class json whole-family expansion (muse 60634):
+         helper calls mirror lib/interp.ml argument order and
+         failure codes (0 ok, 1 bad arg/type, 2 bad handle,
+         3 missing key/index, 9 scanner partial) *)
+      | "sa_json_parse" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_parse(%s, %s)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_json_kind" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_kind(%s)"
+                (u64_p 0) )
+      | "sa_json_object_get" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_object_get(%s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_json_array_get" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_array_get(%s, %s, %s)"
+                (u64_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_json_object_key_at" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_object_key_at(%s, %s, %s, %s)"
+                (u64_p 0) (int_p 1) (ptr_p 2) (ptr_p 3) )
+      | "sa_json_object_get_string" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_object_get_string(%s, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (ptr_p 4) )
+      | "sa_json_object_get_bool" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_get_bool(1, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_json_as_bool" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_get_bool(0, %s, 0, 0, %s)"
+                (u64_p 0) (ptr_p 1) )
+      | "sa_json_object_get_i64" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_get_i64(1, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_json_as_i64" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_get_i64(0, %s, 0, 0, %s)"
+                (u64_p 0) (ptr_p 1) )
+      | "sa_json_object_get_f64" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_get_f64(1, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_json_as_f64" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_get_f64(0, %s, 0, 0, %s)"
+                (u64_p 0) (ptr_p 1) )
+      | "sa_json_object_set_string" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_object_set(5, %s, %s, %s, %s, %s, 0, 0, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (int_p 4) )
+      | "sa_json_object_set_i64" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_object_set(2, %s, %s, %s, 0, 0, %s, 0, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (int_p 3) )
+      | "sa_json_object_set_f64" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_object_set(3, %s, %s, %s, 0, 0, 0, %s, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (float_p 3) )
+      | "sa_json_object_set_bool" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_object_set(1, %s, %s, %s, 0, 0, %s, 0, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (int_p 3) )
+      | "sa_json_object_set_null" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_object_set(0, %s, %s, %s, 0, 0, 0, 0, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_json_object_set_node" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_object_set(7, %s, %s, %s, 0, 0, 0, 0, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (u64_p 3) )
+      | "sa_json_object_remove" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_object_remove(%s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_json_array_push_string" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_array_push(5, %s, %s, %s, 0, 0, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_json_array_push_i64" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_array_push(2, %s, 0, 0, %s, 0, 0)"
+                (u64_p 0) (int_p 1) )
+      | "sa_json_array_push_f64" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_array_push(3, %s, 0, 0, 0, %s, 0)"
+                (u64_p 0) (float_p 1) )
+      | "sa_json_array_push_bool" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_array_push(1, %s, 0, 0, %s, 0, 0)"
+                (u64_p 0) (int_p 1) )
+      | "sa_json_array_push_null" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_array_push(0, %s, 0, 0, 0, 0, 0)"
+                (u64_p 0) )
+      | "sa_json_array_push_node" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_array_push(7, %s, 0, 0, 0, 0, %s)"
+                (u64_p 0) (u64_p 1) )
+      | "sa_json_string_ptr" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_string_ptr(%s)"
+                (u64_p 0) )
+      | "sa_json_string_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_string_len(%s)"
+                (u64_p 0) )
+      | "sa_json_value_count" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_value_count(%s, %s)"
+                (u64_p 0) (ptr_p 1) )
+      | "sa_json_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_free_node(%s)"
+                (u64_p 0) )
+      | "sa_json_stringify" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_stringify_node(%s, %s)"
+                (u64_p 0) (ptr_p 1) )
+      | "sa_json_buffer_data" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_buffer_data(%s)"
+                (u64_p 0) )
+      | "sa_json_buffer_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_buffer_len(%s)"
+                (u64_p 0) )
+      | "sa_json_buffer_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_buffer_free(%s)"
+                (u64_p 0) )
+      | "sa_json_writer_new" when n >= 6 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_new(%s, %s, %s, %s, %s)"
+                (int_p 0) (int_p 2) (int_p 3) (int_p 4) (ptr_p 5) )
+      | "sa_json_writer_begin_object" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_write(0, %s, 0, 0, 0, 0, 0)"
+                (u64_p 0) )
+      | "sa_json_writer_begin_array" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_write(1, %s, 0, 0, 0, 0, 0)"
+                (u64_p 0) )
+      | "sa_json_writer_write_bool" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_write(2, %s, %s, 0, 0, 0, 0)"
+                (u64_p 0) (int_p 1) )
+      | "sa_json_writer_write_i64" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_write(3, %s, %s, 0, 0, 0, 0)"
+                (u64_p 0) (int_p 1) )
+      | "sa_json_writer_write_f64" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_write(4, %s, 0, %s, 0, 0, 0)"
+                (u64_p 0) (float_p 1) )
+      | "sa_json_writer_write_string" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_write(5, %s, 0, 0, %s, %s, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_json_writer_write_null" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_write(6, %s, 0, 0, 0, 0, 0)"
+                (u64_p 0) )
+      | "sa_json_writer_write_node" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_write(7, %s, 0, 0, 0, 0, %s)"
+                (u64_p 0) (u64_p 1) )
+      | "sa_json_writer_end_object" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_end(7, %s)"
+                (u64_p 0) )
+      | "sa_json_writer_end_array" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_end(6, %s)"
+                (u64_p 0) )
+      | "sa_json_writer_object_field" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_object_field(%s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_json_writer_field_string" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_field(5, %s, %s, %s, %s, %s, 0, 0, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (int_p 4) )
+      | "sa_json_writer_field_bool" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_field(1, %s, %s, %s, 0, 0, %s, 0, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (int_p 3) )
+      | "sa_json_writer_field_i64" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_field(2, %s, %s, %s, 0, 0, %s, 0, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (int_p 3) )
+      | "sa_json_writer_field_f64" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_field(3, %s, %s, %s, 0, 0, 0, %s, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (float_p 3) )
+      | "sa_json_writer_field_null" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_field(0, %s, %s, %s, 0, 0, 0, 0, 0)"
+                (u64_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_json_writer_field_node" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_field(7, %s, %s, %s, 0, 0, 0, 0, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) (u64_p 3) )
+      | "sa_json_writer_finish" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_finish(%s, %s)"
+                (u64_p 0) (ptr_p 1) )
+      | "sa_json_writer_finish_buffer" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_finish_buffer(%s)"
+                (u64_p 0) )
+      | "sa_json_writer_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_writer_free(%s)"
+                (u64_p 0) )
+      | "sa_json_scanner_new" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_scanner_new(%s)"
+                (ptr_p 0) )
+      | "sa_json_scanner_feed" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_scanner_feed(%s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_json_scanner_end_input" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_scanner_end_input(%s)"
+                (u64_p 0) )
+      | "sa_json_scanner_next" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_scanner_next(%s, %s)"
+                (u64_p 0) (ptr_p 1) )
+      | "sa_json_scanner_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_stream_free_in(sa_cx_json_scanners, sa_cx_json_scanners_n, %s)"
+                (u64_p 0) )
+      | "sa_json_stream_new" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_stream_new(%s, %s)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_json_stream_next" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_stream_next(%s)"
+                (u64_p 0) )
+      | "sa_json_stream_get_slice_ptr" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_stream_slice_ptr(%s)"
+                (u64_p 0) )
+      | "sa_json_stream_get_slice_len" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_stream_slice_len(%s)"
+                (u64_p 0) )
+      | "sa_json_stream_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_json_stream_free_in(sa_cx_json_streams, sa_cx_json_streams_n, %s)"
+                (u64_p 0) )
       | _ -> None
     in
     match body with
@@ -11297,7 +13153,7 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
            "sa_cx_uni_compose_pair"; "sa_cx_uni_encode_len";
            "sa_cx_uni_encode"; "sa_cx_unicode_normalize" ]
        else [])
-    @ (if probe_present || regex_present then
+    @ (if probe_present || regex_present || json_present then
          [ "sa_fs_next"; "sa_fs_alloc" ]
        else [])
     @ (if probe_present then
@@ -11311,7 +13167,13 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
            "sa_cx_probe_data";
            "sa_cx_probe_len";
            "sa_cx_probe_free";
-           "sa_cx_jval";
+           "sa_cx_ocaml_int";
+           "sa_cx_jnumber";
+           "sa_cx_probe_packed";
+           "sa_cx_probe_unpacked" ]
+       else [])
+    @ (if probe_present || json_present then
+         [ "sa_cx_jval";
            "sa_cx_jparse";
            "sa_cx_jnew";
            "sa_cx_jfree";
@@ -11327,11 +13189,93 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
            "sa_cx_jfinish_number";
            "sa_cx_jparse_number";
            "sa_cx_jparse_document";
-           "sa_cx_jassoc";
-           "sa_cx_ocaml_int";
-           "sa_cx_jnumber";
-           "sa_cx_probe_packed";
-           "sa_cx_probe_unpacked" ]
+           "sa_cx_jassoc" ]
+       else [])
+    @ (if json_present then
+         [ "sa_cx_json_nodes";
+           "sa_cx_json_nodes_n";
+           "sa_cx_json_bufs";
+           "sa_cx_json_bufs_n";
+           "sa_cx_json_writers";
+           "sa_cx_json_writers_n";
+           "sa_cx_json_streams";
+           "sa_cx_json_streams_n";
+           "sa_cx_json_scanners";
+           "sa_cx_json_scanners_n";
+           "sa_cx_json_dup";
+           "sa_cx_json_find_node";
+           "sa_cx_json_new_node";
+           "sa_cx_json_find_buf";
+           "sa_cx_json_new_buf";
+           "sa_cx_json_find_writer";
+           "sa_cx_json_find_stream_in";
+           "sa_cx_json_bytes";
+           "sa_cx_json_clone";
+           "sa_cx_json_assoc_at";
+           "sa_cx_json_f64_text";
+           "sa_cx_jbuf_puts";
+           "sa_cx_jbuf_putn";
+           "sa_cx_json_escape";
+           "sa_cx_json_stringify";
+           "sa_cx_json_parse";
+           "sa_cx_json_kind";
+           "sa_cx_json_object_get";
+           "sa_cx_json_array_get";
+           "sa_cx_json_object_key_at";
+           "sa_cx_json_obj_child";
+           "sa_cx_json_object_get_string";
+           "sa_cx_json_get_bool";
+           "sa_cx_json_conv_i64";
+           "sa_cx_json_get_i64";
+           "sa_cx_json_conv_f64";
+           "sa_cx_json_get_f64";
+           "sa_cx_json_make_child";
+           "sa_cx_json_object_set";
+           "sa_cx_json_object_remove";
+           "sa_cx_json_array_push";
+           "sa_cx_json_string_ptr";
+           "sa_cx_json_string_len";
+           "sa_cx_json_value_count";
+           "sa_cx_json_free_node";
+           "sa_cx_json_stringify_node";
+           "sa_cx_json_buffer_data";
+           "sa_cx_json_buffer_len";
+           "sa_cx_json_buffer_free";
+           "sa_cx_json_indent_unit";
+           "sa_cx_jw_indent";
+           "sa_cx_jw_sep";
+           "sa_cx_jw_after_value";
+           "sa_cx_jw_string_text";
+           "sa_cx_jw_f64_text";
+           "sa_cx_json_stringify_pretty";
+           "sa_cx_jw_object_field";
+           "sa_cx_jw_finish_internal";
+           "sa_cx_json_writer_of";
+           "sa_cx_json_writer_new";
+           "sa_cx_json_writer_write";
+           "sa_cx_json_writer_end";
+           "sa_cx_json_writer_object_field";
+           "sa_cx_json_writer_field";
+           "sa_cx_json_writer_finish";
+           "sa_cx_json_writer_finish_buffer";
+           "sa_cx_json_writer_free";
+           "sa_cx_json_scan_string";
+           "sa_cx_json_scan_number";
+           "sa_cx_json_scan_token";
+           "sa_cx_json_stream_new";
+           "sa_cx_json_stream_next";
+           "sa_cx_json_stream_slice_ptr";
+           "sa_cx_json_stream_slice_len";
+           "sa_cx_json_stream_free_in";
+           "sa_cx_json_scanner_new";
+           "sa_cx_json_scanner_feed";
+           "sa_cx_json_scanner_end_input";
+           "sa_cx_json_scanner_next";
+           "sa_cx_json_node_ent";
+           "sa_cx_json_buf_ent";
+           "sa_cx_jwriter";
+           "sa_cx_json_writer_ent";
+           "sa_cx_json_stream_ent" ]
        else [])
     @ (if multipart_present then
          [ "SA_CX_MP_PID";
