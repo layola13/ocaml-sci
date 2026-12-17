@@ -26,6 +26,36 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "LLEN"::_, _::k::_ -> Resp.Int (Int64.of_int (match Hashtbl.find_opt lists k with Some r->List.length !r|None->0))
  | "SADD"::_, _::k::vs -> let h=match Hashtbl.find_opt sets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace sets k h;h in Resp.Int (Int64.of_int (List.fold_left (fun a v->if Hashtbl.mem h v then a else (Hashtbl.replace h v ();a+1)) 0 vs))
  | "SISMEMBER"::_, _::k::v::_ -> Resp.Int (match Hashtbl.find_opt sets k with Some h->if Hashtbl.mem h v then 1L else 0L|None->0L)
+ | "SMISMEMBER"::_, _::k::vs ->
+   if vs=[] then Resp.Error "ERR wrong number of arguments for 'smismember' command"
+   else (match Hashtbl.find_opt sets k with
+     | Some h -> Resp.Array (Some (List.map (fun v -> Resp.Int (if Hashtbl.mem h v then 1L else 0L)) vs))
+     | None -> if exists k then Resp.Error wrong else Resp.Array (Some (List.map (fun _ -> Resp.Int 0L) vs)))
+ | "SINTERCARD"::_, _::n::rest ->
+   (match (try Some (int_of_string n) with _ -> None) with
+    | None -> Resp.Error "ERR value is not an integer or out of range"
+    | Some numkeys when numkeys <= 0 -> Resp.Error "ERR numkeys should be greater than 0"
+    | Some numkeys ->
+      let rec take i xs = if i=0 then ([], xs) else match xs with [] -> ([], []) | x::r -> let (a,b)=take (i-1) r in (x::a, b) in
+      let (ks, opts) = take numkeys rest in
+      if List.length ks < numkeys then Resp.Error "ERR syntax error"
+      else
+        let limit = match List.map String.uppercase_ascii opts, opts with
+          | [], _ -> Some 0
+          | ["LIMIT"; _], [_; v] -> (try Some (int_of_string v) with _ -> None)
+          | _ -> None in
+        (match limit with
+         | None -> Resp.Error "ERR syntax error"
+         | Some lim when lim < 0 -> Resp.Error "ERR LIMIT can't be negative"
+         | Some lim ->
+           List.iter (fun k -> ignore (expired k)) ks;
+           if List.exists (fun k -> exists k && not (Hashtbl.mem sets k)) ks then Resp.Error wrong
+           else
+             let members k = match Hashtbl.find_opt sets k with Some h -> Hashtbl.fold (fun v () a -> v::a) h [] | None -> [] in
+             let card = match ks with
+               | [] -> 0
+               | k::restks -> List.length (List.filter (fun v -> List.for_all (fun k2 -> List.mem v (members k2)) restks) (members k)) in
+             Resp.Int (Int64.of_int (if lim>0 && card>lim then lim else card))))
  | "ZADD"::_, _::k::sc::m::_ -> let h=match Hashtbl.find_opt zsets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace zsets k h;h in let isnew=not(Hashtbl.mem h m) in Hashtbl.replace h m (float_of_string sc); Resp.Int (if isnew then 1L else 0L)
  | "ZSCORE"::_, _::k::m::_ -> Resp.Bulk (match Hashtbl.find_opt zsets k with Some h->(match Hashtbl.find_opt h m with Some f->Some (Printf.sprintf "%g" f)|None->None)|None->None)
  | "ZREM"::_, _::k::ms -> Resp.Int (Int64.of_int (match Hashtbl.find_opt zsets k with Some h->let n=List.fold_left (fun a m->if Hashtbl.mem h m then (Hashtbl.remove h m;a+1) else a) 0 ms in if Hashtbl.length h=0 then remove_all k; n|None->0))
