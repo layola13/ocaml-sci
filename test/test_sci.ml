@@ -27671,40 +27671,3498 @@ L_N:
     !ok
     return 1
 |}) 0 "ok\n";
-  run_case "stub_e_regex" (prelude ^ {|@extern sa_regex_compile(&pat: ptr, len: u64, flags: i32) -> u64
-@extern sa_regex_match(re: u64, &text: ptr, len: u64) -> u64
-@extern sa_regex_group_count(re: u64) -> u64
+  (* E-class regex whole-family expansion (muse 60634 order:
+     multipart done, regex second of multipart/regex/json/toml/
+     yaml, ts not mirrored): all 22 sa_regex_* names in core over
+     the shared fs_next counter (base 1000000, shared with the
+     D-class probe family; distinct from next_handle 100000).
+     Self-written BRE/ERE engine mirrored from lib/interp.ml
+     (AST -> instruction VM, backref, word boundaries, POSIX
+     classes incl. the first-name-char-eaten quirk, flags
+     bit0=ERE bit1=icase bit2=newline, pattern truncated at
+     NUL, text with NUL rejected, step cap).  Expected values
+     verified against the interpreter (sa run) before encoding:
+     compile/match/groups/flags/classes/intervals/backref/
+     cross-table/free in core_regex_match (299 checks),
+     match_all/list/replace expansion/buffer in
+     core_regex_list_replace (123 checks), split limits/pieces
+     and BRE/ERE/class edge forms in core_regex_split_edge
+     (249 checks). *)
+  run_case "core_regex_match" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+@extern sa_regex_compile(pat: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, text: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
 @extern sa_regex_group_len(m: u64, idx: u64) -> u64
 @extern sa_regex_group_start(m: u64, idx: u64) -> u64
-@const PAT = utf8:"a(b+)c"
-@const TXT = utf8:"xabbc"
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, text: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, text: ptr, len: u64, repl: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, text: ptr, len: u64, repl: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, text: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@extern sa_std_quic_capabilities_json(out: ptr) -> i32
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@const P1 = utf8:"a(b+)c"
+@const T1 = utf8:"xabbc"
+@const P1B = utf8:"a\\(b\\+\\)c"
+@const EMPTY = utf8:""
+@const TABC = utf8:"abc"
+@const PHELLO = utf8:"HELLO"
+@const Thello = utf8:"hello"
+@const PCLS = utf8:"[a]"
+@const TA = utf8:"A"
+@const PBR = utf8:"(a)\\1"
+@const TaA = utf8:"aA"
+@const PDOT = utf8:"a.b"
+@const TNL = utf8:"a\nb"
+@const PCARET_B = utf8:"^b"
+@const PDOLLAR = utf8:"b$"
+@const Tbna = utf8:"b\na"
+@const PNEGCLS = utf8:"[^a]"
+@const TNL1 = utf8:"\n"
+@const PCARET_A = utf8:"^a"
+@const PA_BRE_LIT = utf8:"a^b"
+@const Ta_b = utf8:"a^b"
+@const PA_DOLLAR = utf8:"a$"
+@const Tba = utf8:"ba"
+@const PA_DOLLAR_B = utf8:"a$b"
+@const Ta_db = utf8:"a$b"
+@const PBACK = utf8:"(a+)b\\1"
+@const Taabaa = utf8:"aabaa"
+@const PALTBR = utf8:"(a|b)\\1"
+@const Tbb = utf8:"bb"
+@const PUNMATCH = utf8:"(a)|(b)\\2"
+@const Ta = utf8:"a"
+@const POPTBR = utf8:"(a)?b\\1"
+@const Tb = utf8:"b"
+@const Taba = utf8:"aba"
+@const PWB = utf8:"\\bword\\b"
+@const Tword = utf8:"a word b"
+@const PWB2 = utf8:"\\<word\\>"
+@const PNB = utf8:"a\\Bb"
+@const Tab = utf8:"ab"
+@const PRANGE = utf8:"[a-c]+"
+@const Txyz = utf8:"xyzabcq"
+@const PNRANGE = utf8:"[^a-c]+"
+@const PBRACKET = utf8:"[]a]+"
+@const Tbrk = utf8:"]a]"
+@const PDASH = utf8:"[a-]+"
+@const Tdash = utf8:"a-a"
+@const PPOSIXD = utf8:"[[:digit:]]+"
+@const PPOSIXD2 = utf8:"[[:ddigit:]]+"
+@const Tab123 = utf8:"ab123"
+@const PPOSIXA = utf8:"[[:alpha:]]+"
+@const PPOSIXA2 = utf8:"[[:aalpha:]]+"
+@const PBACKSLASHCLS = utf8:"[\\d]"
+@const Td = utf8:"d"
+@const T5 = utf8:"5"
+@const PDESC = utf8:"\\d"
+@const PW = utf8:"\\w+"
+@const Tw = utf8:" a_1 "
+@const PS = utf8:"\\s"
+@const Ttab = utf8:"\t"
+@const PNS = utf8:"\\S+"
+@const Tsp = utf8:"  xy "
+@const PNESC = utf8:"\\n"
+@const Tn = utf8:"n"
+@const PINT = utf8:"a{2,3}"
+@const Taaaa = utf8:"aaaa"
+@const Taa = utf8:"aa"
+@const PINT2 = utf8:"a{2,}"
+@const PINT0 = utf8:"a{0}"
+@const PINT00 = utf8:"a{0,0}b"
+@const PGINT = utf8:"(ab){2}"
+@const Tabab = utf8:"abab"
+@const PSTACK = utf8:"a{2}{2}"
+@const PALT1 = utf8:"a|ab"
+@const PALT2 = utf8:"ab|a"
+@const PBT = utf8:"(a|ab)(c|bcd)"
+@const Tabcd = utf8:"abcd"
+@const PGREEDY = utf8:"a.*b"
+@const Taxbxb = utf8:"axbxb"
+@const PLAZY = utf8:"a.*?b"
+@const TNUL = utf8:"a\x00b"
+@const PNUL = utf8:"a\x00b"
+@const PASTAR = utf8:"a*"
+@const TA100 = utf8:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@const PCAT = utf8:"(a+)+$"
+@const TCAT = utf8:"aaaaaaaaaaaaaaaaaaaab"
+@const BAD0 = utf8:"("
+@const BAD1 = utf8:"a)"
+@const BAD2 = utf8:"[a"
+@const BAD3 = utf8:"a{2,1}"
+@const BAD4 = utf8:"a{256}"
+@const BAD5 = utf8:"a{,3}"
+@const BAD6 = utf8:"*a"
+@const BAD7 = utf8:"+a"
+@const BAD8 = utf8:"?a"
+@const BAD9 = utf8:"[z-a]"
+@const BAD10 = utf8:"\\1"
+@const BAD11 = utf8:"(a)\\2"
+@const BAD12 = utf8:"[[:bogus:]]"
+@const BAD13 = utf8:"a\\"
+@const BAD14 = utf8:"[[:alpha]"
+@const BAD15 = utf8:"[]"
+@const BAD16 = utf8:"a{1,256}"
+@const BAD17 = utf8:"(a|b"
+@const BADBRE1 = utf8:"\\(a"
+@const BADBRE2 = utf8:"a\\{2,1\\}"
+@const BADBRE3 = utf8:"\\(a)"
 @main() -> i32:
 L_E:
-    s = 0
-    h = call @sa_regex_compile(&PAT, 6, 1)
-    s = add s, h
-    c = call @sa_regex_group_count(h)
-    s = add s, c
-    m = call @sa_regex_match(h, &TXT, 5)
-    s = add s, m
-    l = call @sa_regex_group_len(m, 1)
-    s = add s, l
-    t = call @sa_regex_group_start(m, 1)
-    s = add s, t
-    ok = eq s, 0
-    !h
+    cnt = 0
+    neg = sub 0, 1
+    slot = alloc 8
+    h1 = call @sa_regex_compile(&P1, 6, 1)
+    c = call @chk(h1, 1000000)
+    cnt = add cnt, c
     !c
-    !m
-    !l
-    !t
-    !s
-    br ok -> L_Y, L_N
-L_Y:
-    !ok
+    r = call @sa_regex_group_count(h1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    m1 = call @sa_regex_match(h1, &T1, 5)
+    c = call @chk(m1, 1000001)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m1, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m1, 0)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m1, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m1, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_group_ptr(m1, 1)
+    c = call @chksum(&p, 2, 294)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_group_len(m1, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m1, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_group_ptr(m1, 2)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    p = call @sa_regex_group_ptr(m1, neg)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_group_start(m1, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h1b = call @sa_regex_compile(&P1, 6, 0)
+    c = call @chk(h1b, 1000002)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(h1b)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    m1b = call @sa_regex_match(h1b, &P1, 6)
+    c = call @chk(m1b, 1000003)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m1b, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m1b, 0)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h1b, &T1, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = call @sa_regex_compile(&P1B, 9, 0)
+    c = call @chk(h2, 1000004)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(h2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    m2 = call @sa_regex_match(h2, &T1, 5)
+    c = call @chk(m2, 1000005)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m2, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m2, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD0, 1, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD1, 2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD2, 2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD3, 6, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD4, 6, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD5, 5, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD6, 2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD7, 2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD8, 2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD9, 5, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD10, 2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD11, 5, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD12, 11, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD13, 2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD14, 9, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD15, 2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD16, 8, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BAD17, 4, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BADBRE1, 3, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BADBRE2, 8, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&BADBRE3, 4, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h3 = call @sa_regex_compile(&EMPTY, 0, 1)
+    c = call @chk(h3, 1000006)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(h3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    m3 = call @sa_regex_match(h3, &TABC, 3)
+    c = call @chk(m3, 1000007)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m3, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m3, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_group_ptr(m3, 0)
+    v = ne p, 0
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    h4 = call @sa_regex_compile(0, 0, 1)
+    c = call @chk(h4, 1000008)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(0, 3, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h5 = call @sa_regex_compile(&P1, neg, 1)
+    c = call @chk(h5, 1000009)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(h5)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h6 = call @sa_regex_compile(&PHELLO, 5, 3)
+    c = call @chk(h6, 1000010)
+    cnt = add cnt, c
+    !c
+    m6 = call @sa_regex_match(h6, &Thello, 5)
+    c = call @chk(m6, 1000011)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m6, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m6, 0)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    h6b = call @sa_regex_compile(&PHELLO, 5, 2)
+    c = call @chk(h6b, 1000012)
+    cnt = add cnt, c
+    !c
+    m6b = call @sa_regex_match(h6b, &Thello, 5)
+    c = call @chk(m6b, 1000013)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m6b, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m6b, 0)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    h6c = call @sa_regex_compile(&PHELLO, 5, 9)
+    c = call @chk(h6c, 1000014)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h6c, &Thello, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h6d = call @sa_regex_compile(&PHELLO, 5, neg)
+    c = call @chk(h6d, 1000015)
+    cnt = add cnt, c
+    !c
+    m6d = call @sa_regex_match(h6d, &Thello, 5)
+    c = call @chk(m6d, 1000016)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m6d, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m6d, 0)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    h7 = call @sa_regex_compile(&PCLS, 3, 3)
+    c = call @chk(h7, 1000017)
+    cnt = add cnt, c
+    !c
+    m7 = call @sa_regex_match(h7, &TA, 1)
+    c = call @chk(m7, 1000018)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m7, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m7, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h8 = call @sa_regex_compile(&PBR, 5, 3)
+    c = call @chk(h8, 1000019)
+    cnt = add cnt, c
+    !c
+    m8 = call @sa_regex_match(h8, &TaA, 2)
+    c = call @chk(m8, 1000020)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m8, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m8, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    h9 = call @sa_regex_compile(&PDOT, 3, 1)
+    c = call @chk(h9, 1000021)
+    cnt = add cnt, c
+    !c
+    m9 = call @sa_regex_match(h9, &TNL, 3)
+    c = call @chk(m9, 1000022)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m9, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m9, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h10 = call @sa_regex_compile(&PDOT, 3, 5)
+    c = call @chk(h10, 1000023)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h10, &TNL, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h11 = call @sa_regex_compile(&PCARET_B, 2, 5)
+    c = call @chk(h11, 1000024)
+    cnt = add cnt, c
+    !c
+    m11 = call @sa_regex_match(h11, &TNL, 3)
+    c = call @chk(m11, 1000025)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m11, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m11, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h12 = call @sa_regex_compile(&PCARET_B, 2, 1)
+    c = call @chk(h12, 1000026)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h12, &TNL, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h13 = call @sa_regex_compile(&PDOLLAR, 2, 5)
+    c = call @chk(h13, 1000027)
+    cnt = add cnt, c
+    !c
+    m13 = call @sa_regex_match(h13, &Tbna, 3)
+    c = call @chk(m13, 1000028)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m13, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m13, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h14 = call @sa_regex_compile(&PNEGCLS, 4, 5)
+    c = call @chk(h14, 1000029)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h14, &TNL1, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h15 = call @sa_regex_compile(&PNEGCLS, 4, 1)
+    c = call @chk(h15, 1000030)
+    cnt = add cnt, c
+    !c
+    m15 = call @sa_regex_match(h15, &TNL1, 1)
+    c = call @chk(m15, 1000031)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m15, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m15, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h16 = call @sa_regex_compile(&PCARET_A, 2, 0)
+    c = call @chk(h16, 1000032)
+    cnt = add cnt, c
+    !c
+    m16 = call @sa_regex_match(h16, &TABC, 3)
+    c = call @chk(m16, 1000033)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m16, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m16, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h17 = call @sa_regex_compile(&PA_BRE_LIT, 3, 0)
+    c = call @chk(h17, 1000034)
+    cnt = add cnt, c
+    !c
+    m17 = call @sa_regex_match(h17, &Ta_b, 3)
+    c = call @chk(m17, 1000035)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m17, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m17, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h18 = call @sa_regex_compile(&PA_BRE_LIT, 3, 1)
+    c = call @chk(h18, 1000036)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h18, &Ta_b, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h19 = call @sa_regex_compile(&PA_DOLLAR, 2, 0)
+    c = call @chk(h19, 1000037)
+    cnt = add cnt, c
+    !c
+    m19 = call @sa_regex_match(h19, &Tba, 2)
+    c = call @chk(m19, 1000038)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m19, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m19, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h20 = call @sa_regex_compile(&PA_DOLLAR_B, 3, 0)
+    c = call @chk(h20, 1000039)
+    cnt = add cnt, c
+    !c
+    m20 = call @sa_regex_match(h20, &Ta_db, 3)
+    c = call @chk(m20, 1000040)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m20, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m20, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h21 = call @sa_regex_compile(&PBACK, 7, 1)
+    c = call @chk(h21, 1000041)
+    cnt = add cnt, c
+    !c
+    m21 = call @sa_regex_match(h21, &Taabaa, 5)
+    c = call @chk(m21, 1000042)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m21, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m21, 0)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m21, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m21, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    h22 = call @sa_regex_compile(&PALTBR, 7, 1)
+    c = call @chk(h22, 1000043)
+    cnt = add cnt, c
+    !c
+    m22 = call @sa_regex_match(h22, &Tbb, 2)
+    c = call @chk(m22, 1000044)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m22, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m22, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h23 = call @sa_regex_compile(&PUNMATCH, 9, 1)
+    c = call @chk(h23, 1000045)
+    cnt = add cnt, c
+    !c
+    m23 = call @sa_regex_match(h23, &Ta, 1)
+    c = call @chk(m23, 1000046)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m23, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m23, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m23, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m23, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_group_ptr(m23, 2)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    h24 = call @sa_regex_compile(&POPTBR, 7, 1)
+    c = call @chk(h24, 1000047)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h24, &Tb, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    m24 = call @sa_regex_match(h24, &Taba, 3)
+    c = call @chk(m24, 1000048)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m24, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m24, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h25 = call @sa_regex_compile(&PWB, 8, 1)
+    c = call @chk(h25, 1000049)
+    cnt = add cnt, c
+    !c
+    m25 = call @sa_regex_match(h25, &Tword, 8)
+    c = call @chk(m25, 1000050)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m25, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m25, 0)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    h26 = call @sa_regex_compile(&PWB2, 8, 1)
+    c = call @chk(h26, 1000051)
+    cnt = add cnt, c
+    !c
+    m26 = call @sa_regex_match(h26, &Tword, 8)
+    c = call @chk(m26, 1000052)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m26, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m26, 0)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    h27 = call @sa_regex_compile(&PNB, 4, 1)
+    c = call @chk(h27, 1000053)
+    cnt = add cnt, c
+    !c
+    m27 = call @sa_regex_match(h27, &Tab, 2)
+    c = call @chk(m27, 1000054)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m27, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m27, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    h28 = call @sa_regex_compile(&PRANGE, 6, 1)
+    c = call @chk(h28, 1000055)
+    cnt = add cnt, c
+    !c
+    m28 = call @sa_regex_match(h28, &Txyz, 7)
+    c = call @chk(m28, 1000056)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m28, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m28, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h29 = call @sa_regex_compile(&PNRANGE, 7, 1)
+    c = call @chk(h29, 1000057)
+    cnt = add cnt, c
+    !c
+    m29 = call @sa_regex_match(h29, &Txyz, 7)
+    c = call @chk(m29, 1000058)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m29, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m29, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h30 = call @sa_regex_compile(&PBRACKET, 5, 1)
+    c = call @chk(h30, 1000059)
+    cnt = add cnt, c
+    !c
+    m30 = call @sa_regex_match(h30, &Tbrk, 3)
+    c = call @chk(m30, 1000060)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m30, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m30, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h31 = call @sa_regex_compile(&PDASH, 5, 1)
+    c = call @chk(h31, 1000061)
+    cnt = add cnt, c
+    !c
+    m31 = call @sa_regex_match(h31, &Tdash, 3)
+    c = call @chk(m31, 1000062)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m31, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m31, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&PPOSIXD, 12, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h32 = call @sa_regex_compile(&PPOSIXD2, 13, 1)
+    c = call @chk(h32, 1000063)
+    cnt = add cnt, c
+    !c
+    m32 = call @sa_regex_match(h32, &Tab123, 5)
+    c = call @chk(m32, 1000064)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m32, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m32, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&PPOSIXA, 12, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h33 = call @sa_regex_compile(&PPOSIXA2, 13, 1)
+    c = call @chk(h33, 1000065)
+    cnt = add cnt, c
+    !c
+    m33 = call @sa_regex_match(h33, &Tab123, 5)
+    c = call @chk(m33, 1000066)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m33, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m33, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    h34 = call @sa_regex_compile(&PBACKSLASHCLS, 4, 1)
+    c = call @chk(h34, 1000067)
+    cnt = add cnt, c
+    !c
+    m34 = call @sa_regex_match(h34, &Td, 1)
+    c = call @chk(m34, 1000068)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m34, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m34, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h34, &T5, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h35 = call @sa_regex_compile(&PDESC, 2, 1)
+    c = call @chk(h35, 1000069)
+    cnt = add cnt, c
+    !c
+    m35 = call @sa_regex_match(h35, &Td, 1)
+    c = call @chk(m35, 1000070)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m35, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m35, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h35, &T5, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h36 = call @sa_regex_compile(&PW, 3, 1)
+    c = call @chk(h36, 1000071)
+    cnt = add cnt, c
+    !c
+    m36 = call @sa_regex_match(h36, &Tw, 5)
+    c = call @chk(m36, 1000072)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m36, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m36, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h37 = call @sa_regex_compile(&PS, 2, 1)
+    c = call @chk(h37, 1000073)
+    cnt = add cnt, c
+    !c
+    m37 = call @sa_regex_match(h37, &Ttab, 1)
+    c = call @chk(m37, 1000074)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m37, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m37, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h38 = call @sa_regex_compile(&PNS, 3, 1)
+    c = call @chk(h38, 1000075)
+    cnt = add cnt, c
+    !c
+    m38 = call @sa_regex_match(h38, &Tsp, 5)
+    c = call @chk(m38, 1000076)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m38, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m38, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    h39 = call @sa_regex_compile(&PNESC, 2, 1)
+    c = call @chk(h39, 1000077)
+    cnt = add cnt, c
+    !c
+    m39 = call @sa_regex_match(h39, &Tn, 1)
+    c = call @chk(m39, 1000078)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m39, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m39, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h39, &TNL1, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h40 = call @sa_regex_compile(&PINT, 6, 1)
+    c = call @chk(h40, 1000079)
+    cnt = add cnt, c
+    !c
+    m40 = call @sa_regex_match(h40, &Taaaa, 4)
+    c = call @chk(m40, 1000080)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m40, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m40, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h41 = call @sa_regex_compile(&PINT2, 5, 1)
+    c = call @chk(h41, 1000081)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h41, &Ta, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    m41 = call @sa_regex_match(h41, &Taaaa, 4)
+    c = call @chk(m41, 1000082)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m41, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m41, 0)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    h42 = call @sa_regex_compile(&PINT0, 4, 1)
+    c = call @chk(h42, 1000083)
+    cnt = add cnt, c
+    !c
+    m42 = call @sa_regex_match(h42, &TABC, 3)
+    c = call @chk(m42, 1000084)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m42, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m42, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h43 = call @sa_regex_compile(&PINT00, 7, 1)
+    c = call @chk(h43, 1000085)
+    cnt = add cnt, c
+    !c
+    m43 = call @sa_regex_match(h43, &Tb, 1)
+    c = call @chk(m43, 1000086)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m43, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m43, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h44 = call @sa_regex_compile(&PGINT, 7, 1)
+    c = call @chk(h44, 1000087)
+    cnt = add cnt, c
+    !c
+    m44 = call @sa_regex_match(h44, &Tabab, 4)
+    c = call @chk(m44, 1000088)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m44, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m44, 0)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m44, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m44, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    h45 = call @sa_regex_compile(&PSTACK, 7, 1)
+    c = call @chk(h45, 1000089)
+    cnt = add cnt, c
+    !c
+    m45 = call @sa_regex_match(h45, &Taaaa, 4)
+    c = call @chk(m45, 1000090)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m45, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m45, 0)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    h46 = call @sa_regex_compile(&PALT1, 4, 1)
+    c = call @chk(h46, 1000091)
+    cnt = add cnt, c
+    !c
+    m46 = call @sa_regex_match(h46, &Tab, 2)
+    c = call @chk(m46, 1000092)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m46, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m46, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h47 = call @sa_regex_compile(&PALT2, 4, 1)
+    c = call @chk(h47, 1000093)
+    cnt = add cnt, c
+    !c
+    m47 = call @sa_regex_match(h47, &Tab, 2)
+    c = call @chk(m47, 1000094)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m47, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m47, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    h48 = call @sa_regex_compile(&PBT, 13, 1)
+    c = call @chk(h48, 1000095)
+    cnt = add cnt, c
+    !c
+    m48 = call @sa_regex_match(h48, &Tabcd, 4)
+    c = call @chk(m48, 1000096)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m48, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m48, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m48, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m48, 2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h49 = call @sa_regex_compile(&PGREEDY, 4, 1)
+    c = call @chk(h49, 1000097)
+    cnt = add cnt, c
+    !c
+    m49 = call @sa_regex_match(h49, &Taxbxb, 5)
+    c = call @chk(m49, 1000098)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m49, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m49, 0)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    h50 = call @sa_regex_compile(&PLAZY, 5, 1)
+    c = call @chk(h50, 1000099)
+    cnt = add cnt, c
+    !c
+    m50 = call @sa_regex_match(h50, &Taxbxb, 5)
+    c = call @chk(m50, 1000100)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m50, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m50, 0)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h16, &TNUL, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h51 = call @sa_regex_compile(&PNUL, 3, 1)
+    c = call @chk(h51, 1000101)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(h51)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    m51 = call @sa_regex_match(h51, &Ta, 1)
+    c = call @chk(m51, 1000102)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m51, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m51, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h52 = call @sa_regex_compile(&PASTAR, 2, 1)
+    c = call @chk(h52, 1000103)
+    cnt = add cnt, c
+    !c
+    m52 = call @sa_regex_match(h52, 0, 0)
+    c = call @chk(m52, 1000104)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m52, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m52, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h52, 0, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    m52b = call @sa_regex_match(h52, &TABC, neg)
+    c = call @chk(m52b, 1000105)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m52b, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m52b, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    m53 = call @sa_regex_match(h52, &TA100, 100)
+    c = call @chk(m53, 1000106)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m53, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m53, 0)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    h54 = call @sa_regex_compile(&PCAT, 6, 1)
+    c = call @chk(h54, 1000107)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h54, &TCAT, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(m1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(h1, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(m1, &T1, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_free(m1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_free(h1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_multipart_count(h1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_quic_capabilities_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    qh = load slot+0 as i64
+    c = call @chk(qh, 1000108)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(qh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_quic_buffer_len(h1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_quic_buffer_free(h1)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_free(qh)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_quic_buffer_free(qh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    gp = call @sa_regex_group_ptr(m1, 1)
+    r = call @sa_regex_match_free(m1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chksum(&gp, 2, 294)
+    cnt = add cnt, c
+    !c
+    !gp
+    r = call @sa_regex_group_len(m1, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_group_ptr(m1, 0)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_match_free(m1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_free(h1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(h1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h1, &T1, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_free(h1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_free(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_free(neg)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_free(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !h1
+    !m1
+    !h1b
+    !m1b
+    !h2
+    !m2
+    !h3
+    !m3
+    !h4
+    !h5
+    !h6
+    !m6
+    !h6b
+    !m6b
+    !h6c
+    !h6d
+    !m6d
+    !h7
+    !m7
+    !h8
+    !m8
+    !h9
+    !m9
+    !h10
+    !h11
+    !m11
+    !h12
+    !h13
+    !m13
+    !h14
+    !h15
+    !m15
+    !h16
+    !m16
+    !h17
+    !m17
+    !h18
+    !h19
+    !m19
+    !h20
+    !m20
+    !h21
+    !m21
+    !h22
+    !m22
+    !h23
+    !m23
+    !h24
+    !m24
+    !h25
+    !m25
+    !h26
+    !m26
+    !h27
+    !m27
+    !h28
+    !m28
+    !h29
+    !m29
+    !h30
+    !m30
+    !h31
+    !m31
+    !h32
+    !m32
+    !h33
+    !m33
+    !h34
+    !m34
+    !h35
+    !m35
+    !h36
+    !m36
+    !h37
+    !m37
+    !h38
+    !m38
+    !h39
+    !m39
+    !h40
+    !m40
+    !h41
+    !m41
+    !h42
+    !m42
+    !h43
+    !m43
+    !h44
+    !m44
+    !h45
+    !m45
+    !h46
+    !m46
+    !h47
+    !m47
+    !h48
+    !m48
+    !h49
+    !m49
+    !h50
+    !m50
+    !h51
+    !m51
+    !h52
+    !m52
+    !m52b
+    !m53
+    !h54
+    !qh
+    !neg
+    !slot
+    done = eq cnt, 299
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
     call @sa_print_bytes(&OK_MSG, 3)
     return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_regex_list_replace" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
 L_N:
-    !ok
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+@extern sa_regex_compile(pat: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, text: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, text: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, text: ptr, len: u64, repl: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, text: ptr, len: u64, repl: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, text: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@extern sa_std_quic_capabilities_json(out: ptr) -> i32
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@const PDIG = utf8:"[0-9]+"
+@const T1 = utf8:"a1 b22 c333"
+@const PASTAR = utf8:"a*"
+@const Tbaa = utf8:"baa"
+@const TREP = utf8:"a1b22"
+@const REPLX = utf8:"<X>"
+@const TREPALL = utf8:"a1b22c"
+@const PG2 = utf8:"(a)(b)"
+@const Tab = utf8:"ab"
+@const R21 = utf8:"$2$1"
+@const RAMP = utf8:"$&"
+@const RDD = utf8:"$$"
+@const PB = utf8:"b"
+@const Tabc = utf8:"abc"
+@const RPQ = utf8:"[$`|$']"
+@const R0 = utf8:"$0"
+@const R3 = utf8:"$3"
+@const R12 = utf8:"$12"
+@const P12 = utf8:"(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(l)"
+@const T12 = utf8:"abcdefghijkl"
+@const R1X = utf8:"$1x"
+@const RDOLLAR = utf8:"$"
+@const RX = utf8:"$x"
+@const PALT = utf8:"(a)|(b)"
+@const Ta = utf8:"a"
+@const R2 = utf8:"$2"
+@const RNUL = utf8:"x\x00y"
+@const TNUL = utf8:"a\x00b"
+@const RDASH = utf8:"-"
+@const PNOMATCH = utf8:"zzz"
+@main() -> i32:
+L_E:
+    cnt = 0
+    neg = sub 0, 1
+    slot = alloc 8
+    h1 = call @sa_regex_compile(&PDIG, 6, 1)
+    c = call @chk(h1, 1000000)
+    cnt = add cnt, c
+    !c
+    l1 = call @sa_regex_match_all(h1, &T1, 11)
+    c = call @chk(l1, 1000001)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_count(l1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    lm0 = call @sa_regex_match_list_at(l1, 0)
+    c = call @chk(lm0, 1000002)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(lm0, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(lm0, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    lm1 = call @sa_regex_match_list_at(l1, 1)
+    c = call @chk(lm1, 1000003)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(lm1, 0)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(lm1, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_group_ptr(lm1, 0)
+    c = call @chksum(&p, 2, 150)
+    cnt = add cnt, c
+    !c
+    !p
+    lm2 = call @sa_regex_match_list_at(l1, 2)
+    c = call @chk(lm2, 1000004)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(lm2, 0)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(lm2, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_at(l1, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_at(l1, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_count(lm0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_free(lm0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_free(l1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_free(l1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_count(l1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_at(l1, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_free(l1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(lm1, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    h2 = call @sa_regex_compile(&PASTAR, 2, 1)
+    c = call @chk(h2, 1000005)
+    cnt = add cnt, c
+    !c
+    l2 = call @sa_regex_match_all(h2, &Tbaa, 3)
+    c = call @chk(l2, 1000006)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_count(l2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    lm3 = call @sa_regex_match_list_at(l2, 0)
+    c = call @chk(lm3, 1000007)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(lm3, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(lm3, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    lm4 = call @sa_regex_match_list_at(l2, 1)
+    c = call @chk(lm4, 1000008)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(lm4, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(lm4, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    lm5 = call @sa_regex_match_list_at(l2, 2)
+    c = call @chk(lm5, 1000009)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(lm5, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(lm5, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h3 = call @sa_regex_compile(&PNOMATCH, 3, 1)
+    c = call @chk(h3, 1000010)
+    cnt = add cnt, c
+    !c
+    l3 = call @sa_regex_match_all(h3, &Tabc, 3)
+    c = call @chk(l3, 1000011)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_count(l3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_all(0, &Tabc, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_all(h1, &TNUL, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_all(h1, 0, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    l4 = call @sa_regex_match_all(h1, 0, 0)
+    c = call @chk(l4, 1000012)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_count(l4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    b1 = call @sa_regex_replace(h1, &TREP, 5, &REPLX, 3)
+    c = call @chk(b1, 1000013)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(b1)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b1)
+    c = call @chksum(&p, 7, 1869)
+    cnt = add cnt, c
+    !c
+    !p
+    b2 = call @sa_regex_replace_all(h1, &TREPALL, 6, &REPLX, 3)
+    c = call @chk(b2, 1000014)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(b2)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b2)
+    c = call @chksum(&p, 9, 3582)
+    cnt = add cnt, c
+    !c
+    !p
+    bp = call @sa_regex_buffer_data(b1)
+    r = call @sa_regex_buffer_free(b1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chksum(&bp, 7, 1869)
+    cnt = add cnt, c
+    !c
+    !bp
+    r = call @sa_regex_buffer_len(b1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b1)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_buffer_free(b1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_free(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(neg)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    b3 = call @sa_regex_replace(h3, &Tabc, 3, &REPLX, 3)
+    c = call @chk(b3, 1000015)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(b3)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b3)
+    c = call @chksum(&p, 3, 590)
+    cnt = add cnt, c
+    !c
+    !p
+    b4 = call @sa_regex_replace(h2, &Tbaa, 3, &RDASH, 1)
+    c = call @chk(b4, 1000016)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b4)
+    c = call @chksum(&p, 4, 920)
+    cnt = add cnt, c
+    !c
+    !p
+    b5 = call @sa_regex_replace_all(h2, &Tbaa, 3, &RDASH, 1)
+    c = call @chk(b5, 1000017)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(b5)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b5)
+    c = call @chksum(&p, 4, 556)
+    cnt = add cnt, c
+    !c
+    !p
+    h4 = call @sa_regex_compile(&PG2, 6, 1)
+    c = call @chk(h4, 1000018)
+    cnt = add cnt, c
+    !c
+    bx0 = call @sa_regex_replace(h4, &Tab, 2, &R21, 4)
+    c = call @chk(bx0, 1000019)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(bx0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(bx0)
+    c = call @chksum(&p, 2, 292)
+    cnt = add cnt, c
+    !c
+    !p
+    bx1 = call @sa_regex_replace(h4, &Tab, 2, &RAMP, 2)
+    c = call @chk(bx1, 1000020)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(bx1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(bx1)
+    c = call @chksum(&p, 2, 293)
+    cnt = add cnt, c
+    !c
+    !p
+    bx2 = call @sa_regex_replace(h4, &Tab, 2, &RDD, 2)
+    c = call @chk(bx2, 1000021)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(bx2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(bx2)
+    c = call @chksum(&p, 1, 36)
+    cnt = add cnt, c
+    !c
+    !p
+    bx3 = call @sa_regex_replace(h4, &Tab, 2, &R0, 2)
+    c = call @chk(bx3, 1000022)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(bx3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(bx3)
+    c = call @chksum(&p, 2, 132)
+    cnt = add cnt, c
+    !c
+    !p
+    bx4 = call @sa_regex_replace(h4, &Tab, 2, &R3, 2)
+    c = call @chk(bx4, 1000023)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(bx4)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(bx4)
+    c = call @chksum(&p, 2, 138)
+    cnt = add cnt, c
+    !c
+    !p
+    bx5 = call @sa_regex_replace(h4, &Tab, 2, &R12, 3)
+    c = call @chk(bx5, 1000024)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(bx5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(bx5)
+    c = call @chksum(&p, 2, 197)
+    cnt = add cnt, c
+    !c
+    !p
+    bx6 = call @sa_regex_replace(h4, &Tab, 2, &R1X, 3)
+    c = call @chk(bx6, 1000025)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(bx6)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(bx6)
+    c = call @chksum(&p, 2, 337)
+    cnt = add cnt, c
+    !c
+    !p
+    bx7 = call @sa_regex_replace(h4, &Tab, 2, &RDOLLAR, 1)
+    c = call @chk(bx7, 1000026)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(bx7)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(bx7)
+    c = call @chksum(&p, 1, 36)
+    cnt = add cnt, c
+    !c
+    !p
+    bx8 = call @sa_regex_replace(h4, &Tab, 2, &RX, 2)
+    c = call @chk(bx8, 1000027)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(bx8)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(bx8)
+    c = call @chksum(&p, 2, 276)
+    cnt = add cnt, c
+    !c
+    !p
+    h5 = call @sa_regex_compile(&PB, 1, 1)
+    c = call @chk(h5, 1000028)
+    cnt = add cnt, c
+    !c
+    b6 = call @sa_regex_replace(h5, &Tabc, 3, &RPQ, 7)
+    c = call @chk(b6, 1000029)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b6)
+    c = call @chksum(&p, 7, 2812)
+    cnt = add cnt, c
+    !c
+    !p
+    h6 = call @sa_regex_compile(&P12, 36, 1)
+    c = call @chk(h6, 1000030)
+    cnt = add cnt, c
+    !c
+    b7 = call @sa_regex_replace(h6, &T12, 12, &R12, 3)
+    c = call @chk(b7, 1000031)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b7)
+    c = call @chksum(&p, 1, 108)
+    cnt = add cnt, c
+    !c
+    !p
+    h7 = call @sa_regex_compile(&PALT, 7, 1)
+    c = call @chk(h7, 1000032)
+    cnt = add cnt, c
+    !c
+    b8 = call @sa_regex_replace(h7, &Ta, 1, &R2, 2)
+    c = call @chk(b8, 1000033)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(b8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b8)
+    v = ne p, 0
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    b9 = call @sa_regex_replace(h7, &Ta, 1, &RNUL, 3)
+    c = call @chk(b9, 1000034)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(b9)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b9)
+    c = call @chksum(&p, 3, 483)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_replace(0, &Tabc, 3, &REPLX, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_replace(h1, &TNUL, 3, &REPLX, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_replace(h1, &Tabc, 3, 0, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_replace(h1, 0, 3, &REPLX, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    b10 = call @sa_regex_replace(h1, &TREP, 5, 0, 0)
+    c = call @chk(b10, 1000035)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b10)
+    c = call @chksum(&p, 4, 643)
+    cnt = add cnt, c
+    !c
+    !p
+    b11 = call @sa_regex_replace(h2, 0, 0, &RDASH, 1)
+    c = call @chk(b11, 1000036)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b11)
+    c = call @chksum(&p, 1, 45)
+    cnt = add cnt, c
+    !c
+    !p
+    b12 = call @sa_regex_replace_all(h2, 0, neg, &RDASH, 1)
+    c = call @chk(b12, 1000037)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_buffer_data(b12)
+    c = call @chksum(&p, 1, 45)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_buffer_len(l2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_count(b2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_free(l2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_list_free(b2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match_free(b2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_free(b2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(h1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !h1
+    !l1
+    !lm0
+    !lm1
+    !lm2
+    !h2
+    !l2
+    !lm3
+    !lm4
+    !lm5
+    !h3
+    !l3
+    !l4
+    !b1
+    !b2
+    !b3
+    !b4
+    !b5
+    !h4
+    !bx0
+    !bx1
+    !bx2
+    !bx3
+    !bx4
+    !bx5
+    !bx6
+    !bx7
+    !bx8
+    !h5
+    !b6
+    !h6
+    !b7
+    !h7
+    !b8
+    !b9
+    !b10
+    !b11
+    !b12
+    !neg
+    !slot
+    done = eq cnt, 123
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_regex_split_edge" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@sum(&p: ptr, n: i64, i: i64, acc: i64) -> i64:
+L_ENTRY:
+    done = slt i, n
+    br done -> L_BODY, L_END
+L_BODY:
+    !done
+    q = add p, i
+    v = load q+0 as u8
+    !q
+    w = add i, 1
+    t = mul w, v
+    !v
+    acc2 = add acc, t
+    !t
+    !acc
+    r = call @sum(&p, n, w, acc2)
+    !w
+    return r
+L_END:
+    !done
+    !i
+    !n
+    return acc
+@chksum(&p: ptr, n: i64, want: i64) -> i64:
+L_ENTRY:
+    s = call @sum(&p, n, 0, 0)
+    c = call @chk(s, want)
+    !s
+    return c
+@extern sa_regex_compile(pat: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, text: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, text: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, text: ptr, len: u64, repl: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, text: ptr, len: u64, repl: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, text: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@extern sa_std_quic_capabilities_json(out: ptr) -> i32
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@const PDIG = utf8:"[0-9]+"
+@const T1 = utf8:"a1b22c"
+@const PGDIG = utf8:"([0-9]+)"
+@const PA = utf8:"a"
+@const PASTAR = utf8:"a*"
+@const EMPTY = utf8:""
+@const PX = utf8:"x"
+@const Tabc = utf8:"abc"
+@const PCOMMA = utf8:","
+@const Tcomma = utf8:",a,"
+@const Tcomma2 = utf8:"a,,b"
+@const Tbaa = utf8:"baa"
+@const PALT = utf8:"(a)|(b)"
+@const Txaxbx = utf8:"xaxbx"
+@const TNUL = utf8:"a\x00b"
+@const PPLUS = utf8:"a+b"
+@const Tplus = utf8:"a+b"
+@const PPIPE = utf8:"a|b"
+@const Tpipe = utf8:"a|b"
+@const PPAREN = utf8:"(a)"
+@const Tparen = utf8:"(a)"
+@const PINTBRE = utf8:"a\\{2\\}"
+@const Taa = utf8:"aa"
+@const PINTBRE2 = utf8:"a\\{2,\\}"
+@const Taaa = utf8:"aaa"
+@const POPTBRE = utf8:"a\\?"
+@const Tb = utf8:"b"
+@const PPLUSBRE = utf8:"a\\+"
+@const PALTBRE = utf8:"\\(a\\)\\|\\(b\\)"
+@const PINTLIT = utf8:"a\\{2\\}"
+@const Tintlit = utf8:"a{2}"
+@const PBRACE = utf8:"{2}"
+@const Tbrace = utf8:"{2}"
+@const PSTARSTAR = utf8:"a**"
+@const PPLUSQ = utf8:"a+?"
+@const PCLS1 = utf8:"[a-c-e]"
+@const Tdash = utf8:"-"
+@const Te = utf8:"e"
+@const PCLS2 = utf8:"[--0]"
+@const Tdot = utf8:"."
+@const T0 = utf8:"0"
+@const T1d = utf8:"1"
+@const PCLS3 = utf8:"[^]a]"
+@const Tbrk = utf8:"]"
+@const PCLS4 = utf8:"[[:^alpha:]]"
+@const PCLS5 = utf8:"[[.x.]]"
+@const Tx = utf8:"x"
+@const Tlb = utf8:"["
+@const PCLS6 = utf8:"[[=x=]]"
+@const PCLS7 = utf8:"[a\\-z]"
+@const Tm = utf8:"m"
+@const Tbs = utf8:"\\"
+@const PGRPALT = utf8:"(^a|b)"
+@const Taa2 = utf8:"aa"
+@const Txb = utf8:"xb"
+@const PGRPBRE = utf8:"\\(^a\\)"
+@const PDOLLARALT = utf8:"a$|b"
+@const Tba = utf8:"ba"
+@const PDOLLARALTBRE = utf8:"a$\\|b"
+@const PINT255 = utf8:"a{0,255}"
+@const PINT255B = utf8:"a{255}"
+@const PINT256 = utf8:"a{256}"
+@const PINT01 = utf8:"a{01}"
+@const PINT102 = utf8:"a{1,02}"
+@const PFWD = utf8:"\\1(a)"
+@const PNEST = utf8:"((a)(b))"
+@const Tab = utf8:"ab"
+@const PNEST2 = utf8:"(a(b(c)))"
+@const PREPGRP = utf8:"(a|b)+"
+@const Tabab = utf8:"abab"
+@const PEMPTYALT = utf8:"(a|)b"
+@const PEMPTYALT2 = utf8:"(|a)b"
+@const PHI = utf8:"[\x80-\xff]+"
+@const Thi = utf8:"\x80\xff"
+@main() -> i32:
+L_E:
+    cnt = 0
+    neg = sub 0, 1
+    slot = alloc 8
+    h1 = call @sa_regex_compile(&PDIG, 6, 1)
+    c = call @chk(h1, 1000000)
+    cnt = add cnt, c
+    !c
+    s1 = call @sa_regex_split(h1, &T1, 6, 0)
+    c = call @chk(s1, 1000001)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_len(s1, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s1, 0)
+    c = call @chksum(&p, 1, 97)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_split_len(s1, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s1, 1)
+    c = call @chksum(&p, 1, 98)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_split_len(s1, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s1, 2)
+    c = call @chksum(&p, 1, 99)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_split_len(s1, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_len(s1, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s1, 3)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    p = call @sa_regex_split_ptr(s1, neg)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    sp = call @sa_regex_split_ptr(s1, 0)
+    r = call @sa_regex_split_free(s1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chksum(&sp, 1, 97)
+    cnt = add cnt, c
+    !c
+    !sp
+    r = call @sa_regex_split_count(s1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_len(s1, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s1, 0)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_split_free(s1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_free(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = call @sa_regex_compile(&PGDIG, 8, 1)
+    c = call @chk(h2, 1000002)
+    cnt = add cnt, c
+    !c
+    s2 = call @sa_regex_split(h2, &T1, 6, 0)
+    c = call @chk(s2, 1000003)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_len(s2, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s2, 0)
+    c = call @chksum(&p, 1, 97)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_split_len(s2, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s2, 1)
+    c = call @chksum(&p, 1, 49)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_split_len(s2, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s2, 2)
+    c = call @chksum(&p, 1, 98)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_split_len(s2, 3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s2, 3)
+    c = call @chksum(&p, 2, 150)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_split_len(s2, 4)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s2, 4)
+    c = call @chksum(&p, 1, 99)
+    cnt = add cnt, c
+    !c
+    !p
+    s3 = call @sa_regex_split(h2, &T1, 6, 1)
+    c = call @chk(s3, 1000004)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s3, 0)
+    c = call @chksum(&p, 1, 97)
+    cnt = add cnt, c
+    !c
+    !p
+    s4 = call @sa_regex_split(h2, &T1, 6, 2)
+    c = call @chk(s4, 1000005)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s4)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s4, 1)
+    c = call @chksum(&p, 1, 49)
+    cnt = add cnt, c
+    !c
+    !p
+    s5 = call @sa_regex_split(h1, &T1, 6, 2)
+    c = call @chk(s5, 1000006)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s5, 1)
+    c = call @chksum(&p, 1, 98)
+    cnt = add cnt, c
+    !c
+    !p
+    s6 = call @sa_regex_split(h1, &T1, 6, neg)
+    c = call @chk(s6, 1000007)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s6)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s6, 0)
+    c = call @chksum(&p, 1, 97)
+    cnt = add cnt, c
+    !c
+    !p
+    s7 = call @sa_regex_split(h1, &T1, 6, 100)
+    c = call @chk(s7, 1000008)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s7)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h3 = call @sa_regex_compile(&PA, 1, 1)
+    c = call @chk(h3, 1000009)
+    cnt = add cnt, c
+    !c
+    s8 = call @sa_regex_split(h3, &EMPTY, 0, 0)
+    c = call @chk(s8, 1000010)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s8)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_len(s8, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s8, 0)
+    v = ne p, 0
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    h4 = call @sa_regex_compile(&PASTAR, 2, 1)
+    c = call @chk(h4, 1000011)
+    cnt = add cnt, c
+    !c
+    s9 = call @sa_regex_split(h4, &EMPTY, 0, 0)
+    c = call @chk(s9, 1000012)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h5 = call @sa_regex_compile(&PX, 1, 1)
+    c = call @chk(h5, 1000013)
+    cnt = add cnt, c
+    !c
+    s10 = call @sa_regex_split(h5, &Tabc, 3, 0)
+    c = call @chk(s10, 1000014)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s10)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s10, 0)
+    c = call @chksum(&p, 3, 590)
+    cnt = add cnt, c
+    !c
+    !p
+    h6 = call @sa_regex_compile(&PCOMMA, 1, 1)
+    c = call @chk(h6, 1000015)
+    cnt = add cnt, c
+    !c
+    s11 = call @sa_regex_split(h6, &Tcomma, 3, 0)
+    c = call @chk(s11, 1000016)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_len(s11, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s11, 1)
+    c = call @chksum(&p, 1, 97)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_split_len(s11, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    s12 = call @sa_regex_split(h6, &Tcomma2, 4, 0)
+    c = call @chk(s12, 1000017)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s12)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_len(s12, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    s13 = call @sa_regex_split(h4, &Tbaa, 3, 0)
+    c = call @chk(s13, 1000018)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s13)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s13, 0)
+    c = call @chksum(&p, 1, 98)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_split_len(s13, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h7 = call @sa_regex_compile(&PALT, 7, 1)
+    c = call @chk(h7, 1000019)
+    cnt = add cnt, c
+    !c
+    s14 = call @sa_regex_split(h7, &Txaxbx, 5, 0)
+    c = call @chk(s14, 1000020)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(s14)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s14, 0)
+    c = call @chksum(&p, 1, 120)
+    cnt = add cnt, c
+    !c
+    !p
+    p = call @sa_regex_split_ptr(s14, 1)
+    c = call @chksum(&p, 1, 97)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_split_len(s14, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_split_ptr(s14, 2)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    p = call @sa_regex_split_ptr(s14, 3)
+    c = call @chksum(&p, 1, 120)
+    cnt = add cnt, c
+    !c
+    !p
+    p = call @sa_regex_split_ptr(s14, 4)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    p = call @sa_regex_split_ptr(s14, 5)
+    c = call @chksum(&p, 1, 98)
+    cnt = add cnt, c
+    !c
+    !p
+    p = call @sa_regex_split_ptr(s14, 6)
+    c = call @chksum(&p, 1, 120)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_regex_split(0, &Tabc, 3, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split(h1, &TNUL, 3, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split(h1, 0, 3, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_count(h1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_split_free(h1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_free(s14)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_buffer_len(s14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h8 = call @sa_regex_compile(&PPLUS, 3, 0)
+    c = call @chk(h8, 1000021)
+    cnt = add cnt, c
+    !c
+    m8 = call @sa_regex_match(h8, &Tplus, 3)
+    c = call @chk(m8, 1000022)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m8, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m8, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h9 = call @sa_regex_compile(&PPIPE, 3, 0)
+    c = call @chk(h9, 1000023)
+    cnt = add cnt, c
+    !c
+    m9 = call @sa_regex_match(h9, &Tpipe, 3)
+    c = call @chk(m9, 1000024)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m9, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m9, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h10 = call @sa_regex_compile(&PPAREN, 3, 0)
+    c = call @chk(h10, 1000025)
+    cnt = add cnt, c
+    !c
+    m10 = call @sa_regex_match(h10, &Tparen, 3)
+    c = call @chk(m10, 1000026)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m10, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m10, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(h10)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h11 = call @sa_regex_compile(&PINTBRE, 6, 0)
+    c = call @chk(h11, 1000027)
+    cnt = add cnt, c
+    !c
+    m11 = call @sa_regex_match(h11, &Taa, 2)
+    c = call @chk(m11, 1000028)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m11, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m11, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    h12 = call @sa_regex_compile(&PINTBRE2, 7, 0)
+    c = call @chk(h12, 1000029)
+    cnt = add cnt, c
+    !c
+    m12 = call @sa_regex_match(h12, &Taaa, 3)
+    c = call @chk(m12, 1000030)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m12, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m12, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h13 = call @sa_regex_compile(&POPTBRE, 3, 0)
+    c = call @chk(h13, 1000031)
+    cnt = add cnt, c
+    !c
+    m13 = call @sa_regex_match(h13, &Tb, 1)
+    c = call @chk(m13, 1000032)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m13, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m13, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h14 = call @sa_regex_compile(&PPLUSBRE, 3, 0)
+    c = call @chk(h14, 1000033)
+    cnt = add cnt, c
+    !c
+    m14 = call @sa_regex_match(h14, &Taaa, 3)
+    c = call @chk(m14, 1000034)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m14, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m14, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h15 = call @sa_regex_compile(&PALTBRE, 12, 0)
+    c = call @chk(h15, 1000035)
+    cnt = add cnt, c
+    !c
+    m15 = call @sa_regex_match(h15, &Tb, 1)
+    c = call @chk(m15, 1000036)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m15, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m15, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m15, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m15, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_group_ptr(m15, 1)
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    !c
+    !p
+    h16 = call @sa_regex_compile(&PINTLIT, 6, 1)
+    c = call @chk(h16, 1000037)
+    cnt = add cnt, c
+    !c
+    m16 = call @sa_regex_match(h16, &Tintlit, 4)
+    c = call @chk(m16, 1000038)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m16, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m16, 0)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    h17 = call @sa_regex_compile(&PBRACE, 3, 1)
+    c = call @chk(h17, 1000039)
+    cnt = add cnt, c
+    !c
+    m17 = call @sa_regex_match(h17, &Tbrace, 3)
+    c = call @chk(m17, 1000040)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m17, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m17, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h18 = call @sa_regex_compile(&PSTARSTAR, 3, 1)
+    c = call @chk(h18, 1000041)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h18, &Taaa, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h19 = call @sa_regex_compile(&PPLUSQ, 3, 1)
+    c = call @chk(h19, 1000042)
+    cnt = add cnt, c
+    !c
+    m19 = call @sa_regex_match(h19, &Taaa, 3)
+    c = call @chk(m19, 1000043)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m19, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m19, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    h20 = call @sa_regex_compile(&PCLS1, 7, 1)
+    c = call @chk(h20, 1000044)
+    cnt = add cnt, c
+    !c
+    m20 = call @sa_regex_match(h20, &Tdash, 1)
+    c = call @chk(m20, 1000045)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m20, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m20, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    m20b = call @sa_regex_match(h20, &Te, 1)
+    c = call @chk(m20b, 1000046)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m20b, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m20b, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h21 = call @sa_regex_compile(&PCLS2, 5, 1)
+    c = call @chk(h21, 1000047)
+    cnt = add cnt, c
+    !c
+    m21 = call @sa_regex_match(h21, &Tdot, 1)
+    c = call @chk(m21, 1000048)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m21, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m21, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    m21b = call @sa_regex_match(h21, &T0, 1)
+    c = call @chk(m21b, 1000049)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m21b, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m21b, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h21, &T1d, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h22 = call @sa_regex_compile(&PCLS3, 5, 1)
+    c = call @chk(h22, 1000050)
+    cnt = add cnt, c
+    !c
+    m22 = call @sa_regex_match(h22, &Tb, 1)
+    c = call @chk(m22, 1000051)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m22, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m22, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h22, &Tbrk, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h22b = call @sa_regex_compile(&PCLS4, 12, 1)
+    c = call @chk(h22b, 1000052)
+    cnt = add cnt, c
+    !c
+    m22b = call @sa_regex_match(h22b, &Tb, 1)
+    c = call @chk(m22b, 1000053)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m22b, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m22b, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h22b, &T1d, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h23 = call @sa_regex_compile(&PCLS5, 7, 1)
+    c = call @chk(h23, 1000054)
+    cnt = add cnt, c
+    !c
+    m23 = call @sa_regex_match(h23, &Tx, 1)
+    c = call @chk(m23, 1000055)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m23, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m23, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h23, &Tlb, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h24 = call @sa_regex_compile(&PCLS6, 7, 1)
+    c = call @chk(h24, 1000056)
+    cnt = add cnt, c
+    !c
+    m24 = call @sa_regex_match(h24, &Tx, 1)
+    c = call @chk(m24, 1000057)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m24, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m24, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h25 = call @sa_regex_compile(&PCLS7, 6, 1)
+    c = call @chk(h25, 1000058)
+    cnt = add cnt, c
+    !c
+    m25 = call @sa_regex_match(h25, &Tm, 1)
+    c = call @chk(m25, 1000059)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m25, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m25, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    m25b = call @sa_regex_match(h25, &Tbs, 1)
+    c = call @chk(m25b, 1000060)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m25b, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m25b, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_match(h25, &Tdash, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h26 = call @sa_regex_compile(&PGRPALT, 6, 1)
+    c = call @chk(h26, 1000061)
+    cnt = add cnt, c
+    !c
+    m26 = call @sa_regex_match(h26, &Taa2, 2)
+    c = call @chk(m26, 1000062)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m26, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m26, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    m26b = call @sa_regex_match(h26, &Txb, 2)
+    c = call @chk(m26b, 1000063)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m26b, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m26b, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h27 = call @sa_regex_compile(&PGRPBRE, 6, 0)
+    c = call @chk(h27, 1000064)
+    cnt = add cnt, c
+    !c
+    m27 = call @sa_regex_match(h27, &Tabc, 3)
+    c = call @chk(m27, 1000065)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m27, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m27, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h28 = call @sa_regex_compile(&PDOLLARALT, 4, 1)
+    c = call @chk(h28, 1000066)
+    cnt = add cnt, c
+    !c
+    m28 = call @sa_regex_match(h28, &Tba, 2)
+    c = call @chk(m28, 1000067)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m28, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m28, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h29 = call @sa_regex_compile(&PDOLLARALTBRE, 5, 0)
+    c = call @chk(h29, 1000068)
+    cnt = add cnt, c
+    !c
+    m29 = call @sa_regex_match(h29, &Tba, 2)
+    c = call @chk(m29, 1000069)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m29, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m29, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h30 = call @sa_regex_compile(&PINT255, 8, 1)
+    c = call @chk(h30, 1000070)
+    cnt = add cnt, c
+    !c
+    h31 = call @sa_regex_compile(&PINT255B, 6, 1)
+    c = call @chk(h31, 1000071)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&PINT256, 6, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h32 = call @sa_regex_compile(&PINT01, 5, 1)
+    c = call @chk(h32, 1000072)
+    cnt = add cnt, c
+    !c
+    m32 = call @sa_regex_match(h32, &Taa, 2)
+    c = call @chk(m32, 1000073)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m32, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m32, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h33 = call @sa_regex_compile(&PINT102, 7, 1)
+    c = call @chk(h33, 1000074)
+    cnt = add cnt, c
+    !c
+    m33 = call @sa_regex_match(h33, &Taa, 2)
+    c = call @chk(m33, 1000075)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m33, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m33, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_compile(&PFWD, 5, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h34 = call @sa_regex_compile(&PNEST, 8, 1)
+    c = call @chk(h34, 1000076)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(h34)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    m34 = call @sa_regex_match(h34, &Tab, 2)
+    c = call @chk(m34, 1000077)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m34, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m34, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m34, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m34, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m34, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m34, 3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h35 = call @sa_regex_compile(&PNEST2, 9, 1)
+    c = call @chk(h35, 1000078)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_count(h35)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    h36 = call @sa_regex_compile(&PREPGRP, 6, 1)
+    c = call @chk(h36, 1000079)
+    cnt = add cnt, c
+    !c
+    m36 = call @sa_regex_match(h36, &Tabab, 4)
+    c = call @chk(m36, 1000080)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m36, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m36, 0)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m36, 1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m36, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_group_ptr(m36, 1)
+    c = call @chksum(&p, 1, 98)
+    cnt = add cnt, c
+    !c
+    !p
+    h37 = call @sa_regex_compile(&PEMPTYALT, 5, 1)
+    c = call @chk(h37, 1000081)
+    cnt = add cnt, c
+    !c
+    m37 = call @sa_regex_match(h37, &Tb, 1)
+    c = call @chk(m37, 1000082)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m37, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m37, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m37, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m37, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    p = call @sa_regex_group_ptr(m37, 1)
+    v = ne p, 0
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    h38 = call @sa_regex_compile(&PEMPTYALT2, 5, 1)
+    c = call @chk(h38, 1000083)
+    cnt = add cnt, c
+    !c
+    m38 = call @sa_regex_match(h38, &Tab, 2)
+    c = call @chk(m38, 1000084)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m38, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m38, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m38, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m38, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    h39 = call @sa_regex_compile(&PHI, 6, 1)
+    c = call @chk(h39, 1000085)
+    cnt = add cnt, c
+    !c
+    m39 = call @sa_regex_match(h39, &Thi, 2)
+    c = call @chk(m39, 1000086)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_start(m39, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_regex_group_len(m39, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !h1
+    !s1
+    !h2
+    !s2
+    !s3
+    !s4
+    !s5
+    !s6
+    !s7
+    !h3
+    !s8
+    !h4
+    !s9
+    !h5
+    !s10
+    !h6
+    !s11
+    !s12
+    !s13
+    !h7
+    !s14
+    !h8
+    !m8
+    !h9
+    !m9
+    !h10
+    !m10
+    !h11
+    !m11
+    !h12
+    !m12
+    !h13
+    !m13
+    !h14
+    !m14
+    !h15
+    !m15
+    !h16
+    !m16
+    !h17
+    !m17
+    !h18
+    !h19
+    !m19
+    !h20
+    !m20
+    !m20b
+    !h21
+    !m21
+    !m21b
+    !h22
+    !m22
+    !h22b
+    !m22b
+    !h23
+    !m23
+    !h24
+    !m24
+    !h25
+    !m25
+    !m25b
+    !h26
+    !m26
+    !m26b
+    !h27
+    !m27
+    !h28
+    !m28
+    !h29
+    !m29
+    !h30
+    !h31
+    !h32
+    !m32
+    !h33
+    !m33
+    !h34
+    !m34
+    !h35
+    !h36
+    !m36
+    !h37
+    !m37
+    !h38
+    !m38
+    !h39
+    !m39
+    !neg
+    !slot
+    done = eq cnt, 249
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
   (* E-class multipart whole-family expansion (muse 60634 order:
