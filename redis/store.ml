@@ -93,5 +93,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "CLIENT"::_, _ -> Resp.Simple "OK"
  | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
  | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
+ | "SCAN"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (Hashtbl.fold (fun k _ a->Resp.Bulk (Some k)::a) tbl []))])
+ | "ZSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m sc a->Resp.Bulk (Some (Printf.sprintf "%g" sc))::Resp.Bulk (Some m)::a) h []|None->[]))])
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
