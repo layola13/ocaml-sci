@@ -129,3 +129,43 @@ run_probes.sh (referee alias ownership), probe_keepalive.py
 Cell 4 candidates: pipelined-request carry-over and a
 multi-slot recycled pool (GT h01/h02 parity), then the
 websocket v2 surface.
+
+## Addendum (2026-12-17 evening watch round)
+
+Long-run wedge found after the first acceptance pass: with
+workers=16 the server answered 15-17 separate-connection
+requests, then accepted and closed empty. Root causes, all
+in the http server emit path, each reproduced before fixing:
+
+6. sa_hs_req_server slot index wild write: the store used
+   rbx*8 after rbx was shifted to slot*32 for the sreq
+   stride, writing the server index at slot*256 into
+   sa_netx_slots on every accept.
+7. Request buffer leak: .Lh_alloc_raw bump-allocates the
+   256 KiB accept buffer and never recycles; heap cursor at
+   startup is already 10572032 of 16777216, so ~16 requests
+   exhausted the heap and accept began failing. Added a
+   spinlock-guarded buffer cache (accept pops, req_free
+   pushes).
+8. Recycled-connection EOF path jumped to fresh accept
+   without returning its buffer (counter-instrumented:
+   24 cache misses / 38 requests). allocbuf now reuses a
+   buffer already held in [rsp+24].
+9. try_ready_v2 polled only the listen fd; a recycled
+   keep-alive connection with a pending request starved
+   until a new connection arrived. It now polls the
+   recycled fd first (GT h01 polls listener + pool).
+10. sendto in .Lh_send_all lacked MSG_NOSIGNAL; a peer
+    close killed the process with SIGPIPE (exit 141).
+
+Readings after fixes 6-10: 200/200 separate-connection
+GETs byte-exact, 30/30 keep-alive on one connection,
+acceptance PASS 49 / FAIL 0 (acceptance_fixed.log md5
+4289158438f20f1e8d8b5f23cb8cb264), test_sci 456 passed /
+0 failed (test_sci_cell3_1925.log md5
+7912a6f16da5d5ef02fab85c083b2200; one earlier 455/1 run
+had a tls mtls openssl client flake, green on rerun).
+Residuals: other sendto sites in std net externs still
+lack MSG_NOSIGNAL; alloc_raw/fs_alloc bump leaks remain
+in non-server paths; accept_v2 blocking mode does not
+wake on recycled-conn data during its listen poll.
