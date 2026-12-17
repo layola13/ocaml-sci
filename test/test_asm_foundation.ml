@@ -1856,10 +1856,22 @@ let native_fixed_f64_output () =
   let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
   let has = fun line -> List.mem line lines in
   if not (has "call .Locf_shortest" && has "call .Lfmt_checked_into" &&
-          has ".Locf_placeholder:" && has "cmp rax, 347" && has "cmp rdx, 256") ||
+          has ".Locf_placeholder:" && has "cmp rax, 347" && has "mov eax, 256") ||
      List.length (List.filter (String.equal "call sa_fmt_f64_into") lines) <> 6 ||
      has ".Lsa_fmt_f64_core:" then
     failwith "public fixed f64 output must use the shortest decimal and both capacity checks"
+
+
+let native_shortest_f64_output () =
+  let m = Flattener.parse_file "test/fixtures/native_shortest_f64_output/main.sa" in
+  ignore (Compile.verify m);
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  let has = fun line -> List.mem line lines in
+  if not (has "call .Locf_shortest" && has "call .Lfmt_checked_into" &&
+          has "mov r9d, 1" && has "cmp rax, 347" && has "mov r10d, 512") ||
+     List.length (List.filter (String.equal "call sa_fmt_f64_shortest_into") lines) <> 5 ||
+     has ".Lsa_f64_shortest_core:" || has "sa_fmt_f64_into:" then
+    failwith "public shortest formatting must share the checked exact decimal core"
 
 
 let native_integer_checked_output () =
@@ -2576,6 +2588,8 @@ let () =
     | [_; "native-fmt-bytes-sizing"] ->
         ("native-fmt-bytes-sizing", native_fmt_bytes_sizing)
     | [_; "native-fixed-f64-output"] -> ("native-fixed-f64-output", native_fixed_f64_output)
+    | [_; "native-shortest-f64-output"] ->
+        ("native-shortest-f64-output", native_shortest_f64_output)
     | [_; "native-integer-checked-output"] ->
         ("native-integer-checked-output", native_integer_checked_output)
     | [_; "native-decimal-prefix-rounding"] ->

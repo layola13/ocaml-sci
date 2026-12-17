@@ -1,0 +1,55 @@
+// Shortest output is decimal, with a .0 suffix for integral finite values.
+@const WHOLE = utf8:"77.0"
+@const FRACTION = utf8:"2.675"
+@const SMALL = utf8:"0.0000000125"
+@const WIDE = utf8:"-100000000000000000000.0"
+
+@extern sa_fmt_f64_shortest_into(value: f64, out: ptr, out_cap: u64, &out_len: ptr) -> i32
+@extern memcmp(&left: ptr, &right: ptr, bytes: u64) -> i32
+
+@main() -> i32:
+entry:
+    scratch = stack_alloc 32
+    size = stack_alloc 8
+    store scratch+0, 117 as u64
+    store size+0, 0 as u64
+    query = call @sa_fmt_f64_shortest_into(77.0, &scratch, 0, &size)
+    query_len = load size+0 as u64
+    original = load scratch+0 as u64
+    whole = call @sa_fmt_f64_shortest_into(77.0, &scratch, 32, &size)
+    whole_len = load size+0 as u64
+    whole_diff = call @memcmp(&scratch, &WHOLE, 4)
+    frac = call @sa_fmt_f64_shortest_into(2.675, &scratch, 32, &size)
+    frac_len = load size+0 as u64
+    frac_diff = call @memcmp(&scratch, &FRACTION, 5)
+    small = call @sa_fmt_f64_shortest_into(0.0000000125, &scratch, 32, &size)
+    small_len = load size+0 as u64
+    small_diff = call @memcmp(&scratch, &SMALL, 12)
+    wide = call @sa_fmt_f64_shortest_into(-1e20, &scratch, 32, &size)
+    wide_len = load size+0 as u64
+    wide_diff = call @memcmp(&scratch, &WIDE, 24)
+    !size
+    !scratch
+    query_ok = eq query_len, 4
+    unchanged = eq original, 117
+    len_a = eq whole_len, 4
+    len_b = eq frac_len, 5
+    len_c = eq small_len, 12
+    len_d = eq wide_len, 24
+    lens_ab = and len_a, len_b
+    lens_cd = and len_c, len_d
+    lens = and lens_ab, lens_cd
+    statuses_a = or query, whole
+    statuses_b = or frac, small
+    statuses_c = or statuses_a, statuses_b
+    statuses = or statuses_c, wide
+    bytes_a = or whole_diff, frac_diff
+    bytes_b = or small_diff, wide_diff
+    bytes = or bytes_a, bytes_b
+    combined = or statuses, bytes
+    matches = eq combined, 0
+    query_match = and query_ok, unchanged
+    writes = and matches, lens
+    all = and query_match, writes
+    status = sub 1, all
+    return status

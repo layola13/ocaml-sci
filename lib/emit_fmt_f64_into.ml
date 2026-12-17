@@ -1,7 +1,9 @@
-(* The public fixed-precision formatter follows the versioned Zig contract:
+(* The public caller-buffer formatters follow the versioned Zig contract:
    pick a nearest shortest decimal inside the binary64 rounding interval,
    then round that decimal to the requested places, with ties increasing
-   the magnitude. The two formatter/writer bounds are independent.
+   the magnitude for fixed output. Shortest output uses the same digits
+   without rounding and adds .0 to finite integral values. The inner and
+   outer formatting bounds are independent.
 
    Use integer arithmetic for the shortest decimal. With binary exponent
    e and significand m, the interval centre is 4*m in units of 2^(e-2).
@@ -16,8 +18,9 @@
    ratio, both margins, and the temporary used for interval comparisons.
    Scratch space is fixed and digit output is bounded before any padding. *)
 
-let emit e =
-  let asm = {|
+let emit e ~fixed ~shortest =
+  let emit_lines asm = String.split_on_char '\n' asm |> List.iter e in
+  emit_lines {|
     .set .Locf_out, 0
     .set .Locf_cap, 8
     .set .Locf_count, 16
@@ -29,10 +32,26 @@ let emit e =
     .set .Locf_mantissa, 64
     .set .Locf_digits, 72
     .set .Locf_text, 96
-    .set .Locf_frame, 360
-
+    .set .Locf_mode, 608
+    .set .Locf_frame, 616
+|};
+  if fixed then emit_lines {|
 sa_fmt_f64_into:
+    xor r9d, r9d
+    jmp .Locf_begin
+|};
+  if shortest then emit_lines {|
+sa_fmt_f64_shortest_into:
+    mov r8, rcx
+    mov rcx, rdx
+    mov rdx, rsi
+    xor esi, esi
+    mov r9d, 1
+|};
+  emit_lines {|
+.Locf_begin:
     sub rsp, .Locf_frame
+    mov [rsp+.Locf_mode], r9
     mov [rsp+.Locf_out], rdx
     mov [rsp+.Locf_cap], rcx
     mov [rsp+.Locf_count], r8
@@ -56,6 +75,8 @@ sa_fmt_f64_into:
     mov [rsp+.Locf_mantissa], rax
     call .Locf_dec_len
     mov [rsp+.Locf_len], rcx
+    cmp qword ptr [rsp+.Locf_mode], 0
+    jne .Locf_measure
     mov r10, [rsp+.Locf_exp]
     test r10, r10
     jg .Locf_measure
@@ -114,8 +135,17 @@ sa_fmt_f64_into:
 .Locf_inner_size:
     cmp rax, 347
     ja .Locf_placeholder
-    # The public wrapper has its own 256-byte buffer. An inner result
-    # that does not fit here is INVALID_ARGUMENT before any output.
+    # The shortest renderer measures the inner buffer without a precision
+    # argument, and supplies the exact fractional span only when writing.
+    cmp qword ptr [rsp+.Locf_mode], 0
+    je .Locf_measure_output
+    mov r8, [rsp+.Locf_exp]
+    neg r8
+    mov eax, 1
+    cmp r8, 1
+    cmovl r8, rax
+    mov [rsp+.Locf_precision], r8
+.Locf_measure_output:
     mov eax, 1
     cmp rdx, 1
     cmovl rdx, rax
@@ -124,7 +154,11 @@ sa_fmt_f64_into:
     jz .Locf_outer_size
     lea rdx, [rdx+r8+1]
 .Locf_outer_size:
-    cmp rdx, 256
+    mov eax, 256
+    mov r10d, 512
+    cmp qword ptr [rsp+.Locf_mode], 0
+    cmovne eax, r10d
+    cmp rdx, rax
     ja .Locf_invalid
 
     lea r11, [rsp+.Locf_digits]
@@ -200,6 +234,12 @@ sa_fmt_f64_into:
     mov rax, 0x002974616f6c6628
     mov [rdi], rax
     mov ecx, 7
+    # The finite shortest wrapper appends .0 when the inner text has
+    # neither a decimal point nor an exponent, including its placeholder.
+    cmp qword ptr [rsp+.Locf_mode], 0
+    je .Locf_copy
+    mov word ptr [rdi+7], 0x302e
+    add ecx, 2
 .Locf_copy:
     mov rsi, rcx
     mov rdx, [rsp+.Locf_out]
@@ -490,5 +530,4 @@ sa_fmt_f64_into:
     cmp ecx, .Locb_words
     jb .Locb_mul_word
     ret
-|} in
-  String.split_on_char '\n' asm |> List.iter e
+|}
