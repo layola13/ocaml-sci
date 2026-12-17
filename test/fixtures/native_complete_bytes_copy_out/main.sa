@@ -3,9 +3,13 @@
 @extern sa_idmap_new(&out: ptr) -> i32
 @extern sa_idmap_set(handle: u64, key: u64, &value: ptr, value_len: u64) -> i32
 @extern sa_idmap_get(handle: u64, key: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_idmap_set_u64(handle: u64, key: u64, value: u64) -> i32
+@extern sa_idmap_get_u64(handle: u64, key: u64, &out: ptr) -> i32
+@extern sa_idmap_len(handle: u64, &out: ptr) -> i32
 @extern sa_idmap_free(handle: u64) -> i32
 @const KEY = utf8:"color"
 @const BLUE = utf8:"blue"
+@const GREEN = utf8:"green"
 @const ITEM = utf8:"one"
 
 @main() -> i32:
@@ -20,12 +24,21 @@ entry:
     gg = call @sa_global_bytes_get(&KEY, 5, &left, 4, &slot)
     gl = load slot+0 as u64
     gt = load left+0 as u64
+    gs2 = call @sa_global_bytes_set(&KEY, 5, &GREEN, 5)
+    gg2 = call @sa_global_bytes_get(&KEY, 5, &left, 8, &slot)
+    gl2 = load slot+0 as u64
+    gt2 = load left+0 as u64
     mn = call @sa_idmap_new(&slot)
     map = load slot+0 as u64
     ms = call @sa_idmap_set(map, 11, &ITEM, 3)
     mg = call @sa_idmap_get(map, 11, &right, 8, &slot)
     ml = load slot+0 as u64
     mt = load right+0 as u64
+    ms2 = call @sa_idmap_set_u64(map, 11, 0x0102030405060778)
+    mg2 = call @sa_idmap_get_u64(map, 11, &slot)
+    mv2 = load slot+0 as u64
+    mc2 = call @sa_idmap_len(map, &slot)
+    entries = load slot+0 as u64
     mf = call @sa_idmap_free(map)
     !slot
     !left
@@ -34,7 +47,12 @@ entry:
     s2 = or mn, ms
     s3 = or mg, mf
     s4 = or s1, s2
-    statuses = or s4, s3
+    s5 = or s4, s3
+    s6 = or gs2, gg2
+    s7 = or ms2, mg2
+    s8 = or s6, s7
+    s9 = or s8, mc2
+    statuses = or s5, s9
     s_ok = eq statuses, 0
     g_len = eq gl, 4
     g_text = eq gt, 0x1122334465756c62
@@ -43,6 +61,14 @@ entry:
     g_ok = and g_len, g_text
     m_ok = and m_len, m_text
     contents = and g_ok, m_ok
-    all_ok = and s_ok, contents
+    g_len2 = eq gl2, 5
+    g_text2 = eq gt2, 0x1122336e65657267
+    m_val2 = eq mv2, 0x0102030405060778
+    map_count = eq entries, 1
+    g_ok2 = and g_len2, g_text2
+    m_ok2 = and m_val2, map_count
+    overwritten = and g_ok2, m_ok2
+    total = and contents, overwritten
+    all_ok = and s_ok, total
     status = sub 1, all_ok
     return status

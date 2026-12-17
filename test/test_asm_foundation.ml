@@ -1740,6 +1740,38 @@ let native_complete_bytes_copy_out () =
      not (checked_copy lines) then
     failwith "both byte getters must publish length, then decide before touching the caller buffer"
 
+let native_shared_bytes_reservation () =
+  let path = "test/fixtures/native_complete_bytes_copy_out/main.sa" in
+  let m = Flattener.parse_file path in
+  let _, proof = Compile.verify_asm m in
+  let lines = Emit_asm.emit_asm ~asm_calls:proof m |> String.split_on_char '\n' |> List.map String.trim in
+  let count line = List.length (List.filter (String.equal line) lines) in
+  let rec planned = function
+    | ".Lsa_bytes_reserve_plan:" :: cap :: "cmp rax, rcx" ::
+      "ja .Lsa_bytes_reserve_full" :: "sub rcx, rax" :: "cmp rdx, rcx" ::
+      "jae .Lsa_bytes_reserve_full" :: "lea rcx, [rax+rdx+8]" ::
+      "and rcx, -8" :: "clc" :: "ret" :: ".Lsa_bytes_reserve_full:" ::
+      "stc" :: "ret" :: _ ->
+        List.exists (fun line ->
+          let prefix = "sa_glob_bytes_arena: .skip " in
+          if String.starts_with ~prefix line then
+            cap = "mov rcx, " ^ String.sub line (String.length prefix)
+              (String.length line - String.length prefix)
+          else false) lines
+    | _ :: rest -> planned rest
+    | [] -> false
+  in
+  let rec guarded n = function
+    | "call .Lsa_bytes_reserve_plan" :: ("jc .Lsa_gbset_full" | "jc .Lsa_idmap_set_full") :: rest ->
+        guarded (n + 1) rest
+    | _ :: rest -> guarded n rest
+    | [] -> n
+  in
+  if not (planned lines) || guarded 0 lines <> 3 ||
+     count "call .Lsa_idmap_store_bytes" <> 1 ||
+     count "mov [rip + sa_glob_bytes_cursor], r8" <> 2 then
+    failwith "all native byte mutations must reserve checked space before publishing"
+
 let decimal_exponent_in_mixed_call () =
   let source price = {|#def e1 = 2
 @remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
@@ -2857,6 +2889,7 @@ let () =
     | [_; "native-f64-register-cast"] -> ("native-f64-register-cast", native_f64_register_cast)
     | [_; "native-f64-to-integer-cast"] -> ("native-f64-to-integer-cast", native_f64_to_integer_cast)
     | [_; "native-complete-bytes-copy-out"] -> ("native-complete-bytes-copy-out", native_complete_bytes_copy_out)
+    | [_; "native-shared-bytes-reservation"] -> ("native-shared-bytes-reservation", native_shared_bytes_reservation)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "signed-to-f32-rounds-at-conversion"] ->
