@@ -51262,27 +51262,1765 @@ L_N:
     !ok
     return 1
 |}) 0 "ok\n";
-  run_case "stub_f_compress" (prelude ^ {|@extern sa_std_compress_encode(fmt: i32, &data: ptr, len: u64, &out: ptr) -> i32
+  (* F-class compress whole-family expansion (inventory order 1):
+     all 6 sa_std_compress_* names mirrored from lib/interp.ml
+     stored-block gzip/zlib/deflate (no -lz: byte form differs
+     from zlib), buffer handles over the shared next_handle
+     counter (base 100000).  Expected values verified against
+     the interpreter (sa run) before encoding, and the encoded
+     byte forms cross-checked against Python zlib/gzip
+     decompress (system Huffman streams are rejected by the
+     stored-only decoder, pinned in core_compress_decode):
+     supported/encode exact bytes/65535-65536-70000 block
+     boundaries/bad fmt 8/1 with out untouched/negative len/
+     shared-counter interleave/buffer trio miss+free in
+     core_compress_encode (222 checks), roundtrips/const
+     streams/NLEN+header+trailer leniency/gzip flag skips/
+     reject table in core_compress_decode (159 checks),
+     supported slot width/len 2^63/out reuse in
+     core_compress_edge (15 checks).  The stub_f_compress
+     pin is replaced. *)
+  run_case "core_compress_encode" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
 @const HI = utf8:"hi"
+@const EMPTY = utf8:""
+@const BIN = hex:\x00\x01\x02\xff\x00\x41
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
 @main() -> i32:
 L_E:
+    cnt = 0
     slot = alloc 8
-    store slot+0, 77 as u64
-    r = call @sa_std_compress_encode(1, &HI, 2, &slot)
-    v = load slot+0 as u64
-    s = add r, v
-    ok = eq s, 76
-    !r
+    neg = sub 0, 1
+    store slot+0, 1234605616436508552 as u64
+    r = call @sa_std_compress_supported(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1234605615003729921)
+    cnt = add cnt, c
+    !c
     !v
-    !s
+    r = call @sa_std_compress_encode(1, &HI, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100000)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 25)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h)
+    c = call @chkb(&dp, 0, 31)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 139)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 5, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 6, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 7, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 8, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 9, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 10, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 11, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 12, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 13, 253)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 14, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 15, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 16, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 17, 172)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 18, 42)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 19, 147)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 20, 216)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 21, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 22, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 23, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 24, 0)
+    cnt = add cnt, c
+    !c
+    dp2 = call @sa_std_compress_buffer_data(h)
+    store slot+0, dp as ptr
+    v = load slot+0 as i64
+    store slot+0, dp2 as ptr
+    w = load slot+0 as i64
+    d = sub v, w
+    c = call @chk(d, 0)
+    cnt = add cnt, c
+    !c
+    !d
+    !v
+    !w
+    !dp2
+    nw = call @sa_toml_new()
+    c = call @chk(nw, 100001)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_compress_buffer_len(nw)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_compress_buffer_free(nw)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(nw)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !nw
+    r = call @sa_std_compress_encode(2, &HI, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100002)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 5, 253)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 6, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 7, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 8, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 9, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 10, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 11, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 12, 210)
+    cnt = add cnt, c
+    !c
+    !h2
+    r = call @sa_std_compress_encode(3, &HI, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100003)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 253)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 5, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 6, 105)
+    cnt = add cnt, c
+    !c
+    !h2
+    r = call @sa_std_compress_encode(1, &EMPTY, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100004)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 31)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 139)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 5, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 6, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 7, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 8, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 9, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 10, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 11, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 12, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 13, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 14, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 15, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 16, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 17, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 18, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 19, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 20, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 21, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 22, 0)
+    cnt = add cnt, c
+    !c
+    !h2
+    r = call @sa_std_compress_encode(2, &EMPTY, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100005)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 5, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 6, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 7, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 8, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 9, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 10, 1)
+    cnt = add cnt, c
+    !c
+    !h2
+    r = call @sa_std_compress_encode(3, &EMPTY, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100006)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 255)
+    cnt = add cnt, c
+    !c
+    !h2
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_encode(4, &HI, 2, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_encode(0, &HI, 2, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_encode(5, &HI, 2, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_encode(neg, &HI, 2, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_encode(4294967297, &HI, 2, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_compress_encode(3, &HI, neg, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100007)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    !h2
+    r = call @sa_std_compress_encode(3, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100008)
+    cnt = add cnt, c
+    !c
+    !h2
+    r = call @sa_std_compress_encode(3, &BIN, 6, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100009)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 249)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 5, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 6, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 7, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 8, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 9, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 10, 65)
+    cnt = add cnt, c
+    !c
+    !h2
+    r = call @sa_std_compress_encode(1, &HI, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 24)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 31)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 139)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 5, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 6, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 7, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 8, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 9, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 10, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 11, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 12, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 13, 254)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 14, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 15, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 16, 231)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 17, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 18, 107)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 19, 145)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 20, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 21, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 22, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 23, 0)
+    cnt = add cnt, c
+    !c
+    !h2
+    big = alloc 70000
+    memset big, 65, 70000
+    r = call @sa_std_compress_encode(1, &big, 70000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 70028)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 31)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 139)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 9, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 10, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 11, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 12, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 13, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 14, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 15, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65549, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65550, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65551, 113)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65552, 17)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65553, 142)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65554, 238)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65555, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 70020, 184)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 70023, 171)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 70024, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 70027, 0)
+    cnt = add cnt, c
+    !c
+    !h2
+    !big
+    big = alloc 65535
+    memset big, 66, 65535
+    r = call @sa_std_compress_encode(3, &big, 65535, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 65540)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 5, 66)
+    cnt = add cnt, c
+    !c
+    !h2
+    !big
+    big = alloc 65536
+    memset big, 66, 65536
+    r = call @sa_std_compress_encode(3, &big, 65536, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 65546)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 5, 66)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65540, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65541, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65542, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65543, 254)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65544, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65545, 66)
+    cnt = add cnt, c
+    !c
+    !h2
+    !big
+    r = call @sa_std_compress_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h)
+    store slot+0, dp as ptr
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_compress_buffer_free(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !h
+    v = call @sa_std_compress_buffer_len(99999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_compress_buffer_free(99999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_std_compress_buffer_data(99999)
+    store slot+0, dp as ptr
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_compress_buffer_len(0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_compress_buffer_free(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_std_compress_buffer_data(0)
+    store slot+0, dp as ptr
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_compress_buffer_len(neg)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_compress_buffer_free(neg)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_std_compress_buffer_data(neg)
+    store slot+0, dp as ptr
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !dp
+    !r
+    !neg
     !slot
-    br ok -> L_Y, L_N
-L_Y:
-    !ok
+    done = eq cnt, 222
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
     call @sa_print_bytes(&OK_MSG, 3)
     return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_compress_decode" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@const HW = utf8:"hello world"
+@const S_TWO = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff\x21
+@const S_NLEN = hex:\x01\x02\x00\x00\x00\x68\x69
+@const S_HDR = hex:\xf9\x01\x00\xfe\xff\x78
+@const S_TRAIL = hex:\x01\x02\x00\xfd\xff\x68\x69\x4a\x55\x4e\x4b\x4a\x55\x4e\x4b
+@const S_ZHDR = hex:\x00\x00\x01\x02\x00\xfd\xff\x68\x69\xde\xad\xbe\xef
+@const S_ZADLER = hex:\x78\x01\x01\x02\x00\xfd\xff\x68\x69\x00\x00\x00\x00
+@const S_GZFLAGS = hex:\x1f\x8b\x08\x1e\x00\x00\x00\x00\x00\xff\x03\x00\x61\x62\x63\x6e\x61\x6d\x65\x00\x63\x6f\x6d\x6d\x65\x6e\x74\x00\x12\x34\x01\x02\x00\xfd\xff\x68\x69\x00\x00\x00\x00\x00\x00\x00\x00
+@const S_GZCRC = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xff\xff\xff\xff\xff\xff\xff\xff
+@const S_GZTRAIL = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00\x45\x58\x54\x52\x41
+@const S_PYZ = hex:\x78\x9c\xcb\x48\xcd\xc9\xc9\x57\x28\xcf\x2f\xca\x49\x01\x00\x1a\x0b\x04\x5d
+@const S_PYG = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xcb\x48\xcd\xc9\xc9\x57\x28\xcf\x2f\xca\x49\x01\x00\x85\x11\x4a\x0d\x0b\x00\x00\x00
+@const R_BTYPE1 = hex:\x03\x00\x00\xff\xff
+@const R_BTYPE2 = hex:\x05\x00\x00\xff\xff
+@const R_BTYPE3 = hex:\x07\x00\x00\xff\xff
+@const R_TRUNC = hex:\x01\x05\x00\xfa\xff\x68\x69
+@const R_TRUNCHDR = hex:\x01\x02\x00
+@const R_EMPTY = hex:
+@const R_Z1 = hex:\x78
+@const R_Z2 = hex:\x78\x01
+@const R_GZMAGIC = hex:\x1f\x8c\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\x00\x00\x00\x00\x00\x00\x00\x00
+@const R_GZMETHOD = hex:\x1f\x8b\x07\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\x00\x00\x00\x00\x00\x00\x00\x00
+@const R_GZ17 = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69
+@const R_GZNAME = hex:\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\xff\x6e\x61\x6d\x65\x2d\x6e\x6f\x2d\x6e\x75\x6c\x2d\x70\x61\x64\x21
+@const R_GZEXTRA = hex:\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\xe8\x03\x61\x62
+@const R_PYZ = hex:\x78\x9c\xcb\x48\xcd\xc9\xc9\x57\x28\xcf\x2f\xca\x49\x01\x00\x1a\x0b\x04\x5d
+@const R_PYG = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xcb\x48\xcd\xc9\xc9\x57\x28\xcf\x2f\xca\x49\x01\x00\x85\x11\x4a\x0d\x0b\x00\x00\x00
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
 L_N:
-    !ok
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    neg = sub 0, 1
+    r = call @sa_std_compress_encode(1, &HW, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100000)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    dp = call @sa_std_compress_buffer_data(h)
+    r = call @sa_std_compress_decode(1, &dp, v, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100001)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 5, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 6, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 7, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 8, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 9, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 10, 100)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_compress_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_compress_buffer_free(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !h2
+    r = call @sa_std_compress_encode(2, &HW, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100002)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    dp = call @sa_std_compress_buffer_data(h)
+    r = call @sa_std_compress_decode(2, &dp, v, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100003)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 5, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 6, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 7, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 8, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 9, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 10, 100)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_compress_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_compress_buffer_free(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !h2
+    r = call @sa_std_compress_encode(3, &HW, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100004)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    dp = call @sa_std_compress_buffer_data(h)
+    r = call @sa_std_compress_decode(3, &dp, v, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100005)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 4, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 5, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 6, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 7, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 8, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 9, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 10, 100)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_compress_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_compress_buffer_free(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !h2
+    r = call @sa_std_compress_decode(3, &S_TWO, 13, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100006)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h)
+    c = call @chkb(&dp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 2, 33)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_compress_decode(3, &S_NLEN, 7, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100007)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h)
+    c = call @chkb(&dp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 105)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_compress_decode(3, &S_HDR, 6, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100008)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h)
+    c = call @chkb(&dp, 0, 120)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_compress_decode(3, &S_TRAIL, 15, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100009)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h)
+    c = call @chkb(&dp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 105)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_compress_decode(2, &S_ZHDR, 13, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100010)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h)
+    c = call @chkb(&dp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 105)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_compress_decode(2, &S_ZADLER, 13, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100011)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h)
+    c = call @chkb(&dp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 105)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_compress_decode(1, &S_GZFLAGS, 45, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100012)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h)
+    c = call @chkb(&dp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 105)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_compress_decode(1, &S_GZCRC, 25, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100013)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h)
+    c = call @chkb(&dp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 105)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_compress_decode(1, &S_GZTRAIL, 30, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100014)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h)
+    c = call @chkb(&dp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 105)
+    cnt = add cnt, c
+    !c
+    !h
+    r = call @sa_std_compress_encode(3, &HW, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100015)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_std_compress_buffer_data(h)
+    r = call @sa_std_compress_decode(3, &dp, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100016)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    store slot+0, dp as ptr
+    v = load slot+0 as i64
+    w = slt 0, v
+    c = call @chk(w, 1)
+    cnt = add cnt, c
+    !c
+    !w
+    !v
+    !h
+    !h2
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(3, &R_BTYPE1, 5, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(3, &R_BTYPE2, 5, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(3, &R_BTYPE3, 5, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(3, &R_TRUNC, 7, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(3, &R_TRUNCHDR, 3, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(3, &R_EMPTY, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(2, &R_Z1, 1, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(2, &R_Z2, 2, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(1, &R_GZMAGIC, 25, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(1, &R_GZMETHOD, 25, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(1, &R_GZ17, 17, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(1, &R_GZNAME, 26, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(1, &R_GZEXTRA, 14, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(2, &R_PYZ, 19, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(1, &R_PYG, 31, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(4, &S_TWO, 13, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(0, &S_TWO, 13, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(9, &S_TWO, 13, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_decode(neg, &S_TWO, 13, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_compress_decode(3, &S_TWO, 12, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_compress_decode(3, &S_TWO, neg, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_compress_decode(3, &S_TWO, 13, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100017)
+    cnt = add cnt, c
+    !c
+    !h
+    big = alloc 70000
+    memset big, 65, 70000
+    r = call @sa_std_compress_encode(2, &big, 70000, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100018)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 70016)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h)
+    v = call @sa_std_compress_buffer_len(h)
+    r = call @sa_std_compress_decode(2, &dp, v, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100019)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 70000)
+    cnt = add cnt, c
+    !c
+    !v
+    dp = call @sa_std_compress_buffer_data(h2)
+    c = call @chkb(&dp, 0, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65534, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65535, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 65536, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 69999, 65)
+    cnt = add cnt, c
+    !c
+    !h
+    !h2
+    !big
+    !dp
+    !r
+    !neg
+    !slot
+    done = eq cnt, 159
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_compress_edge" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@const HI = utf8:"hi"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    neg = sub 0, 1
+    store slot+0, 0 as u64
+    r = call @sa_std_compress_supported(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    big_len = shl 1, 63
+    r = call @sa_std_compress_encode(3, &HI, big_len, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chk(h, 100000)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    !big_len
+    r = call @sa_std_compress_supported(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_compress_encode(3, &HI, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100001)
+    cnt = add cnt, c
+    !c
+    !h2
+    store slot+0, 424242 as u64
+    r = call @sa_std_compress_encode(3, &HI, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100002)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_std_compress_buffer_data(h2)
+    v = call @sa_std_compress_buffer_len(h2)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_compress_decode(3, &dp, v, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    h3 = load slot+0 as i64
+    c = call @chk(h3, 100003)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_std_compress_buffer_data(h3)
+    c = call @chkb(&dp, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&dp, 1, 105)
+    cnt = add cnt, c
+    !c
+    !h
+    !h2
+    !h3
+    !dp
+    !r
+    !neg
+    !slot
+    done = eq cnt, 15
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
   run_case "stub_f_http_client" (prelude ^ {|@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32
