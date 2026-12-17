@@ -138,7 +138,13 @@ random 53-bit 网格、hashmap/hashset interp Release 无 escape
 （照 interp/asm，非空仍响亮）、6 预期拒绝 demo 普查改
 both-reject 逐字相同错误记 pass；普查 1937/1942、
 build_fail 0，余 oracle_fail 5（301/302×2 oracle 超时 +
-963 并行负载超时抖动）。详见 RESULT-WASM-UNIT13.md。
+963 并行负载超时抖动）。详见 RESULT-WASM-UNIT13.md。单元 14
+分诊 oracle_fail 5：301/302 是普查无对端双双阻塞，普查改每
+阶段配本地对端（301 echo 服务器、302 POST 客户端，锁串行）；
+963 是 oracle 本身慢（单跑 2.0s），普查改 oracle 超时重试
+一次 3x 时限并记录；普查 **1942/1942 全 pass**，build_fail/
+oracle_fail/mismatch/host 缺/trap 全 0。详见
+RESULT-WASM-UNIT14.md。
 
 ```bash
 dune build -j 2
