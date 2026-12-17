@@ -5715,7 +5715,7 @@ let emit_builtins m buf =
     if declared name && not (defined name) then begin
       e (name ^ ":");
       e "    sub rsp, 16";
-      e "    movq [rsp], rdi";
+      e "    mov [rsp], rdi";
       List.iter e body;
       e "    fstp qword ptr [rsp+8]";
       e "    movq xmm0, [rsp+8]";
@@ -5744,8 +5744,8 @@ let emit_builtins m buf =
   if declared "sa_math_atan2" && not (defined "sa_math_atan2") then begin
     e "sa_math_atan2:";
     e "    sub rsp, 16";
-    e "    movq [rsp], rdi";
-    e "    movq [rsp+8], rsi";
+    e "    mov [rsp], rdi";
+    e "    mov [rsp+8], rsi";
     e "    fld qword ptr [rsp]";
     e "    fld qword ptr [rsp+8]";
     e "    fpatan";
@@ -5771,7 +5771,7 @@ let emit_builtins m buf =
     (* e^x = 2^(x*log2 e); split exponent into int+frac for f2xm1/fscale *)
     e ".Lsa_math_exp_core:";
     e "    sub rsp, 16";
-    e "    movq [rsp], rdi";
+    e "    mov [rsp], rdi";
     e "    fldl2e";
     e "    fld qword ptr [rsp]";
     e "    fmulp";
@@ -5797,7 +5797,7 @@ let emit_builtins m buf =
     if declared name && not (defined name) then begin
       e (name ^ ":");
       e "    sub rsp, 24";
-      e "    movq [rsp], rdi";
+      e "    mov [rsp], rdi";
       e "    call .Lsa_math_exp_core";
       e "    movq [rsp+8], xmm0";
       e "    mov rdi, [rsp]";
@@ -5819,7 +5819,7 @@ let emit_builtins m buf =
     (* stable form: t = e^(-2|x|), tanh = sign(x)*(1-t)/(1+t) *)
     e "sa_math_tanh:";
     e "    sub rsp, 24";
-    e "    movq [rsp], rdi";
+    e "    mov [rsp], rdi";
     e "    movq xmm0, rdi";
     e "    mov rax, 0x7fffffffffffffff";
     e "    movq xmm1, rax";

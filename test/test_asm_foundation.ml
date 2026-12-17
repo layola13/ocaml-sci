@@ -1539,7 +1539,9 @@ let native_math_atan () =
      not (Util.contains asm
             ("    mov rsi, 0x3ff0000000000000\n    jmp " ^
              Emit_asm.native_atan2_label ^ "\n" ^ Emit_asm.native_atan2_label ^ ":\n")) then
-    failwith "unary atan must use atan2(x, +1) via the private binary64 helper"
+    failwith "unary atan must use atan2(x, +1) via the private binary64 helper";
+  if Util.contains asm "    movq [rsp], rdi\n" then
+    failwith "the public unary math fallback must use the standard Intel integer spill"
 
 let native_math_atan2 () =
   let m = Flattener.parse_file "test/fixtures/native_math_atan2/main.sa" in
@@ -1564,7 +1566,9 @@ let native_math_atan2 () =
     | [] -> false
   in
   if not (direct_call lines && ordered_xy lines) then
-    failwith "atan2 must keep y/x order and use the existing binary64 return"
+    failwith "atan2 must keep y/x order and use the existing binary64 return";
+  if List.mem "movq [rsp], rdi" lines || List.mem "movq [rsp+8], rsi" lines then
+    failwith "the public binary math fallback must use standard Intel integer spills"
 
 let native_positive_power_fraction () =
   let m = parse {|@extern sa_math_pow(base: f64, exponent: f64) -> f64
