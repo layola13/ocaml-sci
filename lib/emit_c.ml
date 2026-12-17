@@ -35,8 +35,18 @@
      strengthen to seq_cst. min/max/umin/umax RMW is a CAS loop with
      interpreter semantics (full-64-bit operand compare against the
      ty-extended current value);
-   - release/move/transfer are no-ops (allocations leak; ownership
-     was already proven by the Referee);
+   - release/move/transfer are no-ops except that releasing a heap
+     alloc root frees it when the root provably cannot be reached
+     after the release (single definition in the function, never
+     stored to memory, never a call argument, never returned or
+     transferred, and no interior/borrow alias dereferenced at or
+     after the release; the referee traps use-after-release and
+     double release but allows interior-alias and loaded-back
+     dereference after the root release, hence the extra checks).
+     Param, call-result, assign-move, stack and escaped roots leak
+     rather than guess at their origin.  Labels no jump targets
+     (entry labels) are omitted, keeping the output clean under
+     -Wunused-label;
    - anything outside the subset (native asm, va_*, v128 ops)
      fails loudly with [Emit_error], never silently. *)
 
@@ -859,6 +869,175 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
          else
            emit (Printf.sprintf "  uint64_t __attribute__((unused)) %s = 0;" (status_name r)))
       (collect_regs s);
+    (* Labels no jump targets (entry labels) are omitted so the
+       generated C is clean under -Wunused-label. *)
+    let targeted_labels : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+    for i = lo to hi - 1 do
+      match m.insts.(i).body with
+      | Jmp l -> Hashtbl.replace targeted_labels l ()
+      | Br { then_label; else_label; _ } ->
+          Hashtbl.replace targeted_labels then_label ();
+          Hashtbl.replace targeted_labels else_label ()
+      | Br_null { null_label; notnull_label; _ } ->
+          Hashtbl.replace targeted_labels null_label ();
+          Hashtbl.replace targeted_labels notnull_label ()
+      | _ -> ()
+    done;
+    (* Release sites that may free: the released register is defined
+       exactly once in the function, by a heap [alloc], and neither
+       it nor any interior/borrow/assign alias of it escapes (stored
+       to memory, call argument, return, transfer, non-compare op
+       operand) or is dereferenced at or after the first release.
+       The input is referee-verified, which already traps
+       use-after-release, double release and release-while-borrowed;
+       the checks here cover what the referee does not model:
+       interior-alias dereference after the root release and
+       pointers loaded back from memory or stashed by a callee.
+       Anything else (param, call result, assign-move, stack alloc,
+       multi-definition root) keeps leaking, never guessed. *)
+    let free_sites : (int, unit) Hashtbl.t = Hashtbl.create 16 in
+    begin
+      let def_count : (string, int) Hashtbl.t = Hashtbl.create 32 in
+      let heap_root : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+      let incr_def r =
+        Hashtbl.replace def_count r
+          ((match Hashtbl.find_opt def_count r with
+            | Some n -> n
+            | None -> 0)
+           + 1)
+      in
+      List.iter (fun p -> incr_def p.pname) s.params;
+      for i = lo to hi - 1 do
+        match m.insts.(i).body with
+        | Alloc { dst; stack; _ } ->
+            incr_def dst;
+            if not stack then Hashtbl.replace heap_root dst ()
+        | Load { dst; _ } | Atomic_load { dst; _ }
+        | Atomic_rmw { dst; _ } | Borrow { dst; _ }
+        | Assign { dst; _ } | Op { dst; _ } | Ptr_add { dst; _ }
+        | Try_op { dst; _ } | Raw_cast { dst; _ }
+        | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+        | Rdtsc dst -> incr_def dst
+        | Cmpxchg { dst; ok; _ } ->
+            incr_def dst;
+            Option.iter incr_def ok
+        | Call { dst; _ } | Call_indirect { dst; _ } ->
+            Option.iter incr_def dst
+        | _ -> ()
+      done;
+      Hashtbl.iter
+        (fun r () ->
+           if Hashtbl.find_opt def_count r = Some 1 then begin
+             let release_sites = ref [] in
+             for i = lo to hi - 1 do
+               match m.insts.(i).body with
+               | Release r' when r' = r ->
+                   release_sites := i :: !release_sites
+               | _ -> ()
+             done;
+             match !release_sites with
+             | [] -> ()
+             | sites ->
+                 let first_release = List.fold_left min max_int sites in
+                 let alias : (string, unit) Hashtbl.t =
+                   Hashtbl.create 16
+                 in
+                 Hashtbl.replace alias r ();
+                 let changed = ref true in
+                 while !changed do
+                   changed := false;
+                   for i = lo to hi - 1 do
+                     let add_alias dst src =
+                       if Hashtbl.mem alias src
+                          && not (Hashtbl.mem alias dst)
+                       then begin
+                         Hashtbl.replace alias dst ();
+                         changed := true
+                       end
+                     in
+                     match m.insts.(i).body with
+                     | Ptr_add { dst; base; _ } -> add_alias dst base
+                     | Borrow { dst; src; _ } -> add_alias dst src
+                     | Assign { dst; src = Reg src } -> add_alias dst src
+                     | Raw_cast { dst; src } | Assume_safe { dst; src }
+                     | Assume_borrow { dst; src; _ }
+                     | Try_op { dst; src } -> add_alias dst src
+                     | _ -> ()
+                   done
+                 done;
+                 let blocked = ref false in
+                 let is_alias_reg = function
+                   | Reg m -> Hashtbl.mem alias m
+                   | _ -> false
+                 in
+                 let opt_alias_reg = function
+                   | Some v -> is_alias_reg v
+                   | None -> false
+                 in
+                 for i = lo to hi - 1 do
+                   let late = i >= first_release in
+                   match m.insts.(i).body with
+                   | Load { base; _ } | Atomic_load { base; _ } ->
+                       if late && Hashtbl.mem alias base then
+                         blocked := true
+                   | Store { base; value; _ } ->
+                       if is_alias_reg value then blocked := true;
+                       if late && Hashtbl.mem alias base then
+                         blocked := true
+                   | Atomic_store { base; value; _ } ->
+                       if is_alias_reg value then blocked := true;
+                       if late && Hashtbl.mem alias base then
+                         blocked := true
+                   | Cmpxchg { base; expected; new_value; _ } ->
+                       if is_alias_reg expected || is_alias_reg new_value
+                       then blocked := true;
+                       if late && Hashtbl.mem alias base then
+                         blocked := true
+                   | Atomic_rmw { base; value; _ } ->
+                       if is_alias_reg value then blocked := true;
+                       if late && Hashtbl.mem alias base then
+                         blocked := true
+                   | Call { args; _ } ->
+                       if List.exists (fun a -> is_alias_reg a.aval) args
+                       then blocked := true
+                   | Call_indirect { fn; args; _ } ->
+                       if is_alias_reg fn
+                          || List.exists (fun a -> is_alias_reg a.aval) args
+                       then blocked := true
+                   | Return (Some v) ->
+                       if is_alias_reg v then blocked := true
+                   | Transfer { container; value_reg } ->
+                       if Hashtbl.mem alias container
+                          || Hashtbl.mem alias value_reg
+                       then blocked := true
+                   | Op { op; a; b; c; _ } ->
+                       if (not (op_is_compare op))
+                          && (is_alias_reg a || opt_alias_reg b
+                              || opt_alias_reg c)
+                       then blocked := true
+                   | Ptr_add { base; off; _ } ->
+                       if is_alias_reg off
+                          && not (Hashtbl.mem alias base)
+                       then blocked := true
+                   | Memcpy { dst; src; _ } | Memmove { dst; src; _ } ->
+                       if late && (is_alias_reg dst || is_alias_reg src)
+                       then blocked := true
+                   | Memset { dst; _ } ->
+                       if late && is_alias_reg dst then blocked := true
+                   | Panic_msg { msg; _ } ->
+                       if late && opt_alias_reg msg then blocked := true
+                   | Va_op { operands; _ } ->
+                       if List.exists (Hashtbl.mem alias) operands then
+                         blocked := true
+                   | _ -> ()
+                 done;
+                 if not !blocked then
+                   List.iter
+                     (fun i -> Hashtbl.replace free_sites i ())
+                     sites
+           end)
+        heap_root
+    end;
     let ret_stmt v_opt =
       if s.return_fallible then
         match v_opt with
@@ -881,7 +1060,7 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
         | Alloc { dst; size; stack } ->
             if stack then
               Printf.sprintf
-                "%s = (uint64_t)(uintptr_t)alloca((size_t)(%s ? %s : 1));"
+                "%s = (uint64_t)(uintptr_t)__builtin_alloca((size_t)(%s ? %s : 1));"
                 (reg_name dst) (value_expr size) (value_expr size)
             else
               Printf.sprintf
@@ -973,7 +1152,11 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
                  (match ordering with Some o -> o | None -> (Seq_cst : atomic_ordering)))
         | Borrow { dst; src; _ } ->
             Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src)
-        | Move_inst _ | Release _ | Transfer _ -> ";"
+        | Release r ->
+            if Hashtbl.mem free_sites i then
+              Printf.sprintf "free((void *)(uintptr_t)%s);" (reg_name r)
+            else ";"
+        | Move_inst _ | Transfer _ -> ";"
         | Assign { dst; src } ->
             Printf.sprintf "%s = %s;" (reg_name dst) (value_expr src)
         | Op { dst; op; a; b; c; target_ty } ->
@@ -1126,7 +1309,10 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
         | Va_op { what; _ } ->
             emit_error
               (Printf.sprintf "emit_c: va op '%s' not in C subset" what)
-        | Label label -> Printf.sprintf "%s: ;" (sanitize label)
+        | Label label ->
+            if Hashtbl.mem targeted_labels label then
+              Printf.sprintf "%s: ;" (sanitize label)
+            else ";"
         | Native text ->
             if String.trim text = "" then ";"
             else
