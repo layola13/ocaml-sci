@@ -63616,7 +63616,7 @@ L_E:
     c = call @chkp(d, 3, 112)
     cnt = add cnt, c
     !c
-    r = call @sa_env_set_current_dir(&PNOPE, 23)
+    r = call @sa_env_set_current_dir(&PNOPE, 22)
     c = call @chk(r, 3)
     cnt = add cnt, c
     !c

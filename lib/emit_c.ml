@@ -636,7 +636,45 @@ let core_externs =
     "sa_global_bytes_get";
     "sa_num_add_checked";
     "sa_num_sub_checked";
-    "sa_num_mul_checked" ]
+    "sa_num_mul_checked";
+    (* F-class env/os whole-family expansion (muse 61117
+       order 5): the 32 env/os names mirrored from
+       lib/interp.ml; env_overrides layer over the real
+       environ, buffer handles from the shared sa_fmt table
+       (next_fmt base 1), os_user_info handles from
+       next_handle (base 100000) *)
+    "npm_isabs";
+    "npm_iseq";
+    "npm_ns_isabs";
+    "npm_ns_iseq";
+    "npm_parallelism";
+    "npm_totalmem";
+    "os_user_info";
+    "sa_env_argc";
+    "sa_env_args_json";
+    "sa_env_buffer_data";
+    "sa_env_buffer_free";
+    "sa_env_buffer_len";
+    "sa_env_current_dir";
+    "sa_env_current_exe";
+    "sa_env_get";
+    "sa_env_has";
+    "sa_env_home_dir";
+    "sa_env_join_paths_json";
+    "sa_env_remove_var";
+    "sa_env_set_current_dir";
+    "sa_env_set_var";
+    "sa_env_split_paths_json";
+    "sa_env_temp_dir";
+    "sa_env_vars_json";
+    "sa_env_xdg_cache_home_dir";
+    "sa_env_xdg_config_dirs";
+    "sa_env_xdg_config_home_dir";
+    "sa_env_xdg_data_dirs";
+    "sa_env_xdg_data_home_dir";
+    "sa_env_xdg_state_home_dir";
+    "sa_host_is_bun";
+    "ui_username" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -1033,6 +1071,43 @@ let string_externs =
     "sa_num_sub_checked";
     "sa_num_mul_checked" ]
 
+(* F-class env/os names whose core definition needs the
+   sa_cx_env_*/sa_cx_npm_*/sa_nh_* helper block (plus the
+   sa_fmt table) *)
+let env_externs =
+  [ "npm_isabs";
+    "npm_iseq";
+    "npm_ns_isabs";
+    "npm_ns_iseq";
+    "npm_parallelism";
+    "npm_totalmem";
+    "os_user_info";
+    "sa_env_argc";
+    "sa_env_args_json";
+    "sa_env_buffer_data";
+    "sa_env_buffer_free";
+    "sa_env_buffer_len";
+    "sa_env_current_dir";
+    "sa_env_current_exe";
+    "sa_env_get";
+    "sa_env_has";
+    "sa_env_home_dir";
+    "sa_env_join_paths_json";
+    "sa_env_remove_var";
+    "sa_env_set_current_dir";
+    "sa_env_set_var";
+    "sa_env_split_paths_json";
+    "sa_env_temp_dir";
+    "sa_env_vars_json";
+    "sa_env_xdg_cache_home_dir";
+    "sa_env_xdg_config_dirs";
+    "sa_env_xdg_config_home_dir";
+    "sa_env_xdg_data_dirs";
+    "sa_env_xdg_data_home_dir";
+    "sa_env_xdg_state_home_dir";
+    "sa_host_is_bun";
+    "ui_username" ]
+
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
    libm calls).  The generated C carries a link-with--lm comment;
@@ -1081,6 +1156,11 @@ let libc_externs =
     "memcmp"; "strlen"; "printf"; "exit"; "_exit"; "_Exit"; "abort";
     "calloc"; "putchar"; "fprintf"; "fwrite"; "fflush"; "snprintf";
     "atoi"; "strtod"; "fopen"; "fclose"; "fread"; "time";
+    (* env/os helper calls: getenv/fgets/strchr/strncmp and the
+       POSIX getlogin/readlink/getcwd/chdir (guarded includes);
+       same hijack class as above *)
+    "getenv"; "fgets"; "strchr"; "strncmp"; "getlogin";
+    "readlink"; "getcwd"; "chdir";
     (* libm names: the generated C calls sqrt/log for the
        sa_math_hypot/log2 core mirrors and forwards sa_math_* to
        the rest, so a declared extern of the same name must resolve
@@ -7881,9 +7961,12 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
   let crypto_present =
     List.exists (fun s -> List.mem s.fname crypto_externs) externs
   in
+  let env_present =
+    List.exists (fun s -> List.mem s.fname env_externs) externs
+  in
   if multipart_present || toml_present || yaml_present
      || compress_present || cookie_present || crypto_present
-     || string_present then
+     || string_present || env_present then
     emit {|/* Shared next_handle counter (base 100000, append-only,
    never reused): the E-class multipart, toml and yaml families
    and the F-class compress, cookie and crypto_rest families
@@ -21282,6 +21365,695 @@ static SA_UNUSED int64_t sa_cx_st_num_checked(int64_t a, int64_t b, int op) {
   return (int64_t)((uint64_t)a * (uint64_t)b);
 }
 |};
+  if env_present then emit {|/* F-class env/os whole-family core helpers (muse 61117 order 5):
+   all 32 env/os names mirrored from lib/interp.ml.  The
+   interpreter env_overrides table layers over the real environ:
+   set_var/remove_var write only the override table (never
+   setenv/unsetenv), get/has/home/temp/xdg/vars_json consult the
+   override first.  Buffer handles come from the shared sa_fmt
+   table (next_fmt base 1, same table as sa_fmt_*), so env and
+   fmt handles interleave in one sequence; env_buffer_free
+   always returns 0 like the interpreter (unlike
+   sa_time_buffer_free).  os_user_info handles come from the
+   shared next_handle counter (base 100000); its table is
+   separate from the crypto hash table, so cross-family
+   ui_username reads miss to "user" (the interpreter shares one
+   handles table; registered divergence, same class as the
+   cookie/jar split).  Lengths pass the interpreter Int64.to_int
+   63-bit truncation; len <= 0 reads as empty without touching
+   the pointer, len > 0 with a null pointer is the failure
+   shape where the interpreter raises Runtime_error (safer
+   side, registered).  No dependency beyond libc. */
+#if defined(_WIN32)
+#include <direct.h>
+#define SA_CX_ENV_GETCWD _getcwd
+#define SA_CX_ENV_CHDIR _chdir
+#else
+/* POSIX prototypes declared directly: under -std=c99 the
+   feature-test macros hide them in <unistd.h>, and a feature
+   macro here would come after the generated header includes.
+   Redeclaration beside a visible libc prototype is identical. */
+extern char *getcwd(char *, size_t);
+extern int chdir(const char *);
+extern long readlink(const char *, char *, size_t);
+extern char *getlogin(void);
+#define SA_CX_ENV_GETCWD getcwd
+#define SA_CX_ENV_CHDIR chdir
+#endif
+typedef struct {
+  const unsigned char *p;
+  int64_t n;
+  int bad;
+} sa_cx_env_slice;
+static SA_UNUSED int64_t sa_cx_env_i63(int64_t v) {
+  int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
+  if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
+  return r;
+}
+static SA_UNUSED sa_cx_env_slice sa_cx_env_in(void *p, int64_t len) {
+  sa_cx_env_slice s;
+  len = sa_cx_env_i63(len);
+  s.p = (const unsigned char *)p;
+  s.n = len > 0 ? len : 0;
+  s.bad = len > 0 && p == 0;
+  return s;
+}
+static SA_UNUSED char *sa_cx_env_dup(const unsigned char *p, int64_t n) {
+  char *s = (char *)malloc((size_t)(n > 0 ? n : 1) + 1);
+  if (n > 0) memcpy(s, p, (size_t)n);
+  s[n > 0 ? n : 0] = 0;
+  return s;
+}
+/* override table: key bytes (no NUL/'=' by construction), value
+   bytes or removed flag; insertion order kept for vars_json
+   extras (the interpreter folds a Hashtbl, order unspecified) */
+typedef struct {
+  char *key;
+  int64_t klen;
+  char *val;
+  int64_t vlen;
+  int removed;
+} sa_cx_env_ent;
+static sa_cx_env_ent *sa_cx_env_ov SA_UNUSED;
+static uint64_t sa_cx_env_ov_n SA_UNUSED;
+static SA_UNUSED sa_cx_env_ent *sa_cx_env_ov_find(const unsigned char *k,
+                                                   int64_t klen) {
+  for (uint64_t i = 0; i < sa_cx_env_ov_n; i++)
+    if (sa_cx_env_ov[i].klen == klen &&
+        (klen == 0 || memcmp(sa_cx_env_ov[i].key, k, (size_t)klen) == 0))
+      return &sa_cx_env_ov[i];
+  return 0;
+}
+static SA_UNUSED int sa_cx_env_key_bad(sa_cx_env_slice k) {
+  if (k.bad || k.n == 0) return 1;
+  for (int64_t i = 0; i < k.n; i++)
+    if (k.p[i] == 0 || k.p[i] == '=') return 1;
+  return 0;
+}
+/* lookup: 1 found (val/vlen set), 0 absent.  Key is a C string
+   without NUL/'='; real environ consulted via getenv. */
+static SA_UNUSED int sa_cx_env_lookup(const char *key, const char **val,
+                                      int64_t *vlen) {
+  int64_t klen = (int64_t)strlen(key);
+  sa_cx_env_ent *e =
+      sa_cx_env_ov_find((const unsigned char *)key, klen);
+  if (e) {
+    if (e->removed) return 0;
+    *val = e->val;
+    *vlen = e->vlen;
+    return 1;
+  }
+  {
+    const char *v = getenv(key);
+    if (!v) return 0;
+    *val = v;
+    *vlen = (int64_t)strlen(v);
+    return 1;
+  }
+}
+static SA_UNUSED uint64_t sa_cx_env_get(void *k, int64_t klen) {
+  sa_cx_env_slice ks = sa_cx_env_in(k, klen);
+  char *key;
+  const char *val;
+  int64_t vlen;
+  uint64_t h;
+  if (sa_cx_env_key_bad(ks)) return 0;
+  key = sa_cx_env_dup(ks.p, ks.n);
+  if (!sa_cx_env_lookup(key, &val, &vlen)) { free(key); return 0; }
+  h = sa_fmt_new(val, (uint64_t)vlen);
+  free(key);
+  return h;
+}
+static SA_UNUSED int32_t sa_cx_env_has(void *k, int64_t klen) {
+  sa_cx_env_slice ks = sa_cx_env_in(k, klen);
+  char *key;
+  const char *val;
+  int64_t vlen;
+  int found;
+  if (sa_cx_env_key_bad(ks)) return 1;
+  key = sa_cx_env_dup(ks.p, ks.n);
+  found = sa_cx_env_lookup(key, &val, &vlen);
+  free(key);
+  return found ? 0 : 3;
+}
+static SA_UNUSED int32_t sa_cx_env_set_var(void *k, int64_t klen, void *v,
+                                           int64_t vlen, int remove_) {
+  sa_cx_env_slice ks = sa_cx_env_in(k, klen);
+  sa_cx_env_slice vs = sa_cx_env_in(v, vlen);
+  sa_cx_env_ent *e;
+  if (sa_cx_env_key_bad(ks)) return 1;
+  if (!remove_ && vs.bad) return 1;
+  e = sa_cx_env_ov_find(ks.p, ks.n);
+  if (!e) {
+    sa_cx_env_ov = (sa_cx_env_ent *)realloc(
+        sa_cx_env_ov, (sa_cx_env_ov_n + 1) * sizeof(sa_cx_env_ent));
+    e = &sa_cx_env_ov[sa_cx_env_ov_n++];
+    e->key = sa_cx_env_dup(ks.p, ks.n);
+    e->klen = ks.n;
+    e->val = 0;
+    e->vlen = 0;
+  }
+  free(e->val);
+  if (remove_) {
+    e->val = 0;
+    e->vlen = 0;
+    e->removed = 1;
+  } else {
+    e->val = sa_cx_env_dup(vs.p, vs.n);
+    e->vlen = vs.n;
+    e->removed = 0;
+  }
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_env_home_dir(void) {
+  const char *val;
+  int64_t vlen;
+  if (!sa_cx_env_lookup("HOME", &val, &vlen)) return 0;
+  return sa_fmt_new(val, (uint64_t)vlen);
+}
+static SA_UNUSED uint64_t sa_cx_env_temp_dir(void) {
+  static const char *keys[3] = { "TMPDIR", "TMP", "TEMP" };
+  for (int i = 0; i < 3; i++) {
+    const char *val;
+    int64_t vlen;
+    if (sa_cx_env_lookup(keys[i], &val, &vlen) && vlen > 0)
+      return sa_fmt_new(val, (uint64_t)vlen);
+  }
+  return sa_fmt_new("/tmp", 4);
+}
+static SA_UNUSED uint64_t sa_cx_env_xdg_home(const char *key,
+                                             const char *subdir) {
+  const char *val;
+  int64_t vlen;
+  if (sa_cx_env_lookup(key, &val, &vlen) && vlen > 0)
+    return sa_fmt_new(val, (uint64_t)vlen);
+  if (!sa_cx_env_lookup("HOME", &val, &vlen)) return 0;
+  {
+    /* home = "" reads as "/"; trailing slash joins directly */
+    const char *home = vlen == 0 ? "/" : val;
+    int64_t hlen = vlen == 0 ? 1 : vlen;
+    int64_t slen = (int64_t)strlen(subdir);
+    int slash = home[hlen - 1] != '/';
+    char *joined = (char *)malloc((size_t)(hlen + slash + slen) + 1);
+    uint64_t h;
+    memcpy(joined, home, (size_t)hlen);
+    if (slash) joined[hlen] = '/';
+    memcpy(joined + hlen + slash, subdir, (size_t)slen);
+    h = sa_fmt_new(joined, (uint64_t)(hlen + slash + slen));
+    free(joined);
+    return h;
+  }
+}
+static SA_UNUSED uint64_t sa_cx_env_xdg_dirs(const char *key,
+                                             const char *dflt) {
+  const char *val;
+  int64_t vlen;
+  if (sa_cx_env_lookup(key, &val, &vlen) && vlen > 0)
+    return sa_fmt_new(val, (uint64_t)vlen);
+  return sa_fmt_new(dflt, (uint64_t)strlen(dflt));
+}
+static SA_UNUSED uint64_t sa_cx_env_current_dir(void) {
+#ifdef SA_CX_ENV_GETCWD
+  size_t cap = 256;
+  for (;;) {
+    char *buf = (char *)malloc(cap);
+    if (SA_CX_ENV_GETCWD(buf, cap)) {
+      uint64_t h = sa_fmt_new(buf, (uint64_t)strlen(buf));
+      free(buf);
+      return h;
+    }
+    free(buf);
+    if (cap >= 65536) break;
+    cap *= 2;
+  }
+#endif
+  return sa_fmt_new("", 0);
+}
+static SA_UNUSED int32_t sa_cx_env_set_current_dir(void *p, int64_t plen) {
+  sa_cx_env_slice ps = sa_cx_env_in(p, plen);
+  char *path;
+  int rc;
+  if (ps.bad) return 3;
+  for (int64_t i = 0; i < ps.n; i++)
+    if (ps.p[i] == 0) return 3;
+  path = sa_cx_env_dup(ps.p, ps.n);
+#ifdef SA_CX_ENV_CHDIR
+  rc = SA_CX_ENV_CHDIR(path) == 0 ? 0 : 3;
+#else
+  rc = 3;
+#endif
+  free(path);
+  return rc;
+}
+static SA_UNUSED uint64_t sa_cx_env_current_exe(void) {
+#if defined(__linux__) || defined(__has_include)
+  char buf[4096];
+  long n = -1;
+# ifdef __linux__
+  n = (long)readlink("/proc/self/exe", buf, sizeof buf - 1);
+# endif
+  if (n > 0) return sa_fmt_new(buf, (uint64_t)n);
+#endif
+  return sa_fmt_new("", 0);
+}
+/* growable byte buffer for JSON building */
+typedef struct {
+  char *p;
+  uint64_t n;
+  uint64_t cap;
+} sa_cx_env_buf;
+static SA_UNUSED void sa_cx_env_buf_put(sa_cx_env_buf *b, const char *s,
+                                        uint64_t n) {
+  if (b->n + n > b->cap) {
+    b->cap = (b->n + n) * 2 + 64;
+    b->p = (char *)realloc(b->p, (size_t)b->cap);
+  }
+  if (n) memcpy(b->p + b->n, s, (size_t)n);
+  b->n += n;
+}
+static SA_UNUSED void sa_cx_env_buf_puts(sa_cx_env_buf *b, const char *s) {
+  sa_cx_env_buf_put(b, s, (uint64_t)strlen(s));
+}
+static SA_UNUSED void sa_cx_env_json_escape(sa_cx_env_buf *b,
+                                            const unsigned char *s,
+                                            int64_t n) {
+  sa_cx_env_buf_puts(b, "\"");
+  for (int64_t i = 0; i < n; i++) {
+    unsigned char c = s[i];
+    if (c == '"') sa_cx_env_buf_puts(b, "\\\"");
+    else if (c == '\\') sa_cx_env_buf_puts(b, "\\\\");
+    else if (c == '\n') sa_cx_env_buf_puts(b, "\\n");
+    else if (c == '\r') sa_cx_env_buf_puts(b, "\\r");
+    else if (c == '\t') sa_cx_env_buf_puts(b, "\\t");
+    else if (c < 0x20) {
+      char tmp[8];
+      snprintf(tmp, sizeof tmp, "\\u%04x", c);
+      sa_cx_env_buf_puts(b, tmp);
+    } else {
+      sa_cx_env_buf_put(b, (const char *)&c, 1);
+    }
+  }
+  sa_cx_env_buf_puts(b, "\"");
+}
+extern char **environ;
+static SA_UNUSED uint64_t sa_cx_env_vars_json(void) {
+  sa_cx_env_buf b = { 0, 0, 0 };
+  int first = 1;
+  sa_cx_env_buf_puts(&b, "[");
+  if (environ) {
+    for (char **e = environ; *e; e++) {
+      const char *eq = strchr(*e, '=');
+      int64_t klen;
+      sa_cx_env_ent *ov;
+      const char *val;
+      int64_t vlen;
+      if (!eq || eq == *e) continue;
+      klen = (int64_t)(eq - *e);
+      ov = sa_cx_env_ov_find((const unsigned char *)*e, klen);
+      if (ov && ov->removed) continue;
+      if (ov) { val = ov->val; vlen = ov->vlen; }
+      else { val = eq + 1; vlen = (int64_t)strlen(eq + 1); }
+      if (!first) sa_cx_env_buf_puts(&b, ",");
+      first = 0;
+      sa_cx_env_buf_puts(&b, "{\"key\":");
+      sa_cx_env_json_escape(&b, (const unsigned char *)*e, klen);
+      sa_cx_env_buf_puts(&b, ",\"value\":");
+      sa_cx_env_json_escape(&b, (const unsigned char *)val, vlen);
+      sa_cx_env_buf_puts(&b, "}");
+    }
+  }
+  for (uint64_t i = 0; i < sa_cx_env_ov_n; i++) {
+    sa_cx_env_ent *ov = &sa_cx_env_ov[i];
+    int in_base = 0;
+    if (ov->removed) continue;
+    if (environ) {
+      for (char **e = environ; *e; e++) {
+        const char *eq = strchr(*e, '=');
+        if (eq && eq != *e && (int64_t)(eq - *e) == ov->klen &&
+            memcmp(*e, ov->key, (size_t)ov->klen) == 0) {
+          in_base = 1;
+          break;
+        }
+      }
+    }
+    if (in_base) continue;
+    if (!first) sa_cx_env_buf_puts(&b, ",");
+    first = 0;
+    sa_cx_env_buf_puts(&b, "{\"key\":");
+    sa_cx_env_json_escape(&b, (const unsigned char *)ov->key, ov->klen);
+    sa_cx_env_buf_puts(&b, ",\"value\":");
+    sa_cx_env_json_escape(&b, (const unsigned char *)ov->val, ov->vlen);
+    sa_cx_env_buf_puts(&b, "}");
+  }
+  sa_cx_env_buf_puts(&b, "]");
+  {
+    uint64_t h = sa_fmt_new(b.p ? b.p : "", b.n);
+    free(b.p);
+    return h;
+  }
+}
+/* /proc/self/cmdline split on NUL, empty parts dropped */
+static SA_UNUSED char *sa_cx_env_cmdline(uint64_t *out_n) {
+  FILE *f = fopen("/proc/self/cmdline", "rb");
+  sa_cx_env_buf b = { 0, 0, 0 };
+  if (f) {
+    char chunk[4096];
+    size_t n;
+    while ((n = fread(chunk, 1, sizeof chunk, f)) > 0)
+      sa_cx_env_buf_put(&b, chunk, (uint64_t)n);
+    fclose(f);
+  }
+  *out_n = b.n;
+  return b.p;
+}
+static SA_UNUSED int64_t sa_cx_env_argc(void) {
+  uint64_t n;
+  char *raw = sa_cx_env_cmdline(&n);
+  int64_t count = 0;
+  uint64_t i = 0;
+  while (i < n) {
+    uint64_t j = i;
+    while (j < n && raw[j] != 0) j++;
+    if (j > i) count++;
+    i = j + 1;
+  }
+  free(raw);
+  return count;
+}
+static SA_UNUSED uint64_t sa_cx_env_args_json(void) {
+  uint64_t n;
+  char *raw = sa_cx_env_cmdline(&n);
+  sa_cx_env_buf b = { 0, 0, 0 };
+  int first = 1;
+  uint64_t i = 0;
+  sa_cx_env_buf_puts(&b, "[");
+  while (i < n) {
+    uint64_t j = i;
+    while (j < n && raw[j] != 0) j++;
+    if (j > i) {
+      if (!first) sa_cx_env_buf_puts(&b, ",");
+      first = 0;
+      sa_cx_env_json_escape(&b, (const unsigned char *)raw + i,
+                            (int64_t)(j - i));
+    }
+    i = j + 1;
+  }
+  sa_cx_env_buf_puts(&b, "]");
+  free(raw);
+  {
+    uint64_t h = sa_fmt_new(b.p ? b.p : "", b.n);
+    free(b.p);
+    return h;
+  }
+}
+static SA_UNUSED uint64_t sa_cx_env_split_paths(void *p, int64_t plen) {
+  sa_cx_env_slice ps = sa_cx_env_in(p, plen);
+  sa_cx_env_buf b = { 0, 0, 0 };
+  int64_t i = 0;
+  int first = 1;
+  if (ps.bad) { ps.p = (const unsigned char *)""; ps.n = 0; }
+  sa_cx_env_buf_puts(&b, "[");
+  for (;;) {
+    int64_t j = i;
+    while (j < ps.n && ps.p[j] != ':') j++;
+    if (!first) sa_cx_env_buf_puts(&b, ",");
+    first = 0;
+    sa_cx_env_json_escape(&b, ps.p + i, j - i);
+    if (j >= ps.n) break;
+    i = j + 1;
+    if (i > ps.n) break;
+    if (i == ps.n) {
+      /* trailing colon: one last empty part */
+      sa_cx_env_buf_puts(&b, ",");
+      sa_cx_env_json_escape(&b, ps.p + i, 0);
+      break;
+    }
+  }
+  sa_cx_env_buf_puts(&b, "]");
+  {
+    uint64_t h = sa_fmt_new(b.p ? b.p : "", b.n);
+    free(b.p);
+    return h;
+  }
+}
+/* parse_json_string_array mirror: trailing garbage after ]
+   unchecked, trailing comma accepted, \u surrogate pairs,
+   lone surrogates UTF-8 encoded as-is, hex via the OCaml
+   int_of_string "0x" rules (underscores between digits) */
+typedef struct {
+  const unsigned char *s;
+  int64_t n;
+  int64_t i;
+} sa_cx_env_jp;
+static SA_UNUSED void sa_cx_env_jp_ws(sa_cx_env_jp *j) {
+  while (j->i < j->n &&
+         (j->s[j->i] == ' ' || j->s[j->i] == '\t' ||
+          j->s[j->i] == '\n' || j->s[j->i] == '\r'))
+    j->i++;
+}
+static SA_UNUSED int sa_cx_env_hex4(const unsigned char *s, int *out) {
+  /* OCaml int_of_string ("0x" ^ hex4): hex digits with single
+     underscores between digits; value fits int */
+  int v = 0;
+  int digits = 0;
+  for (int i = 0; i < 4; i++) {
+    unsigned char c = s[i];
+    if (c == '_') {
+      if (digits == 0) return 0;
+      continue;
+    }
+    v <<= 4;
+    if (c >= '0' && c <= '9') v |= c - '0';
+    else if (c >= 'a' && c <= 'f') v |= c - 'a' + 10;
+    else if (c >= 'A' && c <= 'F') v |= c - 'A' + 10;
+    else return 0;
+    digits++;
+  }
+  if (digits == 0) return 0;
+  *out = v;
+  return 1;
+}
+static SA_UNUSED void sa_cx_env_buf_utf8(sa_cx_env_buf *b, int cp) {
+  char tmp[4];
+  int n;
+  if (cp < 0x80) {
+    tmp[0] = (char)cp;
+    n = 1;
+  } else if (cp < 0x800) {
+    tmp[0] = (char)(0xC0 | (cp >> 6));
+    tmp[1] = (char)(0x80 | (cp & 0x3F));
+    n = 2;
+  } else if (cp < 0x10000) {
+    tmp[0] = (char)(0xE0 | (cp >> 12));
+    tmp[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    tmp[2] = (char)(0x80 | (cp & 0x3F));
+    n = 3;
+  } else {
+    tmp[0] = (char)(0xF0 | (cp >> 18));
+    tmp[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    tmp[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    tmp[3] = (char)(0x80 | (cp & 0x3F));
+    n = 4;
+  }
+  sa_cx_env_buf_put(b, tmp, (uint64_t)n);
+}
+static SA_UNUSED int sa_cx_env_jp_string(sa_cx_env_jp *j, sa_cx_env_buf *out) {
+  if (j->i >= j->n || j->s[j->i] != '"') return 0;
+  j->i++;
+  for (;;) {
+    unsigned char c;
+    if (j->i >= j->n) return 0;
+    c = j->s[j->i];
+    if (c == '"') {
+      j->i++;
+      return 1;
+    }
+    if (c == '\\') {
+      j->i++;
+      if (j->i >= j->n) return 0;
+      switch (j->s[j->i]) {
+        case '"': sa_cx_env_buf_put(out, "\"", 1); break;
+        case '\\': sa_cx_env_buf_put(out, "\\", 1); break;
+        case '/': sa_cx_env_buf_put(out, "/", 1); break;
+        case 'b': sa_cx_env_buf_put(out, "\b", 1); break;
+        case 'f': sa_cx_env_buf_put(out, "\f", 1); break;
+        case 'n': sa_cx_env_buf_put(out, "\n", 1); break;
+        case 'r': sa_cx_env_buf_put(out, "\r", 1); break;
+        case 't': sa_cx_env_buf_put(out, "\t", 1); break;
+        case 'u': {
+          int cp0;
+          if (j->i + 4 >= j->n) return 0;
+          if (!sa_cx_env_hex4(j->s + j->i + 1, &cp0)) return 0;
+          j->i += 4;
+          if (cp0 >= 0xD800 && cp0 <= 0xDBFF && j->i + 6 < j->n &&
+              j->s[j->i + 1] == '\\' && j->s[j->i + 2] == 'u') {
+            int cp1;
+            if (sa_cx_env_hex4(j->s + j->i + 3, &cp1) &&
+                cp1 >= 0xDC00 && cp1 <= 0xDFFF) {
+              j->i += 6;
+              cp0 = 0x10000 + ((cp0 - 0xD800) << 10) + (cp1 - 0xDC00);
+            }
+          }
+          sa_cx_env_buf_utf8(out, cp0);
+          break;
+        }
+        default: return 0;
+      }
+      j->i++;
+    } else {
+      sa_cx_env_buf_put(out, (const char *)&c, 1);
+      j->i++;
+    }
+  }
+}
+static SA_UNUSED uint64_t sa_cx_env_join_paths(void *p, int64_t plen) {
+  sa_cx_env_slice ps = sa_cx_env_in(p, plen);
+  sa_cx_env_jp j;
+  sa_cx_env_buf out = { 0, 0, 0 };
+  int first = 1;
+  if (ps.bad) return 0;
+  j.s = ps.p;
+  j.n = ps.n;
+  j.i = 0;
+  sa_cx_env_jp_ws(&j);
+  if (j.i >= j.n || j.s[j.i] != '[') return 0;
+  j.i++;
+  sa_cx_env_jp_ws(&j);
+  for (;;) {
+    sa_cx_env_buf item = { 0, 0, 0 };
+    if (j.i < j.n && j.s[j.i] == ']') {
+      j.i++;
+      break;
+    }
+    if (!sa_cx_env_jp_string(&j, &item)) {
+      free(item.p);
+      free(out.p);
+      return 0;
+    }
+    for (uint64_t k = 0; k < item.n; k++) {
+      if (item.p[k] == 0) {
+        free(item.p);
+        free(out.p);
+        return 0;
+      }
+    }
+    if (!first) sa_cx_env_buf_puts(&out, ":");
+    first = 0;
+    sa_cx_env_buf_put(&out, item.p ? item.p : "", item.n);
+    free(item.p);
+    sa_cx_env_jp_ws(&j);
+    if (j.i < j.n && j.s[j.i] == ',') {
+      j.i++;
+      sa_cx_env_jp_ws(&j);
+      continue;
+    }
+    if (j.i < j.n && j.s[j.i] == ']') {
+      j.i++;
+      break;
+    }
+    free(out.p);
+    return 0;
+  }
+  {
+    uint64_t h = sa_fmt_new(out.p ? out.p : "", out.n);
+    free(out.p);
+    return h;
+  }
+}
+static SA_UNUSED int32_t sa_cx_npm_isabs(void *p, int64_t len) {
+  sa_cx_env_slice ps = sa_cx_env_in(p, len);
+  if (ps.n <= 0 || ps.bad) return 0;
+  return ps.p[0] == '/' ? 1 : 0;
+}
+static SA_UNUSED int32_t sa_cx_npm_iseq(void *a, int64_t alen, void *b,
+                                        int64_t blen) {
+  int64_t an = sa_cx_env_i63(alen);
+  int64_t bn = sa_cx_env_i63(blen);
+  if (an != bn) return 0;
+  if (an <= 0) return 1;
+  if (!a || !b) return 0;
+  return memcmp(a, b, (size_t)an) == 0 ? 1 : 0;
+}
+static SA_UNUSED int64_t sa_cx_npm_totalmem(void) {
+  int64_t total_kb = 1048576;
+  FILE *f = fopen("/proc/meminfo", "r");
+  if (f) {
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+      if (strncmp(line, "MemTotal:", 9) == 0) {
+        /* interpreter: split on space, drop empties, second
+           field via int_of_string, failure keeps fallback */
+        char *p = line + 9;
+        while (*p == ' ') p++;
+        if (*p) {
+          char *end;
+          long v = strtol(p, &end, 10);
+          if (end != p && (*end == ' ' || *end == '\n' || *end == 0))
+            total_kb = (int64_t)v;
+        }
+        break;
+      }
+    }
+    fclose(f);
+  }
+  return total_kb * 1024;
+}
+static SA_UNUSED int64_t sa_cx_npm_parallelism(void) {
+  int64_t ncpu = 0;
+  FILE *f = fopen("/proc/cpuinfo", "r");
+  if (f) {
+    char line[256];
+    while (fgets(line, sizeof line, f))
+      if (strncmp(line, "processor", 9) == 0) ncpu++;
+    fclose(f);
+  }
+  return ncpu > 0 ? ncpu : 1;
+}
+typedef struct {
+  uint64_t h;
+  char *name;
+  int64_t nlen;
+} sa_cx_env_user_ent;
+static sa_cx_env_user_ent *sa_cx_env_users SA_UNUSED;
+static uint64_t sa_cx_env_users_n SA_UNUSED;
+static SA_UNUSED uint64_t sa_cx_os_user_info(void) {
+  const char *uname = "user";
+#ifndef _WIN32
+  {
+    char *login = getlogin();
+    if (login) uname = login;
+  }
+#endif
+  {
+    uint64_t h = sa_nh_alloc();
+    sa_cx_env_users = (sa_cx_env_user_ent *)realloc(
+        sa_cx_env_users, (sa_cx_env_users_n + 1) * sizeof(sa_cx_env_user_ent));
+    sa_cx_env_users[sa_cx_env_users_n].h = h;
+    sa_cx_env_users[sa_cx_env_users_n].name =
+        sa_cx_env_dup((const unsigned char *)uname, (int64_t)strlen(uname));
+    sa_cx_env_users[sa_cx_env_users_n].nlen = (int64_t)strlen(uname);
+    sa_cx_env_users_n++;
+    return h;
+  }
+}
+static SA_UNUSED int32_t sa_cx_ui_username(uint64_t h, void *buf, int64_t cap,
+                                           void *out_len) {
+  const char *uname = "user";
+  int64_t len = 4;
+  int64_t c = sa_cx_env_i63(cap);
+  for (uint64_t i = 0; i < sa_cx_env_users_n; i++) {
+    if (sa_cx_env_users[i].h == h) {
+      uname = sa_cx_env_users[i].name;
+      len = sa_cx_env_users[i].nlen;
+      break;
+    }
+  }
+  if (out_len) *(uint64_t *)out_len = (uint64_t)len;
+  if (c < len) return 1;
+  if (buf && len > 0) memcpy(buf, uname, (size_t)len);
+  return 0;
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -23159,6 +23931,90 @@ static SA_UNUSED int64_t sa_cx_st_num_checked(int64_t a, int64_t b, int op) {
           Some ([], Printf.sprintf "sa_cx_st_num_checked(%s, %s, 1)" (int_p 0) (int_p 1))
       | "sa_num_mul_checked" when n >= 2 ->
           Some ([], Printf.sprintf "sa_cx_st_num_checked(%s, %s, 2)" (int_p 0) (int_p 1))
+      (* F-class env/os expansion (muse 61117 order 5) *)
+      | "sa_env_get" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_env_get(%s, %s)" (ptr_p 0) (int_p 1))
+      | "sa_env_has" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_env_has(%s, %s)" (ptr_p 0) (int_p 1))
+      | "sa_env_set_var" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_env_set_var(%s, %s, %s, %s, 0)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (int_p 3) )
+      | "sa_env_remove_var" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_env_set_var(%s, %s, (void *)0, 0, 1)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_env_vars_json" when n >= 0 ->
+          Some ([], "sa_cx_env_vars_json()")
+      | "sa_env_buffer_data" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_fmt_data((uint64_t)%s)" (p 0))
+      | "sa_env_buffer_len" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_fmt_len((uint64_t)%s)" (p 0))
+      | "sa_env_buffer_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_fmt_free((uint64_t)%s)" (p 0))
+      | "sa_env_home_dir" when n >= 0 ->
+          Some ([], "sa_cx_env_home_dir()")
+      | "sa_env_temp_dir" when n >= 0 ->
+          Some ([], "sa_cx_env_temp_dir()")
+      | "sa_env_current_dir" when n >= 0 ->
+          Some ([], "sa_cx_env_current_dir()")
+      | "sa_env_set_current_dir" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_env_set_current_dir(%s, %s)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_env_current_exe" when n >= 0 ->
+          Some ([], "sa_cx_env_current_exe()")
+      | "sa_env_argc" when n >= 0 ->
+          Some ([], "sa_cx_env_argc()")
+      | "sa_env_args_json" when n >= 0 ->
+          Some ([], "sa_cx_env_args_json()")
+      | "sa_env_split_paths_json" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_env_split_paths(%s, %s)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_env_join_paths_json" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_env_join_paths(%s, %s)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_env_xdg_data_home_dir" when n >= 0 ->
+          Some ([], "sa_cx_env_xdg_home(\"XDG_DATA_HOME\", \".local/share\")")
+      | "sa_env_xdg_config_home_dir" when n >= 0 ->
+          Some ([], "sa_cx_env_xdg_home(\"XDG_CONFIG_HOME\", \".config\")")
+      | "sa_env_xdg_state_home_dir" when n >= 0 ->
+          Some ([], "sa_cx_env_xdg_home(\"XDG_STATE_HOME\", \".local/state\")")
+      | "sa_env_xdg_cache_home_dir" when n >= 0 ->
+          Some ([], "sa_cx_env_xdg_home(\"XDG_CACHE_HOME\", \".cache\")")
+      | "sa_env_xdg_data_dirs" when n >= 0 ->
+          Some
+            ( [],
+              "sa_cx_env_xdg_dirs(\"XDG_DATA_DIRS\", \"/usr/local/share/:/usr/share/\")" )
+      | "sa_env_xdg_config_dirs" when n >= 0 ->
+          Some ([], "sa_cx_env_xdg_dirs(\"XDG_CONFIG_DIRS\", \"/etc/xdg\")")
+      | "npm_isabs" | "npm_ns_isabs" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_npm_isabs(%s, %s)" (ptr_p 0) (int_p 1))
+      | "npm_iseq" | "npm_ns_iseq" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_npm_iseq(%s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (int_p 3) )
+      | "npm_totalmem" when n >= 0 ->
+          Some ([], "sa_cx_npm_totalmem()")
+      | "npm_parallelism" when n >= 0 ->
+          Some ([], "sa_cx_npm_parallelism()")
+      | "os_user_info" when n >= 0 ->
+          Some ([], "sa_cx_os_user_info()")
+      | "ui_username" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_ui_username((uint64_t)%s, %s, %s, %s)"
+                (p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_host_is_bun" when n >= 0 ->
+          Some ([], "0")
       | _ -> None
     in
     match body with
@@ -23390,8 +24246,31 @@ static SA_UNUSED int64_t sa_cx_st_num_checked(int64_t a, int64_t b, int op) {
        else [])
     @ (if multipart_present || toml_present || yaml_present
           || compress_present || cookie_present || crypto_present
-          || string_present then
+          || string_present || env_present then
          [ "sa_nh_next"; "sa_nh_alloc" ]
+       else [])
+    @ (if env_present then
+         [ "SA_CX_ENV_GETCWD"; "SA_CX_ENV_CHDIR"; "sa_cx_env_slice";
+           "sa_cx_env_i63"; "sa_cx_env_in"; "sa_cx_env_dup";
+           "sa_cx_env_ent"; "sa_cx_env_ov"; "sa_cx_env_ov_n";
+           "sa_cx_env_ov_find"; "sa_cx_env_key_bad";
+           "sa_cx_env_lookup"; "sa_cx_env_get"; "sa_cx_env_has";
+           "sa_cx_env_set_var"; "sa_cx_env_home_dir";
+           "sa_cx_env_temp_dir"; "sa_cx_env_xdg_home";
+           "sa_cx_env_xdg_dirs"; "sa_cx_env_current_dir";
+           "sa_cx_env_set_current_dir"; "sa_cx_env_current_exe";
+           "sa_cx_env_buf"; "sa_cx_env_buf_put";
+           "sa_cx_env_buf_puts"; "sa_cx_env_json_escape";
+           "environ"; "sa_cx_env_vars_json"; "sa_cx_env_cmdline";
+           "sa_cx_env_argc"; "sa_cx_env_args_json";
+           "sa_cx_env_split_paths"; "sa_cx_env_jp";
+           "sa_cx_env_jp_ws"; "sa_cx_env_hex4";
+           "sa_cx_env_buf_utf8"; "sa_cx_env_jp_string";
+           "sa_cx_env_join_paths"; "sa_cx_npm_isabs";
+           "sa_cx_npm_iseq"; "sa_cx_npm_totalmem";
+           "sa_cx_npm_parallelism"; "sa_cx_env_user_ent";
+           "sa_cx_env_users"; "sa_cx_env_users_n";
+           "sa_cx_os_user_info"; "sa_cx_ui_username" ]
        else [])
     @ (if string_present then
          [ "sa_cx_st_bbuf";
