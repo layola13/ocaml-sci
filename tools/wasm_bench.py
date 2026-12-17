@@ -282,6 +282,8 @@ def main():
                 demos.append((f"{suite}/{name}", p))
     size_set("corpus-sample-every8", demos[::8])
 
+    if os.environ.get("SIZE_ONLY"):
+        return
     hello_src = os.path.join(ROOT, "examples/hello.sa")
     hello_wasm, _ = build(hello_src, "hello")
     print("\n== perf baselines (median/min ms) ==")

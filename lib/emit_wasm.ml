@@ -1647,10 +1647,77 @@ let emit_function m lay type_index_of returns_owning (sig_ : func_sig) : Buffer.
   Buffer.add_buffer sized body;
   sized
 
+(* ---------- dead-function elimination (unit 16) ---------- *)
+
+(* Reachability from roots: main, Test_func/Ffi_wrapper/Gpu defined
+   functions (may be entered by the host/test harness), and every
+   @const vtable slot (the sanctioned way a function index
+   materializes for call_indirect / spawn / coop).  Exported
+   functions are roots only when the module has no main (library
+   module): sa_std marks its whole library surface @export, and in
+   a program module those are link-time symbols, not host entries
+   (81_kv_store: 65 of 72 defined functions were @export library
+   surface, 42KB for an 878B source).  Edges: direct
+   Call targets and call_indirect carried_sig names.  Unreachable
+   defined functions keep their index (table/vtable bytes unchanged)
+   but emit a 4-byte unreachable stub instead of their body: an
+   @import of a sa_std library otherwise drags the whole library
+   into the module (81_kv_store was 42KB for an 878B source).
+   Extern imports are kept even when unreachable, for index
+   stability; they cost only their import entry. *)
+let compute_reachable (m : module_) (lay : layout) =
+  let reach = Hashtbl.create 64 in
+  let work = ref [] in
+  let mark name =
+    if Hashtbl.mem lay.sig_of name && not (Hashtbl.mem reach name) then begin
+      Hashtbl.add reach name true;
+      work := name :: !work
+    end
+  in
+  let has_main = List.exists (fun s -> s.fname = "main") lay.defined in
+  List.iter
+    (fun s ->
+       if s.fname = "main"
+          || (match s.fkind with
+              | Test_func | Ffi_wrapper | Gpu -> true
+              | Exported -> not has_main
+              | Normal | External -> false)
+       then mark s.fname)
+    lay.defined;
+  List.iter
+    (fun c -> List.iter (fun (_slot, fname) -> mark fname) c.vtable_slots)
+    m.consts;
+  while !work <> [] do
+    let name = List.hd !work in
+    work := List.tl !work;
+    match Hashtbl.find_opt lay.sig_of name with
+    | Some s when s.fkind <> External ->
+        let (start, stop) = func_range m s in
+        for i = start to stop - 1 do
+          match m.insts.(i).body with
+          | Call { func; _ } -> mark func
+          | Call_indirect { carried_sig = Some nm; _ } -> mark nm
+          | _ -> ()
+        done
+    | _ -> ()
+  done;
+  reach
+
+let emit_stub () : Buffer.t =
+  let body = Buffer.create 4 in
+  vec_len body 0 (* no locals *);
+  byte body 0x00 (* unreachable: stack-polymorphic, any result *);
+  byte body 0x0b (* end *);
+  let sized = Buffer.create 8 in
+  uleb_int sized (Buffer.length body);
+  Buffer.add_buffer sized body;
+  sized
+
 (* ---------- module assembly ---------- *)
 
 let emit_wasm (m : module_) : string =
   let lay = build_layout m in
+  let reachable = compute_reachable m lay in
   let returns_owning = compute_returns_owning m lay in
   (* collect function types *)
   let types = ref [] in
@@ -1760,7 +1827,8 @@ let emit_wasm (m : module_) : string =
                         ("table", 0x01, 0) ] in
   List.iter
     (fun s ->
-       if s.fname = "main" || s.fkind = Exported then
+       if (s.fname = "main" || s.fkind = Exported)
+          && Hashtbl.mem reachable s.fname then
          exports :=
            (s.fname, 0x00, Hashtbl.find lay.func_index s.fname) :: !exports)
     lay.defined;
@@ -1793,7 +1861,9 @@ let emit_wasm (m : module_) : string =
   vec_len sec (List.length lay.defined);
   List.iter
     (fun s -> Buffer.add_buffer sec
-       (emit_function m lay type_index_of returns_owning s))
+       (if Hashtbl.mem reachable s.fname
+        then emit_function m lay type_index_of returns_owning s
+        else emit_stub ()))
     lay.defined;
   section out 10 sec;
   (* data section *)

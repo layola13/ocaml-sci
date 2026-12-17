@@ -136,6 +136,28 @@ L_ENTRY:
     return 0
 |}
 
+(* unit 16 DCE: @dead is unreachable from main and from any vtable,
+   so its alloc body must not be emitted (no heap-magic const);
+   @live is called, so its alloc body stays *)
+let dce_dead =
+  {|
+@dead() -> i64:
+L_ENTRY:
+    buf = alloc 64
+    !buf
+    return 7
+@live() -> i64:
+L_ENTRY:
+    buf = alloc 64
+    !buf
+    return 9
+@main() -> i32:
+L_ENTRY:
+    r = call @live()
+    !r
+    return 0
+|}
+
 let native_nonempty =
   {|
 @main() -> i32:
@@ -557,5 +579,9 @@ let () =
    with Emit_wasm.Emit_error msg ->
      check "wasm non-empty native asm rejected loudly"
        (contains msg "non-empty inline asm"));
+  let dd = emit dce_dead in
+  check "wasm DCE dead function body stubbed"
+    (has_magic dd && count_occurrences dd magic_const = 3 (* live alloc x2 + release x1; dead alloc would add 3 more *));
+  check "wasm DCE emit deterministic" (emit dce_dead = dd);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

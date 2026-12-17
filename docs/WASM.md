@@ -146,7 +146,15 @@ build_fail 0，余 oracle_fail 5（301/302×2 oracle 超时 +
 oracle_fail/mismatch/host 缺/trap 全 0。详见
 RESULT-WASM-UNIT14.md。单元 15 跟随 bear 新头 `0250c53`
 （0663ad7 后 7 笔）干净合并，普查复跑仍 **1942/1942 全
-pass**，逐例差分零移动。详见 RESULT-WASM-UNIT15.md。
+pass**，逐例差分零移动。详见 RESULT-WASM-UNIT15.md。单元 16 性能/体积对拍
+（tools/wasm_bench.py）：语料抽样 wasm 中位 727B、gzip 中位
+462B；合成计算 wasm 净时间快 interp 50-460x，短程序输在
+node 启动 ~90ms。体积异常根因是无 DCE 且 sa_std 全库
+@export；发射器加 reachability DCE（根 main/Test/Ffi/Gpu/
+vtable 槽，有 main 时 Exported 非根、无 main 库模块保留，
+死函数保索引发 unreachable stub，死导出条目删除，extern
+导入保索引不删）：81_kv_store 42497→8888B、963
+20831→7281B，普查仍 1942/1942。详见 RESULT-WASM-UNIT16.md。
 
 ```bash
 dune build -j 2
