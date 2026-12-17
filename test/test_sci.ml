@@ -23958,6 +23958,104 @@ let test_emit_c () =
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
+  (* weak stub surface inventory (2026-12-17): sentinel table pins.
+     Signed -1, fallible status 1 and variadic are pinned above
+     (extern_weak_stub / extern_fallible_stub /
+     extern_variadic_stub); void, unsigned, ptr and float sentinels
+     are pinned here.  A stub call always prints a stderr
+     diagnostic, but a program that ignores the sentinel keeps
+     running: the interpreter instead raises Runtime_error for an
+     unknown extern (exit 1) and implements 1269 extern names that
+     emit_c weak-stubs (e.g. sa_math_sqrt below, interpreter
+     sqrt(16.0) = 4.0, stub sentinel 0.0).  Abort-vs-sentinel is a
+     semantic ruling registered for muse, not changed here; these
+     pins document current behaviour. *)
+  run_case "stub_void_continues"
+    (prelude
+     ^ "@extern sa_std_missing_void(x: i64) -> void\n\
+        @main() -> i32:\nL_E:\n    call @sa_std_missing_void(7)\n\
+        \    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
+    0 "ok\n";
+  run_case "stub_unsigned_zero"
+    (prelude
+     ^ "@extern sa_std_missing_u64(x: i64) -> u64\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_std_missing_u64(7)\n\
+        \    ok = eq r, 0\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "stub_ptr_null"
+    (prelude
+     ^ "@extern sa_std_missing_ptr(x: i64) -> ptr\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_std_missing_ptr(7)\n\
+        \    ok = eq r, 0\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "stub_float_zero"
+    (prelude
+     ^ "@extern sa_std_missing_f64(x: i64) -> f64\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_std_missing_f64(7)\n\
+        \    ok = fcmp_eq r, 0.0\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* interpreter-implemented extern, weak-stubbed in C: known
+     divergence pin (interpreter returns 4.0 and exits 0) *)
+  run_case "stub_impl_sqrt_sentinel"
+    (prelude
+     ^ "@extern sa_math_sqrt(x: f64) -> f64\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_math_sqrt(16.0)\n\
+        \    ok = fcmp_eq r, 0.0\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* core name with too few declared params falls back to a weak
+     stub; the interpreter traps on the missing argument instead.
+     Registered divergence pin. *)
+  run_case "stub_core_arity_fallback"
+    (prelude
+     ^ "@extern sa_fmt_i64() -> u64\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_fmt_i64()\n\
+        \    ok = eq r, 0\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* libc names the generated C itself calls must resolve against
+     libc, never weak-stub: a stub exit overrides libc exit for
+     the whole program (sa_panic, libc teardown: diagnostic flood
+     then segfault), a stub calloc returns NULL to SA alloc, a
+     stub putchar breaks the core println surface. *)
+  run_case "stub_libc_exit"
+    (prelude
+     ^ "@extern exit(code: i32) -> void\n\
+        @main() -> i32:\nL_E:\n    call @exit(3)\n\
+        \    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
+    3 "";
+  run_case "stub_libc_calloc"
+    (prelude
+     ^ "@extern calloc(n: u64, sz: u64) -> ptr\n\
+        @extern free(p: ptr) -> void\n\
+        @main() -> i32:\nL_E:\n    p = call @calloc(1, 16)\n\
+        \    bad = eq p, 0\n    br bad -> L_N, L_A\n\
+        L_A:\n    !bad\n    store p+0, 41 as i64\n\
+        \    a = alloc 16\n    store a+0, 1 as i64\n\
+        \    v = load p+0 as i64\n    w = load a+0 as i64\n\
+        \    s = add v, w\n    ok = eq s, 42\n\
+        \    call @free(p)\n    !p\n    !a\n    !v\n    !w\n    !s\n\
+        \    br ok -> L_Y, L_N2\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !bad\n    !p\n    return 1\n\
+        L_N2:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "stub_libc_putchar"
+    (prelude
+     ^ "@extern putchar(c: i32) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @putchar(120)\n\
+        \    ok = eq r, 120\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "xok\n";
   let contains hay needle =
     let lh = String.length hay and ln = String.length needle in
     let rec go i =
@@ -24010,6 +24108,28 @@ let test_emit_c () =
     with Emit_c.Emit_error _ -> true
   in
   check "emit_c native fails loudly" loud
+  ;
+  (* extern names colliding with emitted C symbols (static helpers,
+     defined functions sa_<name>, consts sa_const_<name>) must fail
+     loudly with Emit_error, never emit C that cc rejects *)
+  let emit_fails src =
+    try
+      let m = Compile.load_source ~filename:"<c-test>" src in
+      ignore (Compile.verify m);
+      ignore (Emit_c.emit_c m);
+      false
+    with Emit_c.Emit_error _ -> true
+  in
+  check "emit_c stub reserved name fails loudly"
+    (emit_fails
+       "@extern sa_panic(code: u64) -> void\n\
+        @main() -> i32:\nL_E:\n    call @sa_panic(1)\n    return 0\n");
+  check "emit_c stub defined-name collision fails loudly"
+    (emit_fails
+       "@extern sa_foo(x: i64) -> i64\n\
+        @foo(x: i64) -> i64:\nL_E:\n    return x\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_foo(1)\n\
+        \    !r\n    return 0\n")
 
 let () =
   test_emit_c ();
