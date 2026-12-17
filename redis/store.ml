@@ -113,5 +113,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "ZSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m sc a->Resp.Bulk (Some (Printf.sprintf "%g" sc))::Resp.Bulk (Some m)::a) h []|None->[]))])
  | "OBJECT"::_, _ -> Resp.Bulk (Some "raw")
  | "MEMORY"::_, _ -> Resp.Int 0L
+ | "SLOWLOG"::_, _ -> Resp.Array (Some [])
+ | "CONFIG"::_, _ -> Resp.Array (Some [])
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
