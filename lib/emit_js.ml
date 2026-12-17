@@ -376,9 +376,34 @@
      pidfd surface ([sa_std_pidfd_kill]/
      [sa_std_pidfd_send_signal]/[sa_std_pidfd_wait]/
      [sa_std_pidfd_wait_raw]/[sa_std_pidfd_try_wait]/
-     [sa_std_pidfd_try_wait_raw]: pidfd-to-process tables
-     wired but empty until the process surface lands, so
-     unknown handles report 2 as in the interpreter), and
+     [sa_std_pidfd_try_wait_raw]: pidfd handles mapping to
+     process handles, unknown handles reporting 2), the
+     process core surface ([sa_std_process_spawn]/
+     [sa_std_process_run]/[sa_std_process_spawn_cwd]/
+     [sa_std_process_run_cwd]/[sa_std_process_child_id]/
+     [sa_std_process_wait]/[sa_std_process_wait_raw]/
+     [sa_std_process_try_wait]/[sa_std_process_try_wait_raw]/
+     [sa_std_process_kill]/[sa_std_process_send_signal]/
+     [sa_std_process_send_process_group_signal]/
+     [sa_std_process_kill_process_group]/
+     [sa_std_process_pidfd]/[sa_std_process_into_pidfd]/
+     [sa_std_process_read_stdout]/[sa_std_process_read_stderr]/
+     [sa_std_process_close]/[sa_std_process_abort]/
+     [sa_std_process_exit_status_code]/
+     [sa_std_process_exit_status_signal]/
+     [sa_std_process_exit_status_core_dumped]/
+     [sa_std_process_exit_status_stopped_signal]/
+     [sa_std_process_exit_status_continued]/
+     [sa_std_process_id]/[sa_std_process_parent_id]/
+     [sa_std_process_user_id]/[sa_std_process_group_id]:
+     each child held by a python3 supervisor since node has
+     no synchronous waitpid, spawn inheriting stdio, run
+     piping stdout/stderr and waiting before storing the
+     handle, exec failure reported through a close-on-exec
+     error pipe with the interpreter's errno mapping and
+     no handle consumed, OCaml negative signal constants
+     translated, kill reaping while pidfd kill does not),
+     and
      the task surface ([sa_task_spawn]/
      [sa_task_spawn_supervised]/[sa_task_join]/
      [sa_task_detach]/[sa_task_current]/
@@ -11198,13 +11223,8 @@ function __ui_username(self, buf, cap, outLen) {
    report 2 for unknown handles, close_raw ignores close
    errors and returns 1 only for a negative fd, and
    is_terminal looks in the fs table only.  Pidfd handles
-   map to process handles in the same tables the process
-   surface will fill; until it lands those tables stay
-   empty (fd dup/from_raw still propagate pidfd entries),
-   so every sa_std_pidfd_* call reports 2 for unknown
-   handles exactly as the interpreter does, and the
-   kill/send_signal/wait paths are wired for when process
-   entries exist. */
+   map to process handles (fd dup/from_raw propagate pidfd
+   entries); the process surface below fills the tables. */
 const __term_sessions = new Map();
 const __epolls = new Map();
 const __pidfds = new Map();
@@ -11541,21 +11561,477 @@ function __pidfd_proc(pf) {
   if (!__pidfds.has(pf)) return null;
   return __procs.get(__pidfds.get(pf)) || null;
 }
+/* Process core surface (sa_std_process_spawn/run and the
+   _cwd forms, child_id, wait/wait_raw, try_wait/
+   try_wait_raw, kill, send_signal, the process-group
+   signals, pidfd/into_pidfd, read_stdout/read_stderr,
+   close, abort, the exit_status decoders and the id
+   getters), mirroring the interpreter.  Node has no
+   synchronous waitpid (the exit event needs the event
+   loop the synchronous SA program never yields to), so
+   each child is held by a python3 supervisor process
+   (the pty pattern): it forks, wires stdio (spawn
+   inherits, run pipes stdout/stderr), chdirs, execvpes
+   with a close-on-exec error pipe reporting the exec
+   errno exactly as the interpreter's spawn does, and
+   then serves wait/trywait/read/close commands over
+   fd 3.  Without python3 spawn reports 6 where the
+   interpreter would succeed.  Handles come from the
+   shared fs_next counter starting at 1000000 and are
+   only consumed on successful spawn; the out slot is
+   zeroed before argv is parsed (a null out throws like
+   the interpreter's store-to-non-pointer), an empty
+   argv is 1, unparseable argv/cwd pointers are 6, exec
+   failure maps ENOENT 3 / EACCES|EPERM 4 / EINVAL 1 /
+   anything else 6, and argv/cwd strings truncate at
+   the first NUL as the interpreter's C strings do.
+   run waits for the child before storing the handle
+   (its stdout/stderr pipes are not drained while
+   waiting, as in the interpreter).  wait caches the
+   raw status (core-dump bit masked off, as the
+   interpreter's WSIGNALED decoding drops it), stores
+   the exit code (128+signal, 130 stopped, 127
+   continued) or the raw status as i32, and a null out
+   slot is 6 after the wait; try_wait stores u32 ready
+   first and only stores the code when ready, unknown
+   handles are 2 with slots untouched.  kill sends
+   SIGKILL (ESRCH swallowed) and reaps; pidfd kill
+   does not reap and reports ESRCH as 6.  send_signal
+   translates the OCaml negative signal constants
+   (Sys.sigterm is -11 and friends), passes positive
+   numbers through as OS signals, and maps EINVAL 1 /
+   EPERM 4 / ESRCH 6.  Process-group signals are 2
+   while no spawn form here creates a group (pgid -1),
+   as in the interpreter.  pidfd reuses the existing
+   pidfd handle, into_pidfd detaches it so the next
+   pidfd call allocates a fresh one while the old
+   mapping stays live; close on a pidfd handle removes
+   just the mapping, close on a process closes its
+   pipes and its pidfd mapping without killing or
+   reaping the child.  read_stdout/read_stderr are 2
+   for unknown handles and for spawn's inherited
+   stdio, cap <= 0 stores u64 0, and a null out slot
+   is 6 after the read.  abort panics 134. */
+const __PROC_HELPER = [
+  "import base64,errno,os",
+  "def send(s):",
+  "    data=(s+'\\n').encode()",
+  "    while data:",
+  "        data=data[os.write(3,data):]",
+  "def readcmd():",
+  "    line=b''",
+  "    while not line.endswith(b'\\n'):",
+  "        chunk=os.read(3,65536)",
+  "        if not chunk:",
+  "            return None",
+  "        line+=chunk",
+  "    return line.decode().strip().split(' ')",
+  "def unb64(tok):",
+  "    return b'' if tok=='-' else base64.b64decode(tok)",
+  "def fscode(eno):",
+  "    if eno==2:",
+  "        return 3",
+  "    if eno in (13,1):",
+  "        return 4",
+  "    if eno==22:",
+  "        return 1",
+  "    return 6",
+  "pid=-1",
+  "out_r=-1",
+  "err_r=-1",
+  "status=-1",
+  "while True:",
+  "    parts=readcmd()",
+  "    if parts is None:",
+  "        break",
+  "    cmd=parts[0]",
+  "    try:",
+  "        if cmd=='spawn':",
+  "            mode=int(parts[1])",
+  "            cwd=None if parts[2]=='-' else (b'' if parts[2]=='+' else unb64(parts[2]))",
+  "            argv=[unb64(x) for x in parts[3:]]",
+  "            if mode>=1:",
+  "                out_r,out_w=os.pipe()",
+  "                err_r,err_w=os.pipe()",
+  "            xerr_r,xerr_w=os.pipe()",
+  "            os.set_inheritable(xerr_w,False)",
+  "            pid=os.fork()",
+  "            if pid==0:",
+  "                try:",
+  "                    os.close(3)",
+  "                    os.close(xerr_r)",
+  "                    if mode>=1:",
+  "                        os.close(out_r)",
+  "                        os.close(err_r)",
+  "                        os.dup2(out_w,1)",
+  "                        os.dup2(err_w,2)",
+  "                        if out_w>2:",
+  "                            os.close(out_w)",
+  "                        if err_w>2:",
+  "                            os.close(err_w)",
+  "                    if cwd is not None:",
+  "                        if cwd==b'':",
+  "                            raise OSError(2,'empty cwd')",
+  "                        os.chdir(cwd)",
+  "                    if argv[0]==b'':",
+  "                        raise OSError(2,'empty argv0')",
+  "                    os.execvpe(argv[0],argv,os.environ)",
+  "                except OSError as e:",
+  "                    try:",
+  "                        os.write(xerr_w,bytes([e.errno&0xff]))",
+  "                    except OSError:",
+  "                        pass",
+  "                except BaseException:",
+  "                    try:",
+  "                        os.write(xerr_w,bytes([5]))",
+  "                    except OSError:",
+  "                        pass",
+  "                os._exit(127)",
+  "            if mode>=1:",
+  "                os.close(out_w)",
+  "                os.close(err_w)",
+  "            os.close(xerr_w)",
+  "            xerr=os.read(xerr_r,4)",
+  "            os.close(xerr_r)",
+  "            if xerr:",
+  "                try:",
+  "                    os.waitpid(pid,0)",
+  "                except OSError:",
+  "                    pass",
+  "                send('err %d'%fscode(xerr[0]))",
+  "            else:",
+  "                send('ok %d'%pid)",
+  "        elif cmd=='wait':",
+  "            if status<0:",
+  "                while True:",
+  "                    try:",
+  "                        _wp,st=os.waitpid(pid,0)",
+  "                        break",
+  "                    except InterruptedError:",
+  "                        continue",
+  "                if os.WIFSIGNALED(st):",
+  "                    st=st&~0x80",
+  "                status=st",
+  "            send('ok %d'%status)",
+  "        elif cmd=='trywait':",
+  "            if status>=0:",
+  "                send('ok 1 %d'%status)",
+  "            else:",
+  "                wp,st=os.waitpid(pid,os.WNOHANG)",
+  "                if wp==0:",
+  "                    send('ok 0 0')",
+  "                else:",
+  "                    if os.WIFSIGNALED(st):",
+  "                        st=st&~0x80",
+  "                    status=st",
+  "                    send('ok 1 %d'%status)",
+  "        elif cmd=='read':",
+  "            fd=out_r if parts[1]=='0' else err_r",
+  "            if fd<0:",
+  "                send('err')",
+  "            else:",
+  "                try:",
+  "                    data=os.read(fd,int(parts[2]))",
+  "                    send('ok %d %s'%(len(data),base64.b64encode(data).decode()))",
+  "                except OSError:",
+  "                    send('err')",
+  "        elif cmd=='close':",
+  "            for fd in (out_r,err_r):",
+  "                if fd>=0:",
+  "                    try:",
+  "                        os.close(fd)",
+  "                    except OSError:",
+  "                        pass",
+  "            send('ok')",
+  "            break",
+  "        else:",
+  "            send('err')",
+  "    except Exception:",
+  "        try:",
+  "            send('err')",
+  "        except Exception:",
+  "            break",
+].join("\n");
+function __proc_cmd(st, line) {
+  const fs = __node_fs();
+  if (!fs || !st.sess) return null;
+  const sess = st.sess;
+  try { fs.writeSync(sess.fd, line + "\n"); }
+  catch (e) { return null; }
+  for (;;) {
+    const idx = sess.buf.indexOf("\n");
+    if (idx >= 0) {
+      const resp = sess.buf.slice(0, idx);
+      sess.buf = sess.buf.slice(idx + 1);
+      return resp;
+    }
+    const chunk = Buffer.alloc(65536);
+    let n;
+    try { n = fs.readSync(sess.fd, chunk, 0, 65536, null); }
+    catch (e) {
+      if (e && e.code === "EAGAIN") {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+        continue;
+      }
+      return null;
+    }
+    if (n === 0) return null;
+    sess.buf += chunk.toString("utf8", 0, n);
+  }
+}
+function __proc_b64(bytes) {
+  return bytes.length === 0 ? "-"
+    : Buffer.from(bytes).toString("base64");
+}
+function __proc_cstr(bytes) {
+  const z = bytes.indexOf(0);
+  return z < 0 ? bytes : bytes.subarray(0, z);
+}
+function __proc_parse_argv(argv, alen) {
+  argv = Math.trunc(argv);
+  alen = Math.trunc(alen);
+  if (alen <= 0) return [];
+  if (argv === 0) throw new Error("sa-js: argv is null");
+  const out = [];
+  for (let i = 0; i < alen; i++) {
+    const sp = Math.trunc(__load(argv + i * 16, "ptr"));
+    const slen = Math.trunc(__load(argv + i * 16 + 8, "i64"));
+    if (slen <= 0) { out.push(new Uint8Array(0)); continue; }
+    if (sp === 0) throw new Error("sa-js: argv entry is null");
+    out.push(__proc_cstr(__bytes(sp, slen)));
+  }
+  return out;
+}
+function __proc_spawn(argv, alen, cwdPtr, cwdLen, hasCwd, mode, out, runWait) {
+  __store_out(out, "u64", 0);
+  let argvB, cwdB = null;
+  try {
+    argvB = __proc_parse_argv(argv, alen);
+    if (hasCwd) {
+      cwdLen = Math.trunc(cwdLen);
+      if (cwdLen <= 0) cwdB = new Uint8Array(0);
+      else {
+        if (Math.trunc(cwdPtr) === 0)
+          throw new Error("sa-js: cwd is null");
+        cwdB = __proc_cstr(__bytes(cwdPtr, cwdLen));
+      }
+    }
+  } catch (e) { return 6; }
+  if (argvB.length === 0) return 1;
+  const cp = __node_cp();
+  if (!cp || !cp.spawn || !__node_fs()) return 6;
+  let child;
+  try {
+    child = cp.spawn("python3", ["-c", __PROC_HELPER],
+      { stdio: ["inherit", "inherit", "inherit", "pipe"] });
+  } catch (e) { return 6; }
+  child.on("error", function () {});
+  const sock = child.stdio && child.stdio[3];
+  const fd = sock && sock._handle && sock._handle.fd;
+  if (typeof fd !== "number" || !__make_blocking(fd)) {
+    try { child.kill(); } catch (e) {}
+    return 6;
+  }
+  if (child.unref) child.unref();
+  if (sock.unref) sock.unref();
+  const st = { pid: 0, pgid: -1, pidfd: -1, status: -1, mode: mode,
+               sess: { child: child, fd: fd, buf: "" } };
+  const resp = __proc_cmd(st,
+    "spawn " + mode + " "
+    + (hasCwd ? (cwdB.length === 0 ? "+" : __proc_b64(cwdB)) : "-") + " "
+    + argvB.map(__proc_b64).join(" "));
+  if (!resp || resp === "err") {
+    try { child.kill(); } catch (e) {}
+    return 6;
+  }
+  const parts = resp.split(" ");
+  if (parts[0] === "err") {
+    try { child.kill(); } catch (e) {}
+    return parseInt(parts[1], 10) || 6;
+  }
+  st.pid = parseInt(parts[1], 10);
+  const h = __fs_next++;
+  __procs.set(h, st);
+  if (runWait) __proc_do_wait(st);
+  __store_out(out, "u64", h);
+  return 0;
+}
+function __proc_exit_code(raw) {
+  raw = Math.trunc(raw);
+  const lo = raw & 0x7F;
+  if (lo === 0) return (raw >> 8) & 0xFF;
+  if (lo === 0x7F) return (raw & 0xFF) === 0x7F ? 130 : 127;
+  return 128 + lo;
+}
+function __proc_do_wait(st) {
+  if (st.status >= 0) return st.status;
+  const resp = __proc_cmd(st, "wait");
+  if (!resp || resp === "err") return -1;
+  st.status = parseInt(resp.split(" ")[1], 10);
+  return st.status;
+}
+function __proc_wait_common(st, rawMode, out) {
+  const raw = __proc_do_wait(st);
+  if (raw < 0) return 6;
+  try {
+    __store_out(out, "i32", rawMode ? raw : __proc_exit_code(raw));
+  } catch (e) { return 6; }
+  return 0;
+}
+function __proc_wait(h, out, rawMode) {
+  const st = __procs.get(Math.trunc(h));
+  if (!st) return 2;
+  return __proc_wait_common(st, rawMode, out);
+}
+function __proc_try_wait_common(st, rawMode, ready, out) {
+  let isReady, raw;
+  if (st.status >= 0) { isReady = true; raw = st.status; }
+  else {
+    const resp = __proc_cmd(st, "trywait");
+    if (!resp || resp === "err") return 6;
+    const parts = resp.split(" ");
+    isReady = parts[1] === "1";
+    raw = parseInt(parts[2], 10) || 0;
+    if (isReady) st.status = raw;
+  }
+  try {
+    __store_out(ready, "u32", isReady ? 1 : 0);
+    if (isReady)
+      __store_out(out, "i32", rawMode ? raw : __proc_exit_code(raw));
+  } catch (e) { return 6; }
+  return 0;
+}
+function __proc_try_wait(h, ready, out, rawMode) {
+  const st = __procs.get(Math.trunc(h));
+  if (!st) return 2;
+  return __proc_try_wait_common(st, rawMode, ready, out);
+}
+const __OCAML_SIG = { "-1": 6, "-2": 14, "-3": 8, "-4": 1, "-5": 4,
+  "-6": 2, "-7": 9, "-8": 13, "-9": 3, "-10": 11, "-11": 15,
+  "-12": 10, "-13": 12, "-14": 17, "-15": 18, "-16": 19,
+  "-17": 20, "-18": 21, "-19": 22, "-20": 26, "-21": 27,
+  "-22": 7, "-23": 29, "-24": 31, "-25": 5, "-26": 23,
+  "-27": 24, "-28": 25 };
+function __proc_signal(st, signum) {
+  signum = Math.trunc(signum);
+  const osSig = signum < 0 ? __OCAML_SIG[String(signum)] : signum;
+  if (osSig === undefined) return 1;
+  try {
+    process.kill(st.pid, osSig);
+    return 0;
+  } catch (e) {
+    if (e && e.code === "EINVAL") return 1;
+    if (e && e.code === "EPERM") return 4;
+    return 6;
+  }
+}
+function __proc_kill(h) {
+  const st = __procs.get(Math.trunc(h));
+  if (!st) return 2;
+  const rc = __proc_signal(st, 9);
+  if (rc !== 0 && rc !== 6) return rc;
+  __proc_do_wait(st);
+  return 0;
+}
+function __proc_send_signal(h, signum) {
+  const st = __procs.get(Math.trunc(h));
+  if (!st) return 2;
+  return __proc_signal(st, signum);
+}
+function __proc_group_signal(h, signum, killGroup) {
+  const st = __procs.get(Math.trunc(h));
+  if (!st) return 2;
+  if (st.pgid < 0) return 2;
+  return 6;
+}
+function __proc_child_id(h, out) {
+  __store_out(out, "u32", 0);
+  const st = __procs.get(Math.trunc(h));
+  if (!st) return 2;
+  __store_out(out, "u32", st.pid);
+  return 0;
+}
+function __proc_pidfd(h, out, into) {
+  __store_out(out, "u64", 0);
+  h = Math.trunc(h);
+  const st = __procs.get(h);
+  if (!st) return 2;
+  let pf = st.pidfd;
+  if (pf < 0) {
+    pf = __fs_next++;
+    __pidfds.set(pf, h);
+    st.pidfd = pf;
+  }
+  if (into) st.pidfd = -1;
+  __store_out(out, "u64", pf);
+  return 0;
+}
 function __pidfd_signal(pf, signum) {
   const st = __pidfd_proc(pf);
   if (!st) return 2;
-  try {
-    process.kill(st.pid, Math.trunc(signum));
+  return __proc_signal(st, signum);
+}
+function __pidfd_wait(pf, out, rawMode) {
+  const st = __pidfd_proc(pf);
+  if (!st) return 2;
+  return __proc_wait_common(st, rawMode, out);
+}
+function __pidfd_try_wait(pf, ready, out, rawMode) {
+  const st = __pidfd_proc(pf);
+  if (!st) return 2;
+  return __proc_try_wait_common(st, rawMode, ready, out);
+}
+function __proc_read_pipe(h, which, buf, cap, out) {
+  const st = __procs.get(Math.trunc(h));
+  if (!st) return 2;
+  if (st.mode < 1) return 2;
+  cap = Math.trunc(cap);
+  if (cap <= 0) {
+    try { __store_out(out, "u64", 0); } catch (e) { return 6; }
     return 0;
-  } catch (e) { return __fs_err(e); }
+  }
+  const resp = __proc_cmd(st, "read " + which + " " + Math.min(cap, 65536));
+  if (!resp || resp === "err") return 6;
+  const parts = resp.split(" ");
+  const data = Buffer.from(parts[2] || "", "base64");
+  try {
+    if (data.length > 0) __mem.set(data, Math.trunc(buf));
+    __store_out(out, "u64", parseInt(parts[1], 10) || 0);
+  } catch (e) { return 6; }
+  return 0;
 }
-function __pidfd_wait(pf, out) {
-  if (!__pidfd_proc(pf)) return 2;
-  return 6;
+function __proc_close(h) {
+  h = Math.trunc(h);
+  if (__pidfds.has(h)) {
+    __pidfds.delete(h);
+    return 0;
+  }
+  const st = __procs.get(h);
+  if (!st) return 2;
+  __proc_cmd(st, "close");
+  if (st.sess) {
+    const fs = __node_fs();
+    if (fs) { try { fs.closeSync(st.sess.fd); } catch (e) {} }
+    st.sess = null;
+  }
+  if (st.pidfd >= 0) __pidfds.delete(st.pidfd);
+  __procs.delete(h);
+  return 0;
 }
-function __pidfd_try_wait(pf, ready, out) {
-  if (!__pidfd_proc(pf)) return 2;
-  return 6;
+function __proc_abort() { __panic(134, "abort"); return 0; }
+function __proc_status_signal(raw) {
+  raw = Math.trunc(raw);
+  const lo = raw & 0x7F;
+  return lo !== 0 && lo !== 0x7F ? lo : -1;
+}
+function __proc_status_core(raw) {
+  raw = Math.trunc(raw);
+  const lo = raw & 0x7F;
+  return lo !== 0 && lo !== 0x7F && (raw & 0x80) !== 0 ? 1 : 0;
+}
+function __proc_status_stopped(raw) {
+  raw = Math.trunc(raw);
+  return (raw & 0xFF) === 0x7F ? (raw >> 8) & 0xFF : -1;
 }
 /* PTY sessions (sa_pty_*) and net ascii address codecs
    (sa_net_ipv4/ipv6/socket_addr_v4/v6 parse/format_ascii),
@@ -14439,14 +14915,118 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__pidfd_signal(%s, %s)"
                 (arg 0) (arg 1))
-       | "sa_std_pidfd_wait" | "sa_std_pidfd_wait_raw" ->
+       | "sa_std_pidfd_wait" ->
            assign
-             (Printf.sprintf "__pidfd_wait(%s, %s)"
+             (Printf.sprintf "__pidfd_wait(%s, %s, false)"
                 (arg 0) (arg 1))
-       | "sa_std_pidfd_try_wait" | "sa_std_pidfd_try_wait_raw" ->
+       | "sa_std_pidfd_wait_raw" ->
            assign
-             (Printf.sprintf "__pidfd_try_wait(%s, %s, %s)"
+             (Printf.sprintf "__pidfd_wait(%s, %s, true)"
+                (arg 0) (arg 1))
+       | "sa_std_pidfd_try_wait" ->
+           assign
+             (Printf.sprintf "__pidfd_try_wait(%s, %s, %s, false)"
                 (arg 0) (arg 1) (arg 2))
+       | "sa_std_pidfd_try_wait_raw" ->
+           assign
+             (Printf.sprintf "__pidfd_try_wait(%s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_process_spawn" ->
+           assign
+             (Printf.sprintf "__proc_spawn(%s, %s, 0, 0, false, 0, %s, false)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_process_run" ->
+           assign
+             (Printf.sprintf "__proc_spawn(%s, %s, 0, 0, false, 1, %s, true)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_process_spawn_cwd" ->
+           assign
+             (Printf.sprintf
+                "__proc_spawn(%s, %s, %s, %s, true, 0, %s, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_process_run_cwd" ->
+           assign
+             (Printf.sprintf "__proc_spawn(%s, %s, %s, %s, true, 1, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_process_child_id" ->
+           assign
+             (Printf.sprintf "__proc_child_id(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_process_wait" ->
+           assign
+             (Printf.sprintf "__proc_wait(%s, %s, false)"
+                (arg 0) (arg 1))
+       | "sa_std_process_wait_raw" ->
+           assign
+             (Printf.sprintf "__proc_wait(%s, %s, true)"
+                (arg 0) (arg 1))
+       | "sa_std_process_try_wait" ->
+           assign
+             (Printf.sprintf "__proc_try_wait(%s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_process_try_wait_raw" ->
+           assign
+             (Printf.sprintf "__proc_try_wait(%s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_process_kill" ->
+           assign (Printf.sprintf "__proc_kill(%s)" (arg 0))
+       | "sa_std_process_send_signal" ->
+           assign
+             (Printf.sprintf "__proc_send_signal(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_process_send_process_group_signal" ->
+           assign
+             (Printf.sprintf "__proc_group_signal(%s, %s, false)"
+                (arg 0) (arg 1))
+       | "sa_std_process_kill_process_group" ->
+           assign
+             (Printf.sprintf "__proc_group_signal(%s, 9, true)"
+                (arg 0))
+       | "sa_std_process_pidfd" ->
+           assign
+             (Printf.sprintf "__proc_pidfd(%s, %s, false)"
+                (arg 0) (arg 1))
+       | "sa_std_process_into_pidfd" ->
+           assign
+             (Printf.sprintf "__proc_pidfd(%s, %s, true)"
+                (arg 0) (arg 1))
+       | "sa_std_process_read_stdout" ->
+           assign
+             (Printf.sprintf "__proc_read_pipe(%s, 0, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_process_read_stderr" ->
+           assign
+             (Printf.sprintf "__proc_read_pipe(%s, 1, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_process_close" ->
+           assign (Printf.sprintf "__proc_close(%s)" (arg 0))
+       | "sa_std_process_abort" -> assign "__proc_abort()"
+       | "sa_std_process_exit_status_code" ->
+           assign (Printf.sprintf "__proc_exit_code(%s)" (arg 0))
+       | "sa_std_process_exit_status_signal" ->
+           assign
+             (Printf.sprintf "__proc_status_signal(%s)" (arg 0))
+       | "sa_std_process_exit_status_core_dumped" ->
+           assign (Printf.sprintf "__proc_status_core(%s)" (arg 0))
+       | "sa_std_process_exit_status_stopped_signal" ->
+           assign
+             (Printf.sprintf "__proc_status_stopped(%s)" (arg 0))
+       | "sa_std_process_exit_status_continued" ->
+           assign
+             (Printf.sprintf "(Math.trunc(%s) === 65535 ? 1 : 0)"
+                (arg 0))
+       | "sa_std_process_id" ->
+           assign "(typeof process !== \"undefined\" ? process.pid : 0)"
+       | "sa_std_process_parent_id" ->
+           assign "(typeof process !== \"undefined\" ? process.ppid : 0)"
+       | "sa_std_process_user_id" ->
+           assign
+             "(typeof process !== \"undefined\" && process.getuid \
+               ? process.getuid() : 0)"
+       | "sa_std_process_group_id" ->
+           assign
+             "(typeof process !== \"undefined\" && process.getgid \
+               ? process.getgid() : 0)"
        | "sa_task_spawn" ->
            assign
              (Printf.sprintf "__task_spawn(%s, %s, %s)"
