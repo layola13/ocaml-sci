@@ -138,5 +138,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "MEMORY"::_, _ -> Resp.Int 0L
  | "SLOWLOG"::_, _ -> Resp.Array (Some [])
  | "CONFIG"::_, _ -> Resp.Array (Some [])
+ | "LASTSAVE"::_, _ -> Resp.Int (Int64.of_float (Unix.gettimeofday()))
+ | "BGSAVE"::_, _ -> Resp.Simple "Background saving started"
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
