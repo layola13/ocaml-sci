@@ -208,6 +208,21 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
           | None -> (match hits with i::_ -> Resp.Int (Int64.of_int i) | [] -> Resp.Bulk None)
           | Some 0 -> Resp.Array (Some (List.map (fun i->Resp.Int (Int64.of_int i)) hits))
           | Some c -> let rec take i=function []->[]|x::tl->if i<=0 then [] else x::take (i-1) tl in Resp.Array (Some (List.map (fun i->Resp.Int (Int64.of_int i)) (take c hits))))))
+ | "HINCRBYFLOAT"::_, _::k::f::d::_ ->
+   (match (try Some (float_of_string d) with _->None) with
+    | None -> Resp.Error "ERR value is not a valid float"
+    | Some delta ->
+      (match Hashtbl.find_opt hashes k with
+       | None -> if exists k then Resp.Error wrong else let h=Hashtbl.create 16 in let s=Printf.sprintf "%g" delta in Hashtbl.replace h f s; Hashtbl.replace hashes k h; Resp.Bulk (Some s)
+       | Some h ->
+         (match (match Hashtbl.find_opt h f with None->Some 0.|Some v->try Some (float_of_string v) with _->None) with
+          | None -> Resp.Error "ERR hash value is not a float"
+          | Some cur -> let nv=cur+.delta in if classify_float nv=FP_infinite||classify_float nv=FP_nan then Resp.Error "ERR increment would produce NaN or Infinity" else let s=Printf.sprintf "%g" nv in Hashtbl.replace h f s; Resp.Bulk (Some s))))
+ | "ZMSCORE"::_, _::k::ms ->
+   if ms=[] then Resp.Error "ERR wrong number of arguments for 'zmscore' command"
+   else (match Hashtbl.find_opt zsets k with
+     | Some h -> Resp.Array (Some (List.map (fun m->Resp.Bulk (match Hashtbl.find_opt h m with Some f->Some (Printf.sprintf "%g" f)|None->None)) ms))
+     | None -> if exists k then Resp.Error wrong else Resp.Array (Some (List.map (fun _->Resp.Bulk None) ms)))
  | "SETNX"::_, _::k::v::_ -> if exists k then Resp.Int 0L else (Hashtbl.replace tbl k v; Resp.Int 1L)
  | "GETDEL"::_, _::k::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match Hashtbl.find_opt tbl k with Some v->remove_all k; Resp.Bulk (Some v)|None->Resp.Bulk None)
  | "HSETNX"::_, _::k::f::v::_ -> (match Hashtbl.find_opt hashes k with Some h->if Hashtbl.mem h f then Resp.Int 0L else (Hashtbl.replace h f v; Resp.Int 1L) | None->if exists k then Resp.Error wrong else let h=Hashtbl.create 16 in Hashtbl.replace h f v; Hashtbl.replace hashes k h; Resp.Int 1L)
