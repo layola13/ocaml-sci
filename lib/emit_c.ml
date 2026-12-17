@@ -27,6 +27,14 @@
      payload on success, status otherwise, matching the interpreter);
    - panic exits 128 + (code & 127), division by zero panics 100,
      matching the ASM backend;
+   - atomic ordering words map to the matching __ATOMIC_* memory
+     order (load/store via __atomic_load_n/__atomic_store_n, RMW via
+     fetch builtins, cmpxchg success/failure as written with the
+     flattener defaults, fence via __atomic_thread_fence); the
+     C-invalid release/acq_rel load and acquire/acq_rel store
+     strengthen to seq_cst. min/max/umin/umax RMW is a CAS loop with
+     interpreter semantics (full-64-bit operand compare against the
+     ty-extended current value);
    - release/move/transfer are no-ops (allocations leak; ownership
      was already proven by the Referee);
    - anything outside the subset (native asm, va_*, v128 ops)
@@ -87,6 +95,33 @@ let c_type = function
 let is_signed = function
   | I1 | I8 | I16 | I32 | I64 -> true
   | _ -> false
+
+(* SA atomic ordering words map to the matching C11 __atomic memory
+   order. C has no release/acq_rel load and no acquire/acq_rel store,
+   but the SA surface allows them (flattener/referee do not reject);
+   strengthen those to seq_cst rather than emit an invalid memory
+   model. RMW and fence accept every ordering as written. *)
+let atomic_order (o : atomic_ordering) =
+  match o with
+  | Relaxed -> "__ATOMIC_RELAXED"
+  | Acquire -> "__ATOMIC_ACQUIRE"
+  | Release -> "__ATOMIC_RELEASE"
+  | Acq_rel -> "__ATOMIC_ACQ_REL"
+  | Seq_cst -> "__ATOMIC_SEQ_CST"
+
+let load_order (o : atomic_ordering) : atomic_ordering =
+  match o with Release | Acq_rel -> Seq_cst | o -> o
+
+let store_order (o : atomic_ordering) : atomic_ordering =
+  match o with Acquire | Acq_rel -> Seq_cst | o -> o
+
+(* failure ordering for the min/max CAS loop: never release/acq_rel,
+   never stronger than the success ordering *)
+let cas_fail_order (o : atomic_ordering) : atomic_ordering =
+  match o with
+  | Relaxed | Release -> Relaxed
+  | Acquire | Acq_rel -> Acquire
+  | Seq_cst -> Seq_cst
 
 let escape_c_string s =
   let b = Buffer.create (String.length s * 2) in
@@ -580,6 +615,55 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
     | I1 | I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 ->
         Printf.sprintf "*(%s *)%s = (%s)(%s);" (c_type ty) addr (c_type ty) v
   in
+  let atomic_load_expr base offset ty ordering =
+    let addr =
+      Printf.sprintf "((char *)(uintptr_t)%s + (%Ld))" (reg_name base) offset
+    in
+    let ord = atomic_order (load_order ordering) in
+    match ty with
+    | Void -> emit_error "emit_c: atomic_load of void"
+    | V128 -> emit_error "emit_c: v128 atomic_load not in C subset"
+    | F32 ->
+        Printf.sprintf "sa_bits((double)__atomic_load_n((float *)%s, %s))"
+          addr ord
+    | F64 ->
+        Printf.sprintf "sa_bits(__atomic_load_n((double *)%s, %s))" addr ord
+    | Ptr | Blob_handle ->
+        Printf.sprintf
+          "((uint64_t)(uintptr_t)__atomic_load_n((void **)%s, %s))" addr ord
+    | I1 | I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 ->
+        if is_signed ty then
+          Printf.sprintf
+            "((uint64_t)(int64_t)__atomic_load_n((%s *)%s, %s))"
+            (c_type ty) addr ord
+        else
+          Printf.sprintf "((uint64_t)__atomic_load_n((%s *)%s, %s))"
+            (c_type ty) addr ord
+  in
+  let atomic_store_stmt base offset value ty_opt ordering =
+    let ty = match ty_opt with Some t -> t | None -> I64 in
+    let addr =
+      Printf.sprintf "((char *)(uintptr_t)%s + (%Ld))" (reg_name base) offset
+    in
+    let v = value_expr value in
+    let ord = atomic_order (store_order ordering) in
+    match ty with
+    | Void -> emit_error "emit_c: atomic_store of void"
+    | V128 -> emit_error "emit_c: v128 atomic_store not in C subset"
+    | F32 ->
+        Printf.sprintf "__atomic_store_n((float *)%s, (float)sa_f64(%s), %s);"
+          addr v ord
+    | F64 ->
+        Printf.sprintf "__atomic_store_n((double *)%s, sa_f64(%s), %s);"
+          addr v ord
+    | Ptr | Blob_handle ->
+        Printf.sprintf
+          "__atomic_store_n((void **)%s, (void *)(uintptr_t)(%s), %s);"
+          addr v ord
+    | I1 | I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 ->
+        Printf.sprintf "__atomic_store_n((%s *)%s, (%s)(%s), %s);"
+          (c_type ty) addr (c_type ty) v ord
+  in
   let op_expr dst op a b c target_ty ~lhs_ty =
     let ea = value_expr a in
     let eb = match b with Some v -> value_expr v | None -> "0" in
@@ -808,47 +892,85 @@ static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t va
               (load_expr base offset ty)
         | Store { base; offset; value; ty } ->
             store_stmt base offset value ty
-        | Atomic_load { dst; base; offset; ty; _ } ->
+        | Atomic_load { dst; base; offset; ty; ordering } ->
             Printf.sprintf "%s = %s;" (reg_name dst)
-              (load_expr base offset ty)
-        | Atomic_store { base; offset; value; ty; _ } ->
-            store_stmt base offset value ty
-        | Cmpxchg { dst; ok; base; offset; expected; new_value; ty; _ } ->
+              (atomic_load_expr base offset ty ordering)
+        | Atomic_store { base; offset; value; ty; ordering } ->
+            atomic_store_stmt base offset value ty ordering
+        | Cmpxchg { dst; ok; base; offset; expected; new_value; ty;
+                    succ_ordering; fail_ordering } ->
             let t = match ty with Some t -> t | None -> I64 in
             let addr =
               Printf.sprintf "((char *)(uintptr_t)%s + (%Ld))"
                 (reg_name base) offset
             in
+            (* flattener defaults: none -> (seq_cst, acquire), one
+               ordering X -> (X, acquire), two as written *)
+            let (succ, fail) : atomic_ordering * atomic_ordering =
+              match (succ_ordering, fail_ordering) with
+              | Some so, Some fo -> (so, fo)
+              | Some so, None -> (so, Acquire)
+              | None, Some fo -> (Seq_cst, fo)
+              | None, None -> (Seq_cst, Acquire)
+            in
             Printf.sprintf
-              "{ %s sa_exp = (%s)(%s); int sa_ok = __atomic_compare_exchange_n((%s *)%s, &sa_exp, (%s)(%s), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); %s = (uint64_t)sa_exp; %s }"
+              "{ %s sa_exp = (%s)(%s); int sa_ok = __atomic_compare_exchange_n((%s *)%s, &sa_exp, (%s)(%s), 0, %s, %s); %s = (uint64_t)sa_exp; %s }"
               (c_type t) (c_type t) (value_expr expected) (c_type t) addr
-              (c_type t) (value_expr new_value) (reg_name dst)
+              (c_type t) (value_expr new_value) (atomic_order succ)
+              (atomic_order fail) (reg_name dst)
               (match ok with
                | Some o ->
                    Printf.sprintf "%s = sa_ok ? 1ULL : 0ULL;" (reg_name o)
                | None -> "")
-        | Atomic_rmw { dst; base; offset; value; rmw_op; ty; _ } ->
+        | Atomic_rmw { dst; base; offset; value; rmw_op; ty; ordering } ->
             let t = match ty with Some t -> t | None -> I64 in
             let addr =
               Printf.sprintf "((char *)(uintptr_t)%s + (%Ld))"
                 (reg_name base) offset
             in
-            let builtin =
-              match rmw_op with
-              | Rmw_add -> "__atomic_fetch_add"
-              | Rmw_sub -> "__atomic_fetch_sub"
-              | Rmw_and -> "__atomic_fetch_and"
-              | Rmw_or -> "__atomic_fetch_or"
-              | Rmw_xor -> "__atomic_fetch_xor"
-              | Rmw_xchg -> "__atomic_exchange_n"
-              | Rmw_min | Rmw_max | Rmw_umin | Rmw_umax ->
-                  emit_error "emit_c: atomic min/max rmw not in C subset"
-            in
-            Printf.sprintf
-              "%s = (uint64_t)%s((%s *)%s, (%s)(%s), __ATOMIC_SEQ_CST);"
-              (reg_name dst) builtin (c_type t) addr (c_type t)
-              (value_expr value)
-        | Fence _ -> "__atomic_thread_fence(__ATOMIC_SEQ_CST);"
+            (match rmw_op with
+             | Rmw_add | Rmw_sub | Rmw_and | Rmw_or | Rmw_xor | Rmw_xchg ->
+                 let builtin =
+                   match rmw_op with
+                   | Rmw_add -> "__atomic_fetch_add"
+                   | Rmw_sub -> "__atomic_fetch_sub"
+                   | Rmw_and -> "__atomic_fetch_and"
+                   | Rmw_or -> "__atomic_fetch_or"
+                   | Rmw_xor -> "__atomic_fetch_xor"
+                   | Rmw_xchg -> "__atomic_exchange_n"
+                   | Rmw_min | Rmw_max | Rmw_umin | Rmw_umax -> assert false
+                 in
+                 Printf.sprintf
+                   "%s = (uint64_t)%s((%s *)%s, (%s)(%s), %s);"
+                   (reg_name dst) builtin (c_type t) addr (c_type t)
+                   (value_expr value) (atomic_order ordering)
+             | Rmw_min | Rmw_max | Rmw_umin | Rmw_umax ->
+                 (* interpreter semantics: the current value is loaded
+                    at [ty] and extended (sign for signed ty, zero for
+                    unsigned), the operand compares at full 64 bits
+                    (not truncated to ty first), the winner stores
+                    truncated to ty, dst is the old extended value.
+                    CAS loop; the compare is signed for min/max,
+                    unsigned for umin/umax. *)
+                 let cmp =
+                   match rmw_op with
+                   | Rmw_min -> "(int64_t)sa_ext < (int64_t)sa_op"
+                   | Rmw_max -> "(int64_t)sa_ext > (int64_t)sa_op"
+                   | Rmw_umin -> "sa_ext < sa_op"
+                   | Rmw_umax -> "sa_ext > sa_op"
+                   | _ -> assert false
+                 in
+                 Printf.sprintf
+                   "{ %s sa_cur = __atomic_load_n((%s *)%s, __ATOMIC_RELAXED); uint64_t sa_op = (uint64_t)(%s); uint64_t sa_old = (uint64_t)(int64_t)sa_cur; for (;;) { uint64_t sa_ext = (uint64_t)(int64_t)sa_cur; uint64_t sa_win = (%s) ? sa_ext : sa_op; %s sa_des = (%s)sa_win; if (__atomic_compare_exchange_n((%s *)%s, &sa_cur, sa_des, 0, %s, %s)) break; } %s = sa_old; }"
+                   (c_type t) (c_type t) addr (value_expr value) cmp
+                   (c_type t) (c_type t) (c_type t) addr
+                   (atomic_order ordering)
+                   (atomic_order (cas_fail_order ordering))
+                   (reg_name dst))
+        | Fence ordering ->
+            Printf.sprintf "__atomic_thread_fence(%s);"
+              (atomic_order
+                 (match ordering with Some o -> o | None -> (Seq_cst : atomic_ordering)))
         | Borrow { dst; src; _ } ->
             Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src)
         | Move_inst _ | Release _ | Transfer _ -> ";"
