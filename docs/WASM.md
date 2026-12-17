@@ -144,7 +144,9 @@ build_fail 0，余 oracle_fail 5（301/302×2 oracle 超时 +
 963 是 oracle 本身慢（单跑 2.0s），普查改 oracle 超时重试
 一次 3x 时限并记录；普查 **1942/1942 全 pass**，build_fail/
 oracle_fail/mismatch/host 缺/trap 全 0。详见
-RESULT-WASM-UNIT14.md。
+RESULT-WASM-UNIT14.md。单元 15 跟随 bear 新头 `0250c53`
+（0663ad7 后 7 笔）干净合并，普查复跑仍 **1942/1942 全
+pass**，逐例差分零移动。详见 RESULT-WASM-UNIT15.md。
 
 ```bash
 dune build -j 2
