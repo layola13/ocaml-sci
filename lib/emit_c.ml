@@ -22,7 +22,9 @@
      b64/hex decode, mfind, ws frame parse/unmask, url parse, time
      getters/set_field/iso/format_utc; the B-class DER family:
      ecdsa/ed25519 spki, ed25519 pkcs8 seed, rsa jwk<->spki,
-     x509 spki/subject/cn/public_key; sa_math_* forward to libm
+     x509 spki/subject/cn/public_key; the E-class multipart
+     whole family (18 names, next_handle base 100000);
+     sa_math_* forward to libm
      except hypot/log2, which mirror the interpreter algorithm --
      link generated C using sa_math_* with -lm).
      Builtin definitions are static; core definitions are weak on
@@ -305,7 +307,29 @@ let core_externs =
     "sa_std_dtls_buffer_free"; "sa_std_tls_server_buffer_free";
     "sa_std_http2_buffer_free"; "sa_std_ws_client_buffer_free";
     "sa_std_tls_client_buffer_free"; "sa_std_tls_shaped_buffer_free";
-    "sa_std_ssh_buffer_free" ]
+    "sa_std_ssh_buffer_free";
+    (* E-class multipart whole-family expansion (muse 60634,
+       first of multipart/regex/json/toml/yaml, ts not
+       mirrored): 18 names over the shared next_handle counter
+       (base 100000, toml/yaml reuse), distinct from fs_next *)
+    "sa_std_multipart_parse";
+    "sa_std_multipart_free";
+    "sa_std_multipart_count";
+    "sa_std_multipart_part_name";
+    "sa_std_multipart_part_filename";
+    "sa_std_multipart_part_content_type";
+    "sa_std_multipart_part_header";
+    "sa_std_multipart_part_body";
+    "sa_std_multipart_builder_new";
+    "sa_std_multipart_builder_free";
+    "sa_std_multipart_builder_add_field";
+    "sa_std_multipart_builder_add_file";
+    "sa_std_multipart_builder_boundary";
+    "sa_std_multipart_builder_content_type";
+    "sa_std_multipart_builder_finish";
+    "sa_std_multipart_buffer_data";
+    "sa_std_multipart_buffer_len";
+    "sa_std_multipart_buffer_free" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -385,6 +409,28 @@ let probe_externs =
     "sa_std_tls_client_buffer_free";
     "sa_std_tls_shaped_buffer_free";
     "sa_std_ssh_buffer_free" ]
+
+(* E-class multipart names whose core definition needs the
+   sa_cx_mp_*/sa_nh_* helper block *)
+let multipart_externs =
+  [ "sa_std_multipart_parse";
+    "sa_std_multipart_free";
+    "sa_std_multipart_count";
+    "sa_std_multipart_part_name";
+    "sa_std_multipart_part_filename";
+    "sa_std_multipart_part_content_type";
+    "sa_std_multipart_part_header";
+    "sa_std_multipart_part_body";
+    "sa_std_multipart_builder_new";
+    "sa_std_multipart_builder_free";
+    "sa_std_multipart_builder_add_field";
+    "sa_std_multipart_builder_add_file";
+    "sa_std_multipart_builder_boundary";
+    "sa_std_multipart_builder_content_type";
+    "sa_std_multipart_builder_finish";
+    "sa_std_multipart_buffer_data";
+    "sa_std_multipart_buffer_len";
+    "sa_std_multipart_buffer_free" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -7194,6 +7240,599 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
   return 0;
 }
 |};
+  let multipart_present =
+    List.exists (fun s -> List.mem s.fname multipart_externs) externs
+  in
+  if multipart_present then emit {|/* E-class multipart whole-family core helpers (muse 60634, first
+   of multipart/regex/json/toml/yaml; ts not mirrored): all 18
+   sa_std_multipart_* names mirrored from lib/interp.ml (boundary
+   extraction 1-200, CRLF part grammar, disposition params,
+   absent filename/content-type 100 with out_len cleared,
+   cap write-out 9, builder escape/finish, buffer trio).
+   Handles come from the shared next_handle counter (base
+   100000, append-only, never reused) that toml/yaml will reuse;
+   it is distinct from the D-class fs_next counter (base
+   1000000).  Parsed/builder/buffer are separate tables, so a
+   handle from one table misses in the others.  Free marks the
+   entry dead and retains its bytes: the interpreter intern_text
+   pointers from part_body/buffer_data survive free, and the
+   retained copy keeps that observable behaviour (same-text
+   pointer identity across handles still differs, as with
+   sa_fmt/D-class).  Builder boundary carries pid+counter like
+   the interpreter, so only its format/roundtrip is pinned.
+   No dependency beyond libc. */
+#if defined(_WIN32)
+#include <process.h>
+#define SA_CX_MP_PID() ((long)_getpid())
+#elif defined(__has_include)
+# if __has_include(<unistd.h>)
+#  include <unistd.h>
+#  define SA_CX_MP_PID() ((long)getpid())
+# endif
+#endif
+#ifndef SA_CX_MP_PID
+#define SA_CX_MP_PID() (0L)
+#endif
+static uint64_t sa_nh_next SA_UNUSED = 100000;
+static SA_UNUSED uint64_t sa_nh_alloc(void) { return sa_nh_next++; }
+typedef struct {
+  char *name;
+  uint64_t name_len;
+  char *filename;
+  uint64_t filename_len;
+  int has_filename;
+  char *ct;
+  uint64_t ct_len;
+  int has_ct;
+  char *headers;
+  uint64_t headers_len;
+  char *body;
+  uint64_t body_len;
+} sa_cx_mp_part;
+typedef struct {
+  uint64_t h;
+  int alive;
+  sa_cx_mp_part *parts;
+  uint64_t n;
+} sa_cx_mp_doc;
+static sa_cx_mp_doc *sa_cx_mp_docs SA_UNUSED;
+static uint64_t sa_cx_mp_docs_n SA_UNUSED;
+typedef struct {
+  uint64_t h;
+  int alive;
+  int finished;
+  char *boundary;
+  uint64_t boundary_len;
+  char *body;
+  uint64_t body_len;
+  uint64_t body_cap;
+} sa_cx_mp_builder;
+static sa_cx_mp_builder *sa_cx_mp_builders SA_UNUSED;
+static uint64_t sa_cx_mp_builders_n SA_UNUSED;
+typedef struct {
+  uint64_t h;
+  int alive;
+  char *data;
+  uint64_t len;
+} sa_cx_mp_buf;
+static sa_cx_mp_buf *sa_cx_mp_bufs SA_UNUSED;
+static uint64_t sa_cx_mp_bufs_n SA_UNUSED;
+static uint64_t sa_cx_mp_bnd_counter SA_UNUSED;
+static SA_UNUSED uint64_t sa_cx_mp_input_len(uint64_t len) {
+  /* interpreter bytes_of_ptr: len <= 0 (as int64) is empty */
+  return (int64_t)len > 0 ? len : 0;
+}
+static SA_UNUSED char *sa_cx_mp_dup(const char *p, uint64_t len) {
+  char *copy = malloc(len ? (size_t)len : 1);
+  if (len) memcpy(copy, p, (size_t)len);
+  return copy;
+}
+static SA_UNUSED int64_t sa_cx_mp_find(const char *hay, uint64_t hlen,
+                                       const char *needle, uint64_t nlen,
+                                       uint64_t start) {
+  if (nlen == 0) return (int64_t)start;
+  for (uint64_t i = start; i + nlen <= hlen; i++)
+    if (memcmp(hay + i, needle, (size_t)nlen) == 0) return (int64_t)i;
+  return -1;
+}
+static SA_UNUSED char sa_cx_mp_lower(char c) {
+  return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+}
+/* mp_header_value: first line whose trimmed name matches
+   case-insensitively; value trimmed of space/tab.  Returns 1 and
+   the value range within headers, or 0. */
+static SA_UNUSED int sa_cx_mp_header_value(const char *headers,
+                                           uint64_t hlen,
+                                           const char *name,
+                                           uint64_t nlen,
+                                           uint64_t *voff,
+                                           uint64_t *vlen) {
+  uint64_t start = 0;
+  while (start <= hlen) {
+    uint64_t end = start;
+    while (end < hlen && headers[end] != '\n') end++;
+    uint64_t lend = end;
+    if (lend > start && headers[lend - 1] == '\r') lend--;
+    uint64_t ci = start;
+    while (ci < lend && headers[ci] != ':') ci++;
+    if (ci < lend) {
+      uint64_t lo = start, hi = ci;
+      while (lo < hi && (headers[lo] == ' ' || headers[lo] == '\t')) lo++;
+      while (hi > lo && (headers[hi - 1] == ' ' || headers[hi - 1] == '\t'))
+        hi--;
+      if (hi - lo == nlen) {
+        uint64_t k = 0;
+        while (k < nlen &&
+               sa_cx_mp_lower(headers[lo + k]) == sa_cx_mp_lower(name[k]))
+          k++;
+        if (k == nlen) {
+          uint64_t vlo = ci + 1, vhi = lend;
+          while (vlo < vhi && (headers[vlo] == ' ' || headers[vlo] == '\t'))
+            vlo++;
+          while (vhi > vlo &&
+                 (headers[vhi - 1] == ' ' || headers[vhi - 1] == '\t'))
+            vhi--;
+          *voff = vlo;
+          *vlen = vhi - vlo;
+          return 1;
+        }
+      }
+    }
+    if (end >= hlen) break;
+    start = end + 1;
+  }
+  return 0;
+}
+/* mp_disposition_param: substring search with the interpreter's
+   preceding-char and '=' rules; quoted values end at the next
+   quote (no escape processing), bare values at ;/space/tab. */
+static SA_UNUSED int sa_cx_mp_disp_param(const char *disp, uint64_t dlen,
+                                         const char *param, uint64_t plen,
+                                         uint64_t *voff, uint64_t *vlen) {
+  uint64_t start = 0;
+  for (;;) {
+    if (start + plen > dlen) return 0;
+    int64_t found = sa_cx_mp_find(disp, dlen, param, plen, start);
+    if (found < 0) return 0;
+    uint64_t i = (uint64_t)found;
+    if (i > 0 && disp[i - 1] != ';' && disp[i - 1] != ' ' &&
+        disp[i - 1] != '\t') {
+      start = i + plen;
+      continue;
+    }
+    uint64_t j = i + plen;
+    while (j < dlen && (disp[j] == ' ' || disp[j] == '\t')) j++;
+    if (j >= dlen || disp[j] != '=') {
+      start = i + plen;
+      continue;
+    }
+    j++;
+    while (j < dlen && (disp[j] == ' ' || disp[j] == '\t')) j++;
+    if (j < dlen && disp[j] == '"') {
+      uint64_t k = j + 1;
+      while (k < dlen && disp[k] != '"') k++;
+      if (k >= dlen) return 0;
+      *voff = j + 1;
+      *vlen = k - j - 1;
+      return 1;
+    }
+    uint64_t k = j;
+    while (k < dlen && disp[k] != ';' && disp[k] != ' ' && disp[k] != '\t')
+      k++;
+    *voff = j;
+    *vlen = k - j;
+    return 1;
+  }
+}
+/* mp_extract_boundary: first "boundary=" wins (quoted or bare
+   token), else a bare boundary text with no '/' or ';'. */
+static SA_UNUSED int sa_cx_mp_extract_boundary(const char *ct, uint64_t clen,
+                                               uint64_t *boff,
+                                               uint64_t *blen) {
+  int64_t found = sa_cx_mp_find(ct, clen, "boundary=", 9, 0);
+  if (found < 0) {
+    for (uint64_t i = 0; i < clen; i++)
+      if (ct[i] == '/' || ct[i] == ';') return 0;
+    uint64_t lo = 0, hi = clen;
+    while (lo < hi && (ct[lo] == ' ' || ct[lo] == '\t' || ct[lo] == '\r' ||
+                       ct[lo] == '\n'))
+      lo++;
+    while (hi > lo && (ct[hi - 1] == ' ' || ct[hi - 1] == '\t' ||
+                       ct[hi - 1] == '\r' || ct[hi - 1] == '\n'))
+      hi--;
+    if (hi == lo) return 0;
+    *boff = lo;
+    *blen = hi - lo;
+    return 1;
+  }
+  uint64_t lo = (uint64_t)found + 9, hi = clen;
+  while (lo < hi && (ct[lo] == ' ' || ct[lo] == '\t')) lo++;
+  while (hi > lo && (ct[hi - 1] == ' ' || ct[hi - 1] == '\t')) hi--;
+  if (lo < hi && ct[lo] == '"') {
+    uint64_t j = lo + 1;
+    while (j < hi && ct[j] != '"') j++;
+    if (j >= hi) return 0;
+    *boff = lo + 1;
+    *blen = j - lo - 1;
+    return 1;
+  }
+  uint64_t k = lo;
+  while (k < hi && ct[k] != ';' && ct[k] != ' ' && ct[k] != '\t' &&
+         ct[k] != '\r' && ct[k] != '\n')
+    k++;
+  *boff = lo;
+  *blen = k - lo;
+  return 1;
+}
+/* mp_write_out: out_len written first, cap short returns 9 with
+   out untouched, null out with cap enough returns 0. */
+static SA_UNUSED int32_t sa_cx_mp_write_out(const char *data, uint64_t len,
+                                            void *out, uint64_t cap,
+                                            void *out_len) {
+  *(uint64_t *)out_len = len;
+  if ((int64_t)cap < (int64_t)len) return 9;
+  if (out && len) memcpy(out, data, (size_t)len);
+  return 0;
+}
+static SA_UNUSED sa_cx_mp_doc *sa_cx_mp_find_doc(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_mp_docs_n; i++)
+    if (sa_cx_mp_docs[i].alive && sa_cx_mp_docs[i].h == h)
+      return &sa_cx_mp_docs[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_mp_builder *sa_cx_mp_find_builder(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_mp_builders_n; i++)
+    if (sa_cx_mp_builders[i].alive && sa_cx_mp_builders[i].h == h)
+      return &sa_cx_mp_builders[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_mp_buf *sa_cx_mp_find_buf(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_mp_bufs_n; i++)
+    if (sa_cx_mp_bufs[i].alive && sa_cx_mp_bufs[i].h == h)
+      return &sa_cx_mp_bufs[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_mp_part *sa_cx_mp_part_at(uint64_t h, uint64_t idx) {
+  sa_cx_mp_doc *d = sa_cx_mp_find_doc(h);
+  if (!d || (int64_t)idx < 0 || idx >= d->n) return 0;
+  return &d->parts[idx];
+}
+static SA_UNUSED int32_t sa_cx_mp_parse(void *body, uint64_t body_len,
+                                        void *ct, uint64_t ct_len,
+                                        void *out) {
+  uint64_t blen = sa_cx_mp_input_len(body_len);
+  uint64_t clen = sa_cx_mp_input_len(ct_len);
+  /* snapshot inputs before clearing out, like the interpreter's
+     string reads (out may alias body/ct) */
+  char *bcopy = sa_cx_mp_dup((const char *)body, blen);
+  char *ccopy = sa_cx_mp_dup((const char *)ct, clen);
+  *(uint64_t *)out = 0;
+  uint64_t boff, bound_len;
+  if (!sa_cx_mp_extract_boundary(ccopy, clen, &boff, &bound_len) ||
+      bound_len == 0 || bound_len > 200) {
+    free(bcopy);
+    free(ccopy);
+    return 1;
+  }
+  uint64_t delim_len = bound_len + 2;
+  char *delim = malloc((size_t)delim_len);
+  delim[0] = '-';
+  delim[1] = '-';
+  memcpy(delim + 2, ccopy + boff, (size_t)bound_len);
+  sa_cx_mp_part *parts = 0;
+  uint64_t nparts = 0;
+  int bad = 0;
+  int64_t first = sa_cx_mp_find(bcopy, blen, delim, delim_len, 0);
+  if (first < 0) bad = 1;
+  uint64_t cursor = bad ? 0 : (uint64_t)first + delim_len;
+  while (!bad) {
+    if (cursor + 2 <= blen && bcopy[cursor] == '-' &&
+        bcopy[cursor + 1] == '-')
+      break;
+    if (cursor + 2 > blen || bcopy[cursor] != '\r' ||
+        bcopy[cursor + 1] != '\n') {
+      bad = 1;
+      break;
+    }
+    cursor += 2;
+    int64_t hend = sa_cx_mp_find(bcopy, blen, "\r\n\r\n", 4, cursor);
+    if (hend < 0) {
+      bad = 1;
+      break;
+    }
+    uint64_t hoff = cursor, hlen = (uint64_t)hend - cursor;
+    uint64_t cstart = (uint64_t)hend + 4;
+    int64_t ndelim = sa_cx_mp_find(bcopy, blen, delim, delim_len, cstart);
+    if (ndelim < 0) {
+      bad = 1;
+      break;
+    }
+    uint64_t cend = (uint64_t)ndelim;
+    if (cend >= cstart + 2 && bcopy[cend - 2] == '\r' &&
+        bcopy[cend - 1] == '\n')
+      cend -= 2;
+    uint64_t doff, dlen, noff, nlen;
+    if (!sa_cx_mp_header_value(bcopy + hoff, hlen, "content-disposition",
+                               19, &doff, &dlen) ||
+        !sa_cx_mp_disp_param(bcopy + hoff + doff, dlen, "name", 4, &noff,
+                             &nlen)) {
+      bad = 1;
+      break;
+    }
+    uint64_t foff, flen, coff, ctlen2;
+    int has_filename = sa_cx_mp_disp_param(bcopy + hoff + doff, dlen,
+                                           "filename", 8, &foff, &flen);
+    int has_ct = sa_cx_mp_header_value(bcopy + hoff, hlen, "content-type",
+                                       12, &coff, &ctlen2);
+    parts = realloc(parts, (nparts + 1) * sizeof(sa_cx_mp_part));
+    sa_cx_mp_part *p = &parts[nparts];
+    p->name = sa_cx_mp_dup(bcopy + hoff + doff + noff, nlen);
+    p->name_len = nlen;
+    p->has_filename = has_filename;
+    p->filename =
+        has_filename ? sa_cx_mp_dup(bcopy + hoff + doff + foff, flen) : 0;
+    p->filename_len = has_filename ? flen : 0;
+    p->has_ct = has_ct;
+    p->ct = has_ct ? sa_cx_mp_dup(bcopy + hoff + coff, ctlen2) : 0;
+    p->ct_len = has_ct ? ctlen2 : 0;
+    p->headers = sa_cx_mp_dup(bcopy + hoff, hlen);
+    p->headers_len = hlen;
+    p->body = sa_cx_mp_dup(bcopy + cstart, cend - cstart);
+    p->body_len = cend - cstart;
+    nparts++;
+    cursor = (uint64_t)ndelim + delim_len;
+  }
+  free(delim);
+  free(bcopy);
+  free(ccopy);
+  if (bad) {
+    for (uint64_t i = 0; i < nparts; i++) {
+      free(parts[i].name);
+      free(parts[i].filename);
+      free(parts[i].ct);
+      free(parts[i].headers);
+      free(parts[i].body);
+    }
+    free(parts);
+    return 1;
+  }
+  sa_cx_mp_docs =
+      realloc(sa_cx_mp_docs, (sa_cx_mp_docs_n + 1) * sizeof(sa_cx_mp_doc));
+  uint64_t h = sa_nh_alloc();
+  sa_cx_mp_docs[sa_cx_mp_docs_n].h = h;
+  sa_cx_mp_docs[sa_cx_mp_docs_n].alive = 1;
+  sa_cx_mp_docs[sa_cx_mp_docs_n].parts = parts;
+  sa_cx_mp_docs[sa_cx_mp_docs_n].n = nparts;
+  sa_cx_mp_docs_n++;
+  *(uint64_t *)out = h;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_mp_free_doc(uint64_t h) {
+  sa_cx_mp_doc *d = sa_cx_mp_find_doc(h);
+  if (!d) return 2;
+  d->alive = 0;
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_mp_count(uint64_t h) {
+  sa_cx_mp_doc *d = sa_cx_mp_find_doc(h);
+  return d ? d->n : 0;
+}
+static SA_UNUSED int32_t sa_cx_mp_part_field(int which, uint64_t h,
+                                             uint64_t idx, void *out,
+                                             uint64_t cap, void *out_len) {
+  sa_cx_mp_part *p = sa_cx_mp_part_at(h, idx);
+  if (!p) return 3;
+  if (which == 0)
+    return sa_cx_mp_write_out(p->name, p->name_len, out, cap, out_len);
+  if (which == 1) {
+    if (!p->has_filename) {
+      *(uint64_t *)out_len = 0;
+      return 100;
+    }
+    return sa_cx_mp_write_out(p->filename, p->filename_len, out, cap,
+                              out_len);
+  }
+  if (!p->has_ct) {
+    *(uint64_t *)out_len = 0;
+    return 100;
+  }
+  return sa_cx_mp_write_out(p->ct, p->ct_len, out, cap, out_len);
+}
+static SA_UNUSED int32_t sa_cx_mp_part_header(uint64_t h, uint64_t idx,
+                                              void *name, uint64_t name_len,
+                                              void *out, uint64_t cap,
+                                              void *out_len) {
+  /* interpreter reads the header name before the part lookup */
+  uint64_t nlen = sa_cx_mp_input_len(name_len);
+  char *ncopy = sa_cx_mp_dup((const char *)name, nlen);
+  sa_cx_mp_part *p = sa_cx_mp_part_at(h, idx);
+  if (!p) {
+    free(ncopy);
+    return 3;
+  }
+  uint64_t voff, vlen;
+  if (!sa_cx_mp_header_value(p->headers, p->headers_len, ncopy, nlen,
+                             &voff, &vlen)) {
+    free(ncopy);
+    return 3;
+  }
+  int32_t r = sa_cx_mp_write_out(p->headers + voff, vlen, out, cap, out_len);
+  free(ncopy);
+  return r;
+}
+static SA_UNUSED int32_t sa_cx_mp_part_body(uint64_t h, uint64_t idx,
+                                            void *out_ptr, void *out_len) {
+  sa_cx_mp_part *p = sa_cx_mp_part_at(h, idx);
+  if (!p) return 3;
+  *(void **)out_ptr = (void *)p->body;
+  *(uint64_t *)out_len = p->body_len;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_mp_builder_new(void *out) {
+  uint64_t n = sa_cx_mp_bnd_counter++;
+  char *boundary = malloc(64);
+  int bl = snprintf(boundary, 64, "----sa-std-multipart-%ld-%llu",
+                    SA_CX_MP_PID(), (unsigned long long)n);
+  sa_cx_mp_builders = realloc(sa_cx_mp_builders,
+                              (sa_cx_mp_builders_n + 1) *
+                                  sizeof(sa_cx_mp_builder));
+  uint64_t h = sa_nh_alloc();
+  sa_cx_mp_builder *b = &sa_cx_mp_builders[sa_cx_mp_builders_n];
+  b->h = h;
+  b->alive = 1;
+  b->finished = 0;
+  b->boundary = boundary;
+  b->boundary_len = bl > 0 ? (uint64_t)bl : 0;
+  b->body = malloc(1);
+  b->body_len = 0;
+  b->body_cap = 1;
+  sa_cx_mp_builders_n++;
+  *(uint64_t *)out = h;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_mp_builder_free(uint64_t h) {
+  sa_cx_mp_builder *b = sa_cx_mp_find_builder(h);
+  if (!b) return 2;
+  b->alive = 0;
+  return 0;
+}
+static SA_UNUSED void sa_cx_mp_append(sa_cx_mp_builder *b, const char *data,
+                                      uint64_t len) {
+  if (b->body_len + len > b->body_cap) {
+    uint64_t cap = b->body_cap ? b->body_cap : 1;
+    while (cap < b->body_len + len) cap *= 2;
+    b->body = realloc(b->body, (size_t)cap);
+    b->body_cap = cap;
+  }
+  if (len) memcpy(b->body + b->body_len, data, (size_t)len);
+  b->body_len += len;
+}
+static SA_UNUSED void sa_cx_mp_append_escaped(sa_cx_mp_builder *b,
+                                              const char *data,
+                                              uint64_t len) {
+  /* mp_escape_quoted: quote/backslash get a backslash prefix,
+     CR/LF are dropped */
+  for (uint64_t i = 0; i < len; i++) {
+    char c = data[i];
+    if (c == '"' || c == '\\') sa_cx_mp_append(b, "\\", 1);
+    if (c != '\r' && c != '\n') sa_cx_mp_append(b, &c, 1);
+  }
+}
+static SA_UNUSED int32_t sa_cx_mp_add_field(uint64_t h, void *name,
+                                            uint64_t name_len, void *val,
+                                            uint64_t val_len) {
+  sa_cx_mp_builder *b = sa_cx_mp_find_builder(h);
+  if (!b) return 2;
+  if (b->finished) return 1;
+  uint64_t nlen = sa_cx_mp_input_len(name_len);
+  uint64_t vlen = sa_cx_mp_input_len(val_len);
+  char *ncopy = sa_cx_mp_dup((const char *)name, nlen);
+  char *vcopy = sa_cx_mp_dup((const char *)val, vlen);
+  sa_cx_mp_append(b, "--", 2);
+  sa_cx_mp_append(b, b->boundary, b->boundary_len);
+  sa_cx_mp_append(b, "\r\nContent-Disposition: form-data; name=\"", 40);
+  sa_cx_mp_append_escaped(b, ncopy, nlen);
+  sa_cx_mp_append(b, "\"\r\n\r\n", 5);
+  sa_cx_mp_append(b, vcopy, vlen);
+  sa_cx_mp_append(b, "\r\n", 2);
+  free(ncopy);
+  free(vcopy);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_mp_add_file(uint64_t h, void *name,
+                                           uint64_t name_len, void *file,
+                                           uint64_t file_len, void *ct,
+                                           uint64_t ct_len, void *data,
+                                           uint64_t data_len) {
+  sa_cx_mp_builder *b = sa_cx_mp_find_builder(h);
+  if (!b) return 2;
+  if (b->finished) return 1;
+  uint64_t nlen = sa_cx_mp_input_len(name_len);
+  uint64_t flen = sa_cx_mp_input_len(file_len);
+  uint64_t clen = sa_cx_mp_input_len(ct_len);
+  uint64_t dlen = sa_cx_mp_input_len(data_len);
+  char *ncopy = sa_cx_mp_dup((const char *)name, nlen);
+  char *fcopy = sa_cx_mp_dup((const char *)file, flen);
+  char *ccopy = sa_cx_mp_dup((const char *)ct, clen);
+  char *dcopy = sa_cx_mp_dup((const char *)data, dlen);
+  sa_cx_mp_append(b, "--", 2);
+  sa_cx_mp_append(b, b->boundary, b->boundary_len);
+  sa_cx_mp_append(b, "\r\nContent-Disposition: form-data; name=\"", 40);
+  sa_cx_mp_append_escaped(b, ncopy, nlen);
+  sa_cx_mp_append(b, "\"; filename=\"", 13);
+  sa_cx_mp_append_escaped(b, fcopy, flen);
+  sa_cx_mp_append(b, "\"\r\nContent-Type: ", 17);
+  sa_cx_mp_append(b, ccopy, clen);
+  sa_cx_mp_append(b, "\r\n\r\n", 4);
+  sa_cx_mp_append(b, dcopy, dlen);
+  sa_cx_mp_append(b, "\r\n", 2);
+  free(ncopy);
+  free(fcopy);
+  free(ccopy);
+  free(dcopy);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_mp_builder_boundary(uint64_t h, void *out,
+                                                   uint64_t cap,
+                                                   void *out_len) {
+  sa_cx_mp_builder *b = sa_cx_mp_find_builder(h);
+  if (!b) return 2;
+  return sa_cx_mp_write_out(b->boundary, b->boundary_len, out, cap, out_len);
+}
+static SA_UNUSED int32_t sa_cx_mp_builder_content_type(uint64_t h, void *out,
+                                                       uint64_t cap,
+                                                       void *out_len) {
+  sa_cx_mp_builder *b = sa_cx_mp_find_builder(h);
+  if (!b) return 2;
+  uint64_t len = 30 + b->boundary_len;
+  char *text = malloc((size_t)len);
+  memcpy(text, "multipart/form-data; boundary=", 30);
+  memcpy(text + 30, b->boundary, (size_t)b->boundary_len);
+  int32_t r = sa_cx_mp_write_out(text, len, out, cap, out_len);
+  free(text);
+  return r;
+}
+static SA_UNUSED int32_t sa_cx_mp_builder_finish(uint64_t h, void *out) {
+  *(uint64_t *)out = 0;
+  sa_cx_mp_builder *b = sa_cx_mp_find_builder(h);
+  if (!b) return 2;
+  if (b->finished) return 1;
+  b->finished = 1;
+  uint64_t len = b->body_len + 2 + b->boundary_len + 4;
+  char *bytes = malloc((size_t)len);
+  memcpy(bytes, b->body, (size_t)b->body_len);
+  memcpy(bytes + b->body_len, "--", 2);
+  memcpy(bytes + b->body_len + 2, b->boundary, (size_t)b->boundary_len);
+  memcpy(bytes + b->body_len + 2 + b->boundary_len, "--\r\n", 4);
+  sa_cx_mp_bufs =
+      realloc(sa_cx_mp_bufs, (sa_cx_mp_bufs_n + 1) * sizeof(sa_cx_mp_buf));
+  uint64_t bh = sa_nh_alloc();
+  sa_cx_mp_bufs[sa_cx_mp_bufs_n].h = bh;
+  sa_cx_mp_bufs[sa_cx_mp_bufs_n].alive = 1;
+  sa_cx_mp_bufs[sa_cx_mp_bufs_n].data = bytes;
+  sa_cx_mp_bufs[sa_cx_mp_bufs_n].len = len;
+  sa_cx_mp_bufs_n++;
+  *(uint64_t *)out = bh;
+  return 0;
+}
+static SA_UNUSED void *sa_cx_mp_buffer_data(uint64_t h) {
+  sa_cx_mp_buf *b = sa_cx_mp_find_buf(h);
+  return b ? (void *)b->data : (void *)0;
+}
+static SA_UNUSED uint64_t sa_cx_mp_buffer_len(uint64_t h) {
+  sa_cx_mp_buf *b = sa_cx_mp_find_buf(h);
+  return b ? b->len : 0;
+}
+static SA_UNUSED int32_t sa_cx_mp_buffer_free(uint64_t h) {
+  sa_cx_mp_buf *b = sa_cx_mp_find_buf(h);
+  if (!b) return 2;
+  b->alive = 0;
+  return 0;
+}
+|};
   let aes_present =
     List.exists (fun s -> List.mem s.fname aes_externs) externs
   in
@@ -8978,6 +9617,84 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
             ( [],
               Printf.sprintf "sa_cx_probe_free(7, %s)"
                 (u64_p 0) )
+      (* E-class multipart whole-family expansion (muse 60634):
+         helper calls mirror lib/interp.ml argument order,
+         out-slot clearing and failure codes 0/1/2/3/9/100 *)
+      | "sa_std_multipart_parse" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_mp_parse(%s, %s, %s, %s, %s)"
+                (ptr_p 0) (u64_p 1) (ptr_p 2) (u64_p 3) (ptr_p 4) )
+      | "sa_std_multipart_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_mp_free_doc(%s)" (u64_p 0))
+      | "sa_std_multipart_count" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_mp_count(%s)" (u64_p 0))
+      | "sa_std_multipart_part_name" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_mp_part_field(0, %s, %s, %s, %s, %s)"
+                (u64_p 0) (u64_p 1) (ptr_p 2) (u64_p 3) (ptr_p 4) )
+      | "sa_std_multipart_part_filename" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_mp_part_field(1, %s, %s, %s, %s, %s)"
+                (u64_p 0) (u64_p 1) (ptr_p 2) (u64_p 3) (ptr_p 4) )
+      | "sa_std_multipart_part_content_type" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_mp_part_field(2, %s, %s, %s, %s, %s)"
+                (u64_p 0) (u64_p 1) (ptr_p 2) (u64_p 3) (ptr_p 4) )
+      | "sa_std_multipart_part_header" when n >= 7 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_mp_part_header(%s, %s, %s, %s, %s, %s, %s)"
+                (u64_p 0) (u64_p 1) (ptr_p 2) (u64_p 3) (ptr_p 4)
+                (u64_p 5) (ptr_p 6) )
+      | "sa_std_multipart_part_body" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_mp_part_body(%s, %s, %s, %s)"
+                (u64_p 0) (u64_p 1) (ptr_p 2) (ptr_p 3) )
+      | "sa_std_multipart_builder_new" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_mp_builder_new(%s)" (ptr_p 0))
+      | "sa_std_multipart_builder_free" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_mp_builder_free(%s)" (u64_p 0))
+      | "sa_std_multipart_builder_add_field" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_mp_add_field(%s, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) (u64_p 4) )
+      | "sa_std_multipart_builder_add_file" when n >= 9 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_mp_add_file(%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) (u64_p 4)
+                (ptr_p 5) (u64_p 6) (ptr_p 7) (u64_p 8) )
+      | "sa_std_multipart_builder_boundary" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_mp_builder_boundary(%s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) )
+      | "sa_std_multipart_builder_content_type" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_mp_builder_content_type(%s, %s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) (ptr_p 3) )
+      | "sa_std_multipart_builder_finish" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_mp_builder_finish(%s, %s)"
+                (u64_p 0) (ptr_p 1) )
+      | "sa_std_multipart_buffer_data" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_mp_buffer_data(%s)" (u64_p 0))
+      | "sa_std_multipart_buffer_len" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_mp_buffer_len(%s)" (u64_p 0))
+      | "sa_std_multipart_buffer_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_mp_buffer_free(%s)" (u64_p 0))
       | _ -> None
     in
     match body with
@@ -9117,6 +9834,52 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
            "sa_cx_jnumber";
            "sa_cx_probe_packed";
            "sa_cx_probe_unpacked" ]
+       else [])
+    @ (if multipart_present then
+         [ "SA_CX_MP_PID";
+           "sa_nh_next";
+           "sa_nh_alloc";
+           "sa_cx_mp_part";
+           "sa_cx_mp_doc";
+           "sa_cx_mp_docs";
+           "sa_cx_mp_docs_n";
+           "sa_cx_mp_builder";
+           "sa_cx_mp_builders";
+           "sa_cx_mp_builders_n";
+           "sa_cx_mp_buf";
+           "sa_cx_mp_bufs";
+           "sa_cx_mp_bufs_n";
+           "sa_cx_mp_bnd_counter";
+           "sa_cx_mp_input_len";
+           "sa_cx_mp_dup";
+           "sa_cx_mp_find";
+           "sa_cx_mp_lower";
+           "sa_cx_mp_header_value";
+           "sa_cx_mp_disp_param";
+           "sa_cx_mp_extract_boundary";
+           "sa_cx_mp_write_out";
+           "sa_cx_mp_find_doc";
+           "sa_cx_mp_find_builder";
+           "sa_cx_mp_find_buf";
+           "sa_cx_mp_part_at";
+           "sa_cx_mp_parse";
+           "sa_cx_mp_free_doc";
+           "sa_cx_mp_count";
+           "sa_cx_mp_part_field";
+           "sa_cx_mp_part_header";
+           "sa_cx_mp_part_body";
+           "sa_cx_mp_builder_new";
+           "sa_cx_mp_builder_free";
+           "sa_cx_mp_append";
+           "sa_cx_mp_append_escaped";
+           "sa_cx_mp_add_field";
+           "sa_cx_mp_add_file";
+           "sa_cx_mp_builder_boundary";
+           "sa_cx_mp_builder_content_type";
+           "sa_cx_mp_builder_finish";
+           "sa_cx_mp_buffer_data";
+           "sa_cx_mp_buffer_len";
+           "sa_cx_mp_buffer_free" ]
        else [])
     @ (if aes_present then
          [ "sa_cx_aes_sbox"; "sa_cx_aes_xtime"; "sa_cx_aes_expand";
