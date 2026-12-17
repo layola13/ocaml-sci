@@ -290,5 +290,6 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "TOUCH"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k->if Hashtbl.mem tbl k then a+1 else a) 0 ks))
  | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
  | "RESTORE"::_, _::k::_::v::_ -> Hashtbl.replace tbl k v; Resp.Simple "OK"
+ | "ZPOPMIN"::_, _::k::_ -> Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->(match Hashtbl.fold (fun m sc acc->match acc with None->Some(m,sc)|Some(_,s)->if sc<s then Some(m,sc) else acc) h None with Some(m,sc)->Hashtbl.remove h m;[Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))]|None->[])|None->[]))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
