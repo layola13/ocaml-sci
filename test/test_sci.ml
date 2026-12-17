@@ -35161,6 +35161,7 @@ L_N:\n\
         ("yaml2", yaml2_src);
         ("cookie", cookie_src);
         ("cookie_jar", cookie_jar_src);
+        ("multipart", multipart_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

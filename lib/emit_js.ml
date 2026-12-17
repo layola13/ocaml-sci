@@ -227,7 +227,19 @@
      the entry, replacement keeping creation order, header
      sorted by path length then creation, Netscape file
      save/load with #HttpOnly_ prefix and strict atomic load
-     errors through [last_error], wall-clock hooks),
+     errors through [last_error], wall-clock hooks), the
+     [sa_std_multipart_*] surface (parse/free/count/part_name/
+     part_filename/part_content_type/part_header/part_body/
+     builder_new/builder_free/builder_add_field/
+     builder_add_file/builder_boundary/builder_content_type/
+     builder_finish/buffer_data/buffer_len/buffer_free; the
+     interpreter's multipart/form-data layer ported over latin1
+     byte strings: boundary extraction incl. bare/quoted forms,
+     disposition params, absent filename/content-type as 100,
+     write-out cap overflow as 9 with the needed length stored,
+     builder boundary ----sa-std-multipart-<pid>-<n> with
+     quoted-string escaping, finished builder as 1, handles
+     from the shared 1000000 counter),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -8203,6 +8215,223 @@ function __cookie_jar_store_response(h, url_ptr, url_len, sc_ptr, sc_len) {
   return __ck_jar_store_at(h, url_ptr, url_len, sc_ptr, sc_len,
     Math.trunc(Date.now() / 1000), null);
 }
+const __mp_parsed = new Map();
+const __mp_builders = new Map();
+const __mp_buffers = new Map();
+let __mp_bnd_counter = 0;
+function __mp_trim_t(s) {
+  let lo = 0, hi = s.length;
+  while (lo < hi && (s[lo] === " " || s[lo] === "\t")) lo++;
+  while (hi > lo && (s[hi - 1] === " " || s[hi - 1] === "\t")) hi--;
+  return s.slice(lo, hi);
+}
+function __mp_header_value(headers, name) {
+  const lines = headers.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    if (line.length > 0 && line[line.length - 1] === "\r")
+      line = line.slice(0, line.length - 1);
+    const ci = line.indexOf(":");
+    if (ci < 0) continue;
+    const hn = __mp_trim_t(line.slice(0, ci));
+    if (hn.toLowerCase() === name.toLowerCase())
+      return __mp_trim_t(line.slice(ci + 1));
+  }
+  return null;
+}
+function __mp_disposition_param(disp, param) {
+  const n = disp.length, plen = param.length;
+  let start = 0;
+  while (start + plen <= n) {
+    const i = disp.indexOf(param, start);
+    if (i < 0) return null;
+    if (i > 0 && disp[i - 1] !== ";" && disp[i - 1] !== " " &&
+        disp[i - 1] !== "\t") { start = i + plen; continue; }
+    let j = i + plen;
+    while (j < n && (disp[j] === " " || disp[j] === "\t")) j++;
+    if (j >= n || disp[j] !== "=") { start = i + plen; continue; }
+    j++;
+    while (j < n && (disp[j] === " " || disp[j] === "\t")) j++;
+    if (j < n && disp[j] === "\"") {
+      let k = j + 1;
+      while (k < n && disp[k] !== "\"") k++;
+      if (k >= n) return null;
+      return disp.slice(j + 1, k);
+    }
+    let k = j;
+    while (k < n && disp[k] !== ";" && disp[k] !== " " && disp[k] !== "\t") k++;
+    return disp.slice(j, k);
+  }
+  return null;
+}
+function __mp_extract_boundary(ct) {
+  const i = ct.indexOf("boundary=");
+  if (i < 0) {
+    if (ct.indexOf("/") >= 0 || ct.indexOf(";") >= 0) return null;
+    let lo = 0, hi = ct.length;
+    const isTrim = function (c) {
+      return c === " " || c === "\t" || c === "\r" || c === "\n";
+    };
+    while (lo < hi && isTrim(ct[lo])) lo++;
+    while (hi > lo && isTrim(ct[hi - 1])) hi--;
+    const t = ct.slice(lo, hi);
+    return t.length > 0 ? t : null;
+  }
+  const rest = __mp_trim_t(ct.slice(i + 9));
+  if (rest.length > 0 && rest[0] === "\"") {
+    const j = rest.indexOf("\"", 1);
+    if (j < 0) return null;
+    return rest.slice(1, j);
+  }
+  let k = 0;
+  while (k < rest.length && "; \t\r\n".indexOf(rest[k]) < 0) k++;
+  return rest.slice(0, k);
+}
+function __mp_parse_body(body, boundary) {
+  const delim = "--" + boundary;
+  const n = body.length;
+  const first = body.indexOf(delim);
+  if (first < 0) throw new Error("mp_invalid");
+  let cursor = first + delim.length;
+  const parts = [];
+  while (true) {
+    if (cursor + 2 <= n && body.slice(cursor, cursor + 2) === "--") break;
+    if (cursor + 2 > n || body.slice(cursor, cursor + 2) !== "\r\n")
+      throw new Error("mp_invalid");
+    cursor += 2;
+    const hend = body.indexOf("\r\n\r\n", cursor);
+    if (hend < 0) throw new Error("mp_invalid");
+    const headers = body.slice(cursor, hend);
+    const cstart = hend + 4;
+    const ndelim = body.indexOf(delim, cstart);
+    if (ndelim < 0) throw new Error("mp_invalid");
+    const cend = (ndelim >= cstart + 2 &&
+      body.slice(ndelim - 2, ndelim) === "\r\n") ? ndelim - 2 : ndelim;
+    const disp = __mp_header_value(headers, "content-disposition");
+    if (disp === null) throw new Error("mp_invalid");
+    const name = __mp_disposition_param(disp, "name");
+    if (name === null) throw new Error("mp_invalid");
+    parts.push({
+      name: name,
+      filename: __mp_disposition_param(disp, "filename"),
+      ct: __mp_header_value(headers, "content-type"),
+      headers: headers,
+      body: body.slice(cstart, cend)
+    });
+    cursor = ndelim + delim.length;
+  }
+  return parts;
+}
+function __mp_escape_quoted(v) {
+  let out = "";
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i];
+    if (c === "\"" || c === "\\") out += "\\";
+    if (c !== "\r" && c !== "\n") out += c;
+  }
+  return out;
+}
+function __mp_write_out(value, out, cap, lenPtr) {
+  __store(lenPtr, "u64", value.length);
+  if (Math.trunc(cap) < value.length) return 9;
+  if (value.length > 0 && Math.trunc(out) !== 0)
+    __mem.set(__ck_bytes(value), Math.trunc(out));
+  return 0;
+}
+function __mp_parse(bodyPtr, bodyLen, ctPtr, ctLen, out) {
+  const body = __ck_str(bodyPtr, bodyLen);
+  const ct = __ck_str(ctPtr, ctLen);
+  __store(out, "u64", 0);
+  const boundary = __mp_extract_boundary(ct);
+  if (boundary === null || boundary.length === 0 || boundary.length > 200)
+    return 1;
+  let parts;
+  try { parts = __mp_parse_body(body, boundary); }
+  catch (e) { return 1; }
+  const h = __fs_next++;
+  __mp_parsed.set(h, parts);
+  __store(out, "u64", h);
+  return 0;
+}
+function __mp_part(h, idx) {
+  const parts = __mp_parsed.get(Math.trunc(h));
+  idx = Math.trunc(idx);
+  if (!parts || idx < 0 || idx >= parts.length) return null;
+  return parts[idx];
+}
+function __mp_part_field(kind, h, idx, out, cap, lenPtr) {
+  const p = __mp_part(h, idx);
+  if (p === null) return 3;
+  if (kind === 0) return __mp_write_out(p.name, out, cap, lenPtr);
+  const v = kind === 1 ? p.filename : p.ct;
+  if (v === null) { __store(lenPtr, "u64", 0); return 100; }
+  return __mp_write_out(v, out, cap, lenPtr);
+}
+function __mp_part_header(h, idx, namePtr, nameLen, out, cap, lenPtr) {
+  const p = __mp_part(h, idx);
+  if (p === null) return 3;
+  const v = __mp_header_value(p.headers, __ck_str(namePtr, nameLen));
+  if (v === null) return 3;
+  return __mp_write_out(v, out, cap, lenPtr);
+}
+function __mp_part_body(h, idx, outPtr, outLen) {
+  const p = __mp_part(h, idx);
+  if (p === null) return 3;
+  __store(outPtr, "u64", __intern(__ck_bytes(p.body)));
+  __store(outLen, "u64", p.body.length);
+  return 0;
+}
+function __mp_builder_new(out) {
+  const pid = (typeof process !== "undefined" && process.pid)
+    ? process.pid : 0;
+  const boundary = "----sa-std-multipart-" + pid + "-" +
+    (__mp_bnd_counter++);
+  const h = __fs_next++;
+  __mp_builders.set(h, { boundary: boundary, body: "", finished: false });
+  __store(out, "u64", h);
+  return 0;
+}
+function __mp_builder_add_field(h, namePtr, nameLen, valPtr, valLen) {
+  const b = __mp_builders.get(Math.trunc(h));
+  if (!b) return 2;
+  if (b.finished) return 1;
+  b.body += "--" + b.boundary +
+    "\r\nContent-Disposition: form-data; name=\"" +
+    __mp_escape_quoted(__ck_str(namePtr, nameLen)) + "\"\r\n\r\n" +
+    __ck_str(valPtr, valLen) + "\r\n";
+  return 0;
+}
+function __mp_builder_add_file(h, namePtr, nameLen, filePtr, fileLen,
+    ctPtr, ctLen, dataPtr, dataLen) {
+  const b = __mp_builders.get(Math.trunc(h));
+  if (!b) return 2;
+  if (b.finished) return 1;
+  b.body += "--" + b.boundary +
+    "\r\nContent-Disposition: form-data; name=\"" +
+    __mp_escape_quoted(__ck_str(namePtr, nameLen)) + "\"; filename=\"" +
+    __mp_escape_quoted(__ck_str(filePtr, fileLen)) +
+    "\"\r\nContent-Type: " + __ck_str(ctPtr, ctLen) + "\r\n\r\n" +
+    __ck_str(dataPtr, dataLen) + "\r\n";
+  return 0;
+}
+function __mp_builder_boundary(kind, h, out, cap, lenPtr) {
+  const b = __mp_builders.get(Math.trunc(h));
+  if (!b) return 2;
+  const v = kind === 0 ? b.boundary
+    : "multipart/form-data; boundary=" + b.boundary;
+  return __mp_write_out(v, out, cap, lenPtr);
+}
+function __mp_builder_finish(h, out) {
+  __store(out, "u64", 0);
+  const b = __mp_builders.get(Math.trunc(h));
+  if (!b) return 2;
+  if (b.finished) return 1;
+  b.finished = true;
+  const bh = __fs_next++;
+  __mp_buffers.set(bh, b.body + "--" + b.boundary + "--\r\n");
+  __store(out, "u64", bh);
+  return 0;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -9802,6 +10031,86 @@ let call_js ctx dst func args =
              (Printf.sprintf
                 "__cookie_jar_store_response(%s, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_multipart_parse" ->
+           assign
+             (Printf.sprintf "__mp_parse(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_multipart_free" ->
+           assign
+             (Printf.sprintf "(__mp_parsed.delete(Math.trunc(%s)) ? 0 : 2)"
+                (arg 0))
+       | "sa_std_multipart_count" ->
+           assign
+             (Printf.sprintf
+                "(__mp_parsed.has(Math.trunc(%s)) \
+                 ? __mp_parsed.get(Math.trunc(%s)).length : 0)"
+                (arg 0) (arg 0))
+       | "sa_std_multipart_part_name" ->
+           assign
+             (Printf.sprintf "__mp_part_field(0, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_multipart_part_filename" ->
+           assign
+             (Printf.sprintf "__mp_part_field(1, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_multipart_part_content_type" ->
+           assign
+             (Printf.sprintf "__mp_part_field(2, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_multipart_part_header" ->
+           assign
+             (Printf.sprintf
+                "__mp_part_header(%s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_std_multipart_part_body" ->
+           assign
+             (Printf.sprintf "__mp_part_body(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_multipart_builder_new" ->
+           assign (Printf.sprintf "__mp_builder_new(%s)" (arg 0))
+       | "sa_std_multipart_builder_free" ->
+           assign
+             (Printf.sprintf
+                "(__mp_builders.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+       | "sa_std_multipart_builder_add_field" ->
+           assign
+             (Printf.sprintf
+                "__mp_builder_add_field(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_multipart_builder_add_file" ->
+           assign
+             (Printf.sprintf
+                "__mp_builder_add_file(%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7) (arg 8))
+       | "sa_std_multipart_builder_boundary" ->
+           assign
+             (Printf.sprintf "__mp_builder_boundary(0, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_multipart_builder_content_type" ->
+           assign
+             (Printf.sprintf "__mp_builder_boundary(1, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_multipart_builder_finish" ->
+           assign
+             (Printf.sprintf "__mp_builder_finish(%s, %s)" (arg 0) (arg 1))
+       | "sa_std_multipart_buffer_data" ->
+           assign
+             (Printf.sprintf
+                "(__mp_buffers.has(Math.trunc(%s)) \
+                 ? __intern(__ck_bytes(__mp_buffers.get(Math.trunc(%s)))) \
+                 : 0)"
+                (arg 0) (arg 0))
+       | "sa_std_multipart_buffer_len" ->
+           assign
+             (Printf.sprintf
+                "(__mp_buffers.has(Math.trunc(%s)) \
+                 ? __mp_buffers.get(Math.trunc(%s)).length : 0)"
+                (arg 0) (arg 0))
+       | "sa_std_multipart_buffer_free" ->
+           assign
+             (Printf.sprintf
+                "(__mp_buffers.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -9824,6 +10133,7 @@ let call_js ctx dst func args =
                     sa_idmap_*, sa_idset_*, sa_global_*, \
                     sa_json_stream_*, sa_regex_*, sa_toml_*, \
                     sa_yaml_*, sa_cookie_* value+jar layers, \
+                    sa_std_multipart_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
