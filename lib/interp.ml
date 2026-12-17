@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-31),
+(* Bounded in-memory sqlite engine (db segment units 5-32),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -476,7 +476,8 @@ type my_result = {
    condition not true (never matches any operator,
    including !=), so an OR still hits when the other side
    is true and an AND never hits.  SELECT may add
-   ORDER BY col [ASC|DESC][, col2 [ASC|DESC]] (at most two
+   ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+   [, col3 [ASC|DESC]]] (at most three
    keys, each with its own direction; NULL/NaN smallest,
    so ASC puts NULLs first, DESC last; stable for equal keys)
    and LIMIT n [OFFSET m] (non-negative integer literal or ?
@@ -577,7 +578,7 @@ type sqlite_cond =
    four-condition form; no WHERE is ([], [], 0). *)
 type sqlite_where = sqlite_cond list * bool list * int
 
-(* ORDER BY: up to two (column, descending) keys in written
+(* ORDER BY: up to three (column, descending) keys in written
    order; [] is no ORDER BY.  LIMIT/OFFSET values are
    non-negative integer literals or ? parameters. *)
 type sqlite_order = (string * bool) list
@@ -929,7 +930,11 @@ let sq_parse (sql : string) : sqlite_parsed =
           (col, desc)
         in
         let first = key () in
-        if accept_char ',' then [ first; key () ] else [ first ]
+        if accept_char ',' then begin
+          let second = key () in
+          if accept_char ',' then [ first; second; key () ]
+          else [ first; second ]
+        end else [ first ]
       end else []
     in
     let limit =
