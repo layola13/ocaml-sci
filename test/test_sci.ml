@@ -8712,6 +8712,745 @@ L_N:
     return 1
 |}
 
+let threadpack_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const EV = utf8:"tick"
+@const OTHER = utf8:"other"
+@const NAME = utf8:"abcd"
+@extern sa_thread_local_supported(&out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i32
+@extern sa_thread_as_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_into_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, arg: ptr) -> u64
+@extern pthread_spawn_detached(*entry: ptr, arg: ptr) -> i32
+@extern sa_pthread_join(handle: u64) -> i32
+@extern pthread_drop(handle: u64) -> void
+@extern sa_coop_take_result(&out: ptr) -> i32
+@extern sa_coop_finish() -> i32
+@extern sa_coop_run_main(*entry: ptr, arg: ptr) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_test_debug_i64(&name: ptr, len: u64, value: i64) -> void
+@extern sa_test_fallible_i32_value(value: i32) -> i32!
+@extern sa_js_make_callback(*entry: ptr) -> u64
+@extern sa_js_callback_poll(&out_fn: ptr, &out_flag: ptr, &out_arg: ptr) -> i32
+@extern sa_js_value_release(handle: u64) -> i32
+@extern ee_new() -> u64
+@extern ee_max_listeners() -> i64
+@extern ee_on(self: u64, &event: ptr, len: u64, cb: u64) -> u64
+@extern ee_emit(self: u64, &event: ptr, len: u64, arg: f64) -> i64
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const W_VT = vtable { call = @worker }
+@const S_VT = vtable { call = @spawner }
+@const A_VT = vtable { call = @cb1 }
+@const B_VT = vtable { call = @cb2 }
+@const C_VT = vtable { call = @cb3 }
+@worker(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 1
+    store arg+8, v2 as i64
+    r = add v, 100
+    !v
+    !v2
+    !arg
+    return r
+@ffi_wrapper spawner(arg: ptr) -> i64:
+L_E:
+    vt = &W_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    inner = call @pthread_spawn(*safe, arg)
+    store arg+16, inner as i64
+    !inner
+    !safe
+    !raw
+    !fncell
+    !vt
+    !arg
+    return 7
+@cb1(arg: ptr) -> i64:
+L_E:
+    store arg+0, 111 as i64
+    !arg
+    return 111
+@cb2(arg: ptr) -> i64:
+L_E:
+    store arg+0, 222 as i64
+    !arg
+    return 222
+@cb3(arg: ptr) -> i64:
+L_E:
+    store arg+0, 333 as i64
+    !arg
+    return 333
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    s2 = alloc 8
+    s3 = alloc 8
+    cell = alloc 32
+    np = 0 as ptr
+    npraw = *np
+    npsafe = assume_safe npraw
+    store slot+0, 999999 as i64
+    badp = load slot+0 as ptr
+    badraw = *badp
+    badsafe = assume_safe badraw
+    wvt = &W_VT
+    wcell = load wvt+0 as ptr
+    wraw = *wcell
+    wsafe = assume_safe wraw
+    svt = &S_VT
+    scell = load svt+0 as ptr
+    sraw = *scell
+    ssafe = assume_safe sraw
+    avt = &A_VT
+    acell = load avt+0 as ptr
+    araw = *acell
+    asafe = assume_safe araw
+    bvt = &B_VT
+    bcell = load bvt+0 as ptr
+    braw = *bcell
+    bsafe = assume_safe braw
+    cvt = &C_VT
+    ccell = load cvt+0 as ptr
+    craw = *ccell
+    csafe = assume_safe craw
+    v = call @sa_modstate_get_u64(7)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_modstate_set_u64(7, 1234567890123)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(7)
+    c = call @chk(v, 1234567890123)
+    cnt = add cnt, c
+    !c
+    st = call @sa_modstate_set_u64(7, -5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(7)
+    c = call @chk(v, -5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(-1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_modstate_set_u64(-1, 9)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(-1)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    st = call @sa_modstate_set_u64(0, 11)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(0)
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    store slot+0, -1 as i64
+    st = call @sa_thread_local_supported(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967295)
+    cnt = add cnt, c
+    !c
+    st = call @sa_thread_local_supported(&np)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    p1 = call @sa_thread_local_slot(42)
+    store p1+0, 777 as i64
+    v = load p1+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    p2 = call @sa_thread_local_slot(42)
+    e = eq p1, p2
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    v = load p2+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    p3 = call @sa_thread_local_slot(43)
+    e = eq p1, p3
+    c = call @chk(e, 0)
+    cnt = add cnt, c
+    !c
+    !e
+    store p3+0, -3 as i64
+    v = load p3+0 as i64
+    c = call @chk(v, -3)
+    cnt = add cnt, c
+    !c
+    v = load p1+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    p4 = call @sa_thread_local_slot(-1)
+    store p4+0, 5 as i64
+    v = load p4+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    p5 = call @sa_thread_local_slot(0)
+    store p5+0, 6 as i64
+    v = load p5+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    e = eq p5, p4
+    c = call @chk(e, 0)
+    cnt = add cnt, c
+    !c
+    !e
+    id1 = call @sa_thread_current_id()
+    e = gt id1, 0
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    id2 = call @sa_thread_current_id()
+    e = eq id1, id2
+    c = call @chk(e, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    st = call @sa_thread_yield_now()
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 99 as i64
+    st = call @sa_thread_as_pthread_t(555, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 555)
+    cnt = add cnt, c
+    !c
+    st = call @sa_thread_into_pthread_t(0, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_thread_as_pthread_t(-9, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -9)
+    cnt = add cnt, c
+    !c
+    store cell+0, 5 as i64
+    h1 = call @pthread_spawn(*wsafe, cell)
+    c = call @chk(h1, 100000)
+    cnt = add cnt, c
+    !c
+    v = load cell+8 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_pthread_join(h1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, -1 as i64
+    st = call @sa_thread_raw_pthread_join(h1, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 105)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967191)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    st = call @sa_thread_raw_pthread_join(h1, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 55 as i64
+    st = call @sa_thread_raw_pthread_join(0, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_thread_raw_pthread_join(424242, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_pthread_join(999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_pthread_join(0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    call @pthread_drop(h1)
+    h2 = call @pthread_spawn(*badsafe, cell)
+    c = call @chk(h2, 100001)
+    cnt = add cnt, c
+    !c
+    st = call @sa_thread_raw_pthread_join(h2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    h3 = call @pthread_spawn(*npsafe, cell)
+    c = call @chk(h3, 100002)
+    cnt = add cnt, c
+    !c
+    st = call @sa_thread_raw_pthread_join(h3, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store cell+0, 10 as i64
+    st = call @pthread_spawn_detached(*wsafe, cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load cell+8 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    st = call @pthread_spawn_detached(*badsafe, cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store cell+0, 1 as i64
+    h4 = call @pthread_spawn(*ssafe, cell)
+    c = call @chk(h4, 100004)
+    cnt = add cnt, c
+    !c
+    v = load cell+16 as i64
+    c = call @chk(v, 100003)
+    cnt = add cnt, c
+    !c
+    v = load cell+8 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_thread_raw_pthread_join(h4, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    innerh = load cell+16 as u64
+    st = call @sa_thread_raw_pthread_join(innerh, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 101)
+    cnt = add cnt, c
+    !c
+    store slot+0, -1 as i64
+    st = call @sa_coop_take_result(&slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    st = call @sa_coop_finish()
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store cell+0, 20 as i64
+    st = call @sa_coop_run_main(*wsafe, cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load cell+8 as i64
+    c = call @chk(v, 21)
+    cnt = add cnt, c
+    !c
+    st = call @sa_coop_run_main(*badsafe, cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_coop_run_main(*npsafe, cell)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    call @sa_test_debug_i64(&NAME, 4, 42)
+    call @sa_test_debug_i64(&np, 5, 1)
+    call @sa_test_debug_i64(&NAME, -3, 2)
+    call @sa_test_debug_i64(&NAME, 0, 3)
+    call @sa_test_debug_i64(&NAME, 4, 0)
+    call @sa_test_debug_i64(&NAME, 4, 1)
+    call @sa_test_debug_i64(&NAME, 4, 2)
+    call @sa_test_debug_i64(&NAME, 4, 3)
+    call @sa_test_debug_i64(&NAME, 4, 4)
+    call @sa_test_debug_i64(&NAME, 4, 5)
+    call @sa_test_debug_i64(&NAME, 4, 6)
+    call @sa_test_debug_i64(&NAME, 4, 7)
+    call @sa_test_debug_i64(&NAME, 4, 8)
+    call @sa_test_debug_i64(&NAME, 4, 9)
+    call @sa_test_debug_i64(&NAME, 4, 10)
+    call @sa_test_debug_i64(&NAME, 4, 11)
+    call @sa_test_debug_i64(&NAME, 4, 12)
+    call @sa_test_debug_i64(&NAME, 4, 13)
+    call @sa_test_debug_i64(&NAME, 4, 14)
+    call @sa_test_debug_i64(&NAME, 4, 15)
+    call @sa_test_debug_i64(&NAME, 4, 16)
+    call @sa_test_debug_i64(&NAME, 4, 17)
+    v = call @sa_modstate_get_u64(0)
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    t = call @sa_test_fallible_i32_value(-7)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i32
+    c = call @chk(v, -7)
+    cnt = add cnt, c
+    !c
+    t2 = call @sa_test_fallible_i32_value(2147483647)
+    v = load t2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t2+8 as i32
+    c = call @chk(v, 2147483647)
+    cnt = add cnt, c
+    !c
+    t3 = call @sa_test_fallible_i32_value(0)
+    v = load t3+8 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @ee_max_listeners()
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    ee = call @ee_new()
+    c = call @chk(ee, 100005)
+    cnt = add cnt, c
+    !c
+    cba = call @sa_js_make_callback(*asafe)
+    c = call @chk(cba, 100006)
+    cnt = add cnt, c
+    !c
+    cbb = call @sa_js_make_callback(*bsafe)
+    c = call @chk(cbb, 100007)
+    cnt = add cnt, c
+    !c
+    store slot+0, 11 as i64
+    store s2+0, 22 as i64
+    store s3+0, 33 as i64
+    st = call @sa_js_callback_poll(&slot, &s2, &s3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    v = load s2+0 as i64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    !c
+    v = load s3+0 as i64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    v = call @ee_on(ee, &EV, 4, cba)
+    c = call @chk(v, 100005)
+    cnt = add cnt, c
+    !c
+    v = call @ee_on(ee, &EV, 4, cbb)
+    c = call @chk(v, 100005)
+    cnt = add cnt, c
+    !c
+    v = call @ee_on(ee, &OTHER, 5, cba)
+    c = call @chk(v, 100005)
+    cnt = add cnt, c
+    !c
+    v = call @ee_emit(ee, &OTHER, 5, 1.5)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_callback_poll(&slot, &s2, &s3)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load s2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load s3+0 as i64
+    c = call @chk(v, 4609434218613702656)
+    cnt = add cnt, c
+    !c
+    fnp = load slot+0 as ptr
+    store cell+0, 0 as i64
+    cellp = ptr_add cell, 0
+    v = call_indirect fnp(&cellp)
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    v = load cell+0 as i64
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    v = call @ee_emit(ee, &EV, 4, 2.5)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_callback_poll(&slot, &s2, &s3)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load s3+0 as i64
+    c = call @chk(v, 4612811918334230528)
+    cnt = add cnt, c
+    !c
+    fnp = load slot+0 as ptr
+    v = call_indirect fnp(&cellp)
+    c = call @chk(v, 222)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_callback_poll(&slot, &s2, &s3)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    fnp = load slot+0 as ptr
+    v = call_indirect fnp(&cellp)
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_callback_poll(&slot, &s2, &s3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @ee_emit(999999, &EV, 4, 0.5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @ee_on(888888, &EV, 4, cba)
+    c = call @chk(v, 888888)
+    cnt = add cnt, c
+    !c
+    v = call @ee_emit(888888, &EV, 4, 0.5)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_callback_poll(&slot, &s2, &s3)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    fnp = load slot+0 as ptr
+    v = call_indirect fnp(&cellp)
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_value_release(cbb)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @ee_emit(ee, &EV, 4, 3.5)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_callback_poll(&slot, &s2, &s3)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load s3+0 as i64
+    c = call @chk(v, 4615063718147915776)
+    cnt = add cnt, c
+    !c
+    fnp = load slot+0 as ptr
+    v = call_indirect fnp(&cellp)
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_value_release(ee)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @ee_emit(ee, &EV, 4, 0.5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_value_release(ee)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_value_release(424242)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_value_release(cba)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @ee_emit(888888, &EV, 4, 0.5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    ee2 = call @ee_new()
+    c = call @chk(ee2, 100008)
+    cnt = add cnt, c
+    !c
+    cbc = call @sa_js_make_callback(*csafe)
+    c = call @chk(cbc, 100009)
+    cnt = add cnt, c
+    !c
+    v = call @ee_on(ee2, &EV, 0, cbc)
+    c = call @chk(v, 100008)
+    cnt = add cnt, c
+    !c
+    v = call @ee_emit(ee2, &EV, -2, 4.5)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_js_callback_poll(&slot, &s2, &s3)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    fnp = load slot+0 as ptr
+    v = call_indirect fnp(&cellp)
+    c = call @chk(v, 333)
+    cnt = add cnt, c
+    !c
+    v = call @ee_emit(ee2, &EV, 4, 4.5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !fnp
+    !cellp
+    !ee2
+    !cbc
+    !ee
+    !cba
+    !cbb
+    !t3
+    !t2
+    !t
+    !innerh
+    !h4
+    !h3
+    !h2
+    !h1
+    !id2
+    !id1
+    !p5
+    !p4
+    !p3
+    !p2
+    !p1
+    !csafe
+    !craw
+    !ccell
+    !cvt
+    !bsafe
+    !braw
+    !bcell
+    !bvt
+    !asafe
+    !araw
+    !acell
+    !avt
+    !ssafe
+    !sraw
+    !scell
+    !svt
+    !wsafe
+    !wraw
+    !wcell
+    !wvt
+    !badsafe
+    !badraw
+    !badp
+    !npsafe
+    !npraw
+    !np
+    !cell
+    !s3
+    !s2
+    !slot
+    !v
+    !st
+    ok = eq cnt, 122
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let httpasync_src = "@const URL = utf8:\"http://127.0.0.1:9/x\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_req_new(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32\n@extern sa_http_client_req_send_async(req: ptr, &out_op: ptr) -> u32\n@extern sa_http_client_async_poll(op: ptr, &out_ready: ptr) -> u32\n@extern sa_http_client_async_take_response(op: ptr, &out_resp: ptr) -> u32\n@extern sa_http_client_async_free(op: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    oslot = alloc 8\n    rslot = alloc 8\n    ready = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new(client, 1, &URL, 20, &qslot)\n    req = load qslot+0 as i64\n    r = call @sa_http_client_req_send_async(req, &oslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    op = load oslot+0 as i64\n    big = gt op, 0\n    c = call @chk(big, 1)\n    cnt = add cnt, c\n    !c\n    !big\n    r = call @sa_http_client_async_poll(op, &ready)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load ready+0 as u8\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_take_response(op, &rslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_free(op)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_poll(op, &ready)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_send_async(0, &oslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    !oslot\n    !rslot\n    !ready\n    done = eq cnt, 8\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpjoined_src = "@const TARGET = utf8:\"http://127.0.0.1:18099/v1\"\n@const PATH = utf8:\"v1/chat\"\n@const KEY = utf8:\"sk-test\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_req_new_joined(client: ptr, method: u8, &target: ptr, target_len: u64, &path: ptr, path_len: u64, preserve_base_path: u8, &out_req: ptr) -> u32\n@extern sa_http_client_req_add_openai_auth(req: ptr, &key: ptr, key_len: u64) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new_joined(client, 1, &TARGET, 25, &PATH, 7, 1, &qslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    req = load qslot+0 as i64\n    big = gt req, 0\n    c = call @chk(big, 1)\n    cnt = add cnt, c\n    !c\n    !big\n    r = call @sa_http_client_req_add_openai_auth(req, &KEY, 7)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_add_openai_auth(req, &KEY, 0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_new_joined(0, 1, &TARGET, 25, &PATH, 7, 0, &qslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_add_openai_auth(0, &KEY, 7)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    done = eq cnt, 7\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpfetch_src = "@const URL_BAD = utf8:\"ftp://127.0.0.1/x\"\n@const URL_CLOSED = utf8:\"http://127.0.0.1:9/x\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_fetch_bytes(&url: ptr, url_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_http_client_resp_header_count(resp: ptr) -> u64\n@extern sa_http_client_resp_header_at(resp: ptr, index: u64, &out_name: ptr, &out_name_len: ptr, &out_val: ptr, &out_val_len: ptr) -> u32\n@extern sa_http_client_resp_body_slice(resp: ptr, &out_body: ptr, &out_len: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    buf = alloc 256\n    olen = alloc 8\n    nslot = alloc 8\n    nlslot = alloc 8\n    vslot = alloc 8\n    vlslot = alloc 8\n    r = call @sa_http_fetch_bytes(&URL_BAD, 17, &buf, 256, &olen)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_fetch_bytes(&URL_CLOSED, 19, &buf, 256, &olen)\n    c = call @chk(r, 6)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    n = call @sa_http_client_resp_header_count(0)\n    c = call @chk(n, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_resp_header_at(0, 0, &nslot, &nlslot, &vslot, &vlslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_resp_body_slice(0, &nslot, &nlslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !buf\n    !olen\n    !nslot\n    !nlslot\n    !vslot\n    !vlslot\n    done = eq cnt, 6\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
@@ -40738,6 +41477,21 @@ L_N:\n\
            next_handle counter interleave with chan/sync,
            task sleeps not setting sa_std_last_error; exact *)
         ("task", task_src);
+        (* thread/coop/modstate/test/js small pack plus the
+           pthread_spawn/ee producers: synchronous spawn
+           allocating after the entry returns (nested spawn
+           inner handle first, bad/null entry result 0),
+           raw join zeroing its out and removing the result
+           while sa_pthread_join keeps it, coop take_result
+           always 1, modstate map, debug_i64 swallowing bad
+           pointers, native fallible pair, ee_on prepend so
+           emit queues in reverse registration order and
+           counts only registered callbacks, poll empty
+           leaving slots untouched; current_id is pid
+           shape-only (positive, stable) and thread-local
+           cells are stored before reading (uninitialized
+           in the interpreter, zeroed in js); exact *)
+        ("threadpack", threadpack_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
@@ -45558,6 +46312,50 @@ L_N:\n\
          (Printf.sprintf "codes=%d,%d" c1 c2)
      with Emit_js.Emit_error msg ->
        report "js task panics" false ("emit: " ^ msg));
+    (* a panicking entry propagates out of pthread_spawn,
+       pthread_spawn_detached and coop_run_main under node,
+       and a null out slot throws like the interpreter's
+       store-to-non-pointer error *)
+    (try
+       let hdr =
+         "@extern pthread_spawn(*entry: ptr, arg: ptr) -> u64\n\
+          @extern pthread_spawn_detached(*entry: ptr, arg: ptr) -> i32\n\
+          @extern sa_coop_run_main(*entry: ptr, arg: ptr) -> i32\n\
+          @extern sa_coop_take_result(&out: ptr) -> i32\n\
+          @extern sa_assert_eq_i64(actual: i64, expected: i64, code: i64) -> void\n\
+          @const B_VT = vtable { call = @boom }\n\
+          @boom(arg: ptr) -> i64:\n\
+          L_E:\n\
+          \    call @sa_assert_eq_i64(1, 2, 4245)\n\
+          \    !arg\n\
+          \    return 0\n"
+       in
+       let main_of call =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    cell = alloc 8\n    vt = &B_VT\n    fncell = load vt+0 as ptr\n    raw = *fncell\n    safe = assume_safe raw\n    "
+         ^ call
+         ^ "\n    !safe\n    !raw\n    !fncell\n    !vt\n    !cell\n    return 0\n"
+       in
+       let spawn_src = main_of "h = call @pthread_spawn(*safe, cell)\n    !h" in
+       let detached_src =
+         main_of "st = call @pthread_spawn_detached(*safe, cell)\n    !st"
+       in
+       let coop_src =
+         main_of "st = call @sa_coop_run_main(*safe, cell)\n    !st"
+       in
+       let null_src =
+         hdr
+         ^ "@ffi_wrapper main() -> i32:\nL_E:\n    np = 0 as ptr\n    st = call @sa_coop_take_result(&np)\n    !st\n    !np\n    return 0\n"
+       in
+       let (c1, _) = run_node "threadboom" spawn_src `Esm in
+       let (c2, _) = run_node "threadboomsup" detached_src `Esm in
+       let (c3, _) = run_node "coopboom" coop_src `Esm in
+       let (c4, _) = run_node "coopnull" null_src `Esm in
+       report "js threadpack panics"
+         (c1 <> 0 && c2 <> 0 && c3 <> 0 && c4 <> 0)
+         (Printf.sprintf "codes=%d,%d,%d,%d" c1 c2 c3 c4)
+     with Emit_js.Emit_error msg ->
+       report "js threadpack panics" false ("emit: " ^ msg));
     (* unknown extern fails loudly at run time, never silently *)
     (try
        let src =

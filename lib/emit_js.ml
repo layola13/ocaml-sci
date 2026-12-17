@@ -403,7 +403,47 @@
      returns 2, net_wait stores u32 0 first and returns 1
      for interest 0 or bits outside 7 else 2, sleep_ms
      over 18446744073709 unsigned is 1, and neither sleep
-     sets [sa_std_last_error]);
+     sets [sa_std_last_error]), the thread/coop/modstate/
+     test/js small surfaces ([sa_thread_local_supported]/
+     [sa_thread_local_slot]/[sa_thread_current_id]/
+     [sa_thread_yield_now]/[sa_thread_as_pthread_t]/
+     [sa_thread_into_pthread_t]/[sa_thread_raw_pthread_join]
+     plus the [pthread_spawn]/[pthread_spawn_detached]/
+     [sa_pthread_join]/[pthread_drop] producers its join
+     reads, [sa_coop_take_result]/[sa_coop_finish]/
+     [sa_coop_run_main], [sa_modstate_get_u64]/
+     [sa_modstate_set_u64], [sa_test_debug_i64]/
+     [sa_test_fallible_i32_value], [sa_js_make_callback]/
+     [sa_js_callback_poll]/[sa_js_value_release] plus the
+     [ee_new]/[ee_on]/[ee_emit]/[ee_max_listeners]
+     producers its poll drains: thread-local slots are
+     stable 8-byte cells per key (zeroed here; the
+     interpreter's are uninitialized [Bytes.create], so
+     contents before the first store are unspecified
+     there and the differential stores before reading), current_id is the
+     process pid (shape-only across sides), as/into store
+     the handle and report 2 for 0, pthread_spawn runs the
+     entry synchronously and allocates its handle only
+     after the entry returns (a bad entry still allocates
+     with result 0, an entry panic consumes no handle),
+     raw_pthread_join zeroes its optional u32 out first,
+     reports 2 for 0/unknown/already-joined and removes
+     the result on success while [sa_pthread_join] is a
+     no-op 0 that keeps it, coop take_result stores i32 0
+     and always returns 1, run_main runs a function entry
+     synchronously and ignores anything else, modstate is
+     a plain key/value map defaulting 0, debug_i64 records
+     into a 16-entry ring swallowing bad pointers,
+     fallible_i32_value is a native [0, payload] pair,
+     callbacks and emitters share the [next_handle]
+     counter, ee_on prepends so emit queues matching
+     listeners in reverse registration order, emit counts
+     only listeners whose callback is still registered,
+     poll on an empty queue returns 0 with its slots
+     untouched and otherwise stores the function, u64 1
+     and the f64 argument, and value_release removes the
+     handle from the string/listener/callback tables and
+     always returns 0);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -10730,6 +10770,188 @@ function __task_sleep_ns(v) {
   __sleep_ms_total(__u(v) / 1000000);
   return 0;
 }
+/* Thread/coop/modstate/test/js small surfaces
+   (sa_thread_*, pthread_spawn family, sa_coop_*,
+   sa_modstate_*, sa_test_*, sa_js_*, ee_*), mirroring
+   the interpreter.  Thread-local slots are stable 8-byte cells keyed by
+   the i64 key (zeroed here; uninitialized in the
+   interpreter); current_id is the
+   pid.  pthread_spawn runs the entry synchronously and
+   allocates the handle only after it returns, storing
+   the entry's integer result (0 for a non-function
+   entry, which still allocates; an entry panic
+   propagates and consumes no handle).
+   raw_pthread_join zeroes its optional u32 out slot
+   first, then reports 2 for a zero/unknown/already
+   joined handle and removes the result on success;
+   sa_pthread_join is a no-op 0 that keeps the result.
+   as/into_pthread_t store the handle as u64 and report
+   2 for handle 0.  coop take_result stores i32 0 and
+   always returns 1; run_main runs a function entry
+   synchronously, ignoring a non-function; finish is 0.
+   modstate is a plain map defaulting to 0.  debug_i64
+   records (name, value) into a 16-entry ring and
+   swallows bad pointers.  Callbacks and event emitters
+   share the next_handle counter: ee_on prepends, so
+   ee_emit queues matching listeners in reverse
+   registration order and counts only those whose
+   callback is still registered; callback_poll on an
+   empty queue returns 0 with its slots untouched,
+   otherwise it stores the queued function, u64 1 and
+   the f64 argument; value_release removes the handle
+   from the string/listener/callback tables and always
+   returns 0.  A null out slot where the interpreter
+   would store through it throws, like its
+   store-to-non-pointer error. */
+const __modstate = new Map();
+const __tl_cells = new Map();
+const __thread_results = new Map();
+const __cb_handles = new Map();
+const __cb_queue = [];
+const __ee_listeners = new Map();
+const __str_handles = new Map();
+let __td_scalars = [];
+function __store_out(out, ty, v) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, ty, v);
+}
+function __thread_local_supported(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u32", 1);
+  return 0;
+}
+function __thread_local_slot(key) {
+  key = Math.trunc(key);
+  let p = __tl_cells.get(key);
+  if (p === undefined) {
+    p = __alloc(8);
+    __mem.fill(0, p, p + 8);
+    __tl_cells.set(key, p);
+  }
+  return p;
+}
+function __thread_current_id() {
+  return (typeof process !== "undefined" && process.pid)
+    ? process.pid : 1;
+}
+function __thread_pthread_t(h, out) {
+  h = Math.trunc(h);
+  __store_out(out, "u64", h);
+  return h === 0 ? 2 : 0;
+}
+function __entry_result(r) {
+  if (Array.isArray(r)) r = r[1];
+  return typeof r === "number" ? Math.trunc(r) : 0;
+}
+function __pthread_spawn(entry, arg) {
+  const f = __fns[Math.trunc(entry) - 1];
+  const result = f ? __entry_result(f(arg)) : 0;
+  const h = __next_handle++;
+  __thread_results.set(h, result);
+  return h;
+}
+function __pthread_spawn_detached(entry, arg) {
+  const f = __fns[Math.trunc(entry) - 1];
+  if (f) f(arg);
+  return 0;
+}
+function __thread_raw_join(raw, out, hasOut) {
+  raw = Math.trunc(raw);
+  if (hasOut) __store_out(out, "u32", 0);
+  if (raw === 0) return 2;
+  if (!__thread_results.has(raw)) return 2;
+  const result = __thread_results.get(raw);
+  if (hasOut) __store_out(out, "u32", result);
+  __thread_results.delete(raw);
+  return 0;
+}
+function __coop_take_result(out) {
+  __store_out(out, "i32", 0);
+  return 1;
+}
+function __coop_run_main(entry, arg) {
+  const f = __fns[Math.trunc(entry) - 1];
+  if (f) f(arg);
+  return 0;
+}
+function __modstate_get(key) {
+  const v = __modstate.get(Math.trunc(key));
+  return v === undefined ? 0 : v;
+}
+function __modstate_set(key, v) {
+  __modstate.set(Math.trunc(key), Math.trunc(v));
+  return 0;
+}
+function __test_debug_i64(ptr, len, v) {
+  try {
+    len = Math.trunc(len);
+    if (len > 0 && Math.trunc(ptr) === 0)
+      throw new Error("sa-js: expected pointer");
+    const name = __decoder.decode(__bytes(ptr, len));
+    __td_scalars.unshift([name, Math.trunc(v)]);
+    if (__td_scalars.length > 16) __td_scalars.length = 16;
+  } catch (e) { /* swallowed, as in the interpreter */ }
+  return 0;
+}
+function __event_name(ptr, len) {
+  len = Math.trunc(len);
+  if (len > 0 && Math.trunc(ptr) === 0)
+    throw new Error("sa-js: expected pointer");
+  const b = __bytes(ptr, len);
+  let s = "";
+  for (let i = 0; i < b.length; i += 8192)
+    s += String.fromCharCode.apply(null, b.subarray(i, i + 8192));
+  return s;
+}
+function __ee_new() {
+  const h = __next_handle++;
+  __str_handles.set(h, "");
+  __ee_listeners.set(h, []);
+  return h;
+}
+function __ee_on(self, ptr, len, cb) {
+  self = Math.trunc(self);
+  const ev = __event_name(ptr, len);
+  let cur = __ee_listeners.get(self);
+  if (!cur) { cur = []; __ee_listeners.set(self, cur); }
+  cur.unshift([ev, Math.trunc(cb)]);
+  return self;
+}
+function __ee_emit(self, ptr, len, arg) {
+  const ev = __event_name(ptr, len);
+  const listeners = __ee_listeners.get(Math.trunc(self)) || [];
+  let fired = 0;
+  for (const pair of listeners) {
+    if (pair[0] !== ev) continue;
+    if (__cb_handles.has(pair[1])) {
+      __cb_queue.push([__cb_handles.get(pair[1]), arg]);
+      fired++;
+    }
+  }
+  return fired;
+}
+function __js_make_callback(entry) {
+  const h = __next_handle++;
+  __cb_handles.set(h, Math.trunc(entry));
+  return h;
+}
+function __js_callback_poll(outFn, outFlag, outArg) {
+  if (__cb_queue.length === 0) return 0;
+  const pair = __cb_queue.shift();
+  __store_out(outFn, "ptr", pair[0]);
+  __store_out(outFlag, "u64", 1);
+  __store_out(outArg, "f64", pair[1]);
+  return 1;
+}
+function __js_value_release(h) {
+  h = Math.trunc(h);
+  __str_handles.delete(h);
+  __ee_listeners.delete(h);
+  __cb_handles.delete(h);
+  return 0;
+}
 /* Term/fd/pidfd surfaces (sa_term_*, sa_std_fd_*,
    sa_std_pidfd_*), mirroring the interpreter.  Term handles
    1/2/3 name stdin/stdout/stderr, other handles resolve
@@ -11280,6 +11502,7 @@ let call_js ctx dst func args =
     || func = "sa_fs_read_file" || func = "sa_fs_read_to_string"
     || func = "sa_fs_read_file_base64"
     || func = "sa_fs_read_dir_json" || func = "sa_fs_read_dir_entries"
+    || func = "sa_test_fallible_i32_value"
   in
   let declared_fallible =
     match find_sig ctx.m func with
@@ -13206,6 +13429,70 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__task_sleep_ms(%s)" (arg 0))
        | "sa_task_sleep_ns" ->
            assign (Printf.sprintf "__task_sleep_ns(%s)" (arg 0))
+       | "sa_thread_local_supported" ->
+           assign
+             (Printf.sprintf "__thread_local_supported(%s)" (arg 0))
+       | "sa_thread_local_slot" ->
+           assign (Printf.sprintf "__thread_local_slot(%s)" (arg 0))
+       | "sa_thread_current_id" -> assign "__thread_current_id()"
+       | "sa_thread_yield_now" -> assign "0"
+       | "sa_thread_as_pthread_t" | "sa_thread_into_pthread_t" ->
+           assign
+             (Printf.sprintf "__thread_pthread_t(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_thread_raw_pthread_join" ->
+           let out = if List.length argv > 1 then arg 1 else "0" in
+           let has = if List.length argv > 1 then "true" else "false" in
+           assign
+             (Printf.sprintf "__thread_raw_join(%s, %s, %s)"
+                (arg 0) out has)
+       | "pthread_spawn" ->
+           assign
+             (Printf.sprintf "__pthread_spawn(%s, %s)"
+                (arg 0) (arg 1))
+       | "pthread_spawn_detached" ->
+           assign
+             (Printf.sprintf "__pthread_spawn_detached(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_pthread_join" -> assign "0"
+       | "pthread_drop" -> assign "0"
+       | "sa_coop_take_result" ->
+           assign (Printf.sprintf "__coop_take_result(%s)" (arg 0))
+       | "sa_coop_finish" -> assign "0"
+       | "sa_coop_run_main" ->
+           assign
+             (Printf.sprintf "__coop_run_main(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_modstate_get_u64" ->
+           assign (Printf.sprintf "__modstate_get(%s)" (arg 0))
+       | "sa_modstate_set_u64" ->
+           assign
+             (Printf.sprintf "__modstate_set(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_test_debug_i64" ->
+           assign
+             (Printf.sprintf "__test_debug_i64(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_test_fallible_i32_value" ->
+           assign (Printf.sprintf "[0, %s]" (arg 0))
+       | "sa_js_make_callback" ->
+           assign (Printf.sprintf "__js_make_callback(%s)" (arg 0))
+       | "sa_js_callback_poll" ->
+           assign
+             (Printf.sprintf "__js_callback_poll(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_js_value_release" ->
+           assign (Printf.sprintf "__js_value_release(%s)" (arg 0))
+       | "ee_new" -> assign "__ee_new()"
+       | "ee_max_listeners" -> assign "10"
+       | "ee_on" ->
+           assign
+             (Printf.sprintf "__ee_on(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "ee_emit" ->
+           assign
+             (Printf.sprintf "__ee_emit(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -13236,7 +13523,9 @@ let call_js ctx dst func args =
                     sa_growvec_*/sa_assert_eq_i64*/sa_esc_html/\
                     sa_deno_*/sa_b64dec*/sa_hexdec*/sa_chan_*/\
                     sa_sync_*/sa_mfind_*/sa_term_*/sa_std_fd_*/\
-                    sa_std_pidfd_*/sa_task_*, \
+                    sa_std_pidfd_*/sa_task_*/sa_thread_*/\
+                    pthread_spawn*/sa_pthread_join/pthread_drop/\
+                    sa_coop_*/sa_modstate_*/sa_test_*/sa_js_*/ee_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
