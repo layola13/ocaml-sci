@@ -347,7 +347,38 @@
      [sa_mfind_u32]: first index or the haystack length/count
      when absent, empty needle matching at 0, null haystack
      or data returning the length/count, negative lengths
-     reading as empty);
+     reading as empty), the term surface
+     ([sa_term_raw_enter]/[sa_term_raw_leave]/
+     [sa_term_winsize]/[sa_term_epoll_create]/
+     [sa_term_epoll_ctl]/[sa_term_epoll_wait]/
+     [sa_term_epoll_close]: handles 1/2/3 are the standard
+     streams, epoll/session handles from the shared
+     [next_handle] counter, raw_enter off-tty 8 and on a
+     closed fd 2 with raw mode itself only via
+     [process.stdin.setRawMode] so another tty fd returns
+     6, winsize from LINES/COLUMNS env like the interpreter
+     rather than the ioctl, epoll_ctl op/events validated
+     before handles with add-existing 11 and
+     mod/del-missing 3, epoll_wait performing a real
+     select through a python3 helper inheriting the target
+     fds since node has no synchronous select, with a
+     readiness-heuristic fallback and possibly different
+     ready-entry order), the fd surface
+     ([sa_std_fd_dup_raw]/[sa_std_fd_from_raw]/
+     [sa_std_fd_into_raw]/[sa_std_fd_as_raw]/
+     [sa_std_fd_close_raw]/[sa_std_fd_is_terminal]/
+     [sa_std_fd_dup]: dup reopening [/proc/self/fd/N] with
+     the fdinfo access mode since node has no dup, an
+     independent open description whose logical offset is
+     linked to the source entry, socket/O_PATH fds failing
+     6, from_raw wrapping unchecked, into/as_raw storing
+     i32 -1 first, close_raw ignoring errors), and the
+     pidfd surface ([sa_std_pidfd_kill]/
+     [sa_std_pidfd_send_signal]/[sa_std_pidfd_wait]/
+     [sa_std_pidfd_wait_raw]/[sa_std_pidfd_try_wait]/
+     [sa_std_pidfd_try_wait_raw]: pidfd-to-process tables
+     wired but empty until the process surface lands, so
+     unknown handles report 2 as in the interpreter);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -1685,6 +1716,7 @@ function __fs_file_close(h) {
   const e = __fs_files.get(Math.trunc(h));
   if (!e) return 2;
   __fs_files.delete(Math.trunc(h));
+  __fd_pos.delete(e.fd);
   try { __fs_need().closeSync(e.fd); } catch (err) {}
   return 0;
 }
@@ -10603,6 +10635,402 @@ function __mfind_u32(data, cnt, needle) {
     return cnt;
   } catch (e) { return cnt; }
 }
+/* Term/fd/pidfd surfaces (sa_term_*, sa_std_fd_*,
+   sa_std_pidfd_*), mirroring the interpreter.  Term handles
+   1/2/3 name stdin/stdout/stderr, other handles resolve
+   through the fs file table; epoll and raw-mode session
+   handles come from the shared next_handle counter.
+   raw_enter on a non-tty returns 8, on a closed fd 2, with
+   a null out pointer 1 (out zeroed before the handle
+   check); raw mode itself is only reachable through
+   process.stdin.setRawMode, so a tty on any other fd
+   returns 6 where the interpreter would succeed.
+   winsize reads LINES/COLUMNS from the environment exactly
+   like the interpreter (not the ioctl), defaulting to
+   24x80, stores u16 rows/cols, and returns 8 off-tty.
+   epoll_ctl validates op/events before the epoll handle,
+   then the target fd: add-existing 11, mod/del-missing 3.
+   epoll_wait zeroes out_count before the max_events and
+   handle checks, writes 16-byte {u32 events, u32 pad,
+   u64 data} entries capped at max_events, and performs a
+   real select(2) via a python3 helper inheriting the
+   target fds (node has no synchronous select); a select
+   error yields zero ready entries, as in the interpreter,
+   and without python3 it falls back to a regular-file/
+   character-device readiness heuristic plus a sleep.
+   Ready-entry order is table order, which may differ from
+   the interpreter's hash order when several are ready.
+   Fd dup has no node equivalent either: it reopens
+   /proc/self/fd/N with the access mode and append flag
+   from fdinfo, so the new fd is an independent open file
+   description (socket fds and O_PATH fds fail with 6
+   where the interpreter's dup succeeds); the logical
+   offset is linked to the source entry so reads/writes
+   through either handle advance both, mirroring the
+   shared offset.  from_raw wraps the raw fd unchecked
+   (negative is 2), into_raw/as_raw store i32 -1 first and
+   report 2 for unknown handles, close_raw ignores close
+   errors and returns 1 only for a negative fd, and
+   is_terminal looks in the fs table only.  Pidfd handles
+   map to process handles in the same tables the process
+   surface will fill; until it lands those tables stay
+   empty (fd dup/from_raw still propagate pidfd entries),
+   so every sa_std_pidfd_* call reports 2 for unknown
+   handles exactly as the interpreter does, and the
+   kill/send_signal/wait paths are wired for when process
+   entries exist. */
+const __term_sessions = new Map();
+const __epolls = new Map();
+const __pidfds = new Map();
+const __procs = new Map();
+const __fd_pos = new Map();
+let __tty = undefined;
+function __node_tty() {
+  if (__tty !== undefined) return __tty;
+  __tty = null;
+  try {
+    if (typeof process !== "undefined" && process.getBuiltinModule)
+      __tty = process.getBuiltinModule("node:tty");
+    else if (typeof require !== "undefined")
+      __tty = require("node:tty");
+  } catch (e) { __tty = null; }
+  return __tty;
+}
+function __isatty(fd) {
+  const tty = __node_tty();
+  try { return !!(tty && tty.isatty(fd)); } catch (e) { return false; }
+}
+function __fdinfo(fd) {
+  const fs = __node_fs();
+  if (!fs) return null;
+  try {
+    const txt = fs.readFileSync("/proc/self/fdinfo/" + fd, "utf8");
+    let pos = 0, flags = 0;
+    for (const line of txt.split("\n")) {
+      const m = /^(pos|flags):\s+([0-9]+)$/.exec(line.trim());
+      if (m && m[1] === "pos") pos = Number(m[2]);
+      if (m && m[1] === "flags") flags = parseInt(m[2], 8);
+    }
+    return { pos: pos, flags: flags };
+  } catch (e) { return null; }
+}
+function __dup_fd(fd) {
+  const fs = __node_fs();
+  if (!fs) return -1;
+  const info = __fdinfo(fd);
+  let mode = fs.constants.O_RDWR;
+  if (info) {
+    mode = info.flags & 3;
+    if (info.flags & 1024) mode |= fs.constants.O_APPEND;
+  }
+  try { return fs.openSync("/proc/self/fd/" + fd, mode); }
+  catch (e) { return -1; }
+}
+function __entry_for_fd(fd) {
+  for (const e of __fs_files.values()) if (e.fd === fd) return e;
+  return null;
+}
+function __alloc_fd_entry(fd, src) {
+  const h = __fs_next++;
+  const e = { fd: fd, path: "", pos: 0, append: false };
+  const link = function (holder) {
+    Object.defineProperty(e, "pos", {
+      get: function () { return holder.pos; },
+      set: function (v) { holder.pos = v; },
+      enumerable: true, configurable: true });
+  };
+  if (src) {
+    e.append = src.append;
+    link(src);
+  } else {
+    const info = __fdinfo(fd);
+    if (info) {
+      e.pos = info.pos;
+      e.append = (info.flags & 1024) !== 0;
+    }
+    const held = __fd_pos.get(fd);
+    if (held) link(held);
+  }
+  __fs_files.set(h, e);
+  return h;
+}
+function __fd_dup_raw(fdnum, out) {
+  fdnum = Math.trunc(fdnum);
+  __store(Math.trunc(out), "u64", 0);
+  if (fdnum < 0) return 2;
+  if (__pidfds.has(fdnum) || __procs.has(fdnum)) {
+    const ph = __pidfds.has(fdnum) ? __pidfds.get(fdnum) : fdnum;
+    const pf = __fs_next++;
+    __pidfds.set(pf, ph);
+    __store(Math.trunc(out), "u64", pf);
+    return 0;
+  }
+  const src = __entry_for_fd(fdnum);
+  const fd2 = __dup_fd(fdnum);
+  if (fd2 < 0) return 6;
+  __store(Math.trunc(out), "u64", __alloc_fd_entry(fd2, src));
+  return 0;
+}
+function __fd_from_raw(fdnum, out) {
+  fdnum = Math.trunc(fdnum);
+  __store(Math.trunc(out), "u64", 0);
+  if (fdnum < 0) return 2;
+  const h = __alloc_fd_entry(fdnum, __entry_for_fd(fdnum));
+  if (__pidfds.has(fdnum)) __pidfds.set(h, __pidfds.get(fdnum));
+  else if (__procs.has(fdnum)) __pidfds.set(h, fdnum);
+  __store(Math.trunc(out), "u64", h);
+  return 0;
+}
+function __fd_raw_common(h, out, remove) {
+  h = Math.trunc(h);
+  __store(Math.trunc(out), "i32", -1);
+  if (__pidfds.has(h)) {
+    __store(Math.trunc(out), "i32", __pidfds.get(h));
+    return 0;
+  }
+  const e = __fs_files.get(h);
+  if (!e) return 2;
+  if (remove) {
+    __fs_files.delete(h);
+    __fd_pos.set(e.fd, { pos: e.pos });
+  }
+  __store(Math.trunc(out), "i32", e.fd);
+  return 0;
+}
+function __fd_close_raw(fdnum) {
+  fdnum = Math.trunc(fdnum);
+  if (fdnum < 0) return 1;
+  __fd_pos.delete(fdnum);
+  const fs = __node_fs();
+  if (fs) { try { fs.closeSync(fdnum); } catch (e) {} }
+  return 0;
+}
+function __fd_is_terminal(h, out) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  __store(Math.trunc(out), "u64", __isatty(e.fd) ? 1 : 0);
+  return 0;
+}
+function __fd_dup(h, out) {
+  __store(Math.trunc(out), "u64", 0);
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  const fd2 = __dup_fd(e.fd);
+  if (fd2 < 0) return 6;
+  __store(Math.trunc(out), "u64", __alloc_fd_entry(fd2, e));
+  return 0;
+}
+function __term_fd(h) {
+  h = Math.trunc(h);
+  if (h === 1) return 0;
+  if (h === 2) return 1;
+  if (h === 3) return 2;
+  const e = __fs_files.get(h);
+  return e ? e.fd : -1;
+}
+function __term_raw_enter(h, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(Math.trunc(out), "u64", 0);
+  const fd = __term_fd(h);
+  if (fd < 0) return 2;
+  const fs = __node_fs();
+  if (fs) {
+    try { fs.fstatSync(fd); }
+    catch (e) { return e && e.code === "EBADF" ? 2 : 6; }
+  }
+  if (!__isatty(fd)) return 8;
+  if (fd === 0 && typeof process !== "undefined" && process.stdin
+      && process.stdin.setRawMode) {
+    try { process.stdin.setRawMode(true); } catch (e) { return 6; }
+    const s = __next_handle++;
+    __term_sessions.set(s, fd);
+    __store(Math.trunc(out), "u64", s);
+    return 0;
+  }
+  return 6;
+}
+function __term_raw_leave(h) {
+  h = Math.trunc(h);
+  if (!__term_sessions.has(h)) return 2;
+  const fd = __term_sessions.get(h);
+  __term_sessions.delete(h);
+  if (fd === 0 && typeof process !== "undefined" && process.stdin
+      && process.stdin.setRawMode) {
+    try { process.stdin.setRawMode(false); } catch (e) { return 6; }
+  }
+  return 0;
+}
+function __ocaml_int_env(name, dflt) {
+  const v = (typeof process !== "undefined" && process.env)
+    ? process.env[name] : undefined;
+  if (v === undefined) return dflt;
+  const m = /^([+-]?)(0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|[0-9][0-9_]*)$/
+    .exec(v);
+  if (!m) return dflt;
+  const n = Number(m[2].replace(/_/g, ""));
+  if (!isFinite(n)) return dflt;
+  return m[1] === "-" ? -n : n;
+}
+function __term_winsize(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  const fd = __term_fd(h);
+  if (fd < 0) return 2;
+  if (!__isatty(fd)) return 8;
+  __store(out, "u16", __ocaml_int_env("LINES", 24));
+  __store(out + 2, "u16", __ocaml_int_env("COLUMNS", 80));
+  return 0;
+}
+function __term_epoll_create(flags, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(Math.trunc(out), "u64", 0);
+  if ((Math.trunc(flags) & ~524288) !== 0) return 1;
+  const h = __next_handle++;
+  __epolls.set(h, new Map());
+  __store(Math.trunc(out), "u64", h);
+  return 0;
+}
+function __term_epoll_ctl(ep, op, target, events, data) {
+  ep = Math.trunc(ep);
+  op = Math.trunc(op);
+  target = Math.trunc(target);
+  events = Math.trunc(events);
+  if (op < 1 || op > 3) return 1;
+  if (op !== 2 && events === 0) return 1;
+  const tbl = __epolls.get(ep);
+  if (!tbl) return 2;
+  const fd = __term_fd(target);
+  if (fd < 0) return 2;
+  if (op === 1) {
+    if (tbl.has(target)) return 11;
+    tbl.set(target, { fd: fd, events: events, data: data });
+    return 0;
+  }
+  if (op === 3) {
+    if (!tbl.has(target)) return 3;
+    tbl.set(target, { fd: fd, events: events, data: data });
+    return 0;
+  }
+  if (!tbl.has(target)) return 3;
+  tbl.delete(target);
+  return 0;
+}
+function __select_fallback(rdFds, wrFds, timeoutMs) {
+  const fs = __node_fs();
+  const ready = function (fd) {
+    if (!fs) return false;
+    try {
+      const st = fs.fstatSync(fd);
+      return st.isFile() || st.isCharacterDevice() || st.isDirectory();
+    } catch (e) { return false; }
+  };
+  const r = new Set(), w = new Set();
+  rdFds.forEach(function (fd) { if (ready(fd)) r.add(fd); });
+  wrFds.forEach(function (fd) { if (ready(fd)) w.add(fd); });
+  if (r.size === 0 && w.size === 0 && timeoutMs !== 0) {
+    const sab = new SharedArrayBuffer(4);
+    const ia = new Int32Array(sab);
+    if (timeoutMs < 0) {
+      for (;;) Atomics.wait(ia, 0, 0, 3600000);
+    } else {
+      Atomics.wait(ia, 0, 0, timeoutMs);
+    }
+  }
+  return { r: r, w: w };
+}
+function __select_ready(rdFds, wrFds, timeoutMs) {
+  const cp = __node_cp();
+  if (!cp || !cp.spawnSync)
+    return __select_fallback(rdFds, wrFds, timeoutMs);
+  const uniq = Array.from(new Set(rdFds.concat(wrFds)));
+  const idx = new Map();
+  uniq.forEach(function (fd, i) { idx.set(fd, i + 3); });
+  const rd = rdFds.map(function (fd) { return idx.get(fd); });
+  const wr = wrFds.map(function (fd) { return idx.get(fd); });
+  const t = timeoutMs < 0 ? "None" : String(timeoutMs / 1000);
+  const script = "import select,sys\nr,w,x=select.select("
+    + JSON.stringify(rd) + "," + JSON.stringify(wr) + ",[]," + t
+    + ")\nsys.stdout.write(repr(r)+' '+repr(w))\n";
+  const opts = { stdio: ["ignore", "pipe", "ignore"].concat(uniq),
+                 encoding: "utf8" };
+  if (timeoutMs >= 0) opts.timeout = timeoutMs + 10000;
+  let res;
+  try { res = cp.spawnSync("python3", ["-c", script], opts); }
+  catch (e) { return { r: new Set(), w: new Set() }; }
+  if (res.error && res.error.code === "ENOENT")
+    return __select_fallback(rdFds, wrFds, timeoutMs);
+  if (res.error || res.status !== 0 || typeof res.stdout !== "string")
+    return { r: new Set(), w: new Set() };
+  const m = /^\[([0-9, ]*)\] \[([0-9, ]*)\]$/.exec(res.stdout.trim());
+  if (!m) return { r: new Set(), w: new Set() };
+  const parse = function (s) {
+    return new Set(s.split(",")
+      .map(function (x) { return x.trim(); })
+      .filter(function (x) { return x !== ""; })
+      .map(function (x) { return uniq[Number(x) - 3]; }));
+  };
+  return { r: parse(m[1]), w: parse(m[2]) };
+}
+function __term_epoll_wait(ep, outEvents, maxEvents, timeoutMs, outCount) {
+  ep = Math.trunc(ep);
+  outEvents = Math.trunc(outEvents);
+  maxEvents = Math.trunc(maxEvents);
+  timeoutMs = Math.trunc(timeoutMs);
+  if (outEvents === 0 || Math.trunc(outCount) === 0) return 1;
+  __store(Math.trunc(outCount), "u64", 0);
+  if (maxEvents <= 0) return 1;
+  const tbl = __epolls.get(ep);
+  if (!tbl) return 2;
+  const entries = Array.from(tbl.values());
+  const rd = entries.filter(function (e) { return (e.events & 1) !== 0; })
+    .map(function (e) { return e.fd; });
+  const wr = entries.filter(function (e) { return (e.events & 4) !== 0; })
+    .map(function (e) { return e.fd; });
+  const sel = __select_ready(rd, wr, timeoutMs);
+  const ready = [];
+  for (const e of entries) {
+    const got = ((e.events & 1) !== 0 && sel.r.has(e.fd) ? 1 : 0)
+      | ((e.events & 4) !== 0 && sel.w.has(e.fd) ? 4 : 0);
+    if (got !== 0) ready.push({ got: got, data: e.data });
+  }
+  const capped = ready.slice(0, maxEvents);
+  capped.forEach(function (r, i) {
+    const base = outEvents + 16 * i;
+    __store(base, "u32", r.got);
+    __store(base + 4, "u32", 0);
+    __store(base + 8, "u64", r.data);
+  });
+  __store(Math.trunc(outCount), "u64", capped.length);
+  return 0;
+}
+function __term_epoll_close(h) {
+  h = Math.trunc(h);
+  if (!__epolls.has(h)) return 2;
+  __epolls.delete(h);
+  return 0;
+}
+function __pidfd_proc(pf) {
+  pf = Math.trunc(pf);
+  if (!__pidfds.has(pf)) return null;
+  return __procs.get(__pidfds.get(pf)) || null;
+}
+function __pidfd_signal(pf, signum) {
+  const st = __pidfd_proc(pf);
+  if (!st) return 2;
+  try {
+    process.kill(st.pid, Math.trunc(signum));
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __pidfd_wait(pf, out) {
+  if (!__pidfd_proc(pf)) return 2;
+  return 6;
+}
+function __pidfd_try_wait(pf, ready, out) {
+  if (!__pidfd_proc(pf)) return 2;
+  return 6;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -12589,6 +13017,73 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__mfind_u32(%s, %s, %s)"
                 (arg 0) (arg 1) (arg 2))
+       | "sa_term_raw_enter" ->
+           assign
+             (Printf.sprintf "__term_raw_enter(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_term_raw_leave" ->
+           assign (Printf.sprintf "__term_raw_leave(%s)" (arg 0))
+       | "sa_term_winsize" ->
+           assign
+             (Printf.sprintf "__term_winsize(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_term_epoll_create" ->
+           assign
+             (Printf.sprintf "__term_epoll_create(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_term_epoll_ctl" ->
+           assign
+             (Printf.sprintf
+                "__term_epoll_ctl(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_term_epoll_wait" ->
+           assign
+             (Printf.sprintf
+                "__term_epoll_wait(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_term_epoll_close" ->
+           assign
+             (Printf.sprintf "__term_epoll_close(%s)" (arg 0))
+       | "sa_std_fd_dup_raw" ->
+           assign
+             (Printf.sprintf "__fd_dup_raw(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_fd_from_raw" ->
+           assign
+             (Printf.sprintf "__fd_from_raw(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_fd_into_raw" ->
+           assign
+             (Printf.sprintf "__fd_raw_common(%s, %s, true)"
+                (arg 0) (arg 1))
+       | "sa_std_fd_as_raw" ->
+           assign
+             (Printf.sprintf "__fd_raw_common(%s, %s, false)"
+                (arg 0) (arg 1))
+       | "sa_std_fd_close_raw" ->
+           assign (Printf.sprintf "__fd_close_raw(%s)" (arg 0))
+       | "sa_std_fd_is_terminal" ->
+           assign
+             (Printf.sprintf "__fd_is_terminal(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_fd_dup" ->
+           assign
+             (Printf.sprintf "__fd_dup(%s, %s)" (arg 0) (arg 1))
+       | "sa_std_pidfd_kill" ->
+           assign
+             (Printf.sprintf "__pidfd_signal(%s, 9)" (arg 0))
+       | "sa_std_pidfd_send_signal" ->
+           assign
+             (Printf.sprintf "__pidfd_signal(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_pidfd_wait" | "sa_std_pidfd_wait_raw" ->
+           assign
+             (Printf.sprintf "__pidfd_wait(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_pidfd_try_wait" | "sa_std_pidfd_try_wait_raw" ->
+           assign
+             (Printf.sprintf "__pidfd_try_wait(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -12618,7 +13113,8 @@ let call_js ctx dst func args =
                     sa_x509_*/sa_pem_decode/sa_rsa_*/sa_keyring_*/\
                     sa_growvec_*/sa_assert_eq_i64*/sa_esc_html/\
                     sa_deno_*/sa_b64dec*/sa_hexdec*/sa_chan_*/\
-                    sa_sync_*/sa_mfind_*, \
+                    sa_sync_*/sa_mfind_*/sa_term_*/sa_std_fd_*/\
+                    sa_std_pidfd_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 

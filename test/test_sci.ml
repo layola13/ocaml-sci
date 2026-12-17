@@ -7388,6 +7388,721 @@ let netx_src = "@const HOST = utf8:\"127.0.0.1\"\n@const RESP = utf8:\"hello\"\n
 let httpv2_src = "@const URL = utf8:\"http://127.0.0.1:9/x\"\n@const KEY = utf8:\"x-test\"\n@const VAL = utf8:\"bear\"\n@const BODY = utf8:\"hi\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new_v2(use_tls: u8, &ca_bundle_path: ptr, ca_bundle_path_len: u64, &out_client: ptr) -> u32\n@extern sa_http_client_req_new_v2(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32\n@extern sa_http_client_req_add_header_v2(req: ptr, &key: ptr, key_len: u64, &value: ptr, value_len: u64) -> u32\n@extern sa_http_client_req_set_body_v2(req: ptr, &body: ptr, body_len: u64) -> u32\n@extern sa_http_client_req_set_timeout_v2(req: ptr, timeout_ms: u32) -> u32\n@extern sa_http_client_req_set_max_response_bytes_v2(req: ptr, max_bytes: u64) -> u32\n@extern sa_http_client_req_send_v2(req: ptr, &out_resp: ptr) -> u32\n@extern sa_http_client_req_send_async_v2(req: ptr, &out_op: ptr) -> u32\n@extern sa_http_client_async_poll_v2(op: ptr, timeout_ms: u32, &out_ready: ptr) -> u32\n@extern sa_http_client_async_take_response_v2(op: ptr, &out_resp: ptr) -> u32\n@extern sa_http_client_async_cancel_v2(op: ptr) -> u32\n@extern sa_http_client_async_free_v2(op: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    rslot = alloc 8\n    oslot = alloc 8\n    ready = alloc 8\n    r = call @sa_http_client_new_v2(0, &KEY, 0, &cslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new_v2(client, 1, &URL, 20, &qslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    req = load qslot+0 as i64\n    r = call @sa_http_client_req_add_header_v2(req, &KEY, 6, &VAL, 4)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_set_body_v2(req, &BODY, 2)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_set_timeout_v2(req, 4000)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_set_max_response_bytes_v2(req, 0)\n    c = call @chk(r, 5)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_set_max_response_bytes_v2(req, 1024)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_send_v2(req, &rslot)\n    c = call @chk(r, 6)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_send_async_v2(req, &oslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    op = load oslot+0 as i64\n    r = call @sa_http_client_async_poll_v2(op, 0, &ready)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load ready+0 as u8\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_take_response_v2(op, &rslot)\n    c = call @chk(r, 6)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_cancel_v2(op)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_free_v2(op)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_free_v2(op)\n    c = call @chk(r, 5)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_new_v2(0, 1, &URL, 20, &qslot)\n    c = call @chk(r, 5)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    !rslot\n    !oslot\n    !ready\n    done = eq cnt, 16\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpclientvar_src = "@const PROFILE = utf8:\"{\\\"preset\\\":\\\"chrome\\\"}\"\n@const PROFILE_BAD = utf8:\"not json\"\n@const PROFILE_UNKNOWN = utf8:\"{\\\"bogus\\\":1}\"\n@const PROXY = utf8:\"http://127.0.0.1:18099\"\n@const PROXY_SOCKS = utf8:\"socks5://127.0.0.1:1080\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new_with_profile(use_tls: u8, &profile: ptr, profile_len: u64, &out_client: ptr) -> u32\n@extern sa_http_client_new_with_proxy(use_tls: u8, &proxy_url: ptr, proxy_url_len: u64, &out_client: ptr) -> u32\n@extern sa_http_client_new_with_profile_proxy(use_tls: u8, &profile: ptr, profile_len: u64, &proxy_url: ptr, proxy_url_len: u64, &out_client: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    r = call @sa_http_client_new_with_profile(0, &PROFILE, 19, &cslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_new_with_profile(0, &PROFILE_BAD, 8, &cslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_new_with_proxy(0, &PROXY, 22, &cslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_new_with_proxy(0, &PROXY_SOCKS, 23, &cslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_new_with_profile_proxy(0, &PROFILE, 19, &PROXY, 22, &cslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_new_with_profile_proxy(0, &PROFILE_BAD, 8, &PROXY, 22, &cslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_new_with_proxy(0, &PROXY, 0, &cslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    done = eq cnt, 7\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpws_src = "@const URL_BAD = utf8:\"ftp://127.0.0.1/x\"\n@const URL_CLOSED = utf8:\"ws://127.0.0.1:9/x\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_websocket_connect(client: ptr, &url: ptr, url_len: u64, &out_ws: ptr) -> u32\n@extern sa_http_websocket_read(ws: ptr, max_len: u64, &out_opcode: ptr, &out_ptr: ptr, &out_len: ptr) -> u32\n@extern sa_http_websocket_write(ws: ptr, opcode: u8, &data: ptr, data_len: u64) -> u32\n@extern sa_http_websocket_free(ws: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    wslot = alloc 8\n    oslot = alloc 8\n    pslot = alloc 8\n    lslot = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    client = load cslot+0 as i64\n    r = call @sa_http_client_websocket_connect(client, &URL_BAD, 17, &wslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_websocket_connect(client, &URL_CLOSED, 18, &wslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_websocket_connect(0, &URL_CLOSED, 18, &wslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_websocket_read(0, 4096, &oslot, &pslot, &lslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_websocket_write(0, 1, &OK_MSG, 3)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_websocket_free(0)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !wslot\n    !oslot\n    !pslot\n    !lslot\n    done = eq cnt, 6\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+let termfd_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const P = utf8:"/tmp/sa-js-termfd.txt"
+@const DATA = utf8:"hello"
+@extern sa_fs_file_open(&path: ptr, path_len: u64, flags: u32) -> i64
+@extern sa_fs_file_write(file: u64, &buf: ptr, len: u64) -> i32
+@extern sa_fs_file_read(file: u64, &buf: ptr, cap: u64) -> i32
+@extern sa_fs_file_seek(file: u64, whence: u32, offset: i64) -> i32
+@extern sa_fs_file_close(file: u64) -> i32
+@extern sa_std_fd_dup_raw(fd: i32, &out_handle: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i32, &out_handle: ptr) -> i32
+@extern sa_std_fd_into_raw(handle: u64, &out_fd: ptr) -> i32
+@extern sa_std_fd_as_raw(handle: u64, &out_fd: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i32) -> i32
+@extern sa_std_fd_is_terminal(handle: u64, &out_is_terminal: ptr) -> i32
+@extern sa_std_fd_dup(handle: u64, &out_handle: ptr) -> i32
+@extern sa_term_raw_enter(handle: u64, &out_session: ptr) -> i32
+@extern sa_term_raw_leave(session: u64) -> i32
+@extern sa_term_winsize(handle: u64, &out_size: ptr) -> i32
+@extern sa_term_epoll_create(flags: u32, &out_handle: ptr) -> i32
+@extern sa_term_epoll_ctl(epoll: u64, op: u32, target: u64, events: u32, data: u64) -> i32
+@extern sa_term_epoll_wait(epoll: u64, &events: ptr, max_events: u64, timeout_ms: i32, &out_count: ptr) -> i32
+@extern sa_term_epoll_close(epoll: u64) -> i32
+@extern sa_std_pidfd_kill(handle: u64) -> i32
+@extern sa_std_pidfd_send_signal(handle: u64, signum: i32) -> i32
+@extern sa_std_pidfd_wait(handle: u64, &out_status: ptr) -> i32
+@extern sa_std_pidfd_wait_raw(handle: u64, &out_status: ptr) -> i32
+@extern sa_std_pidfd_try_wait(handle: u64, &out_ready: ptr, &out_status: ptr) -> i32
+@extern sa_std_pidfd_try_wait_raw(handle: u64, &out_ready: ptr, &out_status: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 64
+    evbuf = alloc 32
+    np = 0 as ptr
+    h = call @sa_fs_file_open(&P, 21, 15)
+    c = call @chk(h, 1000000)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_write(h, &DATA, 5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_seek(h, 0, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_is_terminal(h, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_is_terminal(424242, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_std_fd_dup(h, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    nh = load slot+0 as u64
+    c = call @chk(nh, 1000001)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read(nh, &buf, 5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load buf+0 as u8
+    c = call @chk(v, 104)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+4 as u8
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_fs_file_read(h, &buf, 5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load buf+0 as u8
+    c = call @chk(v, 104)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_fs_file_seek(h, 0, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read(h, &buf, 5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load buf+0 as u8
+    c = call @chk(v, 104)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, -777 as i64
+    st = call @sa_std_fd_as_raw(h, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    rawfd = load slot+0 as i32
+    c2 = gt rawfd, -1
+    c = call @chk(c2, 1)
+    cnt = add cnt, c
+    !c
+    !c2
+    c2 = lt rawfd, 100000
+    c = call @chk(c2, 1)
+    cnt = add cnt, c
+    !c
+    !c2
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_as_raw(424242, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_std_fd_into_raw(nh, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    raw2 = load slot+0 as i32
+    c2 = gt raw2, -1
+    c = call @chk(c2, 1)
+    cnt = add cnt, c
+    !c
+    !c2
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_dup(nh, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_std_fd_as_raw(nh, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_fd_close_raw(raw2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_fd_close_raw(-1)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_fd_close_raw(999999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_fd_from_raw(rawfd, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    fh = load slot+0 as u64
+    c = call @chk(fh, 1000002)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_seek(h, 0, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read(fh, &buf, 5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load buf+0 as u8
+    c = call @chk(v, 104)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_from_raw(-3, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_dup_raw(-1, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_dup_raw(999999, &slot)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_std_fd_dup_raw(1, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    dh = load slot+0 as u64
+    c = call @chk(dh, 1000003)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_fd_is_terminal(dh, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c2 = eq v, 0
+    c3 = eq v, 1
+    s2 = add c2, c3
+    c = call @chk(s2, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !c2
+    !c3
+    !s2
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_dup(424242, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_into_raw(424242, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    ep = load slot+0 as u64
+    c = call @chk(ep, 100000)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(524288, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    ep2 = load slot+0 as u64
+    c = call @chk(ep2, 100001)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_term_epoll_create(1, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_create(0, &np)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_term_epoll_create(-1, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_ctl(ep, 1, h, 5, 4242)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep, 1, h, 5, 4242)
+    c = call @chk(st, 11)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep, 3, h, 1, 777)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep, 3, 1, 1, 55)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep, 2, 1, 0, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep, 0, h, 1, 0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep, 4, h, 1, 0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep, 1, 2, 0, 0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(424242, 1, h, 1, 0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep, 1, 424242, 1, 0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 777 as i64
+    st = call @sa_term_epoll_wait(ep, &evbuf, 4, 0, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load evbuf+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load evbuf+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load evbuf+8 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_ctl(ep, 3, h, 5, 4242)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_wait(ep, &evbuf, 4, 0, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load evbuf+0 as u32
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load evbuf+8 as i64
+    c = call @chk(v, 4242)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot2+0, 777 as i64
+    st = call @sa_term_epoll_wait(ep, &evbuf, 0, 0, &slot2)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot2+0, 777 as i64
+    st = call @sa_term_epoll_wait(424242, &evbuf, 4, 0, &slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_wait(ep, &np, 4, 0, &slot2)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_wait(ep, &evbuf, 4, 0, &np)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_wait(ep2, &evbuf, 4, 0, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_wait(ep2, &evbuf, 4, 30, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_ctl(ep2, 1, h, 2, 99)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_wait(ep2, &evbuf, 4, 0, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_ctl(ep2, 2, h, 0, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep2, 2, h, 0, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep2, 1, h, 5, 111)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep2, 1, 2, 4, 222)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_wait(ep2, &evbuf, 1, 0, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load evbuf+0 as u32
+    c2 = ne v, 0
+    c = call @chk(c2, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !c2
+    st = call @sa_term_epoll_ctl(ep2, 2, h, 0, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep2, 2, 2, 0, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_close(ep)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_close(ep)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(ep, 1, h, 1, 0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 777 as i64
+    st = call @sa_term_epoll_wait(ep, &evbuf, 4, 0, &slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_close(ep2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_term_raw_enter(h, &slot)
+    c = call @chk(st, 8)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    st = call @sa_term_raw_enter(424242, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_raw_enter(1, &np)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_raw_leave(424242)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_raw_leave(ep)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_term_winsize(h, &slot)
+    c = call @chk(st, 8)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    st = call @sa_term_winsize(424242, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_winsize(1, &np)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_term_winsize(2, &slot)
+    c2 = eq st, 0
+    c3 = eq st, 8
+    s2 = add c2, c3
+    c = call @chk(s2, 1)
+    cnt = add cnt, c
+    !c
+    !c2
+    !c3
+    !s2
+    v = load slot+0 as i64
+    c2 = ne v, 777
+    c = call @chk(c2, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !c2
+    st = call @sa_std_pidfd_kill(424242)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_pidfd_kill(1000000)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_pidfd_send_signal(424242, 9)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_pidfd_send_signal(0, 0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_pidfd_wait(424242, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    st = call @sa_std_pidfd_wait_raw(424242, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_pidfd_try_wait(424242, &slot2, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_pidfd_try_wait_raw(424242, &slot2, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_fs_file_close(dh)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !slot
+    !slot2
+    !buf
+    !evbuf
+    !np
+    !st
+    !h
+    !nh
+    !fh
+    !dh
+    !rawfd
+    !raw2
+    !ep
+    !ep2
+    ok = eq cnt, 137
+    !cnt
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let httpasync_src = "@const URL = utf8:\"http://127.0.0.1:9/x\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_req_new(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32\n@extern sa_http_client_req_send_async(req: ptr, &out_op: ptr) -> u32\n@extern sa_http_client_async_poll(op: ptr, &out_ready: ptr) -> u32\n@extern sa_http_client_async_take_response(op: ptr, &out_resp: ptr) -> u32\n@extern sa_http_client_async_free(op: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    oslot = alloc 8\n    rslot = alloc 8\n    ready = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new(client, 1, &URL, 20, &qslot)\n    req = load qslot+0 as i64\n    r = call @sa_http_client_req_send_async(req, &oslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    op = load oslot+0 as i64\n    big = gt op, 0\n    c = call @chk(big, 1)\n    cnt = add cnt, c\n    !c\n    !big\n    r = call @sa_http_client_async_poll(op, &ready)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load ready+0 as u8\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_take_response(op, &rslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_free(op)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_async_poll(op, &ready)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_send_async(0, &oslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    !oslot\n    !rslot\n    !ready\n    done = eq cnt, 8\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpjoined_src = "@const TARGET = utf8:\"http://127.0.0.1:18099/v1\"\n@const PATH = utf8:\"v1/chat\"\n@const KEY = utf8:\"sk-test\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32\n@extern sa_http_client_req_new_joined(client: ptr, method: u8, &target: ptr, target_len: u64, &path: ptr, path_len: u64, preserve_base_path: u8, &out_req: ptr) -> u32\n@extern sa_http_client_req_add_openai_auth(req: ptr, &key: ptr, key_len: u64) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    cslot = alloc 8\n    qslot = alloc 8\n    r = call @sa_http_client_new(0, &cslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    client = load cslot+0 as i64\n    r = call @sa_http_client_req_new_joined(client, 1, &TARGET, 25, &PATH, 7, 1, &qslot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    req = load qslot+0 as i64\n    big = gt req, 0\n    c = call @chk(big, 1)\n    cnt = add cnt, c\n    !c\n    !big\n    r = call @sa_http_client_req_add_openai_auth(req, &KEY, 7)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_add_openai_auth(req, &KEY, 0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_new_joined(0, 1, &TARGET, 25, &PATH, 7, 0, &qslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_req_add_openai_auth(0, &KEY, 7)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !cslot\n    !qslot\n    done = eq cnt, 7\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let httpfetch_src = "@const URL_BAD = utf8:\"ftp://127.0.0.1/x\"\n@const URL_CLOSED = utf8:\"http://127.0.0.1:9/x\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_http_fetch_bytes(&url: ptr, url_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_http_client_resp_header_count(resp: ptr) -> u64\n@extern sa_http_client_resp_header_at(resp: ptr, index: u64, &out_name: ptr, &out_name_len: ptr, &out_val: ptr, &out_val_len: ptr) -> u32\n@extern sa_http_client_resp_body_slice(resp: ptr, &out_body: ptr, &out_len: ptr) -> u32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    buf = alloc 256\n    olen = alloc 8\n    nslot = alloc 8\n    nlslot = alloc 8\n    vslot = alloc 8\n    vlslot = alloc 8\n    r = call @sa_http_fetch_bytes(&URL_BAD, 17, &buf, 256, &olen)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_fetch_bytes(&URL_CLOSED, 19, &buf, 256, &olen)\n    c = call @chk(r, 6)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    n = call @sa_http_client_resp_header_count(0)\n    c = call @chk(n, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_resp_header_at(0, 0, &nslot, &nlslot, &vslot, &vlslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    r = call @sa_http_client_resp_body_slice(0, &nslot, &nlslot)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !buf\n    !olen\n    !nslot\n    !nlslot\n    !vslot\n    !vlslot\n    done = eq cnt, 6\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
@@ -39399,6 +40114,14 @@ L_N:\n\
            incl. null/negative-length quirks; exact *)
         ("sync", sync_src);
         ("mfind", mfind_src);
+        (* term/fd/pidfd: epoll ctl/wait over a regular file
+           (real select both sides), winsize/raw_enter off-tty
+           8s, fd dup/from_raw/into_raw/as_raw/close_raw/
+           is_terminal with shared-offset reads, pidfd unknown
+           handles 2; std-stream tty-ness is shape-checked
+           ({0,8} / {0,1}) since the harness may run on a tty,
+           everything else exact *)
+        ("termfd", termfd_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
