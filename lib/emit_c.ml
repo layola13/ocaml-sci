@@ -674,7 +674,39 @@ let core_externs =
     "sa_env_xdg_data_home_dir";
     "sa_env_xdg_state_home_dir";
     "sa_host_is_bun";
-    "ui_username" ]
+    "ui_username";
+    (* F-class io+time_rest whole-family expansion (muse 61117
+       order 6): the 15 io + 10 time_rest names mirrored from
+       lib/interp.ml, plus sa_std_last_error (the finish_std
+       state the sleep/utc_now/time-buffer arms write);
+       buffer handles from the shared sa_fmt table (next_fmt
+       base 1) *)
+    "sa_io_stdin";
+    "sa_io_stdout";
+    "sa_io_stderr";
+    "sa_io_write";
+    "sa_io_write_all";
+    "sa_io_read";
+    "sa_io_read_exact";
+    "sa_io_read_line";
+    "sa_io_buffer_data";
+    "sa_io_buffer_len";
+    "sa_io_buffer_free";
+    "sa_io_close";
+    "sa_io_flush";
+    "sa_io_writev_all";
+    "sa_io_writev_pairs";
+    "sa_time_instant_ns";
+    "sa_time_unix_s";
+    "sa_time_unix_ms";
+    "sa_time_unix_ns";
+    "sa_time_sleep_ns";
+    "sa_time_sleep_ms";
+    "sa_time_utc_now";
+    "sa_time_buffer_data";
+    "sa_time_buffer_len";
+    "sa_time_buffer_free";
+    "sa_std_last_error" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -1108,6 +1140,37 @@ let env_externs =
     "sa_host_is_bun";
     "ui_username" ]
 
+(* F-class io+time_rest names whose core definition needs the
+   sa_cx_io_*/sa_cx_time_* helper block (plus the sa_fmt
+   table) *)
+let io_time_externs =
+  [ "sa_io_stdin";
+    "sa_io_stdout";
+    "sa_io_stderr";
+    "sa_io_write";
+    "sa_io_write_all";
+    "sa_io_read";
+    "sa_io_read_exact";
+    "sa_io_read_line";
+    "sa_io_buffer_data";
+    "sa_io_buffer_len";
+    "sa_io_buffer_free";
+    "sa_io_close";
+    "sa_io_flush";
+    "sa_io_writev_all";
+    "sa_io_writev_pairs";
+    "sa_time_instant_ns";
+    "sa_time_unix_s";
+    "sa_time_unix_ms";
+    "sa_time_unix_ns";
+    "sa_time_sleep_ns";
+    "sa_time_sleep_ms";
+    "sa_time_utc_now";
+    "sa_time_buffer_data";
+    "sa_time_buffer_len";
+    "sa_time_buffer_free";
+    "sa_std_last_error" ]
+
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
    libm calls).  The generated C carries a link-with--lm comment;
@@ -1161,6 +1224,10 @@ let libc_externs =
        same hijack class as above *)
     "getenv"; "fgets"; "strchr"; "strncmp"; "getlogin";
     "readlink"; "getcwd"; "chdir";
+    (* io+time_rest helper calls: POSIX read/write and
+       clock_gettime/nanosleep (guarded includes); same
+       hijack class as above *)
+    "read"; "write"; "clock_gettime"; "nanosleep";
     (* libm names: the generated C calls sqrt/log for the
        sa_math_hypot/log2 core mirrors and forwards sa_math_* to
        the rest, so a declared extern of the same name must resolve
@@ -7963,6 +8030,9 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
   in
   let env_present =
     List.exists (fun s -> List.mem s.fname env_externs) externs
+  in
+  let io_time_present =
+    List.exists (fun s -> List.mem s.fname io_time_externs) externs
   in
   if multipart_present || toml_present || yaml_present
      || compress_present || cookie_present || crypto_present
@@ -22054,6 +22124,254 @@ static SA_UNUSED int32_t sa_cx_ui_username(uint64_t h, void *buf, int64_t cap,
   return 0;
 }
 |};
+  if io_time_present then emit {|
+/* F-class io+time_rest whole-family core helpers (muse 61117
+   order 6): the 15 sa_io_* and 10 sa_time_* rest names plus
+   sa_std_last_error, mirrored from lib/interp.ml.  Handles
+   1/2/3 are stdin/stdout/stderr; writes to 2 go to fd 1 and
+   3 to fd 2 (the interpreter stdout_cb/stderr_cb capture),
+   handle 1 writes fd 1 for sa_io_write/write_all but is
+   silently dropped by the writev arms, exactly as the
+   interpreter.  Buffer handles come from the shared sa_fmt
+   table (next_fmt base 1); io buffer_free always returns 0
+   while time buffer_free returns 2 on a miss.  The
+   sleep/utc_now/time-buffer arms write the std last-error
+   state (interpreter finish_std) that sa_std_last_error
+   reads.  No dependency beyond libc; POSIX read/write/
+   clock_gettime/nanosleep are self-declared for strict
+   C99, with a time()/clock() fallback off POSIX. */
+#if defined(_WIN32)
+#include <io.h>
+#define SA_CX_IO_READ(fd, buf, n) _read(fd, buf, (unsigned)(n))
+#define SA_CX_IO_WRITE(fd, buf, n) _write(fd, buf, (unsigned)(n))
+#elif defined(__has_include)
+# if __has_include(<unistd.h>)
+#  include <unistd.h>
+#  define SA_CX_IO_READ(fd, buf, n) read(fd, buf, (size_t)(n))
+#  define SA_CX_IO_WRITE(fd, buf, n) write(fd, buf, (size_t)(n))
+# endif
+#endif
+#ifndef SA_CX_IO_READ
+#define SA_CX_IO_READ(fd, buf, n) (-1)
+#define SA_CX_IO_WRITE(fd, buf, n) (-1)
+#endif
+#if defined(__has_include)
+# if __has_include(<time.h>)
+#  include <time.h>
+# endif
+#endif
+#if defined(CLOCK_MONOTONIC) && defined(CLOCK_REALTIME)
+#define SA_CX_HAVE_CLOCK 1
+struct timespec;
+int clock_gettime(int, struct timespec *);
+int nanosleep(const struct timespec *, struct timespec *);
+#else
+#define SA_CX_HAVE_CLOCK 0
+#endif
+static int64_t sa_cx_std_last_error SA_UNUSED;
+static SA_UNUSED int32_t sa_cx_finish_std(int32_t code) {
+  sa_cx_std_last_error = code;
+  return code;
+}
+static SA_UNUSED int64_t sa_cx_io_i63(int64_t v) {
+  /* interpreter Int64.to_int on 63-bit int: keep low 63 bits,
+     sign-extended (same truncation as the env/string arms) */
+  return (int64_t)((uint64_t)v << 1) >> 1;
+}
+static SA_UNUSED void sa_cx_io_write_fd(int fd, const void *p,
+                                        int64_t len) {
+  const unsigned char *b = (const unsigned char *)p;
+  while (len > 0) {
+    long n = (long)SA_CX_IO_WRITE(fd, b, len > 1073741824LL
+                                             ? 1073741824LL
+                                             : len);
+    if (n <= 0) return;
+    b += n;
+    len -= n;
+  }
+}
+static SA_UNUSED int32_t sa_cx_io_write(int64_t h, void *p,
+                                        int64_t len, void *out_len,
+                                        int all) {
+  int64_t blen = sa_cx_io_i63(len);
+  if (h < 1 || h > 3) return 2;
+  if (blen > 0 && p) sa_cx_io_write_fd(h == 3 ? 2 : 1, p, blen);
+  if (!all && out_len) *(uint64_t *)out_len = (uint64_t)blen;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_io_read(int64_t h, void *buf,
+                                       int64_t cap, void *out_len) {
+  int64_t c = sa_cx_io_i63(cap);
+  long n = 0;
+  if (h != 1) return 2;
+  if (c > 0 && buf) {
+    n = (long)SA_CX_IO_READ(0, buf, c > 1073741824LL ? 1073741824LL : c);
+    if (n < 0) n = 0;
+  }
+  if (out_len) *(uint64_t *)out_len = (uint64_t)n;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_io_read_exact(int64_t h, void *buf,
+                                             int64_t len) {
+  int64_t want = sa_cx_io_i63(len);
+  int64_t got = 0;
+  if (h != 1) return 2;
+  if (want <= 0) return 0;
+  if (!buf) return 6;
+  while (got < want) {
+    int64_t chunk = want - got;
+    long n = (long)SA_CX_IO_READ(
+        0, (unsigned char *)buf + got,
+        chunk > 1073741824LL ? 1073741824LL : chunk);
+    if (n <= 0) return 6;
+    got += n;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_io_read_line(int64_t h, int64_t maxb,
+                                            void *out_handle) {
+  int64_t cap = sa_cx_io_i63(maxb);
+  uint64_t len = 0, alloc = 256;
+  char *buf;
+  uint64_t handle;
+  if (h != 1) return 2;
+  buf = malloc((size_t)alloc);
+  while ((int64_t)len < cap) {
+    char ch;
+    long n = (long)SA_CX_IO_READ(0, &ch, 1);
+    if (n <= 0) break;
+    if (len == alloc) {
+      alloc *= 2;
+      buf = realloc(buf, (size_t)alloc);
+    }
+    buf[len++] = ch;
+    if (ch == '\n') break;
+  }
+  handle = sa_fmt_new(buf, len);
+  free(buf);
+  if (out_handle) *(uint64_t *)out_handle = handle;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_io_writev_all(int64_t h, void *iov,
+                                             int64_t count,
+                                             int64_t stride) {
+  int64_t cnt = sa_cx_io_i63(count);
+  int64_t str = sa_cx_io_i63(stride);
+  if (h < 1 || h > 3 || str < 16) return 2;
+  if (h == 1) return 0;
+  for (int64_t i = 0; i < cnt; i++) {
+    const unsigned char *e =
+        (const unsigned char *)iov + (uint64_t)(i * str);
+    void *p;
+    uint64_t len;
+    memcpy(&p, e, sizeof p);
+    memcpy(&len, e + 8, sizeof len);
+    if ((int64_t)len > 0 && p)
+      sa_cx_io_write_fd(h == 3 ? 2 : 1, p, sa_cx_io_i63((int64_t)len));
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_io_writev_pairs(int64_t h, void *base,
+                                               int64_t base_len,
+                                               void *pairs,
+                                               int64_t count) {
+  int64_t blen = sa_cx_io_i63(base_len);
+  int64_t cnt = sa_cx_io_i63(count);
+  if (h < 1 || h > 3) return 6;
+  if (h == 1 || blen <= 0 || !base) return 0;
+  for (int64_t i = 0; i < cnt; i++) {
+    const unsigned char *e =
+        (const unsigned char *)pairs + (uint64_t)(i * 16);
+    uint64_t lo64, hi64;
+    int64_t lo, hi;
+    memcpy(&lo64, e, sizeof lo64);
+    memcpy(&hi64, e + 8, sizeof hi64);
+    lo = sa_cx_io_i63((int64_t)lo64);
+    hi = sa_cx_io_i63((int64_t)hi64);
+    if (lo < 0) lo = 0;
+    if (hi > blen) hi = blen;
+    if (lo < hi)
+      sa_cx_io_write_fd(h == 3 ? 2 : 1,
+                        (const unsigned char *)base + lo, hi - lo);
+  }
+  return 0;
+}
+static SA_UNUSED int64_t sa_cx_time_now_ns(int mono) {
+#if SA_CX_HAVE_CLOCK
+  struct timespec ts;
+  if (clock_gettime(mono ? CLOCK_MONOTONIC : CLOCK_REALTIME, &ts) == 0)
+    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+#endif
+  (void)mono;
+  return (int64_t)time(0) * 1000000000LL;
+}
+static SA_UNUSED void sa_cx_time_sleep_ns(uint64_t ns) {
+#if SA_CX_HAVE_CLOCK
+  struct timespec req, rem;
+  req.tv_sec = (time_t)(ns / 1000000000ULL);
+  req.tv_nsec = (long)(ns % 1000000000ULL);
+  while (nanosleep(&req, &rem) != 0) req = rem;
+#else
+  (void)ns;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_time_sleep_ms(uint64_t ms) {
+  if (ms > 18446744073709ULL) return sa_cx_finish_std(1);
+  sa_cx_time_sleep_ns(ms * 1000000ULL);
+  return sa_cx_finish_std(0);
+}
+static SA_UNUSED int64_t sa_cx_time_div_floor(int64_t a, int64_t b) {
+  int64_t q = a / b;
+  if ((a % b != 0) && ((a < 0) != (b < 0))) q--;
+  return q;
+}
+static SA_UNUSED int32_t sa_cx_time_utc_now(void *out) {
+  int64_t now_ns, now_ms, days, day_ms, z, era, doe, yoe, y, doy, mp;
+  int64_t day, month, year, hour, minute, second, milli;
+  unsigned char *o = (unsigned char *)out;
+  if (!out) return sa_cx_finish_std(1);
+  now_ns = sa_cx_time_now_ns(0);
+  now_ms = sa_cx_time_div_floor(now_ns, 1000000LL);
+  days = sa_cx_time_div_floor(now_ms, 86400000LL);
+  day_ms = now_ms - days * 86400000LL;
+  z = days + 719468;
+  era = sa_cx_time_div_floor(z, 146097);
+  doe = z - era * 146097;
+  yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  y = yoe + era * 400;
+  doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  mp = (5 * doy + 2) / 153;
+  day = doy - (153 * mp + 2) / 5 + 1;
+  month = mp < 10 ? mp + 3 : mp - 9;
+  year = month <= 2 ? y + 1 : y;
+  hour = day_ms / 3600000;
+  minute = (day_ms % 3600000) / 60000;
+  second = (day_ms % 60000) / 1000;
+  milli = day_ms % 1000;
+  memcpy(o, &now_ms, 8);
+  memcpy(o + 8, &now_ns, 8);
+  {
+    uint16_t y16 = (uint16_t)year;
+    uint16_t m16 = (uint16_t)milli;
+    memcpy(o + 16, &y16, 2);
+    memcpy(o + 24, &m16, 2);
+  }
+  o[18] = (unsigned char)month;
+  o[19] = (unsigned char)day;
+  o[20] = (unsigned char)hour;
+  o[21] = (unsigned char)minute;
+  o[22] = (unsigned char)second;
+  o[23] = 0;
+  return sa_cx_finish_std(0);
+}
+static SA_UNUSED int32_t sa_cx_time_buffer_free(uint64_t h) {
+  if (sa_fmt_valid(h)) {
+    sa_fmt_free(h);
+    return sa_cx_finish_std(0);
+  }
+  return sa_cx_finish_std(2);
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -24015,6 +24333,81 @@ static SA_UNUSED int32_t sa_cx_ui_username(uint64_t h, void *buf, int64_t cap,
                 (p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
       | "sa_host_is_bun" when n >= 0 ->
           Some ([], "0")
+      (* F-class io+time_rest expansion (muse 61117 order 6) *)
+      | "sa_io_stdin" when n >= 0 -> Some ([], "1")
+      | "sa_io_stdout" when n >= 0 -> Some ([], "2")
+      | "sa_io_stderr" when n >= 0 -> Some ([], "3")
+      | "sa_io_write" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_io_write(%s, %s, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_io_write_all" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_io_write(%s, %s, %s, (void *)0, 1)"
+                (int_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_io_read" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_io_read(%s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
+      | "sa_io_read_exact" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_io_read_exact(%s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_io_read_line" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_io_read_line(%s, %s, %s)"
+                (int_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_io_buffer_data" | "sa_time_buffer_data" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_fmt_data((uint64_t)%s)" (p 0))
+      | "sa_io_buffer_len" | "sa_time_buffer_len" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_fmt_len((uint64_t)%s)" (p 0))
+      | "sa_io_buffer_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_fmt_free((uint64_t)%s)" (p 0))
+      | "sa_time_buffer_free" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_time_buffer_free((uint64_t)%s)" (p 0))
+      | "sa_io_close" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "((%s) >= 1 && (%s) <= 3 ? 0 : 2)"
+                (int_p 0) (int_p 0) )
+      | "sa_io_flush" when n >= 0 -> Some ([], "0")
+      | "sa_io_writev_all" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_io_writev_all(%s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (int_p 3) )
+      | "sa_io_writev_pairs" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_io_writev_pairs(%s, %s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (int_p 4) )
+      | "sa_time_instant_ns" when n >= 0 ->
+          Some ([], "sa_cx_time_now_ns(1)")
+      | "sa_time_unix_s" when n >= 0 ->
+          Some ([], "(sa_cx_time_now_ns(0) / 1000000000LL)")
+      | "sa_time_unix_ms" when n >= 0 ->
+          Some ([], "(sa_cx_time_now_ns(0) / 1000000LL)")
+      | "sa_time_unix_ns" when n >= 0 ->
+          Some ([], "sa_cx_time_now_ns(0)")
+      | "sa_time_sleep_ns" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "(sa_cx_time_sleep_ns((uint64_t)%s), sa_cx_finish_std(0))"
+                (p 0) )
+      | "sa_time_sleep_ms" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_time_sleep_ms((uint64_t)%s)" (p 0))
+      | "sa_time_utc_now" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_time_utc_now(%s)" (ptr_p 0))
+      | "sa_std_last_error" when n >= 0 ->
+          Some ([], "sa_cx_std_last_error")
       | _ -> None
     in
     match body with
@@ -24271,6 +24664,27 @@ static SA_UNUSED int32_t sa_cx_ui_username(uint64_t h, void *buf, int64_t cap,
            "sa_cx_npm_parallelism"; "sa_cx_env_user_ent";
            "sa_cx_env_users"; "sa_cx_env_users_n";
            "sa_cx_os_user_info"; "sa_cx_ui_username" ]
+       else [])
+    @ (if io_time_present then
+         [ "SA_CX_IO_READ";
+           "SA_CX_IO_WRITE";
+           "SA_CX_HAVE_CLOCK";
+           "sa_cx_std_last_error";
+           "sa_cx_finish_std";
+           "sa_cx_io_i63";
+           "sa_cx_io_write_fd";
+           "sa_cx_io_write";
+           "sa_cx_io_read";
+           "sa_cx_io_read_exact";
+           "sa_cx_io_read_line";
+           "sa_cx_io_writev_all";
+           "sa_cx_io_writev_pairs";
+           "sa_cx_time_now_ns";
+           "sa_cx_time_sleep_ns";
+           "sa_cx_time_sleep_ms";
+           "sa_cx_time_div_floor";
+           "sa_cx_time_utc_now";
+           "sa_cx_time_buffer_free" ]
        else [])
     @ (if string_present then
          [ "sa_cx_st_bbuf";
