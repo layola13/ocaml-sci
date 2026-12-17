@@ -22817,7 +22817,7 @@ let test_emit_c () =
   let dir = Filename.temp_file "ocaml_sci_c_" "" in
   Sys.remove dir;
   Unix.mkdir dir 0o755;
-  let run_case name src want_code want_out =
+  let run_case ?rt name src want_code want_out =
     (try
        let m = Compile.load_source ~filename:"<c-test>" src in
        ignore (Compile.verify m);
@@ -22826,10 +22826,20 @@ let test_emit_c () =
        let oc = open_out cpath in
        output_string oc (Emit_c.emit_c m);
        close_out oc;
+       let rtpath =
+         match rt with
+         | None -> ""
+         | Some rt_src ->
+             let p = Filename.concat dir (name ^ "_rt.c") in
+             let oc = open_out p in
+             output_string oc rt_src;
+             close_out oc;
+             " " ^ Filename.quote p
+       in
        let build =
          Sys.command
-           (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.err"
-              (Filename.quote bpath) (Filename.quote cpath)
+           (Printf.sprintf "cc -std=c99 -O1 -o %s %s%s -lm 2>%s.err"
+              (Filename.quote bpath) (Filename.quote cpath) rtpath
               (Filename.quote cpath))
        in
        if build <> 0 then
@@ -22907,6 +22917,83 @@ let test_emit_c () =
     (prelude
      ^ "@main() -> i32:\nL_E:\n    x = 1.5 as f64\n    y = fadd x, x\n\
         \    ok = fcmp_eq y, 3.0\n    !x\n    !y\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* extern runtime linking: non-builtin externs get weak stub
+     definitions, so generated C links standalone and a real runtime
+     strong symbol overrides the stub at link time *)
+  run_case ~rt:"#include <stdint.h>\nint64_t ext_add(int64_t a, int64_t b) { return a + b; }\n"
+    "extern_override"
+    (prelude
+     ^ "@extern ext_add(a: i64, b: i64) -> i64\n\
+        @main() -> i32:\nL_E:\n    r = call @ext_add(20, 22)\n\
+        \    ok = eq r, 42\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "extern_weak_stub"
+    (prelude
+     ^ "@extern sa_std_missing_thing(x: i64) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_std_missing_thing(7)\n\
+        \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "extern_variadic_stub"
+    (prelude
+     ^ "@extern sa_std_missing_variadic(&fmt: ptr, ...) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_std_missing_variadic(&OK_MSG, 1, 2)\n\
+        \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "extern_fallible_stub"
+    ("@extern sa_std_missing_fallible() -> i64!\n\
+      @main() -> i32!:\nL_E:\n    r = call @sa_std_missing_fallible()\n\
+      \    v = ? r\n    return v\n")
+    1 "";
+  (* core extern surface implemented inline, differential against the
+     interpreter: sa_std_println, sa_modstate_*, sa_fmt_* buffer trio *)
+  run_case "extern_core"
+    (prelude
+     ^ "@extern sa_std_println(&msg: ptr, len: u64) -> i32!\n\
+        @extern sa_modstate_set_u64(key: u64, value: u64) -> i32\n\
+        @extern sa_modstate_get_u64(key: u64) -> u64\n\
+        @extern sa_fmt_i64(v: i64, base: i64) -> u64\n\
+        @extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n\
+        @extern sa_fmt_buffer_len(buffer: u64) -> u64\n\
+        @extern sa_fmt_buffer_free(^buffer: u64) -> i32\n\
+        @const HI_MSG = utf8:\"hi\"\n\
+        @main() -> i32:\nL_E:\n    s = call @sa_std_println(&HI_MSG, 2)\n\
+        \    v = ? s\n    !s\n    !v\n\
+        \    rc = call @sa_modstate_set_u64(7, 42)\n    !rc\n\
+        \    g = call @sa_modstate_get_u64(7)\n\
+        \    ok1 = eq g, 42\n\
+        \    h = call @sa_fmt_i64(g, 10)\n    !g\n\
+        \    d = call @sa_fmt_buffer_data(h)\n\
+        \    n = call @sa_fmt_buffer_len(h)\n\
+        \    call @sa_print_bytes(d, n)\n    !d\n\
+        \    call @sa_std_println(&HI_MSG, 0)\n\
+        \    f = call @sa_fmt_buffer_free(h)\n    !f\n\
+        \    ok2 = eq n, 2\n    !n\n\
+        \    br ok1 -> L_A, L_N\n\
+        L_A:\n    !ok1\n    br ok2 -> L_Y, L_N2\n\
+        L_Y:\n    !ok2\n    return 0\n\
+        L_N:\n    !ok1\n    !ok2\n    return 1\n\
+        L_N2:\n    !ok2\n    return 1\n")
+    0 "hi\n42\n";
+  (* libc externs link against libc itself, no stub or conflicting decl *)
+  run_case "extern_libc"
+    (prelude
+     ^ "@extern malloc(n: u64) -> ptr\n\
+        @extern free(p: ptr) -> void\n\
+        @extern strlen(&s: ptr) -> u64\n\
+        @main() -> i32:\nL_E:\n    p = call @malloc(16)\n\
+        \    memset p, 97, 5\n    store p+5, 0 as i8\n\
+        \    n = call @strlen(p)\n\
+        \    call @free(p)\n    !p\n\
+        \    ok = eq n, 5\n    !n\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
