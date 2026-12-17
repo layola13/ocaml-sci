@@ -2968,9 +2968,11 @@ let rec emit_range ctx b uses segments targets lo hi =
    local in dispatch-free bodies, unused aux scratch) drop out of
    the declaration and the rest renumber; set-only locals rewrite
    local.set -> drop; get-only i32/i64 locals are the zero-init
-   constant, so local.get -> const 0.  Adjacency is in the decoded
-   instruction stream, so a pair split by end/else never rewrites;
-   unknown opcodes abort the whole pass for that body. *)
+   constant, so local.get -> const 0.  Unit 31 adds dead-code
+   elimination after unconditional terminators.  Adjacency is in
+   the decoded instruction stream, so a pair split by end/else
+   never rewrites; unknown opcodes abort the whole pass for that
+   body. *)
 let peephole_body (n_params : int) (s : string) : string =
   let n = String.length s in
   let get i = Char.code s.[i] in
@@ -3064,6 +3066,39 @@ let peephole_body (n_params : int) (s : string) : string =
       insts := (op, !operand, start, !i) :: !insts
     done;
     let insts = Array.of_list (List.rev !insts) in
+    (* unit 31 dead-code elimination: instructions after an
+       unconditional terminator (br/br_table/return/unreachable)
+       up to the else/end closing the construct at the
+       terminator's depth are unreachable -- mostly the default
+       return-value tail after explicit returns.  The closing
+       else/end stays; nested constructs inside the dead region
+       drop whole.  Filtering before local classification lets
+       locals referenced only from dead code drop out too. *)
+    let insts =
+      let depth = ref 0 in
+      let dead_depth = ref (-1) in
+      Array.of_list
+        (List.filter
+           (fun (op, _, _, _) ->
+              if !dead_depth >= 0 then
+                match op with
+                | 0x02 | 0x03 | 0x04 -> incr depth; false
+                | 0x0b when !depth = !dead_depth ->
+                    dead_depth := -1; decr depth; true
+                | 0x05 when !depth = !dead_depth ->
+                    dead_depth := -1; true
+                | 0x0b -> decr depth; false
+                | _ -> false
+              else begin
+                (match op with
+                 | 0x02 | 0x03 | 0x04 -> incr depth
+                 | 0x0b -> decr depth
+                 | 0x00 | 0x0c | 0x0e | 0x0f -> dead_depth := !depth
+                 | _ -> ());
+                true
+              end)
+           (Array.to_list insts))
+    in
     (* unit 28 local compaction: classify each extra local *)
     let n_extra = Array.length extra_tys in
     let gets = Array.make (n_params + n_extra) false in
