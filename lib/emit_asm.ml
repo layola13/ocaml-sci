@@ -1665,6 +1665,7 @@ let builtin_externs =
     "sa_string_index_of";
     "sa_string_index_of_fold";
     "sa_string_index_rel";
+    "sa_string_index_rel_nul";
     "sa_string_last_index_of";
     "sa_string_last_byte";
     "sa_string_index_byte";
@@ -30383,8 +30384,9 @@ e ".Lmp_fin_fail1:";
     e "    ret"
   end;
   (* ---- sa_str_* / sa_string_* family (mirrors interp semantics) ---- *)
+  let packed_index = needs_native_helper "sa_string_index_rel_nul" in
   let needs_string_helpers =
-    List.exists needs_native_helper
+    packed_index || List.exists needs_native_helper
        [ "sa_str_is_ascii"; "sa_str_eq_ignore_ascii_case";
          "sa_str_utf8_validate"; "sa_str_utf8_char_count";
          "sa_str_utf8_char_at"; "sa_str_utf8_char_at_byte";
@@ -30922,6 +30924,63 @@ e ".Lmp_fin_fail1:";
     e "    add rsp, 16";
     e "    ret"
   end;
+  if packed_index then begin
+    (* Use the same substring result for both the packed position and
+       the exclusive NUL scan endpoint. A miss scans the whole tail. *)
+    e "sa_string_index_rel_nul:";
+    e "    cmp r8, rsi";
+    e "    ja .Lirn_bad";
+    e "    test rsi, rsi";
+    e "    jz .Lirn_hay_ok";
+    e "    test rdi, rdi";
+    e "    jz .Lirn_bad";
+    e ".Lirn_hay_ok:";
+    e "    test rcx, rcx";
+    e "    jz .Lirn_empty";
+    e "    test rdx, rdx";
+    e "    jz .Lirn_bad";
+    e "    sub rsp, 40";
+    e "    mov [rsp], rdi";
+    e "    mov [rsp+8], rsi";
+    e "    mov [rsp+16], r8";
+    e "    mov [rsp+24], rcx";
+    e "    mov qword ptr [rsp+32], 0";
+    e "    call .Lsa_str_indexof";
+    e "    mov rsi, [rsp+8]";
+    e "    test rax, rax";
+    e "    js .Lirn_scan";
+    (* The public search contract derives its position from an i32 hit. *)
+    e "    cmp rax, 2147483647";
+    e "    ja .Lirn_unrepresentable";
+    e "    mov rcx, rax";
+    e "    sub rcx, [rsp+16]";
+    e "    inc rcx";
+    e "    mov [rsp+32], rcx";
+    (* A matched absolute index is at most hay_len - needle_len. *)
+    e "    mov rsi, rax";
+    e "    add rsi, [rsp+24]";
+    e ".Lirn_scan:";
+    e "    mov rdi, [rsp]";
+    e "    mov rdx, [rsp+16]";
+    e "    xor ecx, ecx";
+    e "    call .Lsa_str_find_byte";
+    e "    mov rcx, [rsp+32]";
+    e "    test rax, rax";
+    e "    js .Lirn_return";
+    e "    bts rcx, 32";
+    e ".Lirn_return:";
+    e "    mov rax, rcx";
+    e "    add rsp, 40";
+    e "    ret";
+    e ".Lirn_unrepresentable:";
+    e "    add rsp, 40";
+    e ".Lirn_bad:";
+    e "    xor eax, eax";
+    e "    ret";
+    e ".Lirn_empty:";
+    e "    mov eax, 1";
+    e "    ret"
+  end;
   if declared "sa_string_last_index_of" && not (defined "sa_string_last_index_of") then begin
     e "sa_string_last_index_of:";
     e "    sub rsp, 64";
@@ -31021,7 +31080,7 @@ e ".Lmp_fin_fail1:";
     e "    jmp .Lsa_str_find_byte"
   end;
   if byte_index then e "sa_string_index_byte:";
-  if byte_index || byte_range then begin
+  if byte_index || byte_range || packed_index then begin
     e ".Lsa_str_find_byte:";
     e "    and ecx, 255";
     e "    cmp rdx, rsi";

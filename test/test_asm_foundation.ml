@@ -1757,6 +1757,25 @@ entry:
   then failwith "the public boolean layout alone needs the checked caller buffer copy"
 
 
+let native_packed_string_region () =
+  let m = Flattener.parse_file "test/fixtures/native_packed_string_region/main.sa" in
+  ignore (Compile.verify m);
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  let rec at_scan = function
+    | "mov rsi, rax" :: "add rsi, [rsp+24]" :: ".Lirn_scan:" ::
+      "mov rdi, [rsp]" :: "mov rdx, [rsp+16]" :: "xor ecx, ecx" ::
+      "call .Lsa_str_find_byte" :: "mov rcx, [rsp+32]" ::
+      "test rax, rax" :: "js .Lirn_return" :: "bts rcx, 32" :: _ -> true
+    | _ :: rest -> at_scan rest
+    | [] -> false
+  in
+  if List.length (List.filter (String.equal "call sa_string_index_rel_nul") lines) <> 5
+     || not (at_scan lines && List.mem "call .Lsa_str_indexof" lines &&
+             List.mem ".Lsa_str_find_byte:" lines) ||
+        List.mem "sa_string_index_byte:" lines
+  then failwith "the packed search needs the same bounded match and NUL region"
+
+
 let native_read_byte_range () =
   let m = Flattener.parse_file "test/fixtures/native_read_byte_range/main.sa" in
   ignore (Compile.verify m);
@@ -2446,6 +2465,8 @@ let () =
         ("native-ipv6-fixed-ascii", native_ipv6_fixed_ascii)
     | [_; "native-read-byte-range"] ->
         ("native-read-byte-range", native_read_byte_range)
+    | [_; "native-packed-string-region"] ->
+        ("native-packed-string-region", native_packed_string_region)
     | [_; "native-fmt-uppercase-hex"] -> ("native-fmt-uppercase-hex", native_fmt_uppercase_hex)
     | [_; "native-record-copy"] -> ("native-record-copy", native_record_copy)
     | [_; "native-container-module"] -> ("native-container-module", native_container_module)

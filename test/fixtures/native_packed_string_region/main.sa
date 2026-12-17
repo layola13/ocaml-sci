@@ -1,0 +1,25 @@
+// An initialized local binary record, not an external string or path.
+@const RECORD = hex:\x61\x00\x42\x65\x74\x61\x00\x43\x61\x74
+@const LOWER = utf8:"beta"
+@const LAST = utf8:"Cat"
+
+@extern sa_string_index_rel_nul(hay_ptr: ptr, hay_len: u64, ndl_ptr: ptr, ndl_len: u64, from: u64, fold: bool) -> i64
+
+@main() -> i32:
+entry:
+    prefix = call @sa_string_index_rel_nul(&RECORD, 10, &LOWER, 4, 0, 1)
+    inside = call @sa_string_index_rel_nul(&RECORD, 10, &LOWER, 4, 2, 1)
+    strict_miss = call @sa_string_index_rel_nul(&RECORD, 10, &LOWER, 4, 2, 0)
+    empty = call @sa_string_index_rel_nul(&RECORD, 10, &LOWER, 0, 0, 0)
+    final_word = call @sa_string_index_rel_nul(&RECORD, 10, &LAST, 3, 7, 0)
+    ok_prefix = eq prefix, 4294967299
+    ok_inside = eq inside, 1
+    ok_miss = eq strict_miss, 4294967296
+    ok_empty = eq empty, 1
+    ok_last = eq final_word, 1
+    first_two = and ok_prefix, ok_inside
+    next_two = and ok_miss, ok_empty
+    fourth = and first_two, next_two
+    complete = and fourth, ok_last
+    status = sub 1, complete
+    return status
