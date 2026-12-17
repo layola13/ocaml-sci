@@ -236,6 +236,19 @@ IS NULL / IS NOT NULL 为 v=NULL 情形（单元 16 口径不变），
 IS TRUE/FALSE 按 TRUE/FALSE 字面量 1/0（active=2 时
 IS TRUE 不命中）。缺值、? IS v、括号值、未知列、第三
 条件均 prepare/query/exec 报错 1 且 out 槽清零）、
+sqlite WHERE GLOB（单元 22，interp 与 ASM 同语义：
+col [NOT] GLOB pattern，pattern 为字面量或 ? 参数按
+书写顺序绑定；* 匹配任意字节串、? 匹配单字节、
+[abc]/[a-z]/[^abc] 字符类（] 在类首为字面成员、
+- 在两成员之间为范围、反向范围不命中），大小写
+敏感（与 LIKE 区别）；与第二条件 AND/OR 组合（两侧
+均可、双 GLOB 亦可），SELECT/UPDATE/DELETE 全支持。
+仅 text/blob 格与 pattern 按字节参与，int/real/
+NULL/NaN 格或 pattern 永不命中（NOT GLOB 亦然，同
+LIKE 口径）。未闭合/空字符类（[]、[^]）、ESCAPE
+子句、未知列、第三条件均 prepare/query/exec 报错 1
+且 out 槽清零；? pattern 的坏类在 step/query/exec
+解析时报错）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

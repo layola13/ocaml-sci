@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-20),
+(* Bounded in-memory sqlite engine (db segment units 5-22),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 4 columns, <= 16 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -432,7 +432,16 @@ type my_result = {
    and patterns take part, as bytes; an int/real/NULL/NaN
    cell or pattern never matches, NOT LIKE included --
    SQLite would convert numbers to text, this slice does
-   not).
+   not), or
+   col [NOT] GLOB pattern (pattern a literal or ?
+   parameter; * matches any byte run, ? one byte, and
+   [abc] / [a-z] / [^abc] a character class, with ]
+   literal first in the class and - between two members
+   a range; matching is case-sensitive, unlike LIKE; an
+   unclosed or empty class is SQLITE_ERROR.  Only
+   text/blob cells and patterns take part, as bytes; an
+   int/real/NULL/NaN cell or pattern never matches,
+   NOT GLOB included).
    Comparison follows the
    SQLite type order numeric (int/real, compared
    numerically) < text < blob, text/blob bytewise within
@@ -503,8 +512,9 @@ type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
 (* One WHERE condition: a comparison, IS [NOT] NULL
    (the bool is true for IS NULL, false for IS NOT NULL),
    IS [NOT] value (the bool is true for the NOT form),
-   [NOT] BETWEEN lo AND hi, [NOT] IN (values), or
-   [NOT] LIKE pattern [ESCAPE 'c']; for the last three
+   [NOT] BETWEEN lo AND hi, [NOT] IN (values),
+   [NOT] LIKE pattern [ESCAPE 'c'], or [NOT] GLOB
+   pattern; for the last four
    the bool is true for the NOT form. *)
 type sqlite_cond =
   | Sq_cond_cmp of string * sqlite_op * sqlite_value
@@ -513,6 +523,7 @@ type sqlite_cond =
   | Sq_cond_between of string * bool * sqlite_value * sqlite_value
   | Sq_cond_in of string * bool * sqlite_value list
   | Sq_cond_like of string * bool * sqlite_value * char option
+  | Sq_cond_glob of string * bool * sqlite_value
 
 (* 0, 1, or 2 conditions; the bool is true when two
    conditions are joined by OR instead of AND. *)
@@ -564,6 +575,28 @@ type sqlite_stmt = {
 exception Sq_error of int
 
 let sq_upper s = String.uppercase_ascii s
+
+(* GLOB pattern validation: every [ must open a class
+   [^]...] closed by a later ]; ] right after [ or [^
+   is a literal member, so [] and [^] are unclosed
+   (empty) classes.  Raises Sq_error 1. *)
+let sq_glob_validate pat =
+  let m = String.length pat in
+  let rec scan j =
+    if j < m then
+      if pat.[j] = '[' then begin
+        let j = j + 1 in
+        let j = if j < m && pat.[j] = '^' then j + 1 else j in
+        let j = if j < m && pat.[j] = ']' then j + 1 else j in
+        let rec close j =
+          if j >= m then raise (Sq_error 1)
+          else if pat.[j] = ']' then j + 1
+          else close (j + 1)
+        in
+        scan (close j)
+      end else scan (j + 1)
+  in
+  scan 0
 
 let sq_parse (sql : string) : sqlite_parsed =
   let n = String.length sql in
@@ -693,10 +726,12 @@ let sq_parse (sql : string) : sqlite_parsed =
           if accept_kw "NOT" then begin
             if accept_kw "BETWEEN" then Some (true, 0)
             else if accept_kw "IN" then Some (true, 1)
-            else begin expect_kw "LIKE"; Some (true, 2) end
+            else if accept_kw "LIKE" then Some (true, 2)
+            else begin expect_kw "GLOB"; Some (true, 3) end
           end else if accept_kw "BETWEEN" then Some (false, 0)
           else if accept_kw "IN" then Some (false, 1)
           else if accept_kw "LIKE" then Some (false, 2)
+          else if accept_kw "GLOB" then Some (false, 3)
           else None
         in
         match form with
@@ -720,7 +755,7 @@ let sq_parse (sql : string) : sqlite_parsed =
               end
             in
             Sq_cond_in (col, neg, vals)
-        | Some (neg, _) ->
+        | Some (neg, 2) ->
             let pat = value () in
             let esc =
               if accept_kw "ESCAPE" then begin
@@ -746,6 +781,17 @@ let sq_parse (sql : string) : sqlite_parsed =
                  if dangling 0 then err ()
              | _ -> ());
             Sq_cond_like (col, neg, pat, esc)
+        | Some (neg, _) ->
+            let pat = value () in
+            (* A literal pattern with an unclosed or empty
+               character class errors at parse (prepare)
+               time, as in ASM; a ? pattern is checked
+               when it resolves. *)
+            (match pat with
+             | Sq_lit (Sq_text t) | Sq_lit (Sq_blob t) ->
+                 sq_glob_validate t
+             | _ -> ());
+            Sq_cond_glob (col, neg, pat)
         | None ->
             let op = where_op () in
             let v = value () in
@@ -1086,6 +1132,61 @@ let sq_like_matches text pat esc =
   in
   go 0 0 (-1) 0
 
+(* GLOB matcher over bytes: * any run, ? one byte,
+   [...] a character class (ranges a-z, ^ negation,
+   ] literal first, - before ] literal, a reversed
+   range matches nothing); case-sensitive.  Iterative
+   greedy scan with one *-backtrack point, so no
+   exponential blowup.  The whole pattern is validated
+   first, so a bad class raises Sq_error 1 even past an
+   early mismatch, as ASM validation does at parse. *)
+let sq_glob_matches text pat =
+  sq_glob_validate pat;
+  let n = String.length text and m = String.length pat in
+  (* class at pattern index j0 (pat.[j0] = '[') against
+     byte b: (matches, index past the closing ]);
+     the class is known closed by the validation *)
+  let class_matches j0 b =
+    let j = j0 + 1 in
+    let (invert, j) =
+      if pat.[j] = '^' then (true, j + 1) else (false, j)
+    in
+    let (seen, prior, j) =
+      if pat.[j] = ']' then (b = ']', ']', j + 1)
+      else (false, '\000', j)
+    in
+    let rec go seen prior j =
+      let c = pat.[j] in
+      if c = ']' then (seen <> invert, j + 1)
+      else if c = '-' && pat.[j + 1] <> ']' then
+        let hi = pat.[j + 1] in
+        go (seen || (prior <= b && b <= hi)) hi (j + 2)
+      else go (seen || c = b) c (j + 1)
+    in
+    go seen prior j
+  in
+  let rec go i j star_j star_i =
+    if j >= m then
+      i >= n || (star_j >= 0 && go (star_i + 1) star_j star_j (star_i + 1))
+    else if pat.[j] = '*' then go i (j + 1) (j + 1) i
+    else if i < n then
+      let (hit, w) =
+        if pat.[j] = '?' then (true, 1)
+        else if pat.[j] = '[' then
+          let (hit, next) = class_matches j text.[i] in
+          (hit, next - j)
+        else (pat.[j] = text.[i], 1)
+      in
+      if hit then go (i + 1) (j + w) star_j star_i
+      else if star_j >= 0 && star_i < n then
+        go (star_i + 1) star_j star_j (star_i + 1)
+      else false
+    else if star_j >= 0 && star_i < n then
+      go (star_i + 1) star_j star_j (star_i + 1)
+    else false
+  in
+  go 0 0 (-1) 0
+
 let sq_where_matches t binds (is_or, conds) row =
   let one = function
     | Sq_cond_cmp (col, op, v) ->
@@ -1156,6 +1257,13 @@ let sq_where_matches t binds (is_or, conds) row =
          | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
              sq_like_matches s p esc <> neg
          | _ -> false)
+    | Sq_cond_glob (col, neg, pat) ->
+        let i = Option.get (sq_col_index t col) in
+        (* Same participation rule as LIKE. *)
+        (match List.nth row i, sq_resolve binds pat with
+         | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
+             sq_glob_matches s p <> neg
+         | _ -> false)
   in
   if is_or then List.exists one conds else List.for_all one conds
 
@@ -1170,6 +1278,7 @@ let sq_validate_where t (_, conds) =
          | Sq_cond_between (c, _, _, _) -> c
          | Sq_cond_in (c, _, _) -> c
          | Sq_cond_like (c, _, _, _) -> c
+         | Sq_cond_glob (c, _, _) -> c
        in
        if sq_col_index t c = None then raise (Sq_error 1))
     conds
