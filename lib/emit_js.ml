@@ -118,8 +118,17 @@
      str_arr byte-array strings, esc_unicode with invalid UTF-8
      failing, nonportable quoted nan/inf, pretty node embedding
      at the current depth, finish idempotent on the same buffer
-     handle, finished/unknown writers return 2; scanner/stream
-     not yet),
+     handle, finished/unknown writers return 2) plus the
+     [sa_json_scanner_*] / [sa_json_stream_*] token surfaces
+     (scanner new/feed/end_input/next/free, stream new/next/
+     get_slice_ptr/get_slice_len/free; the interpreter tokeniser
+     exactly: separators space/tab/LF/CR/comma/colon skipped,
+     kinds { 0 } 1 [ 2 ] 3 true 4 false 5 null 6 number 7
+     string 9 EOF 15, decoded string slices and raw number
+     slices, partial input before end_input returns 9 from
+     scanner_next without advancing, invalid returns 1,
+     unknown handles 2 / stream_next 4294967295, token struct
+     prefilled kind 4294967295 / null slice / len 0),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -3187,6 +3196,221 @@ function __json_writer_finish_buffer(h) {
 function __json_writer_free(h) {
   return __json_writers.delete(Math.trunc(h)) ? 0 : 2;
 }
+const __json_scanners = new Map();
+const __json_streams = new Map();
+function __jscan_string(s, start) {
+  const n = s.length;
+  let i = start + 1;
+  const out = [];
+  function hexval(ch) {
+    if (ch >= 48 && ch <= 57) return ch - 48;
+    if (ch >= 97 && ch <= 102) return ch - 87;
+    if (ch >= 65 && ch <= 70) return ch - 55;
+    return -1;
+  }
+  function read_hex4() {
+    if (i + 4 > n) throw "eof";
+    let v = 0;
+    for (let k = 0; k < 4; k++) {
+      const h = hexval(s[i]);
+      if (h < 0) throw "invalid";
+      v = v * 16 + h;
+      i++;
+    }
+    return v;
+  }
+  function add_utf8(cp) {
+    if (cp < 128) out.push(cp);
+    else if (cp < 2048) out.push(192 | (cp >> 6), 128 | (cp & 63));
+    else if (cp < 65536)
+      out.push(224 | (cp >> 12), 128 | ((cp >> 6) & 63), 128 | (cp & 63));
+    else
+      out.push(240 | (cp >> 18), 128 | ((cp >> 12) & 63),
+               128 | ((cp >> 6) & 63), 128 | (cp & 63));
+  }
+  while (true) {
+    if (i >= n) throw "eof";
+    const c = s[i];
+    if (c === 34) { i++; return [new Uint8Array(out), i]; }
+    if (c === 92) {
+      i++;
+      if (i >= n) throw "eof";
+      const e = s[i];
+      i++;
+      if (e === 34) out.push(34);
+      else if (e === 92) out.push(92);
+      else if (e === 47) out.push(47);
+      else if (e === 98) out.push(8);
+      else if (e === 102) out.push(12);
+      else if (e === 110) out.push(10);
+      else if (e === 114) out.push(13);
+      else if (e === 116) out.push(9);
+      else if (e === 117) {
+        const cp = read_hex4();
+        if (cp >= 55296 && cp <= 56319) {
+          if (i + 1 < n && s[i] === 92 && s[i + 1] === 117) {
+            i += 2;
+            const lo = read_hex4();
+            if (lo >= 56320 && lo <= 57343)
+              add_utf8(65536 + ((cp - 55296) << 10) + (lo - 56320));
+            else throw "invalid";
+          } else throw "invalid";
+        } else if (cp >= 56320 && cp <= 57343) throw "invalid";
+        else add_utf8(cp);
+      } else throw "invalid";
+    }
+    else if (c < 32) throw "invalid";
+    else { out.push(c); i++; }
+  }
+}
+function __jscan_number(s, start) {
+  const n = s.length;
+  let i = start;
+  function digit() { return i < n && s[i] >= 48 && s[i] <= 57; }
+  if (i < n && s[i] === 45) i++;
+  if (!digit()) throw (i >= n ? "eof" : "invalid");
+  if (s[i] === 48) i++;
+  else while (digit()) i++;
+  if (i < n && s[i] === 46) {
+    i++;
+    if (!digit()) throw (i >= n ? "eof" : "invalid");
+    while (digit()) i++;
+  }
+  if (i < n && (s[i] === 101 || s[i] === 69)) {
+    i++;
+    if (i < n && (s[i] === 43 || s[i] === 45)) i++;
+    if (!digit()) throw (i >= n ? "eof" : "invalid");
+    while (digit()) i++;
+  }
+  return i;
+}
+function __jscan_token(s, start, ended) {
+  const n = s.length;
+  let i = start;
+  while (i < n && (s[i] === 32 || s[i] === 9 || s[i] === 10 ||
+                   s[i] === 13 || s[i] === 44 || s[i] === 58)) i++;
+  if (i >= n) return ended ? [15, null, n, 0] : [100, null, n, 1];
+  const c = s[i];
+  function lit(word, kind) {
+    const wl = word.length;
+    if (i + wl > n) return ended ? [-1, null, i, 2] : [100, null, i, 1];
+    for (let k = 0; k < wl; k++)
+      if (s[i + k] !== word.charCodeAt(k)) return [-1, null, i, 2];
+    return [kind, null, i + wl, 0];
+  }
+  if (c === 123) return [0, null, i + 1, 0];
+  if (c === 125) return [1, null, i + 1, 0];
+  if (c === 91) return [2, null, i + 1, 0];
+  if (c === 93) return [3, null, i + 1, 0];
+  if (c === 116) return lit("true", 4);
+  if (c === 102) return lit("false", 5);
+  if (c === 110) return lit("null", 6);
+  if (c === 34) {
+    try {
+      const r = __jscan_string(s, i);
+      return [9, r[0], r[1], 0];
+    } catch (e) {
+      if (e === "eof")
+        return ended ? [-1, null, i, 2] : [100, null, i, 1];
+      return [-1, null, i, 2];
+    }
+  }
+  if (c === 45 || (c >= 48 && c <= 57)) {
+    try {
+      const endpos = __jscan_number(s, i);
+      if (endpos >= n && !ended) return [100, null, endpos, 1];
+      return [7, s.slice(i, endpos), endpos, 0];
+    } catch (e) {
+      if (e === "eof")
+        return ended ? [-1, null, i, 2] : [100, null, i, 1];
+      return [-1, null, i, 2];
+    }
+  }
+  return [-1, null, i, 2];
+}
+function __json_scanner_new(out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "u64", 0);
+  const h = __fs_next++;
+  __json_scanners.set(h,
+    { text: new Uint8Array(0), pos: 0, slice: null, ended: false });
+  __store(out, "u64", h);
+  return 0;
+}
+function __json_scanner_feed(h, ptr, len) {
+  const sc = __json_scanners.get(Math.trunc(h));
+  if (sc === undefined) return 2;
+  if (sc.ended) return 1;
+  try {
+    if (Math.trunc(len) > 0 && Math.trunc(ptr) === 0) return 1;
+    const add = __bytes(ptr, len);
+    if (add.length > 0) {
+      const text = new Uint8Array(sc.text.length + add.length);
+      text.set(sc.text, 0);
+      text.set(add, sc.text.length);
+      sc.text = text;
+    }
+    return 0;
+  } catch (e) { return 1; }
+}
+function __json_scanner_end_input(h) {
+  const sc = __json_scanners.get(Math.trunc(h));
+  if (sc === undefined) return 2;
+  sc.ended = true;
+  return 0;
+}
+function __json_scanner_next(h, tok) {
+  if (Math.trunc(tok) === 0) return 1;
+  tok = Math.trunc(tok);
+  __store(tok, "u32", 4294967295);
+  __store(tok + 8, "ptr", 0);
+  __store(tok + 16, "u64", 0);
+  const sc = __json_scanners.get(Math.trunc(h));
+  if (sc === undefined) return 2;
+  const r = __jscan_token(sc.text, sc.pos, sc.ended);
+  if (r[3] === 1) return 9;
+  if (r[3] === 2) return 1;
+  sc.pos = r[2];
+  sc.slice = r[1];
+  __store(tok, "u32", r[0]);
+  if (r[1] !== null) {
+    __store(tok + 8, "ptr", __intern(r[1]));
+    __store(tok + 16, "u64", r[1].length);
+  }
+  return 0;
+}
+function __json_scanner_free(h) {
+  return __json_scanners.delete(Math.trunc(h)) ? 0 : 2;
+}
+function __json_stream_new(ptr, len) {
+  try {
+    if (Math.trunc(len) > 0 && Math.trunc(ptr) === 0) return 0;
+    const text = __bytes(ptr, len);
+    const h = __fs_next++;
+    __json_streams.set(h, { text: text, pos: 0, slice: null, ended: true });
+    return h;
+  } catch (e) { return 0; }
+}
+function __json_stream_next(h) {
+  const sc = __json_streams.get(Math.trunc(h));
+  if (sc === undefined) return 4294967295;
+  const r = __jscan_token(sc.text, sc.pos, true);
+  if (r[3] !== 0) return 4294967295;
+  sc.pos = r[2];
+  sc.slice = r[1];
+  return r[0];
+}
+function __json_stream_get_slice_ptr(h) {
+  const sc = __json_streams.get(Math.trunc(h));
+  return sc !== undefined && sc.slice !== null ? __intern(sc.slice) : 0;
+}
+function __json_stream_get_slice_len(h) {
+  const sc = __json_streams.get(Math.trunc(h));
+  return sc !== undefined && sc.slice !== null ? sc.slice.length : 0;
+}
+function __json_stream_free(h) {
+  return __json_streams.delete(Math.trunc(h)) ? 0 : 2;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -4255,6 +4479,32 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__json_writer_finish_buffer(%s)" (arg 0))
        | "sa_json_writer_free" ->
            assign (Printf.sprintf "__json_writer_free(%s)" (arg 0))
+       | "sa_json_scanner_new" ->
+           assign (Printf.sprintf "__json_scanner_new(%s)" (arg 0))
+       | "sa_json_scanner_feed" ->
+           assign
+             (Printf.sprintf "__json_scanner_feed(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_json_scanner_end_input" ->
+           assign (Printf.sprintf "__json_scanner_end_input(%s)" (arg 0))
+       | "sa_json_scanner_next" ->
+           assign
+             (Printf.sprintf "__json_scanner_next(%s, %s)" (arg 0) (arg 1))
+       | "sa_json_scanner_free" ->
+           assign (Printf.sprintf "__json_scanner_free(%s)" (arg 0))
+       | "sa_json_stream_new" ->
+           assign
+             (Printf.sprintf "__json_stream_new(%s, %s)" (arg 0) (arg 1))
+       | "sa_json_stream_next" ->
+           assign (Printf.sprintf "__json_stream_next(%s)" (arg 0))
+       | "sa_json_stream_get_slice_ptr" ->
+           assign
+             (Printf.sprintf "__json_stream_get_slice_ptr(%s)" (arg 0))
+       | "sa_json_stream_get_slice_len" ->
+           assign
+             (Printf.sprintf "__json_stream_get_slice_len(%s)" (arg 0))
+       | "sa_json_stream_free" ->
+           assign (Printf.sprintf "__json_stream_free(%s)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -4272,7 +4522,8 @@ let call_js ctx dst func args =
                     sa_fs_lchown/sa_fs_fchown/sa_fs_mkfifo/\
                     sa_fs_chroot/sa_fs_watch_*/sa_std_fs_*/sa_std_close, \
                     sa_json_parse/kind/get/set/push/stringify core, \
-                    sa_json_writer_*, \
+                    sa_json_writer_*, sa_json_scanner_*, \
+                    sa_json_stream_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 

@@ -26825,6 +26825,1910 @@ L_N:\n\
     !ok\n\
     call @sa_print_bytes(&ERR_MSG, 4)\n\
     return 1\n");
+        ("json_stream",
+         "@extern sa_json_stream_new(bytes: ptr, len: u64) -> u64\n\
+@extern sa_json_stream_next(s: u64) -> u32\n\
+@extern sa_json_stream_get_slice_ptr(s: u64) -> &ptr\n\
+@extern sa_json_stream_get_slice_len(s: u64) -> u64\n\
+@extern sa_json_stream_free(s: u64) -> i32\n\
+@const DOC = utf8:\"{\\\"a\\\":[1,true,null],\\\"s\\\":\\\"hi\\\\né😀\\\",\\\"n\\\":-12.5e2,\\\"f\\\":false,\\\"e\\\":\\\"\\\"}\"\n\
+@const BAD = utf8:\"@\"\n\
+@const TRU = utf8:\"tru\"\n\
+@const UNTERM = utf8:\"\\\"abc\"\n\
+@const NUMBAD = utf8:\"1e\"\n\
+@const SEP = utf8:\",: \\t\\r\\n\"\n\
+@const ZERO = utf8:\"01\"\n\
+@const TRUE_X = utf8:\"truex\"\n\
+@const ESC = utf8:\"\\\"a\\\\u00e9\\\\ud83d\\\\ude00\\\\/\\\\\\\\\\\"\"\n\
+@const LONE = utf8:\"\\\"\\\\ud800\\\"\"\n\
+@const CTRL = hex:\\x22\\x01\\x22\n\
+@const NEG = utf8:\"-0.5E+10\"\n\
+@const MINUS = utf8:\"-\"\n\
+@const DOT = utf8:\"1.\"\n\
+@const LEAD = utf8:\".5\"\n\
+@const NL = utf8:\"\\n\"\n"
+         ^ prog
+             "@chk(v: i64, want: i64) -> i64:\n\
+L_E:\n\
+    ok = eq v, want\n\
+    !v\n\
+    !want\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@main() -> i32:\n\
+L_E:\n\
+    cnt = 0 as i64\n\
+    s = call @sa_json_stream_new(&DOC, 65)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_get_slice_ptr(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_get_slice_ptr(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_stream_get_slice_ptr(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    v = call @sa_json_stream_next(999999)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_stream_get_slice_ptr(999999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_stream_get_slice_len(999999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_stream_free(999999)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_stream_new(0, 3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    s = call @sa_json_stream_new(0, 0)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&BAD, 1)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&TRU, 3)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&UNTERM, 4)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&NUMBAD, 2)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&SEP, 6)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&TRUE_X, 5)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&LONE, 8)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&CTRL, 3)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&MINUS, 1)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&DOT, 2)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&LEAD, 2)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&ZERO, 2)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&ESC, 25)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    s = call @sa_json_stream_new(&NEG, 8)\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 8)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_next(s)\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_json_stream_get_slice_ptr(s)\n\
+    n = call @sa_json_stream_get_slice_len(s)\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_stream_free(s)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !s\n\
+    ok = eq cnt, 107\n\
+    !cnt\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+L_N:\n\
+    !ok\n\
+    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    return 1\n");
+        ("json_scanner",
+         "@extern sa_json_scanner_new(out: ptr) -> i32\n\
+@extern sa_json_scanner_feed(sc: u64, bytes: ptr, len: u64) -> i32\n\
+@extern sa_json_scanner_end_input(sc: u64) -> i32\n\
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32\n\
+@extern sa_json_scanner_free(sc: u64) -> i32\n\
+@const C1 = utf8:\"{\\\"a\\\":12\"\n\
+@const C2 = utf8:\"3,\\\"b\\\":\\\"x\\\\\"\n\
+@const C3 = utf8:\"u00e9y\\\",\\\"c\\\":tru\"\n\
+@const C4 = utf8:\"e,\\\"d\\\":[false,null]}\"\n\
+@const BAD = utf8:\"@\"\n\
+@const BADE = utf8:\"\\\"a\\\\x\\\"\"\n\
+@const LONE1 = utf8:\"\\\"\\\\ud800\"\n\
+@const LONE2 = utf8:\"\\\\udc00\\\"\"\n\
+@const NUM1 = utf8:\"1e\"\n\
+@const NUM2 = utf8:\"+\"\n\
+@const NUM3 = utf8:\"5 \"\n\
+@const LIT1 = utf8:\"fal\"\n\
+@const LIT2 = utf8:\"se nul\"\n\
+@const LIT3 = utf8:\"l\"\n\
+@const SUR1 = utf8:\"\\\"\\\\ud83d\\\\ude0\"\n\
+@const SUR2 = utf8:\"0\\\"\"\n\
+@const DOTX = utf8:\"1.x\"\n\
+@const NL = utf8:\"\\n\"\n"
+         ^ prog
+             "@chk(v: i64, want: i64) -> i64:\n\
+L_E:\n\
+    ok = eq v, want\n\
+    !v\n\
+    !want\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@main() -> i32:\n\
+L_E:\n\
+    cnt = 0 as i64\n\
+    slot = alloc 8\n\
+    tok = alloc 24\n\
+    v = call @sa_json_scanner_new(&slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    sc = load slot+0 as u64\n\
+    v = call @sa_json_scanner_feed(sc, &C1, 7)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, &C2, 9)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, &C3, 15)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, &C4, 19)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_end_input(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, &C4, 19)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_end_input(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, 0)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_free(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_free(sc)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_feed(sc, &C1, 7)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_end_input(sc)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !sc\n\
+    v = call @sa_json_scanner_new(0)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(999999, &C1, 7)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_end_input(999999)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(999999, &tok)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_free(999999)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_new(&slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    sc = load slot+0 as u64\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, &C1, 0)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, 0, 0)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, 0, 3)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    neg = sub 0, 1\n\
+    v = call @sa_json_scanner_feed(sc, &C1, neg)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !neg\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_end_input(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_free(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !sc\n\
+    v = call @sa_json_scanner_new(&slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    sc = load slot+0 as u64\n\
+    v = call @sa_json_scanner_feed(sc, &BAD, 1)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_end_input(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_free(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !sc\n\
+    v = call @sa_json_scanner_new(&slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    sc = load slot+0 as u64\n\
+    v = call @sa_json_scanner_feed(sc, &BADE, 5)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_free(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !sc\n\
+    v = call @sa_json_scanner_new(&slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    sc = load slot+0 as u64\n\
+    v = call @sa_json_scanner_feed(sc, &LONE1, 7)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, &LONE2, 7)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_end_input(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_free(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !sc\n\
+    v = call @sa_json_scanner_new(&slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    sc = load slot+0 as u64\n\
+    v = call @sa_json_scanner_feed(sc, &NUM1, 2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, &NUM2, 1)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, &NUM3, 2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_end_input(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_free(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !sc\n\
+    v = call @sa_json_scanner_new(&slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    sc = load slot+0 as u64\n\
+    v = call @sa_json_scanner_feed(sc, &LIT1, 3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, &LIT2, 6)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, &LIT3, 1)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_end_input(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_free(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !sc\n\
+    v = call @sa_json_scanner_new(&slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    sc = load slot+0 as u64\n\
+    v = call @sa_json_scanner_feed(sc, &SUR1, 12)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_feed(sc, &SUR2, 2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 9)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_end_input(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 15)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = call @sa_json_scanner_free(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !sc\n\
+    v = call @sa_json_scanner_new(&slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    sc = load slot+0 as u64\n\
+    v = call @sa_json_scanner_feed(sc, &DOTX, 3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_next(sc, &tok)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load tok+0 as u32\n\
+    c = call @chk(v, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = load tok+8 as ptr\n\
+    n = load tok+16 as u64\n\
+    c = call @chk(n, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !p\n\
+    !n\n\
+    v = load tok+8 as u64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_json_scanner_free(sc)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !sc\n\
+    !slot\n\
+    !tok\n\
+    ok = eq cnt, 201\n\
+    !cnt\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+L_N:\n\
+    !ok\n\
+    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    return 1\n");
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
