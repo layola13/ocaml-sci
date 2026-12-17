@@ -1,0 +1,20 @@
+@const MESSAGE = utf8:"AA bb bb CC"
+
+@extern sa_string_index_byte_range(hay_ptr: ptr, hay_len: u64, from: u64, to: u64, byte: u64) -> i32
+@extern sa_string_index_byte(hay_ptr: ptr, hay_len: u64, from: u64, byte: u64) -> i32
+
+@main() -> i32:
+entry:
+    first = call @sa_string_index_byte_range(&MESSAGE, 11, 2, 8, 98)
+    excluded = call @sa_string_index_byte_range(&MESSAGE, 11, 5, 9, 67)
+    later = call @sa_string_index_byte_range(&MESSAGE, 11, 5, 11, 67)
+    whole_tail = call @sa_string_index_byte(&MESSAGE, 11, 7, 67)
+    first_ok = eq first, 1
+    excluded_ok = eq excluded, -1
+    later_ok = eq later, 4
+    tail_ok = eq whole_tail, 2
+    start_ok = and first_ok, excluded_ok
+    end_ok = and later_ok, tail_ok
+    ok = and start_ok, end_ok
+    status = sub 1, ok
+    return status

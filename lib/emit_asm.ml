@@ -1668,6 +1668,7 @@ let builtin_externs =
     "sa_string_last_index_of";
     "sa_string_last_byte";
     "sa_string_index_byte";
+    "sa_string_index_byte_range";
     "sa_string_starts_with";
     "sa_string_ends_with";
     "sa_string_to_lower_ascii";
@@ -31006,8 +31007,22 @@ e ".Lmp_fin_fail1:";
     e "    mov rax, -1";
     e "    ret"
   end;
-  if declared "sa_string_index_byte" && not (defined "sa_string_index_byte") then begin
-    e "sa_string_index_byte:";
+  let byte_index = needs_native_helper "sa_string_index_byte" in
+  let byte_range = needs_native_helper "sa_string_index_byte_range" in
+  if byte_range then begin
+    e "sa_string_index_byte_range:";
+    e "    test rdi, rdi";
+    e "    jz .Fib_m1";
+    (* Both entry points return an offset relative to 'from'. Use
+       min(to, hay_len) as the exclusive end of the same search. *)
+    e "    cmp rcx, rsi";
+    e "    cmovb rsi, rcx";
+    e "    mov rcx, r8";
+    e "    jmp .Lsa_str_find_byte"
+  end;
+  if byte_index then e "sa_string_index_byte:";
+  if byte_index || byte_range then begin
+    e ".Lsa_str_find_byte:";
     e "    and ecx, 255";
     e "    cmp rdx, rsi";
     e "    ja .Fib_m1";

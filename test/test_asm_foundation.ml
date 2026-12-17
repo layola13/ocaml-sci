@@ -1757,6 +1757,24 @@ entry:
   then failwith "the public boolean layout alone needs the checked caller buffer copy"
 
 
+let native_read_byte_range () =
+  let m = Flattener.parse_file "test/fixtures/native_read_byte_range/main.sa" in
+  ignore (Compile.verify m);
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  let rec shared_loop = function
+    | "sa_string_index_byte_range:" :: "test rdi, rdi" :: "jz .Fib_m1" ::
+      "cmp rcx, rsi" :: "cmovb rsi, rcx" :: "mov rcx, r8" ::
+      "jmp .Lsa_str_find_byte" :: "sa_string_index_byte:" ::
+      ".Lsa_str_find_byte:" :: "and ecx, 255" :: _ -> true
+    | _ :: rest -> shared_loop rest
+    | [] -> false
+  in
+  if not (shared_loop lines) ||
+     List.length (List.filter (String.equal "call sa_string_index_byte_range") lines) <> 3 ||
+     not (List.mem "call sa_string_index_byte" lines) then
+    failwith "byte windows must clamp their exclusive end and share relative search"
+
+
 let native_ipv6_fixed_ascii () =
   let m = Flattener.parse_file "test/fixtures/native_ipv6_fixed_ascii/main.sa" in
   ignore (Compile.verify m);
@@ -2426,6 +2444,8 @@ let () =
         ("native-decimal-prefix-rounding", native_decimal_prefix_rounding)
     | [_; "native-ipv6-fixed-ascii"] ->
         ("native-ipv6-fixed-ascii", native_ipv6_fixed_ascii)
+    | [_; "native-read-byte-range"] ->
+        ("native-read-byte-range", native_read_byte_range)
     | [_; "native-fmt-uppercase-hex"] -> ("native-fmt-uppercase-hex", native_fmt_uppercase_hex)
     | [_; "native-record-copy"] -> ("native-record-copy", native_record_copy)
     | [_; "native-container-module"] -> ("native-container-module", native_container_module)
