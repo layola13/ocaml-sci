@@ -51212,6 +51212,153 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* F-class whole-family inventory pins (2026-12-18): interpreter
+     values hand-verified via sa run (cookie parse "a=b" -> handle
+     100000 next_handle; sha256 "abc" -> r=0 digest ba7816bf...;
+     compress_encode gzip "hi" -> r=0 handle 100000; http_client_new
+     -> r=0 handle 100000; std_net_tcp_listen 127.0.0.1:0 -> r=0
+     handle 1000000 fs_next, bound port > 0; string_concat -> fmt
+     handle 1, time_unix_ms > 0).  Generated C weak-stubs every F
+     name: u64 handle 0, i32 -1 with out slots untouched (preset
+     77/88 sums), u32 status 0 colliding with success, i64 -1.
+     Inventory and expansion order in
+     RESULT-ruili-c-stub-f-20261218.md. *)
+  run_case "stub_f_cookie" (prelude ^ {|@extern sa_cookie_parse_set_cookie(&b: ptr, len: u64) -> u64
+@const SC = utf8:"a=b"
+@main() -> i32:
+L_E:
+    h = call @sa_cookie_parse_set_cookie(&SC, 3)
+    ok = eq h, 0
+    !h
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_f_sha256" (prelude ^ {|@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@const ABC = utf8:"abc"
+@main() -> i32:
+L_E:
+    slot = alloc 32
+    store slot+0, 77 as u64
+    r = call @sa_sha256(&ABC, 3, &slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 76
+    !r
+    !v
+    !s
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_f_compress" (prelude ^ {|@extern sa_std_compress_encode(fmt: i32, &data: ptr, len: u64, &out: ptr) -> i32
+@const HI = utf8:"hi"
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_std_compress_encode(1, &HI, 2, &slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 76
+    !r
+    !v
+    !s
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_f_http_client" (prelude ^ {|@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_http_client_new(0, &slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 77
+    !r
+    !v
+    !s
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_f_net_listen" (prelude ^ {|@extern sa_std_net_tcp_listen(&host: ptr, host_len: u64, port: u32, &out_handle: ptr, &out_bound_port: ptr) -> i32
+@const HOST = utf8:"127.0.0.1"
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_std_net_tcp_listen(&HOST, 9, 0, &slot, &slot2)
+    v = load slot+0 as u64
+    w = load slot2+0 as u64
+    s = add r, v
+    s = add s, w
+    ok = eq s, 164
+    !r
+    !v
+    !w
+    !s
+    !slot
+    !slot2
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
+  run_case "stub_f_string_time" (prelude ^ {|@extern sa_string_concat(&a: ptr, alen: u64, &b: ptr, blen: u64) -> u64
+@extern sa_time_unix_ms() -> i64
+@const A = utf8:"a"
+@const B = utf8:"b"
+@main() -> i32:
+L_E:
+    h = call @sa_string_concat(&A, 1, &B, 1)
+    t = call @sa_time_unix_ms()
+    s = add h, t
+    s = add s, 1
+    ok = eq s, 0
+    !h
+    !t
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}) 0 "ok\n";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
