@@ -1241,7 +1241,64 @@ let core_externs =
     "sa_netx_push_outbound";
     "sa_netx_broadcast";
     "sa_netx_close_slot";
-    "sa_netx_shutdown" ]
+    "sa_netx_shutdown";
+    (* http_server whole family (IO backbone): 54 names,
+       server/req/resp/websocket tables on the shared
+       next_handle counter, synchronous serve_threaded *)
+    "sa_http_server_new";
+    "sa_http_server_new_v2";
+    "sa_http_server_start";
+    "sa_http_server_start_v2";
+    "sa_http_server_accept";
+    "sa_http_server_accept_v2";
+    "sa_http_server_try_ready_v2";
+    "sa_http_server_req_get_method";
+    "sa_http_server_req_get_path";
+    "sa_http_server_req_get_body";
+    "sa_http_server_req_get_target_v2";
+    "sa_http_server_req_get_query_v2";
+    "sa_http_server_req_get_header";
+    "sa_http_server_req_peer_addr_v2";
+    "sa_http_server_req_free";
+    "sa_http_server_req_free_v2";
+    "sa_http_server_resp_new";
+    "sa_http_server_resp_new_v2";
+    "sa_http_server_resp_stream_new";
+    "sa_http_server_resp_stream_new_v2";
+    "sa_http_server_resp_add_header_v2";
+    "sa_http_server_resp_stream_add_header_v2";
+    "sa_http_server_resp_send_head_v2";
+    "sa_http_server_resp_set_content_type";
+    "sa_http_server_resp_stream_write";
+    "sa_http_server_resp_stream_write_v2";
+    "sa_http_server_resp_stream_flush";
+    "sa_http_server_resp_stream_flush_v2";
+    "sa_http_server_resp_stream_end";
+    "sa_http_server_resp_stream_end_v2";
+    "sa_http_server_resp_send";
+    "sa_http_server_resp_send_v2";
+    "sa_http_server_resp_send_file_v2";
+    "sa_http_server_resp_free";
+    "sa_http_server_resp_free_v2";
+    "sa_http_server_resp_stream_free";
+    "sa_http_server_resp_stream_free_v2";
+    "sa_http_server_hist_v2";
+    "sa_http_server_hist_reset_v2";
+    "sa_http_server_free";
+    "sa_http_server_free_v2";
+    "sa_http_server_set_max_body_bytes";
+    "sa_http_server_stop_serving";
+    "sa_http_server_serve_threaded";
+    "sa_http_server_websocket_upgrade";
+    "sa_http_server_websocket_upgrade_v2";
+    "sa_http_server_websocket_read";
+    "sa_http_server_websocket_read_v2";
+    "sa_http_server_websocket_write";
+    "sa_http_server_websocket_write_v2";
+    "sa_http_server_websocket_poll_v2";
+    "sa_http_server_websocket_close_v2";
+    "sa_http_server_websocket_free";
+    "sa_http_server_websocket_free_v2" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -2232,6 +2289,67 @@ let net_externs =
     "sa_netx_close_slot";
     "sa_netx_shutdown" ]
 
+(* http_server whole-family names whose core definitions need
+   the sa_cx_hs_* helper block (appended to the shared
+   fs/proc/net block for socket declarations and the intern
+   table; handles on the shared next_handle counter) *)
+let http_server_externs =
+  [
+    "sa_http_server_new";
+    "sa_http_server_new_v2";
+    "sa_http_server_start";
+    "sa_http_server_start_v2";
+    "sa_http_server_accept";
+    "sa_http_server_accept_v2";
+    "sa_http_server_try_ready_v2";
+    "sa_http_server_req_get_method";
+    "sa_http_server_req_get_path";
+    "sa_http_server_req_get_body";
+    "sa_http_server_req_get_target_v2";
+    "sa_http_server_req_get_query_v2";
+    "sa_http_server_req_get_header";
+    "sa_http_server_req_peer_addr_v2";
+    "sa_http_server_req_free";
+    "sa_http_server_req_free_v2";
+    "sa_http_server_resp_new";
+    "sa_http_server_resp_new_v2";
+    "sa_http_server_resp_stream_new";
+    "sa_http_server_resp_stream_new_v2";
+    "sa_http_server_resp_add_header_v2";
+    "sa_http_server_resp_stream_add_header_v2";
+    "sa_http_server_resp_send_head_v2";
+    "sa_http_server_resp_set_content_type";
+    "sa_http_server_resp_stream_write";
+    "sa_http_server_resp_stream_write_v2";
+    "sa_http_server_resp_stream_flush";
+    "sa_http_server_resp_stream_flush_v2";
+    "sa_http_server_resp_stream_end";
+    "sa_http_server_resp_stream_end_v2";
+    "sa_http_server_resp_send";
+    "sa_http_server_resp_send_v2";
+    "sa_http_server_resp_send_file_v2";
+    "sa_http_server_resp_free";
+    "sa_http_server_resp_free_v2";
+    "sa_http_server_resp_stream_free";
+    "sa_http_server_resp_stream_free_v2";
+    "sa_http_server_hist_v2";
+    "sa_http_server_hist_reset_v2";
+    "sa_http_server_free";
+    "sa_http_server_free_v2";
+    "sa_http_server_set_max_body_bytes";
+    "sa_http_server_stop_serving";
+    "sa_http_server_serve_threaded";
+    "sa_http_server_websocket_upgrade";
+    "sa_http_server_websocket_upgrade_v2";
+    "sa_http_server_websocket_read";
+    "sa_http_server_websocket_read_v2";
+    "sa_http_server_websocket_write";
+    "sa_http_server_websocket_write_v2";
+    "sa_http_server_websocket_poll_v2";
+    "sa_http_server_websocket_close_v2";
+    "sa_http_server_websocket_free";
+    "sa_http_server_websocket_free_v2" ]
+
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
    libm calls).  The generated C carries a link-with--lm comment;
@@ -2333,7 +2451,7 @@ let libc_externs =
        (guarded includes); same hijack class as above *)
     "gethostname"; "gethostbyaddr"; "getifaddrs";
     "freeifaddrs"; "if_nametoindex";
-    "gethostbyname"; "htons"; "ntohs"; "inet_ntop";
+    "gethostbyname"; "htons"; "ntohs"; "inet_ntop"; "inet_addr";
     (* F-class mem/dl/signal direct names: mmap/munmap/
        mprotect/signal/dlopen/dlsym/dlclose resolve against
        libc/libdl directly (guarded includes + -ldl link
@@ -8436,8 +8554,13 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
   let net_present =
     List.exists (fun s -> List.mem s.fname net_externs) externs
   in
+  let http_server_present =
+    List.exists (fun s -> List.mem s.fname http_server_externs)
+      externs
+  in
   if probe_present || regex_present || json_present || string_present
-     || fs_present || proc_present || net_present then
+     || fs_present || proc_present || net_present
+     || http_server_present then
     emit {|/* Shared fs_next handle counter (base 1000000, append-only,
    never reused): the D-class probe family, the E-class
    regex/json families and the fs file family allocate from
@@ -9202,7 +9325,7 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
   if multipart_present || toml_present || yaml_present
      || compress_present || cookie_present || crypto_present
      || string_present || env_present || js_present
-     || task_present then
+     || task_present || http_server_present then
     emit {|/* Shared next_handle counter (base 100000, append-only,
    never reused): the E-class multipart, toml and yaml families
    and the F-class compress, cookie and crypto_rest families
@@ -24466,7 +24589,8 @@ static SA_UNUSED void sa_cx_mem_copy(void *dst, void *src,
   memmove(dst, src, (size_t)n);
 }
 |};
-  if (fs_present || proc_present || net_present)
+  if (fs_present || proc_present || net_present
+      || http_server_present)
      && not io_time_present then emit {|
 /* std last-error state shared with the io+time block:
    emitted here when that block is absent so fs/proc/net
@@ -24477,7 +24601,8 @@ static SA_UNUSED int32_t sa_cx_finish_std(int32_t code) {
   return code;
 }
 |};
-  if fs_present || proc_present || net_present then emit {|
+  if fs_present || proc_present || net_present
+     || http_server_present then emit {|
 /* fs whole-family segment one core helpers (IO backbone,
    inventory cut 1/3 file+read+write): the 39 sa_fs_file_* /
    sa_fs_read_* / sa_fs_write_* / sa_std_fs_* file names plus
@@ -30602,6 +30727,1628 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
   return 0;
 }
 |};
+  if http_server_present then emit {|/* http_server whole-family core helpers (IO backbone):
+   the 54 sa_http_server_* names mirrored from
+   lib/interp.ml.  Server/req/resp/websocket handles come
+   from the shared next_handle counter (base 100000) with
+   tables like the interpreter http_servers/http_sreqs/
+   http_sresps/http_sws, so interleaved handles keep the
+   interpreter numbering; request text is interned through
+   the shared fs intern table (same-content pointer
+   identity, survives free).  The block shares the fs/net
+   helper block above for socket declarations and the
+   intern table.  serve_threaded is the synchronous model:
+   a single accept loop invoking the handler inline, zero
+   -lpthread; num_threads is accepted and ignored exactly
+   as the interpreter.  Quirks kept verbatim: hs_max_body
+   is stored but never enforced on accept; req/resp free
+   remove the entry without closing the fd; a second start
+   leaks the old listen fd; accept parse failure leaks the
+   accepted fd; chunked detection is any 'c' in the
+   transfer-encoding value; resp_send does not set sent.
+   No dependency beyond libc; POSIX socket calls come from
+   the guarded includes above.  Windows keeps the tables
+   but every socket arm fails (unverified). */
+typedef struct sa_cx_hs_hdr {
+  char *name;
+  uint64_t nlen;
+  char *val;
+  uint64_t vlen;
+} sa_cx_hs_hdr;
+typedef struct sa_cx_hs_server {
+  uint64_t h;
+  int fd;
+  int has_fd;
+  int64_t max_body;
+  int stopped;
+  int dead;
+} sa_cx_hs_server;
+static sa_cx_hs_server *sa_cx_hs_servers SA_UNUSED;
+static uint64_t sa_cx_hs_servers_n SA_UNUSED;
+typedef struct sa_cx_hs_req {
+  uint64_t h;
+  int fd;
+  char *method;
+  uint64_t method_len;
+  char *path;
+  uint64_t path_len;
+  char *target;
+  uint64_t target_len;
+  char *body;
+  uint64_t body_len;
+  sa_cx_hs_hdr *hdrs;
+  uint64_t hdrs_n;
+  int dead;
+} sa_cx_hs_req;
+static sa_cx_hs_req *sa_cx_hs_reqs SA_UNUSED;
+static uint64_t sa_cx_hs_reqs_n SA_UNUSED;
+typedef struct sa_cx_hs_resp {
+  uint64_t h;
+  int fd;
+  int64_t status;
+  int chunked;
+  int sent;
+  int ended;
+  char *buf;
+  uint64_t buf_len;
+  uint64_t buf_cap;
+  char *ct;
+  uint64_t ct_len;
+  int has_ct;
+  sa_cx_hs_hdr *hdrs;
+  uint64_t hdrs_n;
+  int dead;
+} sa_cx_hs_resp;
+static sa_cx_hs_resp *sa_cx_hs_resps SA_UNUSED;
+static uint64_t sa_cx_hs_resps_n SA_UNUSED;
+typedef struct sa_cx_hs_ws {
+  uint64_t h;
+  int fd;
+  char *buf;
+  uint64_t buf_len;
+  uint64_t buf_cap;
+  int closed;
+  int dead;
+} sa_cx_hs_ws;
+static sa_cx_hs_ws *sa_cx_hs_wss SA_UNUSED;
+static uint64_t sa_cx_hs_wss_n SA_UNUSED;
+typedef uint64_t (*sa_cx_hs_handler)(uint64_t, uint64_t);
+static SA_UNUSED char *sa_cx_hs_dup(const void *p, int64_t len) {
+  /* interpreter bytes_of_ptr: len <= 0 is empty; a null
+     pointer with positive len crashes there, here it
+     zero-fills (safe side) */
+  uint64_t n = len > 0 ? (uint64_t)len : 0;
+  char *s = malloc(n + 1);
+  if (n) {
+    if (p) memcpy(s, p, (size_t)n);
+    else memset(s, 0, (size_t)n);
+  }
+  s[n] = 0;
+  return s;
+}
+static SA_UNUSED void sa_cx_hs_buf_put(char **buf, uint64_t *len,
+                                       uint64_t *cap,
+                                       const void *p, uint64_t n) {
+  if (*len + n + 1 > *cap) {
+    uint64_t nc = *cap ? *cap : 64;
+    while (nc < *len + n + 1) nc *= 2;
+    *buf = realloc(*buf, (size_t)nc);
+    *cap = nc;
+  }
+  if (n) memcpy(*buf + *len, p, (size_t)n);
+  *len += n;
+  (*buf)[*len] = 0;
+}
+static SA_UNUSED sa_cx_hs_server *sa_cx_hs_server_find(int64_t h) {
+  uint64_t i;
+  int64_t hi = sa_cx_fs_i63(h);
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_hs_servers_n; i++)
+    if (sa_cx_hs_servers[i].h == (uint64_t)hi
+        && !sa_cx_hs_servers[i].dead)
+      return &sa_cx_hs_servers[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_hs_req *sa_cx_hs_req_find(int64_t h) {
+  uint64_t i;
+  int64_t hi = sa_cx_fs_i63(h);
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_hs_reqs_n; i++)
+    if (sa_cx_hs_reqs[i].h == (uint64_t)hi
+        && !sa_cx_hs_reqs[i].dead)
+      return &sa_cx_hs_reqs[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_hs_resp *sa_cx_hs_resp_find(int64_t h) {
+  uint64_t i;
+  int64_t hi = sa_cx_fs_i63(h);
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_hs_resps_n; i++)
+    if (sa_cx_hs_resps[i].h == (uint64_t)hi
+        && !sa_cx_hs_resps[i].dead)
+      return &sa_cx_hs_resps[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_hs_ws *sa_cx_hs_ws_find(int64_t h) {
+  uint64_t i;
+  int64_t hi = sa_cx_fs_i63(h);
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_hs_wss_n; i++)
+    if (sa_cx_hs_wss[i].h == (uint64_t)hi
+        && !sa_cx_hs_wss[i].dead)
+      return &sa_cx_hs_wss[i];
+  return 0;
+}
+static SA_UNUSED int sa_cx_hs_send_all(int fd, const void *p,
+                                       uint64_t len) {
+#if defined(_WIN32)
+  (void)fd; (void)p; (void)len;
+  return 0;
+#else
+  uint64_t sent = 0;
+  while (sent < len) {
+    long n = (long)send(fd, (const char *)p + sent,
+                         (size_t)(len - sent), 0);
+    if (n <= 0) return 0;
+    sent += (uint64_t)n;
+  }
+  return 1;
+#endif
+}
+static SA_UNUSED long sa_cx_hs_recv(int fd, void *p, uint64_t cap) {
+#if defined(_WIN32)
+  (void)fd; (void)p; (void)cap;
+  return -1;
+#else
+  return (long)recv(fd, p, (size_t)cap, 0);
+#endif
+}
+static SA_UNUSED const char *sa_cx_hs_reason(int64_t status) {
+  switch (status) {
+    case 200: return "OK";
+    case 201: return "Created";
+    case 204: return "No Content";
+    case 301: return "Moved Permanently";
+    case 302: return "Found";
+    case 400: return "Bad Request";
+    case 403: return "Forbidden";
+    case 404: return "Not Found";
+    case 500: return "Internal Server Error";
+    default: return "";
+  }
+}
+static SA_UNUSED int64_t sa_cx_hs_find_sub(const char *s, uint64_t n,
+                                           const char *sub,
+                                           uint64_t start) {
+  uint64_t m = strlen(sub);
+  uint64_t i;
+  if (m == 0) return (int64_t)start;
+  if (n < m) return -1;
+  for (i = start; i + m <= n; i++)
+    if (memcmp(s + i, sub, (size_t)m) == 0) return (int64_t)i;
+  return -1;
+}
+static SA_UNUSED void sa_cx_hs_trim(const char *s, uint64_t n,
+                                    uint64_t *lo, uint64_t *hi) {
+  uint64_t a = 0, b = n;
+  while (a < b && (s[a] == ' ' || s[a] == '\t')) a++;
+  while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) b--;
+  *lo = a;
+  *hi = b;
+}
+static SA_UNUSED int sa_cx_hs_eq_fold(const char *a, uint64_t an,
+                                      const char *b, uint64_t bn) {
+  uint64_t i;
+  if (an != bn) return 0;
+  for (i = 0; i < an; i++) {
+    char ca = a[i], cb = b[i];
+    if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + 32);
+    if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + 32);
+    if (ca != cb) return 0;
+  }
+  return 1;
+}
+static SA_UNUSED const sa_cx_hs_hdr *sa_cx_hs_lookup(
+    const sa_cx_hs_hdr *hdrs, uint64_t n, const char *key,
+    uint64_t klen) {
+  uint64_t i;
+  for (i = 0; i < n; i++)
+    if (sa_cx_hs_eq_fold(hdrs[i].name, hdrs[i].nlen, key, klen))
+      return &hdrs[i];
+  return 0;
+}
+/* interpreter int_of_string on a trimmed token: optional
+   sign, 0x/0o/0b prefixes, underscores between digits;
+   failure or overflow reports not-ok */
+static SA_UNUSED int sa_cx_hs_ocaml_int(const char *s, uint64_t n,
+                                        int64_t *out) {
+  uint64_t i = 0;
+  int neg = 0;
+  int base = 10;
+  uint64_t v = 0;
+  int ndig = 0;
+  if (i < n && (s[i] == '+' || s[i] == '-')) {
+    neg = s[i] == '-';
+    i++;
+  }
+  if (i + 1 < n && s[i] == '0'
+      && (s[i + 1] == 'x' || s[i + 1] == 'X')) {
+    base = 16;
+    i += 2;
+  } else if (i + 1 < n && s[i] == '0'
+             && (s[i + 1] == 'o' || s[i + 1] == 'O')) {
+    base = 8;
+    i += 2;
+  } else if (i + 1 < n && s[i] == '0'
+             && (s[i + 1] == 'b' || s[i + 1] == 'B')) {
+    base = 2;
+    i += 2;
+  }
+  for (; i < n; i++) {
+    char ch = s[i];
+    int d;
+    if (ch == '_') {
+      if (ndig == 0) return 0;
+      continue;
+    }
+    if (ch >= '0' && ch <= '9') d = ch - '0';
+    else if (ch >= 'a' && ch <= 'f') d = ch - 'a' + 10;
+    else if (ch >= 'A' && ch <= 'F') d = ch - 'A' + 10;
+    else return 0;
+    if (d >= base) return 0;
+    if (v > (18446744073709551615ULL - (uint64_t)d)
+              / (uint64_t)base)
+      return 0;
+    v = v * (uint64_t)base + (uint64_t)d;
+    ndig++;
+  }
+  if (ndig == 0) return 0;
+  if (!neg && v > 4611686018427387903ULL) return 0;
+  if (neg && v > 4611686018427387904ULL) return 0;
+  *out = neg ? -(int64_t)v : (int64_t)v;
+  return 1;
+}
+/* interpreter http_chunked_decode; on success returns a
+   malloc'd body, on failure 0 */
+static SA_UNUSED char *sa_cx_hs_chunked_decode(const char *s,
+                                               uint64_t n,
+                                               uint64_t start,
+                                               uint64_t *out_len) {
+  char *buf = 0;
+  uint64_t len = 0, cap = 0;
+  uint64_t pos = start;
+  for (;;) {
+    int64_t line_end = sa_cx_hs_find_sub(s, n, "\r\n", pos);
+    uint64_t lo, hi, semi, i;
+    char hexbuf[80];
+    int64_t size;
+    if (line_end < 0) { free(buf); return 0; }
+    sa_cx_hs_trim(s + pos, (uint64_t)line_end - pos, &lo, &hi);
+    semi = hi;
+    for (i = lo; i < hi; i++)
+      if (s[pos + i] == ';') { semi = i; break; }
+    if (semi - lo + 2 >= sizeof hexbuf) { free(buf); return 0; }
+    memcpy(hexbuf, "0x", 2);
+    memcpy(hexbuf + 2, s + pos + lo, (size_t)(semi - lo));
+    if (!sa_cx_hs_ocaml_int(hexbuf, semi - lo + 2, &size)
+        || size < 0) {
+      free(buf);
+      return 0;
+    }
+    pos = (uint64_t)line_end + 2;
+    if (size == 0) break;
+    if (pos + (uint64_t)size + 2 > n) { free(buf); return 0; }
+    sa_cx_hs_buf_put(&buf, &len, &cap, s + pos, (uint64_t)size);
+    pos += (uint64_t)size + 2;
+  }
+  if (!buf) buf = sa_cx_hs_dup("", 0);
+  *out_len = len;
+  return buf;
+}
+/* interpreter http_read_body over the already-read head
+   bytes plus recv until complete */
+static SA_UNUSED char *sa_cx_hs_read_body(int fd, char **acc,
+                                          uint64_t *acc_len,
+                                          uint64_t *acc_cap,
+                                          uint64_t body_off,
+                                          int64_t clen, int chunked,
+                                          uint64_t *out_len) {
+  for (;;) {
+    if (chunked) {
+      uint64_t blen = 0;
+      char *body = sa_cx_hs_chunked_decode(*acc, *acc_len,
+                                           body_off, &blen);
+      if (body) {
+        *out_len = blen;
+        return body;
+      }
+    } else if (*acc_len - body_off >= (uint64_t)clen) {
+      char *body = sa_cx_hs_dup(*acc + body_off, clen);
+      *out_len = (uint64_t)clen;
+      return body;
+    }
+    {
+      char chunk[8192];
+      long got = sa_cx_hs_recv(fd, chunk, sizeof chunk);
+      if (got <= 0) return 0;
+      sa_cx_hs_buf_put(acc, acc_len, acc_cap, chunk,
+                       (uint64_t)got);
+    }
+  }
+}
+static SA_UNUSED void sa_cx_hs_hdrs_free(sa_cx_hs_hdr *hdrs,
+                                         uint64_t n) {
+  uint64_t i;
+  for (i = 0; i < n; i++) {
+    free(hdrs[i].name);
+    free(hdrs[i].val);
+  }
+  free(hdrs);
+}
+/* accept-side request parse shared by accept/serve_threaded:
+   fills a fresh req entry (handle not yet allocated) or
+   returns 0 on EOF/parse failure, leaking fd like the
+   interpreter */
+static SA_UNUSED int sa_cx_hs_parse_req(int fd, sa_cx_hs_req *r) {
+  char *acc = 0;
+  uint64_t acc_len = 0, acc_cap = 0;
+  int64_t hdr_end = -1;
+  uint64_t body_off, hdr_len, i;
+  const sa_cx_hs_hdr *te;
+  const sa_cx_hs_hdr *cl;
+  int chunked = 0;
+  int64_t clen = 0;
+  memset(r, 0, sizeof *r);
+  r->fd = fd;
+  while (hdr_end < 0) {
+    char chunk[8192];
+    long got = sa_cx_hs_recv(fd, chunk, sizeof chunk);
+    if (got <= 0) { free(acc); return 0; }
+    sa_cx_hs_buf_put(&acc, &acc_len, &acc_cap, chunk,
+                     (uint64_t)got);
+    hdr_end = sa_cx_hs_find_sub(acc, acc_len, "\r\n\r\n", 0);
+  }
+  body_off = (uint64_t)hdr_end + 4;
+  hdr_len = body_off - 4;
+  /* request line: trim, split on space, drop empties */
+  {
+    uint64_t line_end = 0, lo, hi, pos;
+    int part = 0;
+    while (line_end < hdr_len && acc[line_end] != '\n')
+      line_end++;
+    sa_cx_hs_trim(acc, line_end, &lo, &hi);
+    r->method = sa_cx_hs_dup("", 0);
+    r->target = sa_cx_hs_dup("/", 1);
+    r->target_len = 1;
+    pos = lo;
+    while (pos < hi) {
+      uint64_t start;
+      while (pos < hi && acc[pos] == ' ') pos++;
+      if (pos >= hi) break;
+      start = pos;
+      while (pos < hi && acc[pos] != ' ') pos++;
+      if (part == 0) {
+        free(r->method);
+        r->method = sa_cx_hs_dup(acc + start,
+                                 (int64_t)(pos - start));
+        r->method_len = pos - start;
+      } else if (part == 1) {
+        free(r->target);
+        r->target = sa_cx_hs_dup(acc + start,
+                                 (int64_t)(pos - start));
+        r->target_len = pos - start;
+      }
+      part++;
+    }
+  }
+  {
+    uint64_t q = 0;
+    while (q < r->target_len && r->target[q] != '?') q++;
+    r->path = sa_cx_hs_dup(r->target, (int64_t)q);
+    r->path_len = q;
+  }
+  /* header list over the whole head text, request line
+     included, exactly as the interpreter */
+  {
+    uint64_t pos = 0;
+    while (pos <= hdr_len) {
+      uint64_t line_end = pos, colon, lo, hi;
+      while (line_end < hdr_len && acc[line_end] != '\n')
+        line_end++;
+      {
+        uint64_t lend = line_end;
+        if (lend > pos && acc[lend - 1] == '\r') lend--;
+        colon = lend;
+        for (i = pos; i < lend; i++)
+          if (acc[i] == ':') { colon = i; break; }
+        if (colon < lend) {
+          sa_cx_hs_hdr *e;
+          r->hdrs = realloc(r->hdrs,
+                            (r->hdrs_n + 1)
+                              * sizeof(sa_cx_hs_hdr));
+          e = &r->hdrs[r->hdrs_n];
+          sa_cx_hs_trim(acc + pos, colon - pos, &lo, &hi);
+          e->name = sa_cx_hs_dup(acc + pos + lo,
+                                 (int64_t)(hi - lo));
+          e->nlen = hi - lo;
+          sa_cx_hs_trim(acc + colon + 1, lend - colon - 1,
+                        &lo, &hi);
+          e->val = sa_cx_hs_dup(acc + colon + 1 + lo,
+                                (int64_t)(hi - lo));
+          e->vlen = hi - lo;
+          r->hdrs_n++;
+        }
+      }
+      if (line_end >= hdr_len) break;
+      pos = line_end + 1;
+    }
+  }
+  te = sa_cx_hs_lookup(r->hdrs, r->hdrs_n, "transfer-encoding",
+                       17);
+  if (te) {
+    for (i = 0; i < te->vlen; i++)
+      if (te->val[i] == 'c' || te->val[i] == 'C') chunked = 1;
+  }
+  cl = sa_cx_hs_lookup(r->hdrs, r->hdrs_n, "content-length", 14);
+  if (cl) {
+    uint64_t lo, hi;
+    int64_t v;
+    sa_cx_hs_trim(cl->val, cl->vlen, &lo, &hi);
+    if (sa_cx_hs_ocaml_int(cl->val + lo, hi - lo, &v))
+      clen = v;
+  }
+  if (chunked) {
+    r->body = sa_cx_hs_read_body(fd, &acc, &acc_len, &acc_cap,
+                                 body_off, 0, 1, &r->body_len);
+  } else if (clen > 0) {
+    r->body = sa_cx_hs_read_body(fd, &acc, &acc_len, &acc_cap,
+                                 body_off, clen, 0,
+                                 &r->body_len);
+  } else {
+    r->body = sa_cx_hs_dup("", 0);
+    r->body_len = 0;
+  }
+  free(acc);
+  if (!r->body) {
+    free(r->method);
+    free(r->path);
+    free(r->target);
+    sa_cx_hs_hdrs_free(r->hdrs, r->hdrs_n);
+    memset(r, 0, sizeof *r);
+    return 0;
+  }
+  return 1;
+}
+static SA_UNUSED uint64_t sa_cx_hs_req_add(sa_cx_hs_req *r) {
+  uint64_t h = sa_nh_alloc();
+  sa_cx_hs_reqs = realloc(sa_cx_hs_reqs,
+                          (sa_cx_hs_reqs_n + 1)
+                            * sizeof(sa_cx_hs_req));
+  r->h = h;
+  r->dead = 0;
+  sa_cx_hs_reqs[sa_cx_hs_reqs_n] = *r;
+  sa_cx_hs_reqs_n++;
+  return h;
+}
+static SA_UNUSED int32_t sa_cx_hs_new(void *out, int v2) {
+  uint64_t h;
+  sa_cx_hs_server *e;
+  if (v2 && !out) return 5;
+  h = sa_nh_alloc();
+  sa_cx_hs_servers = realloc(sa_cx_hs_servers,
+                             (sa_cx_hs_servers_n + 1)
+                               * sizeof(sa_cx_hs_server));
+  e = &sa_cx_hs_servers[sa_cx_hs_servers_n];
+  e->h = h;
+  e->fd = -1;
+  e->has_fd = 0;
+  e->max_body = 2097152;
+  e->stopped = 0;
+  e->dead = 0;
+  sa_cx_hs_servers_n++;
+  if (out) *(uint64_t *)out = h;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_start(int64_t h, void *hp,
+                                        int64_t hlen, int64_t port,
+                                        int v2) {
+  int64_t hl = sa_cx_fs_i63(hlen);
+  char *host = sa_cx_hs_dup(hp, hl);
+  sa_cx_hs_server *srv;
+  if (v2 && (hl == 0 || !hp)) { free(host); return 5; }
+  srv = sa_cx_hs_server_find(h);
+  if (!srv) { free(host); return v2 ? 5 : 2; }
+#if defined(_WIN32)
+  (void)port;
+  free(host);
+  return v2 ? 6 : 2;
+#else
+  {
+    unsigned int ip;
+    int fd;
+    int one = 1;
+    struct sockaddr_in a4;
+    if (strcmp(host, "255.255.255.255") == 0) {
+      ip = 4294967295U;
+    } else {
+      ip = (unsigned int)inet_addr(host);
+      if (ip == 4294967295U) {
+        struct hostent *he = gethostbyname(host);
+        if (!he || he->h_addrtype != AF_INET
+            || he->h_length != 4 || !he->h_addr_list
+            || !he->h_addr_list[0]) {
+          free(host);
+          return v2 ? 6 : 2;
+        }
+        memcpy(&ip, he->h_addr_list[0], 4);
+      }
+    }
+    free(host);
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return v2 ? 6 : 2;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    memset(&a4, 0, sizeof a4);
+    a4.sin_family = AF_INET;
+    a4.sin_port = htons((unsigned short)sa_cx_fs_i63(port));
+    memcpy(&a4.sin_addr, &ip, 4);
+    if (bind(fd, (struct sockaddr *)&a4, sizeof a4) != 0
+        || listen(fd, 16) != 0) {
+      close(fd);
+      return v2 ? 6 : 2;
+    }
+    /* a second start leaks the old listen fd, as the
+       interpreter replaces hs_fd without closing */
+    srv = sa_cx_hs_server_find(h);
+    srv->fd = fd;
+    srv->has_fd = 1;
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_hs_accept(int64_t h, int64_t timeout,
+                                         void *out, int v2,
+                                         int try_ready) {
+  int64_t timeout_ms = sa_cx_fs_i63(timeout);
+  sa_cx_hs_server *srv;
+  if (v2 && !out) return 5;
+  if (try_ready && timeout_ms == 0) return 5;
+  if (v2) *(uint64_t *)out = 0;
+  srv = sa_cx_hs_server_find(h);
+  if (!srv || !srv->has_fd) return v2 ? 5 : 2;
+#if defined(_WIN32)
+  (void)timeout_ms;
+  return v2 ? 6 : 2;
+#else
+  {
+    int ready = 1;
+    int fd;
+    sa_cx_hs_req r;
+    uint64_t rh;
+    if (v2) {
+      double wait_s = try_ready
+                        ? 0.0
+                        : (double)timeout_ms / 1000.0;
+      fd_set rf;
+      struct timeval tv;
+      if (srv->fd < 0 || srv->fd >= FD_SETSIZE) {
+        ready = 0;
+      } else {
+        FD_ZERO(&rf);
+        FD_SET(srv->fd, &rf);
+        tv.tv_sec = (long)wait_s;
+        tv.tv_usec = (long)((wait_s - (double)tv.tv_sec)
+                            * 1000000.0);
+        ready = select(srv->fd + 1, &rf, 0, 0, &tv) > 0
+                && FD_ISSET(srv->fd, &rf);
+      }
+    }
+    if (!ready)
+      return (try_ready || timeout_ms == 0) ? 1 : 3;
+    fd = accept(srv->fd, 0, 0);
+    if (fd < 0) return v2 ? 6 : 2;
+    if (!sa_cx_hs_parse_req(fd, &r)) return v2 ? 6 : 2;
+    rh = sa_cx_hs_req_add(&r);
+    if (out) *(uint64_t *)out = rh;
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_hs_req_text(int64_t h, void *out,
+                                           void *outl, int which) {
+  sa_cx_hs_req *r = sa_cx_hs_req_find(h);
+  const char *s;
+  uint64_t n;
+  if (!r) return 2;
+  if (which == 0) { s = r->method; n = r->method_len; }
+  else if (which == 1) { s = r->path; n = r->path_len; }
+  else { s = r->body; n = r->body_len; }
+  if (out) *(void **)out = sa_cx_fs_intern(s, n);
+  if (outl) *(uint64_t *)outl = n;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_req_target(int64_t h, void *out,
+                                             void *outl,
+                                             int query) {
+  sa_cx_hs_req *r;
+  const char *s;
+  uint64_t n;
+  if (!out || !outl) return 5;
+  *(uint64_t *)out = 0;
+  *(uint64_t *)outl = 0;
+  r = sa_cx_hs_req_find(h);
+  if (!r) return 5;
+  if (!query) {
+    s = r->target;
+    n = r->target_len;
+  } else {
+    uint64_t q = 0;
+    while (q < r->target_len && r->target[q] != '?') q++;
+    if (q < r->target_len) {
+      s = r->target + q + 1;
+      n = r->target_len - q - 1;
+    } else {
+      s = "";
+      n = 0;
+    }
+  }
+  *(void **)out = sa_cx_fs_intern(s, n);
+  *(uint64_t *)outl = n;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_req_header(int64_t h, void *kp,
+                                             int64_t klen,
+                                             void *out,
+                                             void *outl) {
+  int64_t kl = sa_cx_fs_i63(klen);
+  char *key = sa_cx_hs_dup(kp, kl);
+  sa_cx_hs_req *r = sa_cx_hs_req_find(h);
+  const sa_cx_hs_hdr *e;
+  if (!r) { free(key); return 2; }
+  e = sa_cx_hs_lookup(r->hdrs, r->hdrs_n, key,
+                      kl > 0 ? (uint64_t)kl : 0);
+  free(key);
+  if (!e) return 2;
+  if (out) *(void **)out = sa_cx_fs_intern(e->val, e->vlen);
+  if (outl) *(uint64_t *)outl = e->vlen;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_req_peer(int64_t h, void *buf,
+                                           int64_t cap, void *outl,
+                                           void *outp) {
+  int64_t cp = sa_cx_fs_i63(cap);
+  sa_cx_hs_req *r;
+  if (!outl || !outp) return 5;
+  *(uint64_t *)outl = 0;
+  *(uint32_t *)outp = 0;
+  if (cp > 0 && !buf) return 5;
+  r = sa_cx_hs_req_find(h);
+  if (!r) return 5;
+#if defined(_WIN32)
+  return 6;
+#else
+  {
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof ss;
+    if (getpeername(r->fd, (struct sockaddr *)&ss, &slen) != 0)
+      return 6;
+    if (ss.ss_family != AF_INET) return 5;
+    {
+      struct sockaddr_in *a4 = (struct sockaddr_in *)&ss;
+      unsigned char ip[4];
+      char text[32];
+      uint64_t n;
+      memcpy(ip, &a4->sin_addr, 4);
+      snprintf(text, sizeof text, "%u.%u.%u.%u", ip[0], ip[1],
+               ip[2], ip[3]);
+      n = strlen(text);
+      *(uint32_t *)outp = ntohs(a4->sin_port);
+      *(uint64_t *)outl = n;
+      if (cp < (int64_t)n) return 4;
+      if (buf && n) memcpy(buf, text, (size_t)n);
+      return 0;
+    }
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_hs_req_free(int64_t h, int v2) {
+  sa_cx_hs_req *r = sa_cx_hs_req_find(h);
+  if (!r) return v2 ? 5 : 2;
+  /* entry removed, fd deliberately not closed */
+  r->dead = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_resp_new(int64_t h, int64_t status,
+                                           void *out, int v2,
+                                           int chunked) {
+  int64_t st = sa_cx_fs_i63(status);
+  sa_cx_hs_req *r;
+  uint64_t rh;
+  sa_cx_hs_resp *e;
+  if (v2 && (st < 100 || st > 599 || !out)) return 5;
+  if (v2) *(uint64_t *)out = 0;
+  r = sa_cx_hs_req_find(h);
+  if (!r) return v2 ? 5 : 2;
+  rh = sa_nh_alloc();
+  sa_cx_hs_resps = realloc(sa_cx_hs_resps,
+                           (sa_cx_hs_resps_n + 1)
+                             * sizeof(sa_cx_hs_resp));
+  e = &sa_cx_hs_resps[sa_cx_hs_resps_n];
+  memset(e, 0, sizeof *e);
+  e->h = rh;
+  e->fd = r->fd;
+  e->status = st;
+  e->chunked = chunked;
+  sa_cx_hs_resps_n++;
+  if (out) *(uint64_t *)out = rh;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_resp_add_header(
+    int64_t h, void *np, int64_t nlen, void *vp, int64_t vlen) {
+  int64_t nl = sa_cx_fs_i63(nlen);
+  int64_t vl = sa_cx_fs_i63(vlen);
+  sa_cx_hs_resp *r;
+  char *hn;
+  char *hv;
+  uint64_t i;
+  int token_ok;
+  int value_ok = 1;
+  if (nl == 0 || !np || (vl > 0 && !vp)) return 5;
+  r = sa_cx_hs_resp_find(h);
+  if (!r) return 5;
+  if (r->sent || r->ended) return 2;
+  hn = sa_cx_hs_dup(np, nl);
+  hv = vl > 0 ? sa_cx_hs_dup(vp, vl) : sa_cx_hs_dup("", 0);
+  token_ok = nl > 0;
+  for (i = 0; token_ok && i < (uint64_t)nl; i++) {
+    char ch = hn[i];
+    if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+          || (ch >= '0' && ch <= '9')
+          || strchr("!#$%&'*+-.^_`|~", ch)))
+      token_ok = 0;
+  }
+  for (i = 0; i < (vl > 0 ? (uint64_t)vl : 0); i++) {
+    unsigned char ch = (unsigned char)hv[i];
+    if (!(ch == '\t' || (ch >= ' ' && ch != 0x7f)))
+      value_ok = 0;
+  }
+  if (!token_ok || !value_ok) {
+    free(hn);
+    free(hv);
+    return 5;
+  }
+  if (sa_cx_hs_eq_fold(hn, (uint64_t)nl, "content-type", 12)) {
+    free(hn);
+    free(r->ct);
+    r->ct = hv;
+    r->ct_len = vl > 0 ? (uint64_t)vl : 0;
+    r->has_ct = 1;
+    return 0;
+  }
+  if (sa_cx_hs_eq_fold(hn, (uint64_t)nl, "content-length", 14)
+      || sa_cx_hs_eq_fold(hn, (uint64_t)nl, "connection", 10)
+      || sa_cx_hs_eq_fold(hn, (uint64_t)nl,
+                          "transfer-encoding", 17)) {
+    free(hn);
+    free(hv);
+    return 5;
+  }
+  r->hdrs = realloc(r->hdrs,
+                    (r->hdrs_n + 1) * sizeof(sa_cx_hs_hdr));
+  r->hdrs[r->hdrs_n].name = hn;
+  r->hdrs[r->hdrs_n].nlen = (uint64_t)nl;
+  r->hdrs[r->hdrs_n].val = hv;
+  r->hdrs[r->hdrs_n].vlen = vl > 0 ? (uint64_t)vl : 0;
+  r->hdrs_n++;
+  return 0;
+}
+/* response head: status line, content-type, added headers,
+   caller extra line, Connection: close */
+static SA_UNUSED int sa_cx_hs_send_head(sa_cx_hs_resp *r,
+                                        const char *extra) {
+  char *head = 0;
+  uint64_t len = 0, cap = 0;
+  char tmp[128];
+  uint64_t i;
+  int ok;
+  snprintf(tmp, sizeof tmp, "HTTP/1.1 %lld %s\r\n",
+           (long long)r->status, sa_cx_hs_reason(r->status));
+  sa_cx_hs_buf_put(&head, &len, &cap, tmp, strlen(tmp));
+  if (r->has_ct) {
+    sa_cx_hs_buf_put(&head, &len, &cap, "Content-Type: ", 14);
+    sa_cx_hs_buf_put(&head, &len, &cap, r->ct, r->ct_len);
+    sa_cx_hs_buf_put(&head, &len, &cap, "\r\n", 2);
+  }
+  for (i = 0; i < r->hdrs_n; i++) {
+    sa_cx_hs_buf_put(&head, &len, &cap, r->hdrs[i].name,
+                     r->hdrs[i].nlen);
+    sa_cx_hs_buf_put(&head, &len, &cap, ": ", 2);
+    sa_cx_hs_buf_put(&head, &len, &cap, r->hdrs[i].val,
+                     r->hdrs[i].vlen);
+    sa_cx_hs_buf_put(&head, &len, &cap, "\r\n", 2);
+  }
+  if (extra)
+    sa_cx_hs_buf_put(&head, &len, &cap, extra, strlen(extra));
+  sa_cx_hs_buf_put(&head, &len, &cap, "Connection: close\r\n\r\n",
+                   21);
+  ok = sa_cx_hs_send_all(r->fd, head, len);
+  free(head);
+  return ok;
+}
+static SA_UNUSED void sa_cx_hs_close_fd(int fd) {
+#if !defined(_WIN32)
+  shutdown(fd, SHUT_RDWR);
+  close(fd);
+#else
+  (void)fd;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_hs_resp_send_head(int64_t h,
+                                                 int64_t clen) {
+  sa_cx_hs_resp *r = sa_cx_hs_resp_find(h);
+  char extra[64];
+  if (!r) return 5;
+  if (r->ended || r->sent) return 2;
+  snprintf(extra, sizeof extra, "Content-Length: %lld\r\n",
+           (long long)clen);
+  if (!sa_cx_hs_send_head(r, extra)) return 6;
+  r->sent = 1;
+  r->ended = 1;
+  sa_cx_hs_close_fd(r->fd);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_resp_set_ct(int64_t h, void *vp,
+                                              int64_t vlen) {
+  int64_t vl = sa_cx_fs_i63(vlen);
+  sa_cx_hs_resp *r = sa_cx_hs_resp_find(h);
+  if (!r) return 2;
+  free(r->ct);
+  r->ct = sa_cx_hs_dup(vp, vl);
+  r->ct_len = vl > 0 ? (uint64_t)vl : 0;
+  r->has_ct = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_stream_write(int64_t h, void *bp,
+                                               int64_t blen,
+                                               int v2) {
+  int64_t bl = sa_cx_fs_i63(blen);
+  sa_cx_hs_resp *r;
+  if (v2 && bl > 16777216) return 4;
+  if (v2 && bl > 0 && !bp) return 5;
+  r = sa_cx_hs_resp_find(h);
+  if (!r) return v2 ? 5 : 2;
+  if (r->ended) return 2;
+  if (bl > 0) {
+    if (bp) {
+      sa_cx_hs_buf_put(&r->buf, &r->buf_len, &r->buf_cap, bp,
+                       (uint64_t)bl);
+    } else {
+      char *zeros = sa_cx_hs_dup(0, bl);
+      sa_cx_hs_buf_put(&r->buf, &r->buf_len, &r->buf_cap, zeros,
+                       (uint64_t)bl);
+      free(zeros);
+    }
+  }
+  return 0;
+}
+static SA_UNUSED int sa_cx_hs_flush_head(sa_cx_hs_resp *r) {
+  if (r->sent) return 1;
+  if (!sa_cx_hs_send_head(
+          r, r->chunked ? "Transfer-Encoding: chunked\r\n"
+                        : 0))
+    return 0;
+  r->sent = 1;
+  return 1;
+}
+static SA_UNUSED int sa_cx_hs_send_chunk(sa_cx_hs_resp *r) {
+  /* one send for the whole chunk, like the interpreter
+     single send_all of the assembled chunk string */
+  char tmp[32];
+  char *chunk;
+  uint64_t hlen, total;
+  int ok;
+  if (r->buf_len == 0) return 1;
+  snprintf(tmp, sizeof tmp, "%llx\r\n",
+           (unsigned long long)r->buf_len);
+  hlen = strlen(tmp);
+  total = hlen + r->buf_len + 2;
+  chunk = malloc(total);
+  memcpy(chunk, tmp, (size_t)hlen);
+  memcpy(chunk + hlen, r->buf, (size_t)r->buf_len);
+  memcpy(chunk + hlen + r->buf_len, "\r\n", 2);
+  ok = sa_cx_hs_send_all(r->fd, chunk, total);
+  free(chunk);
+  if (!ok) return 0;
+  r->buf_len = 0;
+  if (r->buf) r->buf[0] = 0;
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_hs_stream_flush(int64_t h, int v2) {
+  sa_cx_hs_resp *r = sa_cx_hs_resp_find(h);
+  if (!r) return v2 ? 5 : 2;
+  if (r->ended) return 2;
+  if (!sa_cx_hs_flush_head(r)) return 2;
+  if (r->chunked && !sa_cx_hs_send_chunk(r)) return 2;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_stream_end(int64_t h, int v2) {
+  sa_cx_hs_resp *r = sa_cx_hs_resp_find(h);
+  if (!r) return v2 ? 5 : 2;
+  if (r->ended) return 2;
+  if (!r->sent) {
+    char extra[64];
+    const char *ex;
+    if (r->chunked) {
+      ex = "Transfer-Encoding: chunked\r\n";
+    } else {
+      snprintf(extra, sizeof extra, "Content-Length: %llu\r\n",
+               (unsigned long long)r->buf_len);
+      ex = extra;
+    }
+    if (!sa_cx_hs_send_head(r, ex)) return 2;
+    r->sent = 1;
+  }
+  if (r->chunked) {
+    if (!sa_cx_hs_send_chunk(r)) return 2;
+    if (!sa_cx_hs_send_all(r->fd, "0\r\n\r\n", 5)) return 2;
+  } else if (r->buf_len > 0) {
+    if (!sa_cx_hs_send_all(r->fd, r->buf, r->buf_len)) return 2;
+  }
+  r->ended = 1;
+  sa_cx_hs_close_fd(r->fd);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_resp_send(int64_t h, void *bp,
+                                            int64_t blen, int v2) {
+  int64_t bl = sa_cx_fs_i63(blen);
+  sa_cx_hs_resp *r = sa_cx_hs_resp_find(h);
+  char extra[64];
+  char *body;
+  if (!r) return v2 ? 5 : 2;
+  if (r->ended) return 2;
+  body = bl > 0 ? sa_cx_hs_dup(bp, bl) : sa_cx_hs_dup("", 0);
+  snprintf(extra, sizeof extra, "Content-Length: %lld\r\n",
+           (long long)(bl > 0 ? bl : 0));
+  if (!sa_cx_hs_send_head(r, extra)) { free(body); return 2; }
+  if (bl > 0 && !sa_cx_hs_send_all(r->fd, body, (uint64_t)bl)) {
+    free(body);
+    return 2;
+  }
+  free(body);
+  r->ended = 1;
+  sa_cx_hs_close_fd(r->fd);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_resp_send_file(
+    int64_t h, int64_t file_fd, int64_t offset, int64_t count,
+    void *out) {
+  sa_cx_hs_resp *r;
+  char extra[64];
+  int64_t remaining;
+  int64_t sent = 0;
+  if (!out) return 5;
+  *(uint64_t *)out = 0;
+  if (file_fd < 0 || file_fd > 2147483647LL) return 5;
+  r = sa_cx_hs_resp_find(h);
+  if (!r) return 5;
+  if (r->ended || r->sent) return 2;
+  if (SA_CX_FS_LSEEK((int)file_fd, sa_cx_fs_i63(offset),
+                     SEEK_SET) < 0)
+    return 6;
+  snprintf(extra, sizeof extra, "Content-Length: %lld\r\n",
+           (long long)count);
+  if (!sa_cx_hs_send_head(r, extra)) return 6;
+  r->sent = 1;
+  remaining = count;
+  while (remaining > 0) {
+    char buf[8192];
+    int64_t want = remaining > 8192 ? 8192 : remaining;
+    long n = (long)SA_CX_FS_READ((int)file_fd, buf, want);
+    if (n < 0) return 6;
+    if (n == 0) break;
+    if (!sa_cx_hs_send_all(r->fd, buf, (uint64_t)n)) return 6;
+    sent += n;
+    remaining -= n;
+  }
+  *(uint64_t *)out = (uint64_t)sent;
+  r->ended = 1;
+  sa_cx_hs_close_fd(r->fd);
+  return sent != count ? 6 : 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_resp_free(int64_t h, int v2) {
+  sa_cx_hs_resp *r = sa_cx_hs_resp_find(h);
+  if (!r) return v2 ? 5 : 2;
+  r->dead = 1;
+  return 0;
+}
+static SA_UNUSED int64_t sa_cx_hs_hist(void) { return 0; }
+static SA_UNUSED int32_t sa_cx_hs_hist_reset(int64_t h) {
+  return sa_cx_hs_server_find(h) ? 0 : 5;
+}
+static SA_UNUSED int32_t sa_cx_hs_server_free(int64_t h, int v2) {
+  sa_cx_hs_server *srv = sa_cx_hs_server_find(h);
+  if (!srv) return v2 ? 5 : 2;
+  srv->dead = 1;
+#if !defined(_WIN32)
+  if (srv->has_fd) close(srv->fd);
+#endif
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_set_max_body(int64_t h,
+                                               int64_t maxb) {
+  sa_cx_hs_server *srv = sa_cx_hs_server_find(h);
+  if (!srv) return 2;
+  if (maxb <= 0 || maxb > 1073741824LL) return 2;
+  srv->max_body = maxb;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_stop_serving(int64_t h) {
+  sa_cx_hs_server *srv = sa_cx_hs_server_find(h);
+  if (!srv) return 2;
+  srv->stopped = 1;
+#if !defined(_WIN32)
+  if (srv->has_fd) shutdown(srv->fd, SHUT_RDWR);
+#endif
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_serve_threaded(
+    int64_t h, uint64_t handler, uint64_t ctx,
+    int64_t max_requests) {
+  sa_cx_hs_server *srv = sa_cx_hs_server_find(h);
+  int64_t served = 0;
+  int failed = 0;
+  if (!srv || !handler) return 2;
+  if (!srv->has_fd) return 2;
+#if defined(_WIN32)
+  (void)ctx; (void)max_requests;
+  return 2;
+#else
+  while (!failed && !srv->stopped
+         && (max_requests == 0 || served < max_requests)) {
+    int fd = accept(srv->fd, 0, 0);
+    sa_cx_hs_req r;
+    uint64_t rh;
+    if (fd < 0 || !sa_cx_hs_parse_req(fd, &r)) {
+      if (!srv->stopped) failed = 1;
+      break;
+    }
+    rh = sa_cx_hs_req_add(&r);
+    served++;
+    ((sa_cx_hs_handler)(uintptr_t)handler)(rh, ctx);
+    srv = sa_cx_hs_server_find(h);
+    if (!srv) break;
+  }
+  return failed ? 2 : 0;
+#endif
+}
+/* SHA-1 for the websocket accept key (interpreter
+   sha1_digest), self-contained */
+static SA_UNUSED unsigned int sa_cx_hs_rol32(unsigned int v,
+                                            int n) {
+  return (v << n) | (v >> (32 - n));
+}
+static SA_UNUSED void sa_cx_hs_sha1(const unsigned char *data,
+                                    uint64_t len,
+                                    unsigned char out[20]) {
+  unsigned int h0 = 0x67452301U, h1 = 0xEFCDAB89U;
+  unsigned int h2 = 0x98BADCFEU, h3 = 0x10325476U;
+  unsigned int h4 = 0xC3D2E1F0U;
+  uint64_t total = ((len + 9 + 63) / 64) * 64;
+  uint64_t off;
+  for (off = 0; off < total; off += 64) {
+    unsigned int w[80];
+    unsigned int a, b, c, d, e;
+    int i;
+    for (i = 0; i < 16; i++) {
+      unsigned int v = 0;
+      int j;
+      for (j = 0; j < 4; j++) {
+        uint64_t idx = off + (uint64_t)(i * 4 + j);
+        unsigned char byte;
+        if (idx < len) byte = data[idx];
+        else if (idx == len) byte = 0x80;
+        else if (idx >= total - 8)
+          byte = (unsigned char)((len * 8)
+                                 >> (8 * (total - 1 - idx)));
+        else byte = 0;
+        v = (v << 8) | byte;
+      }
+      w[i] = v;
+    }
+    for (i = 16; i < 80; i++)
+      w[i] = sa_cx_hs_rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14]
+                              ^ w[i - 16], 1);
+    a = h0; b = h1; c = h2; d = h3; e = h4;
+    for (i = 0; i < 80; i++) {
+      unsigned int f, k, tmp;
+      if (i < 20) {
+        f = (b & c) | ((~b) & d);
+        k = 0x5A827999U;
+      } else if (i < 40) {
+        f = b ^ c ^ d;
+        k = 0x6ED9EBA1U;
+      } else if (i < 60) {
+        f = (b & c) | (b & d) | (c & d);
+        k = 0x8F1BBCDC;
+      } else {
+        f = b ^ c ^ d;
+        k = 0xCA62C1D6U;
+      }
+      tmp = sa_cx_hs_rol32(a, 5) + f + e + k + w[i];
+      e = d;
+      d = c;
+      c = sa_cx_hs_rol32(b, 30);
+      b = a;
+      a = tmp;
+    }
+    h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
+  }
+  {
+    unsigned int hs[5];
+    int i, j;
+    hs[0] = h0; hs[1] = h1; hs[2] = h2; hs[3] = h3; hs[4] = h4;
+    for (i = 0; i < 5; i++)
+      for (j = 0; j < 4; j++)
+        out[i * 4 + j] =
+            (unsigned char)(hs[i] >> (8 * (3 - j)));
+  }
+}
+static SA_UNUSED int sa_cx_hs_b64val(char ch) {
+  if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+  if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
+  if (ch >= '0' && ch <= '9') return ch - '0' + 52;
+  if (ch == '+') return 62;
+  if (ch == '/') return 63;
+  return -1;
+}
+/* interpreter base64_decode_exn length/validity shape */
+static SA_UNUSED int sa_cx_hs_b64_decoded_len(const char *s,
+                                              uint64_t n) {
+  uint64_t i;
+  int total = 0;
+  if (n % 4 != 0) return -1;
+  for (i = 0; i < n; i += 4) {
+    if (sa_cx_hs_b64val(s[i]) < 0
+        || sa_cx_hs_b64val(s[i + 1]) < 0)
+      return -1;
+    if (s[i + 2] != '=' && sa_cx_hs_b64val(s[i + 2]) < 0)
+      return -1;
+    if (s[i + 3] != '=' && sa_cx_hs_b64val(s[i + 3]) < 0)
+      return -1;
+    total += 1;
+    if (s[i + 2] != '=') total += 1;
+    if (s[i + 3] != '=') total += 1;
+  }
+  return total;
+}
+static SA_UNUSED void sa_cx_hs_b64_encode(const unsigned char *s,
+                                          uint64_t n, char *out) {
+  static const char table[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+      "0123456789+/";
+  uint64_t i;
+  uint64_t o = 0;
+  for (i = 0; i < n; i += 3) {
+    unsigned int b0 = s[i];
+    unsigned int b1 = i + 1 < n ? s[i + 1] : 0;
+    unsigned int b2 = i + 2 < n ? s[i + 2] : 0;
+    out[o++] = table[b0 >> 2];
+    out[o++] = table[((b0 & 3) << 4) | (b1 >> 4)];
+    out[o++] = i + 1 < n ? table[((b1 & 15) << 2) | (b2 >> 6)]
+                         : '=';
+    out[o++] = i + 2 < n ? table[b2 & 63] : '=';
+  }
+  out[o] = 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_ws_upgrade(int64_t h, void *out,
+                                             int v2) {
+  int32_t fail = v2 ? 5 : 2;
+  sa_cx_hs_req *r;
+  const sa_cx_hs_hdr *e;
+  int upgrade_ok = 0, conn_ok = 0, key_ok = 0, version_ok = 0;
+  char key[64];
+  uint64_t key_len = 0;
+  if (!out) return fail;
+  if (v2) *(uint64_t *)out = 0;
+  r = sa_cx_hs_req_find(h);
+  if (!r) return fail;
+  e = sa_cx_hs_lookup(r->hdrs, r->hdrs_n, "upgrade", 7);
+  if (e) {
+    uint64_t lo, hi;
+    sa_cx_hs_trim(e->val, e->vlen, &lo, &hi);
+    upgrade_ok = sa_cx_hs_eq_fold(e->val + lo, hi - lo,
+                                  "websocket", 9);
+  }
+  e = sa_cx_hs_lookup(r->hdrs, r->hdrs_n, "connection", 10);
+  if (e) {
+    uint64_t pos = 0;
+    while (pos <= e->vlen) {
+      uint64_t end = pos, lo, hi;
+      while (end < e->vlen && e->val[end] != ',') end++;
+      sa_cx_hs_trim(e->val + pos, end - pos, &lo, &hi);
+      if (sa_cx_hs_eq_fold(e->val + pos + lo, hi - lo,
+                           "upgrade", 7))
+        conn_ok = 1;
+      if (end >= e->vlen) break;
+      pos = end + 1;
+    }
+  }
+  e = sa_cx_hs_lookup(r->hdrs, r->hdrs_n, "sec-websocket-key",
+                      17);
+  if (e) {
+    uint64_t lo, hi;
+    sa_cx_hs_trim(e->val, e->vlen, &lo, &hi);
+    key_len = hi - lo;
+    if (key_len == 24 && key_len < sizeof key) {
+      memcpy(key, e->val + lo, (size_t)key_len);
+      key[key_len] = 0;
+      key_ok = sa_cx_hs_b64_decoded_len(key, key_len) == 16;
+    }
+  }
+  e = sa_cx_hs_lookup(r->hdrs, r->hdrs_n,
+                      "sec-websocket-version", 21);
+  if (e) {
+    uint64_t lo, hi;
+    sa_cx_hs_trim(e->val, e->vlen, &lo, &hi);
+    version_ok = hi - lo == 2 && memcmp(e->val + lo, "13", 2) == 0;
+  }
+  if (!upgrade_ok || !conn_ok || !key_ok || !version_ok)
+    return fail;
+  {
+    char material[64];
+    unsigned char digest[20];
+    char accept[40];
+    char resp[256];
+    uint64_t wh;
+    sa_cx_hs_ws *w;
+    memcpy(material, key, (size_t)key_len);
+    memcpy(material + key_len,
+           "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", 36);
+    sa_cx_hs_sha1((const unsigned char *)material,
+                  key_len + 36, digest);
+    sa_cx_hs_b64_encode(digest, 20, accept);
+    snprintf(resp, sizeof resp,
+             "HTTP/1.1 101 Switching Protocols\r\n"
+             "upgrade: websocket\r\n"
+             "connection: Upgrade\r\n"
+             "sec-websocket-accept: %s\r\n\r\n",
+             accept);
+    if (!sa_cx_hs_send_all(r->fd, resp, strlen(resp)))
+      return v2 ? 6 : 2;
+    r->dead = 1;
+    wh = sa_nh_alloc();
+    sa_cx_hs_wss = realloc(sa_cx_hs_wss,
+                           (sa_cx_hs_wss_n + 1)
+                             * sizeof(sa_cx_hs_ws));
+    w = &sa_cx_hs_wss[sa_cx_hs_wss_n];
+    memset(w, 0, sizeof *w);
+    w->h = wh;
+    w->fd = r->fd;
+    sa_cx_hs_wss_n++;
+    *(uint64_t *)out = wh;
+    return 0;
+  }
+}
+static SA_UNUSED int sa_cx_hs_ws_write_frame(int fd, int opcode,
+                                             const void *p,
+                                             uint64_t plen) {
+  unsigned char header[10];
+  uint64_t hlen;
+  header[0] = (unsigned char)(0x80 | opcode);
+  if (plen < 126) {
+    header[1] = (unsigned char)plen;
+    hlen = 2;
+  } else if (plen <= 65535) {
+    header[1] = 126;
+    header[2] = (unsigned char)(plen >> 8);
+    header[3] = (unsigned char)plen;
+    hlen = 4;
+  } else {
+    int i;
+    header[1] = 127;
+    for (i = 0; i < 8; i++)
+      header[2 + i] =
+          (unsigned char)(plen >> (8 * (7 - i)));
+    hlen = 10;
+  }
+  {
+    /* one send for header+payload, like the interpreter
+       single send_all of the assembled frame */
+    char *frame = malloc(hlen + plen);
+    int ok;
+    memcpy(frame, header, (size_t)hlen);
+    if (plen) memcpy(frame + hlen, p, (size_t)plen);
+    ok = sa_cx_hs_send_all(fd, frame, hlen + plen);
+    free(frame);
+    return ok;
+  }
+}
+/* read exactly n bytes from the ws buffer plus recv;
+   returns malloc'd bytes or 0 on EOF/error */
+static SA_UNUSED char *sa_cx_hs_ws_read_exact(sa_cx_hs_ws *w,
+                                              uint64_t n) {
+  char *out;
+  while (w->buf_len < n) {
+    char chunk[8192];
+    long got = sa_cx_hs_recv(w->fd, chunk, sizeof chunk);
+    if (got <= 0) return 0;
+    sa_cx_hs_buf_put(&w->buf, &w->buf_len, &w->buf_cap, chunk,
+                     (uint64_t)got);
+  }
+  out = sa_cx_hs_dup(w->buf, (int64_t)n);
+  memmove(w->buf, w->buf + n, (size_t)(w->buf_len - n));
+  w->buf_len -= n;
+  if (w->buf) w->buf[w->buf_len] = 0;
+  return out;
+}
+static SA_UNUSED int32_t sa_cx_hs_ws_read(int64_t h, int64_t maxlen,
+                                          void *outop, void *outp,
+                                          void *outl, int v2) {
+  sa_cx_hs_ws *w;
+  int64_t max_len;
+  int frag_opcode = 0;
+  char *frag = 0;
+  uint64_t frag_len = 0, frag_cap = 0;
+  if (!outop || !outp || !outl) return v2 ? 5 : 2;
+  if (v2) {
+    *(uint8_t *)outop = 0;
+    *(uint64_t *)outp = 0;
+    *(uint64_t *)outl = 0;
+  }
+  w = sa_cx_hs_ws_find(h);
+  if (!w) return v2 ? 5 : 2;
+  if (w->closed) return 2;
+  max_len = sa_cx_fs_i63(maxlen);
+  if (max_len > 16 * 1024 * 1024) max_len = 16 * 1024 * 1024;
+  for (;;) {
+    char *hdr = sa_cx_hs_ws_read_exact(w, 2);
+    unsigned int b0, b1;
+    int fin, opcode;
+    uint64_t plen;
+    char *mask;
+    char *masked;
+    char *payload;
+    uint64_t i;
+    if (!hdr) goto io_fail;
+    b0 = (unsigned char)hdr[0];
+    b1 = (unsigned char)hdr[1];
+    free(hdr);
+    if (b0 & 0x70) goto invalid;
+    if (!(b1 & 0x80)) goto invalid;
+    fin = (b0 & 0x80) != 0;
+    opcode = (int)(b0 & 0x0f);
+    if ((b1 & 0x7f) < 126) {
+      plen = b1 & 0x7f;
+    } else if ((b1 & 0x7f) == 126) {
+      char *e = sa_cx_hs_ws_read_exact(w, 2);
+      if (!e) goto io_fail;
+      plen = ((uint64_t)(unsigned char)e[0] << 8)
+             | (unsigned char)e[1];
+      free(e);
+    } else {
+      char *e = sa_cx_hs_ws_read_exact(w, 8);
+      uint64_t raw = 0;
+      int j;
+      if (!e) goto io_fail;
+      for (j = 0; j < 8; j++)
+        raw = (raw << 8) | (unsigned char)e[j];
+      free(e);
+      if ((int64_t)raw < 0 || (int64_t)raw > max_len)
+        goto too_large;
+      plen = raw;
+    }
+    if (max_len < 0 || plen > (uint64_t)max_len)
+      goto too_large;
+    if (opcode >= 8 && (!fin || plen > 125)) goto invalid;
+    mask = sa_cx_hs_ws_read_exact(w, 4);
+    if (!mask) goto io_fail;
+    masked = plen ? sa_cx_hs_ws_read_exact(w, plen)
+                  : sa_cx_hs_dup("", 0);
+    if (!masked) { free(mask); goto io_fail; }
+    payload = malloc(plen + 1);
+    for (i = 0; i < plen; i++)
+      payload[i] =
+          (char)(masked[i] ^ mask[i % 4]);
+    payload[plen] = 0;
+    free(mask);
+    free(masked);
+    if (opcode == 9) {
+      int ok = sa_cx_hs_ws_write_frame(w->fd, 10, payload, plen);
+      free(payload);
+      if (!ok) goto io_fail;
+      continue;
+    }
+    if (opcode == 10) {
+      free(payload);
+      continue;
+    }
+    if (opcode == 8) {
+      w->closed = 1;
+      *(uint8_t *)outop = 8;
+      if (plen == 0) {
+        *(uint64_t *)outp = 0;
+        *(uint64_t *)outl = 0;
+      } else {
+        *(void **)outp = sa_cx_fs_intern(payload, plen);
+        *(uint64_t *)outl = plen;
+      }
+      free(payload);
+      free(frag);
+      return 0;
+    }
+    if (opcode == 1 || opcode == 2) {
+      if (frag_opcode != 0) { free(payload); goto invalid; }
+      if (fin) {
+        *(uint8_t *)outop = (uint8_t)opcode;
+        if (plen == 0) {
+          *(uint64_t *)outp = 0;
+          *(uint64_t *)outl = 0;
+        } else {
+          *(void **)outp = sa_cx_fs_intern(payload, plen);
+          *(uint64_t *)outl = plen;
+        }
+        free(payload);
+        free(frag);
+        return 0;
+      }
+      frag_opcode = opcode;
+      sa_cx_hs_buf_put(&frag, &frag_len, &frag_cap, payload,
+                       plen);
+      free(payload);
+      continue;
+    }
+    if (opcode == 0) {
+      if (frag_opcode == 0) { free(payload); goto invalid; }
+      sa_cx_hs_buf_put(&frag, &frag_len, &frag_cap, payload,
+                       plen);
+      free(payload);
+      if (max_len < 0 || frag_len > (uint64_t)max_len)
+        goto too_large;
+      if (fin) {
+        *(uint8_t *)outop = (uint8_t)frag_opcode;
+        if (frag_len == 0) {
+          *(uint64_t *)outp = 0;
+          *(uint64_t *)outl = 0;
+        } else {
+          *(void **)outp = sa_cx_fs_intern(frag, frag_len);
+          *(uint64_t *)outl = frag_len;
+        }
+        free(frag);
+        return 0;
+      }
+      continue;
+    }
+    free(payload);
+    goto invalid;
+  }
+too_large:
+  w->closed = 1;
+  free(frag);
+  return v2 ? 4 : 2;
+invalid:
+  w->closed = 1;
+  free(frag);
+  return v2 ? 5 : 2;
+io_fail:
+  w->closed = 1;
+  free(frag);
+  return 2;
+}
+static SA_UNUSED int32_t sa_cx_hs_ws_write(int64_t h, int64_t opcode,
+                                           void *bp, int64_t blen,
+                                           void *out, int v2) {
+  int64_t plen = sa_cx_fs_i63(blen);
+  sa_cx_hs_ws *w;
+  char *payload;
+  int ok;
+  if (v2 && !out) return 5;
+  if (v2) *(uint64_t *)out = 0;
+  if (v2 && plen > 16 * 1024 * 1024) return 4;
+  if (plen > 0 && !bp) return v2 ? 5 : 2;
+  w = sa_cx_hs_ws_find(h);
+  if (!w) return v2 ? 5 : 2;
+  if (w->closed) return 2;
+  if (plen < 0) return v2 ? 6 : 2;
+  payload = plen ? sa_cx_hs_dup(bp, plen) : sa_cx_hs_dup("", 0);
+  ok = sa_cx_hs_ws_write_frame(
+      w->fd, (int)(sa_cx_fs_i63(opcode) & 0x0f), payload,
+      (uint64_t)plen);
+  free(payload);
+  if (!ok) return v2 ? 6 : 2;
+  if (v2) *(uint64_t *)out = (uint64_t)plen;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_ws_poll(int64_t h,
+                                          int64_t interests,
+                                          int64_t timeout,
+                                          void *out) {
+  int64_t inter = sa_cx_fs_i63(interests);
+  int64_t timeout_ms = sa_cx_fs_i63(timeout);
+  sa_cx_hs_ws *w;
+  if (!out) return 5;
+  *(uint32_t *)out = 0;
+  w = sa_cx_hs_ws_find(h);
+  if (!w) return 5;
+  if (w->closed) {
+    *(uint32_t *)out = 4;
+    return 2;
+  }
+  if (inter == 0 || (inter & ~3LL) != 0) return 5;
+  if ((inter & 1) && w->buf_len > 0) {
+    *(uint32_t *)out = 1;
+    return 0;
+  }
+#if defined(_WIN32)
+  (void)timeout_ms;
+  return 6;
+#else
+  {
+    fd_set rf, wf;
+    struct timeval tv;
+    double wait_s = (double)timeout_ms / 1000.0;
+    int events = 0;
+    int rc;
+    if (w->fd < 0 || w->fd >= FD_SETSIZE) return 6;
+    FD_ZERO(&rf);
+    FD_ZERO(&wf);
+    if (inter & 1) FD_SET(w->fd, &rf);
+    if (inter & 2) FD_SET(w->fd, &wf);
+    tv.tv_sec = (long)wait_s;
+    tv.tv_usec = (long)((wait_s - (double)tv.tv_sec)
+                        * 1000000.0);
+    rc = select(w->fd + 1, (inter & 1) ? &rf : 0,
+                (inter & 2) ? &wf : 0, 0, &tv);
+    if (rc < 0) return 6;
+    if ((inter & 1) && FD_ISSET(w->fd, &rf)) events |= 1;
+    if ((inter & 2) && FD_ISSET(w->fd, &wf)) events |= 2;
+    *(uint32_t *)out = (uint32_t)events;
+    if (events == 0) return timeout_ms == 0 ? 1 : 3;
+    return 0;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_hs_ws_close(int64_t h, int64_t code,
+                                           void *rp, int64_t rlen) {
+  int64_t rl = sa_cx_fs_i63(rlen);
+  int64_t cd = sa_cx_fs_i63(code);
+  sa_cx_hs_ws *w;
+  int code_ok;
+  char *reason;
+  char *payload;
+  uint64_t plen;
+  int ok;
+  if (rl > 123) return 4;
+  if (rl > 0 && !rp) return 5;
+  w = sa_cx_hs_ws_find(h);
+  if (!w) return 5;
+  if (w->closed) return 2;
+  code_ok = (cd >= 1000 && cd <= 1014 && cd != 1004
+             && cd != 1005 && cd != 1006)
+            || (cd >= 3000 && cd <= 4999);
+  if (!code_ok) return 5;
+  reason = rl > 0 ? sa_cx_hs_dup(rp, rl) : sa_cx_hs_dup("", 0);
+  plen = 2 + (rl > 0 ? (uint64_t)rl : 0);
+  payload = malloc(plen + 1);
+  payload[0] = (char)((cd >> 8) & 0xff);
+  payload[1] = (char)(cd & 0xff);
+  if (rl > 0) memcpy(payload + 2, reason, (size_t)rl);
+  payload[plen] = 0;
+  free(reason);
+  ok = sa_cx_hs_ws_write_frame(w->fd, 8, payload, plen);
+  free(payload);
+  if (!ok) return 6;
+  w->closed = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_hs_ws_free(int64_t h, int v2) {
+  sa_cx_hs_ws *w = sa_cx_hs_ws_find(h);
+  if (!w) return v2 ? 5 : 2;
+  w->dead = 1;
+#if !defined(_WIN32)
+  close(w->fd);
+#endif
+  return 0;
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -34602,6 +36349,181 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
                 (int_p 0) )
       | "sa_netx_shutdown" when n >= 0 ->
           Some ([], "sa_cx_netx_shutdown()")
+      | "sa_http_server_new" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_new(%s, 0)"
+                (ptr_p 0) )
+      | "sa_http_server_new_v2" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_new(%s, 1)"
+                (ptr_p 0) )
+      | "sa_http_server_start" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_hs_start(%s, %s, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2)
+                (int_p 3) )
+      | "sa_http_server_start_v2" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_hs_start(%s, %s, %s, %s, 1)"
+                (int_p 0) (ptr_p 1) (int_p 2)
+                (int_p 3) )
+      | "sa_http_server_accept" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_hs_accept(%s, 0, %s, 0, 0)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_http_server_accept_v2" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_accept(%s, %s, %s, 1, 0)"
+                (int_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_http_server_try_ready_v2" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_accept(%s, %s, %s, 1, 1)"
+                (int_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_http_server_req_get_method" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_req_text(%s, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_http_server_req_get_path" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_req_text(%s, %s, %s, 1)"
+                (int_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_http_server_req_get_body" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_req_text(%s, %s, %s, 2)"
+                (int_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_http_server_req_get_target_v2" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_req_target(%s, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_http_server_req_get_query_v2" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_req_target(%s, %s, %s, 1)"
+                (int_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_http_server_req_get_header" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_hs_req_header(%s, %s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2)
+                (ptr_p 3) (ptr_p 4) )
+      | "sa_http_server_req_peer_addr_v2" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_hs_req_peer(%s, %s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2)
+                (ptr_p 3) (ptr_p 4) )
+      | "sa_http_server_req_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_req_free(%s, 0)"
+                (int_p 0) )
+      | "sa_http_server_req_free_v2" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_req_free(%s, 1)"
+                (int_p 0) )
+      | "sa_http_server_resp_new" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_new(%s, %s, %s, 0, 0)"
+                (int_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_http_server_resp_new_v2" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_new(%s, %s, %s, 1, 0)"
+                (int_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_http_server_resp_stream_new" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_new(%s, %s, %s, 0, 1)"
+                (int_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_http_server_resp_stream_new_v2" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_new(%s, %s, %s, 1, 1)"
+                (int_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_http_server_resp_add_header_v2" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_add_header(%s, %s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2)
+                (ptr_p 3) (int_p 4) )
+      | "sa_http_server_resp_stream_add_header_v2" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_add_header(%s, %s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2)
+                (ptr_p 3) (int_p 4) )
+      | "sa_http_server_resp_send_head_v2" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_send_head(%s, %s)"
+                (int_p 0) (int_p 1) )
+      | "sa_http_server_resp_set_content_type" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_set_ct(%s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_http_server_resp_stream_write" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_stream_write(%s, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_http_server_resp_stream_write_v2" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_stream_write(%s, %s, %s, 1)"
+                (int_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_http_server_resp_stream_flush" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_stream_flush(%s, 0)"
+                (int_p 0) )
+      | "sa_http_server_resp_stream_flush_v2" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_stream_flush(%s, 1)"
+                (int_p 0) )
+      | "sa_http_server_resp_stream_end" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_stream_end(%s, 0)"
+                (int_p 0) )
+      | "sa_http_server_resp_stream_end_v2" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_stream_end(%s, 1)"
+                (int_p 0) )
+      | "sa_http_server_resp_send" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_send(%s, %s, %s, 0)"
+                (int_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_http_server_resp_send_v2" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_send(%s, %s, %s, 1)"
+                (int_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_http_server_resp_send_file_v2" when n >= 6 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_send_file(%s, %s, %s, %s, %s)"
+                (int_p 0) (int_p 1) (int_p 2)
+                (int_p 3) (ptr_p 5) )
+      | "sa_http_server_resp_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_free(%s, 0)"
+                (int_p 0) )
+      | "sa_http_server_resp_free_v2" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_free(%s, 1)"
+                (int_p 0) )
+      | "sa_http_server_resp_stream_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_free(%s, 0)"
+                (int_p 0) )
+      | "sa_http_server_resp_stream_free_v2" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_resp_free(%s, 1)"
+                (int_p 0) )
+      | "sa_http_server_hist_v2" when n >= 3 ->
+          Some ([], "sa_cx_hs_hist()")
+      | "sa_http_server_hist_reset_v2" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_hist_reset(%s)"
+                (int_p 0) )
+      | "sa_http_server_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_server_free(%s, 0)"
+                (int_p 0) )
+      | "sa_http_server_free_v2" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_server_free(%s, 1)"
+                (int_p 0) )
+      | "sa_http_server_set_max_body_bytes" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_hs_set_max_body(%s, %s)"
+                (int_p 0) (int_p 1) )
+      | "sa_http_server_stop_serving" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_stop_serving(%s)"
+                (int_p 0) )
+      | "sa_http_server_serve_threaded" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_hs_serve_threaded(%s, %s, %s, %s)"
+                (int_p 0) (u64_p 2) (u64_p 3)
+                (int_p 4) )
+      | "sa_http_server_websocket_upgrade" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_hs_ws_upgrade(%s, %s, 0)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_http_server_websocket_upgrade_v2" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_hs_ws_upgrade(%s, %s, 1)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_http_server_websocket_read" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_hs_ws_read(%s, %s, %s, %s, %s, 0)"
+                (int_p 0) (int_p 1) (ptr_p 2)
+                (ptr_p 3) (ptr_p 4) )
+      | "sa_http_server_websocket_read_v2" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_hs_ws_read(%s, %s, %s, %s, %s, 1)"
+                (int_p 0) (int_p 1) (ptr_p 2)
+                (ptr_p 3) (ptr_p 4) )
+      | "sa_http_server_websocket_write" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_hs_ws_write(%s, %s, %s, %s, %s, 0)"
+                (int_p 0) (int_p 1) (ptr_p 2)
+                (int_p 3) (ptr_p 4) )
+      | "sa_http_server_websocket_write_v2" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_hs_ws_write(%s, %s, %s, %s, %s, 1)"
+                (int_p 0) (int_p 1) (ptr_p 2)
+                (int_p 3) (ptr_p 4) )
+      | "sa_http_server_websocket_poll_v2" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_hs_ws_poll(%s, %s, %s, %s)"
+                (int_p 0) (int_p 1) (int_p 2)
+                (ptr_p 3) )
+      | "sa_http_server_websocket_close_v2" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_hs_ws_close(%s, %s, %s, %s)"
+                (int_p 0) (int_p 1) (ptr_p 2)
+                (int_p 3) )
+      | "sa_http_server_websocket_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_ws_free(%s, 0)"
+                (int_p 0) )
+      | "sa_http_server_websocket_free_v2" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_hs_ws_free(%s, 1)"
+                (int_p 0) )
       | _ when proc_ext_call <> None ->
           (match proc_ext_call with
            | Some call -> Some ([], call)
@@ -34732,7 +36654,8 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
            "sa_cx_uni_encode"; "sa_cx_unicode_normalize" ]
        else [])
     @ (if probe_present || regex_present || json_present || string_present
-          || fs_present || proc_present then
+          || fs_present || proc_present || net_present
+          || http_server_present then
          [ "sa_fs_next"; "sa_fs_alloc" ]
        else [])
     @ (if probe_present then
@@ -34859,7 +36782,7 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
     @ (if multipart_present || toml_present || yaml_present
           || compress_present || cookie_present || crypto_present
           || string_present || env_present || js_present
-     || task_present then
+     || task_present || http_server_present then
          [ "sa_nh_next"; "sa_nh_alloc" ]
        else [])
     @ (if js_present then
@@ -35002,6 +36925,82 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
            "SOCK_DGRAM"; "sa_cx_net_udp_bind"; "sa_cx_net_udp_bind_plain"; "sa_cx_net_udp_connect_na"; "sa_cx_net_udp_connect"; "sa_cx_net_udp_connect_addr"; "sa_cx_net_udp_send"; "sa_cx_net_udp_send_to_na"; "sa_cx_net_udp_send_to"; "sa_cx_net_udp_send_to_addr"; "sa_cx_net_udp_recv"; "sa_cx_net_udp_recv_from"; "sa_cx_net_udp_local_plain"; "sa_cx_net_udp_close"; "sa_cx_net_udp_join"; "sa_cx_net_udp_vectored"; "sa_cx_net_udp_recv_msg"; "sa_cx_net_udp_recv_multi"; "sa_cx_net_udp_set_mif4"; "sa_cx_net_udp_get_mif4"; "sa_cx_net_opt_get_u32_arm";
            "AF_UNIX"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddrs"; "sa_cx_net_uaddrs_n"; "sa_cx_net_uaddr_find"; "sa_cx_net_uaddr_add"; "sa_cx_net_unix_addr_from"; "sa_cx_net_unix_sockaddr"; "sa_cx_net_unix_addr_of_sockaddr"; "sa_cx_net_unix_listen_common"; "sa_cx_net_unix_listen_path"; "sa_cx_net_unix_connect_common"; "sa_cx_net_unix_connect_path"; "sa_cx_net_unix_listen_addr"; "sa_cx_net_unix_connect_addr"; "sa_cx_net_unix_accept"; "sa_cx_net_unix_pair"; "sa_cx_net_unix_local_addr"; "sa_cx_net_unix_peer_addr"; "sa_cx_net_unix_peer_cred"; "sa_cx_net_unix_datagram_unbound"; "sa_cx_net_unix_datagram_bind_common"; "sa_cx_net_unix_datagram_bind_path"; "sa_cx_net_unix_datagram_bind_addr"; "sa_cx_net_unix_datagram_connect_common"; "sa_cx_net_unix_datagram_connect"; "sa_cx_net_unix_datagram_connect_addr"; "sa_cx_net_unix_datagram_shutdown"; "sa_cx_net_unix_datagram_send_common"; "sa_cx_net_unix_datagram_send_to"; "sa_cx_net_unix_datagram_send_to_addr"; "sa_cx_net_unix_datagram_recv_from"; "sa_cx_net_unix_addr_kind"; "sa_cx_net_unix_addr_is_unnamed"; "sa_cx_net_unix_addr_path_ptr"; "sa_cx_net_unix_addr_path_len"; "sa_cx_net_unix_addr_abstract_ptr"; "sa_cx_net_unix_addr_abstract_len"; "sa_cx_net_unix_addr_free";
            "SA_CX_NET_HAVE_IFADDRS"; "IFF_BROADCAST"; "SOCK_RAW"; "sa_cx_net_host_text"; "sa_cx_net_addr_host"; "sa_cx_net_addr_host_len"; "sa_cx_net_addr_port"; "sa_cx_net_addr_family"; "sa_cx_net_addr_scope_id"; "sa_cx_net_addr_free"; "sa_cx_net_addr_format"; "sa_cx_net_addr_reverse"; "sa_cx_net_to_addr_first"; "sa_cx_net_alist_ent"; "sa_cx_net_alists"; "sa_cx_net_alists_n"; "sa_cx_net_alist_find"; "sa_cx_net_to_addr_list"; "sa_cx_net_alist_next"; "sa_cx_net_alist_remaining"; "sa_cx_net_alist_reset"; "sa_cx_net_alist_free"; "sa_cx_net_err_from_status"; "sa_cx_net_err_from_posix"; "sa_cx_net_err_from_wsa"; "sa_cx_net_err_name"; "sa_cx_net_sockopt_ent"; "sa_cx_net_sockopts"; "sa_cx_net_sockopts_n"; "sa_cx_net_sockopt_find"; "sa_cx_net_sockopt_store"; "sa_cx_net_setsockopt"; "sa_cx_net_getsockopt"; "sa_cx_net_setsockopt_int"; "sa_cx_net_getsockopt_int"; "sa_cx_net_hostname"; "sa_cx_net_ifaddrs_json"; "sa_cx_net_rotr32"; "sa_cx_net_sha256"; "sa_cx_net_rotl32"; "sa_cx_net_md5"; "sa_cx_net_digest_hex"; "sa_cx_net_poll_fd"; "sa_cx_net_poll_wait"; "sa_cx_net_raw_socket"; "sa_cx_netx_slot_ent"; "sa_cx_netx_ticket_ent"; "sa_cx_netx_initialized"; "sa_cx_netx_capacity"; "sa_cx_netx_reactors"; "sa_cx_netx_listener"; "sa_cx_netx_listened"; "sa_cx_netx_slots"; "sa_cx_netx_slots_n"; "sa_cx_netx_queue"; "sa_cx_netx_queue_n"; "sa_cx_netx_next_slot"; "sa_cx_netx_enqueue"; "sa_cx_netx_slot_find"; "sa_cx_netx_slot_remove"; "sa_cx_netx_init"; "sa_cx_netx_listen"; "sa_cx_netx_contains"; "sa_cx_netx_classify"; "sa_cx_netx_recv_ticket"; "sa_cx_netx_send_slot"; "sa_cx_netx_push"; "sa_cx_netx_broadcast"; "sa_cx_netx_close_slot"; "sa_cx_netx_shutdown" ]
+       else [])
+    @ (if http_server_present then
+         [ "sa_cx_hs_hdr";
+           "sa_cx_hs_server";
+           "sa_cx_hs_servers";
+           "sa_cx_hs_servers_n";
+           "sa_cx_hs_req";
+           "sa_cx_hs_reqs";
+           "sa_cx_hs_reqs_n";
+           "sa_cx_hs_resp";
+           "sa_cx_hs_resps";
+           "sa_cx_hs_resps_n";
+           "sa_cx_hs_ws";
+           "sa_cx_hs_wss";
+           "sa_cx_hs_wss_n";
+           "sa_cx_hs_handler";
+           "sa_cx_hs_dup";
+           "sa_cx_hs_buf_put";
+           "sa_cx_hs_server_find";
+           "sa_cx_hs_req_find";
+           "sa_cx_hs_resp_find";
+           "sa_cx_hs_ws_find";
+           "sa_cx_hs_send_all";
+           "sa_cx_hs_recv";
+           "sa_cx_hs_reason";
+           "sa_cx_hs_find_sub";
+           "sa_cx_hs_trim";
+           "sa_cx_hs_eq_fold";
+           "sa_cx_hs_lookup";
+           "sa_cx_hs_ocaml_int";
+           "sa_cx_hs_chunked_decode";
+           "sa_cx_hs_read_body";
+           "sa_cx_hs_hdrs_free";
+           "sa_cx_hs_parse_req";
+           "sa_cx_hs_req_add";
+           "sa_cx_hs_new";
+           "sa_cx_hs_start";
+           "sa_cx_hs_accept";
+           "sa_cx_hs_req_text";
+           "sa_cx_hs_req_target";
+           "sa_cx_hs_req_header";
+           "sa_cx_hs_req_peer";
+           "sa_cx_hs_req_free";
+           "sa_cx_hs_resp_new";
+           "sa_cx_hs_resp_add_header";
+           "sa_cx_hs_send_head";
+           "sa_cx_hs_close_fd";
+           "sa_cx_hs_resp_send_head";
+           "sa_cx_hs_resp_set_ct";
+           "sa_cx_hs_stream_write";
+           "sa_cx_hs_flush_head";
+           "sa_cx_hs_send_chunk";
+           "sa_cx_hs_stream_flush";
+           "sa_cx_hs_stream_end";
+           "sa_cx_hs_resp_send";
+           "sa_cx_hs_resp_send_file";
+           "sa_cx_hs_resp_free";
+           "sa_cx_hs_hist";
+           "sa_cx_hs_hist_reset";
+           "sa_cx_hs_server_free";
+           "sa_cx_hs_set_max_body";
+           "sa_cx_hs_stop_serving";
+           "sa_cx_hs_serve_threaded";
+           "sa_cx_hs_rol32";
+           "sa_cx_hs_sha1";
+           "sa_cx_hs_b64val";
+           "sa_cx_hs_b64_decoded_len";
+           "sa_cx_hs_b64_encode";
+           "sa_cx_hs_ws_upgrade";
+           "sa_cx_hs_ws_write_frame";
+           "sa_cx_hs_ws_read_exact";
+           "sa_cx_hs_ws_read";
+           "sa_cx_hs_ws_write";
+           "sa_cx_hs_ws_poll";
+           "sa_cx_hs_ws_close";
+           "sa_cx_hs_ws_free" ]
        else [])
     @ (if (fs_present || proc_present || net_present)
           && not io_time_present then
