@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-30),
+(* Bounded in-memory sqlite engine (db segment units 5-31),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -506,16 +506,18 @@ type my_result = {
    integer SUM overflow is SQLITE_ERROR; MIN/MAX skip
    NULL/NaN and compare in SQLite type order.  An aggregate
    query may add HAVING agg op value, optionally joined by
-   AND/OR to a second such condition (aggregates written
-   out, never aliases, and may differ; values literals or
-   ? parameters in written order) after GROUP BY, or after
-   WHERE for a pure aggregate; a condition whose aggregate
-   is NULL/NaN (or whose comparison value is) is unknown
-   (three-valued: AND passes only when both are true, OR
-   when either is true, so a single condition never passes
-   on NULL/NaN, any operator).  Both aggregates are always
+   AND/OR to a second and a third such condition
+   (aggregates written out, never aliases, and may differ;
+   values literals or ? parameters in written order; mixed
+   AND/OR follows SQLite precedence, AND binding tighter
+   than OR) after GROUP BY, or after WHERE for a pure
+   aggregate; a condition whose aggregate is NULL/NaN (or
+   whose comparison value is) is unknown (three-valued:
+   AND passes only when both sides are true, OR when
+   either is true, so a single condition never passes on
+   NULL/NaN, any operator).  All aggregates are always
    evaluated, so an integer SUM overflow errors even when
-   the other condition already decides.  HAVING
+   another condition already decides.  HAVING
    without GROUP BY and without an aggregate item, or on
    SELECT *, is SQLITE_ERROR.  SELECT DISTINCT cols (or
    DISTINCT-star) dedups whole result rows, first occurrence
@@ -595,12 +597,14 @@ type sqlite_item =
   | Sq_item_col of string * string option
   | Sq_item_agg of sqlite_agg * string option
 
-(* HAVING: one aggregate comparison, optionally AND/OR
-   (bool true = OR) a second; aggregates are written out
-   (alias references are not accepted). *)
+(* HAVING: 1 to 3 aggregate comparisons in written order
+   with the connectors between them (bool true = OR;
+   mixed AND/OR follows SQLite precedence, AND tighter);
+   aggregates are written out (alias references are not
+   accepted).  None is no HAVING. *)
 type sqlite_having_cond = sqlite_agg * sqlite_op * sqlite_value
 type sqlite_having =
-  (sqlite_having_cond * (bool * sqlite_having_cond) option) option
+  (sqlite_having_cond list * bool list) option
 
 type sqlite_parsed =
   | Sq_create of bool * string * string list
@@ -1100,12 +1104,16 @@ let sq_parse (sql : string) : sqlite_parsed =
             (agg, op, v)
           in
           let first = cond () in
-          let second =
-            if accept_kw "AND" then Some (false, cond ())
-            else if accept_kw "OR" then Some (true, cond ())
-            else None
+          let rec rest conds conns =
+            if List.length conds >= 3 then
+              (List.rev conds, List.rev conns)
+            else if accept_kw "AND" then
+              rest (cond () :: conds) (false :: conns)
+            else if accept_kw "OR" then
+              rest (cond () :: conds) (true :: conns)
+            else (List.rev conds, List.rev conns)
           in
-          Some (first, second)
+          Some (rest [ first ] [])
         end else None
       in
       let (order, limit, offset) = opt_order_limit () in
@@ -1517,18 +1525,17 @@ let sq_validate db = function
            if distinct && agg_query then raise (Sq_error 1);
            (match having with
             | None -> ()
-            | Some (first, second) ->
+            | Some (conds, _) ->
                 if not agg_query then raise (Sq_error 1);
-                let check_agg (agg, _, _) =
-                  match agg with
-                  | Sq_count_star -> ()
-                  | Sq_count c | Sq_sum c | Sq_min c
-                  | Sq_max c | Sq_avg c ->
-                      if sq_col_index t c = None then
-                        raise (Sq_error 1)
-                in
-                check_agg first;
-                Option.iter (fun (_, c) -> check_agg c) second);
+                List.iter
+                  (fun (agg, _, _) ->
+                     match agg with
+                     | Sq_count_star -> ()
+                     | Sq_count c | Sq_sum c | Sq_min c
+                     | Sq_max c | Sq_avg c ->
+                         if sq_col_index t c = None then
+                           raise (Sq_error 1))
+                  conds);
            List.iter
              (fun g ->
                 if sq_col_index t g = None then
@@ -1898,15 +1905,16 @@ let sq_select db binds = function
           in
           (* HAVING: a NULL/NaN aggregate or value makes its
              condition unknown; AND passes only when both
-             conditions are true, OR when either is true
-             (unknown counts as not true in both, which is
-             exactly the three-valued pass set).  Both
-             aggregates are evaluated unconditionally, so a
-             SUM overflow errors even if one side decides. *)
+             sides are true, OR when either is true (unknown
+             counts as not true in both, which is exactly
+             the three-valued pass set); mixed AND/OR uses
+             SQLite precedence (AND tighter).  All aggregates
+             are evaluated unconditionally, so a SUM overflow
+             errors even if another condition decides. *)
           let groups =
             match having with
             | None -> groups
-            | Some (first, second) ->
+            | Some (conds, conns) ->
                 let cond_true rows (agg, op, v) =
                   match
                     sq_cell_cmp (agg_cell agg rows)
@@ -1917,12 +1925,18 @@ let sq_select db binds = function
                 in
                 List.filter
                   (fun (_, rows) ->
-                     let a = cond_true rows first in
-                     match second with
-                     | None -> a
-                     | Some (is_or, c) ->
-                         let b = cond_true rows c in
-                         if is_or then a || b else a && b)
+                     let ts = List.map (cond_true rows) conds in
+                     match (ts, conns) with
+                     | [ a ], [] -> a
+                     | [ a; b ], [ is_or ] ->
+                         if is_or then a || b else a && b
+                     | [ a; b; c ], [ o1; o2 ] ->
+                         (match (o1, o2) with
+                          | false, false -> a && b && c
+                          | true, true -> a || b || c
+                          | false, true -> (a && b) || c
+                          | true, false -> a || (b && c))
+                     | _ -> false)
                   groups
           in
           (* ORDER BY key source: >= 0 an item index (alias

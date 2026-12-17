@@ -296,7 +296,8 @@ agg op value，两侧聚合均写全形、不引别名、可为不同
 聚合或比较值使该条件为未知，三值逻辑：AND 两侧皆
 真才通过、OR 任一侧真即通过（未知与假组合均不
 通过）；两侧聚合恒求值，任一 int SUM 溢出即使另一
-侧已决定仍 query/exec 报错 1。第三条件、任一侧别名
+侧已决定仍 query/exec 报错 1。当时第三条件报错、
+单元 31 起三条件（见下）；任一侧别名
 引用/未知列/坏形、无聚合查询的 HAVING 均
 prepare/query/exec 报错 1 且 out 槽清零，
 query_json/step_json 产过滤后的组行）、
@@ -343,6 +344,19 @@ GROUP BY 两列/ORDER BY 两键/INSERT SELECT 快照 staging
 scratch 16384 起新区（scratch 16384→65536，既有小字段
 偏移不动）、stmt 槽 2048→4096、JSON 缓冲 8192→65536，
 .bss 相应扩容）、
+sqlite HAVING 三条件（单元 31，interp 与 ASM 同语义：
+HAVING agg op value 以 AND/OR 连接至多三条件，聚合均
+写全形、可为不同聚合/列，value 为字面量或 ? 参数按
+书写顺序绑定（WHERE 参数在前）；混合 AND/OR 按 SQLite
+优先级 AND 高于 OR（OR 后 AND 判别形测试钉死）；
+GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
+可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
+逻辑同单元 26；三侧聚合恒求值，任一 int SUM 溢出
+即使他侧已决定仍报错 1。第四条件、括号、任一侧别名
+引用/未知列/坏形、无聚合查询的 HAVING 均
+prepare/query/exec 报错 1 且 out 槽清零；
+ASM 第三条件区落 scratch 9392、having3_cells 落
+48768（pseudo-item sel_n+2），既有布局不动）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
