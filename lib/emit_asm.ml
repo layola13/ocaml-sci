@@ -21068,6 +21068,28 @@ let emit_builtins m buf =
       e "    mov rbx, rsi";
       e "    mov r12, rcx";
       e "    mov qword ptr [rsp], 0";
+      (* GT parity (h02 parseHead): chunked request bodies are
+         left unread, so a chunked request forces the
+         connection closed after the response *)
+      e "    mov rsi, rbx";
+      e "    mov rcx, r12";
+      e "    lea rdx, [rip + sa_h_te]";
+      e "    mov r8, 17";
+      e "    call .Lh_header_value";
+      e "    cmp rax, -1";
+      e "    je .Lh_ka_note";
+      e "    xor ecx, ecx";
+      e ".Lh_ka_tescan:";
+      e "    cmp rcx, r9";
+      e "    jae .Lh_ka_note";
+      e "    movzx edx, byte ptr [rax+rcx]";
+      e "    cmp dl, 99";
+      e "    je .Lh_ka_zero";
+      e "    cmp dl, 67";
+      e "    je .Lh_ka_zero";
+      e "    inc rcx";
+      e "    jmp .Lh_ka_tescan";
+      e ".Lh_ka_note:";
       e "    mov rsi, rbx";
       e "    mov rcx, r12";
       e "    lea rdx, [rip + sa_hs_http1]";
@@ -27150,7 +27172,34 @@ let emit_builtins m buf =
       e "    dec rax";
       e "    mov [rsp+16], rax";
       e "    mov qword ptr [rsp+248], 1";
-      e "    jmp .Lh_acc_allocbuf";
+      (* pipelined carry-over: bytes read past the previous
+         request on this connection were kept in the carry
+         slot; take them as this accept's initial buffer *)
+      e "    mov rcx, [rsp+240]";
+      e "    lea rax, [rip + sa_hs_carry_fd]";
+      e "    mov rax, [rax+rcx*8]";
+      e "    cmp rax, [rsp+16]";
+      e "    jne .Lh_acc_allocbuf";
+      e "    lea rax, [rip + sa_hs_carry_buf]";
+      e "    xor edx, edx";
+      e "    xchg rdx, [rax+rcx*8]";
+      e "    test rdx, rdx";
+      e "    jz .Lh_acc_allocbuf";
+      e "    mov [rsp+24], rdx";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    mov rax, [rax+rcx*8]";
+      e "    mov [rsp+288], rax";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    lea rax, [rip + sa_hs_carry_fd]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    mov r12, rdx";
+      e "    mov rax, [rsp+288]";
+      e "    mov [rsp+32], rax";
+      e "    mov qword ptr [rsp+40], -1";
+      e "    mov qword ptr [rsp+56], -1";
+      e "    mov qword ptr [rsp+64], 0";
+      e "    jmp .Lh_acc_skiplf";
       e ".Lh_acc_fresh:";
       e "    mov qword ptr [rsp+248], 0";
       e "    mov rax, [rsp+240]";
@@ -27349,7 +27398,20 @@ let emit_builtins m buf =
       e "    jmp .Lh_acc_cc_hex";
       e ".Lh_acc_cc_sizedone:";
       e "    test r9, r9";
-      e "    jz .Lh_acc_recvdone";
+      e "    jnz .Lh_acc_cc_nonzero";
+      (* 0-chunk: the trailer block must terminate (CRLFCRLF)
+         before the request counts as complete, so pipelined
+         bytes after it can be carried over cleanly *)
+      e "    lea rsi, [r12+r10]";
+      e "    mov rcx, [rsp+32]";
+      e "    sub rcx, r10";
+      e "    lea rdx, [rip + sa_h_crlfcrlf]";
+      e "    mov r8, 4";
+      e "    call .Lh_find_sub";
+      e "    cmp rax, -1";
+      e "    je .Lh_acc_recvloop";
+      e "    jmp .Lh_acc_recvdone";
+      e ".Lh_acc_cc_nonzero:";
       e "    mov rax, r10";
       e "    add rax, 4";
       e "    add rax, r9";
@@ -27413,6 +27475,7 @@ let emit_builtins m buf =
       e "    add r15, r9";
       e "    jmp .Lh_acc_dec_loop";
       e ".Lh_acc_dec_done:";
+      e "    mov [rsp+296], r10";
       e "    mov r14, r15";
       e "    sub r14, r13";
       e "    jmp .Lh_acc_store";
@@ -27502,6 +27565,54 @@ let emit_builtins m buf =
       e "    mov [rdx+rax+56], rcx";
       e "    mov [rdx+rax+64], r14";
       e "    mov qword ptr [rdx+rax+72], 1";
+      (* pipelined carry-over: record where this request ends
+         in the buffer (consumed = head + body, or the
+         chunked trailer end). The leftover bytes stay put
+         while the handler reads the buffer; req_free moves
+         them to the buffer head and parks them in the carry
+         slot for the recycled accept. *)
+      e "    mov rcx, rdx";
+      e "    add rcx, rax";
+      e "    mov [rsp+304], rcx";
+      e "    mov rcx, [rsp+168]";
+      e "    dec rcx";
+      e "    and ecx, 31";
+      e "    lea rax, [rip + sa_hs_carry_off]";
+      e "    mov qword ptr [rax+rcx*8], -1";
+      e "    cmp qword ptr [rsp+64], 0";
+      e "    je .Lh_acc_carry_cl";
+      e "    mov r10, [rsp+296]";
+      e "    lea rsi, [r12+r10]";
+      e "    mov rcx, [rsp+32]";
+      e "    sub rcx, r10";
+      e "    lea rdx, [rip + sa_h_crlfcrlf]";
+      e "    mov r8, 4";
+      e "    call .Lh_find_sub";
+      e "    cmp rax, -1";
+      e "    je .Lh_acc_carry_none";
+      e "    mov r10, [rsp+296]";
+      e "    add rax, r10";
+      e "    add rax, 4";
+      e "    jmp .Lh_acc_carry_have";
+      e ".Lh_acc_carry_cl:";
+      e "    mov rax, r13";
+      e "    add rax, r14";
+      e ".Lh_acc_carry_have:";
+      e "    mov rcx, [rsp+32]";
+      e "    sub rcx, rax";
+      e "    jbe .Lh_acc_carry_none";
+      e "    mov rcx, [rsp+168]";
+      e "    dec rcx";
+      e "    and ecx, 31";
+      e "    lea rdx, [rip + sa_hs_carry_off]";
+      e "    mov [rdx+rcx*8], rax";
+      e "    lea rdx, [rip + sa_hs_carry_tot]";
+      e "    mov rax, [rsp+32]";
+      e "    mov [rdx+rcx*8], rax";
+      e ".Lh_acc_carry_none:";
+      e "    mov rcx, [rsp+304]";
+      e "    mov rdx, rcx";
+      e "    xor eax, eax";
       e "    lea rcx, [rip + sa_hs_req_server]";
       e "    mov r10, [rsp+240]";
       e "    mov r11, [rsp+168]";
@@ -27754,7 +27865,7 @@ let emit_builtins m buf =
       e "    push r12";
       e "    push r13";
       e "    push r14";
-      e "    sub rsp, 16";
+      e "    sub rsp, 32";
       e "    mov rcx, rdi";
       e "    dec rcx";
       e "    and ecx, 31";
@@ -27792,6 +27903,7 @@ let emit_builtins m buf =
       e "    inc rcx";
       e "    jmp .Lh_rf_scan";
       e ".Lh_rf_scanned:";
+      e "    mov qword ptr [rsp+8], 0";
       e "    test r14d, r14d";
       e "    jz .Lh_rf_close";
       e "    mov rsi, [rbx+40]";
@@ -27812,15 +27924,62 @@ let emit_builtins m buf =
       e "    movzx eax, word ptr [rsp+6]";
       e "    test eax, 56";
       e "    jnz .Lh_rf_close";
+      (* pipelined carry-over: leftover bytes past this
+         request move to the buffer head and park in the
+         carry slot; a busy carry slot closes the connection
+         instead of dropping pipelined bytes into a hang *)
       e "    lea rax, [rip + sa_hs_req_server]";
       e "    mov rax, [rax+r12*8]";
+      e "    mov [rsp+24], rax";
+      e "    lea rax, [rip + sa_hs_carry_off]";
+      e "    mov rax, [rax+r12*8]";
+      e "    cmp rax, -1";
+      e "    je .Lh_rf_recycle";
+      e "    lea rdx, [rip + sa_hs_carry_tot]";
+      e "    mov rdx, [rdx+r12*8]";
+      e "    sub rdx, rax";
+      e "    jbe .Lh_rf_recycle";
+      e "    mov [rsp+16], rdx";
+      e "    mov rcx, rdx";
+      e "    mov rsi, [rbx+8]";
+      e "    add rsi, rax";
+      e "    mov rdi, [rbx+8]";
+      e "    cld";
+      e "    rep movsb";
+      e "    mov rcx, [rsp+24]";
+      e "    lea rdx, [rip + sa_hs_carry_buf]";
+      e "    lea rdx, [rdx+rcx*8]";
+      e "    xor eax, eax";
+      e "    mov r10, [rbx+8]";
+      e "    lock cmpxchg [rdx], r10";
+      e "    jne .Lh_rf_close";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    mov r10, [rsp+16]";
+      e "    mov [rax+rcx*8], r10";
+      e "    lea rax, [rip + sa_hs_carry_fd]";
+      e "    mov [rax+rcx*8], r13";
+      e ".Lh_rf_recycle:";
+      e "    mov rax, [rsp+24]";
       e "    lea rcx, [rip + sa_hs_recycled]";
       e "    lea rcx, [rcx+rax*8]";
       e "    lea r10, [r13+1]";
       e "    xor eax, eax";
       e "    lock cmpxchg [rcx], r10";
-      e "    jne .Lh_rf_close";
+      e "    jne .Lh_rf_recycle_fail";
+      e "    mov qword ptr [rsp+8], 1";
       e "    jmp .Lh_rf_done";
+      e ".Lh_rf_recycle_fail:";
+      e "    mov rcx, [rsp+24]";
+      e "    lea rax, [rip + sa_hs_carry_buf]";
+      e "    mov r10, [rbx+8]";
+      e "    cmp [rax+rcx*8], r10";
+      e "    jne .Lh_rf_close";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    lea rax, [rip + sa_hs_carry_fd]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    jmp .Lh_rf_close";
       e ".Lh_rf_close:";
       e "    mov rdi, r13";
       e "    mov eax, 3";
@@ -27830,6 +27989,24 @@ let emit_builtins m buf =
       e "    test rax, rax";
       e "    jz .Lh_rf_clear";
       e "    mov qword ptr [rbx+8], 0";
+      (* pipelined carry-over owns this buffer while the
+         connection is recycled: keep it out of the cache.
+         On close, drop the carry and cache the buffer. *)
+      e "    mov r10, rax";
+      e "    lea rax, [rip + sa_hs_req_server]";
+      e "    mov rax, [rax+r12*8]";
+      e "    lea rcx, [rip + sa_hs_carry_buf]";
+      e "    cmp [rcx+rax*8], r10";
+      e "    jne .Lh_rf_pushbuf";
+      e "    cmp qword ptr [rsp+8], 1";
+      e "    je .Lh_rf_clear";
+      e "    mov qword ptr [rcx+rax*8], 0";
+      e "    lea rcx, [rip + sa_hs_carry_len]";
+      e "    mov qword ptr [rcx+rax*8], 0";
+      e "    lea rcx, [rip + sa_hs_carry_fd]";
+      e "    mov qword ptr [rcx+rax*8], 0";
+      e ".Lh_rf_pushbuf:";
+      e "    mov rax, r10";
       e "    lea rcx, [rip + sa_hs_bufcache_lock]";
       e ".Lh_rf_lock:";
       e "    mov r10, rax";
@@ -27851,13 +28028,15 @@ let emit_builtins m buf =
       e "    lea rcx, [rip + sa_hs_bufcache_lock]";
       e "    mov qword ptr [rcx], 0";
       e ".Lh_rf_clear:";
+      e "    lea rax, [rip + sa_hs_carry_off]";
+      e "    mov qword ptr [rax+r12*8], -1";
       e "    mov qword ptr [rbx+72], 0";
       e "    xor eax, eax";
       e "    jmp .Lh_rf_out";
       e ".Lh_rf_invalid:";
       e "    mov eax, 2";
       e ".Lh_rf_out:";
-      e "    add rsp, 16";
+      e "    add rsp, 32";
       e "    pop r14";
       e "    pop r13";
       e "    pop r12";
@@ -28518,6 +28697,17 @@ let emit_builtins m buf =
       e "    mov rax, [rax+rcx*8]";
       e "    test rax, rax";
       e "    jz .Lsv2_acc_listenpoll";
+      (* pipelined bytes already buffered for this connection:
+         no fd readiness to wait for *)
+      e "    mov rdx, rax";
+      e "    dec rdx";
+      e "    lea r10, [rip + sa_hs_carry_fd]";
+      e "    cmp [r10+rcx*8], rdx";
+      e "    jne .Lsv2_acc_recpoll";
+      e "    lea r10, [rip + sa_hs_carry_len]";
+      e "    cmp qword ptr [r10+rcx*8], 0";
+      e "    jne .Lsv2_acc_go";
+      e ".Lsv2_acc_recpoll:";
       e "    dec rax";
       e "    mov dword ptr [rsp+8], eax";
       e "    mov word ptr [rsp+12], 1";
@@ -128928,6 +129118,11 @@ let emit_asm m =
   e "sa_hsse_next: .skip 8";
   e "sa_hs_servers: .skip 512";
   e "sa_hs_recycled: .skip 256";
+  e "sa_hs_carry_buf: .skip 256";
+  e "sa_hs_carry_len: .skip 256";
+  e "sa_hs_carry_fd: .skip 256";
+  e "sa_hs_carry_off: .skip 256";
+  e "sa_hs_carry_tot: .skip 256";
   e "sa_hs_bufcache: .skip 8";
   e "sa_hs_bufcache_lock: .skip 8";
   e "sa_hs_req_server: .skip 256";

@@ -679,7 +679,8 @@ let do_call st fctx inst ~dst ~func ~args =
          (bind st fctx inst did mask
             ~ephemeral:
               ((is_scalar callee.return_ty && not callee.return_fallible) ||
-               (callee.return_ty = Ptr && callee.return_cap <> Some Move))
+               (callee.return_ty = Ptr && callee.return_cap <> Some Move &&
+                not (is_extern callee && callee.return_cap = Some Borrow)))
             ~alloc_root:
               (callee.return_cap = Some Move && callee.return_ty = Ptr)
             ?fallible_ty:(if callee.return_fallible then Some callee.return_ty else None) ());
