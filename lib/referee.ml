@@ -178,22 +178,46 @@ let rid (fctx : fctx) inst name =
 let is_const_name fctx name =
   Hashtbl.mem fctx.const_index name && not (Hashtbl.mem fctx.reg_id name)
 
-(* Resolve a direct scalar load from the same local/constant name view
-   used by the verifier. Only materialized, non-relocatable bytes qualify. *)
+(* The native segmented initializer and the flattened initializer emit
+   the same ordered, non-relocatable bytes. Prove the extent without
+   materializing fills. Keep legacy top-level repeats and vtables out. *)
+let constant_byte_extent c =
+  let rec sum total = function
+    | [] -> Some total
+    | segment :: next ->
+        let length = match segment with
+          | Const_bytes bytes -> Some (Int64.of_int (String.length bytes))
+          | Const_fill (count, byte) when count >= 0 && byte >= 0 && byte <= 255 ->
+              Some (Int64.of_int count)
+          | Const_fill _ -> None
+        in
+        match length with
+        | Some length when total <= Int64.sub Int64.max_int length ->
+            sum (Int64.add total length) next
+        | _ -> None
+  in
+  match c.ckind with
+  | Utf8 | Hex | Struct_ -> Some (Int64.of_int (String.length c.cbytes))
+  | Struct_segments segments -> sum 0L segments
+  | Repeat | VTable -> None
+
+(* The verifier and emitter use the same selected declaration and span. *)
 let resolve_const_load module_ reg_id ~base ~offset ~ty =
   if Hashtbl.mem reg_id base then Ok None
   else match find_const module_ base with
   | None -> Ok None
   | Some c ->
-      match c.ckind, ty with
-      | (Utf8 | Hex), (I8 | U8 | I16 | U16 | I32 | U32 | I64 | U64) ->
-          let last_start = String.length c.cbytes - prim_type_bytes ty in
-          if offset < 0L || offset > Int64.of_int last_start then
+      match ty, constant_byte_extent c with
+      | (I8 | U8 | I16 | U16 | I32 | U32 | I64 | U64), Some extent ->
+          let last_start = Int64.sub extent (Int64.of_int (prim_type_bytes ty)) in
+          if offset < 0L || offset > last_start then
             Error (Trap.Capability_mismatch, "load is outside the declared constant bytes")
+          else if offset > 0x7fff_ffffL then
+            Error (Trap.Unsupported_type, "constant load displacement does not fit the native address operand")
           else Ok (Some c.cname)
       | _ ->
           Error (Trap.Unsupported_type,
-                 "direct constant loads require a fixed-width integer and plain bytes")
+                 "direct constant loads require a fixed-width integer and proved immutable bytes")
 
 let is_consumed_mask m = m = Cap.mask_consumed
 let is_live_mask m =

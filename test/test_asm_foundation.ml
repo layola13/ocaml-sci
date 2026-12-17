@@ -144,6 +144,26 @@ let direct_constant_field_load () =
             "    lea rax, [rip + sa_const_TOTALS]\n    mov eax, dword ptr [rax + 4]\n") then
     failwith "the native load must use the constant's exact field address and width"
 
+let direct_packed_constant_load () =
+  let m = Compile.load_path ~asm_text:true "test/fixtures/direct_packed_constant_load/main.sa" in
+  ignore (Compile.verify m);
+  let pick name = List.find (fun c -> c.Syntax.cname = name) m.Syntax.consts in
+  let header = pick "HEADER" and frame = pick "FRAME" in
+  (match frame.Syntax.ckind with
+   | Syntax.Struct_segments [Syntax.Const_bytes "S"; Syntax.Const_fill (3, 17);
+                             Syntax.Const_bytes "B'"]
+     when frame.Syntax.cbytes = "" -> ()
+   | _ -> failwith "the packed read must not materialize a compact fill");
+  if Referee.constant_byte_extent header <> Some 4L ||
+     Referee.constant_byte_extent frame <> Some 6L then
+    failwith "materialized and compact structures must have exact native byte extents";
+  let asm = Emit_asm.emit_asm m in
+  if not (Util.contains asm "    lea rax, [rip + sa_const_HEADER]\n    movsx rax, word ptr [rax + 1]\n" &&
+          Util.contains asm "    lea rax, [rip + sa_const_FRAME]\n    mov eax, dword ptr [rax + 2]\n" &&
+          Util.contains asm "sa_const_FRAME:\n    .ascii \"S\"\n    .fill 3, 1, 17\n") then
+    failwith "both bounded packed reads must use their declared offsets and widths"
+
+
 let explicit_macro_rest () =
   let m = Flattener.parse_file "test/fixtures/explicit_macro_rest/main.sa" in
   ignore (Compile.verify m);
@@ -2530,6 +2550,8 @@ let () =
     | [_; "duplicate-repeat"] -> ("duplicate-repeat", duplicate_repeat)
     | [_; "nested-byte-constant"] -> ("nested-byte-constant", nested_byte_constant)
     | [_; "nested-repeat-constant"] -> ("nested-repeat-constant", nested_repeat_constant)
+    | [_; "direct-packed-constant-load"] ->
+        ("direct-packed-constant-load", direct_packed_constant_load)
     | [_; "direct-constant-field-load"] -> ("direct-constant-field-load", direct_constant_field_load)
     | [_; "layout-json-field-types"] -> ("layout-json-field-types", layout_json_field_types)
     | [_; "macro-module-call"] -> ("macro-module-call", macro_module_call)

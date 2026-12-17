@@ -1,0 +1,11 @@
+@import "packet"
+
+@main() -> i32:
+entry:
+    reading = load HEADER+1 as i16
+    tag = load FRAME+2 as u32
+    value_ok = eq reading, -217
+    tag_ok = eq tag, 0x27421111
+    both = and value_ok, tag_ok
+    status = sub 1, both
+    return status
