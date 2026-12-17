@@ -6,13 +6,15 @@ let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
 let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove expiry k; true | _ -> false
 let wrong="WRONGTYPE Operation against a key holding the wrong kind of value"
+let exists k = Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k
+let remove_all k = Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove expiry k
 let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
  | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
- | "SET"::_, _::k::v::_ -> Hashtbl.replace tbl k v; Resp.Simple "OK"
+ | "SET"::_, _::k::v::_ -> remove_all k; Hashtbl.replace tbl k v; Resp.Simple "OK"
  | "GET"::_, _::k::_ -> if Hashtbl.mem hashes k||Hashtbl.mem lists k||Hashtbl.mem sets k||Hashtbl.mem zsets k then Resp.Error wrong else Resp.Bulk (Hashtbl.find_opt tbl k)
- | "DEL"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> if Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k then (Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; a+1) else a) 0 ks))
- | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> if Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k then a+1 else a) 0 ks))
+ | "DEL"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then (remove_all k; a+1) else a) 0 ks))
+ | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
  | "INCR"::_, _::k::_ ->
    (match Hashtbl.find_opt tbl k with Some v when (try ignore (Int64.of_string v); false with _->true) -> Resp.Error "ERR value is not an integer or out of range" | _ -> let cur=match Hashtbl.find_opt tbl k with None->0L|Some v->Int64.of_string v in let nv=Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
  | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else "none")
@@ -25,15 +27,15 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "SISMEMBER"::_, _::k::v::_ -> Resp.Int (match Hashtbl.find_opt sets k with Some h->if Hashtbl.mem h v then 1L else 0L|None->0L)
  | "ZADD"::_, _::k::sc::m::_ -> let h=match Hashtbl.find_opt zsets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace zsets k h;h in let isnew=not(Hashtbl.mem h m) in Hashtbl.replace h m (float_of_string sc); Resp.Int (if isnew then 1L else 0L)
  | "ZSCORE"::_, _::k::m::_ -> Resp.Bulk (match Hashtbl.find_opt zsets k with Some h->(match Hashtbl.find_opt h m with Some f->Some (Printf.sprintf "%g" f)|None->None)|None->None)
- | "ZREM"::_, _::k::ms -> Resp.Int (Int64.of_int (match Hashtbl.find_opt zsets k with Some h->List.fold_left (fun a m->if Hashtbl.mem h m then (Hashtbl.remove h m;a+1) else a) 0 ms|None->0))
+ | "ZREM"::_, _::k::ms -> Resp.Int (Int64.of_int (match Hashtbl.find_opt zsets k with Some h->let n=List.fold_left (fun a m->if Hashtbl.mem h m then (Hashtbl.remove h m;a+1) else a) 0 ms in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "DECR"::_, _::k::_ -> let cur=match Hashtbl.find_opt tbl k with None->0L|Some v->(try Int64.of_string v with _->0L) in let nv=Int64.sub cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv
- | "EXPIRE"::_, _::k::sec::_ -> if Hashtbl.mem tbl k then (Hashtbl.replace expiry k (Unix.gettimeofday() +. float_of_string sec); Resp.Int 1L) else Resp.Int 0L
- | "TTL"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t->Resp.Int (Int64.of_float (max 0. (t -. Unix.gettimeofday())))|None->Resp.Int (if Hashtbl.mem tbl k then -1L else -2L))
+ | "EXPIRE"::_, _::k::sec::_ -> if exists k then (let sec=float_of_string sec in if sec<=0. then remove_all k else Hashtbl.replace expiry k (Unix.gettimeofday() +. sec); Resp.Int 1L) else Resp.Int 0L
+ | "TTL"::_, _::k::_ -> (match Hashtbl.find_opt expiry k with Some t when exists k->Resp.Int (Int64.of_float (max 0. (t -. Unix.gettimeofday())))|_->Resp.Int (if exists k then -1L else -2L))
  | "PERSIST"::_, _::k::_ -> if Hashtbl.mem expiry k then (Hashtbl.remove expiry k; Resp.Int 1L) else Resp.Int 0L
- | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;a+1) else a) 0 fs|None->0))
- | "LPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match !r with x::xs->r:=xs;Some x|[]->None)|None->None)
- | "RPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match List.rev !r with x::xs->r:=List.rev xs;Some x|[]->None)|None->None)
- | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs|None->0))
+ | "HDEL"::_, _::k::fs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt hashes k with Some h->let n=List.fold_left (fun a f->if Hashtbl.mem h f then (Hashtbl.remove h f;a+1) else a) 0 fs in if Hashtbl.length h=0 then remove_all k; n|None->0))
+ | "LPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match !r with x::xs->r:=xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
+ | "RPOP"::_, _::k::_ -> Resp.Bulk (match Hashtbl.find_opt lists k with Some r->(match List.rev !r with x::xs->r:=List.rev xs; if xs=[] then remove_all k; Some x|[]->remove_all k;None)|None->None)
+ | "SREM"::_, _::k::vs -> Resp.Int (Int64.of_int (match Hashtbl.find_opt sets k with Some h->let n=List.fold_left (fun a v->if Hashtbl.mem h v then (Hashtbl.remove h v;a+1) else a) 0 vs in if Hashtbl.length h=0 then remove_all k; n|None->0))
  | "KEYS"::_, _::pat::_ -> let all=Hashtbl.fold (fun k _ a->k::a) tbl (Hashtbl.fold (fun k _ a->k::a) hashes []) in Resp.Array (Some (List.map (fun k->Resp.Bulk (Some k)) (if pat="*" then all else List.filter (fun k->k=pat) all)))
  | "FLUSHALL"::_, _ -> Hashtbl.clear tbl; Hashtbl.clear hashes; Hashtbl.clear lists; Hashtbl.clear sets; Hashtbl.clear zsets; Resp.Simple "OK"
  | "DBSIZE"::_, _ -> Resp.Int (Int64.of_int (Hashtbl.length tbl+Hashtbl.length hashes+Hashtbl.length lists+Hashtbl.length sets+Hashtbl.length zsets))
