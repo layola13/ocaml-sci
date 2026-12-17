@@ -1757,6 +1757,37 @@ let emit_wasm (m : module_) : string =
          insts)
     lay.defined;
   let types = Array.of_list (List.rev !types) in
+  (* unit 17 audit: SA_WASM_AUDIT=1 prints one stderr line with the
+     extern import census (total vs reachable-from-roots, entry
+     bytes as emitted) for tools/wasm_import_audit.py *)
+  (match Sys.getenv_opt "SA_WASM_AUDIT" with
+   | None -> ()
+   | Some _ ->
+       let uleb_len n =
+         let rec go n acc = if n < 128 then acc else go (n lsr 7) (acc + 1) in
+         go n 1
+       in
+       let entry_bytes s =
+         let (p, r) = sig_type s in
+         4 (* "env" name *) + uleb_len (String.length s.fname)
+         + String.length s.fname + 1 (* kind *)
+         + uleb_len (Hashtbl.find type_index_of (p, r))
+       in
+       let used =
+         List.filter (fun s -> Hashtbl.mem reachable s.fname) lay.externs
+       in
+       let sum = List.fold_left (fun a s -> a + entry_bytes s) 0 in
+       let dead_defined =
+         List.length
+           (List.filter
+              (fun s -> not (Hashtbl.mem reachable s.fname))
+              lay.defined)
+       in
+       Printf.eprintf
+         "WASM_AUDIT imports=%d used=%d import_bytes=%d used_bytes=%d \
+          defined=%d dead_defined=%d\n%!"
+         (List.length lay.externs) (List.length used) (sum lay.externs)
+         (sum used) (List.length lay.defined) dead_defined);
   let out = Buffer.create 4096 in
   Buffer.add_string out "\x00asm\x01\x00\x00\x00";
   (* type section *)
