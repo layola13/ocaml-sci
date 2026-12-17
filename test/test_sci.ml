@@ -22923,6 +22923,54 @@ let test_emit_c () =
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
+  (* -0.0 literal sign must survive emission in every position
+     (assign/return/arg/fadd/store f64/store f32); fneg -0.0 and
+     +0.0 stay positive.  Differential vs interpreter: reciprocal
+     of a negative zero is -inf. *)
+  run_case "float_neg_zero"
+    (prelude
+     ^ "@const ERR_MSG = utf8:\"err\\n\"\n\
+        @nz() -> f64:\nL_E:\n    return -0.0\n\
+        @check(x: f64) -> i64:\nL_E:\n    r = fdiv 1.0, x\n\
+        \    neg = fcmp_lt r, 0.0\n    !r\n    !x\n    br neg -> L_Y, L_N\n\
+        L_Y:\n    !neg\n    return 1\n\
+        L_N:\n    !neg\n    return 0\n\
+        @main() -> i32:\nL_E:\n    a = -0.0 as f64\n\
+        \    ca = call @check(a)\n    !a\n    b = call @nz()\n\
+        \    cb = call @check(b)\n    !b\n    cc = call @check(-0.0)\n\
+        \    d = fadd -0.0, -0.0\n    cd = call @check(d)\n    !d\n\
+        \    e = fneg -0.0\n    ce = call @check(e)\n    !e\n\
+        \    f = 0.0 as f64\n    cf = call @check(f)\n    !f\n\
+        \    p = alloc 16\n    store p+0, -0.0 as f64\n\
+        \    g = load p+0 as f64\n    cg = call @check(g)\n    !g\n\
+        \    store p+8, -0.0 as f32\n    h = load p+8 as f32\n\
+        \    ch = call @check(h)\n    !h\n    !p\n\
+        \    s1 = add ca, cb\n    !ca\n    !cb\n    s2 = add s1, cc\n\
+        \    !s1\n    !cc\n    s3 = add s2, cd\n    !s2\n    !cd\n\
+        \    s4 = sub s3, ce\n    !s3\n    !ce\n    s5 = sub s4, cf\n\
+        \    !s4\n    !cf\n    s6 = add s5, cg\n    !s5\n    !cg\n\
+        \    s7 = add s6, ch\n    !s6\n    !ch\n    ok = eq s7, 6\n\
+        \    !s7\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n")
+    0 "ok\n";
+  (* non-finite literals: -inf and overflowing exponents reach
+     Float_lit as infinities, -nan as NaN; bare inf/nan are
+     identifiers (UnknownRegister in the interpreter) *)
+  run_case "float_nonfinite_lit"
+    (prelude
+     ^ "@const ERR_MSG = utf8:\"err\\n\"\n\
+        @main() -> i32:\nL_E:\n    a = -inf as f64\n\
+        \    na = fcmp_lt a, -1.0e308\n    !a\n    b = 1.0e999 as f64\n\
+        \    nb = fcmp_lt 1.0e308, b\n    !b\n    c = -1.0e999 as f64\n\
+        \    nc = fcmp_lt c, -1.0e308\n    !c\n    n = -nan as f64\n\
+        \    nn = fcmp_eq n, n\n    !n\n    s = add na, nb\n\
+        \    !na\n    !nb\n    s2 = add s, nc\n    !s\n    !nc\n\
+        \    s3 = sub s2, nn\n    !s2\n    !nn\n    ok = eq s3, 3\n\
+        \    !s3\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n")
+    0 "ok\n";
   (* extern runtime linking: non-builtin externs get weak stub
      definitions, so generated C links standalone and a real runtime
      strong symbol overrides the stub at link time *)
