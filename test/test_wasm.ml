@@ -408,6 +408,29 @@ L_E:
     return 0
 |}
 
+let std_net_host =
+  {|
+@extern sa_std_net_tcp_connect(&host: ptr, len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_net_udp_bind(&host: ptr, len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_net_unix_pair(&left: ptr, &right: ptr) -> i32
+@extern sa_std_net_error_code_name(code: i32, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_poll_wait(&handles: ptr, &interests: ptr, count: u64, timeout_ms: i32, &ready: ptr, &out_count: ptr) -> i32
+@const HOST = utf8:"127.0.0.1"
+@main() -> i32:
+L_ENTRY:
+    slot = stack_alloc 8
+    st = call @sa_std_net_error_code_name(3, &slot, 8, &slot)
+    ok = eq st, 9
+    !st
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+
 let () =
   let h = emit hello in
   check "wasm hello magic" (has_magic h);
@@ -470,5 +493,10 @@ let () =
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
     (count_occurrences ec magic_const = 8);
+  let sn = emit std_net_host in
+  check "wasm std net host externs imported"
+    (contains sn "sa_std_net_tcp_connect" && contains sn "sa_std_net_udp_bind"
+     && contains sn "sa_std_net_unix_pair" && contains sn "sa_std_net_poll_wait");
+  check "wasm std net emit deterministic" (emit std_net_host = sn);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

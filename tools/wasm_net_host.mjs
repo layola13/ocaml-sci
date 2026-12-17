@@ -14,6 +14,7 @@
 import { Worker } from "node:worker_threads";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readSync } from "node:fs";
+import { hostname, networkInterfaces } from "node:os";
 
 const CHUNK = 1024 * 1024;
 const BLOCK_CAP_MS = Number(process.env.WASM_NET_TIMEOUT_MS ?? 120000);
@@ -23,6 +24,7 @@ const { workerData } = require("node:worker_threads");
 const net = require("node:net");
 const dgram = require("node:dgram");
 const tls = require("node:tls");
+const dns = require("node:dns");
 const i32 = new Int32Array(workerData.sab);
 const u8 = new Uint8Array(workerData.sab);
 let nextId = 1;
@@ -209,6 +211,17 @@ async function handle(req) {
       const d = req.peek ? u.queue[0] : u.queue.shift();
       return { data: d.data.subarray(0, req.max).toString("base64"),
                address: d.address, port: d.port, family: d.family };
+    }
+    case "resolve": {
+      const addrs = await new Promise((resolve, reject) =>
+        dns.lookup(req.host, { all: true, verbatim: true },
+                   (e, a) => e ? reject(e) : resolve(a)));
+      return { addrs: addrs.map((a) => ({ address: a.address, family: a.family })) };
+    }
+    case "reverse": {
+      const names = await new Promise((resolve, reject) =>
+        dns.reverse(req.address, (e, n) => e ? reject(e) : resolve(n)));
+      return { name: names[0] ?? null };
     }
     default:
       throw Object.assign(new Error("unknown op " + req.op), { code: "EINVAL" });
@@ -1807,12 +1820,14 @@ export function makeNetEnv(H) {
     return h;
   };
   const parseIpv4 = (text) => {
+    // interp parse_ipv4_ascii: any digit width, saturate past 255
     const parts = text.split(".");
     if (parts.length !== 4) return null;
     const bytes = [];
     for (const p of parts) {
-      if (!/^\d{1,3}$/.test(p)) return null;
-      const v = Number(p);
+      if (!/^\d+$/.test(p)) return null;
+      let v = 0;
+      for (const ch of p) v = Math.min(256, v * 10 + (ch.charCodeAt(0) - 48));
       if (v > 255) return null;
       bytes.push(v);
     }
@@ -2230,6 +2245,245 @@ export function makeNetEnv(H) {
       return fmtOut(text, out, cap, outLen);
     },
   });
+  // ---- sa_std_net_* (unit 9): interp status-coded surface ----
+  // Handles share the sa_net maps above (interp kinds are shared:
+  // unix stream handles are tcp-stream kind, unix datagram handles
+  // are udp kind). Opt setters store per-handle values without
+  // validating the handle, exactly like interp net_stream_opt_set.
+  const optStore = new Map();     // handle -> Map(key -> BigInt)
+  const sockoptBytes = new Map(); // "h:level:opt" -> Buffer
+  const addrLists = new Map();    // h -> {addrs:[addrObj], idx}
+  let stdLastError = 0n;
+  const finishStd = (code) => { stdLastError = BigInt(code); return BigInt(code); };
+  const optSet = (h, key, v) => {
+    let m = optStore.get(Number(h));
+    if (!m) { m = new Map(); optStore.set(Number(h), m); }
+    m.set(key, BigInt(v));
+  };
+  const optGet = (h, key) => optStore.get(Number(h))?.get(key) ?? 0n;
+  const storeOut = (ptr, v) => { if (ptr !== 0n) storeU64(ptr, BigInt(v)); };
+  const storeOut32 = (ptr, v) => { if (ptr !== 0n) storeU32(ptr, v); };
+  // interp net_addr_host_text: v6 = 8 uncompressed hex groups +%scope
+  const addrHostText = (a) => {
+    if (a.family !== "IPv6") return a.address;
+    const r = parseIpv6(a.address);
+    if (!r) return a.address;
+    const groups = [];
+    for (let i = 0; i < 8; i++) groups.push(r.bytes.readUInt16BE(i * 2).toString(16));
+    return groups.join(":") + (a.scope ? `%${a.scope}` : "");
+  };
+  const allocAddrObj = (a) => {
+    const h = allocHandle();
+    addrs.set(h, a);
+    return h;
+  };
+  // interp net_resolve: v4 literal, v6 scoped literal, getaddrinfo first
+  const resolveHost = (host, port) => {
+    const v4 = parseIpv4(host);
+    if (v4) return { address: [...v4].join("."), port, family: "IPv4", scope: 0 };
+    const v6 = parseIpv6(host);
+    if (v6) return { address: formatIpv6(v6.bytes), port, family: "IPv6",
+                     scope: Number(v6.scope) };
+    const r = rpc({ op: "resolve", host }, 10000);
+    if (r.error || !r.addrs?.length) return null;
+    const a = r.addrs[0];
+    return { address: a.address, port,
+             family: a.family === 6 ? "IPv6" : "IPv4", scope: 0 };
+  };
+  const errFromStatus = (s) =>
+    ({ 0: 0, 1: 10, 2: 11, 3: 12, 4: 8, 5: 13, 6: 14, 7: 15, 8: 9, 9: 14 })[s] ?? 1;
+  const errFromPosix = (e) =>
+    ({ 0: 0, 1: 8, 13: 8, 2: 12, 20: 12, 4: 24, 9: 11, 11: 6, 12: 13,
+       14: 10, 22: 10, 17: 23, 32: 22, 98: 16, 99: 17, 100: 27, 101: 15,
+       103: 19, 104: 18, 107: 20, 110: 4, 111: 3, 113: 21,
+       "-2": 2, "-4": 2, "-5": 2, "-3": 4, "-6": 9, "-7": 9, "-8": 10,
+       "-10": 13, "-11": 14 })[e] ?? 1;
+  const errFromWsa = (e) =>
+    ({ 0: 0, 10004: 24, 10013: 8, 10022: 10, 10024: 13, 10055: 13,
+       10035: 6, 10036: 6, 10037: 6, 10038: 11, 10040: 26, 10041: 9,
+       10042: 9, 10043: 9, 10044: 9, 10045: 9, 10046: 9, 10047: 9,
+       10048: 16, 10049: 17, 10050: 27, 10052: 27, 10051: 15, 10053: 19,
+       10054: 18, 10057: 20, 10058: 20, 10060: 4, 10061: 3, 10064: 21,
+       10065: 21, 11001: 2, 11003: 2, 11004: 2, 11002: 4 })[e] ?? 1;
+  const errCodeName = (c) =>
+    ({ 0: "ok", 2: "dns", 3: "connection_refused", 4: "timed_out",
+       5: "connection_closed", 6: "would_block", 7: "invalid_address",
+       8: "permission_denied", 9: "unsupported", 10: "invalid_input",
+       11: "invalid_handle", 12: "not_found", 13: "out_of_memory",
+       14: "io", 15: "network_unreachable", 16: "addr_in_use",
+       17: "addr_not_available", 18: "connection_reset",
+       19: "connection_aborted", 20: "not_connected",
+       21: "host_unreachable", 22: "broken_pipe", 23: "already_exists",
+       24: "interrupted", 25: "unexpected_eof", 26: "invalid_data",
+       27: "network_down", 28: "write_zero" })[c] ?? "unknown";
+  const digestHex = (algo, ptr, len, out, cap, outLen, take) => {
+    storeOut(outLen, 0);
+    if (Number(cap) < take) return 9n;
+    try {
+      const hex = createHash(algo).update(memBytes(ptr, len)).digest("hex")
+        .slice(0, take);
+      H.writeMem(out, Buffer.from(hex, "utf8"));
+      storeOut(outLen, take);
+      return 0n;
+    } catch { return 6n; }
+  };
+  Object.assign(env, {
+    sa_std_last_error: () => stdLastError,
+    sa_std_net_error_code_from_status: (s) => BigInt(errFromStatus(Number(s))),
+    sa_std_net_error_code_from_posix_errno: (e) => BigInt(errFromPosix(Number(e))),
+    sa_std_net_error_code_from_wsa_error: (e) => BigInt(errFromWsa(Number(e))),
+    sa_std_net_error_code_from_native_error: (e) => BigInt(errFromPosix(Number(e))),
+    sa_std_net_error_platform: () => 1n,
+    sa_std_net_error_code_name(code, out, cap, outLen) {
+      const name = errCodeName(Number(code));
+      storeOut(outLen, name.length);
+      if (Number(cap) === 0) return 0n;
+      if (out === 0n) return 1n;
+      const cl = Math.min(Number(cap), name.length);
+      H.writeMem(out, Buffer.from(name.slice(0, cl), "utf8"));
+      return cl !== name.length ? 9n : 0n;
+    },
+    sa_std_net_sha256_hex(ptr, len, out, cap, outLen) {
+      return digestHex("sha256", ptr, len, out, cap, outLen, 64);
+    },
+    sa_std_net_ja3_hash(ptr, len, out, cap, outLen) {
+      return digestHex("md5", ptr, len, out, cap, outLen, 32);
+    },
+    sa_std_net_ja4_hash12(ptr, len, out, cap, outLen) {
+      return digestHex("sha256", ptr, len, out, cap, outLen, 12);
+    },
+    sa_std_net_hostname(out, cap, outLen) {
+      storeOut(outLen, 0);
+      let name = "";
+      try { name = hostname(); } catch {}
+      if (Buffer.byteLength(name) > Number(cap)) return 9n;
+      H.writeMem(out, Buffer.from(name, "utf8"));
+      storeOut(outLen, Buffer.byteLength(name));
+      return 0n;
+    },
+    sa_std_net_interface_addresses_json(outHandle) {
+      if (outHandle === 0n) return 1n;
+      storeU64(outHandle, 0n);
+      try {
+        const items = [];
+        for (const [name, list] of Object.entries(networkInterfaces())) {
+          for (const a of list ?? []) {
+            const v6 = a.family === "IPv6";
+            const maskBytes = v6 ? parseIpv6(a.netmask)?.bytes
+                                 : parseIpv4(a.netmask);
+            let prefix = 0;
+            if (maskBytes) for (const b of maskBytes)
+              prefix += b.toString(2).split("1").length - 1;
+            let broadcast = null;
+            if (!v6 && !a.internal && prefix < 31) {
+              const ip = parseIpv4(a.address), mk = parseIpv4(a.netmask);
+              if (ip && mk)
+                broadcast = [0, 1, 2, 3]
+                  .map((i) => ip[i] | (~mk[i] & 0xff)).join(".");
+            }
+            items.push({ name, family: v6 ? 10 : 2, address: a.address,
+                         netmask: a.netmask, prefix_len: prefix, broadcast,
+                         scope_id: v6 ? (a.scopeid ?? 0) : 0 });
+          }
+        }
+        const json = JSON.stringify(items);
+        if (json === "") return 6n;
+        storeU64(outHandle, H.allocFmt(json));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_std_net_to_socket_addr_first(hostPtr, hostLen, port, outHandle) {
+      storeOut(outHandle, 0);
+      const p = Number(port);
+      if (p < 0 || p > 65535) return 1n;
+      const a = resolveHost(memStr(hostPtr, hostLen), p);
+      if (!a) return 6n;
+      storeOut(outHandle, allocAddrObj(a));
+      return 0n;
+    },
+    sa_std_net_to_socket_addr_list(hostPtr, hostLen, port, outHandle) {
+      storeOut(outHandle, 0);
+      const p = Number(port);
+      if (p < 0 || p > 65535) return 1n;
+      const a = resolveHost(memStr(hostPtr, hostLen), p);
+      if (!a) return 6n;
+      const h = allocHandle();
+      addrLists.set(h, { addrs: [a], idx: 0 });
+      storeOut(outHandle, h);
+      return 0n;
+    },
+    sa_std_net_addr_list_next(list, outOk, outAddr) {
+      const l = addrLists.get(Number(list));
+      if (!l) return 2n;
+      if (l.idx >= l.addrs.length) {
+        storeOut(outOk, 0); storeOut(outAddr, 0);
+        return 0n;
+      }
+      const a = l.addrs[l.idx++];
+      storeOut(outOk, 1);
+      storeOut(outAddr, allocAddrObj(a));
+      return 0n;
+    },
+    sa_std_net_addr_list_remaining(list, outRemaining) {
+      const l = addrLists.get(Number(list));
+      if (!l) return 2n;
+      storeOut(outRemaining, l.addrs.length - l.idx);
+      return 0n;
+    },
+    sa_std_net_addr_list_reset(list) {
+      const l = addrLists.get(Number(list));
+      if (!l) return 2n;
+      l.idx = 0;
+      return 0n;
+    },
+    sa_std_net_addr_list_free(list) {
+      addrLists.delete(Number(list));
+      return 0n;
+    },
+    sa_std_net_addr_format(addr, out, cap, outLen) {
+      if (outLen === 0n) return finishStd(1);
+      storeU64(outLen, 0n);
+      if (out === 0n && cap !== 0n) return finishStd(1);
+      const a = addrs.get(Number(addr));
+      if (!a) return finishStd(2);
+      const text = a.family === "IPv6"
+        ? `[${addrHostText(a)}]:${a.port}`
+        : `${a.address}:${a.port}`;
+      if (Buffer.byteLength(text) > Number(cap)) return finishStd(9);
+      H.writeMem(out, Buffer.from(text, "utf8"));
+      storeU64(outLen, BigInt(Buffer.byteLength(text)));
+      return finishStd(0);
+    },
+    sa_std_net_addr_reverse_lookup(addr, out, cap, outLen) {
+      if (outLen === 0n) return finishStd(1);
+      const a = addrs.get(Number(addr));
+      if (!a) return finishStd(2);
+      const r = rpc({ op: "reverse", address: a.address }, 10000);
+      if (r.error || !r.name) return finishStd(6);
+      storeU64(outLen, BigInt(Buffer.byteLength(r.name)));
+      if (Buffer.byteLength(r.name) > Number(cap)) return finishStd(9);
+      H.writeMem(out, Buffer.from(r.name, "utf8"));
+      return finishStd(0);
+    },
+    sa_std_close(h) {
+      const n = Number(h);
+      const s = streams.get(n);
+      if (s) { streams.delete(n); closeEntry(s); return 0n; }
+      const l = listeners.get(n);
+      if (l) { listeners.delete(n); closeEntry(l); return 0n; }
+      const u = udps.get(n);
+      if (u) { udps.delete(n); closeEntry(u); return 0n; }
+      return n >= 1 && n <= 3 ? 0n : 2n;
+    },
+  });
+  // refcounted close: try_clone aliases share one entry object
+  function closeEntry(e) {
+    e.refs = (e.refs ?? 1) - 1;
+    if (e.refs > 0) return;
+    if (e.rawFd !== undefined) return;
+    if (e.kind === "unix-dgram") rpc({ op: "udgram_close", id: e.id }, 5000);
+    else if (e.id !== undefined) closeConn(e.id);
+  }
   function streamOpt(sh, key, v) {
     const s = streams.get(Number(sh));
     if (!s) return 2n;

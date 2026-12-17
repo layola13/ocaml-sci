@@ -172,9 +172,23 @@ const envTarget = {
         return [0n, p];
       } catch (e) { return [e instanceof TypeError ? 1n : fsErr(e), 0n]; }
     },
-    sa_fs_read_buffer_data: (h) => (fsBuffers.has(h) ? h : 0n),
-    sa_fs_read_buffer_len: (h) => BigInt(fsBuffers.get(h) ?? 0),
-    sa_fs_read_buffer_free(h) { fsBuffers.delete(h); return 0n; },
+    sa_fs_read_buffer_data(h) {
+      if (fsBuffers.has(h)) return h;
+      const v = handles.get(Number(h));
+      return v === undefined ? 0n
+        : hostAlloc(Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8"));
+    },
+    sa_fs_read_buffer_len(h) {
+      if (fsBuffers.has(h)) return BigInt(fsBuffers.get(h));
+      const v = handles.get(Number(h));
+      return BigInt(v === undefined ? 0
+        : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
+    },
+    sa_fs_read_buffer_free(h) {
+      fsBuffers.delete(h);
+      handles.delete(Number(h));
+      return 0n;
+    },
     sa_fs_write_file(ptr, len, dptr, dlen) {
       try {
         writeFileSync(memStr(ptr, len), memBytes(dptr, dlen));
@@ -770,6 +784,7 @@ Object.assign(envTarget, makeNetEnv({
   memBytes, memStr, hostAlloc, storeU64, storeU32,
   loadU64,
   allocHandle: () => nextHandle++,
+  allocFmt: (text) => fmtHandle(text),
   callEntry,
   sleepMs,
   dataView: () => new DataView(memory.buffer),
