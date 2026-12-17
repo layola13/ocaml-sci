@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""wasm startup segment bench (unit 18).
+
+External wall: ABAB-interleaved process medians so machine drift
+hits every case alike. In-process: one node profile script times
+host-module import, makeNetEnv construction, wasm compile /
+instantiate / main for hello and a large module, each repeated.
+
+Usage: python3 tools/wasm_startup.py [--reps N] [--big prog.wasm]
+Needs examples/hello.wasm built first (or builds it via main.exe).
+"""
+import argparse, json, os, statistics, subprocess, sys, tempfile, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+PROFILE = r"""
+import { readFileSync } from "node:fs";
+const [helloPath, bigPath] = process.argv.slice(2);
+const med = (xs) => xs.sort((a, b) => a - b)[xs.length >> 1];
+async function timed(label, fn, reps = 30) {
+  const xs = [];
+  for (let i = 0; i < reps; i++) {
+    const t = performance.now(); await fn(); xs.push(performance.now() - t);
+  }
+  console.log(`${label}\t${med(xs).toFixed(3)}`);
+}
+// first dynamic import of the net host (parse + eval, 4754 lines)
+let t = performance.now();
+const net = await import(process.env.NET_HOST);
+console.log(`import_net_host_first\t${(performance.now() - t).toFixed(3)}`);
+t = performance.now();
+await import("node:zlib");
+console.log(`import_zlib_first\t${(performance.now() - t).toFixed(3)}`);
+const H = { memBytes: () => Buffer.alloc(0), memStr: () => "",
+  hostAlloc: () => 0n, storeU64: () => {}, storeU32: () => {},
+  loadU64: () => 0n, allocHandle: () => 1, allocFmt: () => 0n,
+  callEntry: () => null, sleepMs: () => 0n,
+  dataView: () => new DataView(new ArrayBuffer(8)),
+  writeMem: () => {}, stdoutWrite: () => {} };
+await timed("makeNetEnv", () => net.makeNetEnv(H));
+for (const [name, path] of [["hello", helloPath], ["big", bigPath]]) {
+  if (!path) continue;
+  const bytes = readFileSync(path);
+  console.log(`${name}_bytes\t${bytes.length}`);
+  await timed(`${name}_read`, () => readFileSync(path));
+  await timed(`${name}_compile_sync`, () => new WebAssembly.Module(bytes));
+  await timed(`${name}_compile_async`, () => WebAssembly.compile(bytes));
+  const mod = new WebAssembly.Module(bytes);
+  const env = new Proxy({}, { get: (_t, n) => (...a) => 0n });
+  await timed(`${name}_instantiate_sync`,
+    () => new WebAssembly.Instance(mod, { env }));
+  await timed(`${name}_instantiate_async`,
+    () => WebAssembly.instantiate(mod, { env }));
+  await timed(`${name}_compile_instantiate_async`,
+    () => WebAssembly.instantiate(bytes, { env }));
+}
+"""
+
+def external(cases, reps):
+    """ABAB interleave: round-robin cases, median per case."""
+    times = {k: [] for k in cases}
+    for r in range(reps + 2):
+        for k, cmd in cases.items():
+            t = time.perf_counter()
+            subprocess.run(cmd, cwd=ROOT, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            if r >= 2:
+                times[k].append((time.perf_counter() - t) * 1000)
+    return {k: (statistics.median(v), min(v)) for k, v in times.items()}
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--reps", type=int, default=21)
+    ap.add_argument("--big", default="")
+    a = ap.parse_args()
+    hello = os.path.join(tempfile.gettempdir(), "wasm_startup_hello.wasm")
+    subprocess.run([os.path.join(ROOT, "_build/default/bin/main.exe"),
+                    "build-wasm", "examples/hello.sa", "-o", hello],
+                   cwd=ROOT, check=True, capture_output=True)
+    print(f"# node {subprocess.run(['node','--version'],capture_output=True,text=True).stdout.strip()}"
+          f" reps={a.reps} load={os.getloadavg()[0]:.2f}")
+    cases = {
+        "node_empty": ["node", "-e", ""],
+        "node_import_net_host": ["node", "--input-type=module", "-e",
+                                 "import './tools/wasm_net_host.mjs';"],
+        "wasm_run_hello": ["node", "tools/wasm_run.mjs", hello],
+        "sa_run_hello": ["./_build/default/bin/main.exe", "run",
+                         "examples/hello.sa"],
+    }
+    for k, (m, mn) in external(cases, a.reps).items():
+        print(f"ext_{k}\tmedian {m:.1f}ms min {mn:.1f}ms")
+    with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+        f.write(PROFILE); prof = f.name
+    env = dict(os.environ,
+               NET_HOST=os.path.join(ROOT, "tools/wasm_net_host.mjs"))
+    out = subprocess.run(["node", prof, hello, a.big], cwd=ROOT, env=env,
+                         capture_output=True, text=True)
+    sys.stdout.write(out.stdout)
+    if out.returncode:
+        sys.stderr.write(out.stderr); return out.returncode
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
