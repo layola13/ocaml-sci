@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WASM size-composition audit (unit 20a).
+"""WASM size-composition audit (unit 20a, extended 26a).
 
 Builds examples/*.sa + corpus sample (every 8th demo, same口径 as
 wasm_bench.py) and parses each module: per-section bytes, locals
@@ -54,6 +54,101 @@ def sleb(data, i):
             return n, i
 
 
+def read_name(data, i):
+    ln, i = uleb(data, i)
+    return data[i:i + ln].decode("utf-8", "replace"), i + ln
+
+
+CALLBACK_IMPORTS = {"pthread_spawn", "sa_task_spawn",
+                    "sa_task_spawn_supervised", "sa_coop_run_main",
+                    "sa_sync_once_do", "sa_http_server_serve_threaded"}
+
+
+def decode_body(data, i, end, info):
+    """Walk one function body (after locals) counting opcodes.
+    Covers the emitter's opcode subset; unknown opcodes stop the
+    walk and count as decode_fail."""
+    ops = info["opcodes"]
+    prev = []  # last (op, operand) pairs, newest last
+    while i < end:
+        op = data[i]
+        i += 1
+        ops[op] = ops.get(op, 0) + 1
+        operand = None
+        if op in (0x02, 0x03, 0x04):  # block/loop/if + blocktype
+            _, i = sleb(data, i)
+        elif op in (0x0c, 0x0d, 0x10, 0x20, 0x21, 0x22, 0x23, 0x24,
+                    0x25, 0x26):
+            if op in (0x20, 0x21, 0x22):
+                info["local_ops"] += 1
+            operand, i = uleb(data, i)
+        elif op == 0x0e:  # br_table
+            cnt, i = uleb(data, i)
+            for _ in range(cnt + 1):
+                _, i = uleb(data, i)
+        elif op == 0x11:  # call_indirect type + table
+            info["call_indirect"] += 1
+            _, i = uleb(data, i)
+            _, i = uleb(data, i)
+        elif 0x28 <= op <= 0x3e:  # load/store memarg
+            _, i = uleb(data, i)
+            _, i = uleb(data, i)
+        elif op in (0x3f, 0x40):  # memory.size/grow + 0x00
+            i += 1
+        elif op == 0x41:
+            _, i = sleb(data, i)
+        elif op == 0x42:
+            start = i
+            operand, i = sleb(data, i)
+            info["i64const_bytes"] += 1 + (i - start)
+            info["i64const_n"] += 1
+        elif op == 0x43:
+            i += 4
+        elif op == 0x44:
+            i += 8
+        elif op == 0xd0:  # ref.null heaptype
+            _, i = sleb(data, i)
+        elif op == 0xd2:  # ref.func
+            _, i = uleb(data, i)
+        elif op == 0xfc:
+            sub, i = uleb(data, i)
+            if sub == 8:  # memory.init dataidx + memidx
+                _, i = uleb(data, i)
+                _, i = uleb(data, i)
+            elif sub == 9:  # data.drop
+                _, i = uleb(data, i)
+            elif sub in (10, 11, 12, 14, 15, 16, 17):
+                _, i = uleb(data, i)
+                _, i = uleb(data, i)
+            elif sub == 13:  # elem.drop
+                _, i = uleb(data, i)
+            # sub 0..7 trunc_sat: no operand
+        elif op in (0x00, 0x01, 0x05, 0x0b, 0x0f, 0x1a, 0x1b) or \
+                0x45 <= op <= 0xc4:
+            pass  # no operand
+        else:
+            info["decode_fail"] += 1
+            return
+        # peephole pattern census (adjacent instructions only)
+        if prev:
+            pop, pval = prev[-1]
+            if pop == 0x21 and op == 0x20 and pval == operand:
+                info["pat_set_get"] += 1  # -> local.tee saves 2B
+            if pop == 0x20 and op == 0x21 and pval == operand:
+                info["pat_get_set_same"] += 1
+            if pop == 0xa7 and 0x28 <= op <= 0x3e:
+                info["pat_wrap_mem"] += 1
+            if pop == 0x42 and pval == 0 and op == 0x51:
+                info["pat_const0_eq"] += 1  # -> i64.eqz saves 2B
+        if len(prev) >= 3 and 0x28 <= op <= 0x3e:
+            (o1, _), (o2, v2), (o3, _) = prev[-3], prev[-2], prev[-1]
+            if o1 == 0x42 and o2 == 0x7c and o3 == 0xa7:
+                info["pat_addconst_wrap_mem"] += 1
+        prev.append((op, operand))
+        if len(prev) > 4:
+            prev.pop(0)
+
+
 def parse(data):
     assert data[:4] == b"\x00asm"
     i = 8
@@ -63,7 +158,13 @@ def parse(data):
             "data_segs": 0, "data_payload": 0, "data_overhead": 0,
             "data_merge_saving": 0, "stubs": 0, "funcs": 0,
             "types": 0, "imports": 0, "exports": 0, "elem_entries": 0,
-            "code_bodies": 0}
+            "code_bodies": 0, "import_names": [], "export_names": [],
+            "export_bytes": {}, "globals": 0, "type_entries": [],
+            "func_types": [], "elem_list": [], "stub_idx": [],
+            "opcodes": {}, "call_indirect": 0, "i64const_bytes": 0,
+            "i64const_n": 0, "local_ops": 0, "decode_fail": 0,
+            "pat_set_get": 0, "pat_wrap_mem": 0, "pat_const0_eq": 0,
+            "pat_addconst_wrap_mem": 0, "pat_get_set_same": 0}
     while i < len(data):
         sid = data[i]
         i += 1
@@ -72,11 +173,59 @@ def parse(data):
         secs[SEC_NAMES.get(sid, str(sid))] = size + (i - start) + 1
         end = i + size
         if sid == 1:
-            info["types"], _ = uleb(data, i)
+            cnt, j = uleb(data, i)
+            info["types"] = cnt
+            for _ in range(cnt):
+                start = j
+                assert data[j] == 0x60
+                j += 1
+                np_, j = uleb(data, j)
+                params = tuple(data[j:j + np_]); j += np_
+                nr, j = uleb(data, j)
+                results = tuple(data[j:j + nr]); j += nr
+                info["type_entries"].append((params, results, j - start))
         elif sid == 2:
-            info["imports"], _ = uleb(data, i)
+            cnt, j = uleb(data, i)
+            info["imports"] = cnt
+            for _ in range(cnt):
+                _mod, j = read_name(data, j)
+                nm, j = read_name(data, j)
+                info["import_names"].append(nm)
+                kind = data[j]; j += 1
+                if kind == 0:
+                    ty, j = uleb(data, j)
+                    info["func_types"].append(ty)
+                elif kind == 1:  # table: elemtype + limits
+                    j += 1
+                    flags, j = uleb(data, j)
+                    _, j = uleb(data, j)
+                    if flags:
+                        _, j = uleb(data, j)
+                elif kind == 2:  # memory limits
+                    flags, j = uleb(data, j)
+                    _, j = uleb(data, j)
+                    if flags:
+                        _, j = uleb(data, j)
+                elif kind == 3:  # global type
+                    j += 2
+        elif sid == 3:
+            cnt, j = uleb(data, i)
+            for _ in range(cnt):
+                ty, j = uleb(data, j)
+                info["func_types"].append(ty)
+        elif sid == 6:
+            info["globals"], _ = uleb(data, i)
         elif sid == 7:
-            info["exports"], _ = uleb(data, i)
+            cnt, j = uleb(data, i)
+            info["exports"] = cnt
+            for _ in range(cnt):
+                start = j
+                nm, j = read_name(data, j)
+                j += 1  # kind
+                _, j = uleb(data, j)
+                info["export_names"].append(nm)
+                info["export_bytes"][nm] = \
+                    info["export_bytes"].get(nm, 0) + (j - start)
         elif sid == 9:
             nseg, j = uleb(data, i)
             for _ in range(nseg):
@@ -89,17 +238,19 @@ def parse(data):
                     cnt, j = uleb(data, j)
                     info["elem_entries"] += cnt
                     for _ in range(cnt):
-                        _, j = uleb(data, j)
+                        v, j = uleb(data, j)
+                        info["elem_list"].append(v)
                 else:
                     raise ValueError(f"element flag {flag}")
         elif sid == 10:
             nfunc, j = uleb(data, i)
             info["funcs"] = nfunc
-            for _ in range(nfunc):
+            for fi in range(nfunc):
                 body_size, j = uleb(data, j)
                 body_start = j
                 if body_size == 3:  # unreachable stub: 0 locals, unreachable, end
                     info["stubs"] += 1
+                    info["stub_idx"].append(fi)
                 nruns, k = uleb(data, j)
                 decl_start = j
                 runs = []
@@ -121,6 +272,7 @@ def parse(data):
                 info["locals_grouped"] += uleb_len(len(grouped)) + sum(
                     uleb_len(c) + 1 for c, _ in grouped)
                 info["code_bodies"] += body_size
+                decode_body(data, k, body_start + body_size, info)
                 j = body_start + body_size
         elif sid == 11:
             nseg, j = uleb(data, i)
@@ -229,6 +381,61 @@ def report(label, items):
     agg("strunc", "(signed trunc seqs, 6B -> 1B extend)")
     agg("umask32", "(u32 mask 6B -> wrap+extend 2B)")
     agg("umask_small")
+    # unit 26a extensions
+    exp_bytes = {}
+    for r in rows:
+        for nm, b in r["export_bytes"].items():
+            exp_bytes[nm] = exp_bytes.get(nm, 0) + b
+    print("  export bytes by name: " + ", ".join(
+        f"{nm}={b}" for nm, b in
+        sorted(exp_bytes.items(), key=lambda kv: -kv[1])[:8]))
+    agg("globals"); agg("call_indirect"); agg("local_ops")
+    agg("pat_set_get"); agg("pat_wrap_mem"); agg("pat_const0_eq")
+    agg("pat_addconst_wrap_mem"); agg("pat_get_set_same")
+    agg("i64const_n"); agg("i64const_bytes"); agg("decode_fail")
+    # types: entries never referenced by import/function sections,
+    # and duplicate signatures
+    unused_ty = dup_ty = 0
+    for r in rows:
+        used = set(r["func_types"])
+        unused_ty += sum(sz for idx, (_p, _r, sz)
+                         in enumerate(r["type_entries"]) if idx not in used)
+        seen = set()
+        for p, res, sz in r["type_entries"]:
+            if (p, res) in seen:
+                dup_ty += sz
+            seen.add((p, res))
+    print(f"  type bytes unused {unused_ty} duplicate {dup_ty}")
+    # table+element omission: no call_indirect and no host-callback
+    # import -> table section, element section and the "table"
+    # export are all dead weight
+    no_table = [r for r in rows if r["call_indirect"] == 0 and
+                not (set(r["import_names"]) & CALLBACK_IMPORTS)]
+    saving = sum(r["secs"].get("table", 0) + r["secs"].get("element", 0)
+                 + r["export_bytes"].get("table", 0) for r in no_table)
+    print(f"  table omittable modules {len(no_table)}/{len(rows)} "
+          f"saving {saving}B ({100*saving/tot:.2f}%)")
+    # element truncation: entries past the last non-stub defined
+    # function (stubs are unreachable, never call_indirect targets)
+    trunc = 0
+    for r in rows:
+        if not r["elem_list"] or not r["stub_idx"]:
+            continue
+        n_imp = r["imports"]
+        live = [fi for fi in range(r["funcs"])
+                if fi not in set(r["stub_idx"])]
+        if not live:
+            continue
+        last_live = n_imp + max(live)
+        trunc += sum(1 for v in r["elem_list"] if v > last_live)
+    print(f"  element entries past last live func {trunc}")
+    ops = {}
+    for r in rows:
+        for op, c in r["opcodes"].items():
+            ops[op] = ops.get(op, 0) + c
+    print("  top opcodes: " + ", ".join(
+        f"{op:02x}={c}" for op, c in
+        sorted(ops.items(), key=lambda kv: -kv[1])[:14]))
     for r in sorted(rows, key=lambda r: -r["total"])[:8]:
         print(f"  big {r['name']}: {r['total']}B gzip {r['gzip']} "
               f"code {r['secs'].get('code',0)} data {r['secs'].get('data',0)} "
