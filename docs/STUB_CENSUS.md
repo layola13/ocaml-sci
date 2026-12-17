@@ -1,0 +1,278 @@
+# Stub census (照抄口径)
+
+真值源: sci Zig 版。逐函数照抄语义/错误码/边界, 不重新设计。
+本机可选库实测 (ldconfig): 有 libssl.so.3 / libcrypto.so.3 / libssh.so.4 / libcrypt.so.1;
+无 libssh2 / libtree-sitter / ngtcp2 / nghttp3 / libsecret。
+sci 语义: dlopen 库在则真实现, 不在则 supported=0 + 构造器 UNSUPPORTED。
+ASM 静态 syscall-only 不能 dlopen, 同等语义靠原生实现; interp 可 dlopen (C stub) 或原生。
+
+## ssh (26) — 照抄源 src/runtime/sa_ssh.zig + sa_ssh_server.zig (dlopen libssh2 client / libssh server)
+
+interp client+server 全 26 面已原生实现 (supported flags=3):
+client connect/fingerprint/auth_password/auth_keyfile (未加密
+ed25519 OpenSSH/PKCS8)/exec/sftp/session_close + buffer 三件套;
+server 13 pending 状态机 (listen/accept/auth_next/accept/deny/
+channel_accept/channel_exec/channel write/read/send_exit/close/
+bind_close/session_close, hostkey 未加密 ed25519 文件)。
+系统 OpenSSH pubkey (query+signed) 与 SA client password
+(deny 后 accept) 双会话互通验证。ASM S1 已落地 (flags=1 client):
+client_connect 真做 TCP/版本交换/KEXINIT 协商校验/curve25519-sha256
+ECDH/ssh-ed25519 hostkey 验签 (H)/密钥派生 A-D/NEWKEYS/
+aes256-gcm@openssh.com seal+open packet 层; hostkey_fingerprint
+(base64 SHA256, 截断 9) 与 auth_password (service+password,
+错密 4) 及 session_close 真实现, e2e 对 interp server 12 项校验。
+ASM S2 keyfile 未加密+exec、S2b 加密钥 (bcrypt_pbkdf+aes256-ctr, 错密/无密回 4) 已真; S3a sftp channel+stat 已真 (subsystem/INIT/VERSION/STAT, miss 回 3); S3b sftp read/write 已真 (OPEN/READ 32768 循环/EOF, WRITE|CREAT|TRUNC 32768 分块, CLOSE 收尾, miss 回 6, ASM 读上限 4MiB); S4a server listen/accept 已真 (hostkey 未加密 ed25519 加载/TCP listen/accept 内完成 banner+KEXINIT+curve25519 ECDH+hostkey 签 H+NEWKEYS, GCM 方向槽互换, bind/session close 真, flags 保持 1); S4b server auth pending 已真 (service request/password deny-accept/publickey query PK_OK+signed ed25519 验签/double-pending 与 authed 错误码, OpenSSH pubkey 互通, flags 保持 1); S4c server channel 已真 (channel_accept session 确认/非 session 拒绝、channel_exec exec/shell 与 pty/env 泵、channel write/read/send_exit/close 窗口纪律、session_close disconnect, OpenSSH 与 interp 客户端 exec 互通), ASM flags 翻 3 与 interp 一致。
+interp probe 剩余 29 (quic18/http3 11, 确数)。
+keyring interp 已真实现 (C stub dlopen libsecret-1.so.0, 假库夹具
+19 项校验, 本机无 libsecret 时 available=0/unsupported=8 与 sci
+一致); ASM 保持 probe, 登记 partial (见下)。
+quic/http3 为 sci 真协议机 (ngtcp2+gnutls+nghttp3, 本机三库缺席,
+装库决策前保持诚实 probe, 不造假库不翻 supported)。
+
+- sa_std_ssh_auth_keyfile (sa_std/crypto/ssh.sai)
+- sa_std_ssh_auth_password (sa_std/crypto/ssh.sai)
+- sa_std_ssh_buffer_data (sa_std/crypto/ssh.sai)
+- sa_std_ssh_buffer_free (sa_std/crypto/ssh.sai)
+- sa_std_ssh_buffer_len (sa_std/crypto/ssh.sai)
+- sa_std_ssh_channel_close (sa_std/crypto/ssh.sai)
+- sa_std_ssh_channel_read (sa_std/crypto/ssh.sai)
+- sa_std_ssh_channel_send_exit (sa_std/crypto/ssh.sai)
+- sa_std_ssh_channel_write (sa_std/crypto/ssh.sai)
+- sa_std_ssh_client_connect (sa_std/crypto/ssh.sai)
+- sa_std_ssh_exec (sa_std/crypto/ssh.sai)
+- sa_std_ssh_hostkey_fingerprint (sa_std/crypto/ssh.sai)
+- sa_std_ssh_server_accept (sa_std/crypto/ssh.sai)
+- sa_std_ssh_server_auth_accept (sa_std/crypto/ssh.sai)
+- sa_std_ssh_server_auth_deny (sa_std/crypto/ssh.sai)
+- sa_std_ssh_server_auth_next (sa_std/crypto/ssh.sai)
+- sa_std_ssh_server_bind_close (sa_std/crypto/ssh.sai)
+- sa_std_ssh_server_channel_accept (sa_std/crypto/ssh.sai)
+- sa_std_ssh_server_channel_exec (sa_std/crypto/ssh.sai)
+- sa_std_ssh_server_listen (sa_std/crypto/ssh.sai)
+- sa_std_ssh_server_session_close (sa_std/crypto/ssh.sai)
+- sa_std_ssh_session_close (sa_std/crypto/ssh.sai)
+- sa_std_ssh_sftp_read (sa_std/crypto/ssh.sai)
+- sa_std_ssh_sftp_stat (sa_std/crypto/ssh.sai)
+- sa_std_ssh_sftp_write (sa_std/crypto/ssh.sai)
+- sa_std_ssh_supported (sa_std/crypto/ssh.sai)
+
+## tree_sitter (34) — 照抄源 src/runtime/sa_tree_sitter.zig (dlopen libtree-sitter + grammars)
+
+批 A 22 面 + 批 B 12 面 interp 已真实现 34/34 (lib/ts_stubs.c
+dlopen core+grammar, 句柄注册表在 C 侧, 假库夹具 143 项校验;
+available 要求全部 33 符号全有全无; 本机无 libtree-sitter 时
+available=0/构造器 8/句柄类 2 与 sci 一致); ASM 保持 probe,
+登记 partial。
+
+- sa_ts_available (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_byte_range (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_child (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_child_by_field (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_child_count (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_end_point (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_free (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_has_error (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_is_missing (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_is_named (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_named_child_count (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_parent (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_start_point (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_text (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_node_type (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_parse (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_parse_incremental (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_parser_free (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_parser_new (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_parser_set_language (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_query_capture_count (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_query_capture_name (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_query_cursor_free (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_query_cursor_new (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_query_exec (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_query_free (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_query_match_capture (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_query_new (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_query_next_match (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_query_pattern_count (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_tree_edit (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_tree_free (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_tree_root (sa_std/tree_sitter/tree_sitter.sai)
+- sa_ts_tree_sexp (sa_std/tree_sitter/tree_sitter.sai)
+
+## quic (18) — 照抄源 src/runtime/sa_quic.zig + sa_quic/ (dlopen ngtcp2/gnutls)
+
+- sa_std_quic_buffer_data (sa_std/net/quic.sai)
+- sa_std_quic_buffer_free (sa_std/net/quic.sai)
+- sa_std_quic_buffer_len (sa_std/net/quic.sai)
+- sa_std_quic_capabilities_json (sa_std/net/quic.sai)
+- sa_std_quic_client_connect (sa_std/net/quic.sai)
+- sa_std_quic_conn_close (sa_std/net/quic.sai)
+- sa_std_quic_conn_handshake_completed (sa_std/net/quic.sai)
+- sa_std_quic_conn_poll (sa_std/net/quic.sai)
+- sa_std_quic_constants_json (sa_std/net/quic.sai)
+- sa_std_quic_endpoint_create (sa_std/net/quic.sai)
+- sa_std_quic_endpoint_destroy (sa_std/net/quic.sai)
+- sa_std_quic_server_accept (sa_std/net/quic.sai)
+- sa_std_quic_server_listen (sa_std/net/quic.sai)
+- sa_std_quic_server_poll (sa_std/net/quic.sai)
+- sa_std_quic_stream_open (sa_std/net/quic.sai)
+- sa_std_quic_stream_read (sa_std/net/quic.sai)
+- sa_std_quic_stream_write (sa_std/net/quic.sai)
+- sa_std_quic_supported (sa_std/net/quic.sai)
+
+## http3 (11) — 照抄源 src/runtime/sa_quic.zig (dlopen nghttp3)
+
+- sa_std_http3_constants_json (sa_std/net/quic.sai)
+- sa_std_http3_request_field (sa_std/net/quic.sai)
+- sa_std_http3_response_status (sa_std/net/quic.sai)
+- sa_std_http3_server_next_request (sa_std/net/quic.sai)
+- sa_std_http3_session_bind (sa_std/net/quic.sai)
+- sa_std_http3_session_create (sa_std/net/quic.sai)
+- sa_std_http3_session_destroy (sa_std/net/quic.sai)
+- sa_std_http3_stream_read (sa_std/net/quic.sai)
+- sa_std_http3_submit_request (sa_std/net/quic.sai)
+- sa_std_http3_submit_response (sa_std/net/quic.sai)
+- sa_std_http3_supported (sa_std/net/quic.sai)
+
+## dtls (11) — 照抄源 src/runtime/sa_dtls.zig (dlopen OpenSSL)
+
+双路已真 (DTLS 1.2 ECDHE P-256 + AES-GCM, supported=1):
+interp 原生 session; ASM B1 ctx + B2 cookie/flight/accept/read/
+write/close 原生 (stateless HMAC cookie + HelloVerifyRequest,
+ServerHello/Cert/SKE/SHD flight, epoch-1 AEAD Finished 验/发,
+openssl s_client -dtls1_2 验证链+echo 双路 e2e)。AES-256 套件
+已补 SHA384 PRF + transcript hash 双路 (d742563, RFC 5288,
+openssl ECDHE-RSA-AES256-GCM-SHA384 e2e)。
+ASM partial: RSA/EC P-256 证书签名 (EC P-384/Ed25519/RSA-PSS
+accept -5; interp 支持 EC P-384); handshake 分片不重组 (interp
+有重组); 明文缓冲 16384 上限。
+
+- sa_std_dtls_buffer_data (sa_std/net/dtls.sai)
+- sa_std_dtls_buffer_free (sa_std/net/dtls.sai)
+- sa_std_dtls_buffer_len (sa_std/net/dtls.sai)
+- sa_std_dtls_server_accept (sa_std/net/dtls.sai)
+- sa_std_dtls_server_close (sa_std/net/dtls.sai)
+- sa_std_dtls_server_ctx_create (sa_std/net/dtls.sai)
+- sa_std_dtls_server_ctx_free (sa_std/net/dtls.sai)
+- sa_std_dtls_server_read (sa_std/net/dtls.sai)
+- sa_std_dtls_server_write (sa_std/net/dtls.sai)
+- sa_std_dtls_status_json (sa_std/net/dtls.sai)
+- sa_std_dtls_supported (sa_std/net/dtls.sai)
+
+## tls_server (18) — 照抄源 src/runtime/sa_tls_server.zig (dlopen OpenSSL)
+
+interp 全 18 面原生 TLS1.3 真实现。ASM S1 ctx 生命周期
+(create/create_memory/free/set_alpn/set_version_bounds) + S2
+accept/read/write/close/negotiated_json/session_verify_result/
+supported=1/status_json supported:true 已真实现 (原生 TLS1.3,
+X25519 + TLS_AES_128_GCM_SHA256; RSA/RSA-PSS 走 PSS-SHA256,
+EC P-256 走 ECDSA-SHA256, Ed25519; python ssl 客户端真验证
+链+ALPN 服务端优先+echo 三类密钥 e2e)。status_json backend
+为 "native-ocaml" (偏差5, 与 interp 一致, 非 sci 的 "openssl")。
+ASM partial: EC P-384 密钥 accept 诚实 -5 (无 P-384 签名原语);
+不协商 AES-256-GCM/SHA-384 与 PSS-SHA384/512 sigalg; 无
+HelloRetryRequest (缺 X25519 share 即 -5); 无 PSK/session ticket。
+ASM S3 mTLS 已真: ctx_require_client_cert (CA 文件/默认路径、
+锚点解析替换、失败不改旧状态) + accept CertificateRequest +
+客户端链捕获 + 链验证 (有效期/路径构建/验签, 码 9/10/20/21) +
+CertificateVerify 验签 (alg 与叶子公钥种类配对); 无证书/链坏
+accept -100 (alert 116/48/42), CV 坏 -5 (alert 51)。mTLS partial:
+不查 EKU/basicConstraints/吊销, 锚点有效期不查, 重复 require
+替换非累积 (同 interp), 呈现链 cap 8、锚点 cap 512。
+S3c peer_cert_chain_json ASM 已真: session 存呈现链, 渲染 subject/issuer spaced 名、指纹、CN、SAN dns/ip (IPv6 冒号 hex 照 sci)、有效期、serial; 空链 {"certificates":[]}; 解析失败退化 fields_parsed:false 形状同 interp。tls_server ASM 18 面全真。
+
+- sa_std_tls_server_accept (sa_std/net/tls_server.sai)
+- sa_std_tls_server_buffer_data (sa_std/net/tls_server.sai)
+- sa_std_tls_server_buffer_free (sa_std/net/tls_server.sai)
+- sa_std_tls_server_buffer_len (sa_std/net/tls_server.sai)
+- sa_std_tls_server_close (sa_std/net/tls_server.sai)
+- sa_std_tls_server_ctx_create (sa_std/net/tls_server.sai)
+- sa_std_tls_server_ctx_create_memory (sa_std/net/tls_server.sai)
+- sa_std_tls_server_ctx_free (sa_std/net/tls_server.sai)
+- sa_std_tls_server_ctx_require_client_cert (sa_std/net/tls_server.sai)
+- sa_std_tls_server_ctx_set_alpn (sa_std/net/tls_server.sai)
+- sa_std_tls_server_ctx_set_version_bounds (sa_std/net/tls_server.sai)
+- sa_std_tls_server_negotiated_json (sa_std/net/tls_server.sai)
+- sa_std_tls_server_peer_cert_chain_json (sa_std/net/tls_server.sai)
+- sa_std_tls_server_read (sa_std/net/tls_server.sai)
+- sa_std_tls_server_session_verify_result (sa_std/net/tls_server.sai)
+- sa_std_tls_server_status_json (sa_std/net/tls_server.sai)
+- sa_std_tls_server_supported (sa_std/net/tls_server.sai)
+- sa_std_tls_server_write (sa_std/net/tls_server.sai)
+
+## tls_shaped (15) — 照抄源 src/runtime/sa_tls_shaped*.zig (dlopen OpenSSL)
+
+- sa_std_tls_shaped_buffer_data (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_buffer_free (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_buffer_len (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_close (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_connect (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_hello_ja3 (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_hello_ja3_string (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_hello_ja4 (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_negotiated_json (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_peer_cert_chain_json (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_read (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_session_blob (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_start_tls (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_supported (sa_std/net/tls_client.sai)
+- sa_std_tls_shaped_write (sa_std/net/tls_client.sai)
+
+## bcrypt (2) — 照抄源 src/runtime/sa_crypto.zig (dlopen libcrypt)
+
+双路原生 EksBlowfish 已真。
+
+- sa_bcrypt_hash (sa_std/crypto/crypto.sai)
+- sa_bcrypt_verify (sa_std/crypto/crypto.sai)
+
+## keyring (4) — 照抄源 src/runtime/sa_crypto_keyring.zig (dlopen libsecret)
+
+- sa_keyring_available (sa_std/crypto/crypto.sai)
+- sa_keyring_get (sa_std/crypto/crypto.sai)
+- sa_keyring_remove (sa_std/crypto/crypto.sai)
+- sa_keyring_set (sa_std/crypto/crypto.sai)
+
+## 合计 (2026-12-17 刷新, HEAD 528e16e)
+
+家族总面 139: 双路全真 72 (ssh26+tls_server18+tls_shaped15+dtls11+bcrypt2);
+interp 真/ASM probe 38 (tree_sitter34+keyring4);
+双路 probe 29 (quic18+http3 11, 未批准装包保持诚实 probe)。
+interp probe 剩余 29; ASM probe 剩余 67。
+计数口径: probe 按家族计 (supported=0 且无有效会话句柄可创建;
+家族内 JSON/buffer/available 子面功能性不单独扣减)。复核 grep:
+census 清单 grep -c '^- sa' =139; ASM 标签 grep -oE '"sa_ts_[a-z0-9_]+:"'
+lib/emit_asm.ml | sort -u (dtls 回退桩同名标签须 sort -u, 否则多计 4);
+interp dispatch 同理 sort -u, keyring 须排除 C 桩 *_c 后缀名。
+tls_client ASM 证书验证已真 (非 insecure 必验链+主机名+CA 锚点);
+http2 server 仅 perform_server_handshake 与 sci 对等, 非 stub。
+http retry: interp 已按 sci httpRequestExec 落地 (429/5xx/传输错误
+5 次重试, 退避 1/2/4/8/16s, Retry-After 封顶 300s; v2/sse_post 单次);
+ASM http retry 已对齐 (wrapper+once 分流, 双路 mock 计数一致)。dtls ASM 原生 1.2 已完成
+(B1 ctx + B2 cookie/flight/epoch AEAD/read-write/close, supported=1)。
+
+## 部分 stub (interp 真 / ASM 缺, 或反之)
+
+- tls_client ASM 验证模式: 已真 (connect/connect_config/start_tls/read/write/close/add_ca_file, 非 insecure 必验链); peer_cert_json 双路 -1
+- wss ASM: 已真实现 (a9a04b2, ws over ASM TLS transport, test_wss_client interp+ASM 双跑); 旧登记已过期
+- http2 server session: 仅 perform_server_handshake, 无 server 请求处理; 照抄源 src/runtime/sa_http2.zig
+- va_* / native escape 非空: 双路响亮报错 (sci 同为边界)
+- keyring (4): interp dlopen libsecret 真实现 (SA_KEYRING_LIB 仅测试
+  夹具注入, 默认 libsecret-1.so.0); ASM probe (available=0, 操作
+  unsupported=8), 照抄源 src/runtime/sa_crypto_keyring.zig
+- tls_server ASM: S1+S2+S3 mTLS+S3c peer 渲染已真 (见上节 partial 登记)。
+  tls_shaped ASM: 已真实现 (profile JSON 解析/preset/ALPN/groups/sigalgs
+  塑形 hello + hello 捕获 + JA3/JA3-string/JA4 汇编 + negotiated/peer
+  chain/session_blob=-1, supported=1); 已知差异: ASM 仅广告
+  TLS_AES_128_GCM_SHA256 (0x1302/CHACHA20 丢弃, 故 JA3/JA4 与 interp
+  不同), key_share 仅 x25519, TLS<=1.2 ciphers 名不校验不广告,
+  cert 对/session/grease 回 -1, ca_file 预检读首 64KiB
+
+## 批次计划
+
+1. ~~ASM tls_client 证书验证~~ 已完成
+2. ~~bcrypt 原生 interp+ASM~~ 已完成
+3. ~~tls_server 原生 TLS1.3 interp+ASM~~ 已完成
+4. ~~tls_shaped 原生 interp+ASM~~ 已完成
+5. ~~ASM http retry~~ 已完成; ~~dtls ASM 原生 1.2~~ 已完成 (B1 ctx + B2 cookie/flight/accept/read/write/close);
+   tree_sitter/keyring ASM probe (dlopen 语义, ASM 无 dlopen);
+   quic/http3 待装包批准

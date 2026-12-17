@@ -65,8 +65,13 @@ let read_file path =
         Printf.eprintf "error: cannot open '%s': %s\n%!" path msg;
         exit 1
   in
-  let len = in_channel_length ic in
-  let s = really_input_string ic len in
+  let s =
+    try Util.read_channel_capped ic path with
+    | Sys_error msg ->
+        (try close_in ic with _ -> ());
+        Printf.eprintf "error: %s\n%!" msg;
+        exit 1
+  in
   close_in ic;
   s
 
@@ -162,7 +167,7 @@ let do_run opts pos =
   ignore (Compile.verify m);
   let stdout_cb s = print_string s; flush stdout in
   let stderr_cb s = output_string stderr s; flush stderr in
-  Interp.run_module m ~argv:prog_args ~gas_limit ~stdout:stdout_cb
+  Interp.run_module m ~argv:(path :: prog_args) ~gas_limit ~stdout:stdout_cb
     ~stderr:stderr_cb
 
 let do_build_asm opts pos =
@@ -431,7 +436,7 @@ let () =
         1
     | Interp.Panic_exn (code, msg) ->
         Printf.eprintf "PANIC: code=%d %s\n%!" code msg;
-        code land 0xFF
+        128 + (code land 0x7F)
     | Emit_asm.Emit_error msg ->
         Printf.eprintf "error: build-asm: %s\n%!" msg;
         1

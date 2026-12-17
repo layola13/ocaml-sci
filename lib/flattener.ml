@@ -36,16 +36,19 @@ type ctx = {
   consts : (string, const_decl) Hashtbl.t;
   extra_paths : string list;
   asm_text : bool;
-  mutable sigs : func_sig list;
+  mutable sigs_rev : string list;
+  sig_tbl : (string, func_sig) Hashtbl.t;
   local_exports : (string * string, local_export_pair) Hashtbl.t;
   mutable consts_rev : const_decl list;
   mutable insts_rev : instruction list;
+  mutable inst_count : int;
   mutable expanded_counter : int;
   mutable pending_upstream : upstream_loc option;
   mutable macro_serial : int;
   mutable sig_counter : int;
   mutable include_stack : string list;
   mutable macro_depth : int;
+  mutable expanded_lines : int;
 }
 
 let trap_at (t : Trap.t) ~file ~lineno ~msg ?hint ?reg () =
@@ -62,7 +65,14 @@ let read_file_lines path =
              ~message:(Printf.sprintf "cannot open '%s'" path)
              ~file:path ~hint:"check the @import path or SA_PATH" ())
   in
-  let content = really_input_string ic (in_channel_length ic) in
+  let content =
+    try Util.read_channel_capped ic path with
+    | Sys_error msg ->
+        (try close_in ic with _ -> ());
+        Trap.raise_report
+          (Trap.make Trap.Import_resolution_failed ~message:msg ~file:path
+             ~hint:"split the file or raise SA_MAX_SOURCE_BYTES" ())
+  in
   close_in ic;
   let raw_lines = Util.split_on_char '\n' content in
   List.mapi
@@ -883,6 +893,7 @@ let append_inst ctx ln body raw =
       from_macro = ctx.macro_depth > 0 }
   in
   ctx.pending_upstream <- None;
+  ctx.inst_count <- ctx.inst_count + 1;
   ctx.insts_rev <- inst :: ctx.insts_rev
 
 let parse_ty tok ~file ~lineno =
@@ -1666,10 +1677,17 @@ let classify_direct ctx ln t =
       else rest
     in
     let parts = List.map String.trim (Util.split_top_level inner ',') in
+    let panic_code tok =
+      match value_of_text ctx tok ~file ~lineno with
+      | (Reg _ | Const_ref _ | Imm _ | Imm_u _) as v -> v
+      | Float_lit _ | Text_lit _ ->
+          trap_at Trap.Forbidden_syntax ~file ~lineno
+            ~msg:"panic code must be an integer literal or register" ()
+    in
     if not is_msg then begin
       let code =
         match parts with
-        | [ c ] -> value_of_text ctx c ~file ~lineno
+        | [ c ] -> panic_code c
         | _ ->
             trap_at Trap.Forbidden_syntax ~file ~lineno
               ~msg:"panic requires one code argument" ()
@@ -1680,10 +1698,10 @@ let classify_direct ctx ln t =
       let (code, msg, len) =
         match parts with
         | [ c; m; l ] ->
-            (value_of_text ctx c ~file ~lineno,
+            (panic_code c,
              Some (value_of_text ctx m ~file ~lineno),
              Some (value_of_text ctx l ~file ~lineno))
-        | [ c ] -> (value_of_text ctx c ~file ~lineno, None, None)
+        | [ c ] -> (panic_code c, None, None)
         | _ ->
             trap_at Trap.Forbidden_syntax ~file ~lineno
               ~msg:"panic_msg requires (code, ptr, len)" ()
@@ -2084,32 +2102,20 @@ let rec classify_line ctx ln =
   else if starts_word t "#def" then
     register_def ctx ln t
   else if header_kind_of_prefix t <> None then begin
-    let entry = List.length ctx.insts_rev in
-    (* entry must be the index the next instruction will occupy;
-       insts_rev length is that index only if we count from 0 --
-       we track via expanded count of emitted instructions instead *)
-    ignore entry;
-    let next_idx = Array.length (Array.of_list (List.rev ctx.insts_rev)) in
-    (* Use the same comment-free text as header classification, for
-       both interface declarations and function bodies. *)
+    let next_idx = ctx.inst_count in
+    (* Use the same comment-free text as header classification. *)
     let fsig = parse_header ctx { ln with text = t } ~entry:next_idx in
     note_local_export ctx ln t fsig;
     (* duplicate declarations: @externs may be redeclared (including
        target-conditional variants) and an @extern may later be
        satisfied by a definition; two bodies for one name trap *)
-    let existing_idx =
-      let rec find i = function
-        | [] -> None
-        | s :: r -> if s.fname = fsig.fname then Some (i, s) else find (i + 1) r
-      in
-      find 0 ctx.sigs
-    in
-    (match existing_idx with
-     | None -> ctx.sigs <- ctx.sigs @ [ fsig ]
-     | Some (idx, old) ->
+    (match Hashtbl.find_opt ctx.sig_tbl fsig.fname with
+     | None ->
+         Hashtbl.replace ctx.sig_tbl fsig.fname fsig;
+         ctx.sigs_rev <- fsig.fname :: ctx.sigs_rev
+     | Some old ->
          if old.fkind = External && fsig.fkind <> External then
-           ctx.sigs <-
-             List.mapi (fun i s -> if i = idx then fsig else s) ctx.sigs
+           Hashtbl.replace ctx.sig_tbl fsig.fname fsig
          else if fsig.fkind = External || old.fkind = External then
            () (* keep the first declaration *)
          else
@@ -2470,6 +2476,11 @@ and collect_source_imports ctx lines =
 let rec emit_lines ctx ~depth lines =
   let prev_depth = ctx.macro_depth in
   ctx.macro_depth <- depth;
+  ctx.expanded_lines <- ctx.expanded_lines + List.length lines;
+  if ctx.expanded_lines > 10_000_000 then
+    Trap.raise_report
+      (Trap.make Trap.Macro_recursion_limit
+         ~message:"macro expansion budget exceeded 10000000 expanded lines" ());
   (try
      if depth > 256 then
     Trap.raise_report
@@ -2514,6 +2525,10 @@ let rec emit_lines ctx ~depth lines =
              ~msg:"unterminated [REP] (missing [END_REP])" ();
        | Some stop ->
            let body = Array.sub arr (!i + 1) (stop - !i - 1) |> Array.to_list in
+           let body_len = List.length body in
+           if count < 0 || (body_len > 0 && count > 10_000_000 / body_len) then
+             trap_at Trap.Macro_recursion_limit ~file:ln.file ~lineno:ln.lineno
+               ~msg:"[REP n] expansion exceeds 10000000 expanded-line budget" ();
            let raw_body = List.map (fun bl -> bl.text) body in
            let nested =
              depth > 0 ||
@@ -2632,11 +2647,13 @@ let rec emit_lines ctx ~depth lines =
            let read_all_file path =
              try
                let ic = open_in_bin path in
-               let len = in_channel_length ic in
-               let content = really_input_string ic len in
+               let content = Util.read_channel_capped ic path in
                close_in ic;
                content
-             with _ ->
+             with Sys_error msg ->
+               trap_at Trap.Import_resolution_failed ~file:ln.file ~lineno:ln.lineno
+                 ~msg ()
+             | _ ->
                trap_at Trap.Import_resolution_failed ~file:ln.file ~lineno:ln.lineno
                  ~msg:(Printf.sprintf "cannot read include file '%s'" path) ()
            in
@@ -2933,13 +2950,13 @@ let flatten_selected_lines ?(asm_text = false) ~extra_paths root_lines =
       macros = Hashtbl.create 32;
       consts = Hashtbl.create 32;
       extra_paths; asm_text;
-      sigs = []; local_exports = Hashtbl.create 8;
+      sigs_rev = []; sig_tbl = Hashtbl.create 64; local_exports = Hashtbl.create 8;
       consts_rev = [];
-      insts_rev = [];
+      insts_rev = []; inst_count = 0;
       expanded_counter = 0;
       pending_upstream = None;
       macro_serial = 0;
-      sig_counter = 0; include_stack = []; macro_depth = 0 }
+      sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
   in
   List.iter (check_forbidden) root_lines;
   let after_macros = collect_macros ctx root_lines in
@@ -2952,7 +2969,7 @@ let flatten_selected_lines ?(asm_text = false) ~extra_paths root_lines =
   if profile_enabled () then
     Printf.eprintf "[profile] emit %.3fs insts~%d\n%!"
       (Unix.gettimeofday () -. t1) (List.length ctx.insts_rev);
-  { sigs = ctx.sigs;
+  { sigs = List.rev_map (fun n -> Hashtbl.find ctx.sig_tbl n) ctx.sigs_rev;
     consts = List.rev ctx.consts_rev;
     insts = Array.of_list (List.rev ctx.insts_rev) }
 
@@ -2963,9 +2980,9 @@ let parse_file ?(extra_paths = []) ?(asm_text = false) path =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
-      consts = Hashtbl.create 8; extra_paths; asm_text; sigs = []; local_exports = Hashtbl.create 8; consts_rev = [];
-      insts_rev = []; expanded_counter = 0; pending_upstream = None;
-      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0 }
+      consts = Hashtbl.create 8; extra_paths; asm_text; sigs_rev = []; sig_tbl = Hashtbl.create 64; local_exports = Hashtbl.create 8; consts_rev = [];
+      insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
+      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
   in
   let lines = collect_file ctx0 ~sidecar:false path in
   flatten_selected_lines ~asm_text ~extra_paths lines
@@ -2987,9 +3004,9 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
-      consts = Hashtbl.create 8; extra_paths; asm_text = false; sigs = []; local_exports = Hashtbl.create 8; consts_rev = [];
-      insts_rev = []; expanded_counter = 0; pending_upstream = None;
-      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0 }
+      consts = Hashtbl.create 8; extra_paths; asm_text = false; sigs_rev = []; sig_tbl = Hashtbl.create 64; local_exports = Hashtbl.create 8; consts_rev = [];
+      insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
+      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
   in
   let expanded = collect_source_imports ctx0 lines in
   flatten_selected_lines ~extra_paths expanded
@@ -2999,9 +3016,9 @@ let parse_call_args_text args_text =
   let ctx =
     { seen = Hashtbl.create 4; visiting = Hashtbl.create 4;
       defs = Hashtbl.create 4; macros = Hashtbl.create 4;
-      consts = Hashtbl.create 4; extra_paths = []; asm_text = false; sigs = []; local_exports = Hashtbl.create 8;
-      consts_rev = []; insts_rev = []; expanded_counter = 0;
+      consts = Hashtbl.create 4; extra_paths = []; asm_text = false; sigs_rev = []; sig_tbl = Hashtbl.create 64; local_exports = Hashtbl.create 8;
+      consts_rev = []; insts_rev = []; inst_count = 0; expanded_counter = 0;
       pending_upstream = None; macro_serial = 0; sig_counter = 0;
-      include_stack = []; macro_depth = 0 }
+      include_stack = []; macro_depth = 0; expanded_lines = 0 }
   in
   parse_call_args ctx args_text ~file:"<sab>" ~lineno:0
