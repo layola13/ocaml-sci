@@ -1,0 +1,151 @@
+@import "sa_std/io/print.sai"
+
+@extern sa_http_server_new(&out_server: ptr) -> u32
+@extern sa_http_server_start(server: ptr, &host: ptr, host_len: u64, port: u16) -> u32
+@extern sa_http_server_accept(server: ptr, &out_req: ptr) -> u32
+@extern sa_http_server_resp_new_v2(req: ptr, status: u16, &out_resp: ptr) -> u32
+@extern sa_http_server_resp_add_header_v2(resp: ptr, &name: ptr, name_len: u64, &value: ptr, value_len: u64) -> u32
+@extern sa_http_server_resp_send_v2(resp: ptr, &body: ptr, body_len: u64, timeout_ms: u32) -> u32
+@extern sa_http_server_resp_free_v2(resp: ptr) -> u32
+@extern sa_http_server_req_free(^req: ptr) -> u32
+@extern sa_http_server_free(^server: ptr) -> u32
+@extern sa_http_server_websocket_upgrade_v2(req: ptr, &out_ws: ptr) -> u32
+@extern sa_http_server_websocket_poll_v2(ws: ptr, interests: u32, timeout_ms: u32, &out_events: ptr) -> u32
+@extern sa_http_server_websocket_read_v2(ws: ptr, max_len: u64, &out_opcode: ptr, &out_data: ptr, &out_len: ptr) -> u32
+@extern sa_http_server_websocket_write_v2(ws: ptr, opcode: u8, &data: ptr, data_len: u64, &out_written: ptr) -> u32
+@extern sa_http_server_websocket_close_v2(ws: ptr, code: u16, &reason: ptr, reason_len: u64) -> u32
+@extern sa_http_server_websocket_free_v2(ws: ptr) -> u32
+
+@const HOST = utf8:"127.0.0.1"
+@const OKB = utf8:"ok"
+@const XS = utf8:"xxxxxxxxxxxxxxxxxxxx"
+@const BIG = utf8:"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+@const XS1 = utf8:"X-S1"
+@const XS2 = utf8:"X-S2"
+@const XS3 = utf8:"X-S3"
+@const XS4 = utf8:"X-S4"
+@const XS5 = utf8:"X-S5"
+@const XS6 = utf8:"X-S6"
+@const XS7 = utf8:"X-S7"
+@const XS8 = utf8:"X-S8"
+@const XS9 = utf8:"X-S9"
+@const XS10 = utf8:"X-S10"
+@const XO1 = utf8:"X-O1"
+@const XO2 = utf8:"X-O2"
+@const XO3 = utf8:"X-O3"
+@const XO4 = utf8:"X-O4"
+@const XE1 = utf8:"X-E1"
+@const XE2 = utf8:"X-E2"
+@const XE3 = utf8:"X-E3"
+@const XE4 = utf8:"X-E4"
+
+#def HOST_LEN = 9
+
+@main() -> i32!:
+L_ENTRY:
+    server_slot = stack_alloc 8
+    server_status = call @sa_http_server_new(&server_slot)
+    server = load server_slot+0 as ptr
+    start_status = call @sa_http_server_start(server, &HOST, HOST_LEN, 18094)
+    req_slot = stack_alloc 8
+    resp_slot = stack_alloc 8
+    ws_slot = stack_alloc 8
+    ev_slot = stack_alloc 8
+    op_slot = stack_alloc 8
+    dptr_slot = stack_alloc 8
+    dlen_slot = stack_alloc 8
+    wr_slot = stack_alloc 8
+    a2 = call @sa_http_server_accept(server, &req_slot)
+    req2 = load req_slot+0 as ptr
+    up2 = call @sa_http_server_websocket_upgrade_v2(req2, &ws_slot)
+    up2 = and up2, 255
+    ws = load ws_slot+0 as ptr
+    rd0 = call @sa_http_server_websocket_read_v2(ws, 4096, &op_slot, &dptr_slot, &dlen_slot)
+    rd0 = and rd0, 255
+    op0 = load op_slot+0 as u32
+    op0 = and op0, 15
+    dptr_rd0 = load dptr_slot+0 as ptr
+    dlen_rd0 = load dlen_slot+0 as u64
+    p1 = call @sa_http_server_websocket_poll_v2(ws, 1, 0, &ev_slot)
+    p1 = and p1, 255
+    ev1 = load ev_slot+0 as u32
+    ev1 = and ev1, 15
+    p2 = call @sa_http_server_websocket_poll_v2(ws, 1, 300, &ev_slot)
+    p2 = and p2, 255
+    ev2 = load ev_slot+0 as u32
+    ev2 = and ev2, 15
+    p25 = call @sa_http_server_websocket_poll_v2(ws, 1, 3000, &ev_slot)
+    p25 = and p25, 255
+    ev25 = load ev_slot+0 as u32
+    ev25 = and ev25, 15
+    rd1 = call @sa_http_server_websocket_read_v2(ws, 4096, &op_slot, &dptr_slot, &dlen_slot)
+    rd1 = and rd1, 255
+    op1 = load op_slot+0 as u32
+    op1 = and op1, 15
+    dptr_rd1 = load dptr_slot+0 as ptr
+    dlen_rd1 = load dlen_slot+0 as u64
+    rd2 = call @sa_http_server_websocket_read_v2(ws, 4096, &op_slot, &dptr_slot, &dlen_slot)
+    rd2 = and rd2, 255
+    op2 = load op_slot+0 as u32
+    op2 = and op2, 15
+    dptr_rd2 = load dptr_slot+0 as ptr
+    dlen_rd2 = load dlen_slot+0 as u64
+    wr1 = call @sa_http_server_websocket_write_v2(ws, 1, &OKB, 2, &wr_slot)
+    wr1 = and wr1, 255
+    p3 = call @sa_http_server_websocket_poll_v2(ws, 1, 0, &ev_slot)
+    p3 = and p3, 255
+    ev3 = load ev_slot+0 as u32
+    ev3 = and ev3, 15
+    cl1 = call @sa_http_server_websocket_close_v2(ws, 1000, &OKB, 2)
+    cl1 = and cl1, 255
+    fw = call @sa_http_server_websocket_free_v2(ws)
+    fw = and fw, 255
+    a3 = call @sa_http_server_accept(server, &req_slot)
+    req3 = load req_slot+0 as ptr
+    r3 = call @sa_http_server_resp_new_v2(req3, 200, &resp_slot)
+    resp3 = load resp_slot+0 as ptr
+    lt_S1 = add rd0, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XS1, 4, &XS, lt_S1)
+    !lt_S1
+    lt_S2 = add p1, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XS2, 4, &XS, lt_S2)
+    !lt_S2
+    lt_S3 = add p2, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XS3, 4, &XS, lt_S3)
+    !lt_S3
+    lt_S4 = add p25, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XS4, 4, &XS, lt_S4)
+    !lt_S4
+    lt_S5 = add rd1, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XS5, 4, &XS, lt_S5)
+    !lt_S5
+    lt_S6 = add rd2, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XS6, 4, &XS, lt_S6)
+    !lt_S6
+    lt_S7 = add wr1, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XS7, 4, &XS, lt_S7)
+    !lt_S7
+    lt_S8 = add p3, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XS8, 4, &XS, lt_S8)
+    !lt_S8
+    lt_S9 = add cl1, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XS9, 4, &XS, lt_S9)
+    !lt_S9
+    lt_S10 = add fw, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XS10, 5, &XS, lt_S10)
+    !lt_S10
+    lt_E1 = add ev1, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XE1, 4, &XS, lt_E1)
+    !lt_E1
+    lt_E2 = add ev2, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XE2, 4, &XS, lt_E2)
+    !lt_E2
+    lt_E3 = add ev3, 1
+    hh = call @sa_http_server_resp_add_header_v2(resp3, &XE3, 4, &XS, lt_E3)
+    !lt_E3
+    s3 = call @sa_http_server_resp_send_v2(resp3, &OKB, 2, 5000)
+    f3 = call @sa_http_server_resp_free_v2(resp3)
+    rf3 = call @sa_http_server_req_free(^req3)
+    rf2 = call @sa_http_server_req_free(^req2)
+    fs = call @sa_http_server_free(^server)
+    return 0

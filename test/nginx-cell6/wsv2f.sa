@@ -1,0 +1,179 @@
+@import "sa_std/io/print.sai"
+
+@extern sa_http_server_new(&out_server: ptr) -> u32
+@extern sa_http_server_start(server: ptr, &host: ptr, host_len: u64, port: u16) -> u32
+@extern sa_http_server_accept(server: ptr, &out_req: ptr) -> u32
+@extern sa_http_server_resp_new_v2(req: ptr, status: u16, &out_resp: ptr) -> u32
+@extern sa_http_server_resp_add_header_v2(resp: ptr, &name: ptr, name_len: u64, &value: ptr, value_len: u64) -> u32
+@extern sa_http_server_resp_send_v2(resp: ptr, &body: ptr, body_len: u64, timeout_ms: u32) -> u32
+@extern sa_http_server_resp_free_v2(resp: ptr) -> u32
+@extern sa_http_server_req_free(^req: ptr) -> u32
+@extern sa_http_server_free(^server: ptr) -> u32
+@extern sa_http_server_websocket_upgrade_v2(req: ptr, &out_ws: ptr) -> u32
+@extern sa_http_server_websocket_poll_v2(ws: ptr, interests: u32, timeout_ms: u32, &out_events: ptr) -> u32
+@extern sa_http_server_websocket_read_v2(ws: ptr, max_len: u64, &out_opcode: ptr, &out_data: ptr, &out_len: ptr) -> u32
+@extern sa_http_server_websocket_write_v2(ws: ptr, opcode: u8, &data: ptr, data_len: u64, &out_written: ptr) -> u32
+@extern sa_http_server_websocket_close_v2(ws: ptr, code: u16, &reason: ptr, reason_len: u64) -> u32
+@extern sa_http_server_websocket_free_v2(ws: ptr) -> u32
+
+@const HOST = utf8:"127.0.0.1"
+@const OKB = utf8:"ok"
+@const XS = utf8:"xxxxxxxxxxxxxxxxxxxx"
+@const BIG = utf8:"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+@const XS1 = utf8:"X-S1"
+@const XS2 = utf8:"X-S2"
+@const XS3 = utf8:"X-S3"
+@const XS4 = utf8:"X-S4"
+@const XS5 = utf8:"X-S5"
+@const XS6 = utf8:"X-S6"
+@const XS7 = utf8:"X-S7"
+@const XS8 = utf8:"X-S8"
+@const XS9 = utf8:"X-S9"
+@const XS10 = utf8:"X-S10"
+@const XO1 = utf8:"X-O1"
+@const XO2 = utf8:"X-O2"
+@const XO3 = utf8:"X-O3"
+@const XO4 = utf8:"X-O4"
+@const XE1 = utf8:"X-E1"
+@const XE2 = utf8:"X-E2"
+@const XE3 = utf8:"X-E3"
+@const XE4 = utf8:"X-E4"
+
+#def HOST_LEN = 9
+
+@main() -> i32!:
+L_ENTRY:
+    server_slot = stack_alloc 8
+    server_status = call @sa_http_server_new(&server_slot)
+    server = load server_slot+0 as ptr
+    start_status = call @sa_http_server_start(server, &HOST, HOST_LEN, 18094)
+    req_slot = stack_alloc 8
+    resp_slot = stack_alloc 8
+    ws_slot = stack_alloc 8
+    ev_slot = stack_alloc 8
+    op_slot = stack_alloc 8
+    dptr_slot = stack_alloc 8
+    dlen_slot = stack_alloc 8
+    wr_slot = stack_alloc 8
+    a2 = call @sa_http_server_accept(server, &req_slot)
+    req2 = load req_slot+0 as ptr
+    up2 = call @sa_http_server_websocket_upgrade_v2(req2, &ws_slot)
+    up2 = and up2, 255
+    c_up = eq up2, 0
+    br c_up -> L_F_OK0, L_F_FAIL0
+L_F_OK0:
+    !c_up
+    ws = load ws_slot+0 as ptr
+    cl1 = call @sa_http_server_websocket_close_v2(ws, 1000, &OKB, 0)
+    fw = call @sa_http_server_websocket_free_v2(ws)
+    rf2 = call @sa_http_server_req_free(^req2)
+    jmp L_F_NEXT0
+L_F_FAIL0:
+    !c_up
+    r1 = call @sa_http_server_resp_new_v2(req2, 200, &resp_slot)
+    resp1 = load resp_slot+0 as ptr
+    lup = add up2, 1
+    h1 = call @sa_http_server_resp_add_header_v2(resp1, &XS1, 4, &XS, lup)
+    !lup
+    s1 = call @sa_http_server_resp_send_v2(resp1, &OKB, 2, 5000)
+    f1 = call @sa_http_server_resp_free_v2(resp1)
+    rf2 = call @sa_http_server_req_free(^req2)
+L_F_NEXT0:
+    a2 = call @sa_http_server_accept(server, &req_slot)
+    req2 = load req_slot+0 as ptr
+    up2 = call @sa_http_server_websocket_upgrade_v2(req2, &ws_slot)
+    up2 = and up2, 255
+    c_up = eq up2, 0
+    br c_up -> L_F_OK1, L_F_FAIL1
+L_F_OK1:
+    !c_up
+    ws = load ws_slot+0 as ptr
+    cl1 = call @sa_http_server_websocket_close_v2(ws, 1000, &OKB, 0)
+    fw = call @sa_http_server_websocket_free_v2(ws)
+    rf2 = call @sa_http_server_req_free(^req2)
+    jmp L_F_NEXT1
+L_F_FAIL1:
+    !c_up
+    r1 = call @sa_http_server_resp_new_v2(req2, 200, &resp_slot)
+    resp1 = load resp_slot+0 as ptr
+    lup = add up2, 1
+    h1 = call @sa_http_server_resp_add_header_v2(resp1, &XS1, 4, &XS, lup)
+    !lup
+    s1 = call @sa_http_server_resp_send_v2(resp1, &OKB, 2, 5000)
+    f1 = call @sa_http_server_resp_free_v2(resp1)
+    rf2 = call @sa_http_server_req_free(^req2)
+L_F_NEXT1:
+    a2 = call @sa_http_server_accept(server, &req_slot)
+    req2 = load req_slot+0 as ptr
+    up2 = call @sa_http_server_websocket_upgrade_v2(req2, &ws_slot)
+    up2 = and up2, 255
+    c_up = eq up2, 0
+    br c_up -> L_F_OK2, L_F_FAIL2
+L_F_OK2:
+    !c_up
+    ws = load ws_slot+0 as ptr
+    cl1 = call @sa_http_server_websocket_close_v2(ws, 1000, &OKB, 0)
+    fw = call @sa_http_server_websocket_free_v2(ws)
+    rf2 = call @sa_http_server_req_free(^req2)
+    jmp L_F_NEXT2
+L_F_FAIL2:
+    !c_up
+    r1 = call @sa_http_server_resp_new_v2(req2, 200, &resp_slot)
+    resp1 = load resp_slot+0 as ptr
+    lup = add up2, 1
+    h1 = call @sa_http_server_resp_add_header_v2(resp1, &XS1, 4, &XS, lup)
+    !lup
+    s1 = call @sa_http_server_resp_send_v2(resp1, &OKB, 2, 5000)
+    f1 = call @sa_http_server_resp_free_v2(resp1)
+    rf2 = call @sa_http_server_req_free(^req2)
+L_F_NEXT2:
+    a2 = call @sa_http_server_accept(server, &req_slot)
+    req2 = load req_slot+0 as ptr
+    up2 = call @sa_http_server_websocket_upgrade_v2(req2, &ws_slot)
+    up2 = and up2, 255
+    c_up = eq up2, 0
+    br c_up -> L_F_OK3, L_F_FAIL3
+L_F_OK3:
+    !c_up
+    ws = load ws_slot+0 as ptr
+    cl1 = call @sa_http_server_websocket_close_v2(ws, 1000, &OKB, 0)
+    fw = call @sa_http_server_websocket_free_v2(ws)
+    rf2 = call @sa_http_server_req_free(^req2)
+    jmp L_F_NEXT3
+L_F_FAIL3:
+    !c_up
+    r1 = call @sa_http_server_resp_new_v2(req2, 200, &resp_slot)
+    resp1 = load resp_slot+0 as ptr
+    lup = add up2, 1
+    h1 = call @sa_http_server_resp_add_header_v2(resp1, &XS1, 4, &XS, lup)
+    !lup
+    s1 = call @sa_http_server_resp_send_v2(resp1, &OKB, 2, 5000)
+    f1 = call @sa_http_server_resp_free_v2(resp1)
+    rf2 = call @sa_http_server_req_free(^req2)
+L_F_NEXT3:
+    a2 = call @sa_http_server_accept(server, &req_slot)
+    req2 = load req_slot+0 as ptr
+    up2 = call @sa_http_server_websocket_upgrade_v2(req2, &ws_slot)
+    up2 = and up2, 255
+    c_up = eq up2, 0
+    br c_up -> L_F_OK4, L_F_FAIL4
+L_F_OK4:
+    !c_up
+    ws = load ws_slot+0 as ptr
+    cl1 = call @sa_http_server_websocket_close_v2(ws, 1000, &OKB, 0)
+    fw = call @sa_http_server_websocket_free_v2(ws)
+    rf2 = call @sa_http_server_req_free(^req2)
+    jmp L_F_NEXT4
+L_F_FAIL4:
+    !c_up
+    r1 = call @sa_http_server_resp_new_v2(req2, 200, &resp_slot)
+    resp1 = load resp_slot+0 as ptr
+    lup = add up2, 1
+    h1 = call @sa_http_server_resp_add_header_v2(resp1, &XS1, 4, &XS, lup)
+    !lup
+    s1 = call @sa_http_server_resp_send_v2(resp1, &OKB, 2, 5000)
+    f1 = call @sa_http_server_resp_free_v2(resp1)
+    rf2 = call @sa_http_server_req_free(^req2)
+L_F_NEXT4:
+    fs = call @sa_http_server_free(^server)
+    return 0

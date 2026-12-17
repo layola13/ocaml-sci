@@ -1,0 +1,18 @@
+STEP plain OK (b'HTTP/1.1 200 OK', {b'content-length': b'2', b'content-type': b'text/plain', b'x-up': b'xxxxxx', b'connection': b'close'})
+  upgrade_v2=5
+STEP handshake b'HTTP/1.1 101 Switching Protocols' accept_ok=True
+STEP send_text OK None
+STEP echo_text op=1 pl=b'hello' st=ok
+STEP after_opcode3_window alive=data-pending
+STEP opcode3_frame op=3 pl=b'ok' st=ok
+STEP send_ping OK None
+STEP after_ping alive=data-pending
+STEP ping_reply op=10 pl=b'p1' st=ok
+STEP send_binary300 OK None
+STEP echo_binary op=2 len=300 match=True st=ok
+STEP extra_frame op=timeout pl=b'' st=timeout
+STEP send_close OK None
+STEP close_reply op=None code=None reason=b'' st=eof
+STATUSES {'x-s1': 0, 'x-s2': 0, 'x-s3': 0, 'x-s4': 0, 'x-s5': 0, 'x-s6': 0, 'x-s7': 0, 'x-s8': 2, 'x-s9': 2, 'x-t1': 2, 'x-t2': 2, 'x-t3': 2, 'x-t4': 0, 'x-ev': 1, 'x-o2': 2, 'x-o3': 8, 'x-o4': 0, 'x-o5': 0}
+STEP report OK b'HTTP/1.1 200 OK'
+STEP_DONE

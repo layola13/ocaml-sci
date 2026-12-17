@@ -1,0 +1,4 @@
+HANDSHAKE ok=True head=b'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo='
+FRAMES [(8, (4, b'\x03\xe8ok'))] end=timeout
+STATUSES {'x-s1': 0, 'x-s2': 0, 'x-s3': 0, 'x-s4': 0, 'x-s5': 2, 'x-s6': 0, 'x-o1': 8, 'x-e1': 2, 'x-e2': 1, 'x-e3': 4}
+PROBE_DONE

@@ -1,0 +1,5 @@
+resp1 => HTTP/1.1 200 OK | content-length: 2 | content-type: text/html | connection: keep-alive |  | hi<TIMEOUT>
+resp2 => HTTP/1.1 200 OK | content-type: text/event-stream | X-S1: x | X-S2: xxxxxx | X-S3: xxxxxx | X-S4: x | X-S5: xxxxxxx | X-S6: xxx | X-S7: xxxxxxx | X-Late: v | transfer-encoding: chunked | connection: keep-alive |  | 2 | ab | 0 |  | 
+resp3 => HTTP/1.1 204 No Content | content-length: 0 | content-type: text/plain | X-S8: x | X-S9: x | X-SA: x | X-SB: xxx | X-SA: xxx | connection: close |  | 
+stdout(xs lens s1..sc) => x xxxxxx xxxxxx x xxxxxxx xxx xxxxxxx x x x xxx xxx
+exitcode => 0

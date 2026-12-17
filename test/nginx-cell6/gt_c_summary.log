@@ -1,0 +1,50 @@
+check rc=0
+FRAMES [] end=eof
+STATUSES {'x-s1': 1, 'x-s2': 1, 'x-s3': 3, 'x-s4': 0, 'x-s5': 5, 'x-s6': 2, 'x-s7': 2, 'x-s8': 2, 'x-s9': 2, 'x-s10': 0, 'x-e1': 0, 'x-e2': 0, 'x-e3': 4}
+server exit=139
+check rc=0
+FRAMES [(1, (5, b'hello'))] end=timeout
+STATUSES {'x-s1': 0, 'x-s2': 0, 'x-s3': 5, 'x-s4': 0, 'x-o1': 1}
+server exit=139
+check rc=0
+FRAMES [(8, (4, b'\x07\xd0ok'))] end=timeout
+STATUSES {'x-s1': 5, 'x-s2': 4, 'x-s3': 5, 'x-s4': 5, 'x-s5': 0, 'x-s6': 2, 'x-s7': 0, 'x-s8': 0, 'x-s9': 2, 'x-s10': 0, 'x-o1': 8}
+server exit=139
+check rc=0
+CASE missing_key status=b'HTTP/1.1 200 OK' upgrade_v2=5
+CASE version12 status=b'HTTP/1.1 200 OK' upgrade_v2=5
+CASE bad_key_b64 status=b'HTTP/1.1 200 OK' upgrade_v2=5
+CASE conn_xupgrade status=b'HTTP/1.1 200 OK' upgrade_v2=5
+CASE valid status=b'HTTP/1.1 101 Switching Protocols' upgrade_v2=None frame_op=8 pl=b'\x03\xe8' st=ok
+server exit=139
+check rc=0
+STATUSES {'x-s1': 4, 'x-s2': 0}
+server exit=139
+check rc=0
+STATUSES {'x-s1': 5, 'x-s2': 0}
+server exit=139
+check rc=0
+STATUSES {'x-s1': 5, 'x-s2': 0}
+server exit=139
+check rc=0
+STATUSES {'x-s1': 5, 'x-s2': 0}
+server exit=139
+check rc=0
+STATUSES {'x-s1': 5, 'x-s2': 0}
+server exit=139
+check rc=0
+STATUSES {'x-s1': 5, 'x-s2': 0}
+server exit=139
+check rc=0
+STATUSES {'x-s1': 5, 'x-s2': 0}
+server exit=139
+check rc=0
+FRAMES [(2, (70000, b'\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f')), (8, (4, b'\x03\xe8ok'))] end=eof
+ECHO70000 match=True
+STATUSES {'x-s1': 0, 'x-s2': 0, 'x-s3': 0, 'x-s4': 0, 'x-o1': 2}
+server exit=139
+check rc=0
+FRAMES [(8, (4, b'\x03\xe8ok'))] end=timeout
+STATUSES {'x-s1': 0, 'x-s2': 0, 'x-s3': 0, 'x-s4': 0, 'x-s5': 2, 'x-s6': 0, 'x-o1': 8, 'x-e1': 2, 'x-e2': 1, 'x-e3': 4}
+server exit=139
+GT_C_DONE

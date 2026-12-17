@@ -1,0 +1,4 @@
+resp1 => HTTP/1.1 200 OK | content-length: 5 | content-type: text/plain | X-Zeta: z1 | x-alpha: a2 | connection: keep-alive
+resp2-same-conn => HTTP/1.1 204 No Content | content-length: 0 | content-type: text/plain | X-Ahcl: xxxxxx | X-Head1: x | X-Head2: xxxxxxx | connection: close
+stdout(digits ahcl,head1,head2 / head3) => 506 / 0
+exitcode(head1*16+head2) => 6
