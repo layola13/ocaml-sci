@@ -477,7 +477,54 @@ let core_externs =
     "sa_std_compress_decode";
     "sa_std_compress_buffer_data";
     "sa_std_compress_buffer_len";
-    "sa_std_compress_buffer_free" ]
+    "sa_std_compress_buffer_free";
+    (* F-class cookie whole-family expansion (muse 61117 order 2):
+       43 names over the shared next_handle counter (base 100000),
+       RFC 6265 value + jar layers mirrored from lib/interp.ml,
+       jar_save/jar_load real Netscape file IO *)
+    "sa_cookie_last_error";
+    "sa_cookie_parse_set_cookie";
+    "sa_cookie_new";
+    "sa_cookie_free";
+    "sa_cookie_name";
+    "sa_cookie_value";
+    "sa_cookie_domain";
+    "sa_cookie_path";
+    "sa_cookie_serialize";
+    "sa_cookie_serialize_pair";
+    "sa_cookie_expires";
+    "sa_cookie_max_age";
+    "sa_cookie_flags";
+    "sa_cookie_same_site";
+    "sa_cookie_is_host_only";
+    "sa_cookie_set_domain";
+    "sa_cookie_set_path";
+    "sa_cookie_set_expires";
+    "sa_cookie_set_max_age";
+    "sa_cookie_clear_expiry";
+    "sa_cookie_set_secure";
+    "sa_cookie_set_http_only";
+    "sa_cookie_set_partitioned";
+    "sa_cookie_set_same_site";
+    "sa_cookie_is_expired";
+    "sa_cookie_domain_match";
+    "sa_cookie_path_match";
+    "sa_cookie_header_pair_count";
+    "sa_cookie_header_pair_at";
+    "sa_cookie_jar_new";
+    "sa_cookie_jar_free";
+    "sa_cookie_jar_set_policy";
+    "sa_cookie_jar_policy";
+    "sa_cookie_jar_store";
+    "sa_cookie_jar_header";
+    "sa_cookie_jar_count";
+    "sa_cookie_jar_at";
+    "sa_cookie_jar_clear";
+    "sa_cookie_jar_evict_expired";
+    "sa_cookie_jar_save";
+    "sa_cookie_jar_load";
+    "sa_cookie_jar_request_header";
+    "sa_cookie_jar_store_response" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -719,6 +766,53 @@ let compress_externs =
     "sa_std_compress_buffer_len";
     "sa_std_compress_buffer_free" ]
 
+(* F-class cookie names whose core definition needs the
+   sa_cx_ck_*/sa_cx_cookie_*/sa_cx_jar_* helper block *)
+let cookie_externs =
+  [ "sa_cookie_last_error";
+    "sa_cookie_parse_set_cookie";
+    "sa_cookie_new";
+    "sa_cookie_free";
+    "sa_cookie_name";
+    "sa_cookie_value";
+    "sa_cookie_domain";
+    "sa_cookie_path";
+    "sa_cookie_serialize";
+    "sa_cookie_serialize_pair";
+    "sa_cookie_expires";
+    "sa_cookie_max_age";
+    "sa_cookie_flags";
+    "sa_cookie_same_site";
+    "sa_cookie_is_host_only";
+    "sa_cookie_set_domain";
+    "sa_cookie_set_path";
+    "sa_cookie_set_expires";
+    "sa_cookie_set_max_age";
+    "sa_cookie_clear_expiry";
+    "sa_cookie_set_secure";
+    "sa_cookie_set_http_only";
+    "sa_cookie_set_partitioned";
+    "sa_cookie_set_same_site";
+    "sa_cookie_is_expired";
+    "sa_cookie_domain_match";
+    "sa_cookie_path_match";
+    "sa_cookie_header_pair_count";
+    "sa_cookie_header_pair_at";
+    "sa_cookie_jar_new";
+    "sa_cookie_jar_free";
+    "sa_cookie_jar_set_policy";
+    "sa_cookie_jar_policy";
+    "sa_cookie_jar_store";
+    "sa_cookie_jar_header";
+    "sa_cookie_jar_count";
+    "sa_cookie_jar_at";
+    "sa_cookie_jar_clear";
+    "sa_cookie_jar_evict_expired";
+    "sa_cookie_jar_save";
+    "sa_cookie_jar_load";
+    "sa_cookie_jar_request_header";
+    "sa_cookie_jar_store_response" ]
+
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
    libm calls).  The generated C carries a link-with--lm comment;
@@ -766,7 +860,7 @@ let libc_externs =
   [ "malloc"; "realloc"; "free"; "memcpy"; "memmove"; "memset";
     "memcmp"; "strlen"; "printf"; "exit"; "_exit"; "_Exit"; "abort";
     "calloc"; "putchar"; "fprintf"; "fwrite"; "fflush"; "snprintf";
-    "atoi"; "strtod";
+    "atoi"; "strtod"; "fopen"; "fclose"; "fread"; "time";
     (* libm names: the generated C calls sqrt/log for the
        sa_math_hypot/log2 core mirrors and forwards sa_math_* to
        the rest, so a declared extern of the same name must resolve
@@ -7557,11 +7651,14 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
   let compress_present =
     List.exists (fun s -> List.mem s.fname compress_externs) externs
   in
+  let cookie_present =
+    List.exists (fun s -> List.mem s.fname cookie_externs) externs
+  in
   if multipart_present || toml_present || yaml_present
-     || compress_present then
+     || compress_present || cookie_present then
     emit {|/* Shared next_handle counter (base 100000, append-only,
    never reused): the E-class multipart, toml and yaml families
-   and the F-class compress family
+   and the F-class compress and cookie families
    allocate from the same sequence as the interpreter
    next_handle, so interleaved handles keep the interpreter
    numbering; distinct from the fs_next counter (base
@@ -17048,6 +17145,1648 @@ static SA_UNUSED int32_t sa_cx_comp_buffer_free(uint64_t h) {
   return 0;
 }
 |};
+  if cookie_present then emit {|/* F-class cookie whole-family core helpers (muse 61117 order 2):
+   all 43 sa_cookie_* names mirrored from lib/interp.ml (RFC 6265
+   value layer + jar storage model).  Handles come from the
+   shared next_handle counter (base 100000, append-only, never
+   reused) shared with multipart/toml/yaml/compress; the cookie
+   and jar tables are separate, so a handle from one misses in
+   the other.  Free marks the entry dead and retains its bytes:
+   the interpreter intern_text pointers from the string readings
+   survive free, and the intern cache keeps same-text pointer
+   identity within the family.  jar_save/jar_load do real file
+   IO like the interpreter (Netscape format, strict atomic load,
+   16 MiB cap); jar_request_header/jar_store_response read the
+   wall clock.  No dependency beyond libc. */
+#include <time.h>
+typedef struct {
+  char *s;
+  uint64_t n;
+  uint64_t cap;
+} sa_cx_ckbuf;
+static SA_UNUSED void sa_cx_ckbuf_putn(sa_cx_ckbuf *b, const char *s,
+                                       uint64_t n) {
+  if (b->n + n + 1 > b->cap) {
+    uint64_t cap = b->cap ? b->cap : 32;
+    while (cap < b->n + n + 1) cap *= 2;
+    b->s = realloc(b->s, (size_t)cap);
+    b->cap = cap;
+  }
+  if (n) memcpy(b->s + b->n, s, (size_t)n);
+  b->n += n;
+  b->s[b->n] = 0;
+}
+static SA_UNUSED void sa_cx_ckbuf_putc(sa_cx_ckbuf *b, char c) {
+  sa_cx_ckbuf_putn(b, &c, 1);
+}
+static SA_UNUSED void sa_cx_ckbuf_puts(sa_cx_ckbuf *b, const char *s) {
+  sa_cx_ckbuf_putn(b, s, strlen(s));
+}
+typedef struct {
+  char *name;
+  uint64_t name_len;
+  char *value;
+  uint64_t value_len;
+  char *domain;
+  uint64_t domain_len;
+  int has_domain;
+  char *path;
+  uint64_t path_len;
+  int has_path;
+  int64_t expires;
+  int has_expires;
+  int64_t max_age;
+  int has_max_age;
+  int secure;
+  int http_only;
+  int partitioned;
+  int same_site;
+  int host_only;
+} sa_cx_cookie;
+typedef struct {
+  uint64_t h;
+  int alive;
+  sa_cx_cookie *c;
+} sa_cx_cookie_ent;
+static sa_cx_cookie_ent *sa_cx_cookies SA_UNUSED;
+static uint64_t sa_cx_cookies_n SA_UNUSED;
+typedef struct {
+  sa_cx_cookie *c;
+  uint64_t seq;
+} sa_cx_jar_entry;
+typedef struct {
+  uint64_t h;
+  int alive;
+  int policy;
+  sa_cx_jar_entry *entries;
+  uint64_t entries_n;
+  uint64_t entries_cap;
+  uint64_t next_seq;
+} sa_cx_jar;
+static sa_cx_jar *sa_cx_jars SA_UNUSED;
+static uint64_t sa_cx_jars_n SA_UNUSED;
+static char *sa_cx_cookie_err SA_UNUSED;
+static uint64_t sa_cx_cookie_err_len SA_UNUSED;
+typedef struct {
+  char *s;
+  uint64_t n;
+} sa_cx_cookie_intern_ent;
+static sa_cx_cookie_intern_ent *sa_cx_cookie_interns SA_UNUSED;
+static uint64_t sa_cx_cookie_interns_n SA_UNUSED;
+static SA_UNUSED char *sa_cx_ck_dup(const char *s, uint64_t n) {
+  char *copy = malloc((size_t)(n + 1));
+  if (n) memcpy(copy, s, (size_t)n);
+  copy[n] = 0;
+  return copy;
+}
+static SA_UNUSED char *sa_cx_ck_intern(const char *s, uint64_t n) {
+  for (uint64_t i = 0; i < sa_cx_cookie_interns_n; i++)
+    if (sa_cx_cookie_interns[i].n == n &&
+        (n == 0 || memcmp(sa_cx_cookie_interns[i].s, s, (size_t)n) == 0))
+      return sa_cx_cookie_interns[i].s;
+  sa_cx_cookie_interns = realloc(
+      sa_cx_cookie_interns,
+      (size_t)(sa_cx_cookie_interns_n + 1) * sizeof(sa_cx_cookie_intern_ent));
+  char *copy = sa_cx_ck_dup(s, n);
+  sa_cx_cookie_interns[sa_cx_cookie_interns_n].s = copy;
+  sa_cx_cookie_interns[sa_cx_cookie_interns_n].n = n;
+  sa_cx_cookie_interns_n++;
+  return copy;
+}
+static SA_UNUSED void sa_cx_ck_set_err(const char *s) {
+  free(sa_cx_cookie_err);
+  sa_cx_cookie_err_len = strlen(s);
+  sa_cx_cookie_err = sa_cx_ck_dup(s, sa_cx_cookie_err_len);
+}
+static SA_UNUSED void sa_cx_ck_clear_err(void) {
+  free(sa_cx_cookie_err);
+  sa_cx_cookie_err = 0;
+  sa_cx_cookie_err_len = 0;
+}
+static SA_UNUSED sa_cx_cookie *sa_cx_ck_new(const char *name, uint64_t nlen,
+                                            const char *value, uint64_t vlen) {
+  sa_cx_cookie *c = calloc(1, sizeof(sa_cx_cookie));
+  c->name = sa_cx_ck_dup(name, nlen);
+  c->name_len = nlen;
+  c->value = sa_cx_ck_dup(value, vlen);
+  c->value_len = vlen;
+  c->host_only = 1;
+  return c;
+}
+static SA_UNUSED sa_cx_cookie *sa_cx_ck_copy(sa_cx_cookie *c) {
+  sa_cx_cookie *d = sa_cx_ck_new(c->name, c->name_len, c->value, c->value_len);
+  if (c->has_domain) {
+    d->domain = sa_cx_ck_dup(c->domain, c->domain_len);
+    d->domain_len = c->domain_len;
+    d->has_domain = 1;
+  }
+  if (c->has_path) {
+    d->path = sa_cx_ck_dup(c->path, c->path_len);
+    d->path_len = c->path_len;
+    d->has_path = 1;
+  }
+  d->expires = c->expires;
+  d->has_expires = c->has_expires;
+  d->max_age = c->max_age;
+  d->has_max_age = c->has_max_age;
+  d->secure = c->secure;
+  d->http_only = c->http_only;
+  d->partitioned = c->partitioned;
+  d->same_site = c->same_site;
+  d->host_only = c->host_only;
+  return d;
+}
+static SA_UNUSED uint64_t sa_cx_ck_register(sa_cx_cookie *c) {
+  sa_cx_cookies = realloc(sa_cx_cookies,
+                          (size_t)(sa_cx_cookies_n + 1) * sizeof(sa_cx_cookie_ent));
+  sa_cx_cookie_ent *e = &sa_cx_cookies[sa_cx_cookies_n++];
+  e->h = sa_nh_alloc();
+  e->alive = 1;
+  e->c = c;
+  return e->h;
+}
+static SA_UNUSED sa_cx_cookie_ent *sa_cx_ck_find(uint64_t h) {
+  for (uint64_t i = 0; i < sa_cx_cookies_n; i++)
+    if (sa_cx_cookies[i].alive && sa_cx_cookies[i].h == h)
+      return &sa_cx_cookies[i];
+  return 0;
+}
+static SA_UNUSED sa_cx_jar *sa_cx_jar_find(uint64_t h) {
+  for (uint64_t i = 0; i < sa_cx_jars_n; i++)
+    if (sa_cx_jars[i].alive && sa_cx_jars[i].h == h) return &sa_cx_jars[i];
+  return 0;
+}
+/* interpreter bytes_of_ptr: len <= 0 (as int64) is empty; the
+   null-with-nonzero-length check is the caller's, on the same
+   truncated length.  Returns 1 when the argument is usable. */
+static SA_UNUSED int sa_cx_ck_bytes(void *ptr, int64_t len, const char **out,
+                                    uint64_t *out_len) {
+  if (len > 0 && !ptr) return 0;
+  *out = len > 0 ? (const char *)ptr : "";
+  *out_len = len > 0 ? (uint64_t)len : 0;
+  return 1;
+}
+static SA_UNUSED int sa_cx_ck_is_token_char(unsigned char c) {
+  if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+      (c >= 'a' && c <= 'z'))
+    return 1;
+  switch (c) {
+    case '!': case '#': case '$': case '%': case '&': case '\'':
+    case '*': case '+': case '-': case '.': case '^': case '_':
+    case '`': case '|': case '~':
+      return 1;
+    default:
+      return 0;
+  }
+}
+static SA_UNUSED int sa_cx_ck_valid_name(const char *s, uint64_t n) {
+  if (n == 0) return 0;
+  for (uint64_t i = 0; i < n; i++)
+    if (!sa_cx_ck_is_token_char((unsigned char)s[i])) return 0;
+  return 1;
+}
+static SA_UNUSED int sa_cx_ck_valid_value(const char *s, uint64_t n) {
+  for (uint64_t i = 0; i < n; i++) {
+    unsigned int c = (unsigned char)s[i];
+    if (!(c == 0x21 || (c >= 0x23 && c <= 0x2b) || (c >= 0x2d && c <= 0x3a) ||
+          (c >= 0x3c && c <= 0x5b) || (c >= 0x5d && c <= 0x7e)))
+      return 0;
+  }
+  return 1;
+}
+/* trim OWS in place by adjusting start/length */
+static SA_UNUSED void sa_cx_ck_trim(const char **s, uint64_t *n) {
+  while (*n > 0 && ((*s)[0] == ' ' || (*s)[0] == '\t')) {
+    (*s)++;
+    (*n)--;
+  }
+  while (*n > 0 && ((*s)[*n - 1] == ' ' || (*s)[*n - 1] == '\t')) (*n)--;
+}
+static SA_UNUSED unsigned char sa_cx_ck_lower(unsigned char c) {
+  return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + 32) : c;
+}
+static SA_UNUSED int sa_cx_ck_eq_fold(const char *a, uint64_t an,
+                                      const char *b, uint64_t bn) {
+  if (an != bn) return 0;
+  for (uint64_t i = 0; i < an; i++)
+    if (sa_cx_ck_lower((unsigned char)a[i]) !=
+        sa_cx_ck_lower((unsigned char)b[i]))
+      return 0;
+  return 1;
+}
+static SA_UNUSED int sa_cx_ck_is_ctl(unsigned char c) {
+  return c < 0x20 || c == 0x7f;
+}
+static SA_UNUSED int sa_cx_ck_valid_domain(const char *s, uint64_t n) {
+  if (n == 0) return 0;
+  for (uint64_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i];
+    int alnum = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+                (c >= 'a' && c <= 'z');
+    if (!alnum && c != '-' && c != '.' && c != '_') return 0;
+  }
+  return 1;
+}
+/* normalize domain: strip one leading dot, validate, lowercase.
+   On success returns malloc'd text via out/out_len. */
+static SA_UNUSED int sa_cx_ck_normalize_domain(const char *s, uint64_t n,
+                                               char **out, uint64_t *out_len) {
+  if (n > 0 && s[0] == '.') {
+    s++;
+    n--;
+  }
+  if (!sa_cx_ck_valid_domain(s, n)) return 0;
+  char *d = sa_cx_ck_dup(s, n);
+  for (uint64_t i = 0; i < n; i++) d[i] = (char)sa_cx_ck_lower((unsigned char)d[i]);
+  *out = d;
+  *out_len = n;
+  return 1;
+}
+static SA_UNUSED int64_t sa_cx_ck_days_from_civil(int64_t y0, int m, int d) {
+  int64_t y = m <= 2 ? y0 - 1 : y0;
+  int64_t era = y >= 0 ? y / 400 : (y - 399) / 400;
+  int64_t yoe = y - era * 400;
+  int64_t mp = m > 2 ? m - 3 : m + 9;
+  int64_t doy = (153 * mp + 2) / 5 + (d - 1);
+  int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+static SA_UNUSED void sa_cx_ck_civil_from_days(int64_t z0, int64_t *yy,
+                                               int *mm, int *dd) {
+  int64_t z = z0 + 719468;
+  int64_t era = z >= 0 ? z / 146097 : (z - 146096) / 146097;
+  int64_t doe = z - era * 146097;
+  int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  int64_t y = yoe + era * 400;
+  int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  int64_t mp = (5 * doy + 2) / 153;
+  int d = (int)(doy - (153 * mp + 2) / 5 + 1);
+  int m = (int)(mp < 10 ? mp + 3 : mp - 9);
+  *yy = m <= 2 ? y + 1 : y;
+  *mm = m;
+  *dd = d;
+}
+static const char *sa_cx_ck_month_names[12] SA_UNUSED = {
+    "jan", "feb", "mar", "apr", "may", "jun",
+    "jul", "aug", "sep", "oct", "nov", "dec"};
+static SA_UNUSED int sa_cx_ck_is_date_delim(unsigned char c) {
+  return c == 0x09 || (c >= 0x20 && c <= 0x2f) || (c >= 0x3b && c <= 0x40) ||
+         (c >= 0x5b && c <= 0x60) || (c >= 0x7b && c <= 0x7e);
+}
+static SA_UNUSED int sa_cx_ck_leading_uint(const char *tok, uint64_t n,
+                                           int max_digits, int *value,
+                                           uint64_t *digits) {
+  int v = 0;
+  uint64_t i = 0;
+  while (i < n && i < (uint64_t)max_digits && tok[i] >= '0' && tok[i] <= '9') {
+    v = v * 10 + (tok[i] - '0');
+    i++;
+  }
+  if (i == 0) return 0;
+  *value = v;
+  *digits = i;
+  return 1;
+}
+static SA_UNUSED int sa_cx_ck_token_time(const char *tok, uint64_t n, int *h,
+                                         int *mi, int *sec) {
+  int v;
+  uint64_t d;
+  if (!sa_cx_ck_leading_uint(tok, n, 2, &v, &d)) return 0;
+  *h = v;
+  tok += d;
+  n -= d;
+  if (n == 0 || tok[0] != ':') return 0;
+  tok++;
+  n--;
+  if (!sa_cx_ck_leading_uint(tok, n, 2, &v, &d)) return 0;
+  *mi = v;
+  tok += d;
+  n -= d;
+  if (n == 0 || tok[0] != ':') return 0;
+  tok++;
+  n--;
+  if (!sa_cx_ck_leading_uint(tok, n, 2, &v, &d)) return 0;
+  *sec = v;
+  return 1;
+}
+/* RFC 6265 5.1.1 cookie-date parser; 0 = not a cookie date */
+static SA_UNUSED int sa_cx_ck_parse_date(const char *s, uint64_t n,
+                                         int64_t *out) {
+  int have_time = 0, have_day = 0, have_month = 0, have_year = 0;
+  int th = 0, tmi = 0, tsec = 0, day = 0, month = 0;
+  int64_t year = 0;
+  uint64_t i = 0;
+  while (i < n) {
+    while (i < n && sa_cx_ck_is_date_delim((unsigned char)s[i])) i++;
+    if (i < n) {
+      uint64_t start = i;
+      while (i < n && !sa_cx_ck_is_date_delim((unsigned char)s[i])) i++;
+      const char *tok = s + start;
+      uint64_t tn = i - start;
+      int consumed = 0;
+      if (!have_time && sa_cx_ck_token_time(tok, tn, &th, &tmi, &tsec)) {
+        have_time = 1;
+        consumed = 1;
+      }
+      if (!consumed && !have_day) {
+        int v;
+        uint64_t d;
+        if (sa_cx_ck_leading_uint(tok, tn, 2, &v, &d) &&
+            (d == tn || !(tok[d] >= '0' && tok[d] <= '9'))) {
+          day = v;
+          have_day = 1;
+          consumed = 1;
+        }
+      }
+      if (!consumed && !have_month && tn >= 3) {
+        for (int k = 0; k < 12; k++) {
+          if (sa_cx_ck_eq_fold(tok, 3, sa_cx_ck_month_names[k], 3)) {
+            month = k + 1;
+            have_month = 1;
+            consumed = 1;
+            break;
+          }
+        }
+      }
+      if (!consumed && !have_year) {
+        int v;
+        uint64_t d;
+        if (sa_cx_ck_leading_uint(tok, tn, 4, &v, &d) && d >= 2 &&
+            (d == tn || !(tok[d] >= '0' && tok[d] <= '9'))) {
+          int64_t yv = v;
+          if (d == 2) yv = v >= 70 ? v + 1900 : v + 2000;
+          year = yv;
+          have_year = 1;
+        }
+      }
+    }
+  }
+  if (!have_time || !have_day || !have_month || !have_year) return 0;
+  if (day < 1 || day > 31 || year < 1601 || th > 23 || tmi > 59 || tsec > 59)
+    return 0;
+  *out = sa_cx_ck_days_from_civil(year, month, day) * 86400 +
+         (th * 3600 + tmi * 60 + tsec);
+  return 1;
+}
+static const char *sa_cx_ck_weekday_names[7] SA_UNUSED = {
+    "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+static const char *sa_cx_ck_month_names_full[12] SA_UNUSED = {
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+static SA_UNUSED void sa_cx_ck_format_imf(sa_cx_ckbuf *b, int64_t unix_ts) {
+  int64_t days = unix_ts >= 0 ? unix_ts / 86400 : (unix_ts - 86399) / 86400;
+  int64_t rem = unix_ts - days * 86400;
+  int64_t y;
+  int mo, d;
+  sa_cx_ck_civil_from_days(days, &y, &mo, &d);
+  int64_t r = (days + 4) % 7;
+  int wd = (int)(r < 0 ? r + 7 : r);
+  int hh = (int)(rem / 3600);
+  rem -= (int64_t)hh * 3600;
+  int mi = (int)(rem / 60);
+  int sec = (int)(rem - (int64_t)mi * 60);
+  char tmp[96];
+  if (y >= 0 && y <= 9999)
+    snprintf(tmp, sizeof tmp, "%s, %02d %s %04lld %02d:%02d:%02d GMT",
+             sa_cx_ck_weekday_names[wd], d, sa_cx_ck_month_names_full[mo - 1],
+             (long long)y, hh, mi, sec);
+  else
+    snprintf(tmp, sizeof tmp, "%s, %02d %s %lld %02d:%02d:%02d GMT",
+             sa_cx_ck_weekday_names[wd], d, sa_cx_ck_month_names_full[mo - 1],
+             (long long)y, hh, mi, sec);
+  sa_cx_ckbuf_puts(b, tmp);
+}
+static SA_UNUSED int sa_cx_ck_parse_max_age(const char *s, uint64_t n,
+                                            int64_t *out) {
+  if (n == 0) return 0;
+  int neg = s[0] == '-';
+  uint64_t start = neg ? 1 : 0;
+  if (start >= n) return 0;
+  int64_t cap = (int64_t)1 << 62;
+  int64_t v = 0;
+  int ok = 1;
+  for (uint64_t i = start; i < n; i++) {
+    char c = s[i];
+    if (c < '0' || c > '9')
+      ok = 0;
+    else if (ok) {
+      int64_t digit = c - '0';
+      if (v >= (cap - 9) / 10)
+        v = cap;
+      else
+        v = v * 10 + digit;
+    }
+  }
+  if (!ok) return 0;
+  *out = neg ? -v : v;
+  return 1;
+}
+/* strict name=value pair; NULL = invalid */
+static SA_UNUSED sa_cx_cookie *sa_cx_ck_parse_pair(const char *seg,
+                                                   uint64_t n) {
+  uint64_t eq = 0;
+  int found = 0;
+  for (uint64_t i = 0; i < n; i++)
+    if (seg[i] == '=') {
+      eq = i;
+      found = 1;
+      break;
+    }
+  if (!found) return 0;
+  const char *name = seg;
+  uint64_t nlen = eq;
+  sa_cx_ck_trim(&name, &nlen);
+  if (!sa_cx_ck_valid_name(name, nlen)) return 0;
+  const char *value = seg + eq + 1;
+  uint64_t vlen = n - eq - 1;
+  sa_cx_ck_trim(&value, &vlen);
+  if (vlen >= 2 && value[0] == '"' && value[vlen - 1] == '"') {
+    value++;
+    vlen -= 2;
+  }
+  if (!sa_cx_ck_valid_value(value, vlen)) return 0;
+  return sa_cx_ck_new(name, nlen, value, vlen);
+}
+static SA_UNUSED void sa_cx_ck_free_cookie(sa_cx_cookie *c) {
+  free(c->name);
+  free(c->value);
+  free(c->domain);
+  free(c->path);
+  free(c);
+}
+/* one Set-Cookie header value; NULL = bad name-value pair */
+static SA_UNUSED sa_cx_cookie *sa_cx_ck_parse_set_cookie(const char *raw,
+                                                         uint64_t n) {
+  uint64_t first_semi = n;
+  for (uint64_t i = 0; i < n; i++)
+    if (raw[i] == ';') {
+      first_semi = i;
+      break;
+    }
+  const char *pair = raw;
+  uint64_t plen = first_semi;
+  sa_cx_ck_trim(&pair, &plen);
+  sa_cx_cookie *cookie = sa_cx_ck_parse_pair(pair, plen);
+  if (!cookie) return 0;
+  if (first_semi < n) {
+    uint64_t pos = first_semi + 1;
+    for (;;) {
+      uint64_t end = pos;
+      while (end < n && raw[end] != ';') end++;
+      const char *attr = raw + pos;
+      uint64_t alen = end - pos;
+      sa_cx_ck_trim(&attr, &alen);
+      if (alen > 0) {
+        const char *aname = attr;
+        uint64_t anlen = alen;
+        const char *avalue = attr + alen;
+        uint64_t avlen = 0;
+        for (uint64_t i = 0; i < alen; i++)
+          if (attr[i] == '=') {
+            anlen = i;
+            avalue = attr + i + 1;
+            avlen = alen - i - 1;
+            break;
+          }
+        sa_cx_ck_trim(&aname, &anlen);
+        sa_cx_ck_trim(&avalue, &avlen);
+        if (sa_cx_ck_eq_fold(aname, anlen, "expires", 7)) {
+          int64_t ts;
+          if (sa_cx_ck_parse_date(avalue, avlen, &ts)) {
+            cookie->expires = ts;
+            cookie->has_expires = 1;
+          }
+        } else if (sa_cx_ck_eq_fold(aname, anlen, "max-age", 7)) {
+          int64_t ma;
+          if (sa_cx_ck_parse_max_age(avalue, avlen, &ma)) {
+            cookie->max_age = ma;
+            cookie->has_max_age = 1;
+          }
+        } else if (sa_cx_ck_eq_fold(aname, anlen, "domain", 6)) {
+          char *d;
+          uint64_t dlen;
+          if (sa_cx_ck_normalize_domain(avalue, avlen, &d, &dlen)) {
+            free(cookie->domain);
+            cookie->domain = d;
+            cookie->domain_len = dlen;
+            cookie->has_domain = 1;
+            cookie->host_only = 0;
+          }
+        } else if (sa_cx_ck_eq_fold(aname, anlen, "path", 4)) {
+          if (avlen > 0 && avalue[0] == '/') {
+            int bad = 0;
+            for (uint64_t i = 0; i < avlen; i++)
+              if (sa_cx_ck_is_ctl((unsigned char)avalue[i])) bad = 1;
+            if (!bad) {
+              free(cookie->path);
+              cookie->path = sa_cx_ck_dup(avalue, avlen);
+              cookie->path_len = avlen;
+              cookie->has_path = 1;
+            }
+          }
+        } else if (sa_cx_ck_eq_fold(aname, anlen, "secure", 6)) {
+          cookie->secure = 1;
+        } else if (sa_cx_ck_eq_fold(aname, anlen, "httponly", 8)) {
+          cookie->http_only = 1;
+        } else if (sa_cx_ck_eq_fold(aname, anlen, "partitioned", 11)) {
+          cookie->partitioned = 1;
+        } else if (sa_cx_ck_eq_fold(aname, anlen, "samesite", 8)) {
+          if (sa_cx_ck_eq_fold(avalue, avlen, "lax", 3))
+            cookie->same_site = 1;
+          else if (sa_cx_ck_eq_fold(avalue, avlen, "strict", 6))
+            cookie->same_site = 2;
+          else if (sa_cx_ck_eq_fold(avalue, avlen, "none", 4))
+            cookie->same_site = 3;
+        }
+      }
+      if (end >= n) break;
+      pos = end + 1;
+    }
+  }
+  return cookie;
+}
+static SA_UNUSED void sa_cx_ck_serialize(sa_cx_ckbuf *b, sa_cx_cookie *c,
+                                         int pair_only) {
+  sa_cx_ckbuf_putn(b, c->name, c->name_len);
+  sa_cx_ckbuf_putc(b, '=');
+  sa_cx_ckbuf_putn(b, c->value, c->value_len);
+  if (!pair_only) {
+    if (c->has_domain) {
+      sa_cx_ckbuf_puts(b, "; Domain=");
+      sa_cx_ckbuf_putn(b, c->domain, c->domain_len);
+    }
+    if (c->has_path) {
+      sa_cx_ckbuf_puts(b, "; Path=");
+      sa_cx_ckbuf_putn(b, c->path, c->path_len);
+    }
+    if (c->has_expires) {
+      sa_cx_ckbuf_puts(b, "; Expires=");
+      sa_cx_ck_format_imf(b, c->expires);
+    }
+    if (c->has_max_age) {
+      char tmp[40];
+      snprintf(tmp, sizeof tmp, "; Max-Age=%lld", (long long)c->max_age);
+      sa_cx_ckbuf_puts(b, tmp);
+    }
+    if (c->secure) sa_cx_ckbuf_puts(b, "; Secure");
+    if (c->http_only) sa_cx_ckbuf_puts(b, "; HttpOnly");
+    if (c->same_site == 1)
+      sa_cx_ckbuf_puts(b, "; SameSite=Lax");
+    else if (c->same_site == 2)
+      sa_cx_ckbuf_puts(b, "; SameSite=Strict");
+    else if (c->same_site == 3)
+      sa_cx_ckbuf_puts(b, "; SameSite=None");
+    if (c->partitioned) sa_cx_ckbuf_puts(b, "; Partitioned");
+  }
+}
+static SA_UNUSED int sa_cx_ck_host_is_ip(const char *host, uint64_t n) {
+  if (n == 0) return 0;
+  for (uint64_t i = 0; i < n; i++)
+    if (host[i] == ':') return 1;
+  int parts = 0;
+  uint64_t start = 0;
+  for (uint64_t i = 0; i <= n; i++) {
+    if (i == n || host[i] == '.') {
+      uint64_t pl = i - start;
+      if (pl < 1 || pl > 3) return 0;
+      for (uint64_t k = start; k < i; k++)
+        if (host[k] < '0' || host[k] > '9') return 0;
+      parts++;
+      start = i + 1;
+    }
+  }
+  return parts == 4;
+}
+static SA_UNUSED int sa_cx_ck_domain_match(const char *domain, uint64_t dn,
+                                           const char *host, uint64_t hn) {
+  if (dn == 0 || hn == 0) return 0;
+  if (sa_cx_ck_eq_fold(domain, dn, host, hn)) return 1;
+  if (sa_cx_ck_host_is_ip(host, hn)) return 0;
+  return hn > dn && host[hn - dn - 1] == '.' &&
+         sa_cx_ck_eq_fold(host + hn - dn, dn, domain, dn);
+}
+static SA_UNUSED int sa_cx_ck_path_match(const char *cp, uint64_t cn,
+                                         const char *rp, uint64_t rn) {
+  if (cn == 0) return 0;
+  if (rn == 0) {
+    rp = "/";
+    rn = 1;
+  }
+  if (cn == rn && memcmp(cp, rp, (size_t)cn) == 0) return 1;
+  return rn > cn && memcmp(rp, cp, (size_t)cn) == 0 &&
+         (cp[cn - 1] == '/' || rp[cn] == '/');
+}
+static SA_UNUSED void sa_cx_ck_default_path(const char *uri, uint64_t n,
+                                            const char **out, uint64_t *out_len) {
+  if (n == 0 || uri[0] != '/') {
+    *out = "/";
+    *out_len = 1;
+    return;
+  }
+  int64_t last = -1;
+  for (uint64_t i = 0; i < n; i++)
+    if (uri[i] == '/') last = (int64_t)i;
+  if (last <= 0) {
+    *out = "/";
+    *out_len = 1;
+  } else {
+    *out = uri;
+    *out_len = (uint64_t)last;
+  }
+}
+typedef struct {
+  const char *scheme;
+  uint64_t scheme_len;
+  const char *host;
+  uint64_t host_len;
+  const char *path;
+  uint64_t path_len;
+} sa_cx_ck_url;
+static SA_UNUSED int sa_cx_ck_split_url(const char *url, uint64_t n,
+                                        sa_cx_ck_url *out) {
+  uint64_t scheme_end = 0;
+  int found = 0;
+  for (uint64_t i = 0; i + 3 <= n; i++)
+    if (memcmp(url + i, "://", 3) == 0) {
+      scheme_end = i;
+      found = 1;
+      break;
+    }
+  if (!found) return 0;
+  if (scheme_end == 0) return 0;
+  for (uint64_t i = 0; i < scheme_end; i++) {
+    unsigned char c = (unsigned char)url[i];
+    if (sa_cx_ck_is_ctl(c) || c == ' ' || c == '/') return 0;
+  }
+  const char *rest = url + scheme_end + 3;
+  uint64_t rest_n = n - scheme_end - 3;
+  uint64_t auth_end = rest_n;
+  for (uint64_t i = 0; i < rest_n; i++)
+    if ((rest[i] == '/' || rest[i] == '?' || rest[i] == '#') && i < auth_end)
+      auth_end = i;
+  const char *authority = rest;
+  uint64_t auth_n = auth_end;
+  const char *tail = rest + auth_end;
+  uint64_t tail_n = rest_n - auth_end;
+  int64_t last_at = -1;
+  for (uint64_t i = 0; i < auth_n; i++)
+    if (authority[i] == '@') last_at = (int64_t)i;
+  if (last_at >= 0) {
+    authority += last_at + 1;
+    auth_n -= (uint64_t)(last_at + 1);
+  }
+  const char *host;
+  uint64_t host_n;
+  if (auth_n > 0 && authority[0] == '[') {
+    uint64_t close = 0;
+    int has_close = 0;
+    for (uint64_t i = 0; i < auth_n; i++)
+      if (authority[i] == ']') {
+        close = i;
+        has_close = 1;
+        break;
+      }
+    if (!has_close) return 0;
+    host = authority + 1;
+    host_n = close - 1;
+  } else {
+    uint64_t colon = auth_n;
+    for (uint64_t i = 0; i < auth_n; i++)
+      if (authority[i] == ':') {
+        colon = i;
+        break;
+      }
+    host = authority;
+    host_n = colon;
+  }
+  if (host_n == 0) return 0;
+  const char *path = tail;
+  uint64_t path_n = 0;
+  if (tail_n > 0 && tail[0] == '/') {
+    path_n = tail_n;
+    for (uint64_t i = 0; i < tail_n; i++)
+      if ((tail[i] == '?' || tail[i] == '#') && i < path_n) path_n = i;
+  }
+  out->scheme = url;
+  out->scheme_len = scheme_end;
+  out->host = host;
+  out->host_len = host_n;
+  out->path = path;
+  out->path_len = path_n;
+  return 1;
+}
+static SA_UNUSED int sa_cx_ck_ends_with_fold(const char *s, uint64_t n,
+                                             const char *suffix, uint64_t mn) {
+  return n >= mn && sa_cx_ck_eq_fold(s + n - mn, mn, suffix, mn);
+}
+static SA_UNUSED int sa_cx_ck_origin_trustworthy(const char *scheme,
+                                                 uint64_t sn,
+                                                 const char *host,
+                                                 uint64_t hn) {
+  return sa_cx_ck_eq_fold(scheme, sn, "https", 5) ||
+         sa_cx_ck_eq_fold(scheme, sn, "wss", 3) ||
+         sa_cx_ck_eq_fold(host, hn, "localhost", 9) ||
+         sa_cx_ck_ends_with_fold(host, hn, ".localhost", 10) ||
+         (hn == 9 && memcmp(host, "127.0.0.1", 9) == 0) ||
+         (hn == 3 && memcmp(host, "::1", 3) == 0);
+}
+static SA_UNUSED int64_t sa_cx_jar_find_entry(sa_cx_jar *jar,
+                                              const char *name, uint64_t nlen,
+                                              const char *domain, uint64_t dlen,
+                                              const char *path, uint64_t plen) {
+  for (uint64_t i = 0; i < jar->entries_n; i++) {
+    sa_cx_cookie *c = jar->entries[i].c;
+    if (c->name_len == nlen && memcmp(c->name, name, (size_t)nlen) == 0 &&
+        c->has_domain && c->domain_len == dlen &&
+        memcmp(c->domain, domain, (size_t)dlen) == 0 && c->has_path &&
+        c->path_len == plen && memcmp(c->path, path, (size_t)plen) == 0)
+      return (int64_t)i;
+  }
+  return -1;
+}
+/* insert fully-formed entry; 1 = replaced (keeps seq/position),
+   0 = stored */
+static SA_UNUSED int sa_cx_jar_insert(sa_cx_jar *jar, sa_cx_cookie *entry) {
+  const char *domain = entry->has_domain ? entry->domain : "";
+  uint64_t dlen = entry->has_domain ? entry->domain_len : 0;
+  const char *path = entry->has_path ? entry->path : "";
+  uint64_t plen = entry->has_path ? entry->path_len : 0;
+  int64_t old = sa_cx_jar_find_entry(jar, entry->name, entry->name_len, domain,
+                                     dlen, path, plen);
+  if (old >= 0) {
+    jar->entries[old].c = entry;
+    return 1;
+  }
+  if (jar->entries_n == jar->entries_cap) {
+    jar->entries_cap = jar->entries_cap ? jar->entries_cap * 2 : 8;
+    jar->entries = realloc(jar->entries,
+                           (size_t)jar->entries_cap * sizeof(sa_cx_jar_entry));
+  }
+  jar->entries[jar->entries_n].c = entry;
+  jar->entries[jar->entries_n].seq = jar->next_seq++;
+  jar->entries_n++;
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_jar_evict_expired(sa_cx_jar *jar,
+                                                  int64_t now) {
+  uint64_t before = jar->entries_n;
+  uint64_t w = 0;
+  for (uint64_t i = 0; i < jar->entries_n; i++) {
+    sa_cx_cookie *c = jar->entries[i].c;
+    if (!c->has_expires || c->expires > now) jar->entries[w++] = jar->entries[i];
+  }
+  jar->entries_n = w;
+  return before - w;
+}
+/* SA_COOKIE_STORE_* outcome */
+static SA_UNUSED int sa_cx_jar_store_parsed(sa_cx_jar *jar, sa_cx_ck_url *url,
+                                            sa_cx_cookie *parsed,
+                                            int64_t now) {
+  if (jar->policy == 1) return 4;
+  char *host_lower = sa_cx_ck_dup(url->host, url->host_len);
+  for (uint64_t i = 0; i < url->host_len; i++)
+    host_lower[i] = (char)sa_cx_ck_lower((unsigned char)host_lower[i]);
+  const char *domain;
+  uint64_t domain_len;
+  int host_only;
+  char *domain_owned = 0;
+  if (parsed->has_domain && jar->policy != 2) {
+    if (!sa_cx_ck_domain_match(parsed->domain, parsed->domain_len, host_lower,
+                               url->host_len)) {
+      free(host_lower);
+      return 4;
+    }
+    domain = parsed->domain;
+    domain_len = parsed->domain_len;
+    host_only = 0;
+  } else {
+    domain = host_lower;
+    domain_len = url->host_len;
+    host_only = 1;
+  }
+  if (parsed->secure &&
+      !sa_cx_ck_origin_trustworthy(url->scheme, url->scheme_len, host_lower,
+                                   url->host_len)) {
+    free(host_lower);
+    return 4;
+  }
+  const char *path;
+  uint64_t path_len;
+  if (parsed->has_path) {
+    path = parsed->path;
+    path_len = parsed->path_len;
+  } else {
+    sa_cx_ck_default_path(url->path, url->path_len, &path, &path_len);
+  }
+  int has_expires;
+  int64_t expires = 0;
+  if (parsed->has_max_age) {
+    has_expires = 1;
+    if (parsed->max_age <= 0) {
+      expires = now;
+    } else {
+      uint64_t sum = (uint64_t)now + (uint64_t)parsed->max_age;
+      expires = (int64_t)sum < now ? INT64_MAX : (int64_t)sum;
+    }
+  } else {
+    has_expires = parsed->has_expires;
+    expires = parsed->expires;
+  }
+  sa_cx_cookie *entry = sa_cx_ck_copy(parsed);
+  free(entry->domain);
+  entry->domain = sa_cx_ck_dup(domain, domain_len);
+  entry->domain_len = domain_len;
+  entry->has_domain = 1;
+  entry->host_only = host_only;
+  free(entry->path);
+  entry->path = sa_cx_ck_dup(path, path_len);
+  entry->path_len = path_len;
+  entry->has_path = 1;
+  entry->expires = expires;
+  entry->has_expires = has_expires;
+  entry->has_max_age = 0;
+  free(domain_owned);
+  free(host_lower);
+  if (has_expires && expires <= now) {
+    int64_t old = sa_cx_jar_find_entry(jar, entry->name, entry->name_len,
+                                       entry->domain, entry->domain_len,
+                                       entry->path, entry->path_len);
+    if (old >= 0) {
+      for (uint64_t i = (uint64_t)old + 1; i < jar->entries_n; i++)
+        jar->entries[i - 1] = jar->entries[i];
+      jar->entries_n--;
+      return 2;
+    }
+    return 3;
+  }
+  return sa_cx_jar_insert(jar, entry) ? 1 : 0;
+}
+/* Cookie header value; 0 = nothing matches.  Evicts expired
+   entries first (lazy sweep).  Result in buf (caller frees). */
+static SA_UNUSED int sa_cx_jar_header_value(sa_cx_jar *jar, sa_cx_ck_url *url,
+                                            int64_t now, sa_cx_ckbuf *buf) {
+  sa_cx_jar_evict_expired(jar, now);
+  uint64_t *match = 0;
+  uint64_t match_n = 0, match_cap = 0;
+  for (uint64_t i = 0; i < jar->entries_n; i++) {
+    sa_cx_cookie *c = jar->entries[i].c;
+    const char *domain = c->has_domain ? c->domain : "";
+    uint64_t dlen = c->has_domain ? c->domain_len : 0;
+    const char *path = c->has_path ? c->path : "";
+    uint64_t plen = c->has_path ? c->path_len : 0;
+    int domain_ok = c->host_only
+                        ? sa_cx_ck_eq_fold(domain, dlen, url->host, url->host_len)
+                        : sa_cx_ck_domain_match(domain, dlen, url->host,
+                                                url->host_len);
+    if (domain_ok && sa_cx_ck_path_match(path, plen, url->path, url->path_len) &&
+        (!c->secure || sa_cx_ck_origin_trustworthy(url->scheme, url->scheme_len,
+                                                   url->host, url->host_len))) {
+      if (match_n == match_cap) {
+        match_cap = match_cap ? match_cap * 2 : 8;
+        match = realloc(match, (size_t)match_cap * sizeof(uint64_t));
+      }
+      match[match_n++] = i;
+    }
+  }
+  if (match_n == 0) {
+    free(match);
+    return 0;
+  }
+  /* sort by path length desc, then creation seq asc (insertion
+     sort; seq is unique so the order is total) */
+  for (uint64_t i = 1; i < match_n; i++) {
+    uint64_t key = match[i];
+    uint64_t kplen = jar->entries[key].c->has_path
+                         ? jar->entries[key].c->path_len
+                         : 0;
+    uint64_t j = i;
+    while (j > 0) {
+      uint64_t prev = match[j - 1];
+      uint64_t pplen = jar->entries[prev].c->has_path
+                           ? jar->entries[prev].c->path_len
+                           : 0;
+      int prev_first = pplen != kplen
+                           ? pplen > kplen
+                           : jar->entries[prev].seq < jar->entries[key].seq;
+      if (prev_first) break;
+      match[j] = prev;
+      j--;
+    }
+    match[j] = key;
+  }
+  for (uint64_t i = 0; i < match_n; i++) {
+    if (i) sa_cx_ckbuf_puts(buf, "; ");
+    sa_cx_ck_serialize(buf, jar->entries[match[i]].c, 1);
+  }
+  free(match);
+  return 1;
+}
+static SA_UNUSED void sa_cx_jar_save_text(sa_cx_jar *jar, sa_cx_ckbuf *b) {
+  sa_cx_ckbuf_puts(b, "# Netscape HTTP Cookie File\n"
+                      "# Written by sa_std (sa_cookie_jar_save). HttpOnly "
+                      "cookies carry the #HttpOnly_ prefix.\n\n");
+  for (uint64_t i = 0; i < jar->entries_n; i++) {
+    sa_cx_cookie *c = jar->entries[i].c;
+    if (c->http_only) sa_cx_ckbuf_puts(b, "#HttpOnly_");
+    if (!c->host_only) sa_cx_ckbuf_putc(b, '.');
+    if (c->has_domain) sa_cx_ckbuf_putn(b, c->domain, c->domain_len);
+    sa_cx_ckbuf_putc(b, '\t');
+    sa_cx_ckbuf_puts(b, c->host_only ? "FALSE" : "TRUE");
+    sa_cx_ckbuf_putc(b, '\t');
+    if (c->has_path) sa_cx_ckbuf_putn(b, c->path, c->path_len);
+    sa_cx_ckbuf_putc(b, '\t');
+    sa_cx_ckbuf_puts(b, c->secure ? "TRUE" : "FALSE");
+    sa_cx_ckbuf_putc(b, '\t');
+    char tmp[32];
+    snprintf(tmp, sizeof tmp, "%lld",
+             (long long)(c->has_expires ? c->expires : 0));
+    sa_cx_ckbuf_puts(b, tmp);
+    sa_cx_ckbuf_putc(b, '\t');
+    sa_cx_ckbuf_putn(b, c->name, c->name_len);
+    sa_cx_ckbuf_putc(b, '\t');
+    sa_cx_ckbuf_putn(b, c->value, c->value_len);
+    sa_cx_ckbuf_putc(b, '\n');
+  }
+}
+static SA_UNUSED int sa_cx_ck_parse_bool_word(const char *s, uint64_t n,
+                                              int *out) {
+  if (n == 4 && memcmp(s, "TRUE", 4) == 0) {
+    *out = 1;
+    return 1;
+  }
+  if (n == 5 && memcmp(s, "FALSE", 5) == 0) {
+    *out = 0;
+    return 1;
+  }
+  return 0;
+}
+static SA_UNUSED int sa_cx_ck_parse_i64_strict(const char *s, uint64_t n,
+                                               int64_t *out) {
+  if (n == 0) return 0;
+  int neg = 0;
+  uint64_t start = 0;
+  if (s[0] == '-') {
+    neg = 1;
+    start = 1;
+  } else if (s[0] == '+') {
+    start = 1;
+  }
+  if (start >= n) return 0;
+  uint64_t limit = neg ? (uint64_t)1 << 63 : (uint64_t)INT64_MAX;
+  uint64_t v = 0;
+  int ok = 1;
+  for (uint64_t i = start; i < n; i++) {
+    char c = s[i];
+    if (c < '0' || c > '9')
+      ok = 0;
+    else if (ok) {
+      uint64_t digit = (uint64_t)(c - '0');
+      if (v > (limit - digit) / 10)
+        ok = 0;
+      else
+        v = v * 10 + digit;
+    }
+  }
+  if (!ok) return 0;
+  if (neg)
+    *out = v == (uint64_t)1 << 63 ? INT64_MIN : -(int64_t)v;
+  else
+    *out = (int64_t)v;
+  return 1;
+}
+/* parse a whole Netscape cookie file into pending entries (not
+   yet inserted); 0 = error, detail in sa_cx_cookie_err */
+static SA_UNUSED int sa_cx_ck_parse_netscape(const char *data, uint64_t n,
+                                             sa_cx_cookie ***out_entries,
+                                             uint64_t *out_n) {
+  sa_cx_cookie **pending = 0;
+  uint64_t pending_n = 0, pending_cap = 0;
+  uint64_t line_no = 0;
+  uint64_t pos = 0;
+  char msg[128];
+  for (;;) {
+    uint64_t end = pos;
+    while (end < n && data[end] != '\n') end++;
+    const char *line = data + pos;
+    uint64_t ln = end - pos;
+    line_no++;
+    if (ln > 0 && line[ln - 1] == '\r') ln--;
+    if (ln > 0) {
+      int http_only = 0;
+      int skip = 0;
+      if (ln >= 10 && memcmp(line, "#HttpOnly_", 10) == 0) {
+        http_only = 1;
+        line += 10;
+        ln -= 10;
+      } else if (line[0] == '#') {
+        skip = 1;
+      }
+      if (!skip) {
+        const char *fields[8];
+        uint64_t flens[8];
+        uint64_t nf = 0;
+        uint64_t fstart = 0;
+        for (uint64_t i = 0; i <= ln; i++) {
+          if (i == ln || line[i] == '\t') {
+            if (nf < 8) {
+              fields[nf] = line + fstart;
+              flens[nf] = i - fstart;
+            }
+            nf++;
+            fstart = i + 1;
+          }
+        }
+        const char *err = 0;
+        if (nf > 7) {
+          snprintf(msg, sizeof msg,
+                   "cookie: netscape line %llu has too many fields",
+                   (unsigned long long)line_no);
+          err = msg;
+        } else if (nf != 7) {
+          snprintf(msg, sizeof msg,
+                   "cookie: netscape line %llu has %llu fields, want 7",
+                   (unsigned long long)line_no, (unsigned long long)nf);
+          err = msg;
+        } else {
+          int flag_all, secure;
+          int64_t expires_raw;
+          if (!sa_cx_ck_parse_bool_word(fields[1], flens[1], &flag_all)) {
+            snprintf(msg, sizeof msg,
+                     "cookie: netscape line %llu has a bad domain flag",
+                     (unsigned long long)line_no);
+            err = msg;
+          } else if (!sa_cx_ck_parse_bool_word(fields[3], flens[3], &secure)) {
+            snprintf(msg, sizeof msg,
+                     "cookie: netscape line %llu has a bad secure flag",
+                     (unsigned long long)line_no);
+            err = msg;
+          } else if (!sa_cx_ck_parse_i64_strict(fields[4], flens[4],
+                                                &expires_raw)) {
+            snprintf(msg, sizeof msg,
+                     "cookie: netscape line %llu has a bad expiry",
+                     (unsigned long long)line_no);
+            err = msg;
+          } else {
+            const char *domain = fields[0];
+            uint64_t dlen = flens[0];
+            if (dlen > 0 && domain[0] == '.') {
+              domain++;
+              dlen--;
+            }
+            if (!sa_cx_ck_valid_domain(domain, dlen)) {
+              snprintf(msg, sizeof msg,
+                       "cookie: netscape line %llu has a bad domain",
+                       (unsigned long long)line_no);
+              err = msg;
+            } else if (!sa_cx_ck_valid_name(fields[5], flens[5])) {
+              snprintf(msg, sizeof msg,
+                       "cookie: netscape line %llu has a bad name",
+                       (unsigned long long)line_no);
+              err = msg;
+            } else if (!sa_cx_ck_valid_value(fields[6], flens[6])) {
+              snprintf(msg, sizeof msg,
+                       "cookie: netscape line %llu has a bad value",
+                       (unsigned long long)line_no);
+              err = msg;
+            } else if (flens[2] == 0 || fields[2][0] != '/') {
+              snprintf(msg, sizeof msg,
+                       "cookie: netscape line %llu has a bad path",
+                       (unsigned long long)line_no);
+              err = msg;
+            } else {
+              sa_cx_cookie *entry =
+                  sa_cx_ck_new(fields[5], flens[5], fields[6], flens[6]);
+              entry->domain = sa_cx_ck_dup(domain, dlen);
+              for (uint64_t i = 0; i < dlen; i++)
+                entry->domain[i] =
+                    (char)sa_cx_ck_lower((unsigned char)entry->domain[i]);
+              entry->domain_len = dlen;
+              entry->has_domain = 1;
+              entry->host_only = !flag_all;
+              entry->path = sa_cx_ck_dup(fields[2], flens[2]);
+              entry->path_len = flens[2];
+              entry->has_path = 1;
+              if (expires_raw != 0) {
+                entry->expires = expires_raw;
+                entry->has_expires = 1;
+              }
+              entry->secure = secure;
+              entry->http_only = http_only;
+              if (pending_n == pending_cap) {
+                pending_cap = pending_cap ? pending_cap * 2 : 8;
+                pending = realloc(pending,
+                                  (size_t)pending_cap * sizeof(sa_cx_cookie *));
+              }
+              pending[pending_n++] = entry;
+            }
+          }
+        }
+        if (err) {
+          sa_cx_ck_set_err(err);
+          for (uint64_t i = 0; i < pending_n; i++)
+            sa_cx_ck_free_cookie(pending[i]);
+          free(pending);
+          return 0;
+        }
+      }
+    }
+    if (end >= n) break;
+    pos = end + 1;
+  }
+  *out_entries = pending;
+  *out_n = pending_n;
+  return 1;
+}
+/* ck_out_string: out slots cleared first; None -> 3; empty text
+   leaves the pointer null */
+static SA_UNUSED int32_t sa_cx_ck_out_string(void *out_ptr, void *out_len,
+                                             const char *s, uint64_t n,
+                                             int present) {
+  if (!out_ptr || !out_len) return 1;
+  *(void **)out_ptr = 0;
+  *(uint64_t *)out_len = 0;
+  if (!present) return 3;
+  if (n > 0) *(void **)out_ptr = sa_cx_ck_intern(s, n);
+  *(uint64_t *)out_len = n;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_cookie_last_error(void *out_ptr, void *out_len) {
+  if (!out_ptr || !out_len) return 1;
+  if (sa_cx_cookie_err_len == 0) {
+    *(void **)out_ptr = 0;
+    *(uint64_t *)out_len = 0;
+    return 3;
+  }
+  *(void **)out_ptr = sa_cx_ck_intern(sa_cx_cookie_err, sa_cx_cookie_err_len);
+  *(uint64_t *)out_len = sa_cx_cookie_err_len;
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_cookie_parse_set_cookie(void *ptr, int64_t len) {
+  sa_cx_ck_clear_err();
+  const char *raw;
+  uint64_t n;
+  if (!sa_cx_ck_bytes(ptr, len, &raw, &n)) {
+    sa_cx_ck_set_err("cookie: null bytes with nonzero length");
+    return 0;
+  }
+  sa_cx_cookie *c = sa_cx_ck_parse_set_cookie(raw, n);
+  if (!c) {
+    sa_cx_ck_set_err("cookie: invalid Set-Cookie value");
+    return 0;
+  }
+  return sa_cx_ck_register(c);
+}
+static SA_UNUSED uint64_t sa_cx_cookie_new(void *name_ptr, int64_t name_len,
+                                           void *value_ptr, int64_t value_len) {
+  sa_cx_ck_clear_err();
+  const char *name, *value;
+  uint64_t nlen, vlen;
+  if (!sa_cx_ck_bytes(name_ptr, name_len, &name, &nlen) ||
+      !sa_cx_ck_bytes(value_ptr, value_len, &value, &vlen))
+    return 0;
+  if (!sa_cx_ck_valid_name(name, nlen)) {
+    sa_cx_ck_set_err("cookie: invalid cookie name");
+    return 0;
+  }
+  if (!sa_cx_ck_valid_value(value, vlen)) {
+    sa_cx_ck_set_err("cookie: invalid cookie value");
+    return 0;
+  }
+  return sa_cx_ck_register(sa_cx_ck_new(name, nlen, value, vlen));
+}
+static SA_UNUSED int32_t sa_cx_cookie_free(uint64_t h) {
+  sa_cx_cookie_ent *e = sa_cx_ck_find(h);
+  if (!e) return 2;
+  e->alive = 0;
+  return 0;
+}
+/* which: 0 name, 1 value, 2 domain, 3 path, 4 serialize,
+   5 serialize_pair */
+static SA_UNUSED int32_t sa_cx_cookie_read_string(uint64_t h, void *out_ptr,
+                                                  void *out_len, int which) {
+  sa_cx_cookie_ent *e = sa_cx_ck_find(h);
+  if (!e) return 2;
+  sa_cx_cookie *c = e->c;
+  switch (which) {
+    case 0:
+      return sa_cx_ck_out_string(out_ptr, out_len, c->name, c->name_len, 1);
+    case 1:
+      return sa_cx_ck_out_string(out_ptr, out_len, c->value, c->value_len, 1);
+    case 2:
+      return sa_cx_ck_out_string(out_ptr, out_len, c->domain, c->domain_len,
+                                 c->has_domain);
+    case 3:
+      return sa_cx_ck_out_string(out_ptr, out_len, c->path, c->path_len,
+                                 c->has_path);
+    default: {
+      sa_cx_ckbuf b = {0, 0, 0};
+      sa_cx_ck_serialize(&b, c, which == 5);
+      int32_t r = sa_cx_ck_out_string(out_ptr, out_len, b.s ? b.s : "", b.n, 1);
+      free(b.s);
+      return r;
+    }
+  }
+}
+/* which: 0 expires, 1 max_age */
+static SA_UNUSED int32_t sa_cx_cookie_read_expiry(uint64_t h, void *out,
+                                                  int which) {
+  if (!out) return 1;
+  *(int64_t *)out = 0;
+  sa_cx_cookie_ent *e = sa_cx_ck_find(h);
+  if (!e) return 2;
+  sa_cx_cookie *c = e->c;
+  if (which == 0 ? !c->has_expires : !c->has_max_age) return 3;
+  *(int64_t *)out = which == 0 ? c->expires : c->max_age;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_cookie_flags(uint64_t h, void *out_secure,
+                                            void *out_http_only,
+                                            void *out_partitioned) {
+  if (!out_secure || !out_http_only || !out_partitioned) return 1;
+  sa_cx_cookie_ent *e = sa_cx_ck_find(h);
+  if (!e) return 2;
+  *(int32_t *)out_secure = e->c->secure ? 1 : 0;
+  *(int32_t *)out_http_only = e->c->http_only ? 1 : 0;
+  *(int32_t *)out_partitioned = e->c->partitioned ? 1 : 0;
+  return 0;
+}
+/* which: 0 same_site, 1 is_host_only */
+static SA_UNUSED int32_t sa_cx_cookie_read_flag(uint64_t h, void *out,
+                                                int which) {
+  if (!out) return 1;
+  *(int32_t *)out = 0;
+  sa_cx_cookie_ent *e = sa_cx_ck_find(h);
+  if (!e) return 2;
+  *(int32_t *)out =
+      which == 0 ? e->c->same_site : (e->c->host_only ? 1 : 0);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_cookie_set_domain(uint64_t h, void *ptr,
+                                                 int64_t len) {
+  sa_cx_cookie_ent *e = sa_cx_ck_find(h);
+  if (!e) return 2;
+  const char *raw;
+  uint64_t n;
+  if (!sa_cx_ck_bytes(ptr, len, &raw, &n)) return 1;
+  char *d;
+  uint64_t dlen;
+  if (!sa_cx_ck_normalize_domain(raw, n, &d, &dlen)) return 1;
+  free(e->c->domain);
+  e->c->domain = d;
+  e->c->domain_len = dlen;
+  e->c->has_domain = 1;
+  e->c->host_only = 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_cookie_set_path(uint64_t h, void *ptr,
+                                               int64_t len) {
+  sa_cx_cookie_ent *e = sa_cx_ck_find(h);
+  if (!e) return 2;
+  const char *raw;
+  uint64_t n;
+  if (!sa_cx_ck_bytes(ptr, len, &raw, &n)) return 1;
+  if (n == 0 || raw[0] != '/') return 1;
+  for (uint64_t i = 0; i < n; i++)
+    if (sa_cx_ck_is_ctl((unsigned char)raw[i])) return 1;
+  free(e->c->path);
+  e->c->path = sa_cx_ck_dup(raw, n);
+  e->c->path_len = n;
+  e->c->has_path = 1;
+  return 0;
+}
+/* which: 0 set_expires, 1 set_max_age, 2 clear_expiry */
+static SA_UNUSED int32_t sa_cx_cookie_set_expiry(uint64_t h, int64_t v,
+                                                 int which) {
+  sa_cx_cookie_ent *e = sa_cx_ck_find(h);
+  if (!e) return 2;
+  if (which == 0) {
+    e->c->expires = v;
+    e->c->has_expires = 1;
+  } else if (which == 1) {
+    e->c->max_age = v;
+    e->c->has_max_age = 1;
+  } else {
+    e->c->has_expires = 0;
+    e->c->has_max_age = 0;
+  }
+  return 0;
+}
+/* which: 0 secure, 1 http_only, 2 partitioned */
+static SA_UNUSED int32_t sa_cx_cookie_set_flag(uint64_t h, int64_t on,
+                                               int which) {
+  sa_cx_cookie_ent *e = sa_cx_ck_find(h);
+  if (!e) return 2;
+  if (which == 0)
+    e->c->secure = on != 0;
+  else if (which == 1)
+    e->c->http_only = on != 0;
+  else
+    e->c->partitioned = on != 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_cookie_set_same_site(uint64_t h, uint64_t mode) {
+  sa_cx_cookie_ent *e = sa_cx_ck_find(h);
+  if (!e) return 2;
+  mode &= 0xFFFFFFFFULL;
+  if (mode > 3) return 1;
+  e->c->same_site = (int)mode;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_cookie_is_expired(uint64_t h, int64_t now,
+                                                 void *out) {
+  if (!out) return 1;
+  *(int32_t *)out = 0;
+  sa_cx_cookie_ent *e = sa_cx_ck_find(h);
+  if (!e) return 2;
+  if (e->c->has_expires && e->c->expires <= now) *(int32_t *)out = 1;
+  return 0;
+}
+/* which: 0 domain_match, 1 path_match */
+static SA_UNUSED int32_t sa_cx_cookie_match(void *a_ptr, int64_t a_len,
+                                            void *b_ptr, int64_t b_len,
+                                            void *out, int which) {
+  if (!out) return 1;
+  *(int32_t *)out = 0;
+  const char *a, *b;
+  uint64_t an, bn;
+  if (!sa_cx_ck_bytes(a_ptr, a_len, &a, &an) ||
+      !sa_cx_ck_bytes(b_ptr, b_len, &b, &bn))
+    return 1;
+  int flag;
+  if (which == 0) {
+    if (an > 0 && a[0] == '.') {
+      a++;
+      an--;
+    }
+    flag = sa_cx_ck_domain_match(a, an, b, bn);
+  } else {
+    flag = sa_cx_ck_path_match(a, an, b, bn);
+  }
+  *(int32_t *)out = flag ? 1 : 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_cookie_header_pair_count(void *ptr, int64_t len,
+                                                        void *out) {
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  const char *raw;
+  uint64_t n;
+  if (!sa_cx_ck_bytes(ptr, len, &raw, &n)) return 1;
+  uint64_t count = 0;
+  uint64_t pos = 0;
+  for (;;) {
+    uint64_t end = pos;
+    while (end < n && raw[end] != ';') end++;
+    const char *seg = raw + pos;
+    uint64_t sn = end - pos;
+    sa_cx_ck_trim(&seg, &sn);
+    if (sn > 0) {
+      sa_cx_cookie *c = sa_cx_ck_parse_pair(seg, sn);
+      if (!c) return 1;
+      sa_cx_ck_free_cookie(c);
+      count++;
+    }
+    if (end >= n) break;
+    pos = end + 1;
+  }
+  *(uint64_t *)out = count;
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_cookie_header_pair_at(void *ptr, int64_t len,
+                                                      int64_t want) {
+  sa_cx_ck_clear_err();
+  const char *raw;
+  uint64_t n;
+  if (!sa_cx_ck_bytes(ptr, len, &raw, &n)) return 0;
+  int64_t idx = 0;
+  uint64_t pos = 0;
+  for (;;) {
+    uint64_t end = pos;
+    while (end < n && raw[end] != ';') end++;
+    const char *seg = raw + pos;
+    uint64_t sn = end - pos;
+    sa_cx_ck_trim(&seg, &sn);
+    if (sn > 0) {
+      if (idx == want) {
+        sa_cx_cookie *c = sa_cx_ck_parse_pair(seg, sn);
+        if (!c) {
+          sa_cx_ck_set_err("cookie: invalid Cookie header pair");
+          return 0;
+        }
+        return sa_cx_ck_register(c);
+      }
+      idx++;
+    }
+    if (end >= n) break;
+    pos = end + 1;
+  }
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_cookie_jar_new(void) {
+  sa_cx_jars = realloc(sa_cx_jars,
+                       (size_t)(sa_cx_jars_n + 1) * sizeof(sa_cx_jar));
+  sa_cx_jar *jar = &sa_cx_jars[sa_cx_jars_n++];
+  memset(jar, 0, sizeof *jar);
+  jar->h = sa_nh_alloc();
+  jar->alive = 1;
+  jar->next_seq = 1;
+  return jar->h;
+}
+static SA_UNUSED int32_t sa_cx_cookie_jar_free(uint64_t h) {
+  sa_cx_jar *jar = sa_cx_jar_find(h);
+  if (!jar) return 2;
+  jar->alive = 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_cookie_jar_set_policy(uint64_t h,
+                                                     uint64_t policy) {
+  sa_cx_jar *jar = sa_cx_jar_find(h);
+  if (!jar) return 2;
+  policy &= 0xFFFFFFFFULL;
+  if (policy > 2) return 1;
+  jar->policy = (int)policy;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_cookie_jar_policy(uint64_t h, void *out) {
+  if (!out) return 1;
+  *(int32_t *)out = 0;
+  sa_cx_jar *jar = sa_cx_jar_find(h);
+  if (!jar) return 2;
+  *(int32_t *)out = jar->policy;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_jar_store_at(uint64_t h, void *url_ptr,
+                                            int64_t url_len, void *sc_ptr,
+                                            int64_t sc_len, int64_t now,
+                                            void *out) {
+  if (!out) return 1;
+  sa_cx_jar *jar = sa_cx_jar_find(h);
+  if (!jar) return 2;
+  const char *url_raw, *sc_raw;
+  uint64_t ulen, sclen;
+  if (!sa_cx_ck_bytes(url_ptr, url_len, &url_raw, &ulen) ||
+      !sa_cx_ck_bytes(sc_ptr, sc_len, &sc_raw, &sclen))
+    return 1;
+  sa_cx_ck_url url;
+  if (!sa_cx_ck_split_url(url_raw, ulen, &url)) return 1;
+  sa_cx_cookie *parsed = sa_cx_ck_parse_set_cookie(sc_raw, sclen);
+  if (!parsed) return 1;
+  int result = sa_cx_jar_store_parsed(jar, &url, parsed, now);
+  *(int32_t *)out = result;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_jar_header_at(uint64_t h, void *url_ptr,
+                                             int64_t url_len, int64_t now,
+                                             void *out_ptr, void *out_len) {
+  if (!out_ptr || !out_len) return 1;
+  *(void **)out_ptr = 0;
+  *(uint64_t *)out_len = 0;
+  sa_cx_jar *jar = sa_cx_jar_find(h);
+  if (!jar) return 2;
+  const char *url_raw;
+  uint64_t ulen;
+  if (!sa_cx_ck_bytes(url_ptr, url_len, &url_raw, &ulen)) return 1;
+  sa_cx_ck_url url;
+  if (!sa_cx_ck_split_url(url_raw, ulen, &url)) return 1;
+  sa_cx_ckbuf b = {0, 0, 0};
+  if (!sa_cx_jar_header_value(jar, &url, now, &b)) {
+    free(b.s);
+    return 3;
+  }
+  int32_t r = sa_cx_ck_out_string(out_ptr, out_len, b.s ? b.s : "", b.n, 1);
+  free(b.s);
+  return r;
+}
+static SA_UNUSED int32_t sa_cx_cookie_jar_count(uint64_t h, void *out) {
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  sa_cx_jar *jar = sa_cx_jar_find(h);
+  if (!jar) return 2;
+  *(uint64_t *)out = jar->entries_n;
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_cookie_jar_at(uint64_t h, int64_t index) {
+  sa_cx_jar *jar = sa_cx_jar_find(h);
+  if (!jar) return 0;
+  if (index < 0 || (uint64_t)index >= jar->entries_n) return 0;
+  sa_cx_cookie *copy = sa_cx_ck_copy(jar->entries[index].c);
+  copy->has_max_age = 0;
+  return sa_cx_ck_register(copy);
+}
+static SA_UNUSED int32_t sa_cx_cookie_jar_clear(uint64_t h) {
+  sa_cx_jar *jar = sa_cx_jar_find(h);
+  if (!jar) return 2;
+  jar->entries_n = 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_cookie_jar_evict_expired(uint64_t h, int64_t now,
+                                                        void *out) {
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  sa_cx_jar *jar = sa_cx_jar_find(h);
+  if (!jar) return 2;
+  *(uint64_t *)out = sa_cx_jar_evict_expired(jar, now);
+  return 0;
+}
+/* path argument shared by save/load: 0 usable (malloc'd,
+   NUL-terminated), else the interpreter return code */
+static SA_UNUSED int sa_cx_ck_path_arg(void *ptr, int64_t len, char **out) {
+  if (len > 0 && !ptr) return 1;
+  if (len == 0) return 1;
+  if (len < 0) return 6;
+  const char *raw = (const char *)ptr;
+  if (memchr(raw, 0, (size_t)len)) return 6;
+  *out = sa_cx_ck_dup(raw, (uint64_t)len);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_cookie_jar_save(uint64_t h, void *ptr,
+                                               int64_t len) {
+  sa_cx_jar *jar = sa_cx_jar_find(h);
+  if (!jar) return 2;
+  char *path;
+  int bad = sa_cx_ck_path_arg(ptr, len, &path);
+  if (bad) return bad;
+  FILE *f = fopen(path, "wb");
+  free(path);
+  if (!f) return 6;
+  sa_cx_ckbuf b = {0, 0, 0};
+  sa_cx_jar_save_text(jar, &b);
+  size_t wrote = b.n ? fwrite(b.s, 1, (size_t)b.n, f) : 0;
+  int ok = wrote == (size_t)b.n;
+  free(b.s);
+  if (fclose(f) != 0) ok = 0;
+  return ok ? 0 : 6;
+}
+static SA_UNUSED int32_t sa_cx_cookie_jar_load(uint64_t h, void *ptr,
+                                               int64_t len, void *out) {
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  sa_cx_jar *jar = sa_cx_jar_find(h);
+  if (!jar) return 2;
+  char *path;
+  int bad = sa_cx_ck_path_arg(ptr, len, &path);
+  if (bad) return bad;
+  FILE *f = fopen(path, "rb");
+  free(path);
+  if (!f) return 6;
+  uint64_t cap = 65536, n = 0;
+  char *data = malloc((size_t)cap);
+  int io_err = 0;
+  for (;;) {
+    if (n == cap) {
+      if (cap > 16 * 1024 * 1024) {
+        io_err = 1;
+        break;
+      }
+      cap *= 2;
+      data = realloc(data, (size_t)cap);
+    }
+    size_t got = fread(data + n, 1, (size_t)(cap - n), f);
+    n += got;
+    if (got == 0) {
+      if (ferror(f)) io_err = 1;
+      break;
+    }
+    if (n > 16 * 1024 * 1024) {
+      io_err = 1;
+      break;
+    }
+  }
+  fclose(f);
+  if (io_err) {
+    free(data);
+    return 6;
+  }
+  sa_cx_cookie **pending;
+  uint64_t pending_n;
+  if (!sa_cx_ck_parse_netscape(data, n, &pending, &pending_n)) {
+    free(data);
+    return 1;
+  }
+  free(data);
+  for (uint64_t i = 0; i < pending_n; i++) sa_cx_jar_insert(jar, pending[i]);
+  free(pending);
+  *(uint64_t *)out = pending_n;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_cookie_jar_request_header(uint64_t h,
+                                                         void *url_ptr,
+                                                         int64_t url_len,
+                                                         void *out_ptr,
+                                                         void *out_len) {
+  return sa_cx_jar_header_at(h, url_ptr, url_len, (int64_t)time(0), out_ptr,
+                             out_len);
+}
+static SA_UNUSED int32_t sa_cx_cookie_jar_store_response(uint64_t h,
+                                                         void *url_ptr,
+                                                         int64_t url_len,
+                                                         void *sc_ptr,
+                                                         int64_t sc_len) {
+  int32_t scratch = 0;
+  return sa_cx_jar_store_at(h, url_ptr, url_len, sc_ptr, sc_len,
+                            (int64_t)time(0), &scratch);
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -18466,6 +20205,222 @@ static SA_UNUSED int32_t sa_cx_comp_buffer_free(uint64_t h) {
       | "sa_std_compress_buffer_free" when n >= 1 ->
           Some
             ([], Printf.sprintf "sa_cx_comp_buffer_free(%s)" (u64_p 0))
+      (* F-class cookie whole-family expansion (muse 61117
+         order 2): helper calls mirror lib/interp.ml argument
+         order and failure codes (0 ok, 1 invalid, 2 miss,
+         3 absent, 6 file IO) *)
+      | "sa_cookie_last_error" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_last_error(%s, %s)"
+                (ptr_p 0 ) (ptr_p 1) )
+      | "sa_cookie_parse_set_cookie" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_parse_set_cookie(%s, %s)"
+                (ptr_p 0 ) (int_p 1) )
+      | "sa_cookie_new" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_new(%s, %s, %s, %s)"
+                (ptr_p 0 ) (int_p 1 ) (ptr_p 2 ) (int_p 3) )
+      | "sa_cookie_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_free(%s)"
+                (u64_p 0) )
+      | "sa_cookie_name" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_read_string(%s, %s, %s, 0)"
+                (u64_p 0 ) (ptr_p 1 ) (ptr_p 2) )
+      | "sa_cookie_value" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_read_string(%s, %s, %s, 1)"
+                (u64_p 0 ) (ptr_p 1 ) (ptr_p 2) )
+      | "sa_cookie_domain" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_read_string(%s, %s, %s, 2)"
+                (u64_p 0 ) (ptr_p 1 ) (ptr_p 2) )
+      | "sa_cookie_path" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_read_string(%s, %s, %s, 3)"
+                (u64_p 0 ) (ptr_p 1 ) (ptr_p 2) )
+      | "sa_cookie_serialize" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_read_string(%s, %s, %s, 4)"
+                (u64_p 0 ) (ptr_p 1 ) (ptr_p 2) )
+      | "sa_cookie_serialize_pair" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_read_string(%s, %s, %s, 5)"
+                (u64_p 0 ) (ptr_p 1 ) (ptr_p 2) )
+      | "sa_cookie_expires" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_read_expiry(%s, %s, 0)"
+                (u64_p 0 ) (ptr_p 1) )
+      | "sa_cookie_max_age" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_read_expiry(%s, %s, 1)"
+                (u64_p 0 ) (ptr_p 1) )
+      | "sa_cookie_flags" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_flags(%s, %s, %s, %s)"
+                (u64_p 0 ) (ptr_p 1 ) (ptr_p 2 ) (ptr_p 3) )
+      | "sa_cookie_same_site" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_read_flag(%s, %s, 0)"
+                (u64_p 0 ) (ptr_p 1) )
+      | "sa_cookie_is_host_only" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_read_flag(%s, %s, 1)"
+                (u64_p 0 ) (ptr_p 1) )
+      | "sa_cookie_set_domain" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_set_domain(%s, %s, %s)"
+                (u64_p 0 ) (ptr_p 1 ) (int_p 2) )
+      | "sa_cookie_set_path" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_set_path(%s, %s, %s)"
+                (u64_p 0 ) (ptr_p 1 ) (int_p 2) )
+      | "sa_cookie_set_expires" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_set_expiry(%s, %s, 0)"
+                (u64_p 0 ) (int_p 1) )
+      | "sa_cookie_set_max_age" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_set_expiry(%s, %s, 1)"
+                (u64_p 0 ) (int_p 1) )
+      | "sa_cookie_clear_expiry" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_set_expiry(%s, 0, 2)"
+                (u64_p 0) )
+      | "sa_cookie_set_secure" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_set_flag(%s, %s, 0)"
+                (u64_p 0 ) (int_p 1) )
+      | "sa_cookie_set_http_only" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_set_flag(%s, %s, 1)"
+                (u64_p 0 ) (int_p 1) )
+      | "sa_cookie_set_partitioned" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_set_flag(%s, %s, 2)"
+                (u64_p 0 ) (int_p 1) )
+      | "sa_cookie_set_same_site" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_set_same_site(%s, %s)"
+                (u64_p 0 ) (u64_p 1) )
+      | "sa_cookie_is_expired" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_is_expired(%s, %s, %s)"
+                (u64_p 0 ) (int_p 1 ) (ptr_p 2) )
+      | "sa_cookie_domain_match" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_match(%s, %s, %s, %s, %s, 0)"
+                (ptr_p 0 ) (int_p 1 ) (ptr_p 2 ) (int_p 3 ) (ptr_p 4) )
+      | "sa_cookie_path_match" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_match(%s, %s, %s, %s, %s, 1)"
+                (ptr_p 0 ) (int_p 1 ) (ptr_p 2 ) (int_p 3 ) (ptr_p 4) )
+      | "sa_cookie_header_pair_count" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_header_pair_count(%s, %s, %s)"
+                (ptr_p 0 ) (int_p 1 ) (ptr_p 2) )
+      | "sa_cookie_header_pair_at" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_header_pair_at(%s, %s, %s)"
+                (ptr_p 0 ) (int_p 1 ) (int_p 2) )
+      | "sa_cookie_jar_new" ->
+          Some ([], "sa_cx_cookie_jar_new()")
+      | "sa_cookie_jar_free" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_jar_free(%s)"
+                (u64_p 0) )
+      | "sa_cookie_jar_set_policy" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_jar_set_policy(%s, %s)"
+                (u64_p 0 ) (u64_p 1) )
+      | "sa_cookie_jar_policy" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_jar_policy(%s, %s)"
+                (u64_p 0 ) (ptr_p 1) )
+      | "sa_cookie_jar_store" when n >= 7 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_jar_store_at(%s, %s, %s, %s, %s, %s, %s)"
+                (u64_p 0 ) (ptr_p 1 ) (int_p 2 ) (ptr_p 3 ) (int_p 4 ) (int_p 5 ) (ptr_p 6) )
+      | "sa_cookie_jar_header" when n >= 6 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_jar_header_at(%s, %s, %s, %s, %s, %s)"
+                (u64_p 0 ) (ptr_p 1 ) (int_p 2 ) (int_p 3 ) (ptr_p 4 ) (ptr_p 5) )
+      | "sa_cookie_jar_count" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_jar_count(%s, %s)"
+                (u64_p 0 ) (ptr_p 1) )
+      | "sa_cookie_jar_at" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_jar_at(%s, %s)"
+                (u64_p 0 ) (int_p 1) )
+      | "sa_cookie_jar_clear" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_jar_clear(%s)"
+                (u64_p 0) )
+      | "sa_cookie_jar_evict_expired" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_jar_evict_expired(%s, %s, %s)"
+                (u64_p 0 ) (int_p 1 ) (ptr_p 2) )
+      | "sa_cookie_jar_save" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_jar_save(%s, %s, %s)"
+                (u64_p 0 ) (ptr_p 1 ) (int_p 2) )
+      | "sa_cookie_jar_load" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_jar_load(%s, %s, %s, %s)"
+                (u64_p 0 ) (ptr_p 1 ) (int_p 2 ) (ptr_p 3) )
+      | "sa_cookie_jar_request_header" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_jar_request_header(%s, %s, %s, %s, %s)"
+                (u64_p 0 ) (ptr_p 1 ) (int_p 2 ) (ptr_p 3 ) (ptr_p 4) )
+      | "sa_cookie_jar_store_response" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_cookie_jar_store_response(%s, %s, %s, %s, %s)"
+                (u64_p 0 ) (ptr_p 1 ) (int_p 2 ) (ptr_p 3 ) (int_p 4) )
       | _ -> None
     in
     match body with
