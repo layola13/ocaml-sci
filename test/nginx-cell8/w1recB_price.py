@@ -19,7 +19,7 @@ import bench_cell8 as B
 
 CELL8 = os.path.dirname(os.path.abspath(__file__))
 RUN = B.RUN
-B.ARMS["ours"]["bin"] = f"{RUN}/slanginx-ours-w1A3"
+B.ARMS["ours"]["bin"] = os.environ.get("OURS_BIN", f"{RUN}/slanginx-ours-w1A3")
 HZ = os.sysconf("SC_CLK_TCK")
 
 BIGHEAD = b"".join(b"X-Pad-%02d: %s\r\n" % (i, b"p" * 90) for i in range(14))

@@ -29057,15 +29057,22 @@ e ".Lws2c_utf8_valid:";
       e "    lea rax, [rip + sa_hs_recycled]";
       e "    mov rax, [rax+rcx*8]";
       e "    test rax, rax";
-      e "    jz .Lh_acc_recnext";
+      e "    jle .Lh_acc_recnext";
       e "    mov r13d, 1";
       e "    dec rax";
       e "    mov [rsp+296], rax";
-      (* W1 recovery step2: probe readiness with poll first;
-         the 64-slot carry scan runs only for fds poll says
-         are not readable (carry-pending claim). The old
-         order paid up to 64 carry compares per parked fd
-         per scan pass on the hot ready path. *)
+      (* W1 recovery segment B (muse 61658): same-index
+         parking makes carry state an O(1) slot read.
+         Carry-pending slots claim without a poll; other
+         parked fds get one readiness poll. The claim is
+         verified after the cmpxchg (carry or poll on the
+         owned slot) so an fd-number ABA repark between
+         probe and claim cannot hand this worker an
+         unready fd: a failed verify reparks the slot and
+         the scan continues. *)
+      e "    lea rdx, [rip + sa_hs_carry_len]";
+      e "    cmp qword ptr [rdx+rcx*8], 0";
+      e "    jne .Lh_acc_claim";
       e "    mov dword ptr [rsp+304], eax";
       e "    mov word ptr [rsp+308], 1";
       e "    mov word ptr [rsp+310], 0";
@@ -29076,22 +29083,6 @@ e ".Lws2c_utf8_valid:";
       e "    syscall";
       e "    test rax, rax";
       e "    jg .Lh_acc_claim";
-      e "    xor r11d, r11d";
-      e ".Lh_acc_carrychk:";
-      e "    cmp r11, 64";
-      e "    jae .Lh_acc_recnext";
-      e "    mov rcx, r15";
-      e "    add rcx, r11";
-      e "    lea rax, [rip + sa_hs_carry_fd]";
-      e "    mov rax, [rax+rcx*8]";
-      e "    cmp rax, [rsp+296]";
-      e "    jne .Lh_acc_carrychknext";
-      e "    lea rax, [rip + sa_hs_carry_len]";
-      e "    cmp qword ptr [rax+rcx*8], 0";
-      e "    jne .Lh_acc_claim";
-      e ".Lh_acc_carrychknext:";
-      e "    inc r11";
-      e "    jmp .Lh_acc_carrychk";
       e ".Lh_acc_recnext:";
       e "    inc r14";
       e "    jmp .Lh_acc_recscan";
@@ -29105,6 +29096,28 @@ e ".Lws2c_utf8_valid:";
       e "    xor r10d, r10d";
       e "    lock cmpxchg [rdx], r10";
       e "    jne .Lh_acc_recnext";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    cmp qword ptr [rax+rcx*8], 0";
+      e "    jne .Lh_acc_claimed";
+      e "    mov rax, [rsp+296]";
+      e "    mov dword ptr [rsp+304], eax";
+      e "    mov word ptr [rsp+308], 1";
+      e "    mov word ptr [rsp+310], 0";
+      e "    lea rdi, [rsp+304]";
+      e "    mov esi, 1";
+      e "    xor edx, edx";
+      e "    mov eax, 7";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    jg .Lh_acc_claimed";
+      e "    mov rcx, r15";
+      e "    add rcx, r14";
+      e "    lea rax, [rip + sa_hs_recycled]";
+      e "    mov r10, [rsp+296]";
+      e "    inc r10";
+      e "    mov [rax+rcx*8], r10";
+      e "    jmp .Lh_acc_recnext";
+      e ".Lh_acc_claimed:";
       e "    mov rax, [rsp+296]";
       e "    mov [rsp+16], rax";
       e "    mov qword ptr [rsp+248], 1";
@@ -29139,7 +29152,7 @@ e ".Lws2c_utf8_valid:";
       e "    lea rax, [rip + sa_hs_recycled]";
       e "    mov rax, [rax+rcx*8]";
       e "    test rax, rax";
-      e "    jz .Lh_acc_pollbuildnext";
+      e "    jle .Lh_acc_pollbuildnext";
       e "    dec rax";
       e "    mov rcx, r13";
       e "    shl rcx, 3";
@@ -29184,7 +29197,39 @@ e ".Lws2c_utf8_valid:";
       e ".Lh_acc_carrytake:";
       (* pipelined carry-over: bytes read past the previous
          request on this connection were kept in its carry
-         slot; take them as this accept's initial buffer *)
+         slot; take them as this accept's initial buffer.
+         Segment B: the claimed slot r14 owns this fd's
+         carry under same-index parking, so the fast path
+         is one slot read; a carry_fd mismatch (invariant
+         broken by some other writer) falls back to the
+         old 64-slot scan below. *)
+      e "    mov rcx, r15";
+      e "    add rcx, r14";
+      e "    lea rax, [rip + sa_hs_carry_fd]";
+      e "    mov rax, [rax+rcx*8]";
+      e "    cmp rax, [rsp+16]";
+      e "    jne .Lh_acc_carryscan0";
+      e "    lea rax, [rip + sa_hs_carry_buf]";
+      e "    xor edx, edx";
+      e "    xchg rdx, [rax+rcx*8]";
+      e "    mov [rsp+24], rdx";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    mov rax, [rax+rcx*8]";
+      e "    mov [rsp+288], rax";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    lea rax, [rip + sa_hs_carry_fd]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    test rdx, rdx";
+      e "    jz .Lh_acc_allocbuf";
+      e "    mov r12, rdx";
+      e "    mov rax, [rsp+288]";
+      e "    mov [rsp+32], rax";
+      e "    mov qword ptr [rsp+40], -1";
+      e "    mov qword ptr [rsp+56], -1";
+      e "    mov qword ptr [rsp+64], 0";
+      e "    jmp .Lh_acc_skiplf";
+      e ".Lh_acc_carryscan0:";
       e "    xor r14d, r14d";
       e ".Lh_acc_carryscan:";
       e "    cmp r14, 64";
@@ -30123,21 +30168,29 @@ e ".Lws2c_utf8_valid:";
       e "    movzx eax, word ptr [rsp+6]";
       e "    test eax, 56";
       e "    jnz .Lh_rf_close";
-      (* pipelined carry-over: leftover bytes past this
-         request move to the buffer head and park in the
-         carry slot; a busy carry slot closes the connection
-         instead of dropping pipelined bytes into a hang *)
+      (* pipelined carry-over + same-index parking (W1
+         recovery segment B, muse 61658): leftover bytes
+         past this request move to the buffer head; the fd
+         and its carry park in ONE pool slot index so the
+         claim path reads carry state O(1) by slot instead
+         of scanning 64 carry slots per parked fd. The slot
+         is claimed with a -2 parking sentinel first, carry
+         fields are filled, then the fd is published
+         (fd+1); scanners skip non-positive slots, so no
+         scanner observes a half-parked slot. A full pool
+         closes the connection (same as before). *)
       e "    lea rax, [rip + sa_hs_req_server]";
       e "    mov rax, [rax+r12*8]";
       e "    mov [rsp+24], rax";
+      e "    mov qword ptr [rsp+16], 0";
       e "    lea rax, [rip + sa_hs_carry_off]";
       e "    mov rax, [rax+r12*8]";
       e "    cmp rax, -1";
-      e "    je .Lh_rf_recycle";
+      e "    je .Lh_rf_park";
       e "    lea rdx, [rip + sa_hs_carry_tot]";
       e "    mov rdx, [rdx+r12*8]";
       e "    sub rdx, rax";
-      e "    jbe .Lh_rf_recycle";
+      e "    jbe .Lh_rf_park";
       e "    mov [rsp+16], rdx";
       e "    mov rcx, rdx";
       e "    mov rsi, [rbx+8]";
@@ -30145,80 +30198,52 @@ e ".Lws2c_utf8_valid:";
       e "    mov rdi, [rbx+8]";
       e "    cld";
       e "    rep movsb";
-      (* park the leftover in any free carry slot of this
-         server's pool; all 64 busy closes the connection *)
+      e ".Lh_rf_park:";
       e "    xor r11d, r11d";
-      e ".Lh_rf_carrypark:";
+      e ".Lh_rf_parkscan:";
       e "    cmp r11, 64";
       e "    jae .Lh_rf_close";
-      e "    mov rcx, [rsp+24]";
-      e "    shl rcx, 6";
-      e "    add rcx, r11";
-      e "    lea rdx, [rip + sa_hs_carry_buf]";
-      e "    lea rdx, [rdx+rcx*8]";
-      e "    xor eax, eax";
-      e "    mov r10, [rbx+8]";
-      e "    lock cmpxchg [rdx], r10";
-      e "    je .Lh_rf_carryparked";
-      e "    inc r11";
-      e "    jmp .Lh_rf_carrypark";
-      e ".Lh_rf_carryparked:";
-      e "    lea rax, [rip + sa_hs_carry_len]";
-      e "    mov r10, [rsp+16]";
-      e "    mov [rax+rcx*8], r10";
-      e "    lea rax, [rip + sa_hs_carry_fd]";
-      e "    mov [rax+rcx*8], r13";
-      (* buffer ownership passes to the carry slot now, before
-         the fd is published in the recycled pool: [rsp+8]=2
-         tells the done path not to re-derive ownership from
-         the carry arrays (an accept may claim the slot the
-         moment the fd is published) *)
-      e "    mov qword ptr [rsp+8], 2";
-      e ".Lh_rf_recycle:";
-      (* park the fd in any free recycled slot of this pool *)
-      e "    xor r11d, r11d";
-      e ".Lh_rf_recpark:";
-      e "    cmp r11, 64";
-      e "    jae .Lh_rf_recycle_fail";
       e "    mov rcx, [rsp+24]";
       e "    shl rcx, 6";
       e "    add rcx, r11";
       e "    lea rdx, [rip + sa_hs_recycled]";
       e "    lea rdx, [rdx+rcx*8]";
-      e "    lea r10, [r13+1]";
       e "    xor eax, eax";
+      e "    mov r10, -2";
       e "    lock cmpxchg [rdx], r10";
-      e "    je .Lh_rf_recparked";
-      e "    inc r11";
-      e "    jmp .Lh_rf_recpark";
-      e ".Lh_rf_recparked:";
-      e "    cmp qword ptr [rsp+8], 2";
-      e "    je .Lh_rf_done";
-      e "    mov qword ptr [rsp+8], 1";
-      e "    jmp .Lh_rf_done";
-      e ".Lh_rf_recycle_fail:";
-      (* pool full: drop this connection's carry slot, if any *)
-      e "    xor r11d, r11d";
-      e "    mov r10, [rbx+8]";
-      e ".Lh_rf_carrydrop:";
-      e "    cmp r11, 64";
-      e "    jae .Lh_rf_close";
-      e "    mov rcx, [rsp+24]";
-      e "    shl rcx, 6";
-      e "    add rcx, r11";
+      e "    jne .Lh_rf_parknext";
+      (* slot claimed (sentinel): fill carry fields, then
+         publish. Buffer ownership passes to the carry slot
+         only when leftover > 0 ([rsp+8]=2, decided before
+         the fd is published, as before). *)
+      e "    cmp qword ptr [rsp+16], 0";
+      e "    je .Lh_rf_parknocarry";
       e "    lea rax, [rip + sa_hs_carry_buf]";
-      e "    cmp [rax+rcx*8], r10";
-      e "    je .Lh_rf_carrydropped";
-      e "    inc r11";
-      e "    jmp .Lh_rf_carrydrop";
-      e ".Lh_rf_carrydropped:";
+      e "    mov r10, [rbx+8]";
+      e "    mov [rax+rcx*8], r10";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    mov r10, [rsp+16]";
+      e "    mov [rax+rcx*8], r10";
+      e "    lea rax, [rip + sa_hs_carry_fd]";
+      e "    mov [rax+rcx*8], r13";
+      e "    mov qword ptr [rsp+8], 2";
+      e "    jmp .Lh_rf_publish";
+      e ".Lh_rf_parknocarry:";
+      e "    lea rax, [rip + sa_hs_carry_buf]";
       e "    mov qword ptr [rax+rcx*8], 0";
       e "    lea rax, [rip + sa_hs_carry_len]";
       e "    mov qword ptr [rax+rcx*8], 0";
       e "    lea rax, [rip + sa_hs_carry_fd]";
       e "    mov qword ptr [rax+rcx*8], 0";
-      e "    mov qword ptr [rsp+8], 0";
-      e "    jmp .Lh_rf_close";
+      e "    mov qword ptr [rsp+8], 1";
+      e ".Lh_rf_publish:";
+      e "    lea rax, [rip + sa_hs_recycled]";
+      e "    lea r10, [r13+1]";
+      e "    mov [rax+rcx*8], r10";
+      e "    jmp .Lh_rf_done";
+      e ".Lh_rf_parknext:";
+      e "    inc r11";
+      e "    jmp .Lh_rf_parkscan";
       e ".Lh_rf_close:";
       e "    mov rdi, r13";
       e "    mov eax, 3";
@@ -30993,26 +31018,15 @@ e ".Lws2c_utf8_valid:";
       e "    lea rax, [rip + sa_hs_recycled]";
       e "    mov rax, [rax+rcx*8]";
       e "    test rax, rax";
-      e "    jz .Lsv2_acc_recnext";
+      e "    jle .Lsv2_acc_recnext";
       e "    dec rax";
       e "    mov rdx, rax";
       (* pipelined bytes already buffered for this connection:
-         no fd readiness to wait for *)
-      e "    xor r10d, r10d";
-      e ".Lsv2_acc_carryscan:";
-      e "    cmp r10, 64";
-      e "    jae .Lsv2_acc_recpoll";
-      e "    mov rcx, r9";
-      e "    add rcx, r10";
-      e "    lea rax, [rip + sa_hs_carry_fd]";
-      e "    cmp [rax+rcx*8], rdx";
-      e "    jne .Lsv2_acc_carrynext";
+         no fd readiness to wait for. Segment B same-index
+         parking: carry state is the slot's own carry_len. *)
       e "    lea rax, [rip + sa_hs_carry_len]";
       e "    cmp qword ptr [rax+rcx*8], 0";
       e "    jne .Lsv2_acc_go";
-      e ".Lsv2_acc_carrynext:";
-      e "    inc r10";
-      e "    jmp .Lsv2_acc_carryscan";
       e ".Lsv2_acc_recpoll:";
       e "    mov dword ptr [rsp+8], edx";
       e "    mov word ptr [rsp+12], 1";
@@ -31055,7 +31069,7 @@ e ".Lws2c_utf8_valid:";
       e "    lea rax, [rip + sa_hs_recycled]";
       e "    mov rax, [rax+rcx*8]";
       e "    test rax, rax";
-      e "    jz .Lsv2_acc_pbnext";
+      e "    jle .Lsv2_acc_pbnext";
       e "    dec rax";
       e "    mov rcx, r10";
       e "    shl rcx, 3";
