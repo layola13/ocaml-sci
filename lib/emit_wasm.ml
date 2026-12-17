@@ -65,6 +65,13 @@ let error fmt = Printf.ksprintf (fun s -> raise (Emit_error s)) fmt
    structuring (forward branch into the loop interior) *)
 let loop_audit = ref (0, 0, 0, 0, 0, 0, 0)
 
+(* unit 23 assign-copy audit accumulator (SA_WASM_AUDIT): assigns,
+   reg-src assigns, self assigns, dead-dst assigns, producer-
+   adjacent single-use assigns, eligible ones (same wty, no
+   release/move of src), other copies (borrow/raw/assume/try),
+   eligible producer-adjacent other copies, status copies *)
+let copy_audit = ref (0, 0, 0, 0, 0, 0, 0, 0, 0)
+
 (* unit 22: raised when a candidate structured region turns out
    not to be structurable; the segments stay dispatch units *)
 exception Region_fail
@@ -1853,6 +1860,101 @@ let audit_loops segment_of_label segments =
     (f + 1, s + n, be + !back_edges, hd + headers, c + !cand,
      cs + !cand_segs, cf + !cand_fwd)
 
+(* producer instructions whose dst can be renamed to a following
+   copy's dst (unit 23): single dst, value already in the dst
+   local's wty, no extra result locals (cmpxchg ok excluded) *)
+let producer_dst = function
+  | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+  | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
+  | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
+  | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+  | Atomic_rmw { dst; _ } -> Some dst
+  | Call { dst; _ } | Call_indirect { dst; _ } -> dst
+  | _ -> None
+
+(* unit 23 audit: classify copy instructions of one function.
+   A copy is producer-adjacent when the immediately preceding
+   instruction in the same segment defines its source and that
+   source's only operand use is this copy; eligible adds same
+   wty for dst/src and no release/move of the source (those are
+   excluded from use counts but still read the local). *)
+let audit_copies segments uses reg_prim fallible_regs defined_regs insts =
+  let uses_of r =
+    match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+  in
+  let wty r =
+    wty_of_prim (match Hashtbl.find_opt reg_prim r with
+                 | Some t -> t | None -> I64)
+  in
+  let released = Hashtbl.create 8 in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Release r | Move_inst r -> Hashtbl.replace released r true
+       | _ -> ())
+    insts;
+  let assigns = ref 0 and reg_src = ref 0 and self_c = ref 0 in
+  let dead = ref 0 and prod_adj = ref 0 and elig = ref 0 in
+  let other = ref 0 and other_elig = ref 0 and status = ref 0 in
+  let classify is_assign dst src prev =
+    let adjacent =
+      match prev with
+      | Some p -> producer_dst p.body = Some src
+      | None -> false
+    in
+    let eligible =
+      adjacent && uses_of src = 1 && wty dst = wty src
+      && not (Hashtbl.mem released src)
+    in
+    if is_assign then begin
+      if adjacent && uses_of src = 1 then incr prod_adj;
+      if eligible then incr elig
+    end
+    else if eligible then incr other_elig
+  in
+  Array.iter
+    (fun seg ->
+       let rec go prev = function
+         | [] -> ()
+         | inst :: rest ->
+             (match inst.body with
+              | Assign { dst; src } ->
+                  incr assigns;
+                  (match src with
+                   | Reg r ->
+                       incr reg_src;
+                       if dst = r then incr self_c;
+                       if uses_of dst = 0 then incr dead;
+                       if Hashtbl.mem fallible_regs r then incr status;
+                       classify true dst r prev
+                   | _ -> if uses_of dst = 0 then incr dead)
+              | Borrow { dst; src; _ } ->
+                  incr other;
+                  if Hashtbl.mem defined_regs src then begin
+                    if Hashtbl.mem fallible_regs src then incr status;
+                    classify false dst src prev
+                  end
+              | Raw_cast { dst; src } | Assume_safe { dst; src } ->
+                  incr other;
+                  if Hashtbl.mem fallible_regs src then incr status;
+                  classify false dst src prev
+              | Assume_borrow { dst; src; _ } ->
+                  incr other;
+                  classify false dst src prev
+              | Try_op { dst; src } ->
+                  incr other;
+                  classify false dst src prev
+              | _ -> ());
+             go (Some inst) rest
+       in
+       go None seg)
+    segments;
+  let (a, r, s, d, p, e, o, oe, st) = !copy_audit in
+  copy_audit :=
+    (a + !assigns, r + !reg_src, s + !self_c, d + !dead,
+     p + !prod_adj, e + !elig, o + !other, oe + !other_elig,
+     st + !status)
+
 (* emit one segment with unit-21 peephole fusion:
    - cmp whose only use is the following br: compare straight
      into the branch condition (no extend/set/get/eqz/eqz)
@@ -2193,6 +2295,8 @@ let emit_function m lay type_index_of returns_owning alloc_helper
       insts
   in
   let uses = use_counts insts in
+  if Sys.getenv_opt "SA_WASM_AUDIT" <> None then
+    audit_copies segments uses reg_prim fallible_regs defined_regs insts;
   (* unit 22: partition segments into dispatch units; a loop
      header whose single-entry extent structures cleanly (dry-run
      emission into scratch) becomes one structured region unit,
@@ -2418,6 +2522,7 @@ let emit_stub () : Buffer.t =
 
 let emit_wasm (m : module_) : string =
   loop_audit := (0, 0, 0, 0, 0, 0, 0);
+  copy_audit := (0, 0, 0, 0, 0, 0, 0, 0, 0);
   let lay = build_layout m in
   let reachable = lay.reachable in
   let returns_owning = compute_returns_owning m lay in
@@ -2736,5 +2841,10 @@ let emit_wasm (m : module_) : string =
        Printf.eprintf
          "WASM_LOOP_AUDIT funcs=%d segs=%d back_edges=%d headers=%d \
           cand=%d cand_segs=%d cand_fwd=%d\n%!"
-         f s be hd c cs cf);
+         f s be hd c cs cf;
+       let (a, r, sf, d, p, e, o, oe, st) = !copy_audit in
+       Printf.eprintf
+         "WASM_COPY_AUDIT assigns=%d reg_src=%d self=%d dead_dst=%d \
+          prod_adj=%d elig=%d other=%d other_elig=%d status=%d\n%!"
+         a r sf d p e o oe st);
   Buffer.contents out
