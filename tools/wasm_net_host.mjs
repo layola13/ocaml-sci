@@ -4054,5 +4054,354 @@ export function makeNetEnv(H) {
       return 0n;
     },
   });
+  // ---- http2 h2c client (unit 10c; interp client_request) ----
+  const HUFF = [[0x1ff8,13],[0x7fffd8,23],[0xfffffe2,28],[0xfffffe3,28],[0xfffffe4,28],[0xfffffe5,28],[0xfffffe6,28],[0xfffffe7,28],[0xfffffe8,28],[0xffffea,24],[0x3ffffffc,30],[0xfffffe9,28],[0xfffffea,28],[0x3ffffffd,30],[0xfffffeb,28],[0xfffffec,28],[0xfffffed,28],[0xfffffee,28],[0xfffffef,28],[0xffffff0,28],[0xffffff1,28],[0xffffff2,28],[0x3ffffffe,30],[0xffffff3,28],[0xffffff4,28],[0xffffff5,28],[0xffffff6,28],[0xffffff7,28],[0xffffff8,28],[0xffffff9,28],[0xffffffa,28],[0xffffffb,28],[0x14,6],[0x3f8,10],[0x3f9,10],[0xffa,12],[0x1ff9,13],[0x15,6],[0xf8,8],[0x7fa,11],[0x3fa,10],[0x3fb,10],[0xf9,8],[0x7fb,11],[0xfa,8],[0x16,6],[0x17,6],[0x18,6],[0x0,5],[0x1,5],[0x2,5],[0x19,6],[0x1a,6],[0x1b,6],[0x1c,6],[0x1d,6],[0x1e,6],[0x1f,6],[0x5c,7],[0xfb,8],[0x7ffc,15],[0x20,6],[0xffb,12],[0x3fc,10],[0x1ffa,13],[0x21,6],[0x5d,7],[0x5e,7],[0x5f,7],[0x60,7],[0x61,7],[0x62,7],[0x63,7],[0x64,7],[0x65,7],[0x66,7],[0x67,7],[0x68,7],[0x69,7],[0x6a,7],[0x6b,7],[0x6c,7],[0x6d,7],[0x6e,7],[0x6f,7],[0x70,7],[0x71,7],[0x72,7],[0xfc,8],[0x73,7],[0xfd,8],[0x1ffb,13],[0x7fff0,19],[0x1ffc,13],[0x3ffc,14],[0x22,6],[0x7ffd,15],[0x3,5],[0x23,6],[0x4,5],[0x24,6],[0x5,5],[0x25,6],[0x26,6],[0x27,6],[0x6,5],[0x74,7],[0x75,7],[0x28,6],[0x29,6],[0x2a,6],[0x7,5],[0x2b,6],[0x76,7],[0x2c,6],[0x8,5],[0x9,5],[0x2d,6],[0x77,7],[0x78,7],[0x79,7],[0x7a,7],[0x7b,7],[0x7ffe,15],[0x7fc,11],[0x3ffd,14],[0x1ffd,13],[0xffffffc,28],[0xfffe6,20],[0x3fffd2,22],[0xfffe7,20],[0xfffe8,20],[0x3fffd3,22],[0x3fffd4,22],[0x3fffd5,22],[0x7fffd9,23],[0x3fffd6,22],[0x7fffda,23],[0x7fffdb,23],[0x7fffdc,23],[0x7fffdd,23],[0x7fffde,23],[0xffffeb,24],[0x7fffdf,23],[0xffffec,24],[0xffffed,24],[0x3fffd7,22],[0x7fffe0,23],[0xffffee,24],[0x7fffe1,23],[0x7fffe2,23],[0x7fffe3,23],[0x7fffe4,23],[0x1fffdc,21],[0x3fffd8,22],[0x7fffe5,23],[0x3fffd9,22],[0x7fffe6,23],[0x7fffe7,23],[0xffffef,24],[0x3fffda,22],[0x1fffdd,21],[0xfffe9,20],[0x3fffdb,22],[0x3fffdc,22],[0x7fffe8,23],[0x7fffe9,23],[0x1fffde,21],[0x7fffea,23],[0x3fffdd,22],[0x3fffde,22],[0xfffff0,24],[0x1fffdf,21],[0x3fffdf,22],[0x7fffeb,23],[0x7fffec,23],[0x1fffe0,21],[0x1fffe1,21],[0x3fffe0,22],[0x1fffe2,21],[0x7fffed,23],[0x3fffe1,22],[0x7fffee,23],[0x7fffef,23],[0xfffea,20],[0x3fffe2,22],[0x3fffe3,22],[0x3fffe4,22],[0x7ffff0,23],[0x3fffe5,22],[0x3fffe6,22],[0x7ffff1,23],[0x3ffffe0,26],[0x3ffffe1,26],[0xfffeb,20],[0x7fff1,19],[0x3fffe7,22],[0x7ffff2,23],[0x3fffe8,22],[0x1ffffec,25],[0x3ffffe2,26],[0x3ffffe3,26],[0x3ffffe4,26],[0x7ffffde,27],[0x7ffffdf,27],[0x3ffffe5,26],[0xfffff1,24],[0x1ffffed,25],[0x7fff2,19],[0x1fffe3,21],[0x3ffffe6,26],[0x7ffffe0,27],[0x7ffffe1,27],[0x3ffffe7,26],[0x7ffffe2,27],[0xfffff2,24],[0x1fffe4,21],[0x1fffe5,21],[0x3ffffe8,26],[0x3ffffe9,26],[0xffffffd,28],[0x7ffffe3,27],[0x7ffffe4,27],[0x7ffffe5,27],[0xfffec,20],[0xfffff3,24],[0xfffed,20],[0x1fffe6,21],[0x3fffe9,22],[0x1fffe7,21],[0x1fffe8,21],[0x7ffff3,23],[0x3fffea,22],[0x3fffeb,22],[0x1ffffee,25],[0x1ffffef,25],[0xfffff4,24],[0xfffff5,24],[0x3ffffea,26],[0x7ffff4,23],[0x3ffffeb,26],[0x7ffffe6,27],[0x3ffffec,26],[0x3ffffed,26],[0x7ffffe7,27],[0x7ffffe8,27],[0x7ffffe9,27],[0x7ffffea,27],[0x7ffffeb,27],[0xffffffe,28],[0x7ffffec,27],[0x7ffffed,27],[0x7ffffee,27],[0x7ffffef,27],[0x7fffff0,27],[0x3ffffee,26],[0x3fffffff,30]];
+  const huffMap = new Map(HUFF.map(([c, l], i) => [`${l}:${c}`, i]));
+  const HPACK_STATIC = [
+    [":authority", ""], [":method", "GET"], [":method", "POST"],
+    [":path", "/"], [":path", "/index.html"], [":scheme", "http"],
+    [":scheme", "https"], [":status", "200"], [":status", "204"],
+    [":status", "206"], [":status", "304"], [":status", "400"],
+    [":status", "404"], [":status", "500"], ["accept-charset", ""],
+    ["accept-encoding", "gzip, deflate"], ["accept-language", ""],
+    ["accept-ranges", ""], ["accept", ""],
+    ["access-control-allow-origin", ""], ["age", ""], ["allow", ""],
+    ["authorization", ""], ["cache-control", ""],
+    ["content-disposition", ""], ["content-encoding", ""],
+    ["content-language", ""], ["content-length", ""],
+    ["content-location", ""], ["content-range", ""], ["content-type", ""],
+    ["cookie", ""], ["date", ""], ["etag", ""], ["expect", ""],
+    ["expires", ""], ["from", ""], ["host", ""], ["if-match", ""],
+    ["if-modified-since", ""], ["if-none-match", ""], ["if-range", ""],
+    ["if-unmodified-since", ""], ["last-modified", ""], ["link", ""],
+    ["location", ""], ["max-forwards", ""], ["proxy-authenticate", ""],
+    ["proxy-authorization", ""], ["range", ""], ["referer", ""],
+    ["refresh", ""], ["retry-after", ""], ["server", ""],
+    ["set-cookie", ""], ["strict-transport-security", ""],
+    ["transfer-encoding", ""], ["user-agent", ""], ["vary", ""],
+    ["via", ""], ["www-authenticate", ""],
+  ];
+  const huffDecode = (data) => {
+    const out = [];
+    let code = 0, nbits = 0;
+    for (let pos = 0; pos < data.length * 8; pos++) {
+      const bit = (data[pos >> 3] >> (7 - (pos & 7))) & 1;
+      code = (code << 1) | bit;
+      nbits++;
+      if (nbits > 30) throw new Error("hpack");
+      const s = huffMap.get(`${nbits}:${code}`);
+      if (s !== undefined) {
+        if (s === 256) throw new Error("hpack");
+        out.push(s);
+        code = 0; nbits = 0;
+      }
+    }
+    if (nbits >= 8 || code !== (1 << nbits) - 1) throw new Error("hpack");
+    return Buffer.from(out);
+  };
+  const makeHpackDecoder = () => {
+    const d = { dyn: [], dynSize: 0, maxSize: 4096 };
+    const entrySize = ([n, v]) => n.length + v.length + 32;
+    const evict = () => {
+      const keep = [];
+      let size = 0;
+      for (const e of d.dyn) {
+        const sz = entrySize(e);
+        if (size + sz > d.maxSize) break;
+        keep.push(e); size += sz;
+      }
+      d.dyn = keep; d.dynSize = size;
+    };
+    const lookup = (idx) => {
+      if (idx <= 0) throw new Error("hpack");
+      if (idx <= HPACK_STATIC.length) return HPACK_STATIC[idx - 1];
+      const e = d.dyn[idx - HPACK_STATIC.length - 1];
+      if (!e) throw new Error("hpack");
+      return e;
+    };
+    d.decode = (block) => {
+      let pos = 0;
+      const byte = () => {
+        if (pos >= block.length) throw new Error("hpack");
+        return block[pos++];
+      };
+      const readInt = (prefix, first) => {
+        const mask = (1 << prefix) - 1;
+        let v = first & mask;
+        if (v === mask) {
+          let shift = 0;
+          for (;;) {
+            const b = byte();
+            if (shift > 28) throw new Error("hpack");
+            v += (b & 0x7f) * 2 ** shift;
+            shift += 7;
+            if ((b & 0x80) === 0) break;
+          }
+        }
+        return v;
+      };
+      const readString = () => {
+        const first = byte();
+        const huff = (first & 0x80) !== 0;
+        const slen = readInt(7, first);
+        if (slen < 0 || pos + slen > block.length)
+          throw new Error("hpack");
+        const raw = block.subarray(pos, pos + slen);
+        pos += slen;
+        return (huff ? huffDecode(raw) : raw).toString("latin1");
+      };
+      const fields = [];
+      while (pos < block.length) {
+        const first = byte();
+        if ((first & 0x80) !== 0) {
+          fields.push(lookup(readInt(7, first)));
+        } else if ((first & 0xc0) === 0x40) {
+          const idx = readInt(6, first);
+          const name = idx === 0 ? readString() : lookup(idx)[0];
+          const e = [name, readString()];
+          d.dyn.unshift(e);
+          d.dynSize += entrySize(e);
+          evict();
+          fields.push(e);
+        } else if ((first & 0xe0) === 0x20) {
+          const newMax = readInt(5, first);
+          if (newMax > 4096) throw new Error("hpack");
+          d.maxSize = newMax;
+          evict();
+        } else {
+          const idx = readInt(4, first);
+          const name = idx === 0 ? readString() : lookup(idx)[0];
+          fields.push([name, readString()]);
+        }
+      }
+      return fields;
+    };
+    return d;
+  };
+  const hpackLiteral = (name, value) => {
+    const encStr = (s) => {
+      const b = Buffer.from(s, "latin1");
+      const head = [];
+      let v = b.length;
+      if (v < 127) head.push(v);
+      else {
+        head.push(127);
+        v -= 127;
+        while (v >= 128) { head.push((v & 0x7f) | 0x80); v >>= 7; }
+        head.push(v);
+      }
+      return Buffer.concat([Buffer.from(head), b]);
+    };
+    return Buffer.concat([Buffer.from([0]), encStr(name), encStr(value)]);
+  };
+  const jsonEscape = (s) => {
+    let out = "\"";
+    for (const ch of s) {
+      const c = ch.charCodeAt(0);
+      if (ch === "\"") out += "\\\"";
+      else if (ch === "\\") out += "\\\\";
+      else if (ch === "\n") out += "\\n";
+      else if (ch === "\r") out += "\\r";
+      else if (ch === "\t") out += "\\t";
+      else if (c < 0x20) out += `\\u${c.toString(16).padStart(4, "0")}`;
+      else out += ch;
+    }
+    return out + "\"";
+  };
+  const h2ParseUrl = (url) => {
+    const marker = url.indexOf("://");
+    if (marker < 0 || url.slice(0, marker) !== "http") return null;
+    const rest = url.slice(marker + 3);
+    const slash = rest.indexOf("/");
+    const authority = slash < 0 ? rest : rest.slice(0, slash);
+    const path = slash < 0 ? "/" : rest.slice(slash);
+    let host, port;
+    if (authority.startsWith("[")) {
+      const e = authority.indexOf("]");
+      if (e <= 1) return null;
+      host = authority.slice(1, e);
+      if (e + 1 === authority.length) port = 80;
+      else if (authority[e + 1] === ":") {
+        const p = authority.slice(e + 2);
+        if (!/^\d+$/.test(p)) return null;
+        port = Number(p);
+        if (port <= 0 || port > 65535) return null;
+      } else return null;
+    } else {
+      const ci = authority.lastIndexOf(":");
+      if (ci >= 0) {
+        const p = authority.slice(ci + 1);
+        if (!/^[+-]?\d+$/.test(p)) return null;
+        port = Number(p);
+        if (port <= 0 || port > 65535) return null;
+        host = authority.slice(0, ci);
+      } else { host = authority; port = 80; }
+    }
+    return host === "" ? null : { host, port, path };
+  };
+  const h2ClientRequest = (withSettings) => (...a) => {
+    const outIdx = withSettings ? 8 : 6;
+    const out = a[outIdx];
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    const register = (text) => BigInt(probeAlloc("http2", text));
+    const strArg = (i, lenI) => {
+      const n = Number(a[lenI]);
+      if (n < 0) throw new Error("arg");
+      if (n === 0) return "";
+      if (a[i] === 0n) throw new Error("arg");
+      return memBytes(a[i], a[lenI]).toString("latin1");
+    };
+    if (a[0] === 0n) return -22n;
+    try {
+      const url = strArg(0, 1);
+      const method = a[2] === 0n ? "GET" : strArg(2, 3);
+      const body = a[4] === 0n ? "" : memBytes(a[4], a[5]);
+      if (a[4] !== 0n && Number(a[5]) < 0) throw new Error("arg");
+      const parsed = h2ParseUrl(url);
+      if (!parsed) return register("{\"error\":\"url\"}");
+      const { host, port, path } = parsed;
+      const conn = rpc({ op: "connect", host, port }, 10000);
+      if (conn.error) return register("{\"error\":\"connect\"}");
+      const id = conn.id;
+      try {
+        let settingsPayload = Buffer.alloc(0);
+        if (withSettings) {
+          settingsPayload = packSettings(strArg(6, 7));
+          if (settingsPayload === null) { closeConn(id); return -22n; }
+        }
+        const frame = (ftype, flags, sid, payload) => {
+          const hdr = Buffer.alloc(9);
+          hdr[0] = (payload.length >> 16) & 0xff;
+          hdr[1] = (payload.length >> 8) & 0xff;
+          hdr[2] = payload.length & 0xff;
+          hdr[3] = ftype; hdr[4] = flags;
+          hdr.writeUInt32BE(sid & 0x7fffffff, 5);
+          return Buffer.concat([hdr, payload]);
+        };
+        const authority = port === 80 ? host : `${host}:${port}`;
+        const hblock = Buffer.concat([
+          hpackLiteral(":method", method),
+          hpackLiteral(":scheme", "http"),
+          hpackLiteral(":authority", authority),
+          hpackLiteral(":path", path),
+        ]);
+        const endStream = body.length === 0 ? 0x1 : 0;
+        streamWriteAll(id, Buffer.concat([
+          Buffer.from("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", "latin1"),
+          frame(0x4, 0, 0, settingsPayload),
+          frame(0x1, 0x4 | endStream, 1, hblock),
+        ]));
+        for (let off = 0; off < body.length;) {
+          const n = Math.min(16384, body.length - off);
+          const last = off + n === body.length;
+          streamWriteAll(id,
+            frame(0x0, last ? 0x1 : 0, 1, body.subarray(off, off + n)));
+          off += n;
+        }
+        const h2ReadExact = (n) => {
+          const r = readerOf(id);
+          while (r.buf.length < n) {
+            if (!readMore(id, 10000)) throw new Error("eof");
+          }
+          const o = r.buf.subarray(0, n);
+          r.buf = r.buf.subarray(n);
+          return o;
+        };
+        const decoder = makeHpackDecoder();
+        let status = 0, frames = 0, dataSinceWu = 0, done = false;
+        const headers = [], respChunks = [];
+        while (!done) {
+          const hdr = h2ReadExact(9);
+          const flen = (hdr[0] << 16) | (hdr[1] << 8) | hdr[2];
+          if (flen > 16777215) throw new Error("frame");
+          const ftype = hdr[3], flags = hdr[4];
+          const sid = hdr.readUInt32BE(5) & 0x7fffffff;
+          const payload = flen === 0 ? Buffer.alloc(0) : h2ReadExact(flen);
+          frames++;
+          if (ftype === 0x4) {
+            if ((flags & 0x1) === 0)
+              streamWriteAll(id, frame(0x4, 0x1, 0, Buffer.alloc(0)));
+          } else if (ftype === 0x6) {
+            if ((flags & 0x1) === 0 && flen === 8)
+              streamWriteAll(id, frame(0x6, 0x1, 0, payload));
+          } else if (ftype === 0x1 || ftype === 0x5) {
+            let block = payload, fl = flags;
+            let off = 0, pad = 0;
+            if ((fl & 0x8) !== 0) {
+              if (block.length < 1) throw new Error("pad");
+              pad = block[0]; off = 1;
+            }
+            if (ftype === 0x5) off += 4;
+            if ((fl & 0x20) !== 0) off += 5;
+            if (off + pad > block.length) throw new Error("pad");
+            block = block.subarray(off, block.length - pad);
+            while ((fl & 0x4) === 0) {
+              const chdr = h2ReadExact(9);
+              const clen = (chdr[0] << 16) | (chdr[1] << 8) | chdr[2];
+              if (chdr[3] !== 0x9) throw new Error("continuation");
+              fl = chdr[4];
+              const cpayload = clen === 0 ? Buffer.alloc(0)
+                                          : h2ReadExact(clen);
+              frames++;
+              block = Buffer.concat([block, cpayload]);
+            }
+            if (sid === 1) {
+              for (const [n, v] of decoder.decode(block)) {
+                if (n === ":status")
+                  status = /^[+-]?\d+$/.test(v) ? Number(v) : 0;
+                else if (n.length === 0 || n[0] !== ":")
+                  headers.push([n, v]);
+              }
+              if ((flags & 0x1) !== 0) done = true;
+            }
+          } else if (ftype === 0x0) {
+            if (sid === 1) {
+              let off = 0, pad = 0;
+              if ((flags & 0x8) !== 0) {
+                if (flen < 1) throw new Error("pad");
+                pad = payload[0]; off = 1;
+              }
+              if (off + pad > flen) throw new Error("pad");
+              respChunks.push(payload.subarray(off, flen - pad));
+              dataSinceWu += flen;
+              if (dataSinceWu >= 32768) {
+                const inc = dataSinceWu;
+                dataSinceWu = 0;
+                const wu = Buffer.alloc(4);
+                wu.writeUInt32BE(inc, 0);
+                streamWriteAll(id, Buffer.concat(
+                  [frame(0x8, 0, 0, wu), frame(0x8, 0, 1, wu)]));
+              }
+              if ((flags & 0x1) !== 0) done = true;
+            }
+          } else if (ftype === 0x7) {
+            done = true;
+          } else if (ftype === 0x3) {
+            if (sid === 1) done = true;
+          }
+        }
+        closeConn(id);
+        if (status === 0) return -22n;
+        const respBody = Buffer.concat(respChunks).toString("latin1");
+        const hdrs = headers
+          .map(([n, v]) => `${jsonEscape(n)}:${jsonEscape(v)}`).join(",");
+        const json = `{"status":${status},"headers":{${hdrs}},`
+          + `"body":${jsonEscape(respBody)},`
+          + `"bodyLen":${respBody.length},"frames":${frames}}`;
+        storeU64(out, BigInt(probeAlloc("http2", json)));
+        return 0n;
+      } catch {
+        closeConn(id);
+        return -22n;
+      }
+    } catch {
+      return -22n;
+    }
+  };
+  Object.assign(env, {
+    sa_std_http2_client_request: h2ClientRequest(false),
+    sa_std_http2_client_request_with_settings: h2ClientRequest(true),
+  });
   return env;
 }

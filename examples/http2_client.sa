@@ -1,0 +1,89 @@
+// sa_std_http2 h2c client probe (wasm unit 10c); server on 18082
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_http2_client_request(&url: ptr, ulen: u64, &method: ptr, mlen: u64, &body: ptr, blen: u64, &out: ptr) -> i32
+@extern sa_std_http2_client_request_with_settings(&url: ptr, ulen: u64, &method: ptr, mlen: u64, &body: ptr, blen: u64, &set: ptr, slen: u64, &out: ptr) -> i32
+@extern sa_std_http2_buffer_data(h: u64) -> ptr
+@extern sa_std_http2_buffer_len(h: u64) -> u64
+@extern sa_std_http2_buffer_free(h: u64) -> i32
+@const URL = utf8:"http://127.0.0.1:18082/hello?x=1"
+@const BADURL = utf8:"https://127.0.0.1:18082/"
+@const DEADURL = utf8:"http://127.0.0.1:18099/"
+@const POST = utf8:"POST"
+@const BODY = utf8:"ping-body"
+@const SET_JSON = utf8:"{\"initialWindowSize\":1024}"
+@const BAD_SET = utf8:"{\"maxFrameSize\":100}"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_ENTRY:
+    slot = stack_alloc 8
+    ok = eq 1, 1
+    nullp = 0 as ptr
+    s0 = call @sa_std_http2_client_request(&URL, 31, &nullp, 0, &nullp, 0, &slot)
+    h0 = load slot+0 as u64
+    p0 = call @sa_std_http2_buffer_data(h0)
+    l0 = call @sa_std_http2_buffer_len(h0)
+    b0 = load p0+0 as u8
+    b1 = load p0+10 as u8
+    b2 = load p0+11 as u8
+    b3 = load p0+12 as u8
+    s1 = call @sa_std_http2_client_request(&URL, 31, &POST, 4, &BODY, 9, &slot)
+    h1 = load slot+0 as u64
+    l1 = call @sa_std_http2_buffer_len(h1)
+    s2 = call @sa_std_http2_client_request_with_settings(&URL, 31, &nullp, 0, &nullp, 0, &SET_JSON, 26, &slot)
+    h2 = load slot+0 as u64
+    s3 = call @sa_std_http2_client_request_with_settings(&URL, 31, &nullp, 0, &nullp, 0, &BAD_SET, 20, &slot)
+    h3 = load slot+0 as u64
+    s4 = call @sa_std_http2_client_request(&BADURL, 24, &nullp, 0, &nullp, 0, &slot)
+    h4 = load slot+0 as u64
+    s5 = call @sa_std_http2_client_request(&DEADURL, 22, &nullp, 0, &nullp, 0, &slot)
+    h5 = load slot+0 as u64
+    s6 = call @sa_std_http2_client_request(&nullp, 0, &nullp, 0, &nullp, 0, &slot)
+    s7 = call @sa_std_http2_client_request(&URL, 31, &nullp, 0, &nullp, 0, &nullp)
+    k0 = eq s0, 0
+    ok = and ok, k0
+    k1 = sgt h0, 0
+    ok = and ok, k1
+    k2 = sgt l0, 40
+    ok = and ok, k2
+    k3 = eq b0, 123
+    ok = and ok, k3
+    k4 = eq b1, 50
+    ok = and ok, k4
+    k5 = eq b2, 48
+    ok = and ok, k5
+    k6 = eq b3, 48
+    ok = and ok, k6
+    k7 = eq s1, 0
+    ok = and ok, k7
+    k8 = sgt l1, 40
+    ok = and ok, k8
+    k9 = eq s2, 0
+    ok = and ok, k9
+    k10 = sgt h2, 0
+    ok = and ok, k10
+    k11 = eq s3, -22
+    ok = and ok, k11
+    k12 = eq h3, 0
+    ok = and ok, k12
+    k13 = sgt s4, 0
+    ok = and ok, k13
+    k14 = eq h4, 0
+    ok = and ok, k14
+    k15 = sgt s5, 0
+    ok = and ok, k15
+    k16 = eq h5, 0
+    ok = and ok, k16
+    k17 = eq s6, -22
+    ok = and ok, k17
+    k18 = eq s7, -22
+    ok = and ok, k18
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
