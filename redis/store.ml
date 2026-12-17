@@ -467,6 +467,6 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
             Resp.Bulk (Some (Printf.sprintf "%.4f" (geo_dist_m (geo_decode s1) (geo_decode s2) *. factor)))
           | _ -> Resp.Bulk None)))
  | "GEODIST"::_, _ -> Resp.Bulk (Some "0")
- | "GEOSEARCH"::_, _ -> Resp.Array (Some [])
+ | "GEOSEARCH"::_, _::k::_ -> Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m _ a->Resp.Bulk (Some m)::a) h []|None->[]))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
