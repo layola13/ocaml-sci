@@ -1,0 +1,31 @@
+// Lexical conversions only; the input uses reserved documentation addresses.
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out_addr: ptr) -> i32
+@extern sa_net_socket_addr_v4_parse_ascii(&text: ptr, text_len: u64, &out_socket_addr: ptr) -> i32
+@const ADDRESS = utf8:"198.51.100.5"
+@const ENDPOINT = utf8:"203.0.113.20:0008443"
+
+@main() -> i32:
+entry:
+    address = stack_alloc 8
+    endpoint = stack_alloc 16
+    store address+0, 0xa7a6a5a4a3a2a1a0 as u64
+    store endpoint+0, 0xa7a6a5a4a3a2a1a0 as u64
+    store endpoint+8, 0x1122334455667788 as u64
+    s1 = call @sa_net_ipv4_parse_ascii(&ADDRESS, 12, &address)
+    s2 = call @sa_net_socket_addr_v4_parse_ascii(&ENDPOINT, 20, &endpoint)
+    ipv4 = load address+0 as u64
+    pair = load endpoint+0 as u64
+    tail = load endpoint+8 as u64
+    !address
+    !endpoint
+    status1 = eq s1, 1
+    status2 = eq s2, 1
+    status_ok = and status1, status2
+    address_ok = eq ipv4, 0xa7a6a5a4056433c6
+    endpoint_ok = eq pair, 0x000020fb147100cb
+    tail_ok = eq tail, 0x1122334455667788
+    contents = and address_ok, endpoint_ok
+    data_ok = and contents, tail_ok
+    ok = and status_ok, data_ok
+    status = sub 1, ok
+    return status

@@ -2082,6 +2082,17 @@ let native_read_byte_range () =
     failwith "byte windows must clamp their exclusive end and share relative search"
 
 
+let native_ipv4_text_parse () =
+  let m = Flattener.parse_file "test/fixtures/native_ipv4_text_parse/main.sa" in
+  let _, proof = Compile.verify_asm m in
+  let asm = Emit_asm.emit_asm ~asm_calls:proof m in
+  let direct = "    lea rdx, [rsp+8]\n    call .Lsa_net_parse4\n    test eax, eax\n    jz .Lnpa4_done\n" in
+  let socket = "    lea rdx, [rsp+40]\n    call .Lsa_net_parse4\n    test eax, eax\n    jz .Lnsa4_fail\n" in
+  let port = "    add r8, rax\n    cmp r8, 65535\n    ja .Lnpp_fail\n    inc rcx\n" in
+  let commit = "    call .Lsa_net_parse_port\n    cmp rax, 0\n    jl .Lnsa4_fail\n    mov rcx, [rsp+16]\n    mov edx, dword ptr [rsp+40]\n    mov [rcx], edx\n    mov [rcx+4], ax\n" in
+  if not (List.for_all (Util.contains asm) [direct; socket; port; commit]) then
+    failwith "only validated IPv4 and bounded decimal port data may reach the public output"
+
 let native_ipv6_fixed_ascii () =
   let m = Flattener.parse_file "test/fixtures/native_ipv6_fixed_ascii/main.sa" in
   ignore (Compile.verify m);
@@ -2884,6 +2895,7 @@ let () =
         ("native-integer-checked-output", native_integer_checked_output)
     | [_; "native-decimal-prefix-rounding"] ->
         ("native-decimal-prefix-rounding", native_decimal_prefix_rounding)
+    | [_; "native-ipv4-text-parse"] -> ("native-ipv4-text-parse", native_ipv4_text_parse)
     | [_; "native-ipv6-fixed-ascii"] ->
         ("native-ipv6-fixed-ascii", native_ipv6_fixed_ascii)
     | [_; "native-read-byte-range"] ->
