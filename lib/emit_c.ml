@@ -706,7 +706,28 @@ let core_externs =
     "sa_time_buffer_data";
     "sa_time_buffer_len";
     "sa_time_buffer_free";
-    "sa_std_last_error" ]
+    "sa_std_last_error";
+    (* F-class js/deno/ee/misc whole-family expansion (muse
+       61117 order 7): the 15 remaining names of the inventory
+       family (sa_std_last_error landed with io+time_rest);
+       deno handles from the shared sa_fmt table (next_fmt
+       base 1), ee/js callback handles from the shared
+       next_handle counter (base 100000) *)
+    "sa_deno_btoa";
+    "sa_deno_atob";
+    "sa_deno_random_uuid";
+    "sa_math_random";
+    "ee_new";
+    "ee_max_listeners";
+    "ee_on";
+    "ee_emit";
+    "sa_js_make_callback";
+    "sa_js_callback_poll";
+    "sa_js_value_release";
+    "sa_assert_eq_i64";
+    "sa_assert_eq_i64_at";
+    "sa_test_debug_i64";
+    "sa_test_fallible_i32_value" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -1171,10 +1192,30 @@ let io_time_externs =
     "sa_time_buffer_free";
     "sa_std_last_error" ]
 
+(* F-class js/deno/ee/misc names whose core definition needs
+   the sa_cx_js_* helper block (plus the sa_fmt table and the
+   shared next_handle counter) *)
+let js_externs =
+  [ "sa_deno_btoa";
+    "sa_deno_atob";
+    "sa_deno_random_uuid";
+    "sa_math_random";
+    "ee_new";
+    "ee_max_listeners";
+    "ee_on";
+    "ee_emit";
+    "sa_js_make_callback";
+    "sa_js_callback_poll";
+    "sa_js_value_release";
+    "sa_assert_eq_i64";
+    "sa_assert_eq_i64_at";
+    "sa_test_debug_i64";
+    "sa_test_fallible_i32_value" ]
+
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
    libm calls).  The generated C carries a link-with--lm comment;
-   sa_math_random stays a weak stub (stateful). *)
+   sa_math_random is core (LXM stream mirror), not here. *)
 let math_direct_externs =
   [ ("sa_math_floor", "floor"); ("sa_math_ceil", "ceil");
     ("sa_math_sqrt", "sqrt"); ("sa_math_sin", "sin");
@@ -8034,9 +8075,12 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
   let io_time_present =
     List.exists (fun s -> List.mem s.fname io_time_externs) externs
   in
+  let js_present =
+    List.exists (fun s -> List.mem s.fname js_externs) externs
+  in
   if multipart_present || toml_present || yaml_present
      || compress_present || cookie_present || crypto_present
-     || string_present || env_present then
+     || string_present || env_present || js_present then
     emit {|/* Shared next_handle counter (base 100000, append-only,
    never reused): the E-class multipart, toml and yaml families
    and the F-class compress, cookie and crypto_rest families
@@ -22372,6 +22416,303 @@ static SA_UNUSED int32_t sa_cx_time_buffer_free(uint64_t h) {
   return sa_cx_finish_std(2);
 }
 |};
+  if js_present then emit {|/* F-class js/deno/ee/misc whole-family core helpers (muse
+   61117 order 7): the 15 remaining names of the inventory
+   family (sa_std_last_error landed with io+time_rest),
+   mirrored from lib/interp.ml.  deno btoa/atob/uuid produce
+   sa_fmt table handles (next_fmt base 1); ee/js callback
+   handles come from the shared next_handle counter (base
+   100000).  sa_math_random mirrors the interpreter OCaml
+   Random.State LXM stream seeded [|42; 2048|] bit for bit:
+   the initial state below is Random.State.make [|42; 2048|]
+   exported via to_binary_string, and the step is the OCaml
+   5.3 runtime caml_lxm_next.  No dependency beyond libc;
+   uuid reads /dev/urandom like the interpreter. */
+static SA_UNUSED int64_t sa_cx_js_i63(int64_t v) {
+  /* interpreter Int64.to_int on 63-bit int: keep low 63 bits,
+     sign-extended (same truncation as the env/string arms) */
+  return (int64_t)((uint64_t)v << 1) >> 1;
+}
+static SA_UNUSED uint64_t sa_cx_js_btoa(const void *p, int64_t len) {
+  static const char tab[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  int64_t n = sa_cx_js_i63(len);
+  const unsigned char *s = (const unsigned char *)p;
+  char *out;
+  uint64_t h;
+  int64_t i, o;
+  if (n <= 0) return sa_fmt_new("", 0);
+  if (!s) return 0;
+  out = malloc((size_t)(((n + 2) / 3) * 4));
+  if (!out) return 0;
+  o = 0;
+  for (i = 0; i < n; i += 3) {
+    int b0 = s[i];
+    int b1 = i + 1 < n ? s[i + 1] : 0;
+    int b2 = i + 2 < n ? s[i + 2] : 0;
+    out[o++] = tab[b0 >> 2];
+    out[o++] = tab[((b0 & 3) << 4) | (b1 >> 4)];
+    out[o++] = i + 1 < n ? tab[((b1 & 15) << 2) | (b2 >> 6)] : '=';
+    out[o++] = i + 2 < n ? tab[b2 & 63] : '=';
+  }
+  h = sa_fmt_new(out, (uint64_t)o);
+  free(out);
+  return h;
+}
+static SA_UNUSED int sa_cx_js_b64val(int c) {
+  if (c >= 'A' && c <= 'Z') return c - 65;
+  if (c >= 'a' && c <= 'z') return c - 71;
+  if (c >= '0' && c <= '9') return c + 4;
+  if (c == '+') return 62;
+  if (c == '/') return 63;
+  return -1;
+}
+static SA_UNUSED uint64_t sa_cx_js_atob(const void *p, int64_t len) {
+  int64_t n = sa_cx_js_i63(len);
+  const unsigned char *s = (const unsigned char *)p;
+  char *out;
+  uint64_t h;
+  int64_t i, o;
+  if (n <= 0) return sa_fmt_new("", 0);
+  if (!s) return 0;
+  out = malloc((size_t)n);
+  if (!out) return 0;
+  o = 0;
+  for (i = 0; i < n; i += 4) {
+    int c2, c3, v0, v1, v2, v3;
+    if (n - i < 4) { free(out); return 0; }
+    c2 = s[i + 2];
+    c3 = s[i + 3];
+    v0 = sa_cx_js_b64val(s[i]);
+    v1 = sa_cx_js_b64val(s[i + 1]);
+    v2 = c2 == '=' ? 0 : sa_cx_js_b64val(c2);
+    v3 = c3 == '=' ? 0 : sa_cx_js_b64val(c3);
+    if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) { free(out); return 0; }
+    out[o++] = (char)((v0 << 2) | (v1 >> 4));
+    if (c2 != '=') out[o++] = (char)(((v1 & 15) << 4) | (v2 >> 2));
+    if (c3 != '=') out[o++] = (char)(((v2 & 3) << 6) | v3);
+  }
+  h = sa_fmt_new(out, (uint64_t)o);
+  free(out);
+  return h;
+}
+static SA_UNUSED uint64_t sa_cx_js_uuid(void) {
+  static const char hexd[] = "0123456789abcdef";
+  unsigned char raw[16];
+  char out[36];
+  FILE *f = fopen("/dev/urandom", "rb");
+  int i, o;
+  if (!f) return 0;
+  if (fread(raw, 1, 16, f) != 16) { fclose(f); return 0; }
+  fclose(f);
+  raw[6] = (unsigned char)((raw[6] & 0x0F) | 0x40);
+  raw[8] = (unsigned char)((raw[8] & 0x3F) | 0x80);
+  o = 0;
+  for (i = 0; i < 16; i++) {
+    if (i == 4 || i == 6 || i == 8 || i == 10) out[o++] = '-';
+    out[o++] = hexd[raw[i] >> 4];
+    out[o++] = hexd[raw[i] & 15];
+  }
+  return sa_fmt_new(out, 36);
+}
+static uint64_t sa_cx_js_rand_state[4] SA_UNUSED = {
+  0x00434f29874c34d3ULL, 0xa37f6dcb497ef56fULL,
+  0x0a1cacd0a2a2d710ULL, 0xab24446a83712cadULL };
+static SA_UNUSED uint64_t sa_cx_js_rand_next(void) {
+  uint64_t *s = sa_cx_js_rand_state;
+  uint64_t z = s[1] + s[2];
+  uint64_t x;
+  z = (z ^ (z >> 32)) * 0xdaba0b6eb09322e3ULL;
+  z = (z ^ (z >> 32)) * 0xdaba0b6eb09322e3ULL;
+  s[1] = s[1] * 0xd1342543de82ef95ULL + s[0];
+  x = s[3] ^ s[2];
+  s[2] = ((s[2] << 24) | (s[2] >> 40)) ^ x ^ (x << 16);
+  s[3] = (x << 37) | (x >> 27);
+  return z ^ (z >> 32);
+}
+static SA_UNUSED double sa_cx_js_random(void) {
+  uint64_t n;
+  do { n = sa_cx_js_rand_next() >> 11; } while (n == 0);
+  return (double)n * 0x1.p-53;
+}
+typedef struct sa_cx_js_listener {
+  char *ev;
+  uint64_t ev_len;
+  uint64_t cb;
+  struct sa_cx_js_listener *next;
+} sa_cx_js_listener;
+typedef struct sa_cx_js_ee {
+  uint64_t h;
+  sa_cx_js_listener *listeners;
+  struct sa_cx_js_ee *next;
+} sa_cx_js_ee;
+static sa_cx_js_ee *sa_cx_js_ees SA_UNUSED;
+typedef struct sa_cx_js_cb {
+  uint64_t h;
+  uint64_t fnv;
+  struct sa_cx_js_cb *next;
+} sa_cx_js_cb;
+static sa_cx_js_cb *sa_cx_js_cbs SA_UNUSED;
+typedef struct sa_cx_js_q {
+  uint64_t fnv;
+  double arg;
+  struct sa_cx_js_q *next;
+} sa_cx_js_q;
+static sa_cx_js_q *sa_cx_js_qhead SA_UNUSED;
+static sa_cx_js_q *sa_cx_js_qtail SA_UNUSED;
+static SA_UNUSED sa_cx_js_ee *sa_cx_js_ee_find(uint64_t h, int create) {
+  sa_cx_js_ee *e;
+  for (e = sa_cx_js_ees; e; e = e->next) if (e->h == h) return e;
+  if (!create) return 0;
+  e = calloc(1, sizeof *e);
+  if (!e) return 0;
+  e->h = h;
+  e->next = sa_cx_js_ees;
+  sa_cx_js_ees = e;
+  return e;
+}
+static SA_UNUSED uint64_t sa_cx_js_ee_new(void) {
+  uint64_t h = sa_nh_alloc();
+  sa_cx_js_ee_find(h, 1);
+  return h;
+}
+static SA_UNUSED uint64_t sa_cx_js_ee_on(uint64_t self, const void *evp,
+                                         int64_t ev_len, uint64_t cb) {
+  int64_t n = sa_cx_js_i63(ev_len);
+  sa_cx_js_ee *e = sa_cx_js_ee_find(self, 1);
+  sa_cx_js_listener *l;
+  if (!e) return self;
+  l = calloc(1, sizeof *l);
+  if (!l) return self;
+  l->ev_len = n > 0 ? (uint64_t)n : 0;
+  l->ev = calloc(1, l->ev_len ? (size_t)l->ev_len : 1);
+  if (l->ev && l->ev_len && evp) memcpy(l->ev, evp, (size_t)l->ev_len);
+  l->cb = cb;
+  l->next = e->listeners;
+  e->listeners = l;
+  return self;
+}
+static SA_UNUSED int64_t sa_cx_js_ee_emit(uint64_t self, const void *evp,
+                                          int64_t ev_len, double arg) {
+  int64_t n = sa_cx_js_i63(ev_len);
+  uint64_t en = n > 0 ? (uint64_t)n : 0;
+  sa_cx_js_ee *e = sa_cx_js_ee_find(self, 0);
+  sa_cx_js_listener *l;
+  int64_t fired = 0;
+  if (!e) return 0;
+  for (l = e->listeners; l; l = l->next) {
+    sa_cx_js_cb *c;
+    sa_cx_js_q *q;
+    if (l->ev_len != en) continue;
+    if (en && (!evp || !l->ev || memcmp(l->ev, evp, (size_t)en) != 0))
+      continue;
+    for (c = sa_cx_js_cbs; c; c = c->next) if (c->h == l->cb) break;
+    if (!c) continue;
+    q = calloc(1, sizeof *q);
+    if (!q) continue;
+    q->fnv = c->fnv;
+    q->arg = arg;
+    if (sa_cx_js_qtail) sa_cx_js_qtail->next = q;
+    else sa_cx_js_qhead = q;
+    sa_cx_js_qtail = q;
+    fired++;
+  }
+  return fired;
+}
+static SA_UNUSED uint64_t sa_cx_js_make_callback(uint64_t v) {
+  uint64_t h = sa_nh_alloc();
+  sa_cx_js_cb *c = calloc(1, sizeof *c);
+  if (c) {
+    c->h = h;
+    c->fnv = v;
+    c->next = sa_cx_js_cbs;
+    sa_cx_js_cbs = c;
+  }
+  return h;
+}
+static SA_UNUSED int64_t sa_cx_js_callback_poll(void *fnv, void *flag,
+                                                void *arg) {
+  sa_cx_js_q *q = sa_cx_js_qhead;
+  if (!q) return 0;
+  sa_cx_js_qhead = q->next;
+  if (!sa_cx_js_qhead) sa_cx_js_qtail = 0;
+  if (fnv) *(uint64_t *)fnv = q->fnv;
+  if (flag) *(uint64_t *)flag = 1;
+  if (arg) *(double *)arg = q->arg;
+  free(q);
+  return 1;
+}
+static SA_UNUSED int64_t sa_cx_js_value_release(uint64_t h) {
+  sa_cx_js_ee **ep = &sa_cx_js_ees;
+  sa_cx_js_cb **cp = &sa_cx_js_cbs;
+  while (*ep) {
+    if ((*ep)->h == h) {
+      sa_cx_js_ee *dead = *ep;
+      sa_cx_js_listener *l = dead->listeners;
+      *ep = dead->next;
+      while (l) {
+        sa_cx_js_listener *nx = l->next;
+        free(l->ev);
+        free(l);
+        l = nx;
+      }
+      free(dead);
+      break;
+    }
+    ep = &(*ep)->next;
+  }
+  while (*cp) {
+    if ((*cp)->h == h) {
+      sa_cx_js_cb *dead = *cp;
+      *cp = dead->next;
+      free(dead);
+      break;
+    }
+    cp = &(*cp)->next;
+  }
+  return 0;
+}
+static SA_UNUSED int64_t sa_cx_js_assert_eq(int64_t a, int64_t b,
+                                            int64_t code) {
+  if (a != b) sa_panic((uint64_t)sa_cx_js_i63(code));
+  return 0;
+}
+typedef struct sa_cx_js_td {
+  char *name;
+  uint64_t nlen;
+  int64_t v;
+  struct sa_cx_js_td *next;
+} sa_cx_js_td;
+static sa_cx_js_td *sa_cx_js_tds SA_UNUSED;
+static int sa_cx_js_tds_n SA_UNUSED;
+static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
+                                             int64_t v) {
+  int64_t n = sa_cx_js_i63(nlen);
+  sa_cx_js_td *t;
+  if (n > 0 && !name) return 0;
+  t = calloc(1, sizeof *t);
+  if (!t) return 0;
+  t->nlen = n > 0 ? (uint64_t)n : 0;
+  t->name = malloc(t->nlen ? (size_t)t->nlen : 1);
+  if (t->name && t->nlen) memcpy(t->name, name, (size_t)t->nlen);
+  t->v = v;
+  t->next = sa_cx_js_tds;
+  sa_cx_js_tds = t;
+  if (++sa_cx_js_tds_n > 16) {
+    sa_cx_js_td **pp = &sa_cx_js_tds;
+    int i;
+    for (i = 0; i < 16; i++) pp = &(*pp)->next;
+    while (*pp) {
+      sa_cx_js_td *dead = *pp;
+      *pp = dead->next;
+      free(dead->name);
+      free(dead);
+      sa_cx_js_tds_n--;
+    }
+  }
+  return 0;
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -24408,6 +24749,55 @@ static SA_UNUSED int32_t sa_cx_time_buffer_free(uint64_t h) {
           Some ([], Printf.sprintf "sa_cx_time_utc_now(%s)" (ptr_p 0))
       | "sa_std_last_error" when n >= 0 ->
           Some ([], "sa_cx_std_last_error")
+      | "sa_deno_btoa" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_js_btoa(%s, %s)" (ptr_p 0) (int_p 1) )
+      | "sa_deno_atob" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_js_atob(%s, %s)" (ptr_p 0) (int_p 1) )
+      | "sa_deno_random_uuid" when n >= 0 ->
+          Some ([], "sa_cx_js_uuid()")
+      | "sa_math_random" when n >= 0 ->
+          Some ([], "sa_cx_js_random()")
+      | "ee_new" when n >= 0 ->
+          Some ([], "sa_cx_js_ee_new()")
+      | "ee_max_listeners" when n >= 0 ->
+          Some ([], "10")
+      | "ee_on" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_js_ee_on(%s, %s, %s, %s)" (u64_p 0)
+                (ptr_p 1) (int_p 2) (u64_p 3) )
+      | "ee_emit" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_js_ee_emit(%s, %s, %s, %s)" (u64_p 0)
+                (ptr_p 1) (int_p 2) (float_p 3) )
+      | "sa_js_make_callback" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_js_make_callback(%s)" (u64_p 0))
+      | "sa_js_callback_poll" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_js_callback_poll(%s, %s, %s)"
+                (ptr_p 0) (ptr_p 1) (ptr_p 2) )
+      | "sa_js_value_release" when n >= 1 ->
+          Some
+            ([], Printf.sprintf "sa_cx_js_value_release(%s)" (u64_p 0))
+      | "sa_assert_eq_i64" | "sa_assert_eq_i64_at" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_js_assert_eq(%s, %s, %s)" (int_p 0)
+                (int_p 1) (int_p 2) )
+      | "sa_test_debug_i64" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_js_test_debug(%s, %s, %s)" (ptr_p 0)
+                (int_p 1) (int_p 2) )
+      | "sa_test_fallible_i32_value" when n >= 1 ->
+          Some ([], p 0)
       | _ -> None
     in
     match body with
@@ -24639,8 +25029,38 @@ static SA_UNUSED int32_t sa_cx_time_buffer_free(uint64_t h) {
        else [])
     @ (if multipart_present || toml_present || yaml_present
           || compress_present || cookie_present || crypto_present
-          || string_present || env_present then
+          || string_present || env_present || js_present then
          [ "sa_nh_next"; "sa_nh_alloc" ]
+       else [])
+    @ (if js_present then
+         [ "sa_cx_js_i63";
+           "sa_cx_js_btoa";
+           "sa_cx_js_b64val";
+           "sa_cx_js_atob";
+           "sa_cx_js_uuid";
+           "sa_cx_js_rand_state";
+           "sa_cx_js_rand_next";
+           "sa_cx_js_random";
+           "sa_cx_js_listener";
+           "sa_cx_js_ee";
+           "sa_cx_js_ees";
+           "sa_cx_js_cb";
+           "sa_cx_js_cbs";
+           "sa_cx_js_q";
+           "sa_cx_js_qhead";
+           "sa_cx_js_qtail";
+           "sa_cx_js_ee_find";
+           "sa_cx_js_ee_new";
+           "sa_cx_js_ee_on";
+           "sa_cx_js_ee_emit";
+           "sa_cx_js_make_callback";
+           "sa_cx_js_callback_poll";
+           "sa_cx_js_value_release";
+           "sa_cx_js_assert_eq";
+           "sa_cx_js_td";
+           "sa_cx_js_tds";
+           "sa_cx_js_tds_n";
+           "sa_cx_js_test_debug" ]
        else [])
     @ (if env_present then
          [ "SA_CX_ENV_GETCWD"; "SA_CX_ENV_CHDIR"; "sa_cx_env_slice";
