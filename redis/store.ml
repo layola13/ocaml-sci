@@ -88,5 +88,8 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "COMMAND"::_, _ -> Resp.Array (Some [])
  | "SELECT"::_, _ -> Resp.Simple "OK"
  | "AUTH"::_, _ -> Resp.Simple "OK"
+ | "QUIT"::_, _ -> Resp.Simple "OK"
+ | "RESET"::_, _ -> Resp.Simple "RESET"
+ | "CLIENT"::_, _ -> Resp.Simple "OK"
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
