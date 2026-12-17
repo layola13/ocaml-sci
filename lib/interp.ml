@@ -773,6 +773,15 @@ let max_block_bytes () =
   | Some v -> (try max 4096 (int_of_string v) with _ -> 0x40000000)
   | None -> 0x40000000
 
+(* Single-block allocation cap, checked on the raw i64 size before any
+   Int64.to_int truncation: a size like 2^63+16 must trap 107, not
+   wrap to a small positive int and allocate.  Matches the Alloc
+   instruction cap (1GiB). *)
+let alloc_size_checked code n64 =
+  if Int64.compare n64 0L < 0 || Int64.compare n64 0x40000000L > 0 then
+    raise (Panic_exn (code, "allocation size out of range"));
+  Int64.to_int n64
+
 let check_bounds it (b, off) width =
   (* sci's interpreter runs on host allocations without bounds
      checks; overflow within a live block grows it zero-filled so
@@ -9324,8 +9333,9 @@ let tls13_handshake fd cfg =
          10 groups, 11 ec_point_formats, 35 session_ticket,
          16 ALPN, 5 status_request, 13 sigalgs, 18 SCT,
          51 key_share (11ec hybrid + x25519), 45 psk
-         modes, 43 supported_versions.  Versions offer 1.3 only
-         (native client limitation; Bun also offers 1.2). *)
+         modes, 43 supported_versions.  Versions offer 1.3+1.2
+         like Bun/BoringSSL for byte fidelity; a server selecting
+         1.2 fails honestly (native client is 1.3-only). *)
       sni_ext
       ^ ext 23 ""
       ^ ext 65281 "\x00"
@@ -9338,7 +9348,7 @@ let tls13_handshake fd cfg =
       ^ ext 18 ""
       ^ key_share_ext
       ^ ext 45 "\x01\x01"
-      ^ ext 43 "\x02\x03\x04"
+      ^ ext 43 "\x04\x03\x04\x03\x03"
     else
       sni_ext
       ^ alpn_ext
@@ -15041,15 +15051,13 @@ and call_builtin it name args =
              let cfg = tls_shaped_cfg host profile in
              let fd =
                if name = "sa_std_tls_shaped_start_tls" then begin
+                 (* unified start_tls ABI (sci Fd(i32)): raw fd
+                    only, ownership transfers; net stream handles
+                    must go through sa_std_fd_into_raw first.
+                    Same as client_start_tls and ASM. *)
                  let raw = Int64.to_int (to_int64 (need 0)) in
                  if raw < 0 then tls_fail (-22);
-                 let fd =
-                   match Hashtbl.find_opt it.net_streams raw with
-                   | Some stream_fd ->
-                       Hashtbl.remove it.net_streams raw;
-                       stream_fd
-                   | None -> Obj.magic raw
-                 in
+                 let fd : Unix.file_descr = Obj.magic raw in
                  (try
                     Unix.setsockopt_float fd Unix.SO_RCVTIMEO 15.0;
                     Unix.setsockopt_float fd Unix.SO_SNDTIMEO 15.0
@@ -19050,9 +19058,8 @@ and call_builtin it name args =
       Hashtbl.remove it.fmt_buffers h;
       VInt 0L
   | "malloc" ->
-      let nsize = Int64.to_int (to_int64 (need 0)) in
-      if nsize < 0 then raise (Panic_exn (107, "malloc size negative"))
-      else begin
+      let nsize = alloc_size_checked 107 (to_int64 (need 0)) in
+      begin
         let id = !(it.next_block) in
         incr it.next_block;
         Hashtbl.replace it.blocks id (Bytes.make nsize '\000');
@@ -19068,9 +19075,8 @@ and call_builtin it name args =
       VVoid
   | "realloc" ->
       let p = need 0 in
-      let nsize = Int64.to_int (to_int64 (need 1)) in
-      if nsize < 0 then raise (Panic_exn (1704, "realloc size negative"))
-      else
+      let nsize = alloc_size_checked 1704 (to_int64 (need 1)) in
+      begin
         (match decode_ptr it p with
          | Some (b, 0L) ->
              (match Hashtbl.find_opt it.blocks b with
@@ -19089,10 +19095,14 @@ and call_builtin it name args =
              incr it.next_block;
              Hashtbl.replace it.blocks id (Bytes.make nsize '\000');
              VPtr (id, 0L))
+      end
   | "mmap" ->
-      let nsize = Int64.to_int (to_int64 (need 1)) in
-      if nsize < 0 then null_ptr
-      else begin
+      let n64 = to_int64 (need 1) in
+      if Int64.compare n64 0L < 0 || Int64.compare n64 0x40000000L > 0
+      then null_ptr
+      else
+        let nsize = Int64.to_int n64 in
+        begin
         let id = !(it.next_block) in
         incr it.next_block;
         Hashtbl.replace it.blocks id (Bytes.make nsize '\000');
@@ -19114,9 +19124,8 @@ and call_builtin it name args =
       VVoid
   | "sa_mem_realloc" ->
       let p = need 0 in
-      let nsize = Int64.to_int (to_int64 (need 1)) in
-      if nsize < 0 then raise (Panic_exn (1704, "realloc size negative"))
-      else
+      let nsize = alloc_size_checked 1704 (to_int64 (need 1)) in
+      begin
         (match p with
          | VPtr (b, 0L) when b > 0 ->
              (match Hashtbl.find_opt it.blocks b with
@@ -19135,6 +19144,7 @@ and call_builtin it name args =
              incr it.next_block;
              Hashtbl.replace it.blocks id (Bytes.make nsize '\000');
              VPtr (id, 0L))
+      end
   | "memcpy" | "memmove" ->
       let dv = need 0 in
       let sv = need 1 in
