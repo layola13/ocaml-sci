@@ -1993,6 +1993,28 @@ let local_float_bitcast_source () =
     failwith "the converted f32 source must use its actual single-precision field"
 
 
+let local_float_field_representation () =
+  let m = Flattener.parse_file "test/fixtures/local_float_field_representation/main.sa" in
+  ignore (Compile.verify m);
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  let field_encoding = function
+    | "cvtsd2ss xmm0, xmm0" :: "movd eax, xmm0" :: _ -> true
+    | _ -> false
+  in
+  let rec single_then_double saw_extract = function
+    | "movsd xmm0, qword ptr [rax + 8]" :: _ -> saw_extract
+    | _ :: rest as lines -> single_then_double (saw_extract || field_encoding lines) rest
+    | [] -> false
+  in
+  let rec starts_with_real_load = function
+    | "movss xmm0, dword ptr [rax + 4]" :: rest -> single_then_double false rest
+    | _ :: rest -> starts_with_real_load rest
+    | [] -> false
+  in
+  if not (starts_with_real_load lines) then
+    failwith "an ordinary binary32 field must retain its width until the current bitcast"
+
+
 let vtable_callable_symbols () =
   let m = Flattener.parse_file "test/fixtures/vtable_callable_symbols/main.sa" in
   ignore (Compile.verify m);
@@ -2504,6 +2526,8 @@ let () =
         ("native-calendar-module-getters", native_calendar_module_getters)
     | [_; "iso-minute-preserves-seconds"] -> ("iso-minute-preserves-seconds", iso_minute_preserves_seconds)
     | [_; "local-float-bitcast-source"] -> ("local-float-bitcast-source", local_float_bitcast_source)
+    | [_; "local-float-field-representation"] ->
+        ("local-float-field-representation", local_float_field_representation)
     | [_; "vtable-callable-symbols"] -> ("vtable-callable-symbols", vtable_callable_symbols)
     | [_; "combined-stdout-helpers"] -> ("combined-stdout-helpers", combined_stdout_helpers)
     | [_; "native-main-exit-status"] -> ("native-main-exit-status", native_main_exit_status)

@@ -1008,12 +1008,14 @@ let emit_function m fsig texts =
           Hashtbl.remove fallible_payload dst
     | Load { dst; base; ty; is_take; _ } ->
         set_ty dst ty;
-        (* Physical integer loads establish a local width. A fallible
-           base may instead be lowered as a status/payload slot, so don't
-           use its annotation to prove that this is a fixed-width load. *)
+        (* Physical scalar loads establish the representation in this
+           block. In particular a binary32 load is widened in its slot,
+           but a later bitcast must still extract binary32, regardless
+           of which type a later binding gives the same destination.
+           A fallible base can instead name a status/payload slot. *)
         if not is_take && not (Hashtbl.mem fallible_payload base) then
           (match ty with
-           | I8 | U8 | I16 | U16 | I32 | U32 | I64 | U64 ->
+           | I8 | U8 | I16 | U16 | I32 | U32 | I64 | U64 | F32 | F64 ->
                Hashtbl.replace block_widths dst (`Local ty)
            | _ -> ())
     | Atomic_load { dst; ty; _ } -> set_ty dst ty

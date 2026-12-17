@@ -1,0 +1,18 @@
+// Ordinary, finite binary32 and binary64 fields in one local record.
+@main() -> i32:
+entry:
+    record = stack_alloc 16
+    store record+4, 2.75 as f32
+    store record+8, 13.25 as f64
+    sample = load record+4 as f32
+    single_bits = bitcast sample as u32
+    !sample
+    sample = load record+8 as f64
+    double_bits = bitcast sample as u64
+    !sample
+    !record
+    single_ok = eq single_bits, 0x40300000
+    double_ok = eq double_bits, 0x402a800000000000
+    same = and single_ok, double_ok
+    status = sub 1, same
+    return status
