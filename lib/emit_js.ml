@@ -149,6 +149,17 @@
      $$/$&/$`/$'/$n/$nn as there, split keeps capture pieces with
      unmatched groups as null pieces, handles from the shared
      1000000 counter, invalid handles return 0 / frees return 2),
+     the [sa_idmap_*]/[sa_idset_*]/[sa_global_*] surfaces
+     (idmap new/free/set/set_u64/get/get_u64/has/remove/len/
+     clear, idset new/free/add/has/remove/len/clear, global
+     u64_add/u64_set/u64_set_once/u64_get/bytes_set/bytes_get;
+     byte values with set_u64 stored little-endian 8 bytes and
+     get_u64 requiring exactly 8, copy-out truncating at cap
+     with status 9 and out_len always the full length, handle
+     0 is status 1 and unknown handles/missing keys status 3
+     exactly as the interpreter, globals keyed by raw name
+     bytes with wrapping i64 add and set_once reporting
+     already-present in its out slot),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -4064,6 +4075,177 @@ function __regex_split_piece(l, idx, what) {
     ? __intern(sd.text.subarray(piece[0], piece[1]))
     : piece[1] - piece[0];
 }
+const __idmaps = new Map();
+const __idsets = new Map();
+const __globals_u64 = new Map();
+const __globals_bytes = new Map();
+function __id_key(k) { return BigInt(Math.trunc(k)).toString(); }
+function __bytes_key(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return s;
+}
+function __idmap_new(out) {
+  const h = __fs_next++;
+  __idmaps.set(h, new Map());
+  __store(out, "u64", h);
+  return 0;
+}
+function __idset_new(out) {
+  const h = __fs_next++;
+  __idsets.set(h, new Set());
+  __store(out, "u64", h);
+  return 0;
+}
+function __idmap_of(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 1;
+  const m = __idmaps.get(h);
+  return m === undefined ? 3 : m;
+}
+function __idset_of(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 1;
+  const m = __idsets.get(h);
+  return m === undefined ? 3 : m;
+}
+function __idmap_set(is_u64, h, key, a, b) {
+  const m = __idmap_of(h);
+  if (typeof m === "number") return m;
+  let v;
+  if (is_u64) {
+    v = new Uint8Array(8);
+    new DataView(v.buffer).setBigInt64(0, BigInt(Math.trunc(a)), true);
+  } else v = __bytes(a, b);
+  m.set(__id_key(key), v);
+  return 0;
+}
+function __copy_out(v, buf, cap, out_len) {
+  cap = Math.trunc(cap);
+  __store(out_len, "u64", v.length);
+  const to_copy = Math.min(cap, v.length);
+  if (to_copy > 0 && Math.trunc(buf) !== 0)
+    __mem.set(v.subarray(0, to_copy), Math.trunc(buf));
+  return cap < v.length ? 9 : 0;
+}
+function __idmap_get(h, key, buf, cap, out_len) {
+  const m = __idmap_of(h);
+  if (typeof m === "number") return m;
+  const v = m.get(__id_key(key));
+  if (v === undefined) {
+    __store(out_len, "u64", 0);
+    return 3;
+  }
+  return __copy_out(v, buf, cap, out_len);
+}
+function __idmap_get_u64(h, key, out) {
+  const m = __idmap_of(h);
+  if (typeof m === "number") return m;
+  const v = m.get(__id_key(key));
+  if (v === undefined) return 3;
+  if (v.length !== 8) return 1;
+  __dv.setBigInt64(Math.trunc(out),
+    new DataView(v.buffer, v.byteOffset, 8).getBigInt64(0, true), true);
+  return 0;
+}
+function __idmap_has(h, key, out) {
+  const m = __idmap_of(h);
+  if (typeof m === "number") return m;
+  __store(out, "u64", m.has(__id_key(key)) ? 1 : 0);
+  return 0;
+}
+function __idmap_remove(h, key) {
+  const m = __idmap_of(h);
+  if (typeof m === "number") return m;
+  return m.delete(__id_key(key)) ? 0 : 3;
+}
+function __idmap_len(h, out) {
+  const m = __idmap_of(h);
+  if (typeof m === "number") return m;
+  __store(out, "u64", m.size);
+  return 0;
+}
+function __idmap_clear(h) {
+  const m = __idmap_of(h);
+  if (typeof m === "number") return m;
+  m.clear();
+  return 0;
+}
+function __idset_add(h, key) {
+  const m = __idset_of(h);
+  if (typeof m === "number") return m;
+  m.add(__id_key(key));
+  return 0;
+}
+function __idset_has(h, key, out) {
+  const m = __idset_of(h);
+  if (typeof m === "number") return m;
+  __store(out, "u64", m.has(__id_key(key)) ? 1 : 0);
+  return 0;
+}
+function __idset_remove(h, key) {
+  const m = __idset_of(h);
+  if (typeof m === "number") return m;
+  return m.delete(__id_key(key)) ? 0 : 3;
+}
+function __idset_len(h, out) {
+  const m = __idset_of(h);
+  if (typeof m === "number") return m;
+  __store(out, "u64", m.size);
+  return 0;
+}
+function __idset_clear(h) {
+  const m = __idset_of(h);
+  if (typeof m === "number") return m;
+  m.clear();
+  return 0;
+}
+function __global_u64_add(nptr, nlen, delta, out) {
+  const key = __bytes_key(__bytes(nptr, nlen));
+  const cur = __globals_u64.get(key);
+  const nv = BigInt.asIntN(64,
+    (cur === undefined ? 0n : cur) + BigInt(Math.trunc(delta)));
+  __globals_u64.set(key, nv);
+  __dv.setBigUint64(Math.trunc(out), BigInt.asUintN(64, nv), true);
+  return 0;
+}
+function __global_u64_set(nptr, nlen, value) {
+  const key = __bytes_key(__bytes(nptr, nlen));
+  __globals_u64.set(key, BigInt.asIntN(64, BigInt(Math.trunc(value))));
+  return 0;
+}
+function __global_u64_set_once(nptr, nlen, value, out) {
+  const key = __bytes_key(__bytes(nptr, nlen));
+  const already = __globals_u64.has(key);
+  if (!already)
+    __globals_u64.set(key, BigInt.asIntN(64, BigInt(Math.trunc(value))));
+  __store(out, "u64", already ? 1 : 0);
+  return 0;
+}
+function __global_bytes_set(nptr, nlen, vptr, vlen) {
+  const key = __bytes_key(__bytes(nptr, nlen));
+  __globals_bytes.set(key, __bytes(vptr, vlen));
+  return 0;
+}
+function __global_bytes_get(nptr, nlen, buf, cap, out_len) {
+  const key = __bytes_key(__bytes(nptr, nlen));
+  const v = __globals_bytes.get(key);
+  if (v === undefined) {
+    __store(out_len, "u64", 0);
+    return 3;
+  }
+  return __copy_out(v, buf, cap, out_len);
+}
+function __global_u64_get(nptr, nlen, out) {
+  const key = __bytes_key(__bytes(nptr, nlen));
+  const cur = __globals_u64.get(key);
+  if (cur === undefined) {
+    __store(out, "u64", 0);
+    return 3;
+  }
+  __dv.setBigUint64(Math.trunc(out), BigInt.asUintN(64, cur), true);
+  return 0;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -5233,6 +5415,75 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf
                 "(__regex_splits.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+       | "sa_idmap_new" ->
+           assign
+             (Printf.sprintf "__idmap_new(%s)" (arg 0))
+       | "sa_idmap_free" ->
+           assign
+             (Printf.sprintf "(Math.trunc(%s) === 0 ? 1 : __idmaps.delete(Math.trunc(%s)) ? 0 : 3)" (arg 0) (arg 0))
+       | "sa_idmap_set" ->
+           assign
+             (Printf.sprintf "__idmap_set(false, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_idmap_set_u64" ->
+           assign
+             (Printf.sprintf "__idmap_set(true, %s, %s, %s, 0)" (arg 0) (arg 1) (arg 2))
+       | "sa_idmap_get" ->
+           assign
+             (Printf.sprintf "__idmap_get(%s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_idmap_get_u64" ->
+           assign
+             (Printf.sprintf "__idmap_get_u64(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_idmap_has" ->
+           assign
+             (Printf.sprintf "__idmap_has(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_idmap_remove" ->
+           assign
+             (Printf.sprintf "__idmap_remove(%s, %s)" (arg 0) (arg 1))
+       | "sa_idmap_len" ->
+           assign
+             (Printf.sprintf "__idmap_len(%s, %s)" (arg 0) (arg 1))
+       | "sa_idmap_clear" ->
+           assign
+             (Printf.sprintf "__idmap_clear(%s)" (arg 0))
+       | "sa_idset_new" ->
+           assign
+             (Printf.sprintf "__idset_new(%s)" (arg 0))
+       | "sa_idset_free" ->
+           assign
+             (Printf.sprintf "(Math.trunc(%s) === 0 ? 1 : __idsets.delete(Math.trunc(%s)) ? 0 : 3)" (arg 0) (arg 0))
+       | "sa_idset_add" ->
+           assign
+             (Printf.sprintf "__idset_add(%s, %s)" (arg 0) (arg 1))
+       | "sa_idset_has" ->
+           assign
+             (Printf.sprintf "__idset_has(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_idset_remove" ->
+           assign
+             (Printf.sprintf "__idset_remove(%s, %s)" (arg 0) (arg 1))
+       | "sa_idset_len" ->
+           assign
+             (Printf.sprintf "__idset_len(%s, %s)" (arg 0) (arg 1))
+       | "sa_idset_clear" ->
+           assign
+             (Printf.sprintf "__idset_clear(%s)" (arg 0))
+       | "sa_global_u64_add" ->
+           assign
+             (Printf.sprintf "__global_u64_add(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_global_u64_set" ->
+           assign
+             (Printf.sprintf "__global_u64_set(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_global_u64_set_once" ->
+           assign
+             (Printf.sprintf "__global_u64_set_once(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_global_bytes_set" ->
+           assign
+             (Printf.sprintf "__global_bytes_set(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_global_bytes_get" ->
+           assign
+             (Printf.sprintf "__global_bytes_get(%s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_global_u64_get" ->
+           assign
+             (Printf.sprintf "__global_u64_get(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -5252,6 +5503,7 @@ let call_js ctx dst func args =
                     sa_json_parse/kind/get/set/push/stringify core, \
                     sa_json_writer_*, sa_json_scanner_*, \
                     sa_json_stream_*, sa_regex_*, \
+                    sa_idmap_*, sa_idset_*, sa_global_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
