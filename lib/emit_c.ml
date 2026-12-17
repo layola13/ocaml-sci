@@ -249,7 +249,10 @@ let core_externs =
     "sa_ecdsa_p256_public_key_from_spki";
     "sa_ed25519_public_key_from_spki"; "sa_ed25519_seed_from_pkcs8";
     "sa_rsa_jwk_to_spki"; "sa_rsa_spki_to_jwk"; "sa_x509_spki";
-    "sa_x509_subject"; "sa_x509_subject_cn"; "sa_x509_public_key" ]
+    "sa_x509_subject"; "sa_x509_subject_cn"; "sa_x509_public_key";
+    (* B-class AES-GCM expansion (muse 60335, order 2):
+       AES-128/256-GCM mirrored from lib/interp.ml *)
+    "sa_aes_gcm_encrypt"; "sa_aes_gcm_decrypt" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -258,6 +261,10 @@ let der_externs =
     "sa_ed25519_public_key_from_spki"; "sa_ed25519_seed_from_pkcs8";
     "sa_rsa_jwk_to_spki"; "sa_rsa_spki_to_jwk"; "sa_x509_spki";
     "sa_x509_subject"; "sa_x509_subject_cn"; "sa_x509_public_key" ]
+
+(* B-class AES-GCM names whose core definition needs the
+   sa_cx_aes_*/sa_cx_ghash* helper block *)
+let aes_externs = [ "sa_aes_gcm_encrypt"; "sa_aes_gcm_decrypt" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -2328,6 +2335,223 @@ static SA_UNUSED int32_t sa_cx_der_x509_public_key(
                              kids[1].content + 1, kids[1].clen - 1);
 }
 |};
+  let aes_present =
+    List.exists (fun s -> List.mem s.fname aes_externs) externs
+  in
+  if aes_present then emit {|/* B-class AES-GCM core helpers (muse 60335, order 2):
+   sa_aes_gcm_encrypt/decrypt mirrored from lib/interp.ml
+   (AES-128/256, 12-byte nonce, out = ct||tag16, out_len written
+   before the cap/out/key-length checks, cap short returns 9,
+   bad params 1, tag mismatch 4 with out untouched).  Inputs are
+   snapshotted through a scratch buffer like the interpreter's
+   string reads, so out may alias key/nonce/aad/data.  No
+   dependency beyond libc malloc/free/memcpy/memcmp. */
+static SA_UNUSED const unsigned char sa_cx_aes_sbox[256] = {
+  0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
+  0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
+  0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
+  0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75,
+  0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84,
+  0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
+  0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8,
+  0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2,
+  0xcd, 0x0c, 0x13, 0xec, 0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
+  0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb,
+  0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79,
+  0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
+  0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a,
+  0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
+  0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
+  0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16
+};
+static SA_UNUSED unsigned char sa_cx_aes_xtime(unsigned char x) {
+  unsigned int v = (unsigned int)x << 1;
+  if (v & 0x100) v ^= 0x11b;
+  return (unsigned char)(v & 0xff);
+}
+static SA_UNUSED int sa_cx_aes_expand(const unsigned char *key,
+                                      int64_t klen, unsigned char *w) {
+  int nk = (int)(klen / 4);
+  int nr = nk + 6;
+  unsigned char rcon = 1;
+  memcpy(w, key, (size_t)klen);
+  for (int i = nk; i < 4 * (nr + 1); i++) {
+    unsigned char t[4];
+    for (int j = 0; j < 4; j++) t[j] = w[4 * (i - 1) + j];
+    if (i % nk == 0) {
+      unsigned char t0 = t[0];
+      t[0] = (unsigned char)(sa_cx_aes_sbox[t[1]] ^ rcon);
+      t[1] = sa_cx_aes_sbox[t[2]];
+      t[2] = sa_cx_aes_sbox[t[3]];
+      t[3] = sa_cx_aes_sbox[t0];
+      rcon = sa_cx_aes_xtime(rcon);
+    } else if (nk > 6 && i % nk == 4) {
+      for (int j = 0; j < 4; j++) t[j] = sa_cx_aes_sbox[t[j]];
+    }
+    for (int j = 0; j < 4; j++)
+      w[4 * i + j] = (unsigned char)(w[4 * (i - nk) + j] ^ t[j]);
+  }
+  return nr;
+}
+static SA_UNUSED void sa_cx_aes_block(const unsigned char *w, int nr,
+                                      const unsigned char *in,
+                                      unsigned char *out) {
+  unsigned char s[16];
+  for (int i = 0; i < 16; i++) s[i] = (unsigned char)(in[i] ^ w[i]);
+  for (int round = 1; round <= nr; round++) {
+    unsigned char t[16];
+    for (int i = 0; i < 16; i++) t[i] = sa_cx_aes_sbox[s[i]];
+    for (int r = 0; r < 4; r++)
+      for (int c = 0; c < 4; c++)
+        s[4 * c + r] = t[4 * ((c + r) % 4) + r];
+    if (round < nr) {
+      for (int c = 0; c < 4; c++) {
+        unsigned char a0 = s[4 * c], a1 = s[4 * c + 1];
+        unsigned char a2 = s[4 * c + 2], a3 = s[4 * c + 3];
+        s[4 * c] = (unsigned char)(sa_cx_aes_xtime(a0)
+                     ^ (sa_cx_aes_xtime(a1) ^ a1) ^ a2 ^ a3);
+        s[4 * c + 1] = (unsigned char)(a0 ^ sa_cx_aes_xtime(a1)
+                     ^ (sa_cx_aes_xtime(a2) ^ a2) ^ a3);
+        s[4 * c + 2] = (unsigned char)(a0 ^ a1 ^ sa_cx_aes_xtime(a2)
+                     ^ (sa_cx_aes_xtime(a3) ^ a3));
+        s[4 * c + 3] = (unsigned char)((sa_cx_aes_xtime(a0) ^ a0)
+                     ^ a1 ^ a2 ^ sa_cx_aes_xtime(a3));
+      }
+    }
+    for (int i = 0; i < 16; i++)
+      s[i] = (unsigned char)(s[i] ^ w[16 * round + i]);
+  }
+  memcpy(out, s, 16);
+}
+static SA_UNUSED void sa_cx_ghash_mul(const unsigned char *x,
+                                      const unsigned char *h,
+                                      unsigned char *z) {
+  unsigned char v[16];
+  memset(z, 0, 16);
+  memcpy(v, h, 16);
+  for (int i = 0; i < 128; i++) {
+    if ((x[i / 8] >> (7 - (i % 8))) & 1)
+      for (int j = 0; j < 16; j++) z[j] = (unsigned char)(z[j] ^ v[j]);
+    int lsb = v[15] & 1;
+    for (int j = 15; j >= 1; j--)
+      v[j] = (unsigned char)((v[j] >> 1) | ((v[j - 1] & 1) << 7));
+    v[0] = (unsigned char)(v[0] >> 1);
+    if (lsb) v[0] = (unsigned char)(v[0] ^ 0xe1);
+  }
+}
+static SA_UNUSED void sa_cx_ghash(const unsigned char *h,
+                                  const unsigned char *aad, int64_t alen,
+                                  const unsigned char *ct, int64_t clen,
+                                  unsigned char *out) {
+  unsigned char y[16];
+  memset(y, 0, 16);
+  for (int pass = 0; pass < 2; pass++) {
+    const unsigned char *data = pass == 0 ? aad : ct;
+    int64_t len = pass == 0 ? alen : clen;
+    int64_t blocks = (len + 15) / 16;
+    for (int64_t b = 0; b < blocks; b++) {
+      unsigned char x[16];
+      int64_t n = len - 16 * b;
+      if (n > 16) n = 16;
+      for (int i = 0; i < 16; i++)
+        x[i] = (unsigned char)(y[i] ^ (i < n ? data[16 * b + i] : 0));
+      sa_cx_ghash_mul(x, h, y);
+    }
+  }
+  unsigned char x[16];
+  uint64_t abits = (uint64_t)alen * 8;
+  uint64_t cbits = (uint64_t)clen * 8;
+  for (int i = 0; i < 8; i++) {
+    x[i] = (unsigned char)(y[i] ^ (unsigned char)(abits >> (8 * (7 - i))));
+    x[8 + i] = (unsigned char)(y[8 + i]
+                 ^ (unsigned char)(cbits >> (8 * (7 - i))));
+  }
+  sa_cx_ghash_mul(x, h, out);
+}
+/* body is the plaintext (encrypt) or ciphertext without tag
+   (decrypt); writes the transformed body to out and the tag to
+   tag, mirroring aes_gcm_crypt in lib/interp.ml */
+static SA_UNUSED void sa_cx_aes_gcm_crypt(const unsigned char *key,
+                                          int64_t klen,
+                                          const unsigned char *nonce,
+                                          const unsigned char *aad,
+                                          int64_t alen,
+                                          const unsigned char *data,
+                                          int64_t dlen, int encrypt,
+                                          unsigned char *out,
+                                          unsigned char *tag) {
+  unsigned char w[16 * 15];
+  unsigned char h[16], j0[16], ctr[16], s[16], ej0[16];
+  int nr = sa_cx_aes_expand(key, klen, w);
+  static const unsigned char zero16[16] = { 0 };
+  sa_cx_aes_block(w, nr, zero16, h);
+  memcpy(j0, nonce, 12);
+  j0[12] = 0; j0[13] = 0; j0[14] = 0; j0[15] = 1;
+  memcpy(ctr, j0, 16);
+  int64_t blocks = (dlen + 15) / 16;
+  for (int64_t b = 0; b < blocks; b++) {
+    unsigned char ks[16];
+    uint32_t counter = ((uint32_t)ctr[12] << 24)
+                     | ((uint32_t)ctr[13] << 16)
+                     | ((uint32_t)ctr[14] << 8) | (uint32_t)ctr[15];
+    counter += 1;
+    ctr[12] = (unsigned char)(counter >> 24);
+    ctr[13] = (unsigned char)(counter >> 16);
+    ctr[14] = (unsigned char)(counter >> 8);
+    ctr[15] = (unsigned char)counter;
+    sa_cx_aes_block(w, nr, ctr, ks);
+    int64_t n = dlen - 16 * b;
+    if (n > 16) n = 16;
+    for (int64_t i = 0; i < n; i++)
+      out[16 * b + i] = (unsigned char)(data[16 * b + i] ^ ks[i]);
+  }
+  sa_cx_ghash(h, aad, alen, encrypt ? out : data, dlen, s);
+  sa_cx_aes_block(w, nr, j0, ej0);
+  for (int i = 0; i < 16; i++) tag[i] = (unsigned char)(s[i] ^ ej0[i]);
+}
+static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
+                                       void *nonce, void *aad,
+                                       int64_t alen, void *data,
+                                       int64_t dlen, void *out,
+                                       int64_t cap, void *out_len,
+                                       int encrypt) {
+  if ((klen > 0 && !key) || !nonce || alen < 0 || (alen > 0 && !aad)
+      || dlen < 0 || (dlen > 0 && !data) || !out_len)
+    return 1;
+  if (!encrypt && dlen < 16) return 1;
+  uint64_t olen = encrypt ? (uint64_t)dlen + 16 : (uint64_t)(dlen - 16);
+  *(uint64_t *)out_len = olen;
+  if ((int64_t)olen > cap) return 9;
+  if (!out) return 1;
+  if (klen != 16 && klen != 32) return 1;
+  /* the interpreter reads inputs into strings first and raises
+     (caught as 1) on out-of-bounds lengths; lengths that cannot
+     be materialised take the same exit here */
+  if (dlen > (int64_t)1 << 62 || alen > (int64_t)1 << 62) return 1;
+  int64_t body = encrypt ? dlen : dlen - 16;
+  unsigned char *tmp = malloc(body > 0 ? (size_t)(body + 16) : 16);
+  if (!tmp) return 1;
+  unsigned char tag[16];
+  sa_cx_aes_gcm_crypt((const unsigned char *)key, klen,
+                      (const unsigned char *)nonce,
+                      (const unsigned char *)aad, alen,
+                      (const unsigned char *)data, body, encrypt,
+                      tmp, tag);
+  if (encrypt) {
+    memcpy(tmp + body, tag, 16);
+    memcpy(out, tmp, (size_t)(body + 16));
+    free(tmp);
+    return 0;
+  }
+  if (memcmp(tag, (const unsigned char *)data + body, 16) != 0) {
+    free(tmp);
+    return 4;
+  }
+  if (body > 0) memcpy(out, tmp, (size_t)body);
+  free(tmp);
+  return 0;
+}
+|};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -2627,6 +2851,22 @@ static SA_UNUSED int32_t sa_cx_der_x509_public_key(
                 "sa_cx_der_x509_public_key(%s, %s, %s, %s, %s, %s)"
                 (ptr_p 0) (int_p 1) (ptr_p 2) (int_p 3) (ptr_p 4)
                 (ptr_p 5) )
+      (* B-class AES-GCM (muse 60335): helper call mirrors
+         lib/interp.ml argument order and failure codes *)
+      | "sa_aes_gcm_encrypt" when n >= 10 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_aes_gcm(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (ptr_p 3) (int_p 4)
+                (ptr_p 5) (int_p 6) (ptr_p 7) (int_p 8) (ptr_p 9) )
+      | "sa_aes_gcm_decrypt" when n >= 10 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_aes_gcm(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (ptr_p 3) (int_p 4)
+                (ptr_p 5) (int_p 6) (ptr_p 7) (int_p 8) (ptr_p 9) )
       | name when List.mem_assoc name math_direct_externs ->
           let libm = List.assoc name math_direct_externs in
           (match name with
@@ -2718,6 +2958,11 @@ static SA_UNUSED int32_t sa_cx_der_x509_public_key(
            "sa_cx_der_int_content_len"; "sa_cx_der_rsa_jwk_to_spki";
            "sa_cx_der_rsa_spki_to_jwk"; "sa_cx_der_x509_field";
            "sa_cx_der_x509_subject_cn"; "sa_cx_der_x509_public_key" ]
+       else [])
+    @ (if aes_present then
+         [ "sa_cx_aes_sbox"; "sa_cx_aes_xtime"; "sa_cx_aes_expand";
+           "sa_cx_aes_block"; "sa_cx_ghash_mul"; "sa_cx_ghash";
+           "sa_cx_aes_gcm_crypt"; "sa_cx_aes_gcm" ]
        else [])
     @ (if core_present then
          [ "sa_fmt_bufs"; "sa_fmt_lens"; "sa_fmt_n"; "sa_fmt_new";
