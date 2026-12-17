@@ -90975,6 +90975,1909 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "Hi\nEx\nYo\nok\n";
+  (* tui/term/pty whole-family expansion: 32 names
+     core-mirrored (tui/term/epoll on the shared next_handle
+     counter, pty on its own pty_next base 1).  Differential
+     vs interpreter: core_tui (165 checks, memory session),
+     core_term (67, epoll/raw/winsize via /dev/ptmx and
+     /dev/null), core_pty (65, echo/missing/cat spawns). *)
+  run_case "core_tui" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HI = utf8:"Hi"
+@const EV = hex:\x61\x1b\x5b\x41\x1b\x5b\x3c\x30\x3b\x31\x30\x3b\x35\x4d\x1b\x4f\x50\x1b\x78\xc3\xa9\x01
+@const ESCB = hex:\x1b\x5b
+@extern sa_std_tui_supported(out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, cols: ptr, rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, out: ptr) -> i32
+@extern sa_std_tui_render(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_E:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(p: ptr, idx: i64, want: i64) -> i64:
+L_E:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 4096
+    olen = alloc 8
+    ev = alloc 32
+    zp = 0
+    neg = sub 0, 1
+    defc = 4294967295
+    r = call @sa_std_tui_supported(zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_supported(slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u32
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_create(4, 2, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_std_tui_create(0, 2, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_create(513, 2, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_create(4, 257, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_create(neg, 2, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_create(4, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100000)
+    cnt = add cnt, c
+    !c
+    !v
+    h = load slot+0 as u64
+    r = call @sa_std_tui_create(2, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100001)
+    cnt = add cnt, c
+    !c
+    !v
+    h2 = load slot+0 as u64
+    r = call @sa_std_tui_destroy(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_destroy(h2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    !h2
+    r = call @sa_std_tui_size(999999, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_size(h, zp, slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_size(h, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_enter(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_leave(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(999999, 0, 0, &HI, 2, 16711680, defc, 1, olen)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(h, 0, 0, &HI, 2, 16711680, defc, 1, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(h, 4, 0, &HI, 2, 16711680, defc, 1, olen)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_write_text(h, 0, 2, &HI, 2, 16711680, defc, 1, olen)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(h, 0, 0, &HI, neg, 16711680, defc, 1, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(h, 0, 0, &HI, 1048577, 16711680, defc, 1, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(h, 0, 0, zp, 2, 16711680, defc, 1, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(h, 0, 0, &HI, 2, 16711680, defc, 1, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_render(999999, buf, 4096, olen)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_render(h, buf, 4096, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_render(h, buf, 1, olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    need = load olen+0 as u64
+    c = call @chkge(need, 31)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tui_render(h, zp, 4096, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_render(h, buf, 4096, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen+0 as u64
+    c = call @chk(v, need)
+    cnt = add cnt, c
+    !c
+    !v
+    !need
+    c = call @chkb(buf, 0, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(buf, 1, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(buf, 2, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(buf, 3, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(buf, 4, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(buf, 5, 72)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tui_render(h, buf, 4096, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_flush(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_flush(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(h, 0, 0, 65, 16711680, defc, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_render(h, buf, 4096, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(buf, 25, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(buf, 26, 27)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tui_set_cell(h, 4, 0, 65, 0, defc, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(h, 0, 2, 65, 0, defc, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(999999, 0, 0, 65, 0, defc, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(h, 0, 0, 55296, 0, defc, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(h, 0, 0, 1114112, 0, defc, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(h, 0, 0, 0, 0, defc, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_clear(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_invalidate(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_clear(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_invalidate(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_render(h, buf, 4096, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen+0 as u64
+    c = call @chkge(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_render(h, buf, 4096, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_resize(999999, 2, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_resize(h, 0, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_resize(h, 2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_size(h, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_resize(h, 4, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_feed(999999, &EV, 22)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_feed(h, &EV, neg)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_feed(h, zp, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_feed(h, &EV, 22)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_poll_event(h, 0, ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 1001)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_poll_event(h, 0, ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load ev+0 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_poll_event(h, 0, ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 1011)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_poll_event(h, 0, ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 120)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_poll_event(h, 0, ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 233)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_poll_event(h, 0, ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_poll_event(h, 0, ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load ev+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_poll_event(999999, 0, ev)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_feed(h, &ESCB, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_poll_event(h, 0, ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 91)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_tui_destroy(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_destroy(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, ev)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    !h
+    i = 0
+    sum = 0
+    jmp L_TUI_H
+L_TUI_H:
+    done = uge i, 16
+    br done -> L_TUI_D, L_TUI_B
+L_TUI_B:
+    !done
+    r = call @sa_std_tui_create(1, 1, slot)
+    sum = add sum, r
+    !r
+    i = add i, 1
+    jmp L_TUI_H
+L_TUI_D:
+    !done
+    !i
+    c = call @chk(sum, 0)
+    cnt = add cnt, c
+    !c
+    !sum
+    r = call @sa_std_tui_create(1, 1, slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    !slot
+    !slot2
+    !buf
+    !olen
+    !ev
+    !zp
+    !neg
+    !defc
+    ok = eq cnt, 165
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_term" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PTH = utf8:"sa_c_term_probe.txt"
+@const PTMX = utf8:"/dev/ptmx"
+@const NULLD = utf8:"/dev/null"
+@const X1 = utf8:"x"
+@extern sa_term_raw_enter(handle: u64, out: ptr) -> i32
+@extern sa_term_raw_leave(session: u64) -> i32
+@extern sa_term_winsize(handle: u64, out: ptr) -> i32
+@extern sa_term_epoll_create(flags: u32, out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u32, target: u64, events: u32, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, events: ptr, max: u64, timeout: i32, out: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i32
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_E:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(p: ptr, idx: i64, want: i64) -> i64:
+L_E:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    evbuf = alloc 64
+    zp = 0
+    r = call @sa_term_epoll_create(524288, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_term_epoll_create(1, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_create(524288, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100000)
+    cnt = add cnt, c
+    !c
+    !v
+    ep = load slot+0 as u64
+    r = call @sa_term_epoll_create(0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 100001)
+    cnt = add cnt, c
+    !c
+    !v
+    ep2 = load slot+0 as u64
+    r = call @sa_term_epoll_close(ep2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !ep2
+    r = call @sa_term_epoll_ctl(ep, 99, 2, 4, 777)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_ctl(ep, 0, 2, 4, 777)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_ctl(ep, 1, 2, 0, 777)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_ctl(424242, 1, 2, 4, 777)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_ctl(ep, 1, 999999, 4, 777)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_ctl(ep, 1, 2, 4, 777)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_ctl(ep, 1, 2, 4, 777)
+    c = call @chk(r, 11)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_wait(ep, evbuf, 4, 100, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load evbuf+0 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load evbuf+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load evbuf+8 as u64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_ctl(ep, 3, 2, 4, 888)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_wait(ep, evbuf, 4, 100, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load evbuf+8 as u64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_ctl(ep, 2, 2, 0, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_ctl(ep, 2, 2, 0, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_ctl(ep, 3, 2, 4, 888)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_wait(ep, evbuf, 4, 0, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_wait(ep, evbuf, 0, 0, slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_wait(424242, evbuf, 4, 0, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_wait(ep, zp, 4, 0, slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_wait(ep, evbuf, 4, 0, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_write_file(&PTH, 19, &X1, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_open_read(&PTH, 19, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot+0 as u64
+    c = call @chkge(fh, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_term_epoll_ctl(ep, 1, fh, 1, 555)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_wait(ep, evbuf, 4, 100, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load evbuf+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load evbuf+8 as u64
+    c = call @chk(v, 555)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_close(ep)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_close(ep)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    !ep
+    r = call @sa_fs_file_close(fh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !fh
+    r = call @sa_fs_remove_file(&PTH, 19)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_term_winsize(999999, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_winsize(2, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_term_raw_enter(999999, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_raw_enter(1, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_raw_leave(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_open_read(&NULLD, 9, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    nh = load slot+0 as u64
+    r = call @sa_term_winsize(nh, slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_raw_enter(nh, slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_fs_file_close(nh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !nh
+    r = call @sa_std_fs_open_read(&PTMX, 9, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot+0 as u64
+    r = call @sa_term_winsize(mh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u16
+    c = call @chkge(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+2 as u16
+    c = call @chkge(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_raw_enter(mh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sess = load slot+0 as u64
+    c = call @chkge(sess, 100000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_term_raw_leave(sess)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_raw_leave(sess)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    !sess
+    r = call @sa_fs_file_close(mh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !mh
+    !slot
+    !slot2
+    !evbuf
+    !zp
+    ok = eq cnt, 67
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_pty" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ECHO = utf8:"/bin/echo"
+@const CAT = utf8:"/bin/cat"
+@const MISSING = utf8:"/nonexistent/definitely-missing"
+@const HELLO = utf8:"pty-hello"
+@const INPUT = utf8:"hello\n"
+@extern sa_pty_spawn(file: ptr, file_len: u64, argv: ptr, argv_len: u64, cols: u16, rows: u16, out: ptr) -> i32
+@extern sa_pty_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_pty_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_pty_poll(h: u64, timeout: i32, out: ptr) -> i32
+@extern sa_pty_resize(h: u64, cols: u16, rows: u16) -> i32
+@extern sa_pty_winsize(h: u64, cols: ptr, rows: ptr) -> i32
+@extern sa_pty_pid(h: u64, out: ptr) -> i32
+@extern sa_pty_kill(h: u64, sig: u32) -> i32
+@extern sa_pty_try_wait(h: u64, done: ptr, status: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_E:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(p: ptr, idx: i64, want: i64) -> i64:
+L_E:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@contains(buf: ptr, len: i64, ndl: ptr, nlen: i64) -> i64:
+L_E:
+    pos = 0
+    jmp L_H
+L_H:
+    end = add pos, nlen
+    over = ugt end, len
+    br over -> L_NO, L_TRY
+L_TRY:
+    !over
+    !end
+    k = 0
+    matched = 1
+    jmp L_KH
+L_KH:
+    kdone = uge k, nlen
+    br kdone -> L_KD, L_KB
+L_KB:
+    !kdone
+    idx = add pos, k
+    q = add buf, idx
+    b1 = load q+0 as u8
+    !q
+    !idx
+    q2 = add ndl, k
+    b2 = load q2+0 as u8
+    !q2
+    same = eq b1, b2
+    !b1
+    !b2
+    br same -> L_KS, L_KF
+L_KS:
+    !same
+    k = add k, 1
+    jmp L_KH
+L_KF:
+    !same
+    matched = 0
+    jmp L_KD2
+L_KD:
+    !kdone
+    jmp L_KD2
+L_KD2:
+    !k
+    ok = eq matched, 1
+    !matched
+    br ok -> L_YES, L_NEXT
+L_NEXT:
+    !ok
+    pos = add pos, 1
+    jmp L_H
+L_YES:
+    !ok
+    !pos
+    return 1
+L_NO:
+    !over
+    !end
+    !pos
+    return 0
+@read_until(h: u64, buf: ptr, cap: i64, ndl: ptr, nlen: i64) -> i64:
+L_E:
+    slot = alloc 16
+    total = 0
+    rounds = 0
+    jmp L_H
+L_H:
+    rdone = uge rounds, 200
+    br rdone -> L_FIN, L_CHK
+L_CHK:
+    !rdone
+    found = call @contains(buf, total, ndl, nlen)
+    isf = eq found, 1
+    !found
+    br isf -> L_YES, L_POLL
+L_POLL:
+    !isf
+    r = call @sa_pty_poll(h, 50, slot)
+    !r
+    room = sub cap, total
+    q = add buf, total
+    r = call @sa_pty_read(h, q, room, slot)
+    !r
+    !q
+    !room
+    n = load slot+0 as u64
+    total = add total, n
+    !n
+    rounds = add rounds, 1
+    jmp L_H
+L_YES:
+    !isf
+    !rounds
+    !slot
+    !total
+    return 1
+L_FIN:
+    !rdone
+    !rounds
+    !slot
+    !total
+    return 0
+@wait_done(h: u64, slot: ptr, slot2: ptr) -> i64:
+L_E:
+    rounds = 0
+    jmp L_H
+L_H:
+    rdone = uge rounds, 200
+    br rdone -> L_FIN, L_B
+L_B:
+    !rdone
+    r = call @sa_pty_try_wait(h, slot, slot2)
+    !r
+    d = load slot+0 as u32
+    isd = eq d, 1
+    !d
+    br isd -> L_YES, L_POLL
+L_POLL:
+    !isd
+    r = call @sa_pty_poll(h, 50, slot)
+    !r
+    rounds = add rounds, 1
+    jmp L_H
+L_YES:
+    !isd
+    !rounds
+    return 1
+L_FIN:
+    !rdone
+    !rounds
+    return 0
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 1024
+    argv = alloc 32
+    zp = 0
+    neg = sub 0, 1
+    store argv+0, &ECHO as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 9 as u64
+    r = call @sa_pty_spawn(&ECHO, 9, argv, 2, 80, 24, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_pty_spawn(zp, 9, argv, 2, 80, 24, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_spawn(&ECHO, 0, argv, 2, 80, 24, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_spawn(&ECHO, 9, zp, 2, 80, 24, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_spawn(&ECHO, 9, argv, 0, 80, 24, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_read(999999, buf, 16, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_read(999999, buf, 16, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_read(999999, zp, 16, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_write(999999, &INPUT, 6, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_write(999999, &INPUT, 6, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_poll(999999, 0, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_poll(999999, 0, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_resize(999999, 80, 24)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_pty_winsize(999999, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_winsize(999999, zp, slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_pid(999999, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_pid(999999, zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_kill(999999, 9)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_try_wait(999999, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_try_wait(999999, zp, slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_close(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_spawn(&ECHO, 9, argv, 2, 80, 24, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    h = load slot+0 as u64
+    r = call @sa_pty_winsize(h, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u16
+    c = call @chk(v, 80)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u16
+    c = call @chk(v, 24)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_resize(h, 100, 40)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_winsize(h, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u16
+    c = call @chk(v, 100)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u16
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_pid(h, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i32
+    c = call @chkge(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    f = call @read_until(h, buf, 1024, &HELLO, 9)
+    c = call @chk(f, 1)
+    cnt = add cnt, c
+    !c
+    !f
+    f = call @wait_done(h, slot, slot2)
+    c = call @chk(f, 1)
+    cnt = add cnt, c
+    !c
+    !f
+    v = load slot2+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_kill(h, 9)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_close(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    !h
+    store argv+0, &MISSING as ptr
+    store argv+8, 30 as u64
+    r = call @sa_pty_spawn(&MISSING, 30, argv, 1, 80, 24, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    h = load slot+0 as u64
+    f = call @wait_done(h, slot, slot2)
+    c = call @chk(f, 1)
+    cnt = add cnt, c
+    !c
+    !f
+    v = load slot2+0 as i32
+    c = call @chk(v, 127)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !h
+    store argv+0, &CAT as ptr
+    store argv+8, 8 as u64
+    r = call @sa_pty_spawn(&CAT, 8, argv, 1, 80, 24, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    h = load slot+0 as u64
+    r = call @sa_pty_write(h, &INPUT, neg, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_write(h, &INPUT, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pty_read(h, buf, 0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_write(h, &INPUT, 6, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    f = call @read_until(h, buf, 1024, &INPUT, 5)
+    c = call @chk(f, 1)
+    cnt = add cnt, c
+    !c
+    !f
+    r = call @sa_pty_try_wait(h, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_kill(h, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    f = call @wait_done(h, slot, slot2)
+    c = call @chk(f, 1)
+    cnt = add cnt, c
+    !c
+    !f
+    v = load slot2+0 as i32
+    c = call @chk(v, 143)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pty_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !h
+    !slot
+    !slot2
+    !buf
+    !argv
+    !zp
+    !neg
+    ok = eq cnt, 65
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
 
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
