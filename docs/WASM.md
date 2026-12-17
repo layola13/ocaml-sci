@@ -62,8 +62,11 @@ WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
   rax/rdx 约定）。`early_return`：fallible 返回 (1,0)，普通
   整数返回 1（注：early_return 行形当前 flattener 不接受，
   既有问题，非 wasm 面）。
-- 标签/跳转是任意 CFG，降为 dispatch loop（pc local + br_table
-  分发到逐标签 block），referee 接受的标签图都如实发射。
+- 标签/跳转是任意 CFG：先试整函数结构化发射（单入口循环头
+  block/loop/br、forward join block、fallthrough，单元 22），
+  成功则无 dispatch；否则单入口循环段成结构化 region unit，
+  其余段走 dispatch loop（pc local + br_table 分发到逐 unit
+  block）兜底，referee 接受的标签图都如实发射。
 - `call_indirect` 经 funcref 表（表 index = 函数 index，
   定义函数排在导入之后）。
 
@@ -179,11 +182,18 @@ jmp/br 直落下一段免 dispatch、单段无分支函数直行、cmp+br
 与 ptr_add+load/store 段内 peephole 融合。loop20m
 131.5→49.9ms（0.379x）、mem20 144.5→96.7ms（0.669x）、
 alloc500k 9.63→8.96ms、fib28 持平，普查仍 1942/1942。
-详见 RESULT-WASM-UNIT21.md。
+详见 RESULT-WASM-UNIT21.md。单元 22 结构化 loop 变换
+（tools/wasm_loop_audit.py 量化：语料抽样循环头 20/20 单入口）：
+整函数结构化试发射 + region unit + dispatch 兜底，回边/
+continue/exit/forward join 全结构化 br。loop20m
+49.2→23.9ms（0.486x）、mem20 95.2→32.3ms（0.339x）、
+alloc500k 8.76→7.48ms（0.853x）、fib28 持平；语料抽样体积
+总 150295→144123B（-4.1%）、中位 595→574B，普查仍
+1942/1942。详见 RESULT-WASM-UNIT22.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 50 项
+./_build/default/test/test_wasm.exe          # 结构测试 52 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0

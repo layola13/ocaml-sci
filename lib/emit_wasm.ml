@@ -15,9 +15,13 @@
    produce i64 0/1.  Function results follow the same mapping
    (i32/u32/... results are i64; void is no result).
 
-   Control flow: SA labels/jumps are a general CFG, lowered to a
-   dispatch loop (pc local + br_table over per-label blocks), so any
-   label graph the referee accepted is emitted faithfully.
+   Control flow: SA labels/jumps are a general CFG.  Emission
+   first tries whole-function structured lowering (unit 22:
+   single-entry loop headers as block/loop, forward joins as
+   blocks, fallthrough); failing that, single-entry loop extents
+   become structured region units and the rest dispatch through
+   a pc local + br_table over per-unit blocks, so any label
+   graph the referee accepted is emitted faithfully.
 
    Memory: exported "memory".  @const bytes live in active data
    segments from offset 1024; text literals intern after them.
@@ -60,6 +64,10 @@ let error fmt = Printf.ksprintf (fun s -> raise (Emit_error s)) fmt
    candidates, candidate segments, candidates needing forward
    structuring (forward branch into the loop interior) *)
 let loop_audit = ref (0, 0, 0, 0, 0, 0, 0)
+
+(* unit 22: raised when a candidate structured region turns out
+   not to be structurable; the segments stay dispatch units *)
+exception Region_fail
 
 (* ---------- binary encoding ---------- *)
 
@@ -330,6 +338,18 @@ type fctx = {
   type_index_of : (wty list * wty list, int) Hashtbl.t;
   alloc_helper : int option; (* shared $alloc func index, unit 20 *)
   release_helper : int option;
+  (* unit 22 structured regions: the dispatch skeleton runs over
+     units (single segments or loop regions); handlers claim
+     branch targets inside a region as br depths *)
+  n_units : int ref;
+  unit_of_seg : int array ref;
+  cur_unit : int ref;
+  unit_lo : int ref; (* current unit segment range [lo,hi) *)
+  unit_hi : int ref;
+  structured : bool ref; (* emitting inside a region unit *)
+  nest : int ref; (* structured constructs enclosing emission *)
+  handlers : (int * int) list ref; (* (target seg, nest outside) *)
+  no_dispatch : bool ref; (* whole-function structured trial *)
 }
 
 let prim_of_reg ctx r =
@@ -706,15 +726,34 @@ let emit_op ctx b dst op a bop _cop target_ty =
   | Op_extract_lane | Op_insert_lane | Op_ctsel | Op_ctsel_mask ->
       error "wasm: op %s not supported yet in @%s" (op_kind_name op) ctx.sig_.fname
 
-let goto_segment_depth ctx b seg_idx depth =
-  byte b 0x41 (* i32.const *);
-  sleb b (Int64.of_int seg_idx);
-  set_local b ctx.pc_local;
-  byte b 0x0c (* br *);
-  uleb_int b depth
+(* unit 22: depth of the structured construct claiming [target],
+   if any (innermost handler wins) *)
+let claim_depth ctx target =
+  match List.find_opt (fun (t, _) -> t = target) !(ctx.handlers) with
+  | Some (_, base) -> Some (!(ctx.nest) - base - 1)
+  | None -> None
 
-let goto_segment ctx b seg_idx from_seg =
-  goto_segment_depth ctx b seg_idx (ctx.n_segments - 1 - from_seg)
+(* unconditional transfer to segment [target]: structured br when
+   claimed, else dispatch (pc = target unit, br to dispatch loop;
+   depth counts skeleton blocks above the current unit plus any
+   structured nesting).  An unclaimed target inside the current
+   region cannot be reached by dispatch (it lands at the region
+   start), so the region is not structurable. *)
+let emit_jump ctx b target =
+  match claim_depth ctx target with
+  | Some depth ->
+      byte b 0x0c (* br *);
+      uleb_int b depth
+  | None ->
+      if !(ctx.no_dispatch) then raise Region_fail;
+      if !(ctx.structured)
+         && target >= !(ctx.unit_lo) && target < !(ctx.unit_hi)
+      then raise Region_fail;
+      byte b 0x41 (* i32.const *);
+      sleb b (Int64.of_int !(ctx.unit_of_seg).(target));
+      set_local b ctx.pc_local;
+      byte b 0x0c (* br *);
+      uleb_int b (!(ctx.n_units) - 1 - !(ctx.cur_unit) + !(ctx.nest))
 
 let segment_of ctx label =
   match Hashtbl.find_opt ctx.segment_of_label label with
@@ -913,33 +952,68 @@ let emit_release ctx b r =
   byte b 0x0b (* end block done *)
 
 (* branch to segment [t] when the i32 pushed by [push_cond] is
-   nonzero, else segment [e]; unit 21 fallthrough when a side is
-   the next segment and the br ends its segment *)
-let emit_br_cond ctx b seg_idx is_last t e push_cond =
-  if is_last && t = seg_idx + 1 && e = seg_idx + 1 then ()
-  else if is_last && e = seg_idx + 1 then begin
+   nonzero, else segment [e].  Unit 21 fallthrough when a side is
+   the next segment and the br ends its segment; unit 22 claimed
+   sides become br_if to the claiming construct.  A claimed side
+   wins over fallthrough (loop exit is the next segment but must
+   br out of the loop, not fall into the back edge). *)
+let emit_br2 ctx b seg_idx is_last t e push_cond =
+  let fall_t = is_last && t = seg_idx + 1 && claim_depth ctx t = None in
+  let fall_e = is_last && e = seg_idx + 1 && claim_depth ctx e = None in
+  if t = e then begin
+    if not fall_t then emit_jump ctx b t
+  end
+  else if fall_e then begin
     push_cond ();
     byte b 0x04; byte b 0x40; (* if *)
-    goto_segment_depth ctx b t (ctx.n_segments - seg_idx);
+    incr ctx.nest;
+    emit_jump ctx b t;
+    decr ctx.nest;
     byte b 0x0b
   end
-  else if is_last && t = seg_idx + 1 then begin
+  else if fall_t then begin
     push_cond ();
     byte b 0x45 (* i32.eqz *);
     byte b 0x04; byte b 0x40; (* if *)
-    goto_segment_depth ctx b e (ctx.n_segments - seg_idx);
+    incr ctx.nest;
+    emit_jump ctx b e;
+    decr ctx.nest;
     byte b 0x0b
   end
   else begin
-    byte b 0x41;
-    sleb b (Int64.of_int t);
-    byte b 0x41;
-    sleb b (Int64.of_int e);
-    push_cond ();
-    byte b 0x1b (* select *);
-    set_local b ctx.pc_local;
-    byte b 0x0c;
-    uleb_int b (ctx.n_segments - 1 - seg_idx)
+    match (claim_depth ctx t, claim_depth ctx e) with
+    | Some dt, Some de ->
+        push_cond ();
+        byte b 0x0d (* br_if *); uleb_int b dt;
+        byte b 0x0c (* br *); uleb_int b de
+    | Some dt, None ->
+        push_cond ();
+        byte b 0x0d (* br_if *); uleb_int b dt;
+        emit_jump ctx b e
+    | None, Some de ->
+        push_cond ();
+        byte b 0x45 (* i32.eqz *);
+        byte b 0x0d (* br_if *); uleb_int b de;
+        emit_jump ctx b t
+    | None, None ->
+        if !(ctx.no_dispatch) then raise Region_fail;
+        if !(ctx.structured)
+           && ((t >= !(ctx.unit_lo) && t < !(ctx.unit_hi))
+               || (e >= !(ctx.unit_lo) && e < !(ctx.unit_hi)))
+        then raise Region_fail;
+        if !(ctx.unit_of_seg).(t) = !(ctx.unit_of_seg).(e) then
+          emit_jump ctx b t
+        else begin
+          byte b 0x41;
+          sleb b (Int64.of_int !(ctx.unit_of_seg).(t));
+          byte b 0x41;
+          sleb b (Int64.of_int !(ctx.unit_of_seg).(e));
+          push_cond ();
+          byte b 0x1b (* select *);
+          set_local b ctx.pc_local;
+          byte b 0x0c;
+          uleb_int b (!(ctx.n_units) - 1 - !(ctx.cur_unit) + !(ctx.nest))
+        end
   end
 
 (* comparison opcode for cmp+br fusion (unit 21): (opcode, float?) *)
@@ -1090,48 +1164,25 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
       set_reg ctx b dst
   | Jmp label ->
       (* unit 21 fallthrough: a tail jmp to the next segment is a
-         no-op, execution falls through the block end into it *)
+         no-op, execution falls through the block end into it
+         (unless claimed, unit 22 loop exit) *)
       let target = segment_of ctx label in
-      if is_last && target = seg_idx + 1 then ()
-      else goto_segment ctx b target seg_idx
+      if is_last && target = seg_idx + 1 && claim_depth ctx target = None
+      then ()
+      else emit_jump ctx b target
   | Br { cond; then_label; else_label } ->
-      emit_br_cond ctx b seg_idx is_last
+      emit_br2 ctx b seg_idx is_last
         (segment_of ctx then_label) (segment_of ctx else_label)
         (fun () ->
            emit_reg_as ctx b cond WI64;
            byte b 0x50 (* i64.eqz *);
            byte b 0x45 (* i32.eqz *))
   | Br_null { reg; null_label; notnull_label } ->
-      let t = segment_of ctx null_label in
-      let e = segment_of ctx notnull_label in
-      if is_last && t = seg_idx + 1 && e = seg_idx + 1 then ()
-      else if is_last && e = seg_idx + 1 then begin
-        emit_reg_as ctx b reg WI64;
-        byte b 0x50 (* i64.eqz *);
-        byte b 0x04; byte b 0x40; (* if *)
-        goto_segment_depth ctx b t (ctx.n_segments - seg_idx);
-        byte b 0x0b
-      end
-      else if is_last && t = seg_idx + 1 then begin
-        emit_reg_as ctx b reg WI64;
-        byte b 0x50 (* i64.eqz *);
-        byte b 0x45 (* i32.eqz *);
-        byte b 0x04; byte b 0x40; (* if *)
-        goto_segment_depth ctx b e (ctx.n_segments - seg_idx);
-        byte b 0x0b
-      end
-      else begin
-        byte b 0x41;
-        sleb b (Int64.of_int t);
-        byte b 0x41;
-        sleb b (Int64.of_int e);
-        emit_reg_as ctx b reg WI64;
-        byte b 0x50;
-        byte b 0x1b;
-        set_local b ctx.pc_local;
-        byte b 0x0c;
-        uleb_int b (ctx.n_segments - 1 - seg_idx)
-      end
+      emit_br2 ctx b seg_idx is_last
+        (segment_of ctx null_label) (segment_of ctx notnull_label)
+        (fun () ->
+           emit_reg_as ctx b reg WI64;
+           byte b 0x50 (* i64.eqz *))
   | Call { dst; func; args } ->
       let callee = Hashtbl.find_opt ctx.lay.sig_of func in
       let idx =
@@ -1824,7 +1875,7 @@ let emit_segment ctx b seg_idx uses seg =
         when cond = dst && uses_of dst = 1 ->
           (match cmp_opcode ctx op a with
            | Some (opcode, is_float) ->
-               emit_br_cond ctx b seg_idx (!i + 1 = n - 1)
+               emit_br2 ctx b seg_idx (!i + 1 = n - 1)
                  (segment_of ctx then_label) (segment_of ctx else_label)
                  (fun () ->
                     let w = if is_float then WF64 else WI64 in
@@ -1878,6 +1929,104 @@ let emit_segment ctx b seg_idx uses seg =
       incr i
     end
   done
+
+(* unit 22 structured region emission over segment range
+   [lo,hi), entered at lo, exiting by fallthrough to hi.
+   - a loop header at lo (back edge from within, single-entry
+     extent) wraps block{loop{...}}: back/continue branches to
+     lo br the loop, exit branches to the extent end br the
+     block, end-of-body fallthrough brs the block;
+   - a forward branch from segment lo to t in (lo+1,hi) wraps
+     the skipped range in block(s) claimed by t (join branches
+     br out), then continues at t;
+   - otherwise segment lo emits plainly and the range recurses.
+   Branches to claimed targets are structured br/br_if; branches
+   outside the current unit dispatch; an unclaimed branch into
+   the unit interior raises Region_fail (dispatch cannot land
+   there), and the candidate region is abandoned. *)
+let seg_can_fallthrough seg =
+  match List.rev seg with
+  | [] -> true
+  | last :: _ ->
+      (match last.body with
+       | Jmp _ | Br _ | Br_null _ | Return _ | Panic _ | Panic_msg _
+       | Early_return -> false
+       | _ -> true)
+
+let rec emit_range ctx b uses segments targets lo hi =
+  if lo < hi then begin
+    let back_extent = ref (-1) in
+    for i = lo to hi - 1 do
+      if List.mem lo targets.(i) then back_extent := i
+    done;
+    let single_entry h extent =
+      let ok = ref true in
+      Array.iteri
+        (fun i ts ->
+           if i < h || i > extent then
+             List.iter
+               (fun t -> if t > h && t <= extent then ok := false)
+               ts)
+        targets;
+      !ok
+    in
+    if !back_extent >= lo
+       && claim_depth ctx lo = None
+       && single_entry lo !back_extent
+    then begin
+      let e = !back_extent + 1 in
+      byte b 0x02; byte b 0x40; (* block exit *)
+      incr ctx.nest;
+      ctx.handlers := (e, !(ctx.nest) - 1) :: !(ctx.handlers);
+      byte b 0x03; byte b 0x40; (* loop *)
+      incr ctx.nest;
+      ctx.handlers := (lo, !(ctx.nest) - 1) :: !(ctx.handlers);
+      emit_range ctx b uses segments targets lo e;
+      if seg_can_fallthrough segments.(e - 1) then emit_jump ctx b e;
+      ctx.handlers := List.tl (List.tl !(ctx.handlers));
+      ctx.nest := !(ctx.nest) - 2;
+      byte b 0x0b (* end loop *);
+      byte b 0x0b (* end block *);
+      emit_range ctx b uses segments targets e hi
+    end
+    else begin
+      let fwds =
+        List.sort_uniq compare
+          (List.filter (fun t -> t > lo + 1 && t < hi) targets.(lo))
+      in
+      match fwds with
+      | [] ->
+          emit_segment ctx b lo uses segments.(lo);
+          emit_range ctx b uses segments targets (lo + 1) hi
+      | _ ->
+          List.iter
+            (fun t ->
+               Array.iteri
+                 (fun i ts ->
+                    if i < lo || i >= t then
+                      List.iter
+                        (fun u ->
+                           if u > lo && u < t then raise Region_fail)
+                        ts)
+                 targets)
+            fwds;
+          let rec wrap hi = function
+            | [] ->
+                emit_segment ctx b lo uses segments.(lo);
+                emit_range ctx b uses segments targets (lo + 1) hi
+            | t :: rest ->
+                byte b 0x02; byte b 0x40; (* block join *)
+                incr ctx.nest;
+                ctx.handlers := (t, !(ctx.nest) - 1) :: !(ctx.handlers);
+                wrap t rest;
+                ctx.handlers := List.tl !(ctx.handlers);
+                decr ctx.nest;
+                byte b 0x0b (* end block *);
+                emit_range ctx b uses segments targets t hi
+          in
+          wrap hi (List.rev fwds)
+    end
+  end
 
 let emit_function m lay type_index_of returns_owning alloc_helper
     release_helper (sig_ : func_sig) : Buffer.t =
@@ -2000,7 +2149,12 @@ let emit_function m lay type_index_of returns_owning alloc_helper
     { m; lay; sig_; local_index; reg_prim; pc_local; tmp_local; tmp32_local;
       aux_local; status_index; fallible_regs; owning_regs; defined_regs;
       n_segments;
-      segment_of_label; type_index_of; alloc_helper; release_helper }
+      segment_of_label; type_index_of; alloc_helper; release_helper;
+      n_units = ref n_segments;
+      unit_of_seg = ref (Array.init n_segments (fun i -> i));
+      cur_unit = ref 0; unit_lo = ref 0; unit_hi = ref 1;
+      structured = ref false; nest = ref 0; handlers = ref [];
+      no_dispatch = ref false }
   in
   let body = Buffer.create 1024 in
   (* locals: regs beyond params, status, pc (i32), scratch as needed;
@@ -2039,33 +2193,149 @@ let emit_function m lay type_index_of returns_owning alloc_helper
       insts
   in
   let uses = use_counts insts in
+  (* unit 22: partition segments into dispatch units; a loop
+     header whose single-entry extent structures cleanly (dry-run
+     emission into scratch) becomes one structured region unit,
+     everything else stays a single-segment dispatch unit *)
+  let targets =
+    Array.map
+      (fun seg -> List.concat_map (branch_targets segment_of_label) seg)
+      segments
+  in
+  let units =
+    let acc = ref [] in
+    let i = ref 0 in
+    while !i < n_segments do
+      let h = !i in
+      let back = ref (-1) in
+      Array.iteri
+        (fun j ts -> if List.mem h ts then back := max !back j)
+        targets;
+      let accepted =
+        if !back >= h then begin
+          let single_entry = ref true in
+          Array.iteri
+            (fun j ts ->
+               if j < h || j > !back then
+                 List.iter
+                   (fun t ->
+                      if t > h && t <= !back then single_entry := false)
+                   ts)
+            targets;
+          if not !single_entry then false
+          else
+            try
+              ctx.unit_lo := h;
+              ctx.unit_hi := !back + 1;
+              ctx.structured := true;
+              ctx.nest := 0;
+              ctx.handlers := [];
+              ctx.cur_unit := 0;
+              emit_range ctx (Buffer.create 256) uses segments targets
+                h (!back + 1);
+              true
+            with Region_fail -> false
+        end
+        else false
+      in
+      if accepted then begin
+        acc := (h, !back + 1, true) :: !acc;
+        i := !back + 1
+      end
+      else begin
+        acc := (h, h + 1, false) :: !acc;
+        incr i
+      end
+    done;
+    Array.of_list (List.rev !acc)
+  in
+  let n_units = Array.length units in
+  ctx.n_units := n_units;
+  ctx.unit_of_seg :=
+    Array.init n_segments
+      (fun s ->
+         let u = ref 0 in
+         Array.iteri
+           (fun k (lo, hi, _) -> if s >= lo && s < hi then u := k)
+           units;
+         !u);
+  ctx.nest := 0;
+  ctx.handlers := [];
+  let emit_unit u =
+    let (lo, hi, is_structured) = units.(u) in
+    ctx.cur_unit := u;
+    ctx.unit_lo := lo;
+    ctx.unit_hi := hi;
+    ctx.structured := is_structured;
+    ctx.nest := 0;
+    ctx.handlers := [];
+    if is_structured then emit_range ctx body uses segments targets lo hi
+    else emit_segment ctx body lo uses segments.(lo)
+  in
+  (* whole-function structured trial: loops, forward joins and
+     fallthrough only, no dispatch skeleton at all *)
+  let whole =
+    try
+      ctx.unit_lo := 0;
+      ctx.unit_hi := n_segments;
+      ctx.structured := true;
+      ctx.no_dispatch := true;
+      ctx.nest := 0;
+      ctx.handlers := [];
+      ctx.cur_unit := 0;
+      let scratch = Buffer.create 1024 in
+      emit_range ctx scratch uses segments targets 0 n_segments;
+      Some scratch
+    with Region_fail -> None
+  in
+  ctx.no_dispatch := false;
+  ctx.nest := 0;
+  ctx.handlers := [];
+  (match whole with
+   | Some scratch -> Buffer.add_buffer body scratch
+  | None ->
   if n_segments = 1 && not has_branch then
     emit_segment ctx body 0 uses segments.(0)
+  else if n_units = 1 then
+    (* one structured region covers the function: no dispatch *)
+    emit_unit 0
   else begin
-    (* dispatch loop *)
+    (* dispatch loop over units; when the last unit is a region,
+       wrap in a block so region exit fallthrough reaches the
+       epilogue instead of redispatching on a stale pc *)
+    let (_, _, last_structured) = units.(n_units - 1) in
+    if last_structured then begin
+      byte body 0x02 (* block done *);
+      byte body 0x40
+    end;
     byte body 0x03 (* loop *);
     byte body 0x40;
-    for i = n_segments - 1 downto 0 do
+    for i = n_units - 1 downto 0 do
       byte body 0x02 (* block *);
       byte body 0x40;
       ignore i
     done;
     get_local body pc_local;
     byte body 0x0e (* br_table *);
-    vec_len body n_segments;
-    for i = 0 to n_segments - 1 do
+    vec_len body n_units;
+    for i = 0 to n_units - 1 do
       uleb_int body i
     done;
-    uleb_int body (n_segments - 1);
-    for i = 0 to n_segments - 1 do
-      byte body 0x0b (* end block seg i *);
-      emit_segment ctx body i uses segments.(i)
+    uleb_int body (n_units - 1);
+    for u = 0 to n_units - 1 do
+      byte body 0x0b (* end block unit u *);
+      emit_unit u
       (* no tail goto: fallthrough crosses the next block end
-         straight into segment i+1 (unit 21); a segment ending in
-         a dispatching terminator never reaches here *)
+         straight into unit u+1 (unit 21); a unit ending in a
+         dispatching terminator never reaches here *)
     done;
-    byte body 0x0b (* end loop *)
-  end;
+    if last_structured then begin
+      byte body 0x0c (* br done *);
+      uleb_int body 1
+    end;
+    byte body 0x0b (* end loop *);
+    if last_structured then byte body 0x0b (* end block done *)
+  end);
   (* fallthrough epilogue: default result *)
   if sig_.return_fallible then i64_const body 0L;
   (match result_wtys sig_.return_ty with
@@ -2095,7 +2365,10 @@ let helper_ctx m lay type_index_of sig_ local_index tmp_local tmp32_local
     status_index = Hashtbl.create 4; fallible_regs = Hashtbl.create 4;
     owning_regs = Hashtbl.create 4; defined_regs = Hashtbl.create 4;
     n_segments = 1; segment_of_label = Hashtbl.create 4;
-    type_index_of; alloc_helper = None; release_helper = None }
+    type_index_of; alloc_helper = None; release_helper = None;
+    n_units = ref 1; unit_of_seg = ref [| 0 |]; cur_unit = ref 0;
+    unit_lo = ref 0; unit_hi = ref 1; structured = ref false;
+    nest = ref 0; handlers = ref []; no_dispatch = ref false }
 
 let sized_body body =
   let sized = Buffer.create (Buffer.length body + 8) in

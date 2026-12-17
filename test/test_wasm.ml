@@ -670,7 +670,7 @@ let () =
     (count_occurrences ic magic_const = 3);
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 3 && String.length tc = 859);
+    (count_occurrences tc magic_const = 3 && String.length tc = 838);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
     (count_occurrences sa magic_const = 3 && String.length sa = 759);
@@ -737,5 +737,10 @@ let () =
   check "wasm peephole cmp+br/ptr_add+load fused"
     (has_magic ph && not (contains ph "\x1b"));
   check "wasm peephole emit deterministic" (emit peephole = ph);
+  (* unit 22 structured loop: while loop emits block+loop,
+     whole function structures so no br_table dispatch remains *)
+  check "wasm structured loop block+loop, no br_table"
+    (contains ft "\x02\x40\x03\x40" && not (contains ft "\x0e"));
+  check "wasm structured loop emit deterministic" (emit fallthrough = ft);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
