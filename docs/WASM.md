@@ -235,7 +235,13 @@ alloc500k 2.88→1.82ms（0.631x）、loop20m/mem20 持平，
 134633→130612B（-3.0%）、中位 531→514B，examples
 总 30867→30515B，普查仍 1942/1942。export/import
 名缩短（约 3200B）属宿主契约变更，未做待裁。详见
-RESULT-WASM-UNIT28.md。
+RESULT-WASM-UNIT28.md。单元 29 启动再优化：复测宿主
+开销 ~2.6ms、net 首 import 6.85ms 为剩余主项；http2
+纯面+quic/http3 缺库面逐字拆 tools/wasm_host_pure.mjs
+懒加载（probe 句柄状态 core 持有保跨面读回，
+packSettings 经 core 懒传 net client），http2_misc
+ABAB 99.2→85.1/86.8ms。普查仍 1942/1942。详见
+RESULT-WASM-UNIT29.md。
 
 ```bash
 dune build -j 2
