@@ -722,6 +722,21 @@ let () =
   check "wasm DCE dead function body stubbed"
     (has_magic dd && count_occurrences dd magic_const = 4 (* live alloc x3 + release x1; dead alloc would add 4 more *));
   check "wasm DCE emit deterministic" (emit dce_dead = dd);
+  (* unit 28: dead defined functions are dropped outright, so the
+     module is byte-equal to the same source without @dead *)
+  check "wasm DCE dead function eliminated byte-equal"
+    (dd = emit {|
+@live() -> i64:
+L_ENTRY:
+    buf = alloc 64
+    !buf
+    return 9
+@main() -> i32:
+L_ENTRY:
+    r = call @live()
+    !r
+    return 0
+|});
   let it = emit import_trim in
   check "wasm import trim keeps used extern" (contains it "sa_used_extern");
   check "wasm import trim drops unused extern"

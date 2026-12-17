@@ -155,7 +155,8 @@ type layout = {
   heap_base : int;
   memory_pages : int;
   has_table : bool;
-  defined : func_sig list;
+  defined : func_sig list; (* reachable only (unit 28 dead elim) *)
+  defined_all : func_sig list; (* pre-elim, for the audit line *)
   externs : func_sig list; (* reachable only (unit 17 trim) *)
   externs_all : func_sig list; (* pre-trim, for the audit line *)
   reachable : (string, bool) Hashtbl.t;
@@ -234,16 +235,18 @@ let collect_texts (m : module_) : string list =
    (81_kv_store: 65 of 72 defined functions were @export library
    surface, 42KB for an 878B source).  Edges: direct
    Call targets and call_indirect carried_sig names.  Unreachable
-   defined functions keep their index (table/vtable bytes unchanged)
-   but emit a 4-byte unreachable stub instead of their body: an
-   @import of a sa_std library otherwise drags the whole library
-   into the module (81_kv_store was 42KB for an 878B source).
-   Unreachable extern imports are trimmed in build_layout
-   (unit 17): every function-index consumer (direct call,
-   vtable const bytes, element segment, exports) goes through
-   the layout func_index, so filtering the import list before
-   indices are assigned remaps everything consistently; the
-   host Proxy only ever sees imports that are actually called. *)
+   defined functions emitted a 4-byte unreachable stub in unit 16;
+   unit 28 drops them outright (5B each with the function-section
+   entry, plus dead-only types): an @import of a sa_std library
+   otherwise drags the whole library into the module
+   (81_kv_store was 42KB for an 878B source).  Unreachable extern
+   imports are trimmed the same way (unit 17): every
+   function-index consumer (direct call, vtable const bytes,
+   element segment, exports) goes through the layout func_index,
+   so filtering both lists before indices are assigned remaps
+   everything consistently; vtable slots are roots, so no vtable
+   byte ever names a dropped function, and the host Proxy only
+   ever sees imports that are actually called. *)
 let compute_reachable (m : module_) sig_of defined =
   let reach = Hashtbl.create 64 in
   let work = ref [] in
@@ -286,12 +289,16 @@ let build_layout (m : module_) : layout =
   let sig_of = Hashtbl.create 64 in
   List.iter (fun s -> if not (Hashtbl.mem sig_of s.fname) then Hashtbl.add sig_of s.fname s) m.sigs;
   let externs_all = List.filter (fun s -> s.fkind = External) m.sigs in
-  let defined = List.filter (fun s -> s.fkind <> External) m.sigs in
-  (* unit 17: trim extern imports unreachable from the DCE roots
-     before assigning function indices (see compute_reachable) *)
-  let reachable = compute_reachable m sig_of defined in
+  let defined_all = List.filter (fun s -> s.fkind <> External) m.sigs in
+  (* unit 17/28: trim extern imports and defined functions
+     unreachable from the DCE roots before assigning function
+     indices (see compute_reachable) *)
+  let reachable = compute_reachable m sig_of defined_all in
   let externs =
     List.filter (fun s -> Hashtbl.mem reachable s.fname) externs_all
+  in
+  let defined =
+    List.filter (fun s -> Hashtbl.mem reachable s.fname) defined_all
   in
   let func_index = Hashtbl.create 64 in
   List.iteri (fun i s -> Hashtbl.replace func_index s.fname i) (externs @ defined);
@@ -354,8 +361,8 @@ let build_layout (m : module_) : layout =
   let heap_base = align_up !cursor 16 in
   let memory_pages = max 1 ((heap_base + 65535) / 65536) in
   { func_index; sig_of; const_addr; text_addr; texts = List.rev !texts;
-    heap_base; memory_pages; has_table; defined; externs; externs_all;
-    reachable }
+    heap_base; memory_pages; has_table; defined; defined_all;
+    externs; externs_all; reachable }
 
 (* ---------- per-function emission ---------- *)
 
@@ -3358,16 +3365,6 @@ let emit_release_helper m lay type_index_of sig_ : Buffer.t =
   byte body 0x0b (* end function *);
   sized_body body
 
-let emit_stub () : Buffer.t =
-  let body = Buffer.create 4 in
-  vec_len body 0 (* no locals *);
-  byte body 0x00 (* unreachable: stack-polymorphic, any result *);
-  byte body 0x0b (* end *);
-  let sized = Buffer.create 8 in
-  uleb_int sized (Buffer.length body);
-  Buffer.add_buffer sized body;
-  sized
-
 (* ---------- module assembly ---------- *)
 
 let emit_wasm (m : module_) : string =
@@ -3448,7 +3445,7 @@ let emit_wasm (m : module_) : string =
   if alloc_helper <> None then ignore (register_type [ WI64 ] [ WI64 ]);
   if release_helper <> None then ignore (register_type [ WI64 ] []);
   (* call_indirect types, typed like emission (float params/results);
-     reachable functions only, dead bodies emit stubs (unit 17) *)
+     reachable functions only (lay.defined is post-DCE, unit 28) *)
   List.iter
     (fun s ->
        if Hashtbl.mem reachable s.fname then begin
@@ -3493,17 +3490,14 @@ let emit_wasm (m : module_) : string =
        let used = lay.externs (* post-trim: reachable only *) in
        let sum = List.fold_left (fun a s -> a + entry_bytes s) 0 in
        let dead_defined =
-         List.length
-           (List.filter
-              (fun s -> not (Hashtbl.mem reachable s.fname))
-              lay.defined)
+         List.length lay.defined_all - List.length lay.defined
        in
        Printf.eprintf
          "WASM_AUDIT imports=%d used=%d import_bytes=%d used_bytes=%d \
           defined=%d dead_defined=%d\n%!"
          (List.length lay.externs_all) (List.length used)
          (sum lay.externs_all)
-         (sum used) (List.length lay.defined) dead_defined);
+         (sum used) (List.length lay.defined_all) dead_defined);
   let out = Buffer.create 4096 in
   Buffer.add_string out "\x00asm\x01\x00\x00\x00";
   (* type section *)
@@ -3613,10 +3607,8 @@ let emit_wasm (m : module_) : string =
   vec_len sec (List.length lay.defined + n_helpers);
   List.iter
     (fun s -> Buffer.add_buffer sec
-       (if Hashtbl.mem reachable s.fname
-        then emit_function m lay type_index_of returns_owning
-               alloc_helper release_helper s
-        else emit_stub ()))
+       (emit_function m lay type_index_of returns_owning
+          alloc_helper release_helper s))
     lay.defined;
   (match lay.defined with
    | dummy :: _ ->
