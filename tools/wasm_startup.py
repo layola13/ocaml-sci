@@ -50,6 +50,16 @@ const H = { memBytes: () => Buffer.alloc(0), memStr: () => "",
   dataView: () => new DataView(new ArrayBuffer(8)),
   writeMem: () => {}, stdoutWrite: () => {} };
 await timed("makeNetEnv", () => net.makeNetEnv(H));
+// unit 29: core env construction pieces (proxy wrapper creation,
+// createRequire) and first ext import, to bound what a further
+// core split could save on the hello path
+import { createRequire } from "node:module";
+await timed("createRequire", () => createRequire(import.meta.url));
+await timed("proxy_env", () => new Proxy({}, { get: (t, n) => t[n] }));
+t = performance.now();
+const ext = await import(process.env.HOST_EXT);
+console.log(`import_host_ext_first\t${(performance.now() - t).toFixed(3)}`);
+await timed("makeExtEnv", () => ext.makeExtEnv(H));
 for (const [name, path] of [["hello", helloPath], ["big", bigPath]]) {
   if (!path) continue;
   const bytes = readFileSync(path);
@@ -91,11 +101,31 @@ def main():
                    cwd=ROOT, check=True, capture_output=True)
     print(f"# node {subprocess.run(['node','--version'],capture_output=True,text=True).stdout.strip()}"
           f" reps={a.reps} load={os.getloadavg()[0]:.2f}")
+    # unit 29: ext/net first-call paths and node flag variants.
+    # Each example built once; ext = host_text (fmt surface),
+    # net = std_net_misc (sa_std_ surface -> net host parse).
+    built = {}
+    for name in ["host_text", "std_net_misc", "http2_misc"]:
+        p = os.path.join(tempfile.gettempdir(), f"wasm_startup_{name}.wasm")
+        subprocess.run([os.path.join(ROOT, "_build/default/bin/main.exe"),
+                        "build-wasm", f"examples/{name}.sa", "-o", p],
+                       cwd=ROOT, check=True, capture_output=True)
+        built[name] = p
+        print(f"# {name}_wasm_bytes {os.path.getsize(p)}")
     cases = {
         "node_empty": ["node", "-e", ""],
+        "node_empty_nowarn": ["node", "--no-warnings", "-e", ""],
         "node_import_net_host": ["node", "--input-type=module", "-e",
                                  "import './tools/wasm_net_host.mjs';"],
         "wasm_run_hello": ["node", "tools/wasm_run.mjs", hello],
+        "wasm_run_hello_nowarn": ["node", "--no-warnings",
+                                  "tools/wasm_run.mjs", hello],
+        "wasm_run_host_text": ["node", "tools/wasm_run.mjs",
+                               built["host_text"]],
+        "wasm_run_std_net_misc": ["node", "tools/wasm_run.mjs",
+                                  built["std_net_misc"]],
+        "wasm_run_http2_misc": ["node", "tools/wasm_run.mjs",
+                                built["http2_misc"]],
         "sa_run_hello": ["./_build/default/bin/main.exe", "run",
                          "examples/hello.sa"],
     }
