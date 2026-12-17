@@ -1,0 +1,19 @@
+== e rc=0
+  S1=0
+  S2=0 ev=0
+  S3=0 ev=0
+  S4=0 ev=2
+  S5=0 ev=2
+  S6=0 ev=0
+  S7=3 ev=0
+  S8=0 ev=2
+  S9=0 ev=1
+  S10=0 ev=3
+  S11=0 op=1 len=2 sum=150
+  S12=0 ev=1
+  S13=0 ev=3
+  S14=6 op=1 len=2 sum=150
+  S15=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: server-closed

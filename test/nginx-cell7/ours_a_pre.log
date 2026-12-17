@@ -1,0 +1,22 @@
+== a rc=0
+  S1=0
+  S2=0 ev=0
+  S3=0 op=1 len=5 sum=532
+  S4=3 ev=0
+  S5=6 op=1 len=5 sum=532
+  S6=0 wr=2
+  S7=6 wr=0
+  S8=6 wr=0
+  S9=0 ev=1
+  S10=6 op=1 len=5 sum=532
+  S11=6
+  S12=6 wr=0
+  S13=0 ev=1
+  S14=6 op=1 len=5 sum=532
+  S15=6 op=1 len=5 sum=532
+  S16=6
+  S17=0 ev=1
+  S18=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: server-end:TimeoutError

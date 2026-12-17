@@ -1,0 +1,133 @@
+== f_200 rc=0
+  S1=6
+  S2=5
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== f_badaccept rc=0
+  S1=6
+  S2=5
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== f_subaccept rc=0
+  S1=0
+  S2=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== f_xwebsocket rc=0
+  S1=0
+  S2=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== f_xupgrade rc=0
+  S1=0
+  S2=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== f_1010 rc=0
+  S1=0
+  S2=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== f_http10 rc=0
+  S1=6
+  S2=5
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== f_closedport rc=0
+  S1=6
+  S2=5
+  DONE
+  head: None
+== f_eof rc=0
+  S1=6
+  S2=5
+  DONE
+  head: None
+  ev: accepted-then-close
+== f_bighead rc=0
+  S1=6
+  S2=5
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-err:104
+== f_garbage rc=-11
+  S1=
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== f_httpurl rc=0
+  S1=0
+  S2=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: contacted
+== f_fragment rc=0
+  S1=0
+  S2=0
+  DONE
+  head: GET /chat#frag HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: contacted
+== f_badport rc=0
+  S1=6
+  S2=5
+  DONE
+  head: None
+== f_portabc rc=0
+  S1=6
+  S2=5
+  DONE
+  head: None
+== f_userinfo rc=0
+  S1=6
+  S2=5
+  DONE
+  head: None
+== f_query rc=0
+  S1=0
+  S2=0
+  DONE
+  head: GET / HTTP/1.1 | Host: 127.0.0.1:18095?x=1 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== f_pipeline rc=0
+  S1=0
+  S2=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-err:104
+== f_pipeline_read rc=0
+  S1=0
+  S2=0 op=1 len=5 sum=479
+  S3=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
+== h_badpath rc=0
+  S1=6
+  S2=5
+  DONE
+  head: None
+== h_wss rc=0
+  S1=6
+  S2=5
+  DONE
+  head: None
+  ev: contacted
+  ev: server-end:TimeoutError
+== h_empty rc=0
+  S1=5
+  S2=5
+  DONE
+  head: None
+== d_bigwrite rc=0
+  S1=0
+  S2=6
+  S3=0
+  DONE
+  head: GET /chat HTTP/1.1 | Host: 127.0.0.1:18095 | Connection: Upgrade | Upgrade: websocket | sec-websocket-version: 13 | sec-websocket-key: KEY
+  ev: client-eof
