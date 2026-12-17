@@ -1140,9 +1140,17 @@ let parse_store_like ctx rhs ~kind ~file ~lineno =
   let toks = Util.split_ws rest in
   let (vtoks, ty_opt) = split_as_type toks in
   let vtext = String.concat " " vtoks in
+  (* a ^-prefixed store value is a move: ownership transfers into
+     the stored field (GT referee); a plain register store copies
+     the pointer bits and leaves ownership with the register *)
+  let (move, vtext) =
+    if Util.starts_with vtext "^" then
+      (true, String.trim (String.sub vtext 1 (String.length vtext - 1)))
+    else (false, vtext)
+  in
   let value = value_of_text ctx vtext ~file ~lineno in
   let ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
-  (base, offset, value, ty)
+  (base, offset, value, ty, move)
 
 let classify_assignment ctx ln lhs rhs =
   let file = ln.file and lineno = ln.lineno in
@@ -1412,7 +1420,7 @@ let classify_direct ctx ln t =
     let reg = String.trim (String.sub t 1 (String.length t - 1)) in
     if not (Util.is_ident reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"release requires a register: !reg" ();
-    append_inst ctx ln (Release reg) ln.text
+    append_inst ctx ln (Release { reg; owned = true }) ln.text
   end
   else if Util.starts_with t "^" then begin
     let reg = String.trim (String.sub t 1 (String.length t - 1)) in
@@ -1421,10 +1429,10 @@ let classify_direct ctx ln t =
     append_inst ctx ln (Move_inst reg) ln.text
   end
   else if first_word = "store" then begin
-    let (base, offset, value, ty) =
+    let (base, offset, value, ty, move) =
       parse_store_like ctx (rest_of "store") ~kind:"store" ~file ~lineno
     in
-    append_inst ctx ln (Store { base; offset; value; ty }) ln.text
+    append_inst ctx ln (Store { base; offset; value; ty; move }) ln.text
   end
   else if first_word = "atomic_store" then begin
     let rest = rest_of "atomic_store" in

@@ -216,7 +216,7 @@ let op_is_conversion = function
 type body =
   | Alloc of { dst : string; size : value; stack : bool }
   | Load of { dst : string; base : string; offset : int64; ty : prim_type; is_take : bool }
-  | Store of { base : string; offset : int64; value : value; ty : prim_type option }
+  | Store of { base : string; offset : int64; value : value; ty : prim_type option; move : bool }
   | Atomic_load of { dst : string; base : string; offset : int64; ty : prim_type; ordering : atomic_ordering }
   | Atomic_store of { base : string; offset : int64; value : value; ordering : atomic_ordering; ty : prim_type option }
   | Cmpxchg of { dst : string; ok : string option; base : string; offset : int64;
@@ -227,7 +227,7 @@ type body =
   | Fence of atomic_ordering option
   | Borrow of { dst : string; src : string; mut : bool }
   | Move_inst of string
-  | Release of string
+  | Release of { reg : string; owned : bool }
   | Assign of { dst : string; src : value }
   | Op of { dst : string; op : op_kind; a : value; b : value option;
             c : value option; target_ty : prim_type option }

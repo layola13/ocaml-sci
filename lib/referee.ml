@@ -42,6 +42,8 @@ let f_stack = 2
 let f_view_mut = 4
 let f_alloc_root = 8
 let f_moved = 16
+let f_alias0 = 32
+let f_alias_moved = 64
 
 (* origin kinds *)
 let o_none = 0
@@ -184,7 +186,8 @@ let is_live_mask m =
 
 let bind st fctx inst id mask ?(okind = o_none) ?(oid = 0) ?(stack = false)
     ?(mut = false) ?(iparent = -1) ?(ephemeral = false) ?fallible_ty
-    ?(alloc_root = false) ?(moved_in = false) ?(replace_alloc = false) () =
+    ?(alloc_root = false) ?(moved_in = false) ?(replace_alloc = false)
+    ?(alias0 = false) () =
   (if is_live_mask (mask_of st id) && not (has_flag st id f_ephemeral) &&
       not fctx.loop_locals.(id) &&
       not (replace_alloc && has_flag st id f_alloc_root)
@@ -201,7 +204,8 @@ let bind st fctx inst id mask ?(okind = o_none) ?(oid = 0) ?(stack = false)
         (if stack then f_stack else 0) lor
         (if mut then f_view_mut else 0) lor
         (if alloc_root then f_alloc_root else 0) lor
-        (if moved_in then f_moved else 0);
+        (if moved_in then f_moved else 0) lor
+        (if alias0 then f_alias0 else 0);
       okind; oid; iparent;
       fty = (match fallible_ty with Some t -> prim_type_tag t | None -> -1) }
     st.rows;
@@ -360,7 +364,38 @@ let move_check st fctx inst id ~escape_stack =
     fail fctx inst Trap.Stack_escape
       (Printf.sprintf "stack allocation '%s' escapes the function" name) ~reg:name
       ~hint:"stack slots die at return; heap-allocate (alloc) escaping values" ();
-  if m <> Cap.mask_untracked then set_mask st id (Cap.mask_consumed)
+  if m <> Cap.mask_untracked then set_mask st id (Cap.mask_consumed);
+  (* moving an offset-0 alias (add p, 0 / ptr_add p, 0) transfers
+     ownership of the aliased register: consume the alias chain so
+     a later release of the owner does not free the block a second
+     time (the struct-drop shape frees through an add-0 alias and
+     then releases the owner). A field load is not an alias:
+     moving it leaves the parent allocation live, so the walk
+     stops at the first non-alias register. *)
+  let rec consume_alias cur =
+    if has_flag st cur f_alias0 then begin
+      let pid = iparent_of st cur in
+      if pid >= 0 then begin
+        let pm = mask_of st pid in
+        (* a borrow or untracked parent owns nothing to transfer;
+           an interior parent (field load, ptr_add) is itself not
+           consumed -- releasing it stays a no-op -- but the walk
+           continues through alias links above it *)
+        if pm land Cap.mask_borrow_view = 0 &&
+           pm <> Cap.mask_untracked then begin
+          if pm land Cap.mask_active <> 0 &&
+             pm land Cap.mask_interior_ptr = 0 &&
+             not (is_consumed_mask pm)
+          then begin
+            set_mask st pid (Cap.mask_consumed);
+            set_flag st pid f_alias_moved
+          end;
+          consume_alias pid
+        end
+      end
+    end
+  in
+  consume_alias id
 
 let root_escapes st returned_id id =
   let rec walk cur depth =
@@ -477,7 +512,12 @@ let do_release st fctx inst id =
   if m = 0 then
     fail fctx inst Trap.Unknown_register
       (Printf.sprintf "unknown register '%s'" name) ~reg:name ();
-  if is_consumed_mask m then
+  (* releasing a register consumed through an offset-0 alias
+     move is a no-op: the alias move was its release (struct
+     drops free through an add-0 alias, then release the owner).
+     A direct move or release still traps below. *)
+  if is_consumed_mask m && has_flag st id f_alias_moved then ()
+  else if is_consumed_mask m then
     fail fctx inst Trap.Use_after_move
       (Printf.sprintf "register '%s' was already released/moved (double free)" name)
       ~reg:name ();
@@ -675,7 +715,7 @@ let process_inst st fctx idx =
       ignore
         (bind st fctx inst (rid fctx inst dst) Cap.mask_active
            ~stack ~alloc_root:(not stack && not inst.from_macro)
-           ~ephemeral:inst.from_macro ())
+           ~ephemeral:inst.from_macro ~fallible_ty:Ptr ())
   | Load { dst; base; ty; is_take; _ } ->
       if is_take && is_const_name fctx base then
         fail fctx inst Trap.Const_mutation
@@ -688,18 +728,27 @@ let process_inst st fctx idx =
         else if iparent_of st bid >= 0 then iparent_of st bid
         else bid
       in
+      (* a load out of @const storage (vtable slots, const tables)
+         yields an immutable borrow, not an owned pointer: assigns
+         copy it and releasing the view is not a double free *)
+      let const_load = is_const_origin st bid in
       let mask =
-        if ty = Ptr && mask_of st bid = Cap.mask_untracked then Cap.mask_untracked
+        if const_load then
+          Cap.mask_active lor Cap.mask_borrow_view lor Cap.mask_immutable
+        else if ty = Ptr && mask_of st bid = Cap.mask_untracked then Cap.mask_untracked
         else if interior then Cap.mask_active lor Cap.mask_interior_ptr
         else Cap.mask_active
       in
       ignore
         (bind st fctx inst (rid fctx inst dst) mask
-           ~iparent:(if interior then parent else -1)
+           ~okind:(if const_load then o_const else o_none)
+           ~oid:(if const_load then oid_of st bid else 0)
+           ~iparent:(if interior && not const_load then parent else -1)
            ~ephemeral:
              ((is_scalar ty && not interior) ||
-              (interior && has_flag st bid f_ephemeral) || ty = Ptr) ())
-  | Store { base; value; _ } ->
+              (interior && has_flag st bid f_ephemeral) || ty = Ptr)
+           ~fallible_ty:ty ())
+  | Store { base; value; move; _ } ->
       if is_const_name fctx base then
         fail fctx inst Trap.Const_mutation
           (Printf.sprintf "cannot store into @const '%s'" base) ~reg:base
@@ -710,16 +759,20 @@ let process_inst st fctx idx =
          not (is_const_origin st bid)
       then upgrade_view_to_mut st fctx inst bid;
       check_value_read st fctx inst value;
-      (match value with
-       | Reg rname ->
-           (match Hashtbl.find_opt fctx.reg_id rname with
-            | Some vid
-              when mask_of st vid land Cap.mask_active <> 0 &&
-                   (mask_of st vid land Cap.mask_borrow_view = 0 ||
-                    okind_of st vid = o_none) ->
-                set_mask st vid (Cap.mask_untracked)
-            | _ -> ())
-       | _ -> ())
+      (* only a ^-move store transfers ownership (GT referee): a
+         plain register store copies the bits and the register
+         stays live, so an unreleased plain-stored alloc leaks *)
+      if move then
+        (match value with
+         | Reg rname ->
+             (match Hashtbl.find_opt fctx.reg_id rname with
+              | Some vid
+                when mask_of st vid land Cap.mask_active <> 0 &&
+                     (mask_of st vid land Cap.mask_borrow_view = 0 ||
+                      okind_of st vid = o_none) ->
+                  set_mask st vid (Cap.mask_untracked)
+              | _ -> ())
+         | _ -> ())
   | Atomic_load { dst; base; ty; _ } ->
       let bid = rid fctx inst base in
       ignore (read_check st fctx inst bid);
@@ -766,12 +819,28 @@ let process_inst st fctx idx =
         fail fctx inst Trap.Const_mutation
           (Printf.sprintf "cannot move @const '%s'" rname) ~reg:rname ();
       ignore (move_check st fctx inst (rid fctx inst rname) ~escape_stack:true)
-  | Release rname ->
+  | Release { reg = rname; _ } ->
       if is_const_name fctx rname then
         fail fctx inst Trap.Const_mutation
           (Printf.sprintf "cannot release @const '%s'" rname) ~reg:rname
           ~hint:"@const values are read-only" ();
-      do_release st fctx inst (rid fctx inst rname)
+      let rid_ = rid fctx inst rname in
+      (* annotate whether this release frees a heap block: only a
+         currently-owned (active, non-borrow, non-interior,
+         non-stack) register does; releases after a move, of
+         borrow views and of interior pointers are no-ops *)
+      let m = mask_of st rid_ in
+      let owned =
+        m land Cap.mask_active <> 0 &&
+        m land Cap.mask_borrow_view = 0 &&
+        m land Cap.mask_interior_ptr = 0 &&
+        not (has_flag st rid_ f_stack) &&
+        not (is_consumed_mask m) &&
+        m <> Cap.mask_untracked
+      in
+      fctx.module_.insts.(idx) <-
+        { inst with body = Release { reg = rname; owned } };
+      do_release st fctx inst rid_
   | Assign { dst; src } ->
       let did = rid fctx inst dst in
       (match src with
@@ -796,7 +865,8 @@ let process_inst st fctx idx =
                                     | None -> None)
                                  else None)
                    ~alloc_root:(sflags land f_alloc_root <> 0)
-                   ~moved_in:true ~replace_alloc:true ());
+                   ~moved_in:true ~replace_alloc:true
+                   ~alias0:(sflags land f_alias0 <> 0) ());
               if sok = o_reg then
                 Hashtbl.replace st.locks soid
                   ((match Hashtbl.find_opt st.locks soid with
@@ -824,7 +894,8 @@ let process_inst st fctx idx =
                                     | None -> None)
                                  else None)
                    ~alloc_root:(sflags land f_alloc_root <> 0)
-                   ~moved_in:true ~replace_alloc:true ())
+                   ~moved_in:true ~replace_alloc:true
+                   ~alias0:(sflags land f_alias0 <> 0) ())
             end)
        | Const_ref _ ->
            ignore
@@ -833,7 +904,7 @@ let process_inst st fctx idx =
            check_value_read st fctx inst v;
            ignore
              (bind st fctx inst did Cap.mask_active ~ephemeral:true ~replace_alloc:true ()))
-  | Op { dst; a; b; c; _ } ->
+  | Op { dst; op; a; b; c; _ } ->
       (* GT: an @const ref is not a register operand of an op;
          add &B, x traps UnknownRegister (const refs are valid
          only as assignment RHS, call arguments, memcpy source
@@ -849,8 +920,56 @@ let process_inst st fctx idx =
       no_const_operand a;
       Option.iter no_const_operand b;
       Option.iter no_const_operand c;
-      ignore
-        (bind st fctx inst (rid fctx inst dst) Cap.mask_active ~ephemeral:true ~replace_alloc:true ())
+      (* pointer arithmetic through add/sub yields an interior
+         pointer into the operand's allocation, exactly like
+         ptr_add: releasing it must not free the block *)
+      let ptr_parent =
+        let of_value = function
+          | Reg rname ->
+              (match Hashtbl.find_opt fctx.reg_id rname with
+               | Some oid
+                 when (match prim_type_of_tag (fty_of st oid) with
+                       | Some Ptr -> true
+                       | _ ->
+                           let m = mask_of st oid in
+                           m land Cap.mask_active <> 0 &&
+                           (m land Cap.mask_interior_ptr <> 0 ||
+                            m land Cap.mask_borrow_view <> 0 ||
+                            m land Cap.mask_immutable <> 0 ||
+                            has_flag st oid f_alloc_root ||
+                            has_flag st oid f_stack ||
+                            okind_of st oid <> o_none)) ->
+                   Some oid
+               | _ -> None)
+          | _ -> None
+        in
+        match of_value a with
+        | Some _ as p -> p
+        | None -> (match b with Some bv -> of_value bv | None -> None)
+      in
+      (* add p, 0 / sub p, 0 is an offset-0 alias of p: moving it
+         transfers p's ownership (see move_check) *)
+      let is_zero = function Imm 0L | Imm_u 0L -> true | _ -> false in
+      let alias0 =
+        match ptr_parent with
+        | None -> false
+        | Some _ ->
+            (op = Op_add &&
+             ((match b with Some bv -> is_zero bv | None -> false) ||
+              is_zero a)) ||
+            (op = Op_sub &&
+             (match b with Some bv -> is_zero bv | None -> false))
+      in
+      (match ptr_parent with
+       | Some parent ->
+           ignore
+             (bind st fctx inst (rid fctx inst dst)
+                (Cap.mask_active lor Cap.mask_interior_ptr)
+                ~iparent:parent ~ephemeral:true ~replace_alloc:true
+                ~alias0 ~fallible_ty:Ptr ())
+       | None ->
+           ignore
+             (bind st fctx inst (rid fctx inst dst) Cap.mask_active ~ephemeral:true ~replace_alloc:true ()))
   | Ptr_add { dst; base; off } ->
       let bid = rid fctx inst base in
       read_check st fctx inst bid;
@@ -862,7 +981,11 @@ let process_inst st fctx idx =
        | _ -> check_value_read st fctx inst off);
       let parent =
         if mask_of st bid land Cap.mask_borrow_view <> 0 then bid
-        else iparent_of st bid
+        else if iparent_of st bid >= 0 then iparent_of st bid
+        else bid
+      in
+      let alias0 =
+        match off with Imm 0L | Imm_u 0L -> true | _ -> false
       in
       ignore
         (bind st fctx inst (rid fctx inst dst)
@@ -870,7 +993,8 @@ let process_inst st fctx idx =
             else Cap.mask_active lor Cap.mask_interior_ptr)
            ~iparent:parent
            ~stack:(has_flag st bid f_stack)
-           ~ephemeral:(has_flag st bid f_ephemeral || has_flag st bid f_stack) ())
+           ~ephemeral:(has_flag st bid f_ephemeral || has_flag st bid f_stack)
+           ~alias0 ~fallible_ty:Ptr ())
   | Jmp _ | Br _ | Br_null _ | Label _ -> ()
   | Call { dst; func; args } ->
       do_call st fctx inst ~dst ~func ~args
@@ -1207,7 +1331,7 @@ let collect_reg_names m fsig lo hi =
         add dst;
         if find_const m src = None then add src
     | Move_inst r -> add_base r
-    | Release r -> add_base r
+    | Release { reg = r; _ } -> add_base r
     | Assign { dst; src } -> add dst; add_value src
     | Op { dst; a; b; c; _ } ->
         add dst; add_value a;
@@ -1261,7 +1385,7 @@ let verify_func module_ fsig =
   in
   for i = lo to hi - 1 do
     match module_.insts.(i).body with
-    | Release r -> set_released r
+    | Release { reg = r; _ } -> set_released r
     | Move_inst r -> set_released r
     | Return (Some (Reg r)) -> set_released r
     | Assign { src = Reg r; _ } -> set_released r
@@ -1502,7 +1626,7 @@ let verify_func module_ fsig =
     if n = 1 then heap := [||]
     else begin
       let h2 = Array.make (n - 1) 0 in
-      Array.blit h 1 h2 0 (n - 1);
+      Array.blit h 0 h2 0 (n - 1);
       h2.(0) <- h.(n - 1);
       let rec down i =
         let l = 2 * i + 1 in

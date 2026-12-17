@@ -12933,7 +12933,7 @@ and exec_body it fsig args =
               set_ty dst ty;
               incr pc
           | _ -> raise (Runtime_error "load base is not a pointer"))
-     | Store { base; offset; value; ty } ->
+     | Store { base; offset; value; ty; move = _ } ->
          let bv = eval_value it frame (Reg base) in
          let ptr =
            match bv with
