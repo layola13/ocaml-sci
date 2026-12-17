@@ -23000,6 +23000,59 @@ let test_emit_c () =
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
+  (* sa_fmt_f64_shortest differential: generated C must match the
+     interpreter f64_shortest_text byte for byte (shortest round-trip
+     digits, fixed for -4 <= exp10 < 16 else scientific with signed
+     two-digit exponent, ".0" suffix on bare integers, nan sign
+     dropped, -0.0).  Corpus covers the classes the old %.*g core
+     got wrong: missing .0, %g exponent threshold at prec instead
+     of 16 in both directions, -nan. *)
+  let shortest_corpus =
+    [ 0.0; -0.0; 1.0; -1.0; 42.0; 100.0; 1.5; 0.1; 0.3;
+      0.3333333333333333; 3.141592653589793; 1e13; 1e15; 1e16; 1e17;
+      1234567890123456.0; 12345678901234567.0; 9007199254740992.0;
+      1e20; 1.5e300; 1.7976931348623157e308; 2.2250738585072014e-308;
+      5e-324; 1e-310; 0.0001; 0.00001; 1.23e-4; 1.23e-5; 123456.789;
+      123.456e12; 2.5; -2.5; 1e-7; 6.02e23; infinity; neg_infinity;
+      nan; Int64.float_of_bits 0xfff8000000000000L;
+      Int64.float_of_bits 0x7ff0000000000001L;
+      123456789.123456789; 1e100; 1e-100; 0.30000000000000004;
+      1.0000000000000002; 12300.0; 1000000.5; 4503599627370497.0;
+      2.2250738585072009e-308; 1e-320; 1000000000000000.5 ]
+  in
+  let shortest_src =
+    let b = Buffer.create 8192 in
+    Buffer.add_string b prelude;
+    List.iter (Buffer.add_string b)
+      [ "@extern sa_fmt_f64_shortest(v: f64) -> u64\n";
+        "@extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n";
+        "@extern sa_fmt_buffer_len(buffer: u64) -> u64\n";
+        "@extern sa_fmt_buffer_free(^buffer: u64) -> i32\n";
+        "@const NL_MSG = utf8:\"\\n\"\n";
+        "@main() -> i32:\nL_E:\n" ];
+    List.iter
+      (fun v ->
+        Printf.bprintf b "    p = alloc 8\n";
+        Printf.bprintf b "    store p+0, %Ld as i64\n"
+          (Int64.bits_of_float v);
+        List.iter (Buffer.add_string b)
+          [ "    x = load p+0 as f64\n";
+            "    h = call @sa_fmt_f64_shortest(x)\n";
+            "    d = call @sa_fmt_buffer_data(h)\n";
+            "    n = call @sa_fmt_buffer_len(h)\n";
+            "    call @sa_print_bytes(&d, n)\n";
+            "    call @sa_print_bytes(&NL_MSG, 1)\n";
+            "    f = call @sa_fmt_buffer_free(^h)\n";
+            "    !f\n    !d\n    !n\n    !x\n    !p\n" ])
+      shortest_corpus;
+    Buffer.add_string b "    return 0\n";
+    Buffer.contents b
+  in
+  run_case "fmt_f64_shortest" shortest_src 0
+    (String.concat ""
+       (List.map
+          (fun v -> Interp.f64_shortest_text v ^ "\n")
+          shortest_corpus));
   (* zext masks to the lhs tracked source width (interpreter is the
      referee), not the target width: an i8 load of 0xff sign-extends
      into the slot, zext to u64 must still yield 255 *)
