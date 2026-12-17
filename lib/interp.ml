@@ -420,7 +420,17 @@ type my_result = {
    order, no subquery).  IN is three-valued as an OR of
    equalities: a hit needs an equal value; with no equal
    value, a NULL/NaN cell or list value makes IN and
-   NOT IN both not true, otherwise NOT IN hits.
+   NOT IN both not true, otherwise NOT IN hits, or
+   col [NOT] LIKE pattern [ESCAPE 'c'] (pattern a literal
+   or ? parameter; % matches any byte run, _ one byte,
+   ASCII letters fold case, other bytes compare exactly;
+   ESCAPE takes a single-byte text literal only and makes
+   the next pattern byte literal; a pattern ending in a
+   dangling escape is SQLITE_ERROR.  Only text/blob cells
+   and patterns take part, as bytes; an int/real/NULL/NaN
+   cell or pattern never matches, NOT LIKE included --
+   SQLite would convert numbers to text, this slice does
+   not).
    Comparison follows the
    SQLite type order numeric (int/real, compared
    numerically) < text < blob, text/blob bytewise within
@@ -464,8 +474,8 @@ type my_result = {
    GROUP BY, or HAVING, COUNT(DISTINCT col), and ORDER BY
    a column outside the result are SQLITE_ERROR.
    A third table, a
-   third WHERE condition, and anything else (LIKE,
-   JOIN, ...) is SQLITE_ERROR (1);
+   third WHERE condition, and anything else (JOIN, ...)
+   is SQLITE_ERROR (1);
    a full table is SQLITE_FULL (13); lifecycle misuse stays
    SQLITE_MISUSE (21).  No joins, indexes, transactions,
    persistence in this slice. *)
@@ -490,13 +500,15 @@ type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
 
 (* One WHERE condition: a comparison, IS [NOT] NULL
    (the bool is true for IS NULL, false for IS NOT NULL),
-   [NOT] BETWEEN lo AND hi, or [NOT] IN (values); for the
-   last two the bool is true for the NOT form. *)
+   [NOT] BETWEEN lo AND hi, [NOT] IN (values), or
+   [NOT] LIKE pattern [ESCAPE 'c']; for the last three
+   the bool is true for the NOT form. *)
 type sqlite_cond =
   | Sq_cond_cmp of string * sqlite_op * sqlite_value
   | Sq_cond_null of string * bool
   | Sq_cond_between of string * bool * sqlite_value * sqlite_value
   | Sq_cond_in of string * bool * sqlite_value list
+  | Sq_cond_like of string * bool * sqlite_value * char option
 
 (* 0, 1, or 2 conditions; the bool is true when two
    conditions are joined by OR instead of AND. *)
@@ -675,19 +687,21 @@ let sq_parse (sql : string) : sqlite_parsed =
       end else begin
         let form =
           if accept_kw "NOT" then begin
-            if accept_kw "BETWEEN" then Some (true, true)
-            else begin expect_kw "IN"; Some (true, false) end
-          end else if accept_kw "BETWEEN" then Some (false, true)
-          else if accept_kw "IN" then Some (false, false)
+            if accept_kw "BETWEEN" then Some (true, 0)
+            else if accept_kw "IN" then Some (true, 1)
+            else begin expect_kw "LIKE"; Some (true, 2) end
+          end else if accept_kw "BETWEEN" then Some (false, 0)
+          else if accept_kw "IN" then Some (false, 1)
+          else if accept_kw "LIKE" then Some (false, 2)
           else None
         in
         match form with
-        | Some (neg, true) ->
+        | Some (neg, 0) ->
             let lo = value () in
             expect_kw "AND";
             let hi = value () in
             Sq_cond_between (col, neg, lo, hi)
-        | Some (neg, false) ->
+        | Some (neg, 1) ->
             expect_char '(';
             let vals =
               if accept_char ')' then []
@@ -702,6 +716,32 @@ let sq_parse (sql : string) : sqlite_parsed =
               end
             in
             Sq_cond_in (col, neg, vals)
+        | Some (neg, _) ->
+            let pat = value () in
+            let esc =
+              if accept_kw "ESCAPE" then begin
+                match value () with
+                | Sq_lit (Sq_text t) when String.length t = 1 ->
+                    Some t.[0]
+                | _ -> err ()
+              end else None
+            in
+            (* A literal pattern ending in a dangling escape
+               errors at parse (prepare) time, as in ASM; a
+               ? pattern is checked when it resolves. *)
+            (match pat, esc with
+             | Sq_lit (Sq_text t), Some e
+             | Sq_lit (Sq_blob t), Some e ->
+                 let rec dangling i =
+                   i < String.length t
+                   && if t.[i] = e then
+                        i + 1 >= String.length t
+                        || dangling (i + 2)
+                      else dangling (i + 1)
+                 in
+                 if dangling 0 then err ()
+             | _ -> ());
+            Sq_cond_like (col, neg, pat, esc)
         | None ->
             let op = where_op () in
             let v = value () in
@@ -990,6 +1030,58 @@ let sq_cell_is_null = function
   | Sq_real x -> x <> x
   | Sq_int _ | Sq_text _ | Sq_blob _ -> false
 
+(* LIKE matcher over bytes: % any run, _ one byte, the
+   escape byte (if any) makes the next pattern byte
+   literal; ASCII letters fold case.  Iterative greedy
+   scan with one %-backtrack point, so no exponential
+   blowup on %-heavy patterns.  A dangling escape raises
+   Sq_error 1 (literal patterns are already rejected at
+   parse time; this catches ? patterns). *)
+let sq_like_matches text pat esc =
+  let n = String.length text and m = String.length pat in
+  let fold c =
+    if c >= 'A' && c <= 'Z' then Char.chr (Char.code c + 32) else c
+  in
+  (* token at pattern index j: (kind, byte, width);
+     kind 0 literal, 1 any-one, 2 any-run *)
+  let token j =
+    match esc with
+    | Some e when pat.[j] = e ->
+        if j + 1 >= m then raise (Sq_error 1);
+        (0, pat.[j + 1], 2)
+    | _ ->
+        if pat.[j] = '%' then (2, '%', 1)
+        else if pat.[j] = '_' then (1, '_', 1)
+        else (0, pat.[j], 1)
+  in
+  (* Reject a dangling escape anywhere in the pattern,
+     even past an early mismatch, as ASM tokenization
+     does at parse time. *)
+  (match esc with
+   | Some e ->
+       let rec scan j =
+         if j < m then
+           if pat.[j] = e then begin
+             if j + 1 >= m then raise (Sq_error 1);
+             scan (j + 2)
+           end else scan (j + 1)
+       in
+       scan 0
+   | None -> ());
+  let rec go i j star_j star_i =
+    if j >= m then
+      i >= n || (star_j >= 0 && go (star_i + 1) star_j star_j (star_i + 1))
+    else
+      let (kind, b, w) = token j in
+      if kind = 2 then go i (j + w) (j + w) i
+      else if i < n && (kind = 1 || fold text.[i] = fold b) then
+        go (i + 1) (j + w) star_j star_i
+      else if star_j >= 0 && star_i < n then
+        go (star_i + 1) star_j star_j (star_i + 1)
+      else false
+  in
+  go 0 0 (-1) 0
+
 let sq_where_matches t binds (is_or, conds) row =
   let one = function
     | Sq_cond_cmp (col, op, v) ->
@@ -1036,6 +1128,15 @@ let sq_where_matches t binds (is_or, conds) row =
                | None -> go true rest)
         in
         go false vals
+    | Sq_cond_like (col, neg, pat, esc) ->
+        let i = Option.get (sq_col_index t col) in
+        (* Only text/blob bytes take part; an int/real/
+           NULL/NaN cell or pattern never matches, either
+           form. *)
+        (match List.nth row i, sq_resolve binds pat with
+         | (Sq_text s | Sq_blob s), (Sq_text p | Sq_blob p) ->
+             sq_like_matches s p esc <> neg
+         | _ -> false)
   in
   if is_or then List.exists one conds else List.for_all one conds
 
@@ -1048,6 +1149,7 @@ let sq_validate_where t (_, conds) =
          | Sq_cond_null (c, _) -> c
          | Sq_cond_between (c, _, _, _) -> c
          | Sq_cond_in (c, _, _) -> c
+         | Sq_cond_like (c, _, _, _) -> c
        in
        if sq_col_index t c = None then raise (Sq_error 1))
     conds

@@ -111,8 +111,8 @@ WHERE 条件算子 =/!=/<>/<、<=、>、>=，单条件与 AND
 两条件均可、字面量或 ? 参数；比较按 SQLite 类型序
 数值（int/real 数值比）< text < blob，text/blob 同类
 字节序比，异类按类型序；NULL 或 NaN 任一侧永不命中
-任何算子（含 !=，OR 时另一侧可命中，见单元 12）；LIKE 等不支持形
-报错 1（BETWEEN 见单元 17、IN 见单元 18），WHERE 未知列 prepare 即报错 1）、
+任何算子（含 !=，OR 时另一侧可命中，见单元 12）；不支持形
+报错 1（BETWEEN 见单元 17、IN 见单元 18、LIKE 见单元 19），WHERE 未知列 prepare 即报错 1）、
 sqlite INSERT 列清单 + 多行 VALUES（单元 10，interp 与 ASM
 同语义：INSERT INTO t [(col, ...)] VALUES (v, ...)[, (v, ...)]，
 列清单可子集/乱序、未列列填 NULL，至多 8 行/语句，? 参数
@@ -200,6 +200,20 @@ SELECT/UPDATE/DELETE 全支持。三值逻辑同等值 OR：
 NOT IN (20, NULL) 零行）；否则 NOT IN 命中（NULL 格
 仍不命中）。缺括号/闭括号、尾逗号、子查询、9 值、
 NOT 后非 BETWEEN/IN、未知列、第三条件均
+prepare/query/exec 报错 1 且 out 槽清零）、
+sqlite WHERE LIKE（单元 19，interp 与 ASM 同语义：
+col [NOT] LIKE pattern [ESCAPE 'c']，pattern 为字面量
+或 ? 参数按书写顺序绑定；% 匹配任意字节串、_ 匹配
+单字节，ASCII 字母大小写不敏感、其余字节精确比较；
+ESCAPE 只收单字节 text 字面量、使下一 pattern 字节
+按字面匹配，pattern 以悬空 escape 结尾报错 1（字面
+pattern 在 prepare 时、? pattern 在 step/query/exec
+解析时）；与第二条件 AND/OR 组合（两侧均可、双 LIKE
+亦可），SELECT/UPDATE/DELETE 全支持。仅 text/blob 格
+与 pattern 按字节参与，int/real/NULL/NaN 格或 pattern
+永不命中（NOT LIKE 亦然；SQLite 会把数值转 text，
+本切片不转，明记偏离）。缺 pattern、ESCAPE 非单字节
+字面量（含 ESCAPE ?）、未知列、第三条件均
 prepare/query/exec 报错 1 且 out 槽清零）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
