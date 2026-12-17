@@ -75,6 +75,14 @@ let loop_audit = ref (0, 0, 0, 0, 0, 0, 0)
    eligible producer-adjacent other copies, status copies *)
 let copy_audit = ref (0, 0, 0, 0, 0, 0, 0, 0, 0)
 
+(* unit 27 perf audit accumulator (SA_WASM_AUDIT): alloc sites by
+   size kind, release sites (total / owning-emitted), producer
+   dsts with zero operand uses (dead tee/set), single-use
+   producers consumed by the next instruction (stack-forwarding
+   candidates), branches whose cond is a single-use compare in
+   the same segment (cmp-br fusion candidates) *)
+let perf_audit = ref (0, 0, 0, 0, 0, 0, 0, 0)
+
 (* unit 22: raised when a candidate structured region turns out
    not to be structurable; the segments stay dispatch units *)
 exception Region_fail
@@ -2012,6 +2020,91 @@ let rename_producer body new_dst =
   | Call_indirect r -> Call_indirect { r with dst = Some new_dst }
   | _ -> body
 
+(* unit 27 perf audit: hot-pattern census of one function *)
+let audit_perf segments uses owning_regs =
+  let uses_of r =
+    match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+  in
+  let operand_regs inst =
+    let acc = ref [] in
+    let add r = acc := r :: !acc in
+    let addv = function Reg r -> add r | _ -> () in
+    (match inst.body with
+     | Alloc { size; _ } -> addv size
+     | Load { base; _ } | Atomic_load { base; _ } -> add base
+     | Store { base; value; _ } | Atomic_store { base; value; _ } ->
+         add base; addv value
+     | Cmpxchg { base; expected; new_value; _ } ->
+         add base; addv expected; addv new_value
+     | Atomic_rmw { base; value; _ } -> add base; addv value
+     | Borrow { src; _ } -> add src
+     | Assign { src; _ } -> addv src
+     | Op { a; b; c; _ } ->
+         addv a;
+         (match b with Some v -> addv v | None -> ());
+         (match c with Some v -> addv v | None -> ())
+     | Ptr_add { base; off; _ } -> add base; addv off
+     | Br { cond; _ } -> add cond
+     | Br_null { reg; _ } -> add reg
+     | Call { args; _ } -> List.iter (fun arg -> addv arg.aval) args
+     | Call_indirect { fn; args; _ } ->
+         addv fn; List.iter (fun arg -> addv arg.aval) args
+     | Try_op { src; _ } -> add src
+     | Try_bare r -> add r
+     | Return (Some v) -> addv v
+     | Raw_cast { src; _ } | Assume_safe { src; _ }
+     | Assume_borrow { src; _ } -> add src
+     | Transfer { container; value_reg } -> add container; add value_reg
+     | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+         addv dst; addv src; addv n
+     | Memset { dst; val_byte; n } -> addv dst; addv val_byte; addv n
+     | _ -> ());
+    !acc
+  in
+  let ac = ref 0 and ar = ref 0 and rt = ref 0 and ro = ref 0 in
+  let dead = ref 0 and adj = ref 0 and br = ref 0 and brc = ref 0 in
+  Array.iter
+    (fun seg ->
+       let rec go prev = function
+         | [] -> ()
+         | inst :: rest ->
+             (match inst.body with
+              | Alloc { size = Imm _; _ } | Alloc { size = Imm_u _; _ } ->
+                  incr ac
+              | Alloc _ -> incr ar
+              | Release r ->
+                  incr rt;
+                  if Hashtbl.mem owning_regs r then incr ro
+              | Br { cond; _ } ->
+                  incr br;
+                  if uses_of cond = 1 then
+                    (match prev with
+                     | Some p ->
+                         (match p.body with
+                          | Op { dst; op; _ }
+                            when dst = cond && op_is_compare op ->
+                              incr brc
+                          | _ -> ())
+                     | None -> ())
+              | _ -> ());
+             (match producer_dst inst.body with
+              | Some dst ->
+                  if uses_of dst = 0 then incr dead
+                  else if uses_of dst = 1 then
+                    (match rest with
+                     | nxt :: _ ->
+                         if List.mem dst (operand_regs nxt) then incr adj
+                     | [] -> ())
+              | None -> ());
+             go (Some inst) rest
+       in
+       go None seg)
+    segments;
+  let (a, b, c, d, e, f, g, h) = !perf_audit in
+  perf_audit :=
+    (a + !ac, b + !ar, c + !rt, d + !ro, e + !dead, f + !adj,
+     g + !br, h + !brc)
+
 (* unit 23 assign-copy elimination, as an IR rewrite before
    segmentation and every per-function analysis, so provenance /
    escape / fallible / prim inference all see the rewritten form:
@@ -2601,8 +2694,10 @@ let emit_function m lay type_index_of returns_owning alloc_helper
       insts
   in
   let uses = use_counts insts in
-  if Sys.getenv_opt "SA_WASM_AUDIT" <> None then
+  if Sys.getenv_opt "SA_WASM_AUDIT" <> None then begin
     audit_copies segments uses reg_prim fallible_regs defined_regs insts;
+    audit_perf segments uses owning_regs
+  end;
   (* unit 22: partition segments into dispatch units; a loop
      header whose single-entry extent structures cleanly (dry-run
      emission into scratch) becomes one structured region unit,
@@ -3154,5 +3249,11 @@ let emit_wasm (m : module_) : string =
        Printf.eprintf
          "WASM_COPY_AUDIT assigns=%d reg_src=%d self=%d dead_dst=%d \
           prod_adj=%d elig=%d other=%d other_elig=%d status=%d\n%!"
-         a r sf d p e o oe st);
+         a r sf d p e o oe st;
+       let (a, b, c, d, e, f, g, h) = !perf_audit in
+       Printf.eprintf
+         "WASM_PERF_AUDIT alloc_const=%d alloc_reg=%d release=%d \
+          release_owning=%d dead_dst=%d single_adj=%d br=%d \
+          br_cmp_single=%d\n%!"
+         a b c d e f g h);
   Buffer.contents out
