@@ -23177,6 +23177,313 @@ let test_emit_c () =
               int_corpus)
           [ "sa_fmt_i64"; "sa_fmt_u64"; "sa_fmt_i64_into";
             "sa_fmt_u64_into" ]));
+  (* sa_fmt_bool / sa_fmt_bytes / buffer trio / println / modstate
+     differential: interpreter is the referee.  bool is <>0, bytes
+     copies len bytes verbatim (NULs included), len <= 0 is empty
+     (bytes_of_ptr), _into stores full length and copies
+     min cap slen with cap <= 0 copying nothing, invalid buffer
+     handles give len 0 / data null / free 0, handles are never
+     reused, println appends one newline, modstate defaults 0. *)
+  let trio_decls =
+    [ "@extern sa_fmt_buffer_data(buffer: i64) -> &ptr\n";
+      "@extern sa_fmt_buffer_len(buffer: i64) -> u64\n";
+      "@extern sa_fmt_buffer_free(^buffer: i64) -> i32\n";
+      "@const NL_MSG = utf8:\"\\n\"\n";
+      "@const BAR_MSG = utf8:\"|\"\n" ]
+  in
+  let print_handle b =
+    List.iter (Buffer.add_string b)
+      [ "    d = call @sa_fmt_buffer_data(h)\n";
+        "    n = call @sa_fmt_buffer_len(h)\n";
+        "    call @sa_print_bytes(&d, n)\n";
+        "    call @sa_print_bytes(&NL_MSG, 1)\n";
+        "    f = call @sa_fmt_buffer_free(^h)\n";
+        "    !f\n    !d\n    !n\n" ]
+  in
+  let print_digit b =
+    List.iter (Buffer.add_string b)
+      [ "    dg = alloc 8\n";
+        "    dc = add n, 48\n";
+        "    store dg+0, dc as u8\n";
+        "    call @sa_print_bytes(&dg, 1)\n";
+        "    !dc\n    !dg\n" ]
+  in
+  let bool_corpus = [ 0L; 1L; 2L; -1L; Int64.min_int; 256L ] in
+  let bool_into_corpus =
+    [ (1L, 64); (0L, 3); (1L, 0); (0L, 5); (1L, -1); (0L, -5) ]
+  in
+  let bool_text v = if v <> 0L then "true" else "false" in
+  let bool_src =
+    let b = Buffer.create 8192 in
+    Buffer.add_string b prelude;
+    List.iter (Buffer.add_string b)
+      ("@extern sa_fmt_bool(v: i64) -> u64\n"
+       :: "@extern sa_fmt_bool_into(v: i64, out: ptr, cap: i64, out_len: ptr) -> i32\n"
+       :: trio_decls);
+    Buffer.add_string b "@main() -> i32:\nL_E:\n";
+    List.iter
+      (fun v ->
+        Printf.bprintf b "    h = call @sa_fmt_bool(%Ld)\n" v;
+        print_handle b)
+      bool_corpus;
+    List.iter
+      (fun (v, cap) ->
+        List.iter (Buffer.add_string b)
+          [ "    buf = alloc 64\n";
+            "    memset buf, 88, 64\n";
+            "    lp = alloc 8\n";
+            "    store lp+0, 777 as i64\n" ];
+        Printf.bprintf b
+          "    rc = call @sa_fmt_bool_into(%Ld, &buf, %d, &lp)\n" v cap;
+        List.iter (Buffer.add_string b)
+          [ "    call @sa_print_bytes(&buf, 5)\n";
+            "    call @sa_print_bytes(&BAR_MSG, 1)\n";
+            "    n = load lp+0 as u64\n" ];
+        print_digit b;
+        List.iter (Buffer.add_string b)
+          [ "    call @sa_print_bytes(&NL_MSG, 1)\n";
+            "    !rc\n    !n\n    !buf\n    !lp\n" ])
+      bool_into_corpus;
+    Buffer.add_string b "    return 0\n";
+    Buffer.contents b
+  in
+  run_case "fmt_bool" bool_src 0
+    (String.concat ""
+       (List.map (fun v -> bool_text v ^ "\n") bool_corpus
+        @ List.map
+            (fun (v, cap) ->
+              let text = bool_text v in
+              let copied = max 0 (min cap (String.length text)) in
+              let shown =
+                String.sub text 0 copied
+                ^ String.make (5 - copied) 'X'
+              in
+              Printf.sprintf "%s|%d\n" shown (String.length text))
+            bool_into_corpus));
+  let bytes_corpus = [ 5; 3; 0; -1; -100 ] in
+  let bytes_into_corpus =
+    [ (5, 64); (5, 2); (5, 0); (-1, 64); (5, -1) ]
+  in
+  let bytes_src =
+    let b = Buffer.create 8192 in
+    Buffer.add_string b prelude;
+    List.iter (Buffer.add_string b)
+      ("@extern sa_fmt_bytes(&msg: ptr, len: i64) -> u64\n"
+       :: "@extern sa_fmt_bytes_into(&msg: ptr, len: i64, out: ptr, cap: i64, out_len: ptr) -> i32\n"
+       :: trio_decls);
+    List.iter (Buffer.add_string b)
+      [ "@const HELLO_MSG = utf8:\"hello\"\n";
+        "@main() -> i32:\nL_E:\n" ];
+    List.iter
+      (fun len ->
+        Printf.bprintf b
+          "    h = call @sa_fmt_bytes(&HELLO_MSG, %d)\n" len;
+        print_handle b)
+      bytes_corpus;
+    List.iter (Buffer.add_string b)
+      [ "    bin = alloc 8\n";
+        "    store bin+0, 0 as u8\n";
+        "    store bin+1, 255 as u8\n";
+        "    store bin+2, 65 as u8\n";
+        "    store bin+3, 0 as u8\n";
+        "    store bin+4, 66 as u8\n";
+        "    h = call @sa_fmt_bytes(&bin, 5)\n" ];
+    print_handle b;
+    Buffer.add_string b "    !bin\n";
+    List.iter
+      (fun (len, cap) ->
+        List.iter (Buffer.add_string b)
+          [ "    buf = alloc 64\n";
+            "    memset buf, 88, 64\n";
+            "    lp = alloc 8\n";
+            "    store lp+0, 777 as i64\n" ];
+        Printf.bprintf b
+          "    rc = call @sa_fmt_bytes_into(&HELLO_MSG, %d, &buf, %d, &lp)\n"
+          len cap;
+        List.iter (Buffer.add_string b)
+          [ "    call @sa_print_bytes(&buf, 5)\n";
+            "    call @sa_print_bytes(&BAR_MSG, 1)\n";
+            "    n = load lp+0 as u64\n" ];
+        print_digit b;
+        List.iter (Buffer.add_string b)
+          [ "    call @sa_print_bytes(&NL_MSG, 1)\n";
+            "    !rc\n    !n\n    !buf\n    !lp\n" ])
+      bytes_into_corpus;
+    Buffer.add_string b "    return 0\n";
+    Buffer.contents b
+  in
+  run_case "fmt_bytes" bytes_src 0
+    (String.concat ""
+       (List.map
+          (fun len ->
+            (if len <= 0 then "" else String.sub "hello" 0 len) ^ "\n")
+          bytes_corpus
+        @ [ "\000\255A\000B\n" ]
+        @ List.map
+            (fun (len, cap) ->
+              let text =
+                if len <= 0 then "" else String.sub "hello" 0 len
+              in
+              let copied =
+                max 0 (min cap (String.length text))
+              in
+              let shown =
+                String.sub text 0 copied
+                ^ String.make (5 - copied) 'X'
+              in
+              Printf.sprintf "%s|%d\n" shown (String.length text))
+            bytes_into_corpus));
+  let buffer_src =
+    prelude
+    ^ "@extern sa_fmt_i64(v: i64, base: i64) -> u64\n\
+       @extern sa_fmt_buffer_data(buffer: i64) -> &ptr\n\
+       @extern sa_fmt_buffer_len(buffer: i64) -> u64\n\
+       @extern sa_fmt_buffer_free(^buffer: i64) -> i32\n\
+       @main() -> i32:\n\
+       L_E:\n\
+       \    cnt = 0\n\
+       \    slot = alloc 8\n\
+       \    n = call @sa_fmt_buffer_len(0)\n\
+       \    c = eq n, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !n\n\
+       \    n = call @sa_fmt_buffer_len(999)\n\
+       \    c = eq n, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !n\n\
+       \    n = call @sa_fmt_buffer_len(-1)\n\
+       \    c = eq n, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !n\n\
+       \    d = call @sa_fmt_buffer_data(0)\n\
+       \    store slot+0, d as ptr\n\
+       \    v = load slot+0 as u64\n\
+       \    c = eq v, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !v\n    !d\n\
+       \    d = call @sa_fmt_buffer_data(999)\n\
+       \    store slot+0, d as ptr\n\
+       \    v = load slot+0 as u64\n\
+       \    c = eq v, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !v\n    !d\n\
+       \    z = 0\n\
+       \    f = call @sa_fmt_buffer_free(^z)\n\
+       \    c = eq f, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !f\n\
+       \    z = 999\n\
+       \    f = call @sa_fmt_buffer_free(^z)\n\
+       \    c = eq f, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !f\n\
+       \    h = call @sa_fmt_i64(42, 10)\n\
+       \    hs = add h, 0\n\
+       \    hs2 = add hs, 0\n\
+       \    f = call @sa_fmt_buffer_free(^h)\n\
+       \    c = eq f, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !f\n\
+       \    n = call @sa_fmt_buffer_len(hs)\n\
+       \    c = eq n, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !n\n\
+       \    d = call @sa_fmt_buffer_data(hs)\n\
+       \    store slot+0, d as ptr\n\
+       \    v = load slot+0 as u64\n\
+       \    c = eq v, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !v\n    !d\n\
+       \    f = call @sa_fmt_buffer_free(^hs)\n\
+       \    c = eq f, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !f\n\
+       \    h = call @sa_fmt_i64(42, 10)\n\
+       \    c = ne h, hs2\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !hs2\n\
+       \    f = call @sa_fmt_buffer_free(^h)\n\
+       \    !f\n    !slot\n\
+       \    ok = eq cnt, 12\n\
+       \    !cnt\n\
+       \    br ok -> L_Y, L_N\n\
+       L_Y:\n\
+       \    !ok\n\
+       \    call @sa_print_bytes(&OK_MSG, 3)\n\
+       \    return 0\n\
+       L_N:\n\
+       \    !ok\n\
+       \    return 1\n"
+  in
+  run_case "fmt_buffer_invalid" buffer_src 0 "ok\n";
+  let println_src =
+    prelude
+    ^ "@extern sa_std_println(&msg: ptr, len: i64) -> i32!\n\
+       @extern sa_modstate_set_u64(key: i64, value: i64) -> i32\n\
+       @extern sa_modstate_get_u64(key: i64) -> i64\n\
+       @const HI_MSG = utf8:\"hi\"\n\
+       @main() -> i32:\n\
+       L_E:\n\
+       \    cnt = 0\n\
+       \    s = call @sa_std_println(&HI_MSG, 2)\n\
+       \    v = ? s\n\
+       \    !s\n\
+       \    c = eq v, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !v\n\
+       \    s = call @sa_std_println(&HI_MSG, -1)\n\
+       \    v = ? s\n\
+       \    !s\n    !v\n\
+       \    s = call @sa_std_println(&HI_MSG, 0)\n\
+       \    v = ? s\n\
+       \    !s\n    !v\n\
+       \    bin = alloc 8\n\
+       \    store bin+0, 65 as u8\n\
+       \    store bin+1, 0 as u8\n\
+       \    store bin+2, 66 as u8\n\
+       \    s = call @sa_std_println(&bin, 3)\n\
+       \    v = ? s\n\
+       \    !s\n    !v\n    !bin\n\
+       \    g = call @sa_modstate_get_u64(12345)\n\
+       \    c = eq g, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !g\n\
+       \    r = call @sa_modstate_set_u64(12345, -7)\n\
+       \    c = eq r, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !r\n\
+       \    g = call @sa_modstate_get_u64(12345)\n\
+       \    c = eq g, -7\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !g\n\
+       \    r = call @sa_modstate_set_u64(12345, 9)\n\
+       \    !r\n\
+       \    g = call @sa_modstate_get_u64(12345)\n\
+       \    c = eq g, 9\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !g\n\
+       \    r = call @sa_modstate_set_u64(-1, 5)\n\
+       \    !r\n\
+       \    g = call @sa_modstate_get_u64(-1)\n\
+       \    c = eq g, 5\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !g\n\
+       \    g = call @sa_modstate_get_u64(12346)\n\
+       \    c = eq g, 0\n\
+       \    cnt = add cnt, c\n\
+       \    !c\n    !g\n\
+       \    ok = eq cnt, 8\n\
+       \    !cnt\n\
+       \    br ok -> L_Y, L_N\n\
+       L_Y:\n\
+       \    !ok\n\
+       \    call @sa_print_bytes(&OK_MSG, 3)\n\
+       \    return 0\n\
+       L_N:\n\
+       \    !ok\n\
+       \    return 1\n"
+  in
+  run_case "core_println_modstate" println_src 0 "hi\n\n\nA\000B\nok\n";
   (* zext masks to the lhs tracked source width (interpreter is the
      referee), not the target width: an i8 load of 0xff sign-extends
      into the slot, zext to u64 must still yield 255 *)
