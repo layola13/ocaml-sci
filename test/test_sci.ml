@@ -23712,6 +23712,137 @@ let test_tui_pty () =
          (Filename.quote sapath))
   else report "tui pty interp" false "main.exe not found"
 
+(* ------------------------------------------------------------------ *)
+(* JS backend differential (when node is available): each case runs  *)
+(* under the interpreter and under `build-js` + node; exit code and  *)
+(* stdout must agree.  Sunny-js segment, user order 2026-12-17.      *)
+(* ------------------------------------------------------------------ *)
+
+let test_js_e2e () =
+  let have_node =
+    Sys.command "command -v node >/dev/null 2>&1" = 0
+  in
+  if not have_node then begin
+    incr skipped;
+    Printf.printf "skip js e2e (node not available)\n%!"
+  end
+  else begin
+    let dir =
+      let base = Filename.temp_file "ocaml_sci_js_" "" in
+      (try Sys.remove base with _ -> ());
+      Unix.mkdir base 0o755;
+      base
+    in
+    let run_node name src format =
+      let m = Compile.load_source ~filename:"<test>" src in
+      ignore (Compile.verify m);
+      let js = Emit_js.emit_js m ~format in
+      let ext = match format with `Esm -> ".mjs" | `Cjs -> ".cjs" in
+      let path = Filename.concat dir (name ^ ext) in
+      let oc = open_out_bin path in
+      output_string oc js;
+      close_out oc;
+      let out_path = path ^ ".out" in
+      let code =
+        Sys.command
+          (Printf.sprintf "node %s > %s 2>/dev/null"
+             (Filename.quote path) (Filename.quote out_path))
+      in
+      let ic = open_in_bin out_path in
+      let out = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      (code, out)
+    in
+    let cases =
+      [ ("hello",
+         prog "@main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n");
+        ("arith",
+         prog
+           "@main() -> i32:\nL_E:\n    a = sdiv -100, 7\n    b = srem -100, 7\n    c = udiv 100, 7\n    d = shl 3, 10\n    e = ashr -256, 4\n    f = and 60, 13\n    g = or 60, 13\n    h = xor 60, 13\n    s1 = add a, b\n    s2 = add c, d\n    s3 = add e, f\n    s4 = add g, h\n    t1 = add s1, s2\n    t2 = add s3, s4\n    tot = add t1, t2\n    ok = eq tot, 3080\n    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n    !g\n    !h\n    !s1\n    !s2\n    !s3\n    !s4\n    !t1\n    !t2\n    !tot\n    br ok -> L_Y, L_N\n\
+            L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+            L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
+        ("loop",
+         prog
+           "@main() -> i32:\nL_E:\n    i = 0 as i64\n    acc = 0 as i64\n    jmp L_C\n\
+            L_C:\n    lt = slt i, 100\n    br lt -> L_B, L_D\n\
+            L_B:\n    !lt\n    acc = add acc, i\n    i = add i, 1\n    jmp L_C\n\
+            L_D:\n    !lt\n    !i\n    ok = eq acc, 4950\n    !acc\n    br ok -> L_Y, L_N\n\
+            L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+            L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
+        ("fib",
+         prog
+           "@fib(n: i64) -> i64:\nL_E:\n    small = slt n, 2\n    br small -> L_BASE, L_REC\n\
+            L_BASE:\n    !small\n    return n\n\
+            L_REC:\n    !small\n    n1 = sub n, 1\n    a = call @fib(n1)\n    !n1\n    n2 = sub n, 2\n    b = call @fib(n2)\n    !n2\n    !n\n    s = add a, b\n    !a\n    !b\n    return s\n\
+            @main() -> i32:\nL_E:\n    r = call @fib(15)\n    ok = eq r, 610\n    !r\n    br ok -> L_Y, L_N\n\
+            L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+            L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
+        ("memory",
+         prog
+           "@main() -> i32:\nL_E:\n    a = alloc 16\n    b = alloc 16\n    store a+0, 65 as u8\n    store a+8, -12345 as i64\n    memcpy b, a, 16\n    memset a, 66, 16\n    v = load b+0 as u8\n    w = load b+8 as i64\n    x = load a+0 as u8\n    c1 = eq v, 65\n    c2 = eq w, -12345\n    c3 = eq x, 66\n    c12 = and c1, c2\n    ok = and c12, c3\n    !a\n    !b\n    !v\n    !w\n    !x\n    !c1\n    !c2\n    !c3\n    !c12\n    br ok -> L_Y, L_N\n\
+            L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+            L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
+        ("float",
+         prog
+           "@main() -> i32:\nL_E:\n    a = fmul 1.5, 4.0\n    b = fdiv a, 2.0\n    ok = fcmp_eq b, 3.0\n    !a\n    !b\n    br ok -> L_Y, L_N\n\
+            L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+            L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
+        ("vtable",
+         prog
+           "@const VT = vtable { call = @dbl }\n\
+            @dbl(&self: ptr) -> i64:\nL_E:\n    v = load self+0 as i64\n    r = add v, v\n    !v\n    !self\n    return r\n\
+            @main() -> i32:\nL_E:\n    slot = alloc 16\n    store slot+0, 21 as i64\n    store slot+8, &VT as ptr\n    fnp = load slot+8 as ptr\n    fn = load fnp+0 as ptr\n    cellp = ptr_add slot, 0\n    v = call_indirect fn(&cellp)\n    ok = eq v, 42\n    !fn\n    !fnp\n    !cellp\n    !v\n    !slot\n    br ok -> L_Y, L_N\n\
+            L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+            L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n");
+        ("exit_code",
+         prog "@main() -> i32:\nL_E:\n    return 7\n") ]
+    in
+    List.iter
+      (fun (name, src) ->
+        try
+          let (icode, iout) = run_str src in
+          let (ncode, nout) = run_node name src `Esm in
+          report ("js diff " ^ name)
+            (icode = ncode && iout = nout)
+            (Printf.sprintf "interp=(%d,[%s]) node=(%d,[%s])"
+               icode iout ncode nout)
+        with
+        | Trap.Trap_exn r ->
+            report ("js diff " ^ name) false ("trap " ^ Trap.name r.Trap.trap)
+        | Emit_js.Emit_error msg ->
+            report ("js diff " ^ name) false ("emit: " ^ msg))
+      cases;
+    (* cjs format runs the same hello *)
+    (try
+       let (_, src) = List.hd cases in
+       let (ncode, nout) = run_node "hello_cjs" src `Cjs in
+       report "js cjs hello" (ncode = 0 && nout = "ok\n")
+         (Printf.sprintf "code=%d out=[%s]" ncode nout)
+     with Emit_js.Emit_error msg ->
+       report "js cjs hello" false ("emit: " ^ msg));
+    (* division by zero panics loudly under node (non-zero exit) *)
+    (try
+       let src =
+         prog "@main() -> i32:\nL_E:\n    a = sdiv 1, 0\n    !a\n    return 0\n"
+       in
+       let (ncode, _) = run_node "divzero" src `Esm in
+       report "js div-zero panic" (ncode <> 0)
+         (Printf.sprintf "code=%d" ncode)
+     with Emit_js.Emit_error msg ->
+       report "js div-zero panic" false ("emit: " ^ msg));
+    (* unknown extern fails loudly at run time, never silently *)
+    (try
+       let src =
+         "@extern sa_no_such_extern(x: i64) -> i64\n\
+          @main() -> i32:\nL_E:\n    r = call @sa_no_such_extern(1)\n    !r\n    return 0\n"
+       in
+       let (ncode, _) = run_node "badextern" src `Esm in
+       report "js unknown extern loud" (ncode <> 0)
+         (Printf.sprintf "code=%d" ncode)
+     with Emit_js.Emit_error msg ->
+       report "js unknown extern loud" false ("emit: " ^ msg))
+  end
+
 let () =
   test_tui_pty ();
   test_shaped_profile ();
@@ -23766,6 +23897,7 @@ let () =
   test_interp ();
   test_layout_sab ();
   test_asm_e2e ();
+  test_js_e2e ();
   test_pg ();
   test_mysql ();
   test_ws_frag ();
