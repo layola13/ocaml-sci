@@ -263,7 +263,12 @@ let core_externs =
        over the generic-modulus field core plus SHA-256/HMAC
        for the RFC 6979 deterministic nonce *)
     "sa_ecdsa_p256_sign"; "sa_ecdsa_p256_verify";
-    "sa_ecdsa_p256_verify_prehashed" ]
+    "sa_ecdsa_p256_verify_prehashed";
+    (* B-class RSA PKCS1 expansion (muse 60335, order 5):
+       verify/sign mirrored from lib/interp.ml over the DER
+       helper block plus a schoolbook bignum modexp (raw, no
+       CRT, no blinding) *)
+    "sa_rsa_pkcs1_verify"; "sa_rsa_pkcs1_sign" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -288,6 +293,11 @@ let ed_externs =
 let ecdsa_externs =
   [ "sa_ecdsa_p256_sign"; "sa_ecdsa_p256_verify";
     "sa_ecdsa_p256_verify_prehashed" ]
+
+(* B-class RSA PKCS1 names whose core definition needs the
+   sa_cx_der_* helper block (key parsing) plus the
+   sa_cx_bn_*/sa_cx_rsa_* helper block *)
+let rsa_externs = [ "sa_rsa_pkcs1_verify"; "sa_rsa_pkcs1_sign" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -1769,8 +1779,12 @@ static SA_UNUSED uint64_t sa_cx_time_format_utc_handle(int64_t ms,
   return sa_fmt_new(text, (uint64_t)m);
 }
 |};
+  let rsa_present =
+    List.exists (fun s -> List.mem s.fname rsa_externs) externs
+  in
   let der_present =
-    List.exists (fun s -> List.mem s.fname der_externs) externs
+    rsa_present
+    || List.exists (fun s -> List.mem s.fname der_externs) externs
   in
   if der_present then emit {|/* B-class DER family core helpers (muse 60335, order 1): the nine
    DER parse/convert externs mirrored from lib/interp.ml byte for
@@ -2356,6 +2370,272 @@ static SA_UNUSED int32_t sa_cx_der_x509_public_key(
   *(uint32_t *)out_algo = (uint32_t)algo;
   return sa_cx_der_write_out(out, cap, out_len,
                              kids[1].content + 1, kids[1].clen - 1);
+}
+|};
+  if rsa_present then emit {|/* B-class RSA PKCS1 core helpers (muse 60335, order 5):
+   sa_rsa_pkcs1_verify/sign mirrored from lib/interp.ml byte for
+   byte (SPKI/PKCS#1 public and PKCS#8/PKCS#1 private DER via the
+   sa_cx_der_* block, EMSA-PKCS1-v1_5 with SHA-256/384/512
+   prefixes, schoolbook 30-bit-limb bignum modexp -- sign is raw
+   modexp with no CRT and no blinding, exactly as the
+   interpreter; modulus byte length k must satisfy
+   prefix+digest+11 <= k <= 512).  No table, no dependency
+   beyond libc. */
+static SA_UNUSED int sa_cx_der_rsa_private(const unsigned char *der,
+                                           int64_t n,
+                                           const unsigned char **out_n,
+                                           int64_t *out_nlen,
+                                           const unsigned char **out_d,
+                                           int64_t *out_dlen) {
+  static const unsigned char oid_rsa[] =
+    { 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01 };
+  sa_cx_der_elem outer, kids[4];
+  int cnt;
+  if (!sa_cx_der_top(der, n, 0x30, &outer)) return 0;
+  if (!sa_cx_der_children(&outer, kids, 4, &cnt) || cnt < 2) return 0;
+  if (kids[1].tag == 0x30) {
+    sa_cx_der_elem alg_kids[1];
+    int acnt;
+    if (cnt < 3) return 0;
+    if (!sa_cx_der_children(&kids[1], alg_kids, 1, &acnt) || acnt < 1)
+      return 0;
+    if (!sa_cx_der_oid_is(&alg_kids[0], oid_rsa, 9)) return 0;
+    if (kids[2].tag != 0x04) return 0;
+    return sa_cx_der_rsa_private(kids[2].content, kids[2].clen,
+                                  out_n, out_nlen, out_d, out_dlen);
+  }
+  if (cnt < 4) return 0;
+  return sa_cx_der_int_mag(&kids[1], out_n, out_nlen)
+         && sa_cx_der_int_mag(&kids[3], out_d, out_dlen);
+}
+/* bn_* mirror: 30-bit limbs, little endian; k <= 512 gives at
+   most ((512*8+29)/30+1) = 138 limbs. */
+#define SA_CX_BN_LIMBS 138
+static SA_UNUSED int sa_cx_bn_limbs(int64_t nbytes) {
+  return (int)((nbytes * 8 + 29) / 30 + 1);
+}
+static SA_UNUSED void sa_cx_bn_of_bytes(const unsigned char *bytes,
+                                        int64_t n, uint32_t *limbs,
+                                        int l) {
+  int64_t i;
+  int j;
+  for (j = 0; j < l; j++) limbs[j] = 0;
+  for (i = 0; i < n; i++) {
+    uint32_t byte = bytes[n - 1 - i];
+    int64_t bit = i * 8;
+    int limb = (int)(bit / 30);
+    int off = (int)(bit % 30);
+    limbs[limb] |= (byte << off) & 0x3fffffffU;
+    if (off > 22) limbs[limb + 1] |= byte >> (30 - off);
+  }
+}
+static SA_UNUSED void sa_cx_bn_to_bytes(const uint32_t *limbs, int l,
+                                        unsigned char *out, int64_t k) {
+  int64_t i;
+  for (i = 0; i < k; i++) {
+    int64_t bit = i * 8;
+    int limb = (int)(bit / 30);
+    int off = (int)(bit % 30);
+    uint32_t lo = limb < l ? limbs[limb] >> off : 0;
+    uint32_t hi = (off > 0 && limb + 1 < l)
+                    ? limbs[limb + 1] << (30 - off) : 0;
+    out[k - 1 - i] = (unsigned char)((lo | hi) & 0xffU);
+  }
+}
+static SA_UNUSED int sa_cx_bn_cmp(const uint32_t *a, int la,
+                                  const uint32_t *b, int lb) {
+  int i = (la > lb ? la : lb) - 1;
+  for (; i >= 0; i--) {
+    uint32_t av = i < la ? a[i] : 0;
+    uint32_t bv = i < lb ? b[i] : 0;
+    if (av != bv) return av < bv ? -1 : 1;
+  }
+  return 0;
+}
+static SA_UNUSED void sa_cx_bn_sub_inplace(uint32_t *a, int la,
+                                           const uint32_t *b, int lb) {
+  int64_t borrow = 0;
+  int i;
+  for (i = 0; i < la; i++) {
+    int64_t bv = i < lb ? (int64_t)b[i] : 0;
+    int64_t v = (int64_t)a[i] - bv - borrow;
+    if (v < 0) { a[i] = (uint32_t)(v + 0x40000000LL); borrow = 1; }
+    else { a[i] = (uint32_t)v; borrow = 0; }
+  }
+}
+/* (a * b) mod n, all same limb length l as n (a, b < n):
+   schoolbook product then bitwise long division, as interp. */
+static SA_UNUSED void sa_cx_bn_mulmod(const uint32_t *a,
+                                      const uint32_t *b,
+                                      const uint32_t *n, int l,
+                                      uint32_t *out) {
+  uint32_t prod[2 * SA_CX_BN_LIMBS];
+  uint32_t rem[SA_CX_BN_LIMBS + 1];
+  int i, j, bit;
+  for (i = 0; i < 2 * l; i++) prod[i] = 0;
+  for (i = 0; i < l; i++) {
+    if (a[i] != 0) {
+      uint64_t carry = 0;
+      for (j = 0; j < l; j++) {
+        int idx = i + j;
+        uint64_t cur = (uint64_t)a[i] * (uint64_t)b[j]
+                       + (uint64_t)prod[idx] + carry;
+        prod[idx] = (uint32_t)(cur & 0x3fffffffULL);
+        carry = cur >> 30;
+      }
+      {
+        int idx = i + l;
+        uint64_t cur = (uint64_t)prod[idx] + carry;
+        prod[idx] = (uint32_t)(cur & 0x3fffffffULL);
+        if (idx + 1 < 2 * l)
+          prod[idx + 1] += (uint32_t)(cur >> 30);
+      }
+    }
+  }
+  for (i = 0; i <= l; i++) rem[i] = 0;
+  for (bit = 2 * l * 30 - 1; bit >= 0; bit--) {
+    uint32_t carry = 0;
+    int limb, off;
+    for (i = 0; i <= l; i++) {
+      uint32_t v = (rem[i] << 1) | carry;
+      rem[i] = v & 0x3fffffffU;
+      carry = v >> 30;
+    }
+    limb = bit / 30;
+    off = bit % 30;
+    if ((prod[limb] >> off) & 1U) rem[0] |= 1U;
+    if (sa_cx_bn_cmp(rem, l + 1, n, l) >= 0)
+      sa_cx_bn_sub_inplace(rem, l + 1, n, l);
+  }
+  for (i = 0; i < l; i++) out[i] = rem[i];
+}
+/* base^exp mod n; exp big-endian bytes, base < n.  The result
+   starts at 1 and squaring only starts after the first set
+   exponent bit, so exp 0 (or empty) yields 1, as interp. */
+static SA_UNUSED void sa_cx_bn_modexp(const uint32_t *base,
+                                      const unsigned char *exp,
+                                      int64_t exp_len,
+                                      const uint32_t *n, int l,
+                                      uint32_t *out) {
+  uint32_t result[SA_CX_BN_LIMBS];
+  uint32_t tmp[SA_CX_BN_LIMBS];
+  int started = 0;
+  int64_t i;
+  int bit, j;
+  for (j = 0; j < l; j++) result[j] = 0;
+  result[0] = 1;
+  for (i = 0; i < exp_len; i++) {
+    unsigned char byte = exp[i];
+    for (bit = 7; bit >= 0; bit--) {
+      if (started) {
+        sa_cx_bn_mulmod(result, result, n, l, tmp);
+        for (j = 0; j < l; j++) result[j] = tmp[j];
+      }
+      if ((byte >> bit) & 1) {
+        started = 1;
+        sa_cx_bn_mulmod(result, base, n, l, tmp);
+        for (j = 0; j < l; j++) result[j] = tmp[j];
+      }
+    }
+  }
+  for (j = 0; j < l; j++) out[j] = result[j];
+}
+static SA_UNUSED const unsigned char *sa_cx_rsa_prefix(int64_t hash_alg,
+                                                       int64_t *want_dlen) {
+  static const unsigned char p256[] = {
+    0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+    0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20 };
+  static const unsigned char p384[] = {
+    0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+    0x65, 0x03, 0x04, 0x02, 0x02, 0x05, 0x00, 0x04, 0x30 };
+  static const unsigned char p512[] = {
+    0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+    0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40 };
+  if (hash_alg == 0) { *want_dlen = 32; return p256; }
+  if (hash_alg == 1) { *want_dlen = 48; return p384; }
+  if (hash_alg == 2) { *want_dlen = 64; return p512; }
+  return (const unsigned char *)0;
+}
+static SA_UNUSED void sa_cx_rsa_emsa(unsigned char *em, int64_t k,
+                                     const unsigned char *prefix,
+                                     const unsigned char *digest,
+                                     int64_t dlen) {
+  int64_t t_len = 19 + dlen;
+  int64_t i;
+  for (i = 0; i < k; i++) em[i] = 0xff;
+  em[0] = 0;
+  em[1] = 1;
+  em[k - t_len - 1] = 0;
+  memcpy(em + (k - t_len), prefix, 19);
+  memcpy(em + (k - dlen), digest, (size_t)dlen);
+}
+static SA_UNUSED int32_t sa_cx_rsa_pkcs1_verify(
+    void *key, int64_t klen, int64_t hash_alg, void *digest,
+    int64_t dlen, void *sig, int64_t slen, void *out_valid) {
+  const unsigned char *prefix;
+  const unsigned char *n_bytes, *e_bytes;
+  int64_t want_dlen, nlen, elen, k;
+  uint32_t n[SA_CX_BN_LIMBS], s[SA_CX_BN_LIMBS], m[SA_CX_BN_LIMBS];
+  unsigned char em[512], expect[512];
+  int l;
+  if (!out_valid) return 1;
+  *(uint32_t *)out_valid = 0;
+  if (klen < 0 || dlen < 0 || slen < 0
+      || (klen > 0 && !key) || (dlen > 0 && !digest)
+      || (slen > 0 && !sig))
+    return 1;
+  prefix = sa_cx_rsa_prefix(hash_alg, &want_dlen);
+  if (!prefix) return 1;
+  if (dlen != want_dlen) return 1;
+  if (!sa_cx_der_rsa_public((const unsigned char *)key, klen,
+                            &n_bytes, &nlen, &e_bytes, &elen))
+    return 1;
+  k = nlen;
+  if (k < 19 + want_dlen + 11 || k > 512) return 1;
+  if (slen != k) return 0;
+  l = sa_cx_bn_limbs(k);
+  sa_cx_bn_of_bytes(n_bytes, k, n, l);
+  sa_cx_bn_of_bytes((const unsigned char *)sig, k, s, l);
+  if (sa_cx_bn_cmp(s, l, n, l) >= 0) return 0;
+  sa_cx_bn_modexp(s, e_bytes, elen, n, l, m);
+  sa_cx_bn_to_bytes(m, l, em, k);
+  sa_cx_rsa_emsa(expect, k, prefix, (const unsigned char *)digest,
+                 dlen);
+  if (memcmp(em, expect, (size_t)k) == 0)
+    *(uint32_t *)out_valid = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_rsa_pkcs1_sign(
+    void *key, int64_t klen, int64_t hash_alg, void *digest,
+    int64_t dlen, void *out, int64_t cap, void *out_len) {
+  const unsigned char *prefix;
+  const unsigned char *n_bytes, *d_bytes;
+  int64_t want_dlen, nlen, d_exp_len, k;
+  uint32_t n[SA_CX_BN_LIMBS], m[SA_CX_BN_LIMBS], s[SA_CX_BN_LIMBS];
+  unsigned char em[512], sig_bytes[512];
+  int l;
+  if (klen < 0 || dlen < 0 || (klen > 0 && !key)
+      || (dlen > 0 && !digest) || !out_len)
+    return 1;
+  prefix = sa_cx_rsa_prefix(hash_alg, &want_dlen);
+  if (!prefix) return 1;
+  if (dlen != want_dlen) return 1;
+  if (!sa_cx_der_rsa_private((const unsigned char *)key, klen,
+                             &n_bytes, &nlen, &d_bytes, &d_exp_len))
+    return 1;
+  k = nlen;
+  if (k < 19 + want_dlen + 11 || k > 512) return 1;
+  sa_cx_rsa_emsa(em, k, prefix, (const unsigned char *)digest, dlen);
+  l = sa_cx_bn_limbs(k);
+  sa_cx_bn_of_bytes(n_bytes, k, n, l);
+  sa_cx_bn_of_bytes(em, k, m, l);
+  sa_cx_bn_modexp(m, d_bytes, d_exp_len, n, l, s);
+  sa_cx_bn_to_bytes(s, l, sig_bytes, k);
+  *(uint64_t *)out_len = (uint64_t)k;
+  if (k > cap) return 9;
+  if (!out) return 1;
+  memcpy(out, sig_bytes, (size_t)k);
+  return 0;
 }
 |};
   let aes_present =
@@ -3886,6 +4166,22 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
               Printf.sprintf
                 "sa_cx_ecdsa_verify_prehashed(%s, %s, %s, %s)"
                 (ptr_p 0) (ptr_p 1) (ptr_p 2) (ptr_p 3) )
+      (* B-class RSA PKCS1 (muse 60335): helper calls mirror
+         lib/interp.ml argument order and failure codes *)
+      | "sa_rsa_pkcs1_verify" when n >= 8 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_rsa_pkcs1_verify(%s, %s, %s, %s, %s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) (ptr_p 3) (int_p 4)
+                (ptr_p 5) (int_p 6) (ptr_p 7) )
+      | "sa_rsa_pkcs1_sign" when n >= 8 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_rsa_pkcs1_sign(%s, %s, %s, %s, %s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) (ptr_p 3) (int_p 4)
+                (ptr_p 5) (int_p 6) (ptr_p 7) )
       | name when List.mem_assoc name math_direct_externs ->
           let libm = List.assoc name math_direct_externs in
           (match name with
@@ -3977,6 +4273,15 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
            "sa_cx_der_int_content_len"; "sa_cx_der_rsa_jwk_to_spki";
            "sa_cx_der_rsa_spki_to_jwk"; "sa_cx_der_x509_field";
            "sa_cx_der_x509_subject_cn"; "sa_cx_der_x509_public_key" ]
+       else [])
+    @ (if rsa_present then
+         [ "sa_cx_der_rsa_private"; "SA_CX_BN_LIMBS";
+           "sa_cx_bn_limbs"; "sa_cx_bn_of_bytes";
+           "sa_cx_bn_to_bytes"; "sa_cx_bn_cmp";
+           "sa_cx_bn_sub_inplace"; "sa_cx_bn_mulmod";
+           "sa_cx_bn_modexp"; "sa_cx_rsa_prefix";
+           "sa_cx_rsa_emsa"; "sa_cx_rsa_pkcs1_verify";
+           "sa_cx_rsa_pkcs1_sign" ]
        else [])
     @ (if aes_present then
          [ "sa_cx_aes_sbox"; "sa_cx_aes_xtime"; "sa_cx_aes_expand";
