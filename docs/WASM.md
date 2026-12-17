@@ -173,11 +173,17 @@ $alloc/$release helper（单例内联）、scratch locals 按需
 编码（extend*_s/wrap+extend）：语料抽样总 200655→158374B
 （-21.1%）、中位 727→620B、max 8767→4048B，examples 总
 67580→35828B（-47.0%），普查仍 1942/1942。详见
-RESULT-WASM-UNIT20.md。
+RESULT-WASM-UNIT20.md。单元 21 性能优化（tools/wasm_perf.py
+放大合成例 + tools/wasm_perf.mjs 进程内 ABAB 计时）：段尾
+jmp/br 直落下一段免 dispatch、单段无分支函数直行、cmp+br
+与 ptr_add+load/store 段内 peephole 融合。loop20m
+131.5→49.9ms（0.379x）、mem20 144.5→96.7ms（0.669x）、
+alloc500k 9.63→8.96ms、fib28 持平，普查仍 1942/1942。
+详见 RESULT-WASM-UNIT21.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 44 项
+./_build/default/test/test_wasm.exe          # 结构测试 50 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0

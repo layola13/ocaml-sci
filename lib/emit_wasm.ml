@@ -906,6 +906,60 @@ let emit_release ctx b r =
   byte b 0x0b;
   byte b 0x0b (* end block done *)
 
+(* branch to segment [t] when the i32 pushed by [push_cond] is
+   nonzero, else segment [e]; unit 21 fallthrough when a side is
+   the next segment and the br ends its segment *)
+let emit_br_cond ctx b seg_idx is_last t e push_cond =
+  if is_last && t = seg_idx + 1 && e = seg_idx + 1 then ()
+  else if is_last && e = seg_idx + 1 then begin
+    push_cond ();
+    byte b 0x04; byte b 0x40; (* if *)
+    goto_segment_depth ctx b t (ctx.n_segments - seg_idx);
+    byte b 0x0b
+  end
+  else if is_last && t = seg_idx + 1 then begin
+    push_cond ();
+    byte b 0x45 (* i32.eqz *);
+    byte b 0x04; byte b 0x40; (* if *)
+    goto_segment_depth ctx b e (ctx.n_segments - seg_idx);
+    byte b 0x0b
+  end
+  else begin
+    byte b 0x41;
+    sleb b (Int64.of_int t);
+    byte b 0x41;
+    sleb b (Int64.of_int e);
+    push_cond ();
+    byte b 0x1b (* select *);
+    set_local b ctx.pc_local;
+    byte b 0x0c;
+    uleb_int b (ctx.n_segments - 1 - seg_idx)
+  end
+
+(* comparison opcode for cmp+br fusion (unit 21): (opcode, float?) *)
+let cmp_opcode ctx op a =
+  let unsigned = unsigned_prim (value_prim ctx a) in
+  match op with
+  | Op_eq -> Some (0x51, false)
+  | Op_ne -> Some (0x52, false)
+  | Op_slt -> Some (0x53, false)
+  | Op_ult -> Some (0x54, false)
+  | Op_lt -> Some ((if unsigned then 0x54 else 0x53), false)
+  | Op_sgt -> Some (0x55, false)
+  | Op_ugt -> Some (0x56, false)
+  | Op_gt -> Some ((if unsigned then 0x56 else 0x55), false)
+  | Op_sle -> Some (0x57, false)
+  | Op_ule -> Some (0x58, false)
+  | Op_sge -> Some (0x59, false)
+  | Op_uge -> Some (0x5a, false)
+  | Op_fcmp_eq -> Some (0x61, true)
+  | Op_fcmp_ne -> Some (0x62, true)
+  | Op_fcmp_lt -> Some (0x63, true)
+  | Op_fcmp_le -> Some (0x65, true)
+  | Op_fcmp_gt -> Some (0x64, true)
+  | Op_fcmp_ge -> Some (0x66, true)
+  | _ -> None
+
 let emit_inst ctx b seg_idx is_last (inst : instruction) =
   match inst.body with
   | Alloc { dst; size; stack = _; arena = _ } ->
@@ -1035,38 +1089,12 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
       if is_last && target = seg_idx + 1 then ()
       else goto_segment ctx b target seg_idx
   | Br { cond; then_label; else_label } ->
-      let t = segment_of ctx then_label in
-      let e = segment_of ctx else_label in
-      if is_last && t = seg_idx + 1 && e = seg_idx + 1 then ()
-      else if is_last && e = seg_idx + 1 then begin
-        (* cond <> 0 -> dispatch t, else fall through *)
-        emit_reg_as ctx b cond WI64;
-        byte b 0x50 (* i64.eqz *);
-        byte b 0x45 (* i32.eqz *);
-        byte b 0x04; byte b 0x40; (* if *)
-        goto_segment_depth ctx b t (ctx.n_segments - seg_idx);
-        byte b 0x0b
-      end
-      else if is_last && t = seg_idx + 1 then begin
-        emit_reg_as ctx b cond WI64;
-        byte b 0x50 (* i64.eqz *);
-        byte b 0x04; byte b 0x40; (* if *)
-        goto_segment_depth ctx b e (ctx.n_segments - seg_idx);
-        byte b 0x0b
-      end
-      else begin
-        byte b 0x41;
-        sleb b (Int64.of_int t);
-        byte b 0x41;
-        sleb b (Int64.of_int e);
-        emit_reg_as ctx b cond WI64;
-        byte b 0x50 (* i64.eqz *);
-        byte b 0x45 (* i32.eqz *);
-        byte b 0x1b (* select *);
-        set_local b ctx.pc_local;
-        byte b 0x0c;
-        uleb_int b (ctx.n_segments - 1 - seg_idx)
-      end
+      emit_br_cond ctx b seg_idx is_last
+        (segment_of ctx then_label) (segment_of ctx else_label)
+        (fun () ->
+           emit_reg_as ctx b cond WI64;
+           byte b 0x50 (* i64.eqz *);
+           byte b 0x45 (* i32.eqz *))
   | Br_null { reg; null_label; notnull_label } ->
       let t = segment_of ctx null_label in
       let e = segment_of ctx notnull_label in
@@ -1639,6 +1667,134 @@ let compute_returns_owning m lay =
   done;
   returns_owning
 
+(* operand use counts over a function, excluding release/move
+   (no-ops for the interior registers peephole fusion drops) *)
+let use_counts (insts : instruction list) =
+  let tbl = Hashtbl.create 64 in
+  let add r =
+    Hashtbl.replace tbl r
+      ((match Hashtbl.find_opt tbl r with Some n -> n | None -> 0) + 1)
+  in
+  let add_value = function Reg r -> add r | _ -> () in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Alloc { size; _ } -> add_value size
+       | Load { base; _ } | Atomic_load { base; _ } -> add base
+       | Store { base; value; _ } | Atomic_store { base; value; _ } ->
+           add base; add_value value
+       | Cmpxchg { base; expected; new_value; _ } ->
+           add base; add_value expected; add_value new_value
+       | Atomic_rmw { base; value; _ } -> add base; add_value value
+       | Borrow { src; _ } -> add src
+       | Assign { src; _ } -> add_value src
+       | Op { a; b; c; _ } ->
+           add_value a;
+           (match b with Some v -> add_value v | None -> ());
+           (match c with Some v -> add_value v | None -> ())
+       | Ptr_add { base; off; _ } -> add base; add_value off
+       | Br { cond; _ } -> add cond
+       | Br_null { reg; _ } -> add reg
+       | Call { args; _ } -> List.iter (fun arg -> add_value arg.aval) args
+       | Call_indirect { fn; args; _ } ->
+           add_value fn;
+           List.iter (fun arg -> add_value arg.aval) args
+       | Try_op { src; _ } -> add src
+       | Try_bare r -> add r
+       | Panic v -> add_value v
+       | Panic_msg { code; msg; len } ->
+           add_value code;
+           (match msg with Some v -> add_value v | None -> ());
+           (match len with Some v -> add_value v | None -> ())
+       | Return (Some v) -> add_value v
+       | Raw_cast { src; _ } | Assume_safe { src; _ }
+       | Assume_borrow { src; _ } -> add src
+       | Transfer { container; value_reg } -> add container; add value_reg
+       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+           add_value dst; add_value src; add_value n
+       | Memset { dst; val_byte; n } ->
+           add_value dst; add_value val_byte; add_value n
+       | _ -> ())
+    insts;
+  tbl
+
+(* emit one segment with unit-21 peephole fusion:
+   - cmp whose only use is the following br: compare straight
+     into the branch condition (no extend/set/get/eqz/eqz)
+   - ptr_add whose only use is the following load/store base:
+     address computed inline (no set/get of the interior reg) *)
+let emit_segment ctx b seg_idx uses seg =
+  let arr = Array.of_list seg in
+  let n = Array.length arr in
+  let uses_of r =
+    match Hashtbl.find_opt uses r with Some k -> k | None -> 0
+  in
+  let i = ref 0 in
+  while !i < n do
+    let inst = arr.(!i) in
+    let next = if !i + 1 < n then Some arr.(!i + 1) else None in
+    let fused =
+      match inst.body, next with
+      | Op { dst; op; a; b = Some bop; _ },
+        Some { body = Br { cond; then_label; else_label }; _ }
+        when cond = dst && uses_of dst = 1 ->
+          (match cmp_opcode ctx op a with
+           | Some (opcode, is_float) ->
+               emit_br_cond ctx b seg_idx (!i + 1 = n - 1)
+                 (segment_of ctx then_label) (segment_of ctx else_label)
+                 (fun () ->
+                    let w = if is_float then WF64 else WI64 in
+                    emit_value_as ctx b a w;
+                    emit_value_as ctx b bop w;
+                    byte b opcode);
+               true
+           | None -> false)
+      | Ptr_add { dst; base; off },
+        Some { body = Load { dst = ld; base = lb; offset; ty; _ }; _ }
+        when lb = dst && uses_of dst = 1
+             && not (Hashtbl.mem ctx.fallible_regs dst) ->
+          emit_reg_as ctx b base WI64;
+          emit_value_as ctx b off WI64;
+          byte b 0x7c (* i64.add *);
+          if offset <> 0L then begin
+            i64_const b offset;
+            byte b 0x7c
+          end;
+          byte b 0xa7 (* i32.wrap_i64 *);
+          let (opcode, align) = load_opcode ty in
+          byte b opcode;
+          uleb_int b align;
+          uleb_int b 0;
+          set_reg ctx b ld;
+          true
+      | Ptr_add { dst; base; off },
+        Some { body = Store { base = sb; offset; value; ty }; _ }
+        when sb = dst && uses_of dst = 1
+             && value <> Reg dst ->
+          emit_reg_as ctx b base WI64;
+          emit_value_as ctx b off WI64;
+          byte b 0x7c (* i64.add *);
+          if offset <> 0L then begin
+            i64_const b offset;
+            byte b 0x7c
+          end;
+          byte b 0xa7 (* i32.wrap_i64 *);
+          let ty = match ty with Some t -> t | None -> I64 in
+          emit_value_as ctx b value (wty_of_prim ty);
+          let (opcode, align) = store_opcode ty in
+          byte b opcode;
+          uleb_int b align;
+          uleb_int b 0;
+          true
+      | _ -> false
+    in
+    if fused then i := !i + 2
+    else begin
+      emit_inst ctx b seg_idx (!i = n - 1) inst;
+      incr i
+    end
+  done
+
 let emit_function m lay type_index_of returns_owning alloc_helper
     release_helper (sig_ : func_sig) : Buffer.t =
   let (start, stop) = func_range m sig_ in
@@ -1796,11 +1952,9 @@ let emit_function m lay type_index_of returns_owning alloc_helper
          | _ -> false)
       insts
   in
-  if n_segments = 1 && not has_branch then begin
-    let seg = segments.(0) in
-    let last = List.length seg - 1 in
-    List.iteri (fun j inst -> emit_inst ctx body 0 (j = last) inst) seg
-  end
+  let uses = use_counts insts in
+  if n_segments = 1 && not has_branch then
+    emit_segment ctx body 0 uses segments.(0)
   else begin
     (* dispatch loop *)
     byte body 0x03 (* loop *);
@@ -1819,9 +1973,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
     uleb_int body (n_segments - 1);
     for i = 0 to n_segments - 1 do
       byte body 0x0b (* end block seg i *);
-      let seg = segments.(i) in
-      let last = List.length seg - 1 in
-      List.iteri (fun j inst -> emit_inst ctx body i (j = last) inst) seg
+      emit_segment ctx body i uses segments.(i)
       (* no tail goto: fallthrough crosses the next block end
          straight into segment i+1 (unit 21); a segment ending in
          a dispatching terminator never reaches here *)

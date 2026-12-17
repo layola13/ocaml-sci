@@ -248,6 +248,34 @@ L_ENTRY:
     return 0
 |}
 
+(* unit 21 peephole: cmp+br and ptr_add+load fusion *)
+let peephole =
+  {|
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 64
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, 8
+    br done -> L_DONE, L_BODY
+L_BODY:
+    !done
+    cell = ptr_add buf, i
+    v = load cell+0 as u8
+    !cell
+    !v
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_DONE:
+    !done
+    !i
+    !buf
+    return 0
+|}
+
 let native_nonempty =
   {|
 @main() -> i32:
@@ -642,7 +670,7 @@ let () =
     (count_occurrences ic magic_const = 3);
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 3 && String.length tc = 864);
+    (count_occurrences tc magic_const = 3 && String.length tc = 859);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
     (count_occurrences sa magic_const = 3 && String.length sa = 759);
@@ -705,5 +733,9 @@ let () =
   check "wasm straight-line fn has no br_table"
     (has_magic sl && not (contains sl "\x0e"));
   check "wasm straight-line emit deterministic" (emit straight_line = sl);
+  let ph = emit peephole in
+  check "wasm peephole cmp+br/ptr_add+load fused"
+    (has_magic ph && not (contains ph "\x1b"));
+  check "wasm peephole emit deterministic" (emit peephole = ph);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
