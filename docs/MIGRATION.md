@@ -64,8 +64,13 @@ MISUSE=21、空 SQL 空语句、finalize(NULL)=OK；无 SQL 引擎）、
 sa_node_plugin_sqlite_open/close/exec/query_json 门面最小切片
 （单元 2，interp 与 ASM 同语义：open 不触路径的内存句柄、exec
 只校验句柄不执行/不持久化、query_json 恒空数组 []、误用=21、
-close(NULL)=OK；prepare/bind/step_json/reset/clear_bindings/
-finalize 门面与真 SQL 引擎未实现）、
+close(NULL)=OK）、
+sa_node_plugin_sqlite_prepare/bind_int/bind_double/bind_text/
+bind_blob/bind_null/step_json/reset/clear_bindings/finalize
+门面语句切片（单元 3，interp 与 ASM 同语义：prepare 校验活
+db 句柄、空 SQL 空语句、bind 1 起索引且值只存不执行、
+step_json 无行 ready=0 不造行、二次 step 无 reset 误用=21、
+finalize(NULL)=OK；真 SQL 引擎未实现）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

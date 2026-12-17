@@ -998,6 +998,12 @@ let builtin_externs =
     "sqlite3_prepare"; "sqlite3_step"; "sqlite3_finalize";
     "sa_node_plugin_sqlite_open"; "sa_node_plugin_sqlite_close";
     "sa_node_plugin_sqlite_exec"; "sa_node_plugin_sqlite_query_json";
+    "sa_node_plugin_sqlite_prepare"; "sa_node_plugin_sqlite_bind_int";
+    "sa_node_plugin_sqlite_bind_double"; "sa_node_plugin_sqlite_bind_text";
+    "sa_node_plugin_sqlite_bind_blob"; "sa_node_plugin_sqlite_bind_null";
+    "sa_node_plugin_sqlite_step_json"; "sa_node_plugin_sqlite_reset";
+    "sa_node_plugin_sqlite_clear_bindings";
+    "sa_node_plugin_sqlite_finalize";
     "dlopen"; "dlsym"; "dlclose";
     "npm_totalmem"; "npm_parallelism"; "npm_isabs"; "npm_ns_isabs";
     "npm_iseq"; "npm_ns_iseq";
@@ -11744,6 +11750,321 @@ let emit_builtins m buf =
     e ".Lsqlite_fac_query_misuse:";
     e "    mov eax, 21";
     e "    ret"
+  end;
+  (* Facade prepare/bind/step_json/reset/clear_bindings/finalize
+     (db unit 3), mirroring interp: statement handles
+     800201..800216 over sa_sqlite_fac_stmts (0 free, 1 live,
+     2 stepped), bind values stored (first 16 indices) in
+     sa_sqlite_fac_binds, never executed.  prepare requires a
+     live facade db handle; empty SQL prepares to a NULL
+     statement; bind index is 1-based; step_json produces no
+     rows (ready=0, empty ptr/len) and a second step without
+     reset is misuse; finalize(NULL) is OK.  Misuse is 21, a
+     full statement table is SQLITE_NOMEM (7). *)
+  if declared "sa_node_plugin_sqlite_prepare" && not (defined "sa_node_plugin_sqlite_prepare") then begin
+    e "sa_node_plugin_sqlite_prepare:";
+    e "test rcx, rcx";
+    e "jz .Lsqlite_fac_prep_misuse";
+    e "mov qword ptr [rcx], 0";
+    e "cmp rdi, 800101";
+    e "jb .Lsqlite_fac_prep_misuse";
+    e "cmp rdi, 800116";
+    e "ja .Lsqlite_fac_prep_misuse";
+    e "lea rax, [rip + sa_sqlite_dbs]";
+    e "mov r9, rdi";
+    e "sub r9, 800101";
+    e "cmp qword ptr [rax+r9*8], 0";
+    e "je .Lsqlite_fac_prep_misuse";
+    e "test rsi, rsi";
+    e "jz .Lsqlite_fac_prep_ok";
+    e "test rdx, rdx";
+    e "jz .Lsqlite_fac_prep_ok";
+    e "cmp byte ptr [rsi], 0";
+    e "je .Lsqlite_fac_prep_ok";
+    e "lea rax, [rip + sa_sqlite_fac_stmts]";
+    e "xor r8d, r8d";
+    e ".Lsqlite_fac_prep_find:";
+    e "cmp r8, 16";
+    e "jae .Lsqlite_fac_prep_nomem";
+    e "cmp qword ptr [rax+r8*8], 0";
+    e "je .Lsqlite_fac_prep_found";
+    e "inc r8";
+    e "jmp .Lsqlite_fac_prep_find";
+    e ".Lsqlite_fac_prep_found:";
+    e "mov qword ptr [rax+r8*8], 1";
+    e "mov r9, r8";
+    e "shl r9, 4";
+    e "lea rax, [rip + sa_sqlite_fac_binds]";
+    e "xor r10d, r10d";
+    e ".Lsqlite_fac_prep_clear:";
+    e "cmp r10, 16";
+    e "jae .Lsqlite_fac_prep_done";
+    e "mov qword ptr [rax+r9*8], 0";
+    e "inc r9";
+    e "inc r10";
+    e "jmp .Lsqlite_fac_prep_clear";
+    e ".Lsqlite_fac_prep_done:";
+    e "lea rax, [r8+800201]";
+    e "mov [rcx], rax";
+    e ".Lsqlite_fac_prep_ok:";
+    e "xor eax, eax";
+    e "ret";
+    e ".Lsqlite_fac_prep_nomem:";
+    e "mov eax, 7";
+    e "ret";
+    e ".Lsqlite_fac_prep_misuse:";
+    e "mov eax, 21";
+    e "ret"
+  end;
+  if declared "sa_node_plugin_sqlite_bind_int" && not (defined "sa_node_plugin_sqlite_bind_int") then begin
+    e "sa_node_plugin_sqlite_bind_int:";
+    e "cmp rdi, 800201";
+    e "jb .Lsqlite_fac_bind_int_misuse";
+    e "cmp rdi, 800216";
+    e "ja .Lsqlite_fac_bind_int_misuse";
+    e "lea rax, [rip + sa_sqlite_fac_stmts]";
+    e "mov rcx, rdi";
+    e "sub rcx, 800201";
+    e "cmp qword ptr [rax+rcx*8], 0";
+    e "je .Lsqlite_fac_bind_int_misuse";
+    e "cmp rsi, 1";
+    e "jb .Lsqlite_fac_bind_int_misuse";
+    e ".Lsqlite_fac_bind_int_store:";
+    e "cmp rsi, 16";
+    e "ja .Lsqlite_fac_bind_int_ok";
+    e "mov r9, rcx";
+    e "shl r9, 4";
+    e "add r9, rsi";
+    e "dec r9";
+    e "lea rax, [rip + sa_sqlite_fac_binds]";
+    e "mov [rax+r9*8], rdx";
+    e ".Lsqlite_fac_bind_int_ok:";
+    e "xor eax, eax";
+    e "ret";
+    e ".Lsqlite_fac_bind_int_misuse:";
+    e "mov eax, 21";
+    e "ret"
+  end;
+  if declared "sa_node_plugin_sqlite_bind_double" && not (defined "sa_node_plugin_sqlite_bind_double") then begin
+    e "sa_node_plugin_sqlite_bind_double:";
+    e "cmp rdi, 800201";
+    e "jb .Lsqlite_fac_bind_double_misuse";
+    e "cmp rdi, 800216";
+    e "ja .Lsqlite_fac_bind_double_misuse";
+    e "lea rax, [rip + sa_sqlite_fac_stmts]";
+    e "mov rcx, rdi";
+    e "sub rcx, 800201";
+    e "cmp qword ptr [rax+rcx*8], 0";
+    e "je .Lsqlite_fac_bind_double_misuse";
+    e "cmp rsi, 1";
+    e "jb .Lsqlite_fac_bind_double_misuse";
+    e ".Lsqlite_fac_bind_double_store:";
+    e "cmp rsi, 16";
+    e "ja .Lsqlite_fac_bind_double_ok";
+    e "mov r9, rcx";
+    e "shl r9, 4";
+    e "add r9, rsi";
+    e "dec r9";
+    e "lea rax, [rip + sa_sqlite_fac_binds]";
+    e "mov [rax+r9*8], rdx";
+    e ".Lsqlite_fac_bind_double_ok:";
+    e "xor eax, eax";
+    e "ret";
+    e ".Lsqlite_fac_bind_double_misuse:";
+    e "mov eax, 21";
+    e "ret"
+  end;
+  if declared "sa_node_plugin_sqlite_bind_text" && not (defined "sa_node_plugin_sqlite_bind_text") then begin
+    e "sa_node_plugin_sqlite_bind_text:";
+    e "mov r11, rcx";
+    e "cmp rdi, 800201";
+    e "jb .Lsqlite_fac_bind_text_misuse";
+    e "cmp rdi, 800216";
+    e "ja .Lsqlite_fac_bind_text_misuse";
+    e "lea rax, [rip + sa_sqlite_fac_stmts]";
+    e "mov rcx, rdi";
+    e "sub rcx, 800201";
+    e "cmp qword ptr [rax+rcx*8], 0";
+    e "je .Lsqlite_fac_bind_text_misuse";
+    e "cmp rsi, 1";
+    e "jb .Lsqlite_fac_bind_text_misuse";
+    e "test r11, r11";
+    e "jz .Lsqlite_fac_bind_text_store";
+    e "test rdx, rdx";
+    e "jz .Lsqlite_fac_bind_text_misuse";
+    e ".Lsqlite_fac_bind_text_store:";
+    e "cmp rsi, 16";
+    e "ja .Lsqlite_fac_bind_text_ok";
+    e "mov r9, rcx";
+    e "shl r9, 4";
+    e "add r9, rsi";
+    e "dec r9";
+    e "lea rax, [rip + sa_sqlite_fac_binds]";
+    e "mov [rax+r9*8], rdx";
+    e ".Lsqlite_fac_bind_text_ok:";
+    e "xor eax, eax";
+    e "ret";
+    e ".Lsqlite_fac_bind_text_misuse:";
+    e "mov eax, 21";
+    e "ret"
+  end;
+  if declared "sa_node_plugin_sqlite_bind_blob" && not (defined "sa_node_plugin_sqlite_bind_blob") then begin
+    e "sa_node_plugin_sqlite_bind_blob:";
+    e "mov r11, rcx";
+    e "cmp rdi, 800201";
+    e "jb .Lsqlite_fac_bind_blob_misuse";
+    e "cmp rdi, 800216";
+    e "ja .Lsqlite_fac_bind_blob_misuse";
+    e "lea rax, [rip + sa_sqlite_fac_stmts]";
+    e "mov rcx, rdi";
+    e "sub rcx, 800201";
+    e "cmp qword ptr [rax+rcx*8], 0";
+    e "je .Lsqlite_fac_bind_blob_misuse";
+    e "cmp rsi, 1";
+    e "jb .Lsqlite_fac_bind_blob_misuse";
+    e "test r11, r11";
+    e "jz .Lsqlite_fac_bind_blob_store";
+    e "test rdx, rdx";
+    e "jz .Lsqlite_fac_bind_blob_misuse";
+    e ".Lsqlite_fac_bind_blob_store:";
+    e "cmp rsi, 16";
+    e "ja .Lsqlite_fac_bind_blob_ok";
+    e "mov r9, rcx";
+    e "shl r9, 4";
+    e "add r9, rsi";
+    e "dec r9";
+    e "lea rax, [rip + sa_sqlite_fac_binds]";
+    e "mov [rax+r9*8], rdx";
+    e ".Lsqlite_fac_bind_blob_ok:";
+    e "xor eax, eax";
+    e "ret";
+    e ".Lsqlite_fac_bind_blob_misuse:";
+    e "mov eax, 21";
+    e "ret"
+  end;
+  if declared "sa_node_plugin_sqlite_bind_null" && not (defined "sa_node_plugin_sqlite_bind_null") then begin
+    e "sa_node_plugin_sqlite_bind_null:";
+    e "cmp rdi, 800201";
+    e "jb .Lsqlite_fac_bind_null_misuse";
+    e "cmp rdi, 800216";
+    e "ja .Lsqlite_fac_bind_null_misuse";
+    e "lea rax, [rip + sa_sqlite_fac_stmts]";
+    e "mov rcx, rdi";
+    e "sub rcx, 800201";
+    e "cmp qword ptr [rax+rcx*8], 0";
+    e "je .Lsqlite_fac_bind_null_misuse";
+    e "cmp rsi, 1";
+    e "jb .Lsqlite_fac_bind_null_misuse";
+    e ".Lsqlite_fac_bind_null_store:";
+    e "cmp rsi, 16";
+    e "ja .Lsqlite_fac_bind_null_ok";
+    e "mov r9, rcx";
+    e "shl r9, 4";
+    e "add r9, rsi";
+    e "dec r9";
+    e "lea rax, [rip + sa_sqlite_fac_binds]";
+    e "mov qword ptr [rax+r9*8], 0";
+    e ".Lsqlite_fac_bind_null_ok:";
+    e "xor eax, eax";
+    e "ret";
+    e ".Lsqlite_fac_bind_null_misuse:";
+    e "mov eax, 21";
+    e "ret"
+  end;
+  if declared "sa_node_plugin_sqlite_step_json" && not (defined "sa_node_plugin_sqlite_step_json") then begin
+    e "sa_node_plugin_sqlite_step_json:";
+    e "test rsi, rsi";
+    e "jz .Lsqlite_fac_step_misuse";
+    e "test rdx, rdx";
+    e "jz .Lsqlite_fac_step_misuse";
+    e "test rcx, rcx";
+    e "jz .Lsqlite_fac_step_misuse";
+    e "mov qword ptr [rsi], 0";
+    e "mov qword ptr [rdx], 0";
+    e "mov qword ptr [rcx], 0";
+    e "cmp rdi, 800201";
+    e "jb .Lsqlite_fac_step_misuse";
+    e "cmp rdi, 800216";
+    e "ja .Lsqlite_fac_step_misuse";
+    e "lea rax, [rip + sa_sqlite_fac_stmts]";
+    e "mov rcx, rdi";
+    e "sub rcx, 800201";
+    e "cmp qword ptr [rax+rcx*8], 1";
+    e "jne .Lsqlite_fac_step_misuse";
+    e "mov qword ptr [rax+rcx*8], 2";
+    e "xor eax, eax";
+    e "ret";
+    e ".Lsqlite_fac_step_misuse:";
+    e "mov eax, 21";
+    e "ret"
+  end;
+  if declared "sa_node_plugin_sqlite_reset" && not (defined "sa_node_plugin_sqlite_reset") then begin
+    e "sa_node_plugin_sqlite_reset:";
+    e "cmp rdi, 800201";
+    e "jb .Lsqlite_fac_reset_misuse";
+    e "cmp rdi, 800216";
+    e "ja .Lsqlite_fac_reset_misuse";
+    e "lea rax, [rip + sa_sqlite_fac_stmts]";
+    e "mov rcx, rdi";
+    e "sub rcx, 800201";
+    e "cmp qword ptr [rax+rcx*8], 0";
+    e "je .Lsqlite_fac_reset_misuse";
+    e "mov qword ptr [rax+rcx*8], 1";
+    e "xor eax, eax";
+    e "ret";
+    e ".Lsqlite_fac_reset_misuse:";
+    e "mov eax, 21";
+    e "ret"
+  end;
+  if declared "sa_node_plugin_sqlite_clear_bindings" && not (defined "sa_node_plugin_sqlite_clear_bindings") then begin
+    e "sa_node_plugin_sqlite_clear_bindings:";
+    e "cmp rdi, 800201";
+    e "jb .Lsqlite_fac_clear_misuse";
+    e "cmp rdi, 800216";
+    e "ja .Lsqlite_fac_clear_misuse";
+    e "lea rax, [rip + sa_sqlite_fac_stmts]";
+    e "mov rcx, rdi";
+    e "sub rcx, 800201";
+    e "cmp qword ptr [rax+rcx*8], 0";
+    e "je .Lsqlite_fac_clear_misuse";
+    e "mov r9, rcx";
+    e "shl r9, 4";
+    e "lea rax, [rip + sa_sqlite_fac_binds]";
+    e "xor r10d, r10d";
+    e ".Lsqlite_fac_clear_loop:";
+    e "cmp r10, 16";
+    e "jae .Lsqlite_fac_clear_ok";
+    e "mov qword ptr [rax+r9*8], 0";
+    e "inc r9";
+    e "inc r10";
+    e "jmp .Lsqlite_fac_clear_loop";
+    e ".Lsqlite_fac_clear_ok:";
+    e "xor eax, eax";
+    e "ret";
+    e ".Lsqlite_fac_clear_misuse:";
+    e "mov eax, 21";
+    e "ret"
+  end;
+  if declared "sa_node_plugin_sqlite_finalize" && not (defined "sa_node_plugin_sqlite_finalize") then begin
+    e "sa_node_plugin_sqlite_finalize:";
+    e "test rdi, rdi";
+    e "jz .Lsqlite_fac_fin_ok";
+    e "cmp rdi, 800201";
+    e "jb .Lsqlite_fac_fin_misuse";
+    e "cmp rdi, 800216";
+    e "ja .Lsqlite_fac_fin_misuse";
+    e "lea rax, [rip + sa_sqlite_fac_stmts]";
+    e "mov rcx, rdi";
+    e "sub rcx, 800201";
+    e "cmp qword ptr [rax+rcx*8], 0";
+    e "je .Lsqlite_fac_fin_misuse";
+    e "mov qword ptr [rax+rcx*8], 0";
+    e ".Lsqlite_fac_fin_ok:";
+    e "xor eax, eax";
+    e "ret";
+    e ".Lsqlite_fac_fin_misuse:";
+    e "mov eax, 21";
+    e "ret"
   end;
   if declared "dlopen" && not (defined "dlopen") then begin e "dlopen:"; e "    lea rax, [rip + sa_dlopen_cookie]"; e "    ret" end;
   if declared "dlsym" && not (defined "dlsym") then begin e "dlsym:"; e "    lea rax, [rip + sa_dlsym_cookie]"; e "    ret" end;
@@ -128567,6 +128888,8 @@ let emit_asm m =
   e "sa_dlopen_cookie: .skip 8";
   e "sa_sqlite_stmts: .skip 128";
   e "sa_sqlite_dbs: .skip 128";
+  e "sa_sqlite_fac_stmts: .skip 128";
+  e "sa_sqlite_fac_binds: .skip 2048";
   e "sa_sqlite_json_buf: .skip 8";
   e "sa_dlsym_cookie: .skip 8";
   e "sa_cb_fn: .skip 128";

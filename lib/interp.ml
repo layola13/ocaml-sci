@@ -401,6 +401,7 @@ type interp = {
   pg_stmts : (int, pg_stmt) Hashtbl.t;
   sqlite_stmts : (int, bool) Hashtbl.t;
   sqlite_dbs : (int, unit) Hashtbl.t;
+  sqlite_fac_stmts : (int, int * (int, string) Hashtbl.t * bool ref) Hashtbl.t;
   my_conns : (int, my_conn) Hashtbl.t;
   my_stmts : (int, my_stmt) Hashtbl.t;
   my_results : (int, my_result) Hashtbl.t;
@@ -518,6 +519,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       pg_stmts = Hashtbl.create 4;
       sqlite_stmts = Hashtbl.create 4;
       sqlite_dbs = Hashtbl.create 4;
+      sqlite_fac_stmts = Hashtbl.create 4;
       my_conns = Hashtbl.create 4;
       my_stmts = Hashtbl.create 4;
       my_results = Hashtbl.create 4;
@@ -18939,6 +18941,114 @@ and call_builtin it name args =
             VInt 0L
           end
         end
+      end
+  | "sa_node_plugin_sqlite_prepare" ->
+      (* Facade prepare(db, sql, sql_len, &out_stmt) (db unit 3):
+         the db handle must be a live facade handle from unit 2
+         (unknown/closed db is misuse, out slot cleared); NULL or
+         empty SQL prepares to a NULL statement with SQLITE_OK,
+         mirroring sqlite3_prepare; otherwise a live statement
+         handle is written.  SQL is not parsed or executed. *)
+      if is_null (need 3) then VInt 21L
+      else begin
+        mem_store it (need 3) U64 (VInt 0L);
+        let db = Int64.to_int (to_int64 (need 0)) in
+        if not (Hashtbl.mem it.sqlite_dbs db) then VInt 21L
+        else if is_null (need 1) || to_int64 (need 2) = 0L then VInt 0L
+        else begin
+          let first =
+            try bytes_of_ptr it (need 1) 1 with _ -> "\001"
+          in
+          if first = "\000" then VInt 0L
+          else begin
+            let h = !(it.next_handle) in
+            incr it.next_handle;
+            Hashtbl.replace it.sqlite_fac_stmts h
+              (db, Hashtbl.create 4, ref false);
+            mem_store it (need 3) U64 (VInt (Int64.of_int h));
+            VInt 0L
+          end
+        end
+      end
+  | "sa_node_plugin_sqlite_bind_int"
+  | "sa_node_plugin_sqlite_bind_double"
+  | "sa_node_plugin_sqlite_bind_text"
+  | "sa_node_plugin_sqlite_bind_blob"
+  | "sa_node_plugin_sqlite_bind_null" ->
+      (* bind_*(stmt, index, ...): index is 1-based (sqlite3
+         surface); index < 1 or a NULL/unknown/finalized statement
+         is misuse.  Values are stored only, never executed; text
+         and blob with a NULL value pointer and non-zero length are
+         misuse. *)
+      let h = Int64.to_int (to_int64 (need 0)) in
+      let idx = Int64.to_int (to_int64 (need 1)) in
+      (match Hashtbl.find_opt it.sqlite_fac_stmts h with
+       | Some (_, binds, _) when idx >= 1 ->
+           let stored =
+             match name with
+             | "sa_node_plugin_sqlite_bind_int" ->
+                 Some ("int:" ^ Int64.to_string (to_int64 (need 2)))
+             | "sa_node_plugin_sqlite_bind_double" ->
+                 Some ("double:" ^ string_of_float (to_float (need 2)))
+             | "sa_node_plugin_sqlite_bind_null" -> Some "null"
+             | _ ->
+                 let len = Int64.to_int (to_int64 (need 3)) in
+                 if len < 0 || (len > 0 && is_null (need 2)) then None
+                 else
+                   Some
+                     ((if name = "sa_node_plugin_sqlite_bind_text"
+                       then "text:" else "blob:")
+                      ^ (try bytes_of_ptr it (need 2) len
+                         with _ -> ""))
+           in
+           (match stored with
+            | Some v -> Hashtbl.replace binds idx v; VInt 0L
+            | None -> VInt 21L)
+       | _ -> VInt 21L)
+  | "sa_node_plugin_sqlite_step_json" ->
+      (* step_json(stmt, &ready, &out_ptr, &out_len): the bounded
+         slice produces no rows, so a live statement steps to
+         ready=0 with empty ptr/len (never fabricated rows);
+         stepping again without reset, NULL out slots, and
+         NULL/unknown/finalized statements are misuse, with all
+         out slots cleared when writable. *)
+      if is_null (need 1) || is_null (need 2) || is_null (need 3)
+      then VInt 21L
+      else begin
+        mem_store it (need 1) U64 (VInt 0L);
+        mem_store it (need 2) U64 (VInt 0L);
+        mem_store it (need 3) U64 (VInt 0L);
+        let h = Int64.to_int (to_int64 (need 0)) in
+        match Hashtbl.find_opt it.sqlite_fac_stmts h with
+        | Some (_, _, stepped) when not !stepped ->
+            stepped := true;
+            VInt 0L
+        | _ -> VInt 21L
+      end
+  | "sa_node_plugin_sqlite_reset" ->
+      (* reset(stmt): a live statement returns to un-stepped
+         (bindings kept, sqlite3_reset surface); NULL/unknown/
+         finalized is misuse. *)
+      let h = Int64.to_int (to_int64 (need 0)) in
+      (match Hashtbl.find_opt it.sqlite_fac_stmts h with
+       | Some (_, _, stepped) -> stepped := false; VInt 0L
+       | None -> VInt 21L)
+  | "sa_node_plugin_sqlite_clear_bindings" ->
+      let h = Int64.to_int (to_int64 (need 0)) in
+      (match Hashtbl.find_opt it.sqlite_fac_stmts h with
+       | Some (_, binds, _) -> Hashtbl.clear binds; VInt 0L
+       | None -> VInt 21L)
+  | "sa_node_plugin_sqlite_finalize" ->
+      (* finalize(NULL) is SQLITE_OK; finalizing a live statement
+         frees it; double-finalize / unknown is misuse. *)
+      if is_null (need 0) then VInt 0L
+      else begin
+        let h = Int64.to_int (to_int64 (need 0)) in
+        if Hashtbl.mem it.sqlite_fac_stmts h then begin
+          Hashtbl.remove it.sqlite_fac_stmts h;
+          VInt 0L
+        end
+        else VInt 21L
       end
   | "dlopen" ->
       let id = !(it.next_block) in
