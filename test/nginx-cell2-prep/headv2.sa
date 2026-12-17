@@ -40,11 +40,11 @@ L_ENTRY:
     head1 = call @sa_http_server_resp_send_head_v2(resp, 5, 5000)
     head2 = call @sa_http_server_resp_send_head_v2(resp, 5, 5000)
     d_ahcl = add &DIGITS, ahcl
-    call @sa_print_bytes(d_ahcl, 1)
+    call @sa_print_bytes(&d_ahcl, 1)
     d_head1 = add &DIGITS, head1
-    call @sa_print_bytes(d_head1, 1)
+    call @sa_print_bytes(&d_head1, 1)
     d_head2 = add &DIGITS, head2
-    call @sa_print_bytes(d_head2, 1)
+    call @sa_print_bytes(&d_head2, 1)
     call @sa_print_bytes(&NL, 1)
     call @sa_http_server_resp_free_v2(resp)
     call @sa_http_server_req_free(^req)
@@ -54,7 +54,7 @@ L_ENTRY:
     resp2 = load resp_slot+0 as ptr
     head3 = call @sa_http_server_resp_send_head_v2(resp2, 0, 5000)
     d_head3 = add &DIGITS, head3
-    call @sa_print_bytes(d_head3, 1)
+    call @sa_print_bytes(&d_head3, 1)
     call @sa_print_bytes(&NL, 1)
     call @sa_http_server_resp_free_v2(resp2)
     call @sa_http_server_req_free(^req2)
