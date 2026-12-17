@@ -2773,7 +2773,12 @@ let emit_segment ctx b seg_idx uses seg =
           && not (Hashtbl.mem ctx.fallible_regs r)
           && not (Hashtbl.mem ctx.status_index r)
         in
-        let skip_from idx producer dst =
+        (* gaps after the first chain link may only skip no-op
+           releases: an owning release there originally ran
+           after the intermediate consumer, and chain emission
+           defers that consumer to the final slot, so freeing
+           first could invalidate its load/call *)
+        let skip_from idx dst =
           let k = ref idx in
           while !k < n
                 && (match arr.(!k).body with
@@ -2781,8 +2786,7 @@ let emit_segment ctx b seg_idx uses seg =
                     | Release reg ->
                         reg <> dst
                         && (is_float (prim_of_reg ctx reg)
-                            || not (Hashtbl.mem ctx.owning_regs reg)
-                            || not (producer_traps producer))
+                            || not (Hashtbl.mem ctx.owning_regs reg))
                     | _ -> false)
           do incr k done;
           !k
@@ -2797,7 +2801,7 @@ let emit_segment ctx b seg_idx uses seg =
                           consumer pdst slot true)
                 then None
                 else begin
-                  let k = skip_from (cidx + 1) consumer c in
+                  let k = skip_from (cidx + 1) c in
                   if k >= n then None
                   else begin
                     let slot2 buf w =
