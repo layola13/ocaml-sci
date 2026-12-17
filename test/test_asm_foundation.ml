@@ -1757,6 +1757,32 @@ entry:
   then failwith "the public boolean layout alone needs the checked caller buffer copy"
 
 
+let native_utf8_result_slots () =
+  let m = Flattener.parse_file "test/fixtures/native_utf8_result_slots/main.sa" in
+  ignore (Compile.verify m);
+  let lines = Emit_asm.emit_asm m |> String.split_on_char '\n' |> List.map String.trim in
+  let rec starts p lines = match p, lines with
+    | [], _ -> true
+    | a :: rest, b :: tail -> String.equal a b && starts rest tail
+    | _ -> false
+  in
+  let rec contains p = function
+    | [] -> false
+    | _ :: rest as lines -> starts p lines || contains p rest
+  in
+  List.iter (fun (name, paired, frame) ->
+    let expected = [name ^ ":"; "test rcx, rcx"; "jz .Lutf8_missing_result"] @
+      (if paired then ["test r8, r8"; "jz .Lutf8_missing_result"] else []) @ [frame] in
+    if not ((contains expected) lines && List.mem ("call " ^ name) lines) then
+      failwith ("the required result slots must be checked before writing: " ^ name))
+    ["sa_str_utf8_char_at", false, "sub rsp, 56";
+     "sa_str_utf8_char_at_byte", true, "sub rsp, 48";
+     "sa_str_utf8_lossy_next", true, "sub rsp, 48";
+     "sa_str_utf8_char_range_at", true, "sub rsp, 56"];
+  if not ((contains [".Lutf8_missing_result:"; "mov eax, 1"; "ret"]) lines) then
+    failwith "a missing public UTF-8 result slot must return INVALID_ARGUMENT"
+
+
 let native_packed_string_region () =
   let m = Flattener.parse_file "test/fixtures/native_packed_string_region/main.sa" in
   ignore (Compile.verify m);
@@ -2514,6 +2540,7 @@ let () =
         ("native-ipv6-fixed-ascii", native_ipv6_fixed_ascii)
     | [_; "native-read-byte-range"] ->
         ("native-read-byte-range", native_read_byte_range)
+    | [_; "native-utf8-result-slots"] -> ("native-utf8-result-slots", native_utf8_result_slots)
     | [_; "native-packed-string-region"] ->
         ("native-packed-string-region", native_packed_string_region)
     | [_; "native-fmt-uppercase-hex"] -> ("native-fmt-uppercase-hex", native_fmt_uppercase_hex)

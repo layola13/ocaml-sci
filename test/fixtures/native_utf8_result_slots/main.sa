@@ -1,0 +1,46 @@
+// Both result slots belong to this caller; only complete, valid UTF-8 is read.
+@const SAMPLE = utf8:"Aé中"
+@extern sa_str_utf8_char_at(ptr: ptr, len: u64, char_index: u64, out_codepoint: ptr) -> i32
+@extern sa_str_utf8_char_at_byte(ptr: ptr, len: u64, byte_index: u64, out_codepoint: ptr, out_len: ptr) -> i32
+@extern sa_str_utf8_lossy_next(ptr: ptr, len: u64, byte_index: u64, out_codepoint: ptr, out_len: ptr) -> i32
+@extern sa_str_utf8_char_range_at(ptr: ptr, len: u64, char_index: u64, out_start: ptr, out_len: ptr) -> i32
+
+@main() -> i32:
+entry:
+    result = stack_alloc 8
+    extent = stack_alloc 8
+    store result+0, 0 as u64
+    store extent+0, 0 as u64
+    at = call @sa_str_utf8_char_at(&SAMPLE, 6, 1, &result)
+    first_value = load result+0 as u64
+    at_byte = call @sa_str_utf8_char_at_byte(&SAMPLE, 6, 3, &result, &extent)
+    second_value = load result+0 as u64
+    byte_len = load extent+0 as u64
+    next = call @sa_str_utf8_lossy_next(&SAMPLE, 6, 1, &result, &extent)
+    next_value = load result+0 as u64
+    next_len = load extent+0 as u64
+    range = call @sa_str_utf8_char_range_at(&SAMPLE, 6, 2, &result, &extent)
+    range_start = load result+0 as u64
+    range_len = load extent+0 as u64
+    !result
+    !extent
+    status_a = or at, at_byte
+    status_b = or next, range
+    statuses = or status_a, status_b
+    status_ok = eq statuses, 0
+    first_ok = eq first_value, 233
+    second_ok = eq second_value, 20013
+    second_len_ok = eq byte_len, 3
+    next_ok = eq next_value, 233
+    next_len_ok = eq next_len, 2
+    start_ok = eq range_start, 3
+    len_ok = eq range_len, 3
+    pair_a = and first_ok, second_ok
+    pair_b = and second_len_ok, next_ok
+    pair_c = and next_len_ok, start_ok
+    pair_d = and len_ok, status_ok
+    all_a = and pair_a, pair_b
+    all_b = and pair_c, pair_d
+    ok = and all_a, all_b
+    return_status = sub 1, ok
+    return return_status

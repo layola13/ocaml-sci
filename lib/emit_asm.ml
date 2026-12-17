@@ -30729,8 +30729,36 @@ e ".Lmp_fin_fail1:";
     e "    add rsp, 40";
     e "    ret"
   end;
+  let canonical_utf8_output name arity =
+    needs_native_helper name &&
+    (match find_sig m name with
+     | Some { fkind = External; params; return_ty = I32;
+              return_cap = None; return_nominal = None;
+              return_fallible = false; is_variadic = false; _ } ->
+         List.map (fun p -> p.pty, p.pcap, p.pnominal) params =
+           List.map (fun ty -> ty, By_value, None)
+             ([Ptr; U64; U64; Ptr] @ (if arity = 2 then [Ptr] else []))
+     | _ -> false)
+  in
+  let checked_utf8_at = canonical_utf8_output "sa_str_utf8_char_at" 1 in
+  let checked_utf8_at_byte = canonical_utf8_output "sa_str_utf8_char_at_byte" 2 in
+  let checked_utf8_next = canonical_utf8_output "sa_str_utf8_lossy_next" 2 in
+  let checked_utf8_range = canonical_utf8_output "sa_str_utf8_char_range_at" 2 in
+  let require_utf8_results ~checked ~paired =
+    (* The public contract checks both required result addresses before
+       writing either slot. Leave other signature layouts alone. *)
+    if checked then begin
+      e "    test rcx, rcx";
+      e "    jz .Lutf8_missing_result";
+      if paired then begin
+        e "    test r8, r8";
+        e "    jz .Lutf8_missing_result"
+      end
+    end
+  in
   if declared "sa_str_utf8_char_at" && not (defined "sa_str_utf8_char_at") then begin
     e "sa_str_utf8_char_at:";
+    require_utf8_results ~checked:checked_utf8_at ~paired:false;
     e "    sub rsp, 56";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
@@ -30769,6 +30797,7 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_str_utf8_char_at_byte" && not (defined "sa_str_utf8_char_at_byte") then begin
     e "sa_str_utf8_char_at_byte:";
+    require_utf8_results ~checked:checked_utf8_at_byte ~paired:true;
     e "    sub rsp, 48";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
@@ -30806,6 +30835,7 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_str_utf8_lossy_next" && not (defined "sa_str_utf8_lossy_next") then begin
     e "sa_str_utf8_lossy_next:";
+    require_utf8_results ~checked:checked_utf8_next ~paired:true;
     e "    sub rsp, 48";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
@@ -30851,6 +30881,7 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_str_utf8_char_range_at" && not (defined "sa_str_utf8_char_range_at") then begin
     e "sa_str_utf8_char_range_at:";
+    require_utf8_results ~checked:checked_utf8_range ~paired:true;
     e "    sub rsp, 56";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
@@ -30891,6 +30922,11 @@ e ".Lmp_fin_fail1:";
     e ".Lscrange_fail:";
     e "    mov eax, 3";
     e "    add rsp, 56";
+    e "    ret"
+  end;
+  if checked_utf8_at || checked_utf8_at_byte || checked_utf8_next || checked_utf8_range then begin
+    e ".Lutf8_missing_result:";
+    e "    mov eax, 1"; (* SA_STD_ERR_INVALID_ARGUMENT *)
     e "    ret"
   end;
   if declared "sa_str_trim_ascii_start_index" && not (defined "sa_str_trim_ascii_start_index") then begin
