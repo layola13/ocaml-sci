@@ -394,15 +394,19 @@ type my_result = {
    bad row / unknown or duplicate listed column / arity
    mismatch is SQLITE_ERROR (1) with nothing inserted, and
    a batch that would pass 16 rows is SQLITE_FULL (13)
-   with nothing inserted), SELECT *|col,... FROM t [WHERE col op v [AND|OR
-   col op v]], UPDATE t SET col = v[, ...] [WHERE ...],
+   with nothing inserted), SELECT *|col,... FROM t [WHERE cond
+   [AND|OR cond]], UPDATE t SET col = v[, ...] [WHERE ...],
    DELETE FROM t [WHERE ...], DROP TABLE [IF EXISTS] t,
    optional trailing semicolon.  Values: integer, real,
    'text' ('' escape), NULL, TRUE, FALSE, ? parameters
-   (unbound = NULL).  WHERE is one or two comparison
-   conditions joined by AND or OR (same or different
-   columns; AND and OR never mix, no parentheses), op one
-   of = != <> < <= > >=.  Comparison follows the
+   (unbound = NULL).  WHERE is one or two conditions
+   joined by AND or OR (same or different columns; AND
+   and OR never mix, no parentheses): a comparison
+   col op v with op one of = != <> < <= > >=, or
+   col IS NULL / col IS NOT NULL (NULL and NaN both count
+   as null there, so IS NULL hits a NaN cell and
+   IS NOT NULL misses it; IS TRUE/FALSE, IS with a value,
+   and ? IS NULL are SQLITE_ERROR).  Comparison follows the
    SQLite type order numeric (int/real, compared
    numerically) < text < blob, text/blob bytewise within
    their own class; NULL or NaN on either side makes that
@@ -469,10 +473,15 @@ type sqlite_value = Sq_lit of sqlite_cell | Sq_param of int
 
 type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
 
-(* 0, 1, or 2 comparison conditions; the bool is true when
-   two conditions are joined by OR instead of AND. *)
-type sqlite_where =
-  bool * (string * sqlite_op * sqlite_value) list
+(* One WHERE condition: a comparison, or IS [NOT] NULL
+   (the bool is true for IS NULL, false for IS NOT NULL). *)
+type sqlite_cond =
+  | Sq_cond_cmp of string * sqlite_op * sqlite_value
+  | Sq_cond_null of string * bool
+
+(* 0, 1, or 2 conditions; the bool is true when two
+   conditions are joined by OR instead of AND. *)
+type sqlite_where = bool * sqlite_cond list
 
 (* ORDER BY: (column, descending).  LIMIT/OFFSET values are
    non-negative integer literals or ? parameters. *)
@@ -640,9 +649,15 @@ let sq_parse (sql : string) : sqlite_parsed =
   let opt_where () =
     let cond () =
       let col = name () in
-      let op = where_op () in
-      let v = value () in
-      (col, op, v)
+      if accept_kw "IS" then begin
+        let is_null = not (accept_kw "NOT") in
+        expect_kw "NULL";
+        Sq_cond_null (col, is_null)
+      end else begin
+        let op = where_op () in
+        let v = value () in
+        Sq_cond_cmp (col, op, v)
+      end
     in
     if accept_kw "WHERE" then begin
       let first = cond () in
@@ -919,18 +934,34 @@ let sq_op_matches op cmp =
   | Sq_ge, c -> c >= 0
   | _ -> false
 
+(* NULL and NaN both count as null for IS [NOT] NULL,
+   the same cells a comparison never matches. *)
+let sq_cell_is_null = function
+  | Sq_null -> true
+  | Sq_real x -> x <> x
+  | Sq_int _ | Sq_text _ | Sq_blob _ -> false
+
 let sq_where_matches t binds (is_or, conds) row =
-  let one (col, op, v) =
-    let i = Option.get (sq_col_index t col) in
-    match sq_cell_cmp (List.nth row i) (sq_resolve binds v) with
-    | None -> false
-    | Some cmp -> sq_op_matches op cmp
+  let one = function
+    | Sq_cond_cmp (col, op, v) ->
+        let i = Option.get (sq_col_index t col) in
+        (match sq_cell_cmp (List.nth row i) (sq_resolve binds v) with
+         | None -> false
+         | Some cmp -> sq_op_matches op cmp)
+    | Sq_cond_null (col, is_null) ->
+        let i = Option.get (sq_col_index t col) in
+        sq_cell_is_null (List.nth row i) = is_null
   in
   if is_or then List.exists one conds else List.for_all one conds
 
 let sq_validate_where t (_, conds) =
   List.iter
-    (fun (c, _, _) ->
+    (fun cond ->
+       let c =
+         match cond with
+         | Sq_cond_cmp (c, _, _) -> c
+         | Sq_cond_null (c, _) -> c
+       in
        if sq_col_index t c = None then raise (Sq_error 1))
     conds
 

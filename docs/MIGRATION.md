@@ -171,6 +171,14 @@ text/blob 字节等值且跨类不等；WHERE 后过滤再去重，
 无项）、未知列均 prepare/query 报错 1；DISTINCT 的
 ORDER BY 须指结果列（* 含全列），否则报错 1。
 query_json/step_json 产去重真行，exec 校验后丢弃行）、
+sqlite WHERE IS NULL / IS NOT NULL（单元 16，interp 与 ASM
+同语义：col IS NULL、col IS NOT NULL 作 WHERE 条件，单条件
+及 AND/OR 两条件组合（另一侧可为普通比较或另一 IS 条件），
+SELECT/UPDATE/DELETE 全支持。NULL 与 NaN 均算 null：IS NULL
+命中 NaN 格、IS NOT NULL 不命中，与比较永不命中同一口径。
+IS TRUE/FALSE、IS 与值比较、? IS NULL、ISNULL 连写、未知列
+均 prepare/query/exec 报错 1 且 out 槽清零；参数不参与
+IS NULL，另一侧 ? 参数按书写顺序绑定）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
