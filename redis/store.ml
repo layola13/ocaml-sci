@@ -1,3 +1,6 @@
+let hashes:(string,(string,string)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
+let lists:(string,string list ref)Hashtbl.t=Hashtbl.create 64
+let sets:(string,(string,unit)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
 let exec args = match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
@@ -9,5 +12,13 @@ let exec args = match List.map String.uppercase_ascii args, args with
  | "INCR"::_, _::k::_ ->
    let cur = match Hashtbl.find_opt tbl k with None->0L | Some v->(try Int64.of_string v with _->0L) in
    let nv = Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv
+ | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else "none")
+ | "HSET"::_, _::k::f::v::_ -> let h=match Hashtbl.find_opt hashes k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace hashes k h;h in let isnew=not(Hashtbl.mem h f) in Hashtbl.replace h f v; Resp.Int (if isnew then 1L else 0L)
+ | "HGET"::_, _::k::f::_ -> Resp.Bulk (match Hashtbl.find_opt hashes k with Some h->Hashtbl.find_opt h f|None->None)
+ | "LPUSH"::_, _::k::vs -> let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=List.rev vs @ !r; Resp.Int (Int64.of_int (List.length !r))
+ | "RPUSH"::_, _::k::vs -> let r=match Hashtbl.find_opt lists k with Some r->r|None->let r=ref[] in Hashtbl.replace lists k r;r in r:=!r@vs; Resp.Int (Int64.of_int (List.length !r))
+ | "LLEN"::_, _::k::_ -> Resp.Int (Int64.of_int (match Hashtbl.find_opt lists k with Some r->List.length !r|None->0))
+ | "SADD"::_, _::k::vs -> let h=match Hashtbl.find_opt sets k with Some h->h|None->let h=Hashtbl.create 16 in Hashtbl.replace sets k h;h in Resp.Int (Int64.of_int (List.fold_left (fun a v->if Hashtbl.mem h v then a else (Hashtbl.replace h v ();a+1)) 0 vs))
+ | "SISMEMBER"::_, _::k::v::_ -> Resp.Int (match Hashtbl.find_opt sets k with Some h->if Hashtbl.mem h v then 1L else 0L|None->0L)
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
