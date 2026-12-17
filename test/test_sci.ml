@@ -70320,6 +70320,1360 @@ L_E:
     fh = ? fr
     return fh
 |}) 1 "";
+  (* fs whole-family segment two (IO backbone, inventory
+     cut 2/3 metadata+dir): 62 names core-mirrored, meta/
+     entries handles from shared sa_fs_alloc base 1000000,
+     json buffers from shared sa_fmt table.  Differential vs
+     interpreter in a clean directory: core_fs_meta (98
+     checks), core_fs_dir (85), fallible status exits 3/6.
+     Probe files sa_c_fs2_*.txt land in the suite cwd and are
+     reset by write_file each run; sa_c_fs2_missing_xyz.txt
+     is never created; "." entries are checked by invariant
+     (count bounds, kind set, first-entry agreement), not by
+     name or order. *)
+  run_case "core_fs_meta" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PM = utf8:"sa_c_fs2_m.txt"
+@const PN = utf8:"sa_c_fs2_n.txt"
+@const PMISS = utf8:"sa_c_fs2_missing_xyz.txt"
+@const PDIR = utf8:"."
+@const PEMPTY = utf8:""
+@const PNUL = hex:\x73\x61\x5f\x63\x5f\x66\x73\x32\x5f\x6d\x2e\x74\x78\x74\x00\x78
+@const DATA = utf8:"hello-meta"
+@const XX = utf8:"x"
+@const ND_CREATED = utf8:"\"createdAtMs\":"
+@const ND_ISF = utf8:"\"isFile\":true"
+@const ND_ISD = utf8:"\"isDirectory\":false"
+@const ND_SIZE = utf8:"\"size\":10"
+@const ND_RDEV = utf8:"\"rdev\":0"
+@const ND_MODE = utf8:"\"mode\":"
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i32
+@extern sa_fs_metadata(p: ptr, plen: u64) -> i64
+@extern sa_fs_metadata_json(p: ptr, plen: u64) -> i64
+@extern sa_fs_metadata_is_file(h: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> i64
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_is_block_device(h: u64) -> i64
+@extern sa_fs_metadata_is_char_device(h: u64) -> i64
+@extern sa_fs_metadata_is_fifo(h: u64) -> i64
+@extern sa_fs_metadata_is_socket(h: u64) -> i64
+@extern sa_fs_metadata_len(h: u64) -> i64
+@extern sa_fs_metadata_st_size(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_st_mode(h: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_st_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_st_gid(h: u64) -> i64
+@extern sa_fs_metadata_ino(h: u64) -> i64
+@extern sa_fs_metadata_st_ino(h: u64) -> i64
+@extern sa_fs_metadata_dev(h: u64) -> i64
+@extern sa_fs_metadata_st_dev(h: u64) -> i64
+@extern sa_fs_metadata_nlink(h: u64) -> i64
+@extern sa_fs_metadata_st_nlink(h: u64) -> i64
+@extern sa_fs_metadata_rdev(h: u64) -> i64
+@extern sa_fs_metadata_st_rdev(h: u64) -> i64
+@extern sa_fs_metadata_blksize(h: u64) -> i64
+@extern sa_fs_metadata_st_blksize(h: u64) -> i64
+@extern sa_fs_metadata_blocks(h: u64) -> i64
+@extern sa_fs_metadata_st_blocks(h: u64) -> i64
+@extern sa_fs_metadata_modified_ms(h: u64) -> i64
+@extern sa_fs_metadata_created_ms(h: u64) -> i64
+@extern sa_fs_metadata_accessed_ms(h: u64) -> i64
+@extern sa_fs_metadata_changed_ms(h: u64) -> i64
+@extern sa_fs_metadata_st_atime(h: u64) -> i64
+@extern sa_fs_metadata_st_atime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i32
+@extern sa_std_fs_metadata(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_metadata_json(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_metadata_free(h: u64) -> i32
+@extern sa_fs_dir_buffer_data(h: u64) -> ptr
+@extern sa_fs_dir_buffer_len(h: u64) -> i64
+@extern sa_fs_dir_buffer_free(h: u64) -> i32
+@extern sa_fs_read_buffer_data(h: u64) -> ptr
+@extern sa_fs_read_buffer_len(h: u64) -> i64
+@extern sa_fs_read_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sameptr(a: ptr, b: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 16
+    store slot+0, a as ptr
+    store slot+8, b as ptr
+    va = load slot+0 as u64
+    vb = load slot+8 as u64
+    !slot
+    c = eq va, vb
+    !va
+    !vb
+    !a
+    !b
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@contains(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    t = add i, m
+    c = sle t, n
+    !t
+    br c -> L_B, L_NO
+L_B:
+    !c
+    j = 0
+    jmp L_IH
+L_IH:
+    c2 = slt j, m
+    br c2 -> L_IB, L_YES
+L_IB:
+    !c2
+    a1 = add i, j
+    pa = add p, a1
+    va = load pa+0 as u8
+    qb = add q, j
+    vb = load qb+0 as u8
+    e = eq va, vb
+    !va
+    !vb
+    !pa
+    !qb
+    !a1
+    br e -> L_IN, L_NEXT
+L_IN:
+    !e
+    j = add j, 1
+    jmp L_IH
+L_NEXT:
+    !e
+    !j
+    i = add i, 1
+    jmp L_H
+L_YES:
+    !c2
+    !j
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+L_NO:
+    !c
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+@kindok(k: i64) -> i64:
+L_ENTRY:
+    c = eq k, 1
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq k, 2
+    br c -> L_Y, L_3
+L_3:
+    !c
+    c = eq k, 3
+    br c -> L_Y, L_4
+L_4:
+    !c
+    c = eq k, 255
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !k
+    return 1
+L_N:
+    !c
+    !k
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_fs_write_file(&PM, 14, &DATA, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_write_file(&PN, 14, &XX, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_fs_metadata(&PM, 14)
+    c = call @chk(h, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_is_file(h)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_is_directory(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_is_symlink(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_is_block_device(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_is_char_device(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_is_fifo(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_is_socket(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_len(h)
+    c = call @chk(r, 10)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_st_size(h)
+    c = call @chk(r, 10)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_rdev(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_st_rdev(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_mode(h)
+    r = add v, 0
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    r = add v, 0
+    c = call @chkle(r, 511)
+    cnt = add cnt, c
+    !c
+    w = call @sa_fs_metadata_st_mode(h)
+    c = call @chk(w, v)
+    cnt = add cnt, c
+    !c
+    !v
+    !w
+    v = call @sa_fs_metadata_uid(h)
+    r = add v, 0
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    w = call @sa_fs_metadata_st_uid(h)
+    c = call @chk(w, v)
+    cnt = add cnt, c
+    !c
+    !v
+    !w
+    v = call @sa_fs_metadata_gid(h)
+    r = add v, 0
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    w = call @sa_fs_metadata_st_gid(h)
+    c = call @chk(w, v)
+    cnt = add cnt, c
+    !c
+    !v
+    !w
+    v = call @sa_fs_metadata_ino(h)
+    r = add v, 0
+    c = call @chkge(r, 1)
+    cnt = add cnt, c
+    !c
+    w = call @sa_fs_metadata_st_ino(h)
+    c = call @chk(w, v)
+    cnt = add cnt, c
+    !c
+    !v
+    !w
+    v = call @sa_fs_metadata_dev(h)
+    r = add v, 0
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    w = call @sa_fs_metadata_st_dev(h)
+    c = call @chk(w, v)
+    cnt = add cnt, c
+    !c
+    !v
+    !w
+    v = call @sa_fs_metadata_nlink(h)
+    r = add v, 0
+    c = call @chkge(r, 1)
+    cnt = add cnt, c
+    !c
+    w = call @sa_fs_metadata_st_nlink(h)
+    c = call @chk(w, v)
+    cnt = add cnt, c
+    !c
+    !v
+    !w
+    v = call @sa_fs_metadata_blksize(h)
+    r = add v, 0
+    c = call @chkge(r, 1)
+    cnt = add cnt, c
+    !c
+    w = call @sa_fs_metadata_st_blksize(h)
+    c = call @chk(w, v)
+    cnt = add cnt, c
+    !c
+    !v
+    !w
+    v = call @sa_fs_metadata_blocks(h)
+    r = add v, 0
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    w = call @sa_fs_metadata_st_blocks(h)
+    c = call @chk(w, v)
+    cnt = add cnt, c
+    !c
+    !v
+    !w
+    v = call @sa_fs_metadata_modified_ms(h)
+    r = add v, 0
+    c = call @chkge(r, 1577836800000)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_metadata_created_ms(h)
+    r = add v, 0
+    c = call @chkge(r, 1577836800000)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_metadata_accessed_ms(h)
+    r = add v, 0
+    c = call @chkge(r, 1577836800000)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_metadata_changed_ms(h)
+    r = add v, 0
+    c = call @chkge(r, 1577836800000)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_metadata_created_ms(h)
+    w = call @sa_fs_metadata_changed_ms(h)
+    c = call @chk(w, v)
+    cnt = add cnt, c
+    !c
+    !v
+    !w
+    v = call @sa_fs_metadata_modified_ms(h)
+    w = call @sa_fs_metadata_st_mtime(h)
+    r = add w, 0
+    c = call @chkge(r, 1577836800)
+    cnt = add cnt, c
+    !c
+    q = div v, 1000
+    d = sub q, w
+    r = add d, 0
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    r = add d, 0
+    c = call @chkle(r, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !w
+    !q
+    !d
+    v = call @sa_fs_metadata_st_atime(h)
+    r = add v, 0
+    c = call @chkge(r, 1577836800)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_metadata_st_ctime(h)
+    r = add v, 0
+    c = call @chkge(r, 1577836800)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_metadata_st_atime_nsec(h)
+    r = add v, 0
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    r = add v, 0
+    c = call @chkle(r, 999999999)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_metadata_st_mtime_nsec(h)
+    r = add v, 0
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    r = add v, 0
+    c = call @chkle(r, 999999999)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_metadata_st_ctime_nsec(h)
+    r = add v, 0
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    r = add v, 0
+    c = call @chkle(r, 999999999)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_fs_metadata_is_file(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_len(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_mode(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_modified_ms(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_st_atime_nsec(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_ino(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    hdir = call @sa_fs_metadata(&PDIR, 1)
+    c = call @chk(hdir, 1000001)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_is_directory(hdir)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_is_file(hdir)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_len(hdir)
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata(&PMISS, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata(&PEMPTY, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata(&PNUL, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata(zp, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    jh = call @sa_fs_metadata_json(&PM, 14)
+    c = call @chk(jh, 1)
+    cnt = add cnt, c
+    !c
+    jl = call @sa_fs_dir_buffer_len(jh)
+    r = add jl, 0
+    c = call @chkge(r, 120)
+    cnt = add cnt, c
+    !c
+    jp = call @sa_fs_dir_buffer_data(jh)
+    c = call @chkp(jp, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @contains(jp, jl, &ND_CREATED, 14)
+    cnt = add cnt, c
+    !c
+    c = call @contains(jp, jl, &ND_ISF, 13)
+    cnt = add cnt, c
+    !c
+    c = call @contains(jp, jl, &ND_ISD, 19)
+    cnt = add cnt, c
+    !c
+    c = call @contains(jp, jl, &ND_SIZE, 9)
+    cnt = add cnt, c
+    !c
+    c = call @contains(jp, jl, &ND_RDEV, 8)
+    cnt = add cnt, c
+    !c
+    c = call @contains(jp, jl, &ND_MODE, 7)
+    cnt = add cnt, c
+    !c
+    idx = sub jl, 1
+    c = call @chkp(jp, idx, 125)
+    cnt = add cnt, c
+    !c
+    !idx
+    rl = call @sa_fs_read_buffer_len(jh)
+    c = call @chk(rl, jl)
+    cnt = add cnt, c
+    !c
+    !rl
+    rp = call @sa_fs_read_buffer_data(jh)
+    c = call @sameptr(rp, jp)
+    cnt = add cnt, c
+    !c
+    !rp
+    !jp
+    r = call @sa_fs_dir_buffer_free(jh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_buffer_len(jh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    jp = call @sa_fs_dir_buffer_data(jh)
+    c = call @isnull(jp)
+    cnt = add cnt, c
+    !c
+    !jp
+    !jl
+    !jh
+    r = call @sa_fs_metadata_json(&PMISS, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as u64
+    r = call @sa_std_fs_metadata(&PM, 14, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    sh = load slot+0 as i64
+    c = call @chk(sh, 1000002)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_len(sh)
+    c = call @chk(r, 10)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_fs_metadata_free(sh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_len(sh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_free(sh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !sh
+    store slot+0, 777 as u64
+    r = call @sa_std_fs_metadata(&PMISS, 24, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_json(&PM, 14, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    sjh = load slot+0 as i64
+    c = call @chk(sjh, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_buffer_len(sjh)
+    c = call @chkge(r, 120)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_read_buffer_free(sjh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_buffer_len(sjh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !sjh
+    store slot+0, 777 as u64
+    r = call @sa_std_fs_metadata_json(&PMISS, 24, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_fs_metadata_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_is_file(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_free(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_fs_metadata_free(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_metadata_free(hdir)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    !hdir
+    !slot
+    !neg
+    !zp
+    ok = eq cnt, 98
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_fs_dir" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PM = utf8:"sa_c_fs2_m.txt"
+@const PN = utf8:"sa_c_fs2_n.txt"
+@const PMISS = utf8:"sa_c_fs2_missing_xyz.txt"
+@const PDIR = utf8:"."
+@const DATA = utf8:"hello-meta"
+@const XX = utf8:"x"
+@const ND_ENTRIES = utf8:"\"entries\":["
+@const ND_ISDIR = utf8:"\"isDirectory\":"
+@const ND_ISFILE = utf8:"\"isFile\":"
+@const ND_NAME = utf8:"\"name\":\""
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i32
+@extern sa_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64) -> i64
+@extern sa_fs_read_dir_json(p: ptr, plen: u64, maxe: u64) -> i64
+@extern sa_fs_dir_entries_len(h: u64) -> i64
+@extern sa_fs_dir_entries_entry(h: u64, idx: u64, out_p: ptr, out_len: ptr, out_kind: ptr) -> i32
+@extern sa_fs_dir_entries_free(h: u64) -> i32
+@extern sa_fs_dir_entries_bulk(h: u64, out: ptr, cap: u64) -> i64
+@extern sa_fs_dir_entry_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_file_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_file_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_kind(h: u64) -> i64
+@extern sa_fs_dir_entry_ino(h: u64) -> i64
+@extern sa_fs_dir_entry_free(h: u64) -> i32
+@extern sa_fs_dir_buffer_data(h: u64) -> ptr
+@extern sa_fs_dir_buffer_len(h: u64) -> i64
+@extern sa_fs_dir_buffer_free(h: u64) -> i32
+@extern sa_std_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64, out: ptr) -> i32
+@extern sa_std_fs_read_dir_json(p: ptr, plen: u64, maxe: u64, out: ptr) -> i32
+@extern sa_std_fs_dir_entries_get(h: u64, idx: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sameptr(a: ptr, b: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 16
+    store slot+0, a as ptr
+    store slot+8, b as ptr
+    va = load slot+0 as u64
+    vb = load slot+8 as u64
+    !slot
+    c = eq va, vb
+    !va
+    !vb
+    !a
+    !b
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@contains(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    t = add i, m
+    c = sle t, n
+    !t
+    br c -> L_B, L_NO
+L_B:
+    !c
+    j = 0
+    jmp L_IH
+L_IH:
+    c2 = slt j, m
+    br c2 -> L_IB, L_YES
+L_IB:
+    !c2
+    a1 = add i, j
+    pa = add p, a1
+    va = load pa+0 as u8
+    qb = add q, j
+    vb = load qb+0 as u8
+    e = eq va, vb
+    !va
+    !vb
+    !pa
+    !qb
+    !a1
+    br e -> L_IN, L_NEXT
+L_IN:
+    !e
+    j = add j, 1
+    jmp L_IH
+L_NEXT:
+    !e
+    !j
+    i = add i, 1
+    jmp L_H
+L_YES:
+    !c2
+    !j
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+L_NO:
+    !c
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+@kindok(k: i64) -> i64:
+L_ENTRY:
+    c = eq k, 1
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq k, 2
+    br c -> L_Y, L_3
+L_3:
+    !c
+    c = eq k, 3
+    br c -> L_Y, L_4
+L_4:
+    !c
+    c = eq k, 255
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !k
+    return 1
+L_N:
+    !c
+    !k
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    arr = alloc 64
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_fs_write_file(&PM, 14, &DATA, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_write_file(&PN, 14, &XX, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    eh = call @sa_fs_read_dir_entries(&PDIR, 1, 100)
+    c = call @chk(eh, 1000000)
+    cnt = add cnt, c
+    !c
+    el = call @sa_fs_dir_entries_len(eh)
+    r = add el, 0
+    c = call @chkge(r, 2)
+    cnt = add cnt, c
+    !c
+    r = add el, 0
+    c = call @chkle(r, 100)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_entry(eh, 0, slot, slot2, slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    np = load slot+0 as ptr
+    nl = load slot2+0 as i64
+    kd = load slot3+0 as i32
+    r = add nl, 0
+    c = call @chkge(r, 1)
+    cnt = add cnt, c
+    !c
+    c = call @kindok(kd)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_dir_entry_name_ptr(eh)
+    c = call @sameptr(fp, np)
+    cnt = add cnt, c
+    !c
+    !fp
+    fp = call @sa_fs_dir_entry_file_name_ptr(eh)
+    c = call @sameptr(fp, np)
+    cnt = add cnt, c
+    !c
+    !fp
+    !np
+    w = call @sa_fs_dir_entry_name_len(eh)
+    c = call @chk(w, nl)
+    cnt = add cnt, c
+    !c
+    !w
+    w = call @sa_fs_dir_entry_file_name_len(eh)
+    c = call @chk(w, nl)
+    cnt = add cnt, c
+    !c
+    !w
+    w = call @sa_fs_dir_entry_kind(eh)
+    c = call @chk(w, kd)
+    cnt = add cnt, c
+    !c
+    !w
+    !nl
+    !kd
+    r = call @sa_fs_dir_entry_ino(eh)
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_entry(eh, el, slot, slot2, slot3)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_entry(eh, neg, slot, slot2, slot3)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_entry(999, 0, slot, slot2, slot3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_len(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    bn = call @sa_fs_dir_entries_bulk(eh, arr, 3)
+    r = add bn, 0
+    c = call @chkge(r, 2)
+    cnt = add cnt, c
+    !c
+    r = add bn, 0
+    c = call @chkle(r, 3)
+    cnt = add cnt, c
+    !c
+    rec = load arr+0 as ptr
+    sp = load rec+0 as ptr
+    isd = load rec+8 as i64
+    kd = load rec+16 as i64
+    c = call @kindok(kd)
+    cnt = add cnt, c
+    !c
+    w = eq kd, 2
+    c = call @chk(isd, w)
+    cnt = add cnt, c
+    !c
+    !w
+    !isd
+    !kd
+    np = load sp+0 as ptr
+    nl = load sp+8 as i64
+    r = add nl, 0
+    c = call @chkge(r, 1)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_dir_entry_name_ptr(eh)
+    c = call @sameptr(fp, np)
+    cnt = add cnt, c
+    !c
+    !fp
+    !np
+    !nl
+    !sp
+    !rec
+    !bn
+    r = call @sa_fs_dir_entries_bulk(eh, arr, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_bulk(eh, arr, neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_bulk(eh, zp, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_bulk(999, arr, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !el
+    e1 = call @sa_fs_read_dir_entries(&PDIR, 1, 1)
+    c = call @chk(e1, 1000001)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_len(e1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_entry(e1, 1, slot, slot2, slot3)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    e0 = call @sa_fs_read_dir_entries(&PDIR, 1, 0)
+    c = call @chk(e0, 1000002)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_len(e0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_entry(e0, 0, slot, slot2, slot3)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_dir_entry_name_ptr(e0)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    !fp
+    r = call @sa_fs_dir_entry_name_len(e0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entry_kind(e0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entry_ino(e0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    en = call @sa_fs_read_dir_entries(&PDIR, 1, neg)
+    c = call @chk(en, 1000003)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_len(en)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_read_dir_entries(&PMISS, 24, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_read_dir_entries(&PM, 14, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_free(eh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_len(eh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entry_free(e1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_len(e1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_free(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entry_free(999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !eh
+    !e1
+    !e0
+    !en
+    jh = call @sa_fs_read_dir_json(&PDIR, 1, 100)
+    c = call @chk(jh, 1)
+    cnt = add cnt, c
+    !c
+    jl = call @sa_fs_dir_buffer_len(jh)
+    r = add jl, 0
+    c = call @chkge(r, 30)
+    cnt = add cnt, c
+    !c
+    jp = call @sa_fs_dir_buffer_data(jh)
+    c = call @chkp(jp, 0, 123)
+    cnt = add cnt, c
+    !c
+    c = call @contains(jp, jl, &ND_ENTRIES, 11)
+    cnt = add cnt, c
+    !c
+    c = call @contains(jp, jl, &ND_NAME, 8)
+    cnt = add cnt, c
+    !c
+    c = call @contains(jp, jl, &ND_ISDIR, 14)
+    cnt = add cnt, c
+    !c
+    c = call @contains(jp, jl, &ND_ISFILE, 9)
+    cnt = add cnt, c
+    !c
+    idx = sub jl, 1
+    c = call @chkp(jp, idx, 125)
+    cnt = add cnt, c
+    !c
+    !idx
+    !jp
+    r = call @sa_fs_dir_buffer_free(jh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_buffer_len(jh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !jl
+    !jh
+    r = call @sa_fs_read_dir_json(&PMISS, 24, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as u64
+    r = call @sa_std_fs_read_dir_entries(&PDIR, 1, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    seh = load slot+0 as i64
+    c = call @chk(seh, 1000004)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_len(seh)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 777 as u64
+    r = call @sa_std_fs_dir_entries_get(seh, 0, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    gh = load slot2+0 as i64
+    c = call @chk(gh, 1000005)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entries_len(gh)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_dir_entry_name_len(gh)
+    c = call @chkge(r, 1)
+    cnt = add cnt, c
+    !c
+    kd = call @sa_fs_dir_entry_kind(gh)
+    c = call @kindok(kd)
+    cnt = add cnt, c
+    !c
+    !kd
+    r = call @sa_fs_dir_entry_ino(gh)
+    c = call @chkge(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot2+0, 777 as u64
+    r = call @sa_std_fs_dir_entries_get(seh, 99, slot2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_dir_entries_get(999, 0, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    !gh
+    !seh
+    store slot+0, 777 as u64
+    r = call @sa_std_fs_read_dir_entries(&PMISS, 24, 10, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as u64
+    r = call @sa_std_fs_read_dir_entries(&PM, 14, 10, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_read_dir_json(&PDIR, 1, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    sjh = load slot+0 as i64
+    c = call @chk(sjh, 2)
+    cnt = add cnt, c
+    !c
+    jl = call @sa_fs_dir_buffer_len(sjh)
+    r = add jl, 0
+    c = call @chkge(r, 30)
+    cnt = add cnt, c
+    !c
+    jp = call @sa_fs_dir_buffer_data(sjh)
+    c = call @contains(jp, jl, &ND_ENTRIES, 11)
+    cnt = add cnt, c
+    !c
+    !jp
+    !jl
+    r = call @sa_fs_dir_buffer_free(sjh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !sjh
+    store slot+0, 777 as u64
+    r = call @sa_std_fs_read_dir_json(&PMISS, 24, 10, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 777 as u64
+    r = call @sa_std_fs_read_dir_json(&PM, 14, 10, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot
+    !slot2
+    !slot3
+    !arr
+    !neg
+    !zp
+    ok = eq cnt, 85
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_fs_meta_fallible" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PMISS = utf8:"sa_c_fs2_missing_xyz.txt"
+@extern sa_fs_metadata(p: ptr, plen: u64) -> u64!
+@main() -> i32!:
+L_E:
+    fr = call @sa_fs_metadata(&PMISS, 24)
+    fh = ? fr
+    return fh
+|}) 3 "";
+  run_case "core_fs_dir_fallible" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PM = utf8:"sa_c_fs2_m.txt"
+@const DATA = utf8:"hello-meta"
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i32
+@extern sa_fs_read_dir_json(p: ptr, plen: u64, maxe: u64) -> u64!
+@main() -> i32!:
+L_E:
+    r = call @sa_fs_write_file(&PM, 14, &DATA, 10)
+    !r
+    fr = call @sa_fs_read_dir_json(&PM, 14, 10)
+    fh = ? fr
+    return fh
+|}) 6 "";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
