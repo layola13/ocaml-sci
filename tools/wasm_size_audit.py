@@ -71,9 +71,13 @@ def decode_body(data, i, end, info, finfo=None):
     per-function local reference sets (unit 28a)."""
     ops = info["opcodes"]
     prev = []  # last (op, operand) pairs, newest last
+    depth = 0
+    dead_depth = None  # unit 31a: bytes after unconditional terminator
     while i < end:
+        instr_start = i
         op = data[i]
         i += 1
+
         ops[op] = ops.get(op, 0) + 1
         operand = None
         if op in (0x02, 0x03, 0x04):  # block/loop/if + blocktype
@@ -146,6 +150,27 @@ def decode_body(data, i, end, info, finfo=None):
         else:
             info["decode_fail"] += 1
             return
+        if dead_depth is not None:
+            if op in (0x02, 0x03, 0x04):
+                depth += 1
+                info["dead_bytes"] += i - instr_start
+                info["dead_instrs"] += 1
+            elif op == 0x0b and depth == dead_depth:
+                dead_depth = None
+                depth -= 1
+            elif op == 0x05 and depth == dead_depth:
+                dead_depth = None
+            else:
+                if op == 0x0b:
+                    depth -= 1
+                info["dead_bytes"] += i - instr_start
+                info["dead_instrs"] += 1
+        elif op in (0x02, 0x03, 0x04):
+            depth += 1
+        elif op == 0x0b:
+            depth -= 1
+        elif op in (0x00, 0x0c, 0x0e, 0x0f):
+            dead_depth = depth
         # peephole pattern census (adjacent instructions only)
         if prev:
             pop, pval = prev[-1]
@@ -180,6 +205,23 @@ def decode_body(data, i, end, info, finfo=None):
                 info["pat_extend_eqz"] += 1  # -> i32.eqz saves 1B
             if pop == 0x50 and op == 0xad:
                 info["pat_eqz_extend"] += 1
+            # unit 31a patterns
+            if op == 0x1a and pop in (0x41, 0x42, 0x20, 0x23):
+                info["pat_pure_drop"] += 1  # const/get;drop deletable
+            if pop == 0x42 and pval == 0 and op in (0x7c, 0x7d, 0x84, 0x85):
+                info["pat_identity"] += 1  # x+0 x-0 x|0 x^0
+            if pop == 0x42 and pval == 1 and op == 0x7e:
+                info["pat_identity"] += 1  # x*1
+            if pop == 0x42 and pval == -1 and op == 0x83:
+                info["pat_identity"] += 1  # x&-1
+            if pop == 0x42 and pval == 0 and op in (0x86, 0x87, 0x88):
+                info["pat_identity"] += 1  # shift by 0
+            if pop == 0x42 and op == 0x42:
+                info["pat_const_const"] += 1
+            if pop == 0x20 and op == 0x20:
+                info["pat_get_get"] += 1
+            if pop in (0x20, 0x22) and op == 0x10:
+                info["pat_get_call"] += 1
         if len(prev) >= 3:
             (o1, v1), (o2, _v2), (o3, _v3) = prev[-3], prev[-2], prev[-1]
             if o1 == 0x20 and o2 == 0x42 and o3 == 0x7c and op == 0x21 \
@@ -219,6 +261,10 @@ def parse(data):
             "local_ops_wide": 0, "const_vals": {},
             "i64const_big": 0, "i64const_big_bytes": 0,
             "unused_locals": 0, "setonly_locals": 0,
+            "dead_bytes": 0, "dead_instrs": 0, "pat_pure_drop": 0,
+            "pat_identity": 0, "pat_const_const": 0,
+            "pat_get_get": 0, "pat_get_call": 0,
+            "body_hashes": [], "data_payloads": [],
             "setonly_sets": 0, "body_sizes": []}
     while i < len(data):
         sid = data[i]
@@ -327,6 +373,8 @@ def parse(data):
                 info["locals_grouped"] += uleb_len(len(grouped)) + sum(
                     uleb_len(c) + 1 for c, _ in grouped)
                 info["code_bodies"] += body_size
+                info["body_hashes"].append(
+                    data[body_start:body_start + body_size])
                 info["body_sizes"].append(body_size)
                 finfo = {"gets": set(), "sets": set(), "tees": set(),
                          "set_ops": 0, "get_ops": 0, "set_counts": {}}
@@ -365,6 +413,7 @@ def parse(data):
                 ln, j = uleb(data, j)
                 segs.append((addr, ln, j - seg_start))
                 info["data_payload"] += ln
+                info["data_payloads"].append(data[j:j + ln])
                 info["data_overhead"] += j - seg_start
                 j += ln
             # merging adjacent segments: pay the zero gap, save the
@@ -533,6 +582,52 @@ def report(label, items):
     print("  top opcodes: " + ", ".join(
         f"{op:02x}={c}" for op, c in
         sorted(ops.items(), key=lambda kv: -kv[1])[:14]))
+    # unit 31a aggregates
+    for key in ("dead_bytes", "dead_instrs", "pat_pure_drop",
+                "pat_identity", "pat_const_const", "pat_get_get",
+                "pat_get_call"):
+        agg(key)
+    wrap = sum(r["opcodes"].get(0xa7, 0) for r in rows)
+    extu = sum(r["opcodes"].get(0xad, 0) for r in rows)
+    print(f"  i32.wrap_i64 {wrap} i64.extend_i32_u {extu}")
+    # duplicate defined bodies: extra copies replaced by a wrapper
+    # (locals decl 1B + param gets 2B each + call 2B + end 1B + size 1B)
+    dup_extra = dup_saving = dup_groups = 0
+    for r in rows:
+        seen = {}
+        for fi, body in enumerate(r["body_hashes"]):
+            if body in seen:
+                dup_extra += 1
+                ty_idx = r["func_types"][r["imports"] + fi] \
+                    if r["imports"] + fi < len(r["func_types"]) else None
+                np_ = len(r["type_entries"][ty_idx][0]) \
+                    if ty_idx is not None and ty_idx < len(r["type_entries"]) else 0
+                dup_saving += max(0, len(body) + 1 - (5 + 2 * np_))
+            else:
+                seen[body] = fi
+        dup_groups += sum(1 for b in set(r["body_hashes"])
+                          if r["body_hashes"].count(b) > 1)
+    print(f"  dup bodies extra {dup_extra} groups {dup_groups} "
+          f"wrapper saving est {dup_saving}B")
+    # data suffix-overlap: greedy pool, payload substring or
+    # suffix-of-pool/prefix-of-payload overlap
+    overlap_save = 0
+    for r in rows:
+        pool = bytearray()
+        for p in sorted(r["data_payloads"], key=len, reverse=True):
+            if not p:
+                continue
+            if bytes(p) in bytes(pool):
+                overlap_save += len(p)
+                continue
+            best = 0
+            for k in range(min(len(p), len(pool)), 0, -1):
+                if bytes(pool[-k:]) == p[:k]:
+                    best = k
+                    break
+            overlap_save += best
+            pool += p[best:]
+    print(f"  data suffix-overlap saving est {overlap_save}B")
     for r in sorted(rows, key=lambda r: -r["total"])[:8]:
         print(f"  big {r['name']}: {r['total']}B gzip {r['gzip']} "
               f"code {r['secs'].get('code',0)} data {r['secs'].get('data',0)} "
