@@ -4403,5 +4403,160 @@ export function makeNetEnv(H) {
     sa_std_http2_client_request: h2ClientRequest(false),
     sa_std_http2_client_request_with_settings: h2ClientRequest(true),
   });
+  // ---- quic/http3 surface (unit 10d) ----
+  // Node has no QUIC stack, so the wasm host mirrors interp's
+  // missing-library path exactly: supported=0, capabilities JSON
+  // names the gap, constructors -1 (E_UNSUPPORTED) with out cleared,
+  // and every handle op takes the stub's bad-handle code (mostly
+  // -22; destroy/close of 0 is 0). Wrapper argument validation
+  // (null outs, string bounds, port range) follows lib/interp.ml.
+  const QUIC_CONSTANTS =
+    "{\"cc\":{\"RENO\":\"reno\",\"CUBIC\":\"cubic\",\"BBR\":\"bbr\"},\"DEFAULT_CIPHERS\":\"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256\",\"DEFAULT_GROUPS\":\"X25519:P-256:P-384:P-521\",\"ALPN_H3\":\"h3\",\"STREAM_DIRECTION_BIDIRECTIONAL\":0,\"STREAM_DIRECTION_UNIDIRECTIONAL\":1}";
+  const HTTP3_CONSTANTS =
+    "{\"ALPN_H3\":\"h3\",\"RFC_HTTP3\":9114,\"RFC_QPACK\":9204,\"RFC_HTTP_DATAGRAM\":9297,\"RFC_WEBSOCKETS_OVER_HTTP3\":9220}";
+  const quicJson = (text) => (out) => {
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    storeU64(out, BigInt(probeAlloc("quic", text)));
+    return 0n;
+  };
+  const quicStr = (a, i, li, max) => {
+    const len = a[li];
+    if (len < 0n || len > BigInt(max)) return null;
+    if (len === 0n) return "";
+    if (a[i] === 0n) return null;
+    return memBytes(a[i], len).toString("latin1");
+  };
+  Object.assign(env, {
+    sa_std_quic_supported(out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 0);
+      return 0n;
+    },
+    sa_std_http3_supported(out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 0);
+      return 0n;
+    },
+    sa_std_quic_capabilities_json: quicJson(
+      "{\"module\":\"quic\",\"supported\":false,\"ngtcp2\":false,"
+      + "\"nghttp3\":false,\"gnutls\":false,\"openssl\":false,"
+      + "\"alpn\":[\"h3\"],\"protocolMachine\":false,"
+      + "\"reason\":\"wasm host has no QUIC stack (node:quic unavailable)\"}"),
+    sa_std_quic_constants_json: quicJson(QUIC_CONSTANTS),
+    sa_std_http3_constants_json: quicJson(HTTP3_CONSTANTS),
+    sa_std_quic_buffer_data(h) {
+      const e = probeEntry("quic", h);
+      return e ? hostAlloc(e.buf) : 0n;
+    },
+    sa_std_quic_buffer_len(h) {
+      const e = probeEntry("quic", h);
+      return BigInt(e ? e.buf.length : 0);
+    },
+    sa_std_quic_buffer_free(h) {
+      if (h === 0n) return 0n;
+      if (!probeEntry("quic", h)) return -22n;
+      probeBuffers.delete(Number(h));
+      return 0n;
+    },
+    sa_std_quic_endpoint_create(out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      return -1n;
+    },
+    sa_std_http3_session_create(out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      return -1n;
+    },
+    sa_std_quic_endpoint_destroy: (h) => (h === 0n ? 0n : -22n),
+    sa_std_quic_conn_close: (h) => (h === 0n ? 0n : -22n),
+    sa_std_http3_session_destroy: (h) => (h === 0n ? 0n : -22n),
+    sa_std_quic_client_connect(...a) {
+      if (a[10] === 0n) return -22n;
+      storeU64(a[10], 0n);
+      const host = quicStr(a, 1, 2, 1048576);
+      const sni = quicStr(a, 4, 5, 1048576);
+      const ca = quicStr(a, 6, 7, 1048576);
+      const alpn = quicStr(a, 8, 9, 1048576);
+      if (host === null || sni === null || ca === null || alpn === null)
+        return -22n;
+      if (host === "" || a[3] <= 0n || a[3] > 65535n) return -22n;
+      return -1n;
+    },
+    sa_std_quic_server_listen(...a) {
+      const cert = quicStr(a, 2, 3, 1048576);
+      const key = quicStr(a, 4, 5, 1048576);
+      if (!cert || !key) return -22n;
+      if (a[1] <= 0n || a[1] > 65535n) return -22n;
+      return -22n; // bad endpoint handle (stub checks ep first)
+    },
+    sa_std_quic_server_poll: () => -22n,
+    sa_std_quic_conn_poll: () => -22n,
+    sa_std_quic_server_accept(ep, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      return -22n;
+    },
+    sa_std_quic_conn_handshake_completed(h, out) {
+      if (out === 0n) return -22n;
+      return -22n;
+    },
+    sa_std_quic_stream_open(h, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, BigInt.asUintN(64, -1n));
+      return -22n;
+    },
+    sa_std_quic_stream_write(...a) {
+      if (a[5] === 0n) return -22n;
+      storeU64(a[5], 0n);
+      if (a[3] < 0n || a[3] > 16777216n || a[2] === 0n) return -22n;
+      return -22n;
+    },
+    sa_std_quic_stream_read(...a) { return quicStreamRead(a); },
+    sa_std_http3_stream_read(...a) { return quicStreamRead(a); },
+    sa_std_http3_session_bind: () => -22n,
+    sa_std_http3_submit_request(...a) {
+      if (a[9] === 0n) return -22n;
+      storeU64(a[9], BigInt.asUintN(64, -1n));
+      const m = quicStr(a, 1, 2, 16777216);
+      const auth = quicStr(a, 3, 4, 16777216);
+      const path = quicStr(a, 5, 6, 16777216);
+      const body = quicStr(a, 7, 8, 16777216);
+      if (m === null || auth === null || path === null || body === null)
+        return -22n;
+      if (m === "" || auth === "" || path === "") return -22n;
+      return -22n;
+    },
+    sa_std_http3_server_next_request(h, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, BigInt.asUintN(64, -1n));
+      return -22n;
+    },
+    sa_std_http3_request_field(...a) {
+      if (a[6] === 0n) return -22n;
+      if (a[3] < 0n || a[3] > 1048576n
+          || (a[3] > 0n && a[2] === 0n)) return -22n;
+      if (a[5] < 0n) return -22n;
+      return -22n;
+    },
+    sa_std_http3_submit_response(...a) {
+      if (a[4] < 0n || a[4] > 16777216n
+          || (a[4] > 0n && a[3] === 0n)) return -22n;
+      return -22n;
+    },
+    sa_std_http3_response_status(h, sid, out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 0);
+      return -22n;
+    },
+  });
+  function quicStreamRead(a) {
+    if (a[4] === 0n) return -22n;
+    storeU64(a[4], 0n);
+    if (a[5] !== 0n) storeU32(a[5], 0);
+    if (a[3] < 0n) return -22n;
+    return -22n;
+  }
   return env;
 }
