@@ -238,6 +238,27 @@ L_ERR:
     return 0
 |}
 
+let http_host =
+  {|
+@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32
+@extern sa_http_server_new(&out_server: ptr) -> u32
+@extern sa_net_tcp_connect(&host: ptr, host_len: u64, port: u32) -> u64!
+@const HOST = utf8:"127.0.0.1"
+@main() -> i32:
+L_ENTRY:
+    slot = stack_alloc 8
+    st = call @sa_http_client_new(0, &slot)
+    ok = eq st, 0
+    !st
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+
 let () =
   let h = emit hello in
   check "wasm hello magic" (has_magic h);
@@ -273,5 +294,10 @@ let () =
   check "wasm borrow const emits const addr" (contains fb "\x42\x80\x08");
   check "wasm indirect f64 result type"
     (contains fb "\x60\x02\x7e\x7e\x01\x7c");
+  let hh = emit http_host in
+  check "wasm http host externs imported"
+    (contains hh "sa_http_client_new" && contains hh "sa_http_server_new"
+     && contains hh "sa_net_tcp_connect");
+  check "wasm http emit deterministic" (emit http_host = hh);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

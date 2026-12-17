@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { totalmem, availableParallelism, userInfo } from "node:os";
 import { gzipSync, gunzipSync, deflateSync, inflateSync,
          deflateRawSync, inflateRawSync } from "node:zlib";
+import { makeNetEnv } from "./wasm_net_host.mjs";
 
 const path = process.argv[2];
 let entry = "main";
@@ -88,10 +89,10 @@ const writeOut = (value, out, cap, lenPtr) => {
   if (buf.length) new Uint8Array(memory.buffer).set(buf, Number(out));
   return 0n;
 };
-const callEntry = (idx, arg) => {
+const callEntry = (idx, ...args) => {
   const fn = table?.get(Number(idx));
   if (typeof fn !== "function") return null;
-  return fn(arg);
+  return fn(...args);
 };
 const fmtHandle = (text) => {
   const h = nextHandle++;
@@ -105,8 +106,7 @@ const hostMalloc = (n) => {
   return p;
 };
 const modstate = new Map();
-const env = new Proxy(
-  {
+const envTarget = {
     sa_print_bytes(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
     sys_print(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
     sa_std_println(ptr, len) {
@@ -763,16 +763,27 @@ const env = new Proxy(
       return handles.delete(Number(h)) ? 0n : 2n;
     },
 
+};
+// net/http host surface (unit 7): real sockets via worker bridge,
+// interp semantics; see tools/wasm_net_host.mjs.
+Object.assign(envTarget, makeNetEnv({
+  memBytes, memStr, hostAlloc, storeU64, storeU32,
+  loadU64,
+  allocHandle: () => nextHandle++,
+  callEntry,
+  sleepMs,
+  dataView: () => new DataView(memory.buffer),
+  writeMem: (ptr, buf) => new Uint8Array(memory.buffer).set(buf, Number(ptr)),
+  stdoutWrite: (text) => process.stdout.write(text),
+}));
+const env = new Proxy(envTarget, {
+  get(target, name) {
+    if (name in target) return target[name];
+    return (...args) => {
+      throw new Error(`env.${String(name)} not provided by wasm_run host`);
+    };
   },
-  {
-    get(target, name) {
-      if (name in target) return target[name];
-      return (...args) => {
-        throw new Error(`env.${String(name)} not provided by wasm_run host`);
-      };
-    },
-  },
-);
+});
 const { instance } = await WebAssembly.instantiate(bytes, { env });
 memory = instance.exports.memory;
 heapGlobal = instance.exports.heap ?? null;

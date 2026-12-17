@@ -1,4 +1,4 @@
-# WASM 后端（xiaohuoche-wasm 分支，单元 1-6）
+# WASM 后端（xiaohuoche-wasm 分支，单元 1-7）
 
 `sa build-wasm prog.sa -o prog.wasm` 直接把 SA IR 发射为
 WebAssembly 二进制（wasm32 + bulk-memory），不经 LLVM/C/zig cc。
@@ -73,11 +73,23 @@ compress/multipart，interp stub 语义；table 恒发恒导出供宿主回调
 spawn/coop 入口）后通过 1927（99.2%），host 缺 0、trap 0；
 余 build_fail 8（2 native 响亮+6 预期拒绝）、oracle 超时 4
 （http 301/302）、mismatch 3（2 oracle 自身 panic、1 random 非确定）。
-详见 RESULT-WASM-UNIT5.md / RESULT-WASM-UNIT6.md。
+详见 RESULT-WASM-UNIT5.md / RESULT-WASM-UNIT6.md。单元 7 补
+net/http 宿主面（tools/wasm_net_host.mjs）：真 socket 在 worker
+线程，wasm 主线程 Atomics.wait 同步桥（1ms 轮询，waitAsync 在
+Node 24 worker 不唤醒）；http client/server（含 v2、async 同步
+模型、fetch_bytes、重试包装）、SSE（post/read/poll/turn）、
+websocket client/server（帧编解码、掩码、ping→pong）、
+net tcp/udp/addr parse-format，语义与错误码镜像 interp。
+301/302 对 node 对端 loopback 均 ok，examples/http_loopback_*
+wasm 对 wasm（http+ws+udp bind+addr）双 ok；普查复跑仍
+1927/1942（oracle 对 301/302 仍超时，无回归）。阻塞 op 上限
+默认 120s（WASM_NET_TIMEOUT_MS），interp 无限阻塞处宿主响亮
+失败。sa_std_net_* 大面、http2/3、netx 仍未提供（响亮抛错）。
+详见 RESULT-WASM-UNIT7.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 17 项
+./_build/default/test/test_wasm.exe          # 结构测试 19 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0

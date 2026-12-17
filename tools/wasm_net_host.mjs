@@ -1,0 +1,2259 @@
+// net/http host surface for tools/wasm_run.mjs (wasm unit 7).
+// Semantics mirror lib/interp.ml http/net dispatch (error codes,
+// header/body shapes, retry wrapper, websocket framing). Real
+// sockets live in a worker thread; the wasm main thread blocks in
+// Atomics.wait while the worker does async net I/O and answers over
+// a SharedArrayBuffer (half-duplex JSON, payloads base64, chunked
+// at 1 MiB). The worker polls the request flag on a 1 ms interval:
+// Atomics.waitAsync does not wake on notify under Node 24 workers
+// (verified), and a blocking wait would stall its socket events.
+//
+// Blocking ops are capped (default 120 s, WASM_NET_TIMEOUT_MS) where
+// interp would block forever; on cap the bridge is torn down and
+// the op fails loud instead of hanging the host.
+import { Worker } from "node:worker_threads";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, readSync } from "node:fs";
+
+const CHUNK = 1024 * 1024;
+const BLOCK_CAP_MS = Number(process.env.WASM_NET_TIMEOUT_MS ?? 120000);
+
+const WORKER_SRC = `
+const { workerData } = require("node:worker_threads");
+const net = require("node:net");
+const dgram = require("node:dgram");
+const tls = require("node:tls");
+const i32 = new Int32Array(workerData.sab);
+const u8 = new Uint8Array(workerData.sab);
+let nextId = 1;
+const conns = new Map();   // id -> {sock, buf, eof, err, waiters:[]}
+const servers = new Map(); // id -> {srv, queue:[], waiters:[], err}
+const udps = new Map();    // id -> {sock, queue:[], waiters:[], peer}
+const addrOf = (a) => a && a.address !== undefined
+  ? { address: a.address, port: a.port, family: a.family } : null;
+function wake(c) { const w = c.waiters.splice(0); for (const f of w) f(); }
+function addConn(sock) {
+  const id = nextId++;
+  const c = { sock, buf: Buffer.alloc(0), eof: false, err: null, waiters: [] };
+  conns.set(id, c);
+  sock.on("data", (d) => { c.buf = Buffer.concat([c.buf, d]); wake(c); });
+  sock.on("end", () => { c.eof = true; wake(c); });
+  sock.on("error", (e) => { c.err = e; c.eof = true; wake(c); });
+  sock.on("close", () => { c.eof = true; wake(c); });
+  return id;
+}
+function waitFor(c, pred, timeoutMs) {
+  return new Promise((resolve) => {
+    if (pred()) return resolve(true);
+    let timer = null;
+    const check = () => {
+      if (pred()) { if (timer) clearTimeout(timer); resolve(true); }
+      else c.waiters.push(check);
+    };
+    if (timeoutMs >= 0)
+      timer = setTimeout(() => resolve(pred()), timeoutMs);
+    c.waiters.push(check);
+  });
+}
+const errResp = (e) => ({ error: e.code || "EIO", message: String(e.message || e) });
+async function handle(req) {
+  switch (req.op) {
+    case "connect": {
+      const sock = req.path
+        ? net.connect(req.path)
+        : req.tls
+          ? tls.connect({ host: req.host, port: req.port,
+                          servername: req.servername || req.host,
+                          rejectUnauthorized: false })
+          : net.connect(req.port, req.host);
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(() => { sock.destroy(); reject(Object.assign(new Error("connect timeout"), { code: "ETIMEDOUT" })); }, req.timeoutMs);
+        sock.once(req.tls ? "secureConnect" : "connect", () => { clearTimeout(t); resolve(); });
+        sock.once("error", (e) => { clearTimeout(t); reject(e); });
+      });
+      const id = addConn(sock);
+      return { id, local: addrOf(sock.localAddress !== undefined
+                 ? { address: sock.localAddress, port: sock.localPort, family: sock.localFamily } : null),
+               peer: addrOf(sock.remoteAddress !== undefined
+                 ? { address: sock.remoteAddress, port: sock.remotePort, family: sock.remoteFamily } : null) };
+    }
+    case "listen": {
+      const srv = net.createServer();
+      const id = nextId++;
+      const s = { srv, queue: [], waiters: [], err: null };
+      servers.set(id, s);
+      srv.on("connection", (sock) => { s.queue.push(sock); wake(s); });
+      srv.on("error", (e) => { s.err = e; wake(s); });
+      await new Promise((resolve, reject) => {
+        srv.once("error", reject);
+        srv.listen(req.port, req.host, resolve);
+      });
+      return { id, local: addrOf(srv.address()) };
+    }
+    case "accept": {
+      const s = servers.get(req.id);
+      if (!s) throw Object.assign(new Error("bad server"), { code: "EBADF" });
+      const ok = await waitFor(s, () => s.queue.length > 0 || s.err, req.timeoutMs);
+      if (s.err && !s.queue.length) throw s.err;
+      if (!ok || !s.queue.length) return { timeout: true };
+      const sock = s.queue.shift();
+      const id = addConn(sock);
+      return { id,
+               local: addrOf({ address: sock.localAddress, port: sock.localPort, family: sock.localFamily }),
+               peer: addrOf({ address: sock.remoteAddress, port: sock.remotePort, family: sock.remoteFamily }) };
+    }
+    case "read": case "peek": {
+      const c = conns.get(req.id);
+      if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
+      const ok = await waitFor(c, () => c.buf.length > 0 || c.eof, req.timeoutMs);
+      if (!ok && c.buf.length === 0 && !c.eof) return { timeout: true, data: "", eof: false };
+      const n = Math.min(req.max, c.buf.length);
+      const data = c.buf.subarray(0, n);
+      if (req.op === "read") c.buf = c.buf.subarray(n);
+      return { data: data.toString("base64"), eof: c.eof && c.buf.length === 0,
+               err: c.err ? c.err.code : null };
+    }
+    case "write": {
+      const c = conns.get(req.id);
+      if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
+      const data = Buffer.from(req.data, "base64");
+      await new Promise((resolve, reject) =>
+        c.sock.write(data, (e) => e ? reject(e) : resolve()));
+      return { n: data.length };
+    }
+    case "close": {
+      const c = conns.get(req.id);
+      if (c) { conns.delete(req.id); c.sock.destroy(); }
+      const s = servers.get(req.id);
+      if (s) { servers.delete(req.id); s.srv.close(); }
+      const u = udps.get(req.id);
+      if (u) { udps.delete(req.id); try { u.sock.close(); } catch {} }
+      return {};
+    }
+    case "shutdown": {
+      const c = conns.get(req.id);
+      if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
+      if (req.how === 1) c.sock.end();
+      else if (req.how === 0) c.sock.pause();
+      else c.sock.destroy();
+      return {};
+    }
+    case "addr": {
+      const c = conns.get(req.id);
+      if (c) return { addr: req.which === "peer"
+        ? addrOf({ address: c.sock.remoteAddress, port: c.sock.remotePort, family: c.sock.remoteFamily })
+        : addrOf({ address: c.sock.localAddress, port: c.sock.localPort, family: c.sock.localFamily }) };
+      const s = servers.get(req.id);
+      if (s) return { addr: addrOf(s.srv.address()) };
+      const u = udps.get(req.id);
+      if (u) return { addr: addrOf(u.sock.address()) };
+      throw Object.assign(new Error("bad id"), { code: "EBADF" });
+    }
+    case "setopt": {
+      const c = conns.get(req.id);
+      if (c && req.nodelay !== undefined) c.sock.setNoDelay(!!req.nodelay);
+      return {};
+    }
+    case "poll": {
+      const c = conns.get(req.id);
+      if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
+      const readable = () => c.buf.length > 0 || c.eof;
+      if ((req.interests & 1) && !readable())
+        await waitFor(c, readable, req.timeoutMs);
+      let events = 0;
+      if (readable()) events |= 1;
+      if (!c.eof) events |= 2;
+      return { events };
+    }
+    case "udp_bind": {
+      const type = req.host && req.host.includes(":") ? "udp6" : "udp4";
+      const sock = dgram.createSocket(type);
+      const id = nextId++;
+      const u = { sock, queue: [], waiters: [], peer: null };
+      udps.set(id, u);
+      sock.on("message", (msg, rinfo) => {
+        u.queue.push({ data: msg, address: rinfo.address, port: rinfo.port, family: rinfo.family });
+        wake(u);
+      });
+      sock.on("error", () => wake(u));
+      await new Promise((resolve, reject) => {
+        sock.once("error", reject);
+        sock.bind(req.port, req.host || undefined, resolve);
+      });
+      return { id, local: addrOf(sock.address()) };
+    }
+    case "udp_connect": {
+      const u = udps.get(req.id);
+      if (!u) throw Object.assign(new Error("bad udp"), { code: "EBADF" });
+      u.peer = { host: req.host, port: req.port };
+      await new Promise((resolve, reject) =>
+        u.sock.connect(req.port, req.host, (e) => e ? reject(e) : resolve()));
+      return {};
+    }
+    case "udp_send": {
+      const u = udps.get(req.id);
+      if (!u) throw Object.assign(new Error("bad udp"), { code: "EBADF" });
+      const data = Buffer.from(req.data, "base64");
+      await new Promise((resolve, reject) => {
+        const cb = (e) => e ? reject(e) : resolve();
+        if (req.host !== undefined) u.sock.send(data, req.port, req.host, cb);
+        else u.sock.send(data, cb);
+      });
+      return { n: data.length };
+    }
+    case "udp_recv": {
+      const u = udps.get(req.id);
+      if (!u) throw Object.assign(new Error("bad udp"), { code: "EBADF" });
+      const ok = await waitFor(u, () => u.queue.length > 0, req.timeoutMs);
+      if (!ok || !u.queue.length) return { timeout: true, data: "" };
+      const d = req.peek ? u.queue[0] : u.queue.shift();
+      return { data: d.data.subarray(0, req.max).toString("base64"),
+               address: d.address, port: d.port, family: d.family };
+    }
+    default:
+      throw Object.assign(new Error("unknown op " + req.op), { code: "EINVAL" });
+  }
+}
+let busy = false;
+setInterval(async () => {
+  if (busy || Atomics.load(i32, 0) !== 1) return;
+  busy = true;
+  const len = Atomics.load(i32, 1);
+  const req = JSON.parse(Buffer.from(u8.slice(64, 64 + len)).toString("utf8"));
+  let resp;
+  try { resp = await handle(req); }
+  catch (e) { resp = errResp(e); }
+  const buf = Buffer.from(JSON.stringify(resp), "utf8");
+  u8.set(buf, 64);
+  Atomics.store(i32, 1, buf.length);
+  Atomics.store(i32, 0, 2);
+  Atomics.notify(i32, 0);
+  busy = false;
+}, 1);
+`;
+
+let bridge = null;
+function startBridge() {
+  const sab = new SharedArrayBuffer(16 * 1024 * 1024);
+  const worker = new Worker(WORKER_SRC, { eval: true, workerData: { sab } });
+  worker.unref();
+  bridge = { sab, worker, i32: new Int32Array(sab), u8: new Uint8Array(sab), dead: false };
+  return bridge;
+}
+// Synchronous RPC to the socket worker. timeoutMs bounds the worker
+// op; the main-thread wait adds grace, then fails loud.
+function rpc(req, timeoutMs = BLOCK_CAP_MS) {
+  if (process.env.WASM_NET_DEBUG)
+    console.error("[net rpc]", req.op, req.id ?? "", req.host ?? "", req.port ?? "");
+  const b = bridge ?? startBridge();
+  if (b.dead) return { error: "EIO", message: "net bridge dead (earlier op timed out)" };
+  const payload = Buffer.from(JSON.stringify({ ...req, timeoutMs }), "utf8");
+  if (payload.length > b.u8.length - 64)
+    return { error: "EMSGSIZE", message: "net rpc payload too large" };
+  b.u8.set(payload, 64);
+  Atomics.store(b.i32, 1, payload.length);
+  Atomics.store(b.i32, 0, 1);
+  Atomics.notify(b.i32, 0);
+  const deadline = Date.now() + timeoutMs + 10000;
+  while (Atomics.load(b.i32, 0) !== 2) {
+    Atomics.wait(b.i32, 0, 1, 250);
+    if (Date.now() > deadline) {
+      b.dead = true;
+      b.worker.terminate();
+      throw new Error(`wasm_run net op ${req.op} timed out after ${timeoutMs}ms`);
+    }
+  }
+  const len = Atomics.load(b.i32, 1);
+  const resp = JSON.parse(Buffer.from(b.u8.slice(64, 64 + len)).toString("utf8"));
+  Atomics.store(b.i32, 0, 0);
+  Atomics.notify(b.i32, 0);
+  if (process.env.WASM_NET_DEBUG)
+    console.error("[net resp]", req.op, JSON.stringify(resp).slice(0, 120));
+  return resp;
+}
+
+// interp fs_err_code mapping (node errno string -> status)
+const fsErrCode = (code) =>
+  code === "ENOENT" ? 3 : code === "EACCES" || code === "EPERM" ? 4
+  : code === "EINVAL" || code === "EFAULT" ? 1
+  : code === "EBADF" ? 2 : code === "ENOMEM" ? 5 : 6;
+
+export function makeNetEnv(H) {
+  // H: { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
+  //      allocHandle, callEntry, sleepMs }
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, allocHandle,
+          callEntry, sleepMs } = H;
+  const intern = (buf) => hostAlloc(Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8"));
+  const storePtrLen = (ptrOut, lenOut, buf) => {
+    storeU64(ptrOut, intern(buf));
+    storeU64(lenOut, BigInt(Buffer.isBuffer(buf) ? buf.length : Buffer.byteLength(buf)));
+  };
+
+  // ---- stream helpers over rpc ----
+  const streamWriteAll = (id, buf) => {
+    for (let off = 0; off < buf.length; off += CHUNK) {
+      const r = rpc({ op: "write", id,
+                      data: buf.subarray(off, off + CHUNK).toString("base64") });
+      if (r.error) throw new Error(r.message);
+    }
+  };
+  // Buffered reader: leftover bytes from header reads stay here.
+  const readers = new Map(); // conn id -> {buf, eof}
+  const readerOf = (id) => {
+    let r = readers.get(id);
+    if (!r) { r = { buf: Buffer.alloc(0), eof: false }; readers.set(id, r); }
+    return r;
+  };
+  const readMore = (id, timeoutMs = BLOCK_CAP_MS) => {
+    const r = readerOf(id);
+    if (r.eof) return false;
+    const resp = rpc({ op: "read", id, max: CHUNK }, timeoutMs);
+    if (resp.error) throw new Error(resp.message);
+    if (resp.timeout) return false;
+    const data = Buffer.from(resp.data, "base64");
+    if (data.length) r.buf = Buffer.concat([r.buf, data]);
+    if (resp.eof) r.eof = true;
+    return data.length > 0 || !r.eof;
+  };
+  const readExact = (id, n) => {
+    const r = readerOf(id);
+    while (r.buf.length < n) {
+      if (!readMore(id)) throw new Error("eof");
+    }
+    const out = r.buf.subarray(0, n);
+    r.buf = r.buf.subarray(n);
+    return out;
+  };
+  const readUntilHeaders = (id) => {
+    const r = readerOf(id);
+    let idx;
+    while ((idx = r.buf.indexOf("\r\n\r\n")) < 0) {
+      if (!readMore(id)) throw new Error("eof in headers");
+      if (r.buf.length > 1024 * 1024) throw new Error("headers too large");
+    }
+    const head = r.buf.subarray(0, idx).toString("latin1");
+    r.buf = r.buf.subarray(idx + 4);
+    return head;
+  };
+  const closeConn = (id) => { readers.delete(id); rpc({ op: "close", id }, 5000); };
+
+  // ---- http common (interp http_* helpers) ----
+  const headerList = (head) => head.split("\n").slice(1).flatMap((l0) => {
+    const line = l0.endsWith("\r") ? l0.slice(0, -1) : l0;
+    const ci = line.indexOf(":");
+    return ci < 0 ? [] : [[line.slice(0, ci).trim(), line.slice(ci + 1).trim()]];
+  });
+  const lookupHeader = (headers, name) => {
+    const ln = name.toLowerCase();
+    return headers.find(([k]) => k.toLowerCase() === ln)?.[1];
+  };
+  const parseUrl = (url) => {
+    const se = url.indexOf("://");
+    if (se < 0 || url.slice(0, se) !== "http") return null;
+    const rest = url.slice(se + 3);
+    const slash = rest.indexOf("/");
+    const authority = slash < 0 ? rest : rest.slice(0, slash);
+    const path = slash < 0 ? "/" : rest.slice(slash);
+    const ci = authority.indexOf(":");
+    const host = ci < 0 ? authority : authority.slice(0, ci);
+    let port = 80;
+    if (ci >= 0) {
+      const p = Number(authority.slice(ci + 1));
+      port = Number.isInteger(p) && authority.slice(ci + 1) !== "" ? p : 80;
+    }
+    return host === "" ? null : { host, port, path };
+  };
+  const methodName = (m) =>
+    ["", "GET", "POST", "PUT", "DELETE", "HEAD", "PATCH", "OPTIONS",
+     "TRACE", "CONNECT"][m] ?? "GET";
+  const reason = (s) => ({ 200: "OK", 201: "Created", 204: "No Content",
+    301: "Moved Permanently", 302: "Found", 400: "Bad Request",
+    403: "Forbidden", 404: "Not Found", 500: "Internal Server Error" })[s] ?? "";
+  const chunkedDecode = (buf) => {
+    // returns Buffer or null when incomplete
+    const parts = [];
+    let pos = 0;
+    while (true) {
+      const le = buf.indexOf("\r\n", pos);
+      if (le < 0) return null;
+      let t = buf.subarray(pos, le).toString("latin1").trim();
+      const semi = t.indexOf(";");
+      if (semi >= 0) t = t.slice(0, semi);
+      const size = parseInt(t, 16);
+      if (Number.isNaN(size)) throw new Error("bad chunk size");
+      pos = le + 2;
+      if (size === 0) return Buffer.concat(parts);
+      if (pos + size + 2 > buf.length) return null;
+      parts.push(buf.subarray(pos, pos + size));
+      pos += size + 2;
+    }
+  };
+  const readBody = (id, clen, chunked) => {
+    const r = readerOf(id);
+    if (chunked) {
+      while (true) {
+        const done = chunkedDecode(r.buf);
+        if (done) { r.buf = Buffer.alloc(0); return done; }
+        if (!readMore(id)) throw new Error("eof in chunked body");
+      }
+    }
+    while (r.buf.length < clen) {
+      if (!readMore(id)) throw new Error("eof in body");
+    }
+    const body = r.buf.subarray(0, clen);
+    r.buf = r.buf.subarray(clen);
+    return Buffer.from(body);
+  };
+  const proxyInfo = (purl) => {
+    if (!purl) return null;
+    const se = purl.indexOf("://");
+    const rest = se >= 0 ? purl.slice(se + 3) : purl;
+    const slash = rest.indexOf("/");
+    const authority = slash < 0 ? rest : rest.slice(0, slash);
+    const ai = authority.lastIndexOf("@");
+    const userinfo = ai >= 0 ? authority.slice(0, ai) : null;
+    const hostport = ai >= 0 ? authority.slice(ai + 1) : authority;
+    const ci = hostport.indexOf(":");
+    const host = ci < 0 ? hostport : hostport.slice(0, ci);
+    let port = 80;
+    if (ci >= 0) {
+      const p = Number(hostport.slice(ci + 1));
+      port = Number.isInteger(p) ? p : 80;
+    }
+    return host === "" ? null : { host, port, userinfo };
+  };
+  // interp http_do_request_once; throws on transport/parse failure
+  const httpDoOnce = (req) => {
+    const u = parseUrl(req.url);
+    if (!u) throw new Error("bad url");
+    const proxy = proxyInfo(req.proxy);
+    const connectHost = proxy ? proxy.host : u.host;
+    const connectPort = proxy ? proxy.port : u.port;
+    const target = proxy ? req.url : u.path;
+    const c = rpc({ op: "connect", host: connectHost, port: connectPort });
+    if (c.error) throw new Error(c.message);
+    const id = c.id;
+    try {
+      const headers = [...req.headers].reverse();
+      if (proxy?.userinfo)
+        headers.push(["Proxy-Authorization",
+                      "Basic " + Buffer.from(proxy.userinfo).toString("base64")]);
+      const hostHdr = u.port === 80 ? u.host : `${u.host}:${u.port}`;
+      const head = `${methodName(req.method)} ${target} HTTP/1.1\r\nHost: ${hostHdr}\r\n`
+        + headers.map(([k, v]) => `${k}: ${v}\r\n`).join("")
+        + `Content-Length: ${req.body.length}\r\nConnection: close\r\n\r\n`;
+      streamWriteAll(id, Buffer.concat([Buffer.from(head, "latin1"), req.body]));
+      const respHead = readUntilHeaders(id);
+      const statusLine = respHead.split("\n")[0] ?? "";
+      const status = Number(statusLine.split(" ")[1]) || 0;
+      const hdrs = headerList(respHead);
+      const te = lookupHeader(hdrs, "transfer-encoding");
+      const chunked = te !== undefined && te.toLowerCase().includes("c");
+      const cl = lookupHeader(hdrs, "content-length");
+      const clen = !chunked && cl !== undefined
+        ? (Number.parseInt(cl.trim(), 10) || 0) : 0;
+      let body;
+      if (chunked || clen > 0) body = readBody(id, clen, chunked);
+      else {
+        const r = readerOf(id);
+        while (!r.eof) readMore(id);
+        body = r.buf;
+        r.buf = Buffer.alloc(0);
+      }
+      return { status, body: Buffer.from(body), headers: hdrs };
+    } finally {
+      closeConn(id);
+    }
+  };
+  // interp http_do_request: retry wrapper (non-v2 paths)
+  const httpDo = (req) => {
+    if (!parseUrl(req.url)) return httpDoOnce(req);
+    for (let n = 0; ; n++) {
+      let resp;
+      try { resp = httpDoOnce(req); }
+      catch (e) {
+        if (n < 5) { sleepMs(1000 * (1 << Math.min(n, 4))); continue; }
+        throw e;
+      }
+      const retryable = resp.status === 429
+        || (resp.status >= 500 && resp.status < 600);
+      if (retryable && n < 5) {
+        const ra = lookupHeader(resp.headers, "retry-after");
+        const raSecs = ra === undefined ? 0
+          : Math.min(300, Math.max(0, Number.parseInt(ra.trim(), 10) || 0));
+        sleepMs(1000 * Math.max(1 << Math.min(n, 4), raSecs));
+        continue;
+      }
+      return resp;
+    }
+  };
+
+  // ---- http client state ----
+  const clients = new Map();   // h -> proxy url | null
+  const reqs = new Map();      // h -> {method,url,headers,body,proxy,max}
+  const resps = new Map();     // h -> {status,body,headers}
+  const readersH = new Map();  // h -> {resp,pos}
+  const asyncOps = new Map();  // h -> resp handle | null
+  const sseH = new Map();      // h -> {status,body,pos,failed}
+  const wsH = new Map();       // h -> {id, server:boolean, closed}
+  const servers = new Map();   // h -> {id|null, maxBody, stopped}
+  const sreqs = new Map();     // h -> {id,method,path,target,headers,body,peer}
+  const sresps = new Map();    // h -> {id,status,chunked,sent,buf,ended,ct,headers}
+  const newReq = (client, method, url) => {
+    const h = allocHandle();
+    reqs.set(h, { method, url, headers: [], body: Buffer.alloc(0),
+                  proxy: clients.get(client) ?? null, max: 16 * 1024 * 1024 });
+    return h;
+  };
+  const profileOk = (profile) => {
+    try {
+      const v = JSON.parse(profile);
+      if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+      const known = ["preset", "alpn", "ciphersuites", "ciphers", "groups",
+        "sigalgs", "min_version", "max_version", "ca_file", "ca_pem", "sni",
+        "verify_host", "cert_file", "key_file", "insecure_skip_verify",
+        "session", "grease"];
+      return Object.keys(v).every((k) => known.includes(k));
+    } catch { return false; }
+  };
+  const proxyOk = (purl) => {
+    const se = purl.indexOf("://");
+    if (se >= 0) {
+      const scheme = purl.slice(0, se);
+      if (scheme !== "http" && scheme !== "https") return false;
+    }
+    return proxyInfo(purl) !== null;
+  };
+  const sendReq = (req, once) => {
+    const resp = once ? httpDoOnce(req) : httpDo(req);
+    const h = allocHandle();
+    resps.set(h, resp);
+    return h;
+  };
+
+  // ---- websocket framing (interp client/server read/write) ----
+  const wsWriteFrame = (id, opcode, payload, masked) => {
+    const plen = payload.length;
+    let header;
+    const maskBit = masked ? 0x80 : 0;
+    if (plen < 126) header = Buffer.from([0x80 | opcode, maskBit | plen]);
+    else if (plen <= 0xffff)
+      header = Buffer.from([0x80 | opcode, maskBit | 126, plen >> 8, plen & 0xff]);
+    else {
+      header = Buffer.alloc(10);
+      header[0] = 0x80 | opcode;
+      header[1] = maskBit | 127;
+      header.writeBigUInt64BE(BigInt(plen), 2);
+    }
+    if (!masked) { streamWriteAll(id, Buffer.concat([header, payload])); return; }
+    const mask = randomBytes(4);
+    const body = Buffer.from(payload);
+    for (let i = 0; i < plen; i++) body[i] ^= mask[i % 4];
+    streamWriteAll(id, Buffer.concat([header, mask, body]));
+  };
+  // serverSide: frames must be masked, pong unmasked, close marks closed
+  const wsReadMessage = (ws, maxLen) => {
+    let fragOpcode = 0;
+    let frag = Buffer.alloc(0);
+    while (true) {
+      const hdr = readExact(ws.id, 2);
+      const b0 = hdr[0], b1 = hdr[1];
+      if (b0 & 0x70) throw new Error("rsv bits");
+      if (ws.server ? !(b1 & 0x80) : (b1 & 0x80)) throw new Error("mask bit");
+      const fin = !!(b0 & 0x80);
+      const opcode = b0 & 0x0f;
+      let plen = b1 & 0x7f;
+      if (plen === 126) plen = readExact(ws.id, 2).readUInt16BE(0);
+      else if (plen === 127) {
+        const raw = readExact(ws.id, 8).readBigUInt64BE(0);
+        if (raw > BigInt(maxLen)) throw new Error("too large");
+        plen = Number(raw);
+      }
+      if (plen > maxLen) throw new Error("too large");
+      if (opcode >= 8 && (!fin || plen > 125)) throw new Error("control frame");
+      const mask = ws.server ? readExact(ws.id, 4) : null;
+      let payload = plen === 0 ? Buffer.alloc(0) : Buffer.from(readExact(ws.id, plen));
+      if (mask) for (let i = 0; i < plen; i++) payload[i] ^= mask[i % 4];
+      if (opcode === 9) { wsWriteFrame(ws.id, 10, payload, !ws.server); continue; }
+      if (opcode === 10) continue;
+      if (opcode === 8) { if (ws.server) ws.closed = true; return [opcode, payload]; }
+      if (opcode === 1 || opcode === 2) {
+        if (fragOpcode !== 0) throw new Error("fragment interleave");
+        if (fin) return [opcode, payload];
+        fragOpcode = opcode; frag = payload;
+      } else if (opcode === 0) {
+        if (fragOpcode === 0) throw new Error("stray continuation");
+        frag = Buffer.concat([frag, payload]);
+        if (frag.length > maxLen) throw new Error("too large");
+        if (fin) return [fragOpcode, frag];
+      } else throw new Error("bad opcode");
+    }
+  };
+  const wsConnect = (url, headers, unixPath) => {
+    const se = url.indexOf("://");
+    if (se < 0) throw new Error("bad ws url");
+    const scheme = url.slice(0, se);
+    if (!["ws", "http", "wss", "https"].includes(scheme)) throw new Error("bad scheme");
+    const rest = url.slice(se + 3);
+    const slash = rest.indexOf("/");
+    const authority = slash < 0 ? rest : rest.slice(0, slash);
+    const path = slash < 0 ? "/" : rest.slice(slash);
+    const ci = authority.indexOf(":");
+    const host = ci < 0 ? authority : authority.slice(0, ci);
+    const tlsScheme = scheme === "wss" || scheme === "https";
+    let port = tlsScheme ? 443 : 80;
+    if (ci >= 0) {
+      const p = Number(authority.slice(ci + 1));
+      if (Number.isInteger(p)) port = p;
+    }
+    if (host === "") throw new Error("empty host");
+    const c = unixPath
+      ? rpc({ op: "connect", path: unixPath })
+      : rpc({ op: "connect", host, port, tls: tlsScheme, servername: host });
+    if (c.error) throw new Error(c.message);
+    const id = c.id;
+    try {
+      const key = randomBytes(16).toString("base64");
+      const hostHdr = port === 80 || port === 443 ? host : `${host}:${port}`;
+      const req = `GET ${path} HTTP/1.1\r\nHost: ${hostHdr}\r\n`
+        + "Connection: Upgrade\r\nUpgrade: websocket\r\n"
+        + `sec-websocket-version: 13\r\nsec-websocket-key: ${key}\r\n`
+        + headers.map(([k, v]) => `${k}: ${v}\r\n`).join("") + "\r\n";
+      streamWriteAll(id, Buffer.from(req, "latin1"));
+      const head = readUntilHeaders(id);
+      if (head.length > 65536) throw new Error("ws head too large");
+      const code = Number((head.split("\n")[0] ?? "").split(" ")[1]) || 0;
+      const hdrs = headerList(head);
+      const expected = createHash("sha1")
+        .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+      const upgradeOk = (lookupHeader(hdrs, "upgrade") ?? "").trim().toLowerCase() === "websocket";
+      const connOk = (lookupHeader(hdrs, "connection") ?? "")
+        .split(",").some((t) => t.trim().toLowerCase() === "upgrade");
+      const acceptOk = (lookupHeader(hdrs, "sec-websocket-accept") ?? "").trim() === expected;
+      if (code !== 101 || !upgradeOk || !connOk || !acceptOk)
+        throw new Error("ws handshake rejected");
+      const h = allocHandle();
+      wsH.set(h, { id, server: false, closed: false });
+      return h;
+    } catch (e) {
+      closeConn(id);
+      throw e;
+    }
+  };
+  const wsDeliver = (op, data, outOp, outPtr, outLen) => {
+    const dv = H.dataView();
+    dv.setUint8(Number(outOp), op);
+    if (data.length === 0) { storeU64(outPtr, 0n); storeU64(outLen, 0n); }
+    else storePtrLen(outPtr, outLen, data);
+    return 0n;
+  };
+
+  const env = {
+    // ---- http client ----
+    sa_http_client_new(useTls, out) {
+      if (out === 0n) return 2n;
+      const h = allocHandle();
+      clients.set(h, null);
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_http_client_new_v2(useTls, caPtr, caLen, out) {
+      if (out === 0n) return 5n;
+      storeU64(out, 0n);
+      if (Number(caLen) > 0 && caPtr === 0n) return 5n;
+      if (Number(caLen) > 0 && !existsSync(memStr(caPtr, caLen))) return 6n;
+      const h = allocHandle();
+      clients.set(h, null);
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_http_client_new_with_profile(pPtr, pLen, out) {
+      if (pPtr === 0n || out === 0n) return 2n;
+      const profile = memStr(pPtr, pLen);
+      if (profile === "" || !profileOk(profile)) return 2n;
+      const h = allocHandle();
+      clients.set(h, null);
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_http_client_new_with_proxy(pPtr, pLen, out) {
+      if (pPtr === 0n || out === 0n) return 2n;
+      const purl = memStr(pPtr, pLen);
+      if (purl === "" || !proxyOk(purl)) return 2n;
+      const h = allocHandle();
+      clients.set(h, purl);
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_http_client_new_with_profile_proxy(pPtr, pLen, xPtr, xLen, out) {
+      if (pPtr === 0n || xPtr === 0n || out === 0n) return 2n;
+      const profile = memStr(pPtr, pLen);
+      const purl = memStr(xPtr, xLen);
+      if (profile === "" || purl === "" || !profileOk(profile) || !proxyOk(purl))
+        return 2n;
+      const h = allocHandle();
+      clients.set(h, purl);
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_http_client_req_new(client, method, urlPtr, urlLen, out) {
+      const m = Number(method);
+      if (!clients.has(Number(client)) || m < 1 || m > 9) return 2n;
+      storeU64(out, BigInt(newReq(Number(client), m, memStr(urlPtr, urlLen))));
+      return 0n;
+    },
+    sa_http_client_req_new_v2(client, method, urlPtr, urlLen, out) {
+      if (out === 0n) return 5n;
+      storeU64(out, 0n);
+      const m = Number(method);
+      if (!clients.has(Number(client)) || m < 1 || m > 9
+          || Number(urlLen) <= 0 || urlPtr === 0n) return 5n;
+      storeU64(out, BigInt(newReq(Number(client), m, memStr(urlPtr, urlLen))));
+      return 0n;
+    },
+    sa_http_client_req_new_joined(client, method, tPtr, tLen, pPtr, pLen, preserve, out) {
+      const m = Number(method);
+      if (!clients.has(Number(client)) || m < 1 || m > 9
+          || tPtr === 0n || pPtr === 0n || out === 0n) return 2n;
+      const target = memStr(tPtr, tLen);
+      const path = memStr(pPtr, pLen);
+      const authStart = (() => {
+        const i = target.indexOf("://");
+        return i < 0 ? 0 : i + 3;
+      })();
+      let originLen = target.length;
+      for (let i = authStart; i < target.length; i++)
+        if ("/?#".includes(target[i])) { originLen = i; break; }
+      const origin = target.slice(0, originLen);
+      let url;
+      if (preserve === 0n) {
+        url = path.startsWith("/") ? origin + path : origin + "/" + path;
+      } else {
+        let base = "";
+        if (originLen < target.length && target[originLen] === "/") {
+          let e = originLen;
+          while (e < target.length && target[e] !== "?" && target[e] !== "#") e++;
+          while (e > originLen && target[e - 1] === "/") e--;
+          if (e > originLen) base = target.slice(originLen, e);
+        }
+        let rel = path.replace(/^\/+/, "");
+        if (base.endsWith("/v1") && rel.startsWith("v1/")) rel = rel.slice(3);
+        url = rel === "" ? origin + base : origin + base + "/" + rel;
+      }
+      storeU64(out, BigInt(newReq(Number(client), m, url)));
+      return 0n;
+    },
+    sa_http_client_req_add_header(req, kPtr, kLen, vPtr, vLen) {
+      const r = reqs.get(Number(req));
+      if (!r) return 2n;
+      r.headers.unshift([memStr(kPtr, kLen), memStr(vPtr, vLen)]);
+      return 0n;
+    },
+    sa_http_client_req_add_header_v2(req, kPtr, kLen, vPtr, vLen) {
+      const r = reqs.get(Number(req));
+      if (!r) return 5n;
+      if ((Number(kLen) > 0 && kPtr === 0n) || (Number(vLen) > 0 && vPtr === 0n))
+        return 5n;
+      const key = Number(kLen) === 0 ? "" : memStr(kPtr, kLen);
+      const value = Number(vLen) === 0 ? "" : memStr(vPtr, vLen);
+      const nameOk = key !== "" && [...key].every((c) => {
+        const code = c.codePointAt(0);
+        return code > 32 && code < 127 && c !== ":";
+      });
+      const valueOk = ![...value].some((c) => c === "\r" || c === "\n");
+      if (!nameOk || !valueOk) return 5n;
+      r.headers.unshift([key, value]);
+      return 0n;
+    },
+    sa_http_client_req_add_openai_auth(req, kPtr, kLen) {
+      const r = reqs.get(Number(req));
+      if (!r || kPtr === 0n) return 2n;
+      const key = memStr(kPtr, kLen);
+      if (key !== "") {
+        r.headers.unshift(["authorization", "Bearer " + key]);
+        r.headers.unshift(["x-api-key", key]);
+      }
+      return 0n;
+    },
+    sa_http_client_req_set_body(req, bPtr, bLen) {
+      const r = reqs.get(Number(req));
+      if (!r) return 2n;
+      r.body = memBytes(bPtr, bLen);
+      return 0n;
+    },
+    sa_http_client_req_set_body_v2(req, bPtr, bLen) {
+      const r = reqs.get(Number(req));
+      if (!r) return 5n;
+      if (Number(bLen) > 0 && bPtr === 0n) return 5n;
+      r.body = Number(bLen) === 0 ? Buffer.alloc(0) : memBytes(bPtr, bLen);
+      return 0n;
+    },
+    sa_http_client_req_set_timeout_v2(req, _ms) {
+      return reqs.has(Number(req)) ? 0n : 5n;
+    },
+    sa_http_client_req_set_max_response_bytes_v2(req, maxBytes) {
+      const r = reqs.get(Number(req));
+      if (!r || maxBytes <= 0n) return 5n;
+      r.max = Number(maxBytes);
+      return 0n;
+    },
+    sa_http_client_req_send(req, out) {
+      const r = reqs.get(Number(req));
+      if (!r) return 2n;
+      try {
+        storeU64(out, BigInt(sendReq(r, false)));
+        return 0n;
+      } catch { return 2n; }
+    },
+    sa_http_client_req_send_v2(req, out) {
+      if (out === 0n) return 5n;
+      storeU64(out, 0n);
+      const r = reqs.get(Number(req));
+      if (!r) return 5n;
+      try {
+        const resp = httpDoOnce(r);
+        if (resp.body.length > r.max) return 4n;
+        const h = allocHandle();
+        resps.set(h, resp);
+        storeU64(out, BigInt(h));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_http_client_req_send_async(req, out) {
+      const r = reqs.get(Number(req));
+      if (!r || out === 0n) return 2n;
+      let result = null;
+      try { result = sendReq(r, false); } catch { result = null; }
+      const op = allocHandle();
+      asyncOps.set(op, result);
+      storeU64(out, BigInt(op));
+      return 0n;
+    },
+    sa_http_client_req_send_async_v2(req, out) {
+      if (out === 0n) return 5n;
+      storeU64(out, 0n);
+      const r = reqs.get(Number(req));
+      if (!r) return 5n;
+      let result = null;
+      try {
+        const resp = httpDoOnce(r);
+        if (resp.body.length <= r.max) {
+          result = allocHandle();
+          resps.set(result, resp);
+        }
+      } catch { result = null; }
+      const op = allocHandle();
+      asyncOps.set(op, result);
+      storeU64(out, BigInt(op));
+      return 0n;
+    },
+    sa_http_client_async_poll(op, out) {
+      if (out === 0n || !asyncOps.has(Number(op))) return 2n;
+      H.dataView().setUint8(Number(out), 1);
+      return 0n;
+    },
+    sa_http_client_async_poll_v2(op, _timeoutMs, out) {
+      if (out === 0n) return 5n;
+      H.dataView().setUint8(Number(out), 0);
+      if (!asyncOps.has(Number(op))) return 5n;
+      H.dataView().setUint8(Number(out), 1);
+      return 0n;
+    },
+    sa_http_client_async_take_response(op, out) {
+      const v = asyncOps.get(Number(op));
+      if (v === undefined || v === null || out === 0n) return 2n;
+      asyncOps.set(Number(op), null);
+      storeU64(out, BigInt(v));
+      return 0n;
+    },
+    sa_http_client_async_take_response_v2(op, out) {
+      if (out === 0n) return 5n;
+      storeU64(out, 0n);
+      if (!asyncOps.has(Number(op))) return 5n;
+      const v = asyncOps.get(Number(op));
+      if (v === null) return 6n;
+      asyncOps.set(Number(op), null);
+      storeU64(out, BigInt(v));
+      return 0n;
+    },
+    sa_http_client_async_cancel_v2(op) {
+      return asyncOps.has(Number(op)) ? 0n : 5n;
+    },
+    sa_http_client_async_free(op) {
+      return asyncOps.delete(Number(op)) ? 0n : 2n;
+    },
+    sa_http_client_async_free_v2(op) {
+      return asyncOps.delete(Number(op)) ? 0n : 5n;
+    },
+    sa_http_client_resp_status(resp) {
+      return BigInt(resps.get(Number(resp))?.status ?? 0);
+    },
+    sa_http_client_resp_body_len(resp) {
+      return BigInt(resps.get(Number(resp))?.body.length ?? 0);
+    },
+    sa_http_client_resp_body_ptr(resp) {
+      const r = resps.get(Number(resp));
+      return r ? intern(r.body) : 0n;
+    },
+    sa_http_client_resp_body_slice(resp, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 2n;
+      const r = resps.get(Number(resp));
+      if (!r) return 2n;
+      storePtrLen(outPtr, outLen, r.body);
+      return 0n;
+    },
+    sa_http_client_resp_body_reader(resp, out) {
+      const r = resps.get(Number(resp));
+      if (!r) return 2n;
+      const h = allocHandle();
+      readersH.set(h, { resp: r, pos: 0 });
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_http_client_resp_read_chunk(reader, buf, cap, outLen) {
+      const rd = readersH.get(Number(reader));
+      if (!rd) return 2n;
+      const n = Math.min(Number(cap), Math.max(0, rd.resp.body.length - rd.pos));
+      if (n > 0) {
+        H.writeMem(buf, rd.resp.body.subarray(rd.pos, rd.pos + n));
+        rd.pos += n;
+      }
+      storeU64(outLen, BigInt(n));
+      return 0n;
+    },
+    sa_http_client_resp_get_header(resp, kPtr, kLen, outPtr, outLen) {
+      const r = resps.get(Number(resp));
+      if (!r) return 2n;
+      const v = lookupHeader(r.headers, memStr(kPtr, kLen));
+      if (v === undefined) return 2n;
+      storePtrLen(outPtr, outLen, v);
+      return 0n;
+    },
+    sa_http_client_resp_header_count(resp) {
+      return BigInt(resps.get(Number(resp))?.headers.length ?? 0);
+    },
+    sa_http_client_resp_header_at(resp, index, nPtr, nLen, vPtr, vLen) {
+      if (nPtr === 0n || nLen === 0n || vPtr === 0n || vLen === 0n) return 2n;
+      const r = resps.get(Number(resp));
+      const i = Number(index);
+      if (!r || i < 0 || i >= r.headers.length) return 2n;
+      storePtrLen(nPtr, nLen, r.headers[i][0]);
+      storePtrLen(vPtr, vLen, r.headers[i][1]);
+      return 0n;
+    },
+    sa_http_fetch_bytes(urlPtr, urlLen, buf, cap, outLen) {
+      if (outLen === 0n) return 1n;
+      storeU64(outLen, 0n);
+      const ulen = Number(urlLen);
+      if (urlPtr === 0n || ulen <= 0 || ulen > 8192) return 1n;
+      const url = memStr(urlPtr, urlLen);
+      if (!url.startsWith("http://") && !url.startsWith("https://")) return 1n;
+      try {
+        const resp = httpDo({ method: 1, url, headers: [],
+                              body: Buffer.alloc(0), proxy: null });
+        storeU64(outLen, BigInt(resp.body.length));
+        if (resp.body.length > Number(cap)) return 9n;
+        if (resp.body.length > 0 && buf === 0n) return 1n;
+        if (resp.body.length > 0) H.writeMem(buf, resp.body);
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_http_client_resp_free(resp) { return resps.delete(Number(resp)) ? 0n : 2n; },
+    sa_http_client_body_reader_free(r) { return readersH.delete(Number(r)) ? 0n : 2n; },
+    sa_http_client_req_free(r) { return reqs.delete(Number(r)) ? 0n : 2n; },
+    sa_http_client_free(c) { return clients.delete(Number(c)) ? 0n : 2n; },
+
+    // ---- sse ----
+    sa_http_client_sse_post(urlPtr, urlLen, bPtr, bLen, kPtr, kLen, out) {
+      if (out === 0n || urlPtr === 0n) return 1n;
+      const headers = [["Accept", "text/event-stream"],
+                       ["Content-Type", "application/json"]];
+      if (kPtr !== 0n)
+        headers.push(["Authorization", "Bearer " + memStr(kPtr, kLen)]);
+      const req = { method: 2, url: memStr(urlPtr, urlLen),
+                    headers: [...headers].reverse(),
+                    body: Number(bLen) === 0 || bPtr === 0n
+                      ? Buffer.alloc(0) : memBytes(bPtr, bLen),
+                    proxy: null };
+      let status = 0, body = Buffer.alloc(0), failed = false;
+      try {
+        const resp = httpDoOnce(req);
+        status = resp.status; body = resp.body;
+      } catch { failed = true; }
+      const h = allocHandle();
+      sseH.set(h, { status, body, pos: 0, failed });
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_http_client_sse_read(h, buf, cap, outLen) {
+      const s = sseH.get(Number(h));
+      if (!s) return 1n;
+      if (buf === 0n || outLen === 0n) return 1n;
+      storeU64(outLen, 0n);
+      if (Number(cap) <= 0) return 0n;
+      const n = Math.min(Number(cap), Math.max(0, s.body.length - s.pos));
+      if (n > 0) {
+        H.writeMem(buf, s.body.subarray(s.pos, s.pos + n));
+        s.pos += n;
+      }
+      storeU64(outLen, BigInt(n));
+      return 0n;
+    },
+    sa_http_client_sse_poll(h, out) {
+      const s = sseH.get(Number(h));
+      if (!s || out === 0n) return 1n;
+      H.dataView().setUint8(Number(out), s.failed ? 2 : 1);
+      return 0n;
+    },
+    sa_http_client_sse_status(h) {
+      return BigInt(sseH.get(Number(h))?.status ?? 0);
+    },
+    sa_http_client_sse_free(h) { return sseH.delete(Number(h)) ? 0n : 1n; },
+    sa_http_client_sse_turn_free() { return 0n; },
+    sa_http_client_sse_turn_free_all() { return 0n; },
+
+    // ---- websocket client ----
+    sa_http_client_websocket_connect(client, urlPtr, urlLen, out) {
+      if (!clients.has(Number(client)) || urlPtr === 0n || out === 0n) return 2n;
+      storeU64(out, 0n);
+      try {
+        storeU64(out, BigInt(wsConnect(memStr(urlPtr, urlLen), [], null)));
+        return 0n;
+      } catch { return 2n; }
+    },
+    sa_http_client_websocket_connect_v2(client, urlPtr, urlLen, _timeoutMs, out) {
+      if (out === 0n) return 5n;
+      storeU64(out, 0n);
+      if (!clients.has(Number(client)) || urlPtr === 0n) return 5n;
+      try {
+        storeU64(out, BigInt(wsConnect(memStr(urlPtr, urlLen), [], null)));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_http_client_websocket_connect_unix_v2(client, pPtr, pLen, urlPtr, urlLen, _timeoutMs, out) {
+      if (out === 0n) return 5n;
+      storeU64(out, 0n);
+      if (!clients.has(Number(client)) || pPtr === 0n || Number(pLen) <= 0
+          || urlPtr === 0n || Number(urlLen) <= 0) return 5n;
+      try {
+        storeU64(out, BigInt(wsConnect(memStr(urlPtr, urlLen), [],
+                                       memStr(pPtr, pLen))));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_http_client_req_websocket_connect_v2(req, _timeoutMs, out) {
+      if (out === 0n) return 5n;
+      storeU64(out, 0n);
+      const r = reqs.get(Number(req));
+      if (!r) return 5n;
+      try {
+        storeU64(out, BigInt(wsConnect(r.url, [...r.headers].reverse(), null)));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_http_client_req_websocket_connect_unix_v2(req, pPtr, pLen, _timeoutMs, out) {
+      if (out === 0n) return 5n;
+      storeU64(out, 0n);
+      const r = reqs.get(Number(req));
+      if (!r || pPtr === 0n || Number(pLen) <= 0) return 5n;
+      try {
+        storeU64(out, BigInt(wsConnect(r.url, [...r.headers].reverse(),
+                                       memStr(pPtr, pLen))));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_http_websocket_write(h, opcode, pPtr, pLen) {
+      const ws = wsH.get(Number(h));
+      if (!ws) return 2n;
+      try {
+        const payload = Number(pLen) === 0 ? Buffer.alloc(0) : memBytes(pPtr, pLen);
+        wsWriteFrame(ws.id, Number(opcode) & 0x0f, payload, true);
+        return 0n;
+      } catch { return 2n; }
+    },
+    sa_http_websocket_write_v2(h, opcode, pPtr, pLen, outLen) {
+      if (outLen === 0n) return 5n;
+      storeU64(outLen, 0n);
+      const ws = wsH.get(Number(h));
+      if (!ws) return 5n;
+      const plen = Number(pLen);
+      if (plen > 16 * 1024 * 1024) return 4n;
+      if (plen > 0 && pPtr === 0n) return 5n;
+      try {
+        wsWriteFrame(ws.id, Number(opcode) & 0x0f,
+                     plen === 0 ? Buffer.alloc(0) : memBytes(pPtr, pLen), true);
+        storeU64(outLen, BigInt(plen));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_http_websocket_read(h, maxLen, outOp, outPtr, outLen) {
+      const ws = wsH.get(Number(h));
+      if (!ws) return 2n;
+      if (outOp === 0n || outPtr === 0n || outLen === 0n) return 2n;
+      try {
+        const [op, data] = wsReadMessage(ws, Number(maxLen));
+        return wsDeliver(op, data, outOp, outPtr, outLen);
+      } catch { return 2n; }
+    },
+    sa_http_websocket_read_v2(h, maxLen, outOp, outPtr, outLen) {
+      const ws = wsH.get(Number(h));
+      if (!ws) return 5n;
+      if (outOp === 0n || outPtr === 0n || outLen === 0n) return 5n;
+      try {
+        const [op, data] = wsReadMessage(ws, Number(maxLen));
+        return wsDeliver(op, data, outOp, outPtr, outLen);
+      } catch { return 6n; }
+    },
+    sa_http_websocket_poll_v2(h, interests, timeoutMs, outEvents) {
+      if (outEvents === 0n) return 5n;
+      storeU32(outEvents, 0);
+      const ws = wsH.get(Number(h));
+      if (!ws) return 5n;
+      try {
+        const r = readerOf(ws.id);
+        let events = 0;
+        if (Number(interests) & 1) {
+          if (r.buf.length > 0 || r.eof) events |= 1;
+          else {
+            const resp = rpc({ op: "poll", id: ws.id, interests: 1 },
+                             Math.max(0, Number(timeoutMs)));
+            if (resp.error) return 6n;
+            if (resp.events & 1) events |= 1;
+          }
+        }
+        if (Number(interests) & 2) events |= 2;
+        storeU32(outEvents, events);
+        if (events === 0 && Number(timeoutMs) > 0) return 3n;
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_http_websocket_close_v2(h, code, rPtr, rLen) {
+      const ws = wsH.get(Number(h));
+      if (!ws) return 5n;
+      if (Number(rLen) > 123) return 4n;
+      if (Number(rLen) > 0 && rPtr === 0n) return 5n;
+      try {
+        const payload = Buffer.alloc(2 + Number(rLen));
+        payload.writeUInt16BE(Number(code) & 0xffff, 0);
+        if (Number(rLen) > 0) memBytes(rPtr, rLen).copy(payload, 2);
+        wsWriteFrame(ws.id, 8, payload, true);
+      } catch { return 6n; }
+      closeConn(ws.id);
+      wsH.delete(Number(h));
+      return 0n;
+    },
+    sa_http_websocket_free(h) {
+      const ws = wsH.get(Number(h));
+      if (!ws) return 2n;
+      wsH.delete(Number(h));
+      closeConn(ws.id);
+      return 0n;
+    },
+    sa_http_websocket_free_v2(h) {
+      const ws = wsH.get(Number(h));
+      if (!ws) return 5n;
+      wsH.delete(Number(h));
+      closeConn(ws.id);
+      return 0n;
+    },
+
+    // ---- http server ----
+    sa_http_server_new(out) {
+      const h = allocHandle();
+      servers.set(h, { id: null, maxBody: 2097152, stopped: false });
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_http_server_new_v2(out) {
+      if (out === 0n) return 5n;
+      return env.sa_http_server_new(out);
+    },
+    sa_http_server_start(srv, hostPtr, hostLen, port) {
+      return serverStart(srv, hostPtr, hostLen, port, false);
+    },
+    sa_http_server_start_v2(srv, hostPtr, hostLen, port) {
+      return serverStart(srv, hostPtr, hostLen, port, true);
+    },
+    sa_http_server_accept(srv, out) { return serverAccept(srv, -1, out, false); },
+    sa_http_server_accept_v2(srv, timeoutMs, out) {
+      return serverAccept(srv, Number(timeoutMs), out, true);
+    },
+    sa_http_server_try_ready_v2(srv, timeoutMs, out) {
+      if (Number(timeoutMs) === 0) {
+        if (out === 0n) return 5n;
+        return 5n;
+      }
+      return serverAccept(srv, 0, out, true, true);
+    },
+    sa_http_server_req_get_method(req, outPtr, outLen) {
+      const r = sreqs.get(Number(req));
+      if (!r) return 2n;
+      storePtrLen(outPtr, outLen, r.method);
+      return 0n;
+    },
+    sa_http_server_req_get_path(req, outPtr, outLen) {
+      const r = sreqs.get(Number(req));
+      if (!r) return 2n;
+      storePtrLen(outPtr, outLen, r.path);
+      return 0n;
+    },
+    sa_http_server_req_get_target_v2(req, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 5n;
+      storeU64(outPtr, 0n); storeU64(outLen, 0n);
+      const r = sreqs.get(Number(req));
+      if (!r) return 5n;
+      storePtrLen(outPtr, outLen, r.target);
+      return 0n;
+    },
+    sa_http_server_req_get_query_v2(req, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 5n;
+      storeU64(outPtr, 0n); storeU64(outLen, 0n);
+      const r = sreqs.get(Number(req));
+      if (!r) return 5n;
+      const qi = r.target.indexOf("?");
+      storePtrLen(outPtr, outLen, qi < 0 ? "" : r.target.slice(qi + 1));
+      return 0n;
+    },
+    sa_http_server_req_get_header(req, kPtr, kLen, outPtr, outLen) {
+      const r = sreqs.get(Number(req));
+      if (!r) return 2n;
+      const v = lookupHeader(r.headers, memStr(kPtr, kLen));
+      if (v === undefined) return 2n;
+      storePtrLen(outPtr, outLen, v);
+      return 0n;
+    },
+    sa_http_server_req_get_body(req, outPtr, outLen) {
+      const r = sreqs.get(Number(req));
+      if (!r) return 2n;
+      storePtrLen(outPtr, outLen, r.body);
+      return 0n;
+    },
+    sa_http_server_req_peer_addr_v2(req, buf, cap, outLen, outPort) {
+      if (outLen === 0n || outPort === 0n) return 5n;
+      storeU64(outLen, 0n);
+      storeU32(outPort, 0);
+      if (Number(cap) > 0 && buf === 0n) return 5n;
+      const r = sreqs.get(Number(req));
+      if (!r) return 5n;
+      if (!r.peer) return 5n;
+      const text = r.peer.address;
+      storeU32(outPort, r.peer.port);
+      storeU64(outLen, BigInt(text.length));
+      if (Number(cap) < text.length) return 4n;
+      H.writeMem(buf, Buffer.from(text, "utf8"));
+      return 0n;
+    },
+    sa_http_server_req_free(req) { return sreqs.delete(Number(req)) ? 0n : 2n; },
+    sa_http_server_req_free_v2(req) { return sreqs.delete(Number(req)) ? 0n : 5n; },
+    sa_http_server_resp_stream_new(req, status, out) {
+      return respNew(req, status, out, true, false);
+    },
+    sa_http_server_resp_stream_new_v2(req, status, out) {
+      return respNew(req, status, out, true, true);
+    },
+    sa_http_server_resp_new(req, status, out) {
+      return respNew(req, status, out, false, false);
+    },
+    sa_http_server_resp_new_v2(req, status, out) {
+      return respNew(req, status, out, false, true);
+    },
+    sa_http_server_resp_add_header_v2(resp, nPtr, nLen, vPtr, vLen) {
+      return respAddHeader(resp, nPtr, nLen, vPtr, vLen);
+    },
+    sa_http_server_resp_stream_add_header_v2(resp, nPtr, nLen, vPtr, vLen) {
+      return respAddHeader(resp, nPtr, nLen, vPtr, vLen);
+    },
+    sa_http_server_resp_set_content_type(resp, ctPtr, ctLen) {
+      const r = sresps.get(Number(resp));
+      if (!r) return 2n;
+      r.ct = memStr(ctPtr, ctLen);
+      return 0n;
+    },
+    sa_http_server_resp_send_head_v2(resp, contentLength) {
+      const r = sresps.get(Number(resp));
+      if (!r) return 5n;
+      if (r.ended || r.sent) return 2n;
+      try {
+        streamWriteAll(r.id, Buffer.from(
+          `HTTP/1.1 ${r.status} ${reason(r.status)}\r\n${respHeadLines(r)}`
+          + `Content-Length: ${contentLength}\r\nConnection: close\r\n\r\n`,
+          "latin1"));
+        r.sent = true;
+        r.ended = true;
+        closeConn(r.id);
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_http_server_resp_stream_write(resp, bPtr, bLen) {
+      return respStreamWrite(resp, bPtr, bLen, false);
+    },
+    sa_http_server_resp_stream_write_v2(resp, bPtr, bLen) {
+      return respStreamWrite(resp, bPtr, bLen, true);
+    },
+    sa_http_server_resp_stream_flush(resp) { return respFlush(resp, false); },
+    sa_http_server_resp_stream_flush_v2(resp) { return respFlush(resp, true); },
+    sa_http_server_resp_stream_end(resp) { return respEnd(resp, false); },
+    sa_http_server_resp_stream_end_v2(resp) { return respEnd(resp, true); },
+    sa_http_server_resp_send(resp, bPtr, bLen) { return respSend(resp, bPtr, bLen, false); },
+    sa_http_server_resp_send_v2(resp, bPtr, bLen) { return respSend(resp, bPtr, bLen, true); },
+    sa_http_server_resp_send_file_v2(resp, fileFd, offset, count, _timeoutMs, outSent) {
+      if (outSent === 0n) return 5n;
+      storeU64(outSent, 0n);
+      if (fileFd < 0n || fileFd > 2147483647n) return 5n;
+      const r = sresps.get(Number(resp));
+      if (!r) return 5n;
+      if (r.ended || r.sent) return 2n;
+      try {
+        streamWriteAll(r.id, Buffer.from(
+          `HTTP/1.1 ${r.status} ${reason(r.status)}\r\n${respHeadLines(r)}`
+          + `Content-Length: ${count}\r\nConnection: close\r\n\r\n`,
+          "latin1"));
+        r.sent = true;
+        let sent = 0;
+        let pos = Number(offset);
+        const total = Number(count);
+        while (sent < total) {
+          const want = Math.min(CHUNK, total - sent);
+          const buf = Buffer.alloc(want);
+          const n = readSync(Number(fileFd), buf, 0, want, pos);
+          if (n === 0) break;
+          streamWriteAll(r.id, buf.subarray(0, n));
+          sent += n;
+          pos += n;
+        }
+        storeU64(outSent, BigInt(sent));
+        r.ended = true;
+        closeConn(r.id);
+        return sent === total ? 0n : 6n;
+      } catch { return 6n; }
+    },
+    sa_http_server_resp_stream_free(resp) {
+      return sresps.delete(Number(resp)) ? 0n : 2n;
+    },
+    sa_http_server_resp_stream_free_v2(resp) {
+      return sresps.delete(Number(resp)) ? 0n : 5n;
+    },
+    sa_http_server_resp_free(resp) { return sresps.delete(Number(resp)) ? 0n : 2n; },
+    sa_http_server_resp_free_v2(resp) { return sresps.delete(Number(resp)) ? 0n : 5n; },
+    sa_http_server_hist_v2() { return 0n; },
+    sa_http_server_hist_reset_v2(srv) {
+      return servers.has(Number(srv)) ? 0n : 5n;
+    },
+    sa_http_server_free(srv) { return serverFree(srv, false); },
+    sa_http_server_free_v2(srv) { return serverFree(srv, true); },
+    sa_http_server_set_max_body_bytes(srv, maxb) {
+      const s = servers.get(Number(srv));
+      if (!s) return 2n;
+      if (maxb <= 0n || maxb > 1073741824n) return 2n;
+      s.maxBody = Number(maxb);
+      return 0n;
+    },
+    sa_http_server_stop_serving(srv) {
+      const s = servers.get(Number(srv));
+      if (!s) return 2n;
+      s.stopped = true;
+      if (s.id !== null) rpc({ op: "close", id: s.id }, 5000);
+      return 0n;
+    },
+    sa_http_server_serve_threaded(srv, _numThreads, handler, ctx, maxRequests) {
+      const s = servers.get(Number(srv));
+      if (!s || s.id === null) return 2n;
+      let served = 0n;
+      while (!s.stopped && (maxRequests === 0n || served < maxRequests)) {
+        const out = hostAlloc(Buffer.alloc(8));
+        const rc = serverAccept(srv, -1, out, false);
+        if (rc !== 0n) return s.stopped ? 0n : 2n;
+        served++;
+        const reqH = H.loadU64(out);
+        if (callEntry(handler, reqH, ctx) === null) return 2n;
+      }
+      return 0n;
+    },
+    sa_http_server_websocket_upgrade(req, out) {
+      return serverWsUpgrade(req, out, false);
+    },
+    sa_http_server_websocket_upgrade_v2(req, out) {
+      return serverWsUpgrade(req, out, true);
+    },
+    sa_http_server_websocket_read(h, maxLen, outOp, outPtr, outLen) {
+      return serverWsRead(h, maxLen, outOp, outPtr, outLen, false);
+    },
+    sa_http_server_websocket_read_v2(h, maxLen, outOp, outPtr, outLen) {
+      return serverWsRead(h, maxLen, outOp, outPtr, outLen, true);
+    },
+    sa_http_server_websocket_write(h, opcode, pPtr, pLen) {
+      return serverWsWrite(h, opcode, pPtr, pLen, false);
+    },
+    sa_http_server_websocket_write_v2(h, opcode, pPtr, pLen) {
+      return serverWsWrite(h, opcode, pPtr, pLen, true);
+    },
+    sa_http_server_websocket_poll_v2(h, interests, timeoutMs, outEvents) {
+      if (outEvents === 0n) return 5n;
+      storeU32(outEvents, 0);
+      const ws = wsH.get(Number(h));
+      if (!ws || !ws.server) return 5n;
+      if (ws.closed) return 2n;
+      try {
+        const r = readerOf(ws.id);
+        let events = 0;
+        if (Number(interests) & 1) {
+          if (r.buf.length > 0 || r.eof) events |= 1;
+          else {
+            const resp = rpc({ op: "poll", id: ws.id, interests: 1 },
+                             Math.max(0, Number(timeoutMs)));
+            if (resp.error) return 6n;
+            if (resp.events & 1) events |= 1;
+          }
+        }
+        if (Number(interests) & 2) events |= 2;
+        storeU32(outEvents, events);
+        if (events === 0 && Number(timeoutMs) > 0) return 3n;
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_http_server_websocket_close_v2(h, code, rPtr, rLen) {
+      const ws = wsH.get(Number(h));
+      if (!ws || !ws.server) return 5n;
+      if (Number(rLen) > 123) return 4n;
+      try {
+        const payload = Buffer.alloc(2 + Number(rLen));
+        payload.writeUInt16BE(Number(code) & 0xffff, 0);
+        if (Number(rLen) > 0) memBytes(rPtr, rLen).copy(payload, 2);
+        wsWriteFrame(ws.id, 8, payload, false);
+      } catch { return 6n; }
+      ws.closed = true;
+      closeConn(ws.id);
+      wsH.delete(Number(h));
+      return 0n;
+    },
+    sa_http_server_websocket_free(h) {
+      const ws = wsH.get(Number(h));
+      if (!ws || !ws.server) return 2n;
+      wsH.delete(Number(h));
+      closeConn(ws.id);
+      return 0n;
+    },
+    sa_http_server_websocket_free_v2(h) {
+      const ws = wsH.get(Number(h));
+      if (!ws || !ws.server) return 5n;
+      wsH.delete(Number(h));
+      closeConn(ws.id);
+      return 0n;
+    },
+  };
+
+  function serverStart(srv, hostPtr, hostLen, port, v2) {
+    const s = servers.get(Number(srv));
+    if (v2 && (Number(hostLen) === 0 || hostPtr === 0n)) return 5n;
+    if (!s) return v2 ? 5n : 2n;
+    const host = memStr(hostPtr, hostLen);
+    const r = rpc({ op: "listen", host, port: Number(port) }, 10000);
+    if (r.error) return v2 ? 6n : 2n;
+    s.id = r.id;
+    s.local = r.local;
+    return 0n;
+  }
+  function serverAccept(srv, timeoutMs, out, v2, tryReady = false) {
+    const s = servers.get(Number(srv));
+    if (v2 && out === 0n) return 5n;
+    if (v2) storeU64(out, 0n);
+    if (!s || s.id === null) return v2 ? 5n : 2n;
+    const waitMs = timeoutMs < 0 ? BLOCK_CAP_MS : timeoutMs;
+    const r = rpc({ op: "accept", id: s.id }, waitMs);
+    if (r.error) return v2 ? 6n : 2n;
+    if (r.timeout) return tryReady || timeoutMs === 0 ? 1n : 3n;
+    const id = r.id;
+    try {
+      const head = readUntilHeaders(id);
+      const reqLine = (head.split("\n")[0] ?? "").trim();
+      const parts = reqLine.split(" ").filter((x) => x !== "");
+      const method = parts[0] ?? "";
+      const target = parts[1] ?? "/";
+      const qi = target.indexOf("?");
+      const path = qi < 0 ? target : target.slice(0, qi);
+      const hdrs = headerList(head);
+      const te = lookupHeader(hdrs, "transfer-encoding");
+      const chunked = te !== undefined && te.toLowerCase().includes("c");
+      const cl = lookupHeader(hdrs, "content-length");
+      const clen = cl !== undefined ? (Number.parseInt(cl.trim(), 10) || 0) : 0;
+      const body = chunked ? readBody(id, 0, true)
+        : clen > 0 ? readBody(id, clen, false) : Buffer.alloc(0);
+      const h = allocHandle();
+      sreqs.set(h, { id, method, path, target, headers: hdrs,
+                     body: Buffer.from(body), peer: r.peer });
+      storeU64(out, BigInt(h));
+      return 0n;
+    } catch {
+      closeConn(id);
+      return v2 ? 6n : 2n;
+    }
+  }
+  function respNew(req, status, out, chunked, v2) {
+    const st = Number(status);
+    if (v2 && (st < 100 || st > 599 || out === 0n)) return 5n;
+    if (v2) storeU64(out, 0n);
+    const r = sreqs.get(Number(req));
+    if (!r) return v2 ? 5n : 2n;
+    const h = allocHandle();
+    sresps.set(h, { id: r.id, status: st, chunked, sent: false,
+                    buf: Buffer.alloc(0), ended: false, ct: null, headers: [] });
+    storeU64(out, BigInt(h));
+    return 0n;
+  }
+  function respHeadLines(r) {
+    return (r.ct !== null ? `Content-Type: ${r.ct}\r\n` : "")
+      + r.headers.map(([k, v]) => `${k}: ${v}\r\n`).join("");
+  }
+  function respAddHeader(resp, nPtr, nLen, vPtr, vLen) {
+    if (Number(nLen) === 0 || nPtr === 0n
+        || (Number(vLen) > 0 && vPtr === 0n)) return 5n;
+    const r = sresps.get(Number(resp));
+    if (!r) return 5n;
+    if (r.sent || r.ended) return 2n;
+    const hn = memStr(nPtr, nLen);
+    const hv = Number(vLen) > 0 ? memStr(vPtr, vLen) : "";
+    const tokenOk = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/.test(hn);
+    const valueOk = [...hv].every((c) => c === "\t" || (c >= " " && c !== "\x7f"));
+    if (!tokenOk || !valueOk) return 5n;
+    const lower = hn.toLowerCase();
+    if (lower === "content-type") { r.ct = hv; return 0n; }
+    if (["content-length", "connection", "transfer-encoding"].includes(lower))
+      return 5n;
+    r.headers.push([hn, hv]);
+    return 0n;
+  }
+  function respStreamWrite(resp, bPtr, bLen, v2) {
+    const blen = Number(bLen);
+    if (v2 && blen > 16777216) return 4n;
+    if (v2 && blen > 0 && bPtr === 0n) return 5n;
+    const r = sresps.get(Number(resp));
+    if (!r) return v2 ? 5n : 2n;
+    if (r.ended) return 2n;
+    if (blen > 0) r.buf = Buffer.concat([r.buf, memBytes(bPtr, bLen)]);
+    return 0n;
+  }
+  function respFlush(resp, v2) {
+    const r = sresps.get(Number(resp));
+    if (!r) return v2 ? 5n : 2n;
+    if (r.ended) return 2n;
+    try {
+      if (!r.sent) {
+        const te = r.chunked ? "Transfer-Encoding: chunked\r\n" : "";
+        streamWriteAll(r.id, Buffer.from(
+          `HTTP/1.1 ${r.status} ${reason(r.status)}\r\n${respHeadLines(r)}${te}`
+          + "Connection: close\r\n\r\n", "latin1"));
+        r.sent = true;
+      }
+      if (r.chunked && r.buf.length > 0) {
+        streamWriteAll(r.id, Buffer.concat([
+          Buffer.from(r.buf.length.toString(16) + "\r\n", "latin1"),
+          r.buf, Buffer.from("\r\n", "latin1")]));
+        r.buf = Buffer.alloc(0);
+      }
+      return 0n;
+    } catch { return 2n; }
+  }
+  function respEnd(resp, v2) {
+    const r = sresps.get(Number(resp));
+    if (!r) return v2 ? 5n : 2n;
+    if (r.ended) return 2n;
+    try {
+      if (!r.sent) {
+        const te = r.chunked ? "Transfer-Encoding: chunked\r\n"
+          : `Content-Length: ${r.buf.length}\r\n`;
+        streamWriteAll(r.id, Buffer.from(
+          `HTTP/1.1 ${r.status} ${reason(r.status)}\r\n${respHeadLines(r)}${te}`
+          + "Connection: close\r\n\r\n", "latin1"));
+        r.sent = true;
+      }
+      if (r.chunked) {
+        if (r.buf.length > 0)
+          streamWriteAll(r.id, Buffer.concat([
+            Buffer.from(r.buf.length.toString(16) + "\r\n", "latin1"),
+            r.buf, Buffer.from("\r\n", "latin1")]));
+        streamWriteAll(r.id, Buffer.from("0\r\n\r\n", "latin1"));
+      } else if (r.buf.length > 0) streamWriteAll(r.id, r.buf);
+      r.buf = Buffer.alloc(0);
+      r.ended = true;
+      closeConn(r.id);
+      return 0n;
+    } catch { return 2n; }
+  }
+  function respSend(resp, bPtr, bLen, v2) {
+    const r = sresps.get(Number(resp));
+    if (!r) return v2 ? 5n : 2n;
+    if (r.ended) return 2n;
+    try {
+      const body = Number(bLen) > 0 ? memBytes(bPtr, bLen) : Buffer.alloc(0);
+      streamWriteAll(r.id, Buffer.concat([
+        Buffer.from(`HTTP/1.1 ${r.status} ${reason(r.status)}\r\n`
+          + `${respHeadLines(r)}Content-Length: ${body.length}\r\n`
+          + "Connection: close\r\n\r\n", "latin1"), body]));
+      r.ended = true;
+      closeConn(r.id);
+      return 0n;
+    } catch { return 2n; }
+  }
+  function serverFree(srv, v2) {
+    const s = servers.get(Number(srv));
+    if (!s) return v2 ? 5n : 2n;
+    servers.delete(Number(srv));
+    if (s.id !== null) rpc({ op: "close", id: s.id }, 5000);
+    return 0n;
+  }
+  function serverWsUpgrade(req, out, v2) {
+    const fail = v2 ? 5n : 2n;
+    if (out === 0n) return fail;
+    if (v2) storeU64(out, 0n);
+    const r = sreqs.get(Number(req));
+    if (!r) return fail;
+    const get = (n) => lookupHeader(r.headers, n)?.trim();
+    const upgradeOk = (get("upgrade") ?? "").toLowerCase() === "websocket";
+    const connOk = (get("connection") ?? "").split(",")
+      .some((t) => t.trim().toLowerCase() === "upgrade");
+    const key = get("sec-websocket-key");
+    const keyOk = key !== undefined && key.length === 24
+      && Buffer.from(key, "base64").length === 16;
+    const versionOk = get("sec-websocket-version") === "13";
+    if (!(upgradeOk && connOk && keyOk && versionOk)) return fail;
+    try {
+      const accept = createHash("sha1")
+        .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+      streamWriteAll(r.id, Buffer.from(
+        "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n"
+        + `connection: Upgrade\r\nsec-websocket-accept: ${accept}\r\n\r\n`,
+        "latin1"));
+      sreqs.delete(Number(req));
+      const h = allocHandle();
+      wsH.set(h, { id: r.id, server: true, closed: false });
+      storeU64(out, BigInt(h));
+      return 0n;
+    } catch { return v2 ? 6n : 2n; }
+  }
+  function serverWsRead(h, maxLen, outOp, outPtr, outLen, v2) {
+    if (outOp === 0n || outPtr === 0n || outLen === 0n)
+      return v2 ? 5n : 2n;
+    if (v2) {
+      H.dataView().setUint8(Number(outOp), 0);
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+    }
+    const ws = wsH.get(Number(h));
+    if (!ws || !ws.server) return v2 ? 5n : 2n;
+    if (ws.closed) return 2n;
+    try {
+      const [op, data] = wsReadMessage(
+        ws, Math.min(Number(maxLen), 16 * 1024 * 1024));
+      return wsDeliver(op, data, outOp, outPtr, outLen);
+    } catch { return v2 ? 6n : 2n; }
+  }
+  function serverWsWrite(h, opcode, pPtr, pLen, v2) {
+    const ws = wsH.get(Number(h));
+    if (!ws || !ws.server) return v2 ? 5n : 2n;
+    if (ws.closed) return 2n;
+    try {
+      const payload = Number(pLen) === 0 ? Buffer.alloc(0) : memBytes(pPtr, pLen);
+      wsWriteFrame(ws.id, Number(opcode) & 0x0f, payload, false);
+      return 0n;
+    } catch { return v2 ? 6n : 2n; }
+  }
+
+  // ---- sse turn (LLM streaming; interp parser mirrored) ----
+  const sseTurn = (ex, a) => {
+    const [urlPtr, urlLen, bPtr, bLen, kPtr, kLen, apiMode,
+           outText, outTextLen, outCalls, outCallsLen,
+           outUsage, outUsageLen, outReason, outReasonLen] = a;
+    if (outText === 0n || outTextLen === 0n || outCalls === 0n || outCallsLen === 0n)
+      return 2n;
+    for (const p of [outText, outTextLen, outCalls, outCallsLen]) storeU64(p, 0n);
+    if (ex && outUsage !== 0n && outUsageLen !== 0n) {
+      storeU64(outUsage, 0n); storeU64(outUsageLen, 0n);
+    }
+    if (ex && outReason !== 0n && outReasonLen !== 0n) {
+      storeU64(outReason, 0n); storeU64(outReasonLen, 0n);
+    }
+    if (urlPtr === 0n) return 2n;
+    const headers = [["Accept", "text/event-stream"],
+                     ["Content-Type", "application/json"]];
+    if (kPtr !== 0n)
+      headers.push(["Authorization", "Bearer " + memStr(kPtr, kLen)]);
+    const req = { method: 2, url: memStr(urlPtr, urlLen),
+                  headers: [...headers].reverse(),
+                  body: Number(bLen) === 0 || bPtr === 0n
+                    ? Buffer.alloc(0) : memBytes(bPtr, bLen),
+                  proxy: null };
+    let resp;
+    try { resp = httpDo(req); } catch { return 2n; }
+    if (resp.status !== 200) return 2n;
+    let text = "", reasoning = "", usage = "";
+    const calls = [];
+    let active = []; // [key, cid, name, argsRef]
+    let streamDone = false;
+    const finalize = (key) => {
+      const e = active.find((x) => x[0] === key);
+      if (!e) return;
+      active = active.filter((x) => x !== e);
+      if (e[2] !== "") calls.push([e[1], e[2], e[3].v]);
+    };
+    const captureUsage = (payload) => {
+      const m = payload.match(/"usage"\s*:\s*\{/);
+      if (!m) return;
+      let i = m.index + m[0].length - 1;
+      let depth = 0, inStr = false, esc = false;
+      for (let k = i; k < payload.length; k++) {
+        const c = payload[k];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (c === "\\") esc = true;
+          else if (c === '"') inStr = false;
+        } else if (c === '"') inStr = true;
+        else if (c === "{") depth++;
+        else if (c === "}") {
+          depth--;
+          if (depth === 0) { usage = payload.slice(i, k + 1); return; }
+        }
+      }
+    };
+    const handleEvent = (payload) => {
+      captureUsage(payload);
+      let root;
+      try { root = JSON.parse(payload); } catch { return; }
+      if (apiMode === 0n) {
+        if (root.type === "response.output_text.delta"
+            && typeof root.delta === "string") {
+          H.stdoutWrite(root.delta); text += root.delta;
+        } else if ((root.type === "response.reasoning_summary_text.delta"
+                    || root.type === "response.reasoning_text.delta")
+                   && typeof root.delta === "string") {
+          reasoning += root.delta;
+        } else if (root.type === "response.output_item.added"
+                   && root.item?.type === "function_call") {
+          const cid = root.item.call_id ?? "";
+          finalize(cid);
+          active.push([cid, cid, root.item.name ?? "", { v: "" }]);
+        } else if (root.type === "response.function_call_arguments.delta") {
+          let target = active.find((x) => x[0] === root.item_id)
+            ?? active[active.length - 1];
+          if (target && typeof root.delta === "string") target[3].v += root.delta;
+        } else if (root.type === "response.completed") streamDone = true;
+      } else {
+        const delta = root.choices?.[0]?.delta;
+        if (!delta) return;
+        if (typeof delta.content === "string") {
+          H.stdoutWrite(delta.content); text += delta.content;
+        }
+        if (typeof delta.reasoning === "string") reasoning += delta.reasoning;
+        if (typeof delta.reasoning_content === "string")
+          reasoning += delta.reasoning_content;
+        for (const tc of delta.tool_calls ?? []) {
+          const idx = String(tc.index ?? 0);
+          if (tc.id !== undefined) {
+            finalize(idx);
+            active.push([idx, tc.id, tc.function?.name ?? "",
+                         { v: tc.function?.arguments ?? "" }]);
+          } else {
+            const target = active.find((x) => x[0] === idx);
+            if (target && typeof tc.function?.arguments === "string")
+              target[3].v += tc.function.arguments;
+          }
+        }
+      }
+    };
+    const bodyText = resp.body.toString("utf8");
+    for (const ev of bodyText.split(/\r\n\r\n|\n\n/)) {
+      if (streamDone) break;
+      if (ev === "") continue;
+      const parts = [];
+      let isDone = false;
+      for (const line of ev.split("\n")) {
+        const t = line.trim();
+        if (t.startsWith("data:")) {
+          const d = t.slice(5).trim();
+          if (d === "[DONE]") isDone = true;
+          else parts.push(d);
+        }
+      }
+      if (isDone) streamDone = true;
+      else if (parts.length) handleEvent(parts.join("\n"));
+    }
+    for (const e of [...active]) if (e[2] !== "") calls.push([e[1], e[2], e[3].v]);
+    H.stdoutWrite("\n");
+    const esc = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+      .replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
+    const callsJson = "[" + calls.map(([cid, nm, args]) =>
+      `{"call_id":"${esc(cid)}","name":"${esc(nm)}","args":"${esc(args)}"}`)
+      .join(",") + "]";
+    storePtrLen(outText, outTextLen, text);
+    storePtrLen(outCalls, outCallsLen, callsJson);
+    if (ex && outUsage !== 0n && outUsageLen !== 0n)
+      storePtrLen(outUsage, outUsageLen, usage);
+    if (ex && outReason !== 0n && outReasonLen !== 0n)
+      storePtrLen(outReason, outReasonLen, reasoning);
+    return calls.length ? 1n : 0n;
+  };
+  env.sa_http_client_sse_turn = (...a) => sseTurn(false, a);
+  env.sa_http_client_sse_turn_ex = (...a) => sseTurn(true, a);
+
+  // ---- net tcp/udp/addr ----
+  const streams = new Map();   // h -> {id, opts:{}}
+  const listeners = new Map(); // h -> {id, local}
+  const udps = new Map();      // h -> {id, opts:{}}
+  const addrs = new Map();     // h -> {address, port, family, scope}
+  const unixAddrs = new Map(); // h -> {kind, bytes}
+  const allocAddr = (a) => {
+    const h = allocHandle();
+    addrs.set(h, { address: a?.address ?? "", port: a?.port ?? 0,
+                   family: a?.family ?? "IPv4", scope: 0 });
+    return h;
+  };
+  const parseIpv4 = (text) => {
+    const parts = text.split(".");
+    if (parts.length !== 4) return null;
+    const bytes = [];
+    for (const p of parts) {
+      if (!/^\d{1,3}$/.test(p)) return null;
+      const v = Number(p);
+      if (v > 255) return null;
+      bytes.push(v);
+    }
+    return Buffer.from(bytes);
+  };
+  const parseIpv6 = (text) => {
+    let scope = 0n;
+    let t = text;
+    const pct = t.indexOf("%");
+    if (pct >= 0) {
+      const s = t.slice(pct + 1);
+      if (!/^\d+$/.test(s)) return null;
+      scope = BigInt(s);
+      t = t.slice(0, pct);
+    }
+    const halves = t.split("::");
+    if (halves.length > 2) return null;
+    const parseGroups = (s) => {
+      if (s === "") return [];
+      const out = [];
+      for (const g of s.split(":")) {
+        if (g.includes(".")) {
+          const v4 = parseIpv4(g);
+          if (!v4) return null;
+          out.push(v4.readUInt16BE(0), v4.readUInt16BE(2));
+        } else {
+          if (!/^[0-9a-fA-F]{1,4}$/.test(g)) return null;
+          out.push(parseInt(g, 16));
+        }
+      }
+      return out;
+    };
+    const head = parseGroups(halves[0]);
+    if (head === null) return null;
+    let groups;
+    if (halves.length === 2) {
+      const tail = parseGroups(halves[1]);
+      if (tail === null || head.length + tail.length > 7) return null;
+      groups = [...head, ...Array(8 - head.length - tail.length).fill(0), ...tail];
+    } else {
+      if (head.length !== 8) return null;
+      groups = head;
+    }
+    const buf = Buffer.alloc(16);
+    groups.forEach((g, i) => buf.writeUInt16BE(g, i * 2));
+    return { bytes: buf, scope };
+  };
+  const formatIpv6 = (buf) => {
+    const groups = [];
+    for (let i = 0; i < 8; i++) groups.push(buf.readUInt16BE(i * 2));
+    let bestStart = -1, bestLen = 0, curStart = -1, curLen = 0;
+    for (let i = 0; i < 8; i++) {
+      if (groups[i] === 0) {
+        if (curStart < 0) { curStart = i; curLen = 1; }
+        else curLen++;
+        if (curLen > bestLen) { bestLen = curLen; bestStart = curStart; }
+      } else { curStart = -1; curLen = 0; }
+    }
+    if (bestLen < 2) return groups.map((g) => g.toString(16)).join(":");
+    const head = groups.slice(0, bestStart).map((g) => g.toString(16)).join(":");
+    const tail = groups.slice(bestStart + bestLen).map((g) => g.toString(16)).join(":");
+    return head + "::" + tail;
+  };
+  const parsePort = (s) => {
+    if (!/^\d+$/.test(s)) return null;
+    const v = Number(s);
+    return v <= 65535 ? v : null;
+  };
+  const fmtOut = (text, out, cap, outLen) => {
+    if (outLen === 0n) return 0n;
+    storeU64(outLen, 0n);
+    const capN = cap < 0n ? Infinity : Number(cap);
+    const buf = Buffer.from(text, "utf8");
+    if (buf.length > capN) {
+      if (capN > 0) H.writeMem(out, buf.subarray(0, capN));
+      return 0n;
+    }
+    H.writeMem(out, buf);
+    storeU64(outLen, BigInt(buf.length));
+    return 1n;
+  };
+  Object.assign(env, {
+    sa_net_tcp_connect(hostPtr, hostLen, port) {
+      const host = memStr(hostPtr, hostLen);
+      const r = rpc({ op: "connect", host, port: Number(port) });
+      if (r.error) return [BigInt(fsErrCode(r.error)), 0n];
+      const h = allocHandle();
+      streams.set(h, { id: r.id, opts: {} });
+      return [0n, BigInt(h)];
+    },
+    sa_net_tcp_listener_bind(hostPtr, hostLen, port) {
+      let host = memStr(hostPtr, hostLen);
+      if (host === "") host = "0.0.0.0";
+      const r = rpc({ op: "listen", host, port: Number(port) }, 10000);
+      if (r.error) return [BigInt(fsErrCode(r.error)), 0n];
+      const h = allocHandle();
+      listeners.set(h, { id: r.id, local: r.local });
+      return [0n, BigInt(h)];
+    },
+    sa_net_tcp_listener_accept(lh) {
+      const l = listeners.get(Number(lh));
+      if (!l) return [2n, 0n];
+      const r = rpc({ op: "accept", id: l.id }, BLOCK_CAP_MS);
+      if (r.error) return [BigInt(fsErrCode(r.error)), 0n];
+      if (r.timeout) return [6n, 0n];
+      const h = allocHandle();
+      streams.set(h, { id: r.id, opts: {} });
+      return [0n, BigInt(h)];
+    },
+    sa_net_tcp_listener_local_addr(lh) {
+      const l = listeners.get(Number(lh));
+      if (!l) return [2n, 0n];
+      const r = rpc({ op: "addr", id: l.id, which: "local" }, 5000);
+      if (r.error) return [6n, 0n];
+      return [0n, BigInt(allocAddr(r.addr))];
+    },
+    sa_net_tcp_listener_close(lh) {
+      const l = listeners.get(Number(lh));
+      if (!l) return [2n, 0n];
+      listeners.delete(Number(lh));
+      rpc({ op: "close", id: l.id }, 5000);
+      return [0n, 0n];
+    },
+    sa_net_tcp_stream_read(sh, buf, cap) {
+      const s = streams.get(Number(sh));
+      if (!s) return [2n, 0n];
+      try {
+        const rd = readerOf(s.id);
+        if (rd.buf.length === 0 && !rd.eof) readMore(s.id);
+        const n = Math.min(Number(cap), rd.buf.length);
+        if (n > 0) {
+          H.writeMem(buf, rd.buf.subarray(0, n));
+          rd.buf = rd.buf.subarray(n);
+        }
+        return [0n, BigInt(n)];
+      } catch { return [6n, 0n]; }
+    },
+    sa_net_tcp_stream_read_exact(sh, buf, len) {
+      const s = streams.get(Number(sh));
+      if (!s) return [2n, 0n];
+      try {
+        const data = readExact(s.id, Number(len));
+        H.writeMem(buf, data);
+        return [0n, 0n];
+      } catch { return [6n, 0n]; }
+    },
+    sa_net_tcp_stream_write_all(sh, buf, len) {
+      const s = streams.get(Number(sh));
+      if (!s) return [2n, 0n];
+      try {
+        streamWriteAll(s.id, memBytes(buf, len));
+        return [0n, 0n];
+      } catch { return [6n, 0n]; }
+    },
+    sa_net_tcp_stream_write(sh, buf, len) {
+      const s = streams.get(Number(sh));
+      if (!s) return -2n;
+      try {
+        streamWriteAll(s.id, memBytes(buf, len));
+        return BigInt(len);
+      } catch { return -6n; }
+    },
+    sa_net_tcp_stream_peek(sh, buf, cap) {
+      const s = streams.get(Number(sh));
+      if (!s) return -2n;
+      try {
+        const rd = readerOf(s.id);
+        if (rd.buf.length === 0 && !rd.eof) readMore(s.id);
+        const n = Math.min(Number(cap), rd.buf.length);
+        if (n > 0) H.writeMem(buf, rd.buf.subarray(0, n));
+        return BigInt(n);
+      } catch { return -6n; }
+    },
+    sa_net_tcp_stream_flush() { return 0n; },
+    sa_net_tcp_stream_shutdown(sh, how) {
+      const s = streams.get(Number(sh));
+      if (!s) return 2n;
+      const r = rpc({ op: "shutdown", id: s.id, how: Number(how) }, 5000);
+      return r.error ? 6n : 0n;
+    },
+    sa_net_tcp_stream_close(sh) {
+      const s = streams.get(Number(sh));
+      if (!s) return [2n, 0n];
+      streams.delete(Number(sh));
+      closeConn(s.id);
+      return [0n, 0n];
+    },
+    sa_net_tcp_stream_peer_addr(sh) {
+      const s = streams.get(Number(sh));
+      if (!s) return 2n;
+      const r = rpc({ op: "addr", id: s.id, which: "peer" }, 5000);
+      if (r.error) return 6n;
+      return BigInt(allocAddr(r.addr));
+    },
+    sa_net_tcp_stream_set_read_timeout(sh, v) {
+      return streamOpt(sh, "rtime", v);
+    },
+    sa_net_tcp_stream_set_write_timeout(sh, v) {
+      return streamOpt(sh, "wtime", v);
+    },
+    sa_net_tcp_stream_set_ttl(sh, v) { return streamOpt(sh, "ttl", v); },
+    sa_net_tcp_stream_set_nodelay(sh, v) {
+      const s = streams.get(Number(sh));
+      if (!s) return 2n;
+      s.opts.nodelay = v;
+      rpc({ op: "setopt", id: s.id, nodelay: v !== 0n }, 5000);
+      return 0n;
+    },
+    sa_net_tcp_stream_set_nonblocking(sh, _en) {
+      // interp toggles fd flags; host reads stay blocking-model
+      return streams.has(Number(sh)) ? 0n : 2n;
+    },
+    sa_net_udp_bind(hostPtr, hostLen, port) {
+      let host = memStr(hostPtr, hostLen);
+      if (host === "") host = "0.0.0.0";
+      const r = rpc({ op: "udp_bind", host, port: Number(port) }, 10000);
+      if (r.error) return BigInt(fsErrCode(r.error));
+      const h = allocHandle();
+      udps.set(h, { id: r.id, opts: {} });
+      return BigInt(h);
+    },
+    sa_net_udp_connect(sh, hostPtr, hostLen, port) {
+      const u = udps.get(Number(sh));
+      if (!u) return 2n;
+      const r = rpc({ op: "udp_connect", id: u.id,
+                      host: memStr(hostPtr, hostLen), port: Number(port) }, 10000);
+      return r.error ? 6n : 0n;
+    },
+    sa_net_udp_local_addr(sh) {
+      const u = udps.get(Number(sh));
+      if (!u) return 2n;
+      const r = rpc({ op: "addr", id: u.id, which: "local" }, 5000);
+      if (r.error) return 6n;
+      return BigInt(allocAddr(r.addr));
+    },
+    sa_net_udp_send(sh, buf, len) {
+      const u = udps.get(Number(sh));
+      if (!u) return -2n;
+      const r = rpc({ op: "udp_send", id: u.id,
+                      data: memBytes(buf, len).toString("base64") }, 10000);
+      return r.error ? -6n : BigInt(r.n);
+    },
+    sa_net_udp_send_to(sh, buf, len, hostPtr, hostLen, port) {
+      const u = udps.get(Number(sh));
+      if (!u) return -2n;
+      const r = rpc({ op: "udp_send", id: u.id,
+                      data: memBytes(buf, len).toString("base64"),
+                      host: memStr(hostPtr, hostLen), port: Number(port) }, 10000);
+      return r.error ? -6n : BigInt(r.n);
+    },
+    sa_net_udp_recv(sh, buf, cap) { return udpRecv(sh, buf, cap, false, null); },
+    sa_net_udp_peek(sh, buf, cap) { return udpRecv(sh, buf, cap, true, null); },
+    sa_net_udp_recv_from(sh, buf, cap, outAddr) {
+      return udpRecv(sh, buf, cap, false, outAddr);
+    },
+    sa_net_udp_peek_from(sh, buf, cap, outAddr) {
+      return udpRecv(sh, buf, cap, true, outAddr);
+    },
+    sa_net_udp_set_read_timeout(sh, v) { return udpOpt(sh, "rtime", v); },
+    sa_net_udp_set_write_timeout(sh, v) { return udpOpt(sh, "wtime", v); },
+    sa_net_udp_set_broadcast(sh, v) { return udpOpt(sh, "bcast", v); },
+    sa_net_udp_set_ttl(sh, v) { return udpOpt(sh, "ttl", v); },
+    sa_net_udp_set_nonblocking(sh, _en) {
+      return udps.has(Number(sh)) ? 0n : 2n;
+    },
+    sa_net_udp_join_multicast_v4(sh) { return udps.has(Number(sh)) ? 0n : 2n; },
+    sa_net_udp_leave_multicast_v4(sh) { return udps.has(Number(sh)) ? 0n : 2n; },
+    sa_net_udp_join_multicast_v6(sh) { return udps.has(Number(sh)) ? 0n : 2n; },
+    sa_net_udp_leave_multicast_v6(sh) { return udps.has(Number(sh)) ? 0n : 2n; },
+    sa_net_udp_set_multicast_loop_v4(sh, _v) {
+      return udps.has(Number(sh)) ? 0n : 2n;
+    },
+    sa_net_udp_set_multicast_ttl_v4(sh, _v) {
+      return udps.has(Number(sh)) ? 0n : 2n;
+    },
+    sa_net_udp_close(sh) {
+      const u = udps.get(Number(sh));
+      if (!u) return 2n;
+      udps.delete(Number(sh));
+      rpc({ op: "close", id: u.id }, 5000);
+      return 0n;
+    },
+    sa_net_addr_host(h) {
+      const a = addrs.get(Number(h));
+      return a ? intern(a.address) : 0n;
+    },
+    sa_net_addr_host_len(h) {
+      const a = addrs.get(Number(h));
+      return BigInt(a ? a.address.length : 0);
+    },
+    sa_net_addr_port(h) { return BigInt(addrs.get(Number(h))?.port ?? 0); },
+    sa_net_addr_family(h) {
+      const a = addrs.get(Number(h));
+      return BigInt(a ? (a.family === "IPv6" ? 10 : 2) : 0);
+    },
+    sa_net_addr_scope_id(h) {
+      const a = addrs.get(Number(h));
+      return a && a.family === "IPv6" ? BigInt(a.scope) : 0n;
+    },
+    sa_net_addr_free(h) {
+      return addrs.delete(Number(h)) ? [0n, 0n] : [2n, 0n];
+    },
+    sa_net_unix_addr_kind(h) {
+      return BigInt(unixAddrs.get(Number(h))?.kind ?? 0);
+    },
+    sa_net_unix_addr_is_unnamed(h) {
+      const a = unixAddrs.get(Number(h));
+      return BigInt(!a || a.kind === 0 ? 1 : 0);
+    },
+    sa_net_unix_addr_path_ptr(h) {
+      const a = unixAddrs.get(Number(h));
+      return a && a.kind === 1 ? intern(a.bytes) : 0n;
+    },
+    sa_net_unix_addr_path_len(h) {
+      const a = unixAddrs.get(Number(h));
+      return BigInt(a && a.kind === 1 ? a.bytes.length : 0);
+    },
+    sa_net_unix_addr_abstract_ptr(h) {
+      const a = unixAddrs.get(Number(h));
+      return a && a.kind === 2 ? intern(a.bytes) : 0n;
+    },
+    sa_net_unix_addr_abstract_len(h) {
+      const a = unixAddrs.get(Number(h));
+      return BigInt(a && a.kind === 2 ? a.bytes.length : 0);
+    },
+    sa_net_unix_addr_free(h) {
+      return unixAddrs.delete(Number(h)) ? [0n, 0n] : [2n, 0n];
+    },
+    sa_net_ipv4_parse_ascii(ptr, len, out) {
+      if (out === 0n) return 0n;
+      H.writeMem(out, Buffer.alloc(4));
+      const b = parseIpv4(memStr(ptr, len));
+      if (!b) return 0n;
+      H.writeMem(out, b);
+      return 1n;
+    },
+    sa_net_ipv6_parse_ascii(ptr, len, out) {
+      if (out === 0n) return 0n;
+      H.writeMem(out, Buffer.alloc(16));
+      const r = parseIpv6(memStr(ptr, len));
+      if (!r) return 0n;
+      H.writeMem(out, r.bytes);
+      return 1n;
+    },
+    sa_net_socket_addr_v4_parse_ascii(ptr, len, out) {
+      if (out === 0n) return 0n;
+      H.writeMem(out, Buffer.alloc(8));
+      const text = memStr(ptr, len);
+      const ci = text.lastIndexOf(":");
+      if (ci < 0) return 0n;
+      const ip = parseIpv4(text.slice(0, ci));
+      const port = parsePort(text.slice(ci + 1));
+      if (!ip || port === null) return 0n;
+      const buf = Buffer.alloc(8);
+      ip.copy(buf, 0);
+      buf[4] = port & 0xff;
+      buf[5] = port >> 8;
+      H.writeMem(out, buf);
+      return 1n;
+    },
+    sa_net_socket_addr_v6_parse_ascii(ptr, len, out) {
+      if (out === 0n) return 0n;
+      H.writeMem(out, Buffer.alloc(32));
+      const text = memStr(ptr, len);
+      if (text.length < 4 || text[0] !== "[") return 0n;
+      const close = text.lastIndexOf("]");
+      if (close <= 0 || text[close + 1] !== ":") return 0n;
+      const ipText = text.slice(1, close);
+      if (ipText === "") return 0n;
+      const r = parseIpv6(ipText);
+      const port = parsePort(text.slice(close + 2));
+      if (!r || port === null) return 0n;
+      const buf = Buffer.alloc(32);
+      r.bytes.copy(buf, 0);
+      buf[16] = port & 0xff;
+      buf[17] = port >> 8;
+      buf.writeUInt32LE(Number(r.scope & 0xffffffffn), 24);
+      H.writeMem(out, buf);
+      return 1n;
+    },
+    sa_net_ipv4_format_ascii(addr, out, cap, outLen) {
+      if (addr === 0n || out === 0n) {
+        if (outLen !== 0n) storeU64(outLen, 0n);
+        return 0n;
+      }
+      const b = memBytes(addr, 4);
+      return fmtOut(`${b[0]}.${b[1]}.${b[2]}.${b[3]}`, out, cap, outLen);
+    },
+    sa_net_ipv6_format_ascii(addr, out, cap, outLen) {
+      if (addr === 0n || out === 0n) {
+        if (outLen !== 0n) storeU64(outLen, 0n);
+        return 0n;
+      }
+      return fmtOut(formatIpv6(memBytes(addr, 16)), out, cap, outLen);
+    },
+    sa_net_socket_addr_v4_format_ascii(addr, out, cap, outLen) {
+      if (addr === 0n || out === 0n) {
+        if (outLen !== 0n) storeU64(outLen, 0n);
+        return 0n;
+      }
+      const b = memBytes(addr, 6);
+      const port = b[4] | (b[5] << 8);
+      return fmtOut(`${b[0]}.${b[1]}.${b[2]}.${b[3]}:${port}`, out, cap, outLen);
+    },
+    sa_net_socket_addr_v6_format_ascii(addr, out, cap, outLen) {
+      if (addr === 0n || out === 0n) {
+        if (outLen !== 0n) storeU64(outLen, 0n);
+        return 0n;
+      }
+      const b = memBytes(addr, 28);
+      const port = b[16] | (b[17] << 8);
+      const scope = b.readUInt32LE(24);
+      const text = `[${formatIpv6(b.subarray(0, 16))}`
+        + (scope !== 0 ? `%${scope}` : "") + `]:${port}`;
+      return fmtOut(text, out, cap, outLen);
+    },
+  });
+  function streamOpt(sh, key, v) {
+    const s = streams.get(Number(sh));
+    if (!s) return 2n;
+    s.opts[key] = v;
+    return 0n;
+  }
+  function udpOpt(sh, key, v) {
+    const u = udps.get(Number(sh));
+    if (!u) return 2n;
+    u.opts[key] = v;
+    return 0n;
+  }
+  function udpRecv(sh, buf, cap, peek, outAddr) {
+    const u = udps.get(Number(sh));
+    if (!u) return -2n;
+    const r = rpc({ op: "udp_recv", id: u.id, max: Number(cap), peek },
+                  BLOCK_CAP_MS);
+    if (r.error || r.timeout) return -6n;
+    const data = Buffer.from(r.data, "base64");
+    if (data.length > 0) H.writeMem(buf, data);
+    if (outAddr !== null && outAddr !== undefined && outAddr !== 0n)
+      storeU64(outAddr, BigInt(allocAddr(
+        { address: r.address, port: r.port, family: r.family })));
+    return BigInt(data.length);
+  }
+  return env;
+}
