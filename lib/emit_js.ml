@@ -181,6 +181,27 @@
      same table/array-of-tables layout that parse reads back,
      handles from the shared 1000000 counter, status codes
      1 invalid / 2 unknown handle / 3 not found as there),
+     the [sa_yaml_*] surface (parse/parse_at/count_documents/new/
+     free/last_error/kind/get_string/get_i64/get_f64/get_bool/
+     array_len/table_len/array_get_string/array_get_i64/
+     table_key_at/set_string/set_i64/set_f64/set_bool/set_null/
+     set_table/array_push_string/array_push_i64/array_push_f64/
+     array_push_bool/array_push_null/array_push_table/remove/
+     stringify/to_json; the interpreter's configuration-grade
+     YAML 1.2 subset ported byte for byte over latin1 byte
+     strings: kinds 1 null 2 bool 3 integer 4 float 5 string
+     6 array 7 table, block/flow collections, plain/single/double
+     scalars, literal/folded block scalars, comments,
+     multi-document streams, anchors/aliases as deep copies and
+     merge keys, tags/complex keys/tab indentation/duplicate keys
+     as hard parse errors with the same line/col message through
+     [last_error], plain-scalar resolution with radix/legacy-octal
+     integers (overflow widening to float) and .inf/.nan floats,
+     dotted path resolution with numeric array segments, write
+     side creating intermediate tables, stringify/to_json
+     emitting the same layout, handles from the shared 1000000
+     counter, status codes 1 invalid / 2 unknown handle /
+     3 not found as there),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -5385,6 +5406,1851 @@ function __toml_stringify(h, out_ptr, out_len) {
   __toml_out_str(out_ptr, out_len, bytes);
   return 0;
 }
+const __yaml_docs = new Map();
+let __yaml_err = "";
+function __yval(k) {
+  return { k: k, b: false, i: 0n, f: 0, s: "", a: [], o: [] };
+}
+function __y_latin1(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 8192)
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  return s;
+}
+function __y_bytes(s) {
+  const b = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 255;
+  return b;
+}
+function __y_fail_at(line, col, msg) {
+  throw { yaml: "yaml: syntax error (" + msg + ") at line " + line +
+                ", col " + col };
+}
+function __y_fail_unsupported(line, col, msg) {
+  throw { yaml: "yaml: unsupported (" + msg + ") at line " + line +
+                ", col " + col };
+}
+function __y_fail_dup(key, line, col) {
+  throw { yaml: "yaml: duplicate key (" + key + ") at line " + line +
+                ", col " + col };
+}
+function __y_fail_alias(name, line, col) {
+  throw { yaml: "yaml: unknown alias (" + name + ") at line " + line +
+                ", col " + col };
+}
+function __y_starts(s, prefix) {
+  return s.length >= prefix.length && s.slice(0, prefix.length) === prefix;
+}
+function __y_rtrim(s) {
+  let e = s.length;
+  while (e > 0 && (s[e - 1] === " " || s[e - 1] === "\t" || s[e - 1] === "\r"))
+    e--;
+  return s.slice(0, e);
+}
+function __y_trim(s) {
+  let i = 0;
+  while (i < s.length && (s[i] === " " || s[i] === "\t")) i++;
+  return __y_rtrim(s.slice(i));
+}
+function __y_is_blank(s) {
+  for (let i = 0; i < s.length; i++)
+    if (s[i] !== " " && s[i] !== "\t") return false;
+  return true;
+}
+function __y_is_comment(s) {
+  let i = 0;
+  while (i < s.length && (s[i] === " " || s[i] === "\t")) i++;
+  return i < s.length && s[i] === "#";
+}
+function __y_strip_comment(s) {
+  const n = s.length;
+  let i = 0;
+  let quote = "";
+  while (i < n) {
+    const c = s[i];
+    if (quote === "'") {
+      if (c === "'") {
+        if (i + 1 < n && s[i + 1] === "'") i += 2;
+        else { quote = ""; i++; }
+      } else i++;
+    } else if (quote === "\"") {
+      if (c === "\\") i += 2;
+      else {
+        if (c === "\"") quote = "";
+        i++;
+      }
+    } else if (c === "#" && (i === 0 || s[i - 1] === " " || s[i - 1] === "\t")) {
+      return __y_rtrim(s.slice(0, i));
+    } else {
+      if ((c === "'" || c === "\"") &&
+          (i === 0 || s[i - 1] === " " || s[i - 1] === "\t" ||
+           s[i - 1] === ":" || s[i - 1] === "[" || s[i - 1] === "{" ||
+           s[i - 1] === ","))
+        quote = c;
+      i++;
+    }
+  }
+  return __y_rtrim(s);
+}
+function __y_peek(cur) {
+  return cur.i < cur.buf.length ? cur.buf[cur.i] : null;
+}
+function __y_peek_at(cur, off) {
+  const j = cur.i + off;
+  return j < cur.buf.length ? cur.buf[j] : null;
+}
+function __y_bump(cur) {
+  const c = __y_peek(cur);
+  if (c === null) return null;
+  cur.i++;
+  if (c === "\n") { cur.line++; cur.col = 1; }
+  else cur.col++;
+  return c;
+}
+function __y_consume_newline_run(cur) {
+  let n = 0;
+  while (__y_peek(cur) === "\n") {
+    __y_bump(cur);
+    n++;
+    while (__y_peek(cur) === " " || __y_peek(cur) === "\t") __y_bump(cur);
+  }
+  return n;
+}
+function __y_append_folded(out, newlines) {
+  if (newlines <= 1) out.push(" ");
+  else for (let i = 0; i < newlines - 1; i++) out.push("\n");
+}
+function __y_spaces_before_newline(cur) {
+  let j = cur.i;
+  const n = cur.buf.length;
+  while (j < n && (cur.buf[j] === " " || cur.buf[j] === "\t")) j++;
+  return j < n && cur.buf[j] === "\n";
+}
+function __y_parse_single(cur) {
+  __y_bump(cur);
+  const buf = [];
+  for (;;) {
+    const c = __y_peek(cur);
+    if (c === null) throw { yunterminated: true };
+    if (c === "'") {
+      if (__y_peek_at(cur, 1) === "'") {
+        __y_bump(cur); __y_bump(cur); buf.push("'");
+      } else {
+        __y_bump(cur);
+        return buf.join("");
+      }
+    } else if (c === "\n") {
+      const n = __y_consume_newline_run(cur);
+      const next = __y_peek(cur);
+      if (next !== null && next !== "'" && buf.length > 0)
+        __y_append_folded(buf, n);
+    } else if ((c === " " || c === "\t") && __y_spaces_before_newline(cur)) {
+      while (__y_peek(cur) === " " || __y_peek(cur) === "\t") __y_bump(cur);
+    } else {
+      buf.push(c);
+      __y_bump(cur);
+    }
+  }
+}
+function __y_append_codepoint(buf, cp, line, col) {
+  if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+    __y_fail_at(line, col, "escape sequence is not a valid unicode codepoint");
+  if (cp < 0x80) buf.push(String.fromCharCode(cp));
+  else if (cp < 0x800) {
+    buf.push(String.fromCharCode(0xC0 | (cp >> 6)));
+    buf.push(String.fromCharCode(0x80 | (cp & 0x3F)));
+  } else if (cp < 0x10000) {
+    buf.push(String.fromCharCode(0xE0 | (cp >> 12)));
+    buf.push(String.fromCharCode(0x80 | ((cp >> 6) & 0x3F)));
+    buf.push(String.fromCharCode(0x80 | (cp & 0x3F)));
+  } else {
+    buf.push(String.fromCharCode(0xF0 | (cp >> 18)));
+    buf.push(String.fromCharCode(0x80 | ((cp >> 12) & 0x3F)));
+    buf.push(String.fromCharCode(0x80 | ((cp >> 6) & 0x3F)));
+    buf.push(String.fromCharCode(0x80 | (cp & 0x3F)));
+  }
+}
+function __y_parse_double(cur) {
+  __y_bump(cur);
+  const buf = [];
+  for (;;) {
+    const c = __y_peek(cur);
+    if (c === null) throw { yunterminated: true };
+    if (c === "\"") {
+      __y_bump(cur);
+      return buf.join("");
+    } else if (c === "\n") {
+      const n = __y_consume_newline_run(cur);
+      const next = __y_peek(cur);
+      if (next !== null && next !== "\"" && buf.length > 0)
+        __y_append_folded(buf, n);
+    } else if ((c === " " || c === "\t") && __y_spaces_before_newline(cur)) {
+      while (__y_peek(cur) === " " || __y_peek(cur) === "\t") __y_bump(cur);
+    } else if (c === "\\") {
+      const esc_line = cur.line, esc_col = cur.col;
+      __y_bump(cur);
+      const e = __y_peek(cur);
+      if (e === null) throw { yunterminated: true };
+      if (e === "\n") {
+        __y_consume_newline_run(cur);
+      } else {
+        __y_bump(cur);
+        if (e === "0") buf.push("\0");
+        else if (e === "a") buf.push("\x07");
+        else if (e === "b") buf.push("\b");
+        else if (e === "t" || e === "\t") buf.push("\t");
+        else if (e === "n") buf.push("\n");
+        else if (e === "v") buf.push("\x0b");
+        else if (e === "f") buf.push("\x0c");
+        else if (e === "r") buf.push("\r");
+        else if (e === "e") buf.push("\x1b");
+        else if (e === "\"") buf.push("\"");
+        else if (e === "/") buf.push("/");
+        else if (e === "\\") buf.push("\\");
+        else if (e === " ") buf.push(" ");
+        else if (e === "N") __y_append_codepoint(buf, 0x85, esc_line, esc_col);
+        else if (e === "_") __y_append_codepoint(buf, 0xA0, esc_line, esc_col);
+        else if (e === "L") __y_append_codepoint(buf, 0x2028, esc_line, esc_col);
+        else if (e === "P") __y_append_codepoint(buf, 0x2029, esc_line, esc_col);
+        else if (e === "x" || e === "u" || e === "U") {
+          const digits = e === "x" ? 2 : e === "u" ? 4 : 8;
+          let cp = 0;
+          for (let k = 0; k < digits; k++) {
+            const h = __y_peek(cur);
+            if (h === null) throw { yunterminated: true };
+            let d;
+            if (h >= "0" && h <= "9") d = h.charCodeAt(0) - 48;
+            else if (h >= "a" && h <= "f") d = h.charCodeAt(0) - 87;
+            else if (h >= "A" && h <= "F") d = h.charCodeAt(0) - 55;
+            else __y_fail_at(esc_line, esc_col,
+                             "invalid hex digit in escape sequence");
+            cp = cp * 16 + d;
+            __y_bump(cur);
+          }
+          __y_append_codepoint(buf, cp, esc_line, esc_col);
+        } else {
+          __y_fail_at(esc_line, esc_col,
+                      "unknown escape character in double-quoted scalar");
+        }
+      }
+    } else {
+      buf.push(c);
+      __y_bump(cur);
+    }
+  }
+}
+function __y_is_null(t) {
+  return t === "" || t === "~" || t === "null" || t === "Null" || t === "NULL";
+}
+function __y_digit_val(c) {
+  if (c >= "0" && c <= "9") return c.charCodeAt(0) - 48;
+  if (c >= "a" && c <= "f") return c.charCodeAt(0) - 87;
+  if (c >= "A" && c <= "F") return c.charCodeAt(0) - 55;
+  return 0;
+}
+function __y_is_digit_base(c, base) {
+  let v = null;
+  if (c >= "0" && c <= "9") v = c.charCodeAt(0) - 48;
+  else if (c >= "a" && c <= "f") v = c.charCodeAt(0) - 87;
+  else if (c >= "A" && c <= "F") v = c.charCodeAt(0) - 55;
+  return v !== null && v < base;
+}
+function __y_valid_digit_run(s, base) {
+  const n = s.length;
+  if (n === 0 || s[0] === "_" || s[n - 1] === "_") return false;
+  let prev_us = false;
+  for (let i = 0; i < n; i++) {
+    const c = s[i];
+    if (c === "_") {
+      if (prev_us) return false;
+      prev_us = true;
+    } else {
+      if (!__y_is_digit_base(c, base)) return false;
+      prev_us = false;
+    }
+  }
+  return true;
+}
+function __y_int_syntax(text) {
+  const n = text.length;
+  let neg = false, start = 0;
+  if (n > 0 && (text[0] === "+" || text[0] === "-")) {
+    neg = text[0] === "-";
+    start = 1;
+  }
+  const s = text.slice(start);
+  const m = s.length;
+  if (m === 0) return null;
+  if (m > 2 && s[0] === "0" && (s[1] === "x" || s[1] === "X"))
+    return __y_valid_digit_run(s.slice(2), 16) ? [neg, 16, s.slice(2)] : null;
+  if (m > 2 && s[0] === "0" && (s[1] === "o" || s[1] === "O"))
+    return __y_valid_digit_run(s.slice(2), 8) ? [neg, 8, s.slice(2)] : null;
+  if (m > 2 && s[0] === "0" && (s[1] === "b" || s[1] === "B"))
+    return __y_valid_digit_run(s.slice(2), 2) ? [neg, 2, s.slice(2)] : null;
+  if (m > 1 && s[0] === "0" && __y_valid_digit_run(s, 8))
+    return [neg, 8, s];
+  if (__y_valid_digit_run(s, 10)) return [neg, 10, s];
+  return null;
+}
+function __y_parse_int_exact(syn) {
+  const neg = syn[0], base = BigInt(syn[1]), digits = syn[2];
+  let mag = 0n;
+  const umax = (1n << 64n) - 1n;
+  for (let i = 0; i < digits.length; i++) {
+    const c = digits[i];
+    if (c === "_") continue;
+    const d = BigInt(__y_digit_val(c));
+    if (mag > (umax - d) / base) return null;
+    mag = mag * base + d;
+  }
+  if (neg) {
+    if (mag > (1n << 63n)) return null;
+    return -mag;
+  }
+  if (mag > (1n << 63n) - 1n) return null;
+  return mag;
+}
+function __y_float_from_int(syn) {
+  let v = 0;
+  const digits = syn[2];
+  for (let i = 0; i < digits.length; i++)
+    if (digits[i] !== "_") v = v * syn[1] + __y_digit_val(digits[i]);
+  return syn[0] ? -v : v;
+}
+function __y_parse_float(text) {
+  const n = text.length;
+  let neg = false, start = 0;
+  if (n > 0 && (text[0] === "+" || text[0] === "-")) {
+    neg = text[0] === "-";
+    start = 1;
+  }
+  const s = text.slice(start);
+  if (s === ".inf" || s === ".Inf" || s === ".INF")
+    return neg ? -Infinity : Infinity;
+  if (s === ".nan" || s === ".NaN" || s === ".NAN") return NaN;
+  const ei1 = s.indexOf("e"), ei2 = s.indexOf("E");
+  let mant, exp = null;
+  if (ei1 >= 0 && ei2 >= 0) {
+    const ei = Math.min(ei1, ei2);
+    mant = s.slice(0, ei); exp = s.slice(ei + 1);
+  } else if (ei1 >= 0) { mant = s.slice(0, ei1); exp = s.slice(ei1 + 1); }
+  else if (ei2 >= 0) { mant = s.slice(0, ei2); exp = s.slice(ei2 + 1); }
+  else mant = s;
+  let exp_ok = true;
+  if (exp !== null) {
+    let ed = exp;
+    if (ed.length > 0 && (ed[0] === "+" || ed[0] === "-")) ed = ed.slice(1);
+    exp_ok = __y_valid_digit_run(ed, 10);
+  }
+  let mant_ok;
+  const di = mant.indexOf(".");
+  if (di >= 0) {
+    const a = mant.slice(0, di), b = mant.slice(di + 1);
+    mant_ok = !(a === "" && b === "") &&
+      (a === "" || __y_valid_digit_run(a, 10)) &&
+      (b === "" || __y_valid_digit_run(b, 10));
+  } else {
+    mant_ok = exp !== null && __y_valid_digit_run(mant, 10);
+  }
+  if (!exp_ok || !mant_ok) return null;
+  let cleaned = (neg ? "-" : "") + s.replace(/_/g, "");
+  if (cleaned.length >= 128) return null;
+  const cdi = cleaned.indexOf(".");
+  if (cdi >= 0 && (cdi + 1 === cleaned.length ||
+                   cleaned[cdi + 1] === "e" || cleaned[cdi + 1] === "E"))
+    cleaned = cleaned.slice(0, cdi + 1) + "0" + cleaned.slice(cdi + 1);
+  const v = Number(cleaned);
+  return Number.isNaN(v) ? null : v;
+}
+function __y_null() { return __yval(1); }
+function __y_string(s) {
+  const v = __yval(5);
+  v.s = s;
+  return v;
+}
+function __y_resolve_plain(text) {
+  if (__y_is_null(text)) return __y_null();
+  if (text === "true" || text === "True" || text === "TRUE") {
+    const v = __yval(2);
+    v.b = true;
+    return v;
+  }
+  if (text === "false" || text === "False" || text === "FALSE")
+    return __yval(2);
+  const syn = __y_int_syntax(text);
+  if (syn !== null) {
+    const i = __y_parse_int_exact(syn);
+    if (i !== null) {
+      const v = __yval(3);
+      v.i = i;
+      return v;
+    }
+    const v = __yval(4);
+    v.f = __y_float_from_int(syn);
+    return v;
+  }
+  const f = __y_parse_float(text);
+  if (f !== null) {
+    const v = __yval(4);
+    v.f = f;
+    return v;
+  }
+  return __y_string(text);
+}
+function __y_clone(v) {
+  const out = __yval(v.k);
+  out.b = v.b; out.i = v.i; out.f = v.f; out.s = v.s;
+  out.a = v.a.map(__y_clone);
+  out.o = v.o.map(function (kv) { return [kv[0], __y_clone(kv[1])]; });
+  return out;
+}
+function __y_is_indicator(c) {
+  return "!&*[]{},#|>@%`".indexOf(c) >= 0;
+}
+function __y_scan_block_key(content, line_no) {
+  const n = content.length;
+  if (n === 0) return null;
+  const c0 = content[0];
+  if (c0 === "'" || c0 === "\"") {
+    const cur = { buf: content, i: 0, line: line_no, col: 1 };
+    try {
+      const key = c0 === "'" ? __y_parse_single(cur) : __y_parse_double(cur);
+      let j = cur.i;
+      while (j < n && content[j] === " ") j++;
+      if (j < n && content[j] === ":" && (j + 1 === n || content[j + 1] === " "))
+        return [key, j];
+      return null;
+    } catch (e) {
+      if (e && e.yunterminated) return null;
+      throw e;
+    }
+  }
+  if (__y_is_indicator(c0)) return null;
+  for (let i = 0; i < n; i++) {
+    const c = content[i];
+    if (c === ":" && (i + 1 === n || content[i + 1] === " ")) {
+      const key = __y_rtrim(content.slice(0, i));
+      if (key !== "") return [key, i];
+      return null;
+    }
+    if (c === "#" && i > 0 && content[i - 1] === " ") return null;
+  }
+  return null;
+}
+function __y_marker_rest(raw, marker) {
+  if (!__y_starts(raw, marker)) return null;
+  if (raw.length === marker.length) return "";
+  const c = raw[marker.length];
+  if (c !== " " && c !== "\t") return null;
+  return raw.slice(marker.length + 1);
+}
+function __y_split_documents(src) {
+  const lines = [];
+  const ranges = [];
+  let doc_open = false, after_end = false, cur_start = 0;
+  const phys = src.split("\n");
+  for (let idx = 0; idx < phys.length; idx++) {
+    const line_no = idx + 1;
+    let raw = phys[idx];
+    if (raw.length > 0 && raw[raw.length - 1] === "\r")
+      raw = raw.slice(0, raw.length - 1);
+    let handled = false;
+    if (!doc_open && raw.length > 0 && raw[0] === "%") {
+      handled = true;
+      if (__y_starts(raw, "%YAML")) {
+        const rest = __y_trim(raw.slice(5));
+        const si = rest.indexOf(" "), ti = rest.indexOf("\t");
+        let tok;
+        if (si >= 0 && ti >= 0) tok = rest.slice(0, Math.min(si, ti));
+        else if (si >= 0) tok = rest.slice(0, si);
+        else if (ti >= 0) tok = rest.slice(0, ti);
+        else tok = rest;
+        let ok = false;
+        const dot = tok.indexOf(".");
+        if (dot >= 0) {
+          const major = tok.slice(0, dot), minor = tok.slice(dot + 1);
+          ok = major === "1" && minor !== "" && /^[0-9]+$/.test(minor);
+        }
+        if (!ok)
+          __y_fail_unsupported(line_no, 1,
+                               "only %YAML 1.x documents are supported");
+      } else if (__y_starts(raw, "%TAG")) {
+        __y_fail_unsupported(line_no, 1, "%TAG directive");
+      } else {
+        __y_fail_unsupported(line_no, 1, "unknown directive");
+      }
+    }
+    if (!handled) {
+      const rest = __y_marker_rest(raw, "---");
+      if (rest !== null) {
+        handled = true;
+        if (doc_open) ranges.push([cur_start, lines.length]);
+        doc_open = true;
+        after_end = false;
+        cur_start = lines.length;
+        const trimmed = __y_trim(rest);
+        if (trimmed !== "" && !__y_is_comment(rest)) {
+          let off = 0;
+          while (off < rest.length && (rest[off] === " " || rest[off] === "\t"))
+            off++;
+          lines.push({ no: line_no, raw: rest.slice(off), col0: 4 + off });
+        }
+      }
+    }
+    if (!handled) {
+      const rest = __y_marker_rest(raw, "...");
+      if (rest !== null) {
+        handled = true;
+        if (__y_trim(rest) !== "")
+          __y_fail_at(line_no, 5, "unexpected content after document end marker");
+        if (doc_open) {
+          ranges.push([cur_start, lines.length]);
+          doc_open = false;
+        }
+        after_end = true;
+      }
+    }
+    if (!handled) {
+      const significant = !__y_is_blank(raw) && !__y_is_comment(raw);
+      if (significant && after_end)
+        __y_fail_at(line_no, 1, "did not find expected <document start>");
+      if (!doc_open) {
+        if (significant) {
+          doc_open = true;
+          after_end = false;
+          cur_start = lines.length;
+          lines.push({ no: line_no, raw: raw, col0: 0 });
+        }
+      } else {
+        lines.push({ no: line_no, raw: raw, col0: 0 });
+      }
+    }
+  }
+  if (doc_open) ranges.push([cur_start, lines.length]);
+  return [lines, ranges];
+}
+function __y_builder_add(parts, key, value, line, col) {
+  for (const part of parts)
+    if (part[0] === 0 && part[1] === key) __y_fail_dup(key, line, col);
+  parts.push([0, key, value]);
+}
+function __y_builder_merge(parts, value, line, col) {
+  if (value.k === 7) {
+    parts.push([1, value]);
+  } else if (value.k === 6) {
+    for (const item of value.a) {
+      if (item.k !== 7)
+        __y_fail_at(line, col,
+                    "merge key value must be a mapping or a sequence of mappings");
+      parts.push([1, item]);
+    }
+  } else {
+    __y_fail_at(line, col,
+                "merge key value must be a mapping or a sequence of mappings");
+  }
+}
+function __y_builder_finish(parts) {
+  const table = __yval(7);
+  const has_explicit = function (key) {
+    return parts.some(function (p) { return p[0] === 0 && p[1] === key; });
+  };
+  for (const part of parts) {
+    if (part[0] === 0) {
+      table.o.push([part[1], part[2]]);
+    } else {
+      for (const kv of part[1].o) {
+        if (!table.o.some(function (e) { return e[0] === kv[0]; }) &&
+            !has_explicit(kv[0]))
+          table.o.push([kv[0], kv[1]]);
+      }
+    }
+  }
+  return table;
+}
+function __y_line_indent(line) {
+  const n = line.raw.length;
+  let i = 0, first_tab = -1;
+  while (i < n && (line.raw[i] === " " || line.raw[i] === "\t")) {
+    if (line.raw[i] === "\t" && first_tab < 0) first_tab = i;
+    i++;
+  }
+  if (i >= n) return 0;
+  if (first_tab >= 0)
+    __y_fail_at(line.no, line.col0 + first_tab + 1,
+                "tab character used for indentation");
+  return i;
+}
+function __y_is_seq_start(content) {
+  return (content.length === 1 && content[0] === "-") ||
+    (content.length > 1 && content[0] === "-" && content[1] === " ");
+}
+function __y_is_anchor_char(c) {
+  return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") ||
+    (c >= "0" && c <= "9") || c === "_" || c === "-";
+}
+function __y_valid_anchor(name) {
+  if (name === "") return false;
+  for (let i = 0; i < name.length; i++)
+    if (!__y_is_anchor_char(name[i])) return false;
+  return true;
+}
+function __y_strip_prefixes(text, line_no, col, existing) {
+  let rest = text, c = col, anchor = existing;
+  for (;;) {
+    let k = 0;
+    while (k < rest.length && (rest[k] === " " || rest[k] === "\t")) k++;
+    rest = rest.slice(k);
+    c += k;
+    if (rest === "") break;
+    if (rest[0] === "&") {
+      if (anchor !== null)
+        __y_fail_at(line_no, c, "duplicate anchor on the same node");
+      let e = 1;
+      while (e < rest.length && __y_is_anchor_char(rest[e])) e++;
+      if (e === 1) __y_fail_at(line_no, c, "empty anchor name");
+      anchor = rest.slice(1, e);
+      rest = rest.slice(e);
+      c += e;
+    } else if (rest[0] === "!") {
+      __y_fail_unsupported(line_no, c, "explicit tags are not supported");
+    } else break;
+  }
+  return [anchor, rest, c];
+}
+function __y_skip_blank(p) {
+  while (p.pos < p.end &&
+         (__y_is_blank(p.lines[p.pos].raw) ||
+          __y_is_comment(p.lines[p.pos].raw)))
+    p.pos++;
+}
+function __y_peek_view(p) {
+  const line = p.lines[p.pos];
+  const ind = __y_line_indent(line);
+  return { no: line.no, ind: ind, content: line.raw.slice(ind),
+           col: line.col0 + ind + 1, physical: true };
+}
+function __y_register(p, anchor, value) {
+  if (anchor !== null) p.anchors.set(anchor, value);
+}
+function __y_parse_block_node(p, min_indent, anchor, parent_indent) {
+  let first = null;
+  if (p.pending !== null) {
+    first = p.pending;
+    p.pending = null;
+  } else {
+    __y_skip_blank(p);
+    if (p.pos < p.end) {
+      const v = __y_peek_view(p);
+      if (v.ind >= min_indent) first = v;
+    }
+  }
+  if (first === null) return __y_null();
+  const content = __y_strip_comment(first.content);
+  const pfx = __y_strip_prefixes(content, first.no, first.col, anchor);
+  const pfx_anchor = pfx[0], rest = pfx[1], pfx_col = pfx[2];
+  if (rest === "") {
+    if (first.physical) p.pos++;
+    __y_skip_blank(p);
+    if (p.pos >= p.end) {
+      __y_register(p, pfx_anchor, __y_null());
+      return __y_null();
+    }
+    const nv = __y_peek_view(p);
+    if (nv.ind < first.ind) {
+      __y_register(p, pfx_anchor, __y_null());
+      return __y_null();
+    }
+    return __y_parse_block_node(p, first.ind, pfx_anchor, parent_indent);
+  }
+  if (__y_is_seq_start(rest))
+    return __y_parse_block_sequence(p, first.ind, pfx_anchor,
+      { no: first.no, ind: first.ind, content: rest, col: pfx_col,
+        physical: first.physical });
+  if (__y_scan_block_key(rest, first.no) !== null)
+    return __y_parse_block_mapping(p, first.ind, pfx_anchor,
+      { no: first.no, ind: first.ind, content: rest, col: pfx_col,
+        physical: first.physical });
+  if (first.physical) p.pos++;
+  return __y_parse_inline_node(p, rest, first.no, pfx_col, parent_indent,
+                               pfx_anchor);
+}
+function __y_parse_nested_value(p, key_indent, anchor, allow_same_seq) {
+  __y_skip_blank(p);
+  if (p.pos >= p.end) {
+    __y_register(p, anchor, __y_null());
+    return __y_null();
+  }
+  const nv = __y_peek_view(p);
+  if (nv.ind > key_indent)
+    return __y_parse_block_node(p, key_indent + 1, anchor, key_indent);
+  if (allow_same_seq && nv.ind === key_indent) {
+    const content = __y_strip_comment(nv.content);
+    const pfx = __y_strip_prefixes(content, nv.no, nv.col, anchor);
+    if (__y_is_seq_start(pfx[1]))
+      return __y_parse_block_sequence(p, key_indent, pfx[0],
+        { no: nv.no, ind: nv.ind, content: pfx[1], col: pfx[2],
+          physical: nv.physical });
+    __y_register(p, anchor, __y_null());
+    return __y_null();
+  }
+  __y_register(p, anchor, __y_null());
+  return __y_null();
+}
+function __y_parse_value_after_key(p, rest_raw, line_no, rest_col, key_indent) {
+  const pfx = __y_strip_prefixes(rest_raw, line_no, rest_col, null);
+  if (pfx[1] === "") return __y_parse_nested_value(p, key_indent, pfx[0], true);
+  return __y_parse_inline_node(p, pfx[1], line_no, pfx[2], key_indent, pfx[0]);
+}
+function __y_parse_block_mapping(p, indent, anchor, first) {
+  const parts = [];
+  let first_pending = first;
+  for (;;) {
+    let v = null;
+    if (first_pending !== null) {
+      v = first_pending;
+      first_pending = null;
+    } else {
+      __y_skip_blank(p);
+      if (p.pos < p.end) {
+        const pv = __y_peek_view(p);
+        if (pv.ind === indent) v = pv;
+      }
+    }
+    if (v === null) break;
+    const content = __y_strip_comment(v.content);
+    if (content === "") {
+      if (v.physical) p.pos++;
+    } else if (__y_is_seq_start(content)) {
+      if (!v.physical)
+        __y_fail_at(v.no, v.col, "unexpected sequence entry inside a mapping");
+      break;
+    } else {
+      if (content.length >= 2 && content[0] === "?" && content[1] === " ")
+        __y_fail_unsupported(v.no, v.col, "explicit (complex) keys");
+      const scanned = __y_scan_block_key(content, v.no);
+      if (scanned === null)
+        __y_fail_at(v.no, v.col, "could not find expected ':'");
+      const key = scanned[0], colon = scanned[1];
+      if (v.physical) p.pos++;
+      const rest = content.slice(colon + 1);
+      const value = __y_parse_value_after_key(p, rest, v.no,
+                                              v.col + colon + 1, indent);
+      if (key === "<<") __y_builder_merge(parts, value, v.no, v.col);
+      else __y_builder_add(parts, key, value, v.no, v.col);
+    }
+  }
+  const result = __y_builder_finish(parts);
+  __y_register(p, anchor, result);
+  return result;
+}
+function __y_parse_block_sequence(p, indent, anchor, first) {
+  const items = [];
+  let first_pending = first;
+  for (;;) {
+    let v = null;
+    if (first_pending !== null) {
+      v = first_pending;
+      first_pending = null;
+    } else {
+      __y_skip_blank(p);
+      if (p.pos < p.end) {
+        const pv = __y_peek_view(p);
+        if (pv.ind === indent) v = pv;
+      }
+    }
+    if (v === null) break;
+    const content = __y_strip_comment(v.content);
+    if (!__y_is_seq_start(content)) {
+      if (!v.physical)
+        __y_fail_at(v.no, v.col, "expected a sequence entry");
+      break;
+    }
+    if (v.physical) p.pos++;
+    let idx = 1;
+    while (idx < content.length && content[idx] === " ") idx++;
+    const rest = content.slice(idx);
+    let item;
+    if (rest === "") {
+      item = __y_parse_nested_value(p, indent, null, false);
+    } else {
+      p.pending = { no: v.no, ind: indent + idx, content: rest,
+                    col: v.col + idx, physical: false };
+      item = __y_parse_block_node(p, indent + idx, null, indent);
+    }
+    items.push(item);
+  }
+  const result = __yval(6);
+  result.a = items;
+  __y_register(p, anchor, result);
+  return result;
+}
+function __y_parse_inline_node(p, text, line_no, col, parent_indent, anchor) {
+  const c0 = text[0];
+  let value;
+  if (c0 === "|" || c0 === ">") {
+    value = __y_parse_block_scalar(p, text, line_no, col, parent_indent);
+  } else if (c0 === "[" || c0 === "{") {
+    const buf = __y_gather_flow(p, text, line_no);
+    const cur = { buf: buf, i: 0, line: line_no, col: col };
+    value = __y_flow_parse_node(p, cur);
+    __y_flow_skip_ws(cur);
+    if (cur.i !== buf.length)
+      __y_fail_at(cur.line, cur.col, "unexpected content after flow collection");
+  } else if (c0 === "'" || c0 === "\"") {
+    value = __y_string(__y_parse_quoted_gathered(p, text, line_no, col, c0));
+  } else if (c0 === "*") {
+    const name = __y_trim(text.slice(1));
+    if (!__y_valid_anchor(name))
+      __y_fail_at(line_no, col, "invalid alias name");
+    const src = p.anchors.get(name);
+    if (src === undefined) __y_fail_alias(name, line_no, col + 1);
+    value = __y_clone(src);
+  } else {
+    value = __y_parse_plain_block(p, text, line_no, col, parent_indent);
+  }
+  __y_register(p, anchor, value);
+  return value;
+}
+function __y_parse_quoted_gathered(p, first_text, line_no, col, quote) {
+  let buf = first_text;
+  for (;;) {
+    const cur = { buf: buf, i: 0, line: line_no, col: col };
+    try {
+      const text = quote === "'" ? __y_parse_single(cur)
+                                 : __y_parse_double(cur);
+      let rest = buf.slice(cur.i);
+      const nl = rest.indexOf("\n");
+      if (nl >= 0) rest = rest.slice(0, nl);
+      if (__y_trim(__y_strip_comment(rest)) !== "")
+        __y_fail_at(cur.line, cur.col, "unexpected content after quoted scalar");
+      return text;
+    } catch (e) {
+      if (!(e && e.yunterminated)) throw e;
+      if (p.pos >= p.end)
+        __y_fail_at(line_no, col, "unterminated quoted scalar");
+      buf = buf + "\n" + p.lines[p.pos].raw;
+      p.pos++;
+    }
+  }
+}
+function __y_parse_plain_block(p, first_text, line_no, col, parent_indent) {
+  if (first_text.length > 1 && first_text[0] === "-" && first_text[1] === " ")
+    __y_fail_at(line_no, col,
+                "block sequence entries are not allowed in this context");
+  if (first_text.length > 1 && first_text[0] === "?" && first_text[1] === " ")
+    __y_fail_unsupported(line_no, col, "explicit (complex) keys");
+  let has_colon_space = false;
+  for (let i = 0; i + 1 < first_text.length; i++)
+    if (first_text[i] === ":" && first_text[i + 1] === " ")
+      has_colon_space = true;
+  if (has_colon_space)
+    __y_fail_at(line_no, col, "mapping values are not allowed here");
+  const parts = [[__y_rtrim(first_text), 0]];
+  let scan = p.pos, consumed = p.pos, pending_blanks = 0;
+  while (scan < p.end) {
+    const line = p.lines[scan];
+    if (__y_is_blank(line.raw) || __y_is_comment(line.raw)) {
+      pending_blanks++;
+      scan++;
+    } else {
+      const ind = __y_line_indent(line);
+      if (ind <= parent_indent) break;
+      const content = __y_strip_comment(line.raw.slice(ind));
+      if (content === "") {
+        pending_blanks++;
+        scan++;
+      } else if (__y_is_seq_start(content)) {
+        __y_fail_at(line.no, line.col0 + ind + 1,
+                    "block sequence entries are not allowed in this context");
+      } else if (__y_scan_block_key(content, line.no) !== null) {
+        __y_fail_at(line.no, line.col0 + ind + 1,
+                    "mapping values are not allowed here");
+      } else {
+        parts.push([content, pending_blanks + 1]);
+        pending_blanks = 0;
+        scan++;
+        consumed = scan;
+      }
+    }
+  }
+  p.pos = consumed;
+  const buf = [];
+  parts.forEach(function (part, idx) {
+    if (idx > 0) __y_append_folded(buf, part[1]);
+    buf.push(part[0]);
+  });
+  return __y_resolve_plain(buf.join(""));
+}
+function __y_parse_block_scalar(p, header, line_no, col, parent_indent) {
+  const folded = header[0] === ">";
+  let chomp = 0, indicator = null, seen_chomp = false, seen_ind = false;
+  let i = 1;
+  while (i < header.length) {
+    const c = header[i];
+    if (c === "+" || c === "-") {
+      if (seen_chomp)
+        __y_fail_at(line_no, col + i,
+                    "duplicate chomping indicator in block scalar header");
+      seen_chomp = true;
+      chomp = c === "+" ? 2 : 1;
+      i++;
+    } else if (c >= "1" && c <= "9") {
+      if (seen_ind)
+        __y_fail_at(line_no, col + i,
+                    "duplicate indent indicator in block scalar header");
+      seen_ind = true;
+      indicator = c.charCodeAt(0) - 48;
+      i++;
+    } else break;
+  }
+  if (__y_trim(header.slice(i)) !== "")
+    __y_fail_at(line_no, col + i, "invalid block scalar header");
+  const count_spaces = function (s) {
+    let k = 0;
+    while (k < s.length && s[k] === " ") k++;
+    return k;
+  };
+  let content_indent = null;
+  if (indicator !== null) {
+    content_indent = parent_indent + indicator;
+  } else {
+    let detected = null;
+    for (let j = p.pos; j < p.end && detected === null; j++)
+      if (!__y_is_blank(p.lines[j].raw))
+        detected = count_spaces(p.lines[j].raw);
+    if (detected !== null && detected > parent_indent)
+      content_indent = detected;
+  }
+  if (content_indent === null) return __y_string("");
+  const collected = [];
+  let j = p.pos;
+  while (j < p.end) {
+    const line = p.lines[j];
+    if (__y_is_blank(line.raw)) {
+      collected.push("");
+      j++;
+    } else if (count_spaces(line.raw) < content_indent) {
+      break;
+    } else {
+      collected.push(line.raw.slice(content_indent));
+      j++;
+    }
+  }
+  p.pos = j;
+  let trailing = 0;
+  const body = collected.slice();
+  while (body.length > 0 && body[body.length - 1] === "") {
+    trailing++;
+    body.pop();
+  }
+  const buf = [];
+  if (!folded) {
+    body.forEach(function (l, idx) {
+      if (idx > 0) buf.push("\n");
+      buf.push(l);
+    });
+  } else {
+    let idx = 0;
+    while (idx < body.length && body[idx] === "") {
+      buf.push("\n");
+      idx++;
+    }
+    let have_prev = false, prev = "", gap = 0;
+    while (idx < body.length) {
+      const l = body[idx];
+      if (have_prev) {
+        if (gap === 1) {
+          if ((prev !== "" && prev[0] === " ") || (l !== "" && l[0] === " "))
+            buf.push("\n");
+          else buf.push(" ");
+        } else {
+          for (let k = 0; k < gap - 1; k++) buf.push("\n");
+        }
+      }
+      buf.push(l);
+      prev = l;
+      have_prev = true;
+      let blanks = 0, nxt = idx + 1;
+      while (nxt < body.length && body[nxt] === "") {
+        blanks++;
+        nxt++;
+      }
+      gap = blanks + 1;
+      idx = nxt;
+    }
+  }
+  if (body.length > 0) {
+    for (let k = 0; k <= trailing; k++) buf.push("\n");
+  } else {
+    for (let k = 0; k < trailing; k++) buf.push("\n");
+  }
+  let text = buf.join("");
+  const strip_nl = function (s) {
+    let e = s.length;
+    while (e > 0 && s[e - 1] === "\n") e--;
+    return s.slice(0, e);
+  };
+  if (chomp === 1) text = strip_nl(text);
+  else if (chomp === 0) {
+    const s = strip_nl(text);
+    text = s === "" ? "" : s + "\n";
+  }
+  return __y_string(text);
+}
+function __y_gather_flow(p, first_text, line_no) {
+  let buf = first_text;
+  while (!__y_flow_balanced(buf)) {
+    if (p.pos >= p.end)
+      __y_fail_at(line_no, 1, "unterminated flow collection");
+    buf = buf + "\n" + p.lines[p.pos].raw;
+    p.pos++;
+  }
+  return buf;
+}
+function __y_flow_balanced(buf) {
+  let depth = 0, quote = "", comment = false;
+  const n = buf.length;
+  let i = 0;
+  while (i < n) {
+    const c = buf[i];
+    if (comment) {
+      if (c === "\n") comment = false;
+      i++;
+    } else if (quote === "'") {
+      if (c === "'") {
+        if (i + 1 < n && buf[i + 1] === "'") i += 2;
+        else { quote = ""; i++; }
+      } else i++;
+    } else if (quote === "\"") {
+      if (c === "\\") i += 2;
+      else {
+        if (c === "\"") quote = "";
+        i++;
+      }
+    } else if (c === "#" &&
+               (i === 0 || buf[i - 1] === " " || buf[i - 1] === "\t" ||
+                buf[i - 1] === "\n")) {
+      comment = true;
+      i++;
+    } else {
+      if (c === "'" || c === "\"") quote = c;
+      if (c === "[" || c === "{") depth++;
+      if (c === "]" || c === "}") depth--;
+      i++;
+    }
+  }
+  return depth <= 0;
+}
+function __y_flow_skip_ws(cur) {
+  for (;;) {
+    const c = __y_peek(cur);
+    if (c === " " || c === "\t" || c === "\n" || c === "\r") {
+      __y_bump(cur);
+    } else if (c === "#") {
+      while (__y_peek(cur) !== null && __y_peek(cur) !== "\n") __y_bump(cur);
+    } else return;
+  }
+}
+function __y_flow_read_anchor(cur) {
+  const start = cur.i;
+  for (;;) {
+    const c = __y_peek(cur);
+    if (c !== null && __y_is_anchor_char(c)) __y_bump(cur);
+    else break;
+  }
+  if (cur.i === start) __y_fail_at(cur.line, cur.col, "empty anchor name");
+  return cur.buf.slice(start, cur.i);
+}
+function __y_flow_parse_node_full(p, cur) {
+  let anchor = null;
+  for (;;) {
+    __y_flow_skip_ws(cur);
+    const c = __y_peek(cur);
+    if (c === null)
+      __y_fail_at(cur.line, cur.col, "unexpected end of flow collection");
+    if (c === "&") {
+      if (anchor !== null)
+        __y_fail_at(cur.line, cur.col, "duplicate anchor on the same node");
+      __y_bump(cur);
+      anchor = __y_flow_read_anchor(cur);
+    } else if (c === "!") {
+      __y_fail_unsupported(cur.line, cur.col, "explicit tags are not supported");
+    } else break;
+  }
+  const node = __y_flow_parse_atom(p, cur);
+  __y_register(p, anchor, node[0]);
+  return node;
+}
+function __y_flow_parse_node(p, cur) {
+  return __y_flow_parse_node_full(p, cur)[0];
+}
+function __y_flow_parse_atom(p, cur) {
+  const c = __y_peek(cur);
+  if (c === null)
+    __y_fail_at(cur.line, cur.col, "unexpected end of flow collection");
+  if (c === "[") return __y_flow_parse_sequence(p, cur);
+  if (c === "{") return __y_flow_parse_mapping(p, cur);
+  if (c === "|" || c === ">")
+    __y_fail_at(cur.line, cur.col,
+                "block scalars are not allowed in flow collections");
+  if (c === "'" || c === "\"") {
+    let text;
+    try {
+      text = c === "'" ? __y_parse_single(cur) : __y_parse_double(cur);
+    } catch (e) {
+      if (e && e.yunterminated)
+        __y_fail_at(cur.line, cur.col, "unterminated quoted scalar");
+      throw e;
+    }
+    return [__y_string(text), text];
+  }
+  if (c === "*") {
+    __y_bump(cur);
+    const name = __y_flow_read_anchor(cur);
+    const src = p.anchors.get(name);
+    if (src === undefined) __y_fail_alias(name, cur.line, cur.col);
+    const v = __y_clone(src);
+    return [v, v.k === 5 ? v.s : null];
+  }
+  return __y_flow_parse_plain(p, cur);
+}
+function __y_flow_parse_plain(p, cur) {
+  const start_line = cur.line, start_col = cur.col;
+  const raw = [];
+  let prev = null;
+  for (;;) {
+    const c = __y_peek(cur);
+    if (c === null) break;
+    if (c === "," || c === "[" || c === "]" || c === "{" || c === "}") break;
+    if (c === ":") {
+      const nxt = __y_peek_at(cur, 1);
+      if (nxt === null || nxt === " " || nxt === "\t" || nxt === "\n" ||
+          nxt === "," || nxt === "]" || nxt === "}" || nxt === "[" ||
+          nxt === "{")
+        break;
+    }
+    if (c === "#" &&
+        (prev === null || prev === " " || prev === "\t" || prev === "\n"))
+      break;
+    raw.push(c);
+    prev = c;
+    __y_bump(cur);
+  }
+  const text = __y_fold_flow_plain(raw.join(""));
+  if (text === "") __y_fail_at(start_line, start_col, "expected a value");
+  return [__y_resolve_plain(text), text];
+}
+function __y_fold_flow_plain(raw) {
+  const buf = [];
+  let started = false, pending = 0;
+  for (const seg0 of raw.split("\n")) {
+    const seg = __y_trim(seg0);
+    if (!started) {
+      if (seg !== "") {
+        buf.push(seg);
+        started = true;
+      }
+    } else if (seg === "") {
+      pending++;
+    } else {
+      __y_append_folded(buf, pending + 1);
+      buf.push(seg);
+      pending = 0;
+    }
+  }
+  return buf.join("");
+}
+function __y_flow_parse_pair_value(p, cur) {
+  __y_flow_skip_ws(cur);
+  const c = __y_peek(cur);
+  if (c === null || c === "," || c === "}" || c === "]") return __y_null();
+  return __y_flow_parse_node(p, cur);
+}
+function __y_flow_parse_sequence(p, cur) {
+  __y_bump(cur);
+  const items = [];
+  __y_flow_skip_ws(cur);
+  if (__y_peek(cur) === "]") {
+    __y_bump(cur);
+    return [__yval(6), null];
+  }
+  for (;;) {
+    items.push(__y_flow_parse_entry(p, cur));
+    __y_flow_skip_ws(cur);
+    const c = __y_peek(cur);
+    if (c === null)
+      __y_fail_at(cur.line, cur.col, "unterminated flow sequence");
+    if (c === ",") {
+      __y_bump(cur);
+      __y_flow_skip_ws(cur);
+      if (__y_peek(cur) === "]") {
+        __y_bump(cur);
+        break;
+      }
+    } else if (c === "]") {
+      __y_bump(cur);
+      break;
+    } else {
+      __y_fail_at(cur.line, cur.col, "expected ',' or ']' in flow sequence");
+    }
+  }
+  const v = __yval(6);
+  v.a = items;
+  return [v, null];
+}
+function __y_flow_parse_entry(p, cur) {
+  const first = __y_flow_parse_node_full(p, cur);
+  __y_flow_skip_ws(cur);
+  if (__y_peek(cur) === ":") {
+    if (first[1] === null)
+      __y_fail_at(cur.line, cur.col,
+                  "mapping key in a flow sequence must be a scalar");
+    const key = first[1];
+    const key_line = cur.line, key_col = cur.col;
+    __y_bump(cur);
+    const parts = [];
+    const value = __y_flow_parse_pair_value(p, cur);
+    if (key === "<<") __y_builder_merge(parts, value, key_line, key_col);
+    else __y_builder_add(parts, key, value, key_line, key_col);
+    return __y_builder_finish(parts);
+  }
+  return first[0];
+}
+function __y_flow_parse_mapping(p, cur) {
+  __y_bump(cur);
+  const parts = [];
+  __y_flow_skip_ws(cur);
+  if (__y_peek(cur) === "}") {
+    __y_bump(cur);
+    return [__y_builder_finish(parts), null];
+  }
+  for (;;) {
+    __y_flow_skip_ws(cur);
+    if (__y_peek(cur) === "?") {
+      const nxt = __y_peek_at(cur, 1);
+      if (nxt === null || nxt === " " || nxt === "\t" || nxt === "\n" ||
+          nxt === "," || nxt === "}")
+        __y_fail_unsupported(cur.line, cur.col, "explicit (complex) keys");
+    }
+    const key_line = cur.line, key_col = cur.col;
+    const kv = __y_flow_parse_node_full(p, cur);
+    if (kv[1] === null)
+      __y_fail_at(key_line, key_col,
+                  "mapping key must be a scalar (complex keys are unsupported)");
+    const key = kv[1];
+    __y_flow_skip_ws(cur);
+    let value;
+    if (__y_peek(cur) === ":") {
+      __y_bump(cur);
+      value = __y_flow_parse_pair_value(p, cur);
+    } else {
+      value = __y_null();
+    }
+    if (key === "<<") __y_builder_merge(parts, value, key_line, key_col);
+    else __y_builder_add(parts, key, value, key_line, key_col);
+    __y_flow_skip_ws(cur);
+    const c = __y_peek(cur);
+    if (c === null)
+      __y_fail_at(cur.line, cur.col, "unterminated flow mapping");
+    if (c === ",") {
+      __y_bump(cur);
+      __y_flow_skip_ws(cur);
+      if (__y_peek(cur) === "}") {
+        __y_bump(cur);
+        break;
+      }
+    } else if (c === "}") {
+      __y_bump(cur);
+      break;
+    } else {
+      __y_fail_at(cur.line, cur.col, "expected ',' or '}' in flow mapping");
+    }
+  }
+  return [__y_builder_finish(parts), null];
+}
+function __y_parse_root(p) {
+  __y_skip_blank(p);
+  if (p.pos >= p.end) return __y_null();
+  const v = __y_parse_block_node(p, 0, null, 0);
+  __y_skip_blank(p);
+  if (p.pos < p.end)
+    __y_fail_at(p.lines[p.pos].no, 1,
+                "unexpected content after the document's root node");
+  return v;
+}
+function __yaml_parse_document(src, index) {
+  const split = __y_split_documents(src);
+  const lines = split[0], ranges = split[1];
+  if (index !== null && index >= ranges.length)
+    throw { yaml: "yaml: document index " + index + " out of range (" +
+                  ranges.length + " document(s) in stream)" };
+  if (ranges.length === 0) return __y_null();
+  const range = ranges[index === null ? 0 : index];
+  const p = { lines: lines, end: range[1], pos: range[0],
+              anchors: new Map(), pending: null };
+  return __y_parse_root(p);
+}
+function __yaml_count_documents(src) {
+  return __y_split_documents(src)[1].length;
+}
+function __yaml_parse_index(seg) {
+  if (seg === "" || !/^[0-9]+$/.test(seg)) return null;
+  try {
+    const v = BigInt(seg);
+    return v < 0n ? null : v;
+  } catch (e) { return null; }
+}
+function __yaml_resolve(root, path) {
+  if (path === "") return root;
+  let cursor = root;
+  for (const seg of path.split(".")) {
+    if (cursor === null) return null;
+    if (cursor.k === 7) {
+      const found = cursor.o.find(function (kv) { return kv[0] === seg; });
+      cursor = found === undefined ? null : found[1];
+    } else if (cursor.k === 6) {
+      const idx = __yaml_parse_index(seg);
+      if (idx !== null && idx < BigInt(cursor.a.length))
+        cursor = cursor.a[Number(idx)];
+      else cursor = null;
+    } else cursor = null;
+  }
+  return cursor;
+}
+function __yaml_walk_parent(root, segs) {
+  let cursor = root, status = 0;
+  for (const seg of segs) {
+    if (status !== 0) break;
+    if (cursor.k === 7) {
+      const found = cursor.o.find(function (kv) { return kv[0] === seg; });
+      if (found !== undefined) {
+        cursor = found[1];
+      } else {
+        const t = __yval(7);
+        cursor.o.push([seg, t]);
+        cursor = t;
+      }
+    } else if (cursor.k === 6) {
+      const idx = __yaml_parse_index(seg);
+      if (idx === null) status = 1;
+      else if (idx >= BigInt(cursor.a.length)) status = 3;
+      else cursor = cursor.a[Number(idx)];
+    } else status = 1;
+  }
+  if (status !== 0) return [status, null];
+  if (cursor.k !== 7) return [1, null];
+  return [0, cursor];
+}
+function __yaml_set_value(doc, path, value) {
+  if (path === "") return 1;
+  const segs = path.split(".");
+  const w = __yaml_walk_parent(doc.root, segs.slice(0, -1));
+  if (w[0] !== 0) return w[0];
+  const parent = w[1], key = segs[segs.length - 1];
+  const at = parent.o.findIndex(function (kv) { return kv[0] === key; });
+  if (at >= 0) parent.o[at] = [key, value];
+  else parent.o.push([key, value]);
+  doc.ser = "";
+  return 0;
+}
+function __yaml_push_value(doc, path, value) {
+  if (path === "") return 1;
+  const existing = __yaml_resolve(doc.root, path);
+  if (existing !== null && existing.k !== 6) return 1;
+  const segs = path.split(".");
+  const w = __yaml_walk_parent(doc.root, segs.slice(0, -1));
+  if (w[0] !== 0) return w[0];
+  const parent = w[1], key = segs[segs.length - 1];
+  const found = parent.o.find(function (kv) { return kv[0] === key; });
+  if (found !== undefined) {
+    found[1].a.push(value);
+  } else {
+    const arr = __yval(6);
+    arr.a = [value];
+    parent.o.push([key, arr]);
+  }
+  doc.ser = "";
+  return 0;
+}
+function __yaml_remove_at(doc, path) {
+  if (path === "") return 1;
+  const segs = path.split(".");
+  let cursor = doc.root, status = 0;
+  for (const seg of segs.slice(0, -1)) {
+    if (status !== 0) break;
+    if (cursor.k === 7) {
+      const found = cursor.o.find(function (kv) { return kv[0] === seg; });
+      if (found !== undefined) cursor = found[1];
+      else status = 3;
+    } else if (cursor.k === 6) {
+      const idx = __yaml_parse_index(seg);
+      if (idx === null) status = 1;
+      else if (idx >= BigInt(cursor.a.length)) status = 3;
+      else cursor = cursor.a[Number(idx)];
+    } else status = 1;
+  }
+  if (status !== 0) return status;
+  const last = segs[segs.length - 1];
+  if (cursor.k === 7) {
+    if (cursor.o.some(function (kv) { return kv[0] === last; })) {
+      cursor.o = cursor.o.filter(function (kv) { return kv[0] !== last; });
+      doc.ser = "";
+      return 0;
+    }
+    return 3;
+  }
+  if (cursor.k === 6) {
+    const idx = __yaml_parse_index(last);
+    if (idx === null) return 1;
+    if (idx >= BigInt(cursor.a.length)) return 3;
+    cursor.a = cursor.a.filter(function (_, k) { return k !== Number(idx); });
+    doc.ser = "";
+    return 0;
+  }
+  return 1;
+}
+function __yaml_plain_safe(s, is_key) {
+  const n = s.length;
+  if (n === 0) return false;
+  if (__y_is_null(s)) return false;
+  if (["true", "True", "TRUE", "false", "False", "FALSE"].indexOf(s) >= 0)
+    return false;
+  if (__y_int_syntax(s) !== null) return false;
+  if (__y_parse_float(s) !== null) return false;
+  if (is_key && s === "<<") return false;
+  const c0 = s[0];
+  if (__y_is_indicator(c0) || c0 === "'" || c0 === "\"") return false;
+  if ((c0 === "-" || c0 === "?") && (n === 1 || s[1] === " ")) return false;
+  if (c0 === ":") return false;
+  if (s[0] === " " || s[n - 1] === " " || s[n - 1] === ":") return false;
+  for (let i = 0; i < n; i++) {
+    const code = s.charCodeAt(i);
+    if (code < 0x20 || code === 0x7F || s[i] === "\t") return false;
+  }
+  for (let i = 0; i + 1 < n; i++) {
+    if (s[i] === ":" && s[i + 1] === " ") return false;
+    if (s[i] === " " && s[i + 1] === "#") return false;
+  }
+  if (is_key && s.indexOf(":") >= 0) return false;
+  return true;
+}
+function __yaml_write_string(out, s, is_key) {
+  if (__yaml_plain_safe(s, is_key)) {
+    out.push(s);
+    return;
+  }
+  out.push("\"");
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\"") out.push("\\\"");
+    else if (c === "\\") out.push("\\\\");
+    else if (c === "\n") out.push("\\n");
+    else if (c === "\r") out.push("\\r");
+    else if (c === "\t") out.push("\\t");
+    else if (c === "\0") out.push("\\0");
+    else {
+      const code = s.charCodeAt(i);
+      if (code < 0x20 || code === 0x7F)
+        out.push("\\x" + code.toString(16).toUpperCase().padStart(2, "0"));
+      else out.push(c);
+    }
+  }
+  out.push("\"");
+}
+function __yaml_write_float(out, v) {
+  if (Number.isNaN(v)) { out.push(".nan"); return; }
+  if (v === Infinity) { out.push(".inf"); return; }
+  if (v === -Infinity) { out.push("-.inf"); return; }
+  const text = __jf64_text(v);
+  if (text === null) { out.push(".nan"); return; }
+  out.push(text);
+  if (text.indexOf(".") < 0 && text.indexOf("e") < 0 &&
+      text.indexOf("E") < 0)
+    out.push(".0");
+}
+function __yaml_write_scalar(out, v) {
+  if (v.k === 2) out.push(v.b ? "true" : "false");
+  else if (v.k === 3) out.push(v.i.toString());
+  else if (v.k === 4) __yaml_write_float(out, v.f);
+  else if (v.k === 5) __yaml_write_string(out, v.s, false);
+  else if (v.k === 6) out.push("[]");
+  else if (v.k === 7) out.push("{}");
+  else out.push("null");
+}
+function __yaml_emit_mapping(out, table, indent) {
+  for (const kv of table.o) {
+    out.push(" ".repeat(indent));
+    __yaml_write_string(out, kv[0], true);
+    out.push(":");
+    const v = kv[1];
+    if (v.k === 7) {
+      if (v.o.length === 0) out.push(" {}\n");
+      else {
+        out.push("\n");
+        __yaml_emit_mapping(out, v, indent + 2);
+      }
+    } else if (v.k === 6) {
+      if (v.a.length === 0) out.push(" []\n");
+      else {
+        out.push("\n");
+        __yaml_emit_sequence(out, v, indent + 2);
+      }
+    } else {
+      out.push(" ");
+      __yaml_write_scalar(out, v);
+      out.push("\n");
+    }
+  }
+}
+function __yaml_emit_sequence(out, arr, indent) {
+  for (const item of arr.a) {
+    out.push(" ".repeat(indent));
+    if (item.k === 7) {
+      if (item.o.length === 0) out.push("- {}\n");
+      else {
+        out.push("-\n");
+        __yaml_emit_mapping(out, item, indent + 2);
+      }
+    } else if (item.k === 6) {
+      if (item.a.length === 0) out.push("- []\n");
+      else {
+        out.push("-\n");
+        __yaml_emit_sequence(out, item, indent + 2);
+      }
+    } else {
+      out.push("- ");
+      __yaml_write_scalar(out, item);
+      out.push("\n");
+    }
+  }
+}
+function __yaml_stringify_doc(doc) {
+  const out = [];
+  const root = doc.root;
+  if (root.k === 7) {
+    if (root.o.length === 0) out.push("{}\n");
+    else __yaml_emit_mapping(out, root, 0);
+  } else if (root.k === 6) {
+    if (root.a.length === 0) out.push("[]\n");
+    else __yaml_emit_sequence(out, root, 0);
+  } else {
+    __yaml_write_scalar(out, root);
+    out.push("\n");
+  }
+  return out.join("");
+}
+function __yaml_write_json_string(out, s) {
+  out.push("\"");
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\"") out.push("\\\"");
+    else if (c === "\\") out.push("\\\\");
+    else if (c === "\n") out.push("\\n");
+    else if (c === "\r") out.push("\\r");
+    else if (c === "\t") out.push("\\t");
+    else if (c === "\b") out.push("\\b");
+    else if (c === "\f") out.push("\\f");
+    else {
+      const code = s.charCodeAt(i);
+      if (code < 0x20)
+        out.push("\\u" + code.toString(16).toUpperCase().padStart(4, "0"));
+      else out.push(c);
+    }
+  }
+  out.push("\"");
+}
+function __yaml_emit_json(out, v) {
+  if (v.k === 1) out.push("null");
+  else if (v.k === 2) out.push(v.b ? "true" : "false");
+  else if (v.k === 3) out.push(v.i.toString());
+  else if (v.k === 4) {
+    if (!Number.isFinite(v.f)) throw { ynonfinite: true };
+    __yaml_write_float(out, v.f);
+  } else if (v.k === 5) {
+    __yaml_write_json_string(out, v.s);
+  } else if (v.k === 6) {
+    out.push("[");
+    v.a.forEach(function (item, idx) {
+      if (idx > 0) out.push(",");
+      __yaml_emit_json(out, item);
+    });
+    out.push("]");
+  } else if (v.k === 7) {
+    out.push("{");
+    v.o.forEach(function (kv, idx) {
+      if (idx > 0) out.push(",");
+      __yaml_write_json_string(out, kv[0]);
+      out.push(":");
+      __yaml_emit_json(out, kv[1]);
+    });
+    out.push("}");
+  } else {
+    throw { ynonfinite: true };
+  }
+}
+function __yaml_register(root) {
+  const h = __fs_next++;
+  __yaml_docs.set(h, { root: root, ser: "" });
+  return h;
+}
+function __yaml_out_str(out_ptr, out_len, s) {
+  const bytes = __y_bytes(s);
+  __store(out_ptr, "u64", __intern(bytes));
+  __store(out_len, "u64", bytes.length);
+}
+function __yaml_parse(ptr, len, index) {
+  __yaml_err = "";
+  len = Math.trunc(len);
+  if (len < 0 || (len > 0 && Math.trunc(ptr) === 0)) {
+    __yaml_err = "yaml: invalid argument (null bytes)";
+    return 0;
+  }
+  try {
+    const data = __y_latin1(__bytes(ptr, len));
+    if (index !== null && index < 0) return 0;
+    const root = __yaml_parse_document(data, index);
+    return __yaml_register(root);
+  } catch (e) {
+    if (e && e.yaml) __yaml_err = e.yaml;
+    return 0;
+  }
+}
+function __yaml_count(ptr, len, out) {
+  __yaml_err = "";
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "u64", 0);
+  len = Math.trunc(len);
+  if (len < 0 || (len > 0 && Math.trunc(ptr) === 0)) return 1;
+  try {
+    const n = __yaml_count_documents(__y_latin1(__bytes(ptr, len)));
+    __store(out, "u64", n);
+    return 0;
+  } catch (e) {
+    if (e && e.yaml) __yaml_err = e.yaml;
+    return 1;
+  }
+}
+function __yaml_new() {
+  __yaml_err = "";
+  return __yaml_register(__yval(7));
+}
+function __yaml_last_error(out_ptr, out_len) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__yaml_err === "") {
+    __store(out_ptr, "u64", 0);
+    __store(out_len, "u64", 0);
+    return 3;
+  }
+  __yaml_out_str(out_ptr, out_len, __yaml_err);
+  return 0;
+}
+function __yaml_path_arg(ptr, len) {
+  len = Math.trunc(len);
+  if (len < 0 || (len > 0 && Math.trunc(ptr) === 0)) return null;
+  return __y_latin1(__bytes(ptr, len));
+}
+function __yaml_kind(h, pptr, plen, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "u32", 0);
+  const doc = __yaml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __yaml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    const v = __yaml_resolve(doc.root, path);
+    if (v === null) return 3;
+    __store(out, "u32", v.k);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __yaml_get_string(h, pptr, plen, out_ptr, out_len) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  __store(out_ptr, "u64", 0);
+  __store(out_len, "u64", 0);
+  const doc = __yaml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __yaml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    const v = __yaml_resolve(doc.root, path);
+    if (v === null) return 3;
+    if (v.k !== 5) return 1;
+    __yaml_out_str(out_ptr, out_len, v.s);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __yaml_get_num(which, h, pptr, plen, out) {
+  if (Math.trunc(out) === 0) return 1;
+  if (which === 1) __store(out, "f64", 0);
+  else if (which === 2) __store(out, "u32", 0);
+  else __store(out, "u64", 0);
+  const doc = __yaml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __yaml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    const v = __yaml_resolve(doc.root, path);
+    if (v === null) return 3;
+    if (which === 0) {
+      if (v.k !== 3) return 1;
+      __dv.setBigInt64(Math.trunc(out), v.i, true);
+      return 0;
+    }
+    if (which === 1) {
+      if (v.k !== 4) return 1;
+      __store(out, "f64", v.f);
+      return 0;
+    }
+    if (which === 2) {
+      if (v.k !== 2) return 1;
+      __store(out, "u32", v.b ? 1 : 0);
+      return 0;
+    }
+    if (which === 3) {
+      if (v.k !== 6) return 1;
+      __store(out, "u64", v.a.length);
+      return 0;
+    }
+    if (v.k !== 7) return 1;
+    __store(out, "u64", v.o.length);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __yaml_array_get_string(h, pptr, plen, idx, out_ptr, out_len) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  __store(out_ptr, "u64", 0);
+  __store(out_len, "u64", 0);
+  const doc = __yaml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __yaml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    const v = __yaml_resolve(doc.root, path);
+    if (v === null) return 3;
+    if (v.k !== 6) return 1;
+    const i = Math.trunc(idx);
+    if (i < 0 || i >= v.a.length) return 3;
+    const item = v.a[i];
+    if (item.k !== 5) return 1;
+    __yaml_out_str(out_ptr, out_len, item.s);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __yaml_table_key_at(h, pptr, plen, idx, out_ptr, out_len) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  __store(out_ptr, "u64", 0);
+  __store(out_len, "u64", 0);
+  const doc = __yaml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __yaml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    const v = __yaml_resolve(doc.root, path);
+    if (v === null) return 3;
+    if (v.k !== 7) return 1;
+    const i = Math.trunc(idx);
+    if (i < 0 || i >= v.o.length) return 3;
+    __yaml_out_str(out_ptr, out_len, v.o[i][0]);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __yaml_array_get_i64(h, pptr, plen, idx, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "i64", 0);
+  const doc = __yaml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __yaml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    const v = __yaml_resolve(doc.root, path);
+    if (v === null) return 3;
+    if (v.k !== 6) return 1;
+    const i = Math.trunc(idx);
+    if (i < 0 || i >= v.a.length) return 3;
+    const item = v.a[i];
+    if (item.k !== 3) return 1;
+    __dv.setBigInt64(Math.trunc(out), item.i, true);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __yaml_set_str(is_set, h, pptr, plen, vptr, vlen) {
+  const doc = __yaml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __yaml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    vlen = Math.trunc(vlen);
+    if (vlen < 0 || (vlen > 0 && Math.trunc(vptr) === 0)) return 1;
+    const v = __y_string(__y_latin1(__bytes(vptr, vlen)));
+    return is_set ? __yaml_set_value(doc, path, v)
+                  : __yaml_push_value(doc, path, v);
+  } catch (e) { return 1; }
+}
+function __yaml_set_num(which, is_set, h, pptr, plen, val) {
+  const doc = __yaml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __yaml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    let v;
+    if (which === 0) {
+      v = __yval(3);
+      v.i = BigInt(Math.trunc(val));
+    } else if (which === 1) {
+      v = __yval(4);
+      v.f = val;
+    } else {
+      v = __yval(2);
+      v.b = (Math.trunc(val) >>> 0) !== 0;
+    }
+    return is_set ? __yaml_set_value(doc, path, v)
+                  : __yaml_push_value(doc, path, v);
+  } catch (e) { return 1; }
+}
+function __yaml_set_kind(kind, is_set, h, pptr, plen) {
+  const doc = __yaml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __yaml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    const v = __yval(kind);
+    return is_set ? __yaml_set_value(doc, path, v)
+                  : __yaml_push_value(doc, path, v);
+  } catch (e) { return 1; }
+}
+function __yaml_remove(h, pptr, plen) {
+  const doc = __yaml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  try {
+    const path = __yaml_path_arg(pptr, plen);
+    if (path === null) return 1;
+    return __yaml_remove_at(doc, path);
+  } catch (e) { return 1; }
+}
+function __yaml_stringify(is_json, h, out_ptr, out_len) {
+  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  __store(out_ptr, "u64", 0);
+  __store(out_len, "u64", 0);
+  const doc = __yaml_docs.get(Math.trunc(h));
+  if (doc === undefined) return 2;
+  if (!is_json) {
+    const text = __yaml_stringify_doc(doc);
+    doc.ser = text;
+    __yaml_out_str(out_ptr, out_len, text);
+    return 0;
+  }
+  try {
+    const out = [];
+    __yaml_emit_json(out, doc.root);
+    const text = out.join("");
+    doc.ser = text;
+    __yaml_out_str(out_ptr, out_len, text);
+    return 0;
+  } catch (e) {
+    __yaml_err = "yaml: non-finite number cannot be represented in JSON";
+    return 1;
+  }
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -6709,6 +8575,123 @@ let call_js ctx dst func args =
        | "sa_toml_stringify" ->
            assign
              (Printf.sprintf "__toml_stringify(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_yaml_parse" ->
+           assign
+             (Printf.sprintf "__yaml_parse(%s, %s, null)" (arg 0) (arg 1))
+       | "sa_yaml_parse_at" ->
+           assign
+             (Printf.sprintf "__yaml_parse(%s, %s, Math.trunc(%s))"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_yaml_count_documents" ->
+           assign
+             (Printf.sprintf "__yaml_count(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_yaml_free" ->
+           assign
+             (Printf.sprintf "(__yaml_docs.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+       | "sa_yaml_last_error" ->
+           assign
+             (Printf.sprintf "__yaml_last_error(%s, %s)" (arg 0) (arg 1))
+       | "sa_yaml_kind" ->
+           assign
+             (Printf.sprintf "__yaml_kind(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_yaml_get_string" ->
+           assign
+             (Printf.sprintf "__yaml_get_string(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_yaml_get_i64" ->
+           assign
+             (Printf.sprintf "__yaml_get_num(0, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_yaml_get_f64" ->
+           assign
+             (Printf.sprintf "__yaml_get_num(1, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_yaml_get_bool" ->
+           assign
+             (Printf.sprintf "__yaml_get_num(2, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_yaml_array_len" ->
+           assign
+             (Printf.sprintf "__yaml_get_num(3, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_yaml_table_len" ->
+           assign
+             (Printf.sprintf "__yaml_get_num(4, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_yaml_array_get_string" ->
+           assign
+             (Printf.sprintf "__yaml_array_get_string(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_yaml_array_get_i64" ->
+           assign
+             (Printf.sprintf "__yaml_array_get_i64(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_yaml_table_key_at" ->
+           assign
+             (Printf.sprintf "__yaml_table_key_at(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_yaml_new" ->
+           assign "__yaml_new()"
+       | "sa_yaml_set_string" ->
+           assign
+             (Printf.sprintf "__yaml_set_str(true, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_yaml_array_push_string" ->
+           assign
+             (Printf.sprintf "__yaml_set_str(false, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_yaml_set_i64" ->
+           assign
+             (Printf.sprintf "__yaml_set_num(0, true, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_yaml_set_f64" ->
+           assign
+             (Printf.sprintf "__yaml_set_num(1, true, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_yaml_set_bool" ->
+           assign
+             (Printf.sprintf "__yaml_set_num(2, true, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_yaml_array_push_i64" ->
+           assign
+             (Printf.sprintf "__yaml_set_num(0, false, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_yaml_array_push_f64" ->
+           assign
+             (Printf.sprintf "__yaml_set_num(1, false, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_yaml_array_push_bool" ->
+           assign
+             (Printf.sprintf "__yaml_set_num(2, false, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_yaml_set_null" ->
+           assign
+             (Printf.sprintf "__yaml_set_kind(1, true, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_yaml_set_table" ->
+           assign
+             (Printf.sprintf "__yaml_set_kind(7, true, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_yaml_array_push_null" ->
+           assign
+             (Printf.sprintf "__yaml_set_kind(1, false, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_yaml_array_push_table" ->
+           assign
+             (Printf.sprintf "__yaml_set_kind(7, false, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_yaml_remove" ->
+           assign
+             (Printf.sprintf "__yaml_remove(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_yaml_stringify" ->
+           assign
+             (Printf.sprintf "__yaml_stringify(false, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_yaml_to_json" ->
+           assign
+             (Printf.sprintf "__yaml_stringify(true, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -6730,7 +8713,7 @@ let call_js ctx dst func args =
                     sa_json_stream_*, sa_regex_*, \
                     sa_idmap_*, sa_idset_*, sa_global_*, \
                     sa_json_stream_*, sa_regex_*, sa_toml_*, \
-                    sa_std_last_error, sa_mem_*, \
+                    sa_yaml_*, sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
 (* One instruction -> JS statement(s).  [jump] maps a label to the

@@ -32910,6 +32910,8 @@ L_N:\n\
     return 1\n");
         ("toml", toml_src);
         ("toml2", toml2_src);
+        ("yaml", yaml_src);
+        ("yaml2", yaml2_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
