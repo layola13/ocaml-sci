@@ -337,5 +337,36 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
               else List.init (-cnt) (fun _ -> List.nth ms (Random.int n)) in
             Resp.Array (Some (List.concat_map (fun (m,sc) -> if withscores then [Resp.Bulk (Some m); Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]) picked)))
        | _ -> Resp.Error "ERR syntax error"))
+ | (("ZLEXCOUNT"|"ZRANGEBYLEX"|"ZREVRANGEBYLEX") as cmd)::_, _::k::b1::b2::rest ->
+   let bound s = match s with
+     | "-" -> Some `NegInf | "+" -> Some `PosInf
+     | _ when String.length s > 0 && s.[0] = '[' -> Some (`Incl (String.sub s 1 (String.length s - 1)))
+     | _ when String.length s > 0 && s.[0] = '(' -> Some (`Excl (String.sub s 1 (String.length s - 1)))
+     | _ -> None in
+   let lo, hi = if cmd = "ZREVRANGEBYLEX" then (bound b2, bound b1) else (bound b1, bound b2) in
+   (match lo, hi with
+    | None, _ | _, None -> Resp.Error "ERR min or max not valid string range item"
+    | Some lo, Some hi ->
+      let limit = match cmd, List.map String.uppercase_ascii rest, rest with
+        | "ZLEXCOUNT", [], _ -> Some None
+        | _, [], _ -> Some None
+        | _, ["LIMIT"; _; _], [_; o; c] -> (match (try Some (int_of_string o, int_of_string c) with _ -> None) with Some p -> Some (Some p) | None -> None)
+        | _ -> None in
+      (match limit with
+       | None -> Resp.Error "ERR syntax error"
+       | Some limit ->
+         (match Hashtbl.find_opt zsets k with
+          | None -> if exists k then Resp.Error wrong else if cmd = "ZLEXCOUNT" then Resp.Int 0L else Resp.Array (Some [])
+          | Some h ->
+            let ge m = match lo with `NegInf -> true | `PosInf -> false | `Incl v -> m >= v | `Excl v -> m > v in
+            let le m = match hi with `PosInf -> true | `NegInf -> false | `Incl v -> m <= v | `Excl v -> m < v in
+            let ms = Hashtbl.fold (fun m _ a -> if ge m && le m then m::a else a) h []
+              |> List.sort (if cmd = "ZREVRANGEBYLEX" then (fun a b -> compare b a) else compare) in
+            if cmd = "ZLEXCOUNT" then Resp.Int (Int64.of_int (List.length ms))
+            else
+              let ms = match limit with None -> ms
+                | Some (off, cnt) -> List.mapi (fun i v -> (i, v)) ms
+                    |> List.filter (fun (i, _) -> i >= off && (cnt < 0 || i < off + cnt)) |> List.map snd in
+              Resp.Array (Some (List.map (fun m -> Resp.Bulk (Some m)) ms)))))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
