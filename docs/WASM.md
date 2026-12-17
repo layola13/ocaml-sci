@@ -215,11 +215,21 @@ call_indirect/vtable/宿主回调导入的模块省 table+element
 折入 memarg；函数体 peephole set+get->tee、const0+eq->eqz。
 语料抽样总 144123→129974B（-9.8%）、中位 574→519B，
 examples 总 34874→32868B（-5.8%），普查仍 1942/1942。
-详见 RESULT-WASM-UNIT26.md。
+详见 RESULT-WASM-UNIT26.md。单元 27 性能再优化
+（tools/wasm_perf_audit.py 量化：alloc 98% const-size、
+单用 producer 1545、alloc/release ~5.8ns/对为最大单项）：
+const-size alloc normalize 编译期折叠；alloc 精确适配
+表头快路径与 release 空表快路径（验证链不变）；
+单用 producer 栈转发直发 consumer 操作数槽（owning/
+fallible/status dst 排除，不可 trap 者可跨无关 release，
+cmp-br 融合亦跨 release）；dead 纯 producer 消除。
+进程内 ABAB 中位15 累计：fib28 4.10→1.79ms（0.436x）、
+alloc500k 2.88→1.82ms（0.631x）、loop20m/mem20 持平，
+普查仍 1942/1942。详见 RESULT-WASM-UNIT27.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 57 项
+./_build/default/test/test_wasm.exe          # 结构测试 60 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
