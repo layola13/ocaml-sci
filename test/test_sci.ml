@@ -23053,6 +23053,130 @@ let test_emit_c () =
        (List.map
           (fun v -> Interp.f64_shortest_text v ^ "\n")
           shortest_corpus));
+  (* sa_fmt_f64 differential: interpreter is Printf "%.*f" prec v.
+     OCaml takes abs of a negative precision (C treats it as omitted,
+     i.e. 6); large precision / large magnitude overflowed the old
+     fixed 512-byte core buffer (snprintf would-be length copied out
+     of bounds).  Corpus covers rounding ties, -0, inf/nan sign,
+     subnormals, huge magnitude, negative/zero/large precision. *)
+  let f64_corpus =
+    [ (0.0, 6); (-0.0, 6); (1.5, 0); (2.5, 0); (3.5, 0); (-2.5, 0);
+      (0.125, 2); (0.375, 2); (2.675, 2); (1.005, 2); (0.1, 17);
+      (3.141592653589793, 10); (123456.789, 2); (1e15, 2); (1e20, 6);
+      (1e100, 6); (1e308, 6); (1.7976931348623157e308, 2); (5e-324, 6);
+      (5e-324, 100); (1e-10, 20); (infinity, 6); (neg_infinity, 2);
+      (nan, 6); (Int64.float_of_bits 0xfff8000000000000L, 6);
+      (1.5, -1); (1.5, -2); (0.125, -2); (3.141592653589793, -6);
+      (1.5, 100); (1.5, 600); (1e308, 400); (-123.456, 3);
+      (4503599627370497.0, 1); (0.49999999999999994, 0) ]
+  in
+  let f64_src =
+    let b = Buffer.create 8192 in
+    Buffer.add_string b prelude;
+    List.iter (Buffer.add_string b)
+      [ "@extern sa_fmt_f64(v: f64, prec: i64) -> u64\n";
+        "@extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n";
+        "@extern sa_fmt_buffer_len(buffer: u64) -> u64\n";
+        "@extern sa_fmt_buffer_free(^buffer: u64) -> i32\n";
+        "@const NL_MSG = utf8:\"\\n\"\n";
+        "@main() -> i32:\nL_E:\n" ];
+    List.iter
+      (fun (v, prec) ->
+        Printf.bprintf b "    p = alloc 8\n";
+        Printf.bprintf b "    store p+0, %Ld as i64\n"
+          (Int64.bits_of_float v);
+        Printf.bprintf b "    x = load p+0 as f64\n";
+        Printf.bprintf b "    h = call @sa_fmt_f64(x, %d)\n" prec;
+        List.iter (Buffer.add_string b)
+          [ "    d = call @sa_fmt_buffer_data(h)\n";
+            "    n = call @sa_fmt_buffer_len(h)\n";
+            "    call @sa_print_bytes(&d, n)\n";
+            "    call @sa_print_bytes(&NL_MSG, 1)\n";
+            "    f = call @sa_fmt_buffer_free(^h)\n";
+            "    !f\n    !d\n    !n\n    !x\n    !p\n" ])
+      f64_corpus;
+    Buffer.add_string b "    return 0\n";
+    Buffer.contents b
+  in
+  run_case "fmt_f64" f64_src 0
+    (String.concat ""
+       (List.map
+          (fun (v, prec) -> Printf.sprintf "%.*f\n" prec v)
+          f64_corpus));
+  (* sa_fmt_i64/u64 producer + _into differential: base 16 hex
+     (two's complement for negatives), base 8 octal for the i64
+     producer only (interpreter _into has no octal branch and falls
+     back to decimal), any other base decimal. *)
+  let int_corpus =
+    [ (0L, 10); (42L, 10); (-42L, 10); (-1L, 16); (255L, 16);
+      (-255L, 16); (Int64.max_int, 16); (Int64.min_int, 16);
+      (64L, 8); (-64L, 8); (-1L, 8); (42L, 2); (42L, 0); (42L, -16);
+      (42L, 100); (Int64.min_int, 10); (Int64.max_int, 10) ]
+  in
+  let int_expected name (v, base) =
+    match name with
+    | "sa_fmt_i64" ->
+        if base = 16 then Printf.sprintf "%Lx" v
+        else if base = 8 then Printf.sprintf "%Lo" v
+        else Int64.to_string v
+    | "sa_fmt_i64_into" ->
+        if base = 16 then Printf.sprintf "%Lx" v
+        else Int64.to_string v
+    | _ ->
+        if base = 16 then Printf.sprintf "%Lx" v
+        else if v >= 0L then Int64.to_string v
+        else Printf.sprintf "%Lu" v
+  in
+  let int_src =
+    let b = Buffer.create 16384 in
+    Buffer.add_string b prelude;
+    List.iter (Buffer.add_string b)
+      [ "@extern sa_fmt_i64(v: i64, base: i64) -> u64\n";
+        "@extern sa_fmt_u64(v: u64, base: i64) -> u64\n";
+        "@extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: u64, out_len: ptr) -> i32\n";
+        "@extern sa_fmt_u64_into(v: u64, base: i64, out: ptr, cap: u64, out_len: ptr) -> i32\n";
+        "@extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n";
+        "@extern sa_fmt_buffer_len(buffer: u64) -> u64\n";
+        "@extern sa_fmt_buffer_free(^buffer: u64) -> i32\n";
+        "@const NL_MSG = utf8:\"\\n\"\n";
+        "@main() -> i32:\nL_E:\n" ];
+    let producer name (v, base) =
+      Printf.bprintf b "    h = call @%s(%Ld, %d)\n" name v base;
+      List.iter (Buffer.add_string b)
+        [ "    d = call @sa_fmt_buffer_data(h)\n";
+          "    n = call @sa_fmt_buffer_len(h)\n";
+          "    call @sa_print_bytes(&d, n)\n";
+          "    call @sa_print_bytes(&NL_MSG, 1)\n";
+          "    f = call @sa_fmt_buffer_free(^h)\n";
+          "    !f\n    !d\n    !n\n" ]
+    in
+    let into name (v, base) =
+      Buffer.add_string b "    buf = alloc 64\n";
+      Buffer.add_string b "    lp = alloc 8\n";
+      Printf.bprintf b
+        "    rc = call @%s(%Ld, %d, &buf, 64, &lp)\n" name v base;
+      List.iter (Buffer.add_string b)
+        [ "    n = load lp+0 as u64\n";
+          "    call @sa_print_bytes(&buf, n)\n";
+          "    call @sa_print_bytes(&NL_MSG, 1)\n";
+          "    !rc\n    !n\n    !buf\n    !lp\n" ]
+    in
+    List.iter (producer "sa_fmt_i64") int_corpus;
+    List.iter (producer "sa_fmt_u64") int_corpus;
+    List.iter (into "sa_fmt_i64_into") int_corpus;
+    List.iter (into "sa_fmt_u64_into") int_corpus;
+    Buffer.add_string b "    return 0\n";
+    Buffer.contents b
+  in
+  run_case "fmt_int" int_src 0
+    (String.concat ""
+       (List.concat_map
+          (fun name ->
+            List.map
+              (fun c -> int_expected name c ^ "\n")
+              int_corpus)
+          [ "sa_fmt_i64"; "sa_fmt_u64"; "sa_fmt_i64_into";
+            "sa_fmt_u64_into" ]));
   (* zext masks to the lhs tracked source width (interpreter is the
      referee), not the target width: an i8 load of 0xff sign-extends
      into the slot, zext to u64 must still yield 255 *)
