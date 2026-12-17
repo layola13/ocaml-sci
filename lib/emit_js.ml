@@ -111,7 +111,15 @@
      with overflow to f64, f64 stringify is shortest digits
      expanded without exponent, depth over 128 and lone surrogates
      fail parse, handles from the shared 1000000 counter, error
-     codes 1/2/3 as there; writer/scanner/stream not yet),
+     codes 1/2/3 as there) plus the [sa_json_writer_*] surface
+     (new/begin/end/write_*/object_field/field_*/finish/
+     finish_buffer/free; the interpreter state machine exactly:
+     ws indent units 0-6, pending-field separator handling,
+     str_arr byte-array strings, esc_unicode with invalid UTF-8
+     failing, nonportable quoted nan/inf, pretty node embedding
+     at the current depth, finish idempotent on the same buffer
+     handle, finished/unknown writers return 2; scanner/stream
+     not yet),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -2893,6 +2901,292 @@ function __json_buffer_len(h) {
 function __json_buffer_free(h) {
   return __json_buffers.delete(Math.trunc(h)) ? 0 : 2;
 }
+const __json_writers = new Map();
+function __jw_indent(ws) {
+  return ws === 1 ? " " : ws === 2 ? "  " : ws === 3 ? "   " :
+         ws === 4 ? "    " : ws === 5 ? "        " : ws === 6 ? "\t" : "";
+}
+function __jw_push_text(out, t) {
+  for (let i = 0; i < t.length; i++) out.push(t.charCodeAt(i));
+}
+function __jw_escape(out, s, esc_unicode) {
+  const hexd = "0123456789abcdef";
+  function add_u(cp) {
+    out.push(92, 117, hexd.charCodeAt((cp >> 12) & 15),
+             hexd.charCodeAt((cp >> 8) & 15),
+             hexd.charCodeAt((cp >> 4) & 15), hexd.charCodeAt(cp & 15));
+  }
+  out.push(34);
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === 34) { out.push(92, 34); i++; }
+    else if (c === 92) { out.push(92, 92); i++; }
+    else if (c === 10) { out.push(92, 110); i++; }
+    else if (c === 13) { out.push(92, 114); i++; }
+    else if (c === 9) { out.push(92, 116); i++; }
+    else if (c === 8) { out.push(92, 98); i++; }
+    else if (c === 12) { out.push(92, 102); i++; }
+    else if (c < 32) { add_u(c); i++; }
+    else if (esc_unicode && c >= 128) {
+      if (c >= 240 && i + 3 < s.length) {
+        const c1 = s[i + 1], c2 = s[i + 2], c3 = s[i + 3];
+        if ((c1 & 192) === 128 && (c2 & 192) === 128 && (c3 & 192) === 128) {
+          const cp = ((c & 7) << 18) | ((c1 & 63) << 12) |
+                     ((c2 & 63) << 6) | (c3 & 63);
+          if (cp > 65535) {
+            const v = cp - 65536;
+            add_u(55296 | (v >> 10));
+            add_u(56320 | (v & 1023));
+          } else add_u(cp);
+          i += 4;
+        } else { out.push(34); return false; }
+      } else if (c >= 224 && i + 2 < s.length) {
+        const c1 = s[i + 1], c2 = s[i + 2];
+        if ((c1 & 192) === 128 && (c2 & 192) === 128) {
+          add_u(((c & 15) << 12) | ((c1 & 63) << 6) | (c2 & 63));
+          i += 3;
+        } else { out.push(34); return false; }
+      } else if (c >= 192 && i + 1 < s.length) {
+        const c1 = s[i + 1];
+        if ((c1 & 192) === 128) {
+          add_u(((c & 31) << 6) | (c1 & 63));
+          i += 2;
+        } else { out.push(34); return false; }
+      } else { out.push(34); return false; }
+    }
+    else { out.push(c); i++; }
+  }
+  out.push(34);
+  return true;
+}
+function __jw_string_text(w, data) {
+  const out = [];
+  if (w.strArr) {
+    out.push(91);
+    for (let i = 0; i < data.length; i++) {
+      if (i > 0) out.push(44);
+      __jw_push_text(out, String(data[i]));
+    }
+    out.push(93);
+    return out;
+  }
+  return __jw_escape(out, data, w.esc) ? out : null;
+}
+function __jw_f64_text(w, v) {
+  const t = __jf64_text(v);
+  if (t !== null) { const out = []; __jw_push_text(out, t); return out; }
+  if (!w.nonport) return null;
+  const out = [];
+  const s = v !== v ? "nan" : v === Infinity ? "inf" : "-inf";
+  __jw_escape(out, __encoder.encode(s), false);
+  return out;
+}
+function __jw_pretty(w, out, v, depth) {
+  if (v.k === 0) { __jw_push_text(out, "null"); return true; }
+  if (v.k === 1) { __jw_push_text(out, v.b ? "true" : "false"); return true; }
+  if (v.k === 2) { __jw_push_text(out, v.i.toString()); return true; }
+  if (v.k === 3) {
+    const t = __jw_f64_text(w, v.f);
+    if (t === null) return false;
+    for (let i = 0; i < t.length; i++) out.push(t[i]);
+    return true;
+  }
+  if (v.k === 4) { for (let i = 0; i < v.s.length; i++) out.push(v.s[i]); return true; }
+  if (v.k === 5) return __jw_escape(out, v.s, w.esc);
+  if (v.k === 6 || v.k === 7) {
+    const is_obj = v.k === 7;
+    out.push(is_obj ? 123 : 91);
+    let ok = true, first = true;
+    const items = is_obj ? v.o : v.a;
+    for (let j = 0; j < items.length && ok; j++) {
+      if (w.ws !== 0) {
+        if (!first) out.push(44);
+        out.push(10);
+        __jw_push_text(out, __jw_indent(w.ws).repeat(depth + 1));
+      } else if (!first) out.push(44);
+      first = false;
+      if (is_obj) {
+        if (!__jw_escape(out, items[j][0], w.esc)) { ok = false; break; }
+        __jw_push_text(out, w.ws !== 0 ? ": " : ":");
+        if (!__jw_pretty(w, out, items[j][1], depth + 1)) ok = false;
+      } else if (!__jw_pretty(w, out, items[j], depth + 1)) ok = false;
+    }
+    if (w.ws !== 0 && !first) {
+      out.push(10);
+      __jw_push_text(out, __jw_indent(w.ws).repeat(depth));
+    }
+    out.push(is_obj ? 125 : 93);
+    return ok;
+  }
+  return false;
+}
+function __jw_value_text(w, which, a, b) {
+  try {
+    if (which === 0) {
+      const out = [];
+      __jw_push_text(out, Math.trunc(a) !== 0 ? "true" : "false");
+      return out;
+    }
+    if (which === 1) {
+      const out = [];
+      __jw_push_text(out, BigInt(Math.trunc(a)).toString());
+      return out;
+    }
+    if (which === 2) return __jw_f64_text(w, a);
+    if (which === 4) { const out = []; __jw_push_text(out, "null"); return out; }
+    if (which === 3) {
+      if (Math.trunc(b) < 0) return null;
+      return __jw_string_text(w, __bytes(a, b));
+    }
+    const v = __json_nodes.get(Math.trunc(a));
+    if (v === undefined) return null;
+    const out = [];
+    return __jw_pretty(w, out, v, w.stack.length) ? out : null;
+  } catch (e) { return null; }
+}
+function __jw_of(h) {
+  const w = __json_writers.get(Math.trunc(h));
+  return w !== undefined && w.result === 0 ? w : null;
+}
+function __jw_sep(w) {
+  if (w.stack.length === 0) return true;
+  if (w.stack[0] === 7 && w.pending) { w.pending = false; return false; }
+  if (w.counts.length > 0 && w.counts[0] > 0) w.buf.push(44);
+  if (w.ws !== 0) {
+    w.buf.push(10);
+    __jw_push_text(w.buf, __jw_indent(w.ws).repeat(w.stack.length));
+  }
+  return true;
+}
+function __jw_after(w, consumed) {
+  w.started = true;
+  if (w.stack.length === 0) w.complete = true;
+  else if (consumed && w.counts.length > 0) w.counts[0]++;
+}
+function __jw_object_field(w, key) {
+  if (w.stack.length === 0 || w.stack[0] !== 7) return false;
+  if (w.counts.length > 0 && w.counts[0] > 0) w.buf.push(44);
+  if (w.ws !== 0) {
+    w.buf.push(10);
+    __jw_push_text(w.buf, __jw_indent(w.ws).repeat(w.stack.length));
+  }
+  const qt = __jw_string_text(w, key);
+  if (qt === null) return false;
+  for (let i = 0; i < qt.length; i++) w.buf.push(qt[i]);
+  __jw_push_text(w.buf, w.ws !== 0 ? ": " : ":");
+  w.pending = true;
+  if (w.counts.length > 0) w.counts[0]++;
+  return true;
+}
+function __json_writer_new(ws, emit_null, str_arr, esc, nonport, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "u64", 0);
+  ws = Math.trunc(ws);
+  if (ws < 0 || ws > 6) return 1;
+  const h = __fs_next++;
+  __json_writers.set(h, {
+    buf: [], ws: ws, esc: Math.trunc(esc) !== 0,
+    nonport: Math.trunc(nonport) !== 0, strArr: Math.trunc(str_arr) !== 0,
+    stack: [], counts: [], started: false, complete: false,
+    pending: false, result: 0
+  });
+  __store(out, "u64", h);
+  return 0;
+}
+function __json_writer_begin(h, kind) {
+  const w = __jw_of(h);
+  if (w === null) return 2;
+  if (w.complete && w.stack.length === 0) return 1;
+  const has_parent = w.stack.length > 0;
+  const consumed = __jw_sep(w);
+  w.buf.push(kind === 7 ? 123 : 91);
+  w.stack.unshift(kind);
+  w.counts.unshift(0);
+  w.started = true;
+  w.complete = false;
+  if (has_parent && consumed && w.counts.length > 1) w.counts[1]++;
+  return 0;
+}
+function __json_writer_write(h, which, a, b) {
+  const w = __jw_of(h);
+  if (w === null) return 2;
+  if (w.complete && w.stack.length === 0) return 1;
+  const t = __jw_value_text(w, which, a, b);
+  if (t === null) return 1;
+  const consumed = __jw_sep(w);
+  for (let i = 0; i < t.length; i++) w.buf.push(t[i]);
+  __jw_after(w, consumed);
+  return 0;
+}
+function __json_writer_end(h, want) {
+  const w = __jw_of(h);
+  if (w === null) return 2;
+  if (w.stack.length === 0 || w.stack[0] !== want) return 1;
+  const count = w.counts.length > 0 ? w.counts[0] : 0;
+  w.stack.shift();
+  w.counts.shift();
+  if (w.ws !== 0 && count > 0) {
+    w.buf.push(10);
+    __jw_push_text(w.buf, __jw_indent(w.ws).repeat(w.stack.length));
+  }
+  w.buf.push(want === 7 ? 125 : 93);
+  if (w.stack.length === 0) w.complete = true;
+  return 0;
+}
+function __json_writer_object_field(h, kptr, klen) {
+  const w = __jw_of(h);
+  if (w === null) return 2;
+  if (w.complete && w.stack.length === 0) return 1;
+  try {
+    if (Math.trunc(klen) < 0) return 1;
+    return __jw_object_field(w, __bytes(kptr, klen)) ? 0 : 1;
+  } catch (e) { return 1; }
+}
+function __json_writer_field(h, which, kptr, klen, a, b) {
+  const w = __jw_of(h);
+  if (w === null) return 2;
+  if (w.complete && w.stack.length === 0) return 1;
+  try {
+    if (Math.trunc(klen) < 0) return 1;
+    const key = __bytes(kptr, klen);
+    const t = __jw_value_text(w, which, a, b);
+    if (t === null) return 1;
+    if (!__jw_object_field(w, key)) return 1;
+    for (let i = 0; i < t.length; i++) w.buf.push(t[i]);
+    w.pending = false;
+    w.started = true;
+    if (w.stack.length === 0) w.complete = true;
+    return 0;
+  } catch (e) { return 1; }
+}
+function __jw_finish_internal(w) {
+  if (w.result !== 0) return w.result;
+  if (!w.started || !w.complete || w.stack.length > 0) return null;
+  const bh = __fs_next++;
+  __json_buffers.set(bh, new Uint8Array(w.buf));
+  w.result = bh;
+  return bh;
+}
+function __json_writer_finish(h, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(out, "u64", 0);
+  const w = __json_writers.get(Math.trunc(h));
+  if (w === undefined) return 2;
+  const bh = __jw_finish_internal(w);
+  if (bh === null) return 1;
+  __store(out, "u64", bh);
+  return 0;
+}
+function __json_writer_finish_buffer(h) {
+  const w = __json_writers.get(Math.trunc(h));
+  if (w === undefined) return 0;
+  const bh = __jw_finish_internal(w);
+  return bh === null ? 0 : bh;
+}
+function __json_writer_free(h) {
+  return __json_writers.delete(Math.trunc(h)) ? 0 : 2;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -3892,6 +4186,75 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__json_buffer_len(%s)" (arg 0))
        | "sa_json_buffer_free" ->
            assign (Printf.sprintf "__json_buffer_free(%s)" (arg 0))
+       | "sa_json_writer_new" ->
+           assign
+             (Printf.sprintf "__json_writer_new(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_json_writer_begin_object" ->
+           assign (Printf.sprintf "__json_writer_begin(%s, 7)" (arg 0))
+       | "sa_json_writer_begin_array" ->
+           assign (Printf.sprintf "__json_writer_begin(%s, 6)" (arg 0))
+       | "sa_json_writer_end_object" ->
+           assign (Printf.sprintf "__json_writer_end(%s, 7)" (arg 0))
+       | "sa_json_writer_end_array" ->
+           assign (Printf.sprintf "__json_writer_end(%s, 6)" (arg 0))
+       | "sa_json_writer_write_bool" ->
+           assign
+             (Printf.sprintf "__json_writer_write(%s, 0, %s, 0)" (arg 0)
+                (arg 1))
+       | "sa_json_writer_write_i64" ->
+           assign
+             (Printf.sprintf "__json_writer_write(%s, 1, %s, 0)" (arg 0)
+                (arg 1))
+       | "sa_json_writer_write_f64" ->
+           assign
+             (Printf.sprintf "__json_writer_write(%s, 2, %s, 0)" (arg 0)
+                (arg 1))
+       | "sa_json_writer_write_string" ->
+           assign
+             (Printf.sprintf "__json_writer_write(%s, 3, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_json_writer_write_null" ->
+           assign (Printf.sprintf "__json_writer_write(%s, 4, 0, 0)" (arg 0))
+       | "sa_json_writer_write_node" ->
+           assign
+             (Printf.sprintf "__json_writer_write(%s, 5, %s, 0)" (arg 0)
+                (arg 1))
+       | "sa_json_writer_object_field" ->
+           assign
+             (Printf.sprintf "__json_writer_object_field(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_json_writer_field_bool" ->
+           assign
+             (Printf.sprintf "__json_writer_field(%s, 0, %s, %s, %s, 0)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_json_writer_field_i64" ->
+           assign
+             (Printf.sprintf "__json_writer_field(%s, 1, %s, %s, %s, 0)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_json_writer_field_f64" ->
+           assign
+             (Printf.sprintf "__json_writer_field(%s, 2, %s, %s, %s, 0)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_json_writer_field_string" ->
+           assign
+             (Printf.sprintf "__json_writer_field(%s, 3, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_json_writer_field_null" ->
+           assign
+             (Printf.sprintf "__json_writer_field(%s, 4, %s, %s, 0, 0)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_json_writer_field_node" ->
+           assign
+             (Printf.sprintf "__json_writer_field(%s, 5, %s, %s, %s, 0)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_json_writer_finish" ->
+           assign
+             (Printf.sprintf "__json_writer_finish(%s, %s)" (arg 0) (arg 1))
+       | "sa_json_writer_finish_buffer" ->
+           assign (Printf.sprintf "__json_writer_finish_buffer(%s)" (arg 0))
+       | "sa_json_writer_free" ->
+           assign (Printf.sprintf "__json_writer_free(%s)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -3909,6 +4272,7 @@ let call_js ctx dst func args =
                     sa_fs_lchown/sa_fs_fchown/sa_fs_mkfifo/\
                     sa_fs_chroot/sa_fs_watch_*/sa_std_fs_*/sa_std_close, \
                     sa_json_parse/kind/get/set/push/stringify core, \
+                    sa_json_writer_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
