@@ -22973,9 +22973,10 @@ let test_emit_c () =
         \    h = call @sa_fmt_i64(g, 10)\n    !g\n\
         \    d = call @sa_fmt_buffer_data(h)\n\
         \    n = call @sa_fmt_buffer_len(h)\n\
-        \    call @sa_print_bytes(d, n)\n    !d\n\
-        \    call @sa_std_println(&HI_MSG, 0)\n\
-        \    f = call @sa_fmt_buffer_free(h)\n    !f\n\
+        \    call @sa_print_bytes(&d, n)\n    !d\n\
+        \    s2 = call @sa_std_println(&HI_MSG, 0)\n\
+        \    v2 = ? s2\n    !s2\n    !v2\n\
+        \    f = call @sa_fmt_buffer_free(^h)\n    !f\n\
         \    ok2 = eq n, 2\n    !n\n\
         \    br ok1 -> L_A, L_N\n\
         L_A:\n    !ok1\n    br ok2 -> L_Y, L_N2\n\
@@ -22991,7 +22992,7 @@ let test_emit_c () =
         @extern strlen(&s: ptr) -> u64\n\
         @main() -> i32:\nL_E:\n    p = call @malloc(16)\n\
         \    memset p, 97, 5\n    store p+5, 0 as i8\n\
-        \    n = call @strlen(p)\n\
+        \    n = call @strlen(&p)\n\
         \    call @free(p)\n    !p\n\
         \    ok = eq n, 5\n    !n\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\

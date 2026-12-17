@@ -13,11 +13,16 @@
      consumed by [?] (Try_op/Try_bare);
    - [@const] globals become static byte arrays (vtable consts become
      arrays of function pointers); [&NAME] is the array address;
-   - defined functions are [sa_<name>]; externs keep their C name and
-     are declared with their typed signature.  The builtin externs
-     sa_print_bytes/sys_print, sys_exit/sa_sys_exit, sys_argc and
-     sys_argv are implemented inline when declared but not defined;
-     any other extern is left for the link step (sa_std runtime);
+   - defined functions are [sa_<name>]; externs keep their C name.
+     The builtin externs sa_print_bytes/sys_print, sys_exit/sa_sys_exit,
+     sys_argc and sys_argv are implemented inline when declared but
+     not defined, as is the core surface with interpreter semantics
+     (sa_std_println, sa_modstate_*, sa_fmt_* buffer family).  Libc
+     externs (malloc/free/strlen/printf/...) resolve against libc.
+     Every other extern gets a weak stub definition returning an
+     error sentinel with a stderr diagnostic, so generated C links
+     standalone and a real sa_std runtime strong symbol overrides
+     the stub at link time;
    - [@main] gets an [int main] wrapper (fallible main returns its
      payload on success, status otherwise, matching the interpreter);
    - panic exits 128 + (code & 127), division by zero panics 100,
@@ -99,6 +104,25 @@ let builtin_externs =
   [ "sa_print_bytes"; "sys_print"; "sys_exit"; "sa_sys_exit";
     "sys_argc"; "sys_argv" ]
 
+(* Core extern surface implemented inline with interpreter semantics
+   (lib/interp.ml): println, module state, and the sa_fmt_* buffer
+   family.  Definitions are [static], generated from the declared
+   signature; an unexpected arity falls back to a weak stub. *)
+let core_externs =
+  [ "sa_std_println"; "sa_modstate_get_u64"; "sa_modstate_set_u64";
+    "sa_fmt_i64"; "sa_fmt_u64"; "sa_fmt_f64"; "sa_fmt_f64_shortest";
+    "sa_fmt_bool"; "sa_fmt_bytes"; "sa_fmt_buffer_data";
+    "sa_fmt_buffer_len"; "sa_fmt_buffer_free"; "sa_fmt_i64_into";
+    "sa_fmt_u64_into"; "sa_fmt_f64_into"; "sa_fmt_f64_shortest_into";
+    "sa_fmt_bool_into"; "sa_fmt_bytes_into" ]
+
+(* Externs provided by libc itself: no declaration or stub is emitted
+   (a typed redeclaration would conflict with the libc prototype, and
+   the link step resolves them against libc). *)
+let libc_externs =
+  [ "malloc"; "realloc"; "free"; "memcpy"; "memmove"; "memset";
+    "memcmp"; "strlen"; "printf" ]
+
 let emit_c (m : module_) : string =
   let buf = Buffer.create 8192 in
   let emit s =
@@ -109,10 +133,13 @@ let emit_c (m : module_) : string =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
   let externs =
+    let seen = ref [] in
     List.filter
       (fun s ->
          s.fkind = External
-         && not (List.exists (fun d -> d.fname = s.fname) defined))
+         && not (List.exists (fun d -> d.fname = s.fname) defined)
+         && not (List.mem s.fname !seen)
+         && (seen := s.fname :: !seen; true))
       m.sigs
   in
   let value_expr = function
@@ -190,22 +217,239 @@ let emit_c (m : module_) : string =
                "static void *sys_argv(int64_t i) { return (i >= 0 && i < sa_argc_g) ? (void *)sa_argv_g[i] : (void *)0; }"
          | _ -> ())
     externs;
+  (* Extern runtime linking: core externs get static definitions with
+     interpreter semantics, libc externs resolve against libc, and
+     every other extern gets a weak stub definition.  Generated C
+     therefore links standalone; linking the real sa_std runtime
+     overrides each weak stub with its strong symbol.  A stub call
+     prints the extern name to stderr and returns an error sentinel
+     (-1 signed, 0 unsigned/ptr/float, fallible status 1), never a
+     silent success. *)
+  let extern_ret_type (s : func_sig) =
+    if s.return_fallible then "struct sa_fallible" else c_type s.return_ty
+  in
+  let extern_params (s : func_sig) named =
+    match s.params with
+    | [] -> if s.is_variadic then "" else "void"
+    | ps ->
+        String.concat ", "
+          (List.mapi
+             (fun i p ->
+                c_type p.pty
+                ^ (if named then Printf.sprintf " sa_p%d" i else ""))
+             ps)
+        ^ (if s.is_variadic then ", ..." else "")
+  in
+  let emit_weak_stub (s : func_sig) =
+    emit
+      (Printf.sprintf "__attribute__((weak)) %s %s(%s) {"
+         (extern_ret_type s) (sanitize s.fname) (extern_params s false));
+    emit
+      (Printf.sprintf
+         "  fprintf(stderr, \"sa: unimplemented extern %s (weak stub; link the sa_std runtime to override)\\n\");"
+         s.fname);
+    if s.return_fallible then
+      emit "  return (struct sa_fallible){ 1, 0 };"
+    else
+      (match s.return_ty with
+       | Void -> ()
+       | Ptr | Blob_handle -> emit "  return (void *)0;"
+       | F32 -> emit "  return 0.0f;"
+       | F64 -> emit "  return 0.0;"
+       | t when is_signed t ->
+           emit (Printf.sprintf "  return (%s)-1;" (c_type t))
+       | t -> emit (Printf.sprintf "  return (%s)0;" (c_type t)));
+    emit "}"
+  in
+  let core_present =
+    List.exists (fun s -> List.mem s.fname core_externs) externs
+  in
+  if core_present then begin
+    emit
+      {|static char **sa_fmt_bufs __attribute__((unused));
+static uint64_t *sa_fmt_lens __attribute__((unused));
+static uint64_t sa_fmt_n __attribute__((unused));
+static __attribute__((unused)) uint64_t sa_fmt_new(const char *data, uint64_t len) {
+  sa_fmt_bufs = realloc(sa_fmt_bufs, (sa_fmt_n + 1) * sizeof(char *));
+  sa_fmt_lens = realloc(sa_fmt_lens, (sa_fmt_n + 1) * sizeof(uint64_t));
+  char *copy = malloc(len ? (size_t)len : 1);
+  if (len) memcpy(copy, data, (size_t)len);
+  sa_fmt_bufs[sa_fmt_n] = copy;
+  sa_fmt_lens[sa_fmt_n] = len;
+  return ++sa_fmt_n;
+}
+static __attribute__((unused)) int sa_fmt_valid(uint64_t h) {
+  return h >= 1 && h <= sa_fmt_n && sa_fmt_bufs[h - 1] != 0;
+}
+static __attribute__((unused)) void *sa_fmt_data(uint64_t h) {
+  return sa_fmt_valid(h) ? (void *)sa_fmt_bufs[h - 1] : (void *)0;
+}
+static __attribute__((unused)) uint64_t sa_fmt_len(uint64_t h) {
+  return sa_fmt_valid(h) ? sa_fmt_lens[h - 1] : 0;
+}
+static __attribute__((unused)) int32_t sa_fmt_free(uint64_t h) {
+  if (sa_fmt_valid(h)) { free(sa_fmt_bufs[h - 1]); sa_fmt_bufs[h - 1] = 0; sa_fmt_lens[h - 1] = 0; }
+  return 0;
+}
+static __attribute__((unused)) int32_t sa_fmt_into(const char *data, uint64_t len, void *out, uint64_t cap, void *out_len) {
+  if (out_len) *(uint64_t *)out_len = len;
+  uint64_t n = cap < len ? cap : len;
+  if (out && n) memcpy(out, data, (size_t)n);
+  return 0;
+}
+static __attribute__((unused)) int sa_fmt_shortest(char *buf, size_t cap, double v) {
+  for (int prec = 1; prec <= 17; prec++) {
+    int n = snprintf(buf, cap, "%.*g", prec, v);
+    if (strtod(buf, 0) == v) return n;
+  }
+  return snprintf(buf, cap, "%.17g", v);
+}
+static uint64_t *sa_mod_keys __attribute__((unused));
+static uint64_t *sa_mod_vals __attribute__((unused));
+static uint64_t sa_mod_n __attribute__((unused));
+static __attribute__((unused)) uint64_t sa_modstate_get(uint64_t key) {
+  for (uint64_t i = 0; i < sa_mod_n; i++)
+    if (sa_mod_keys[i] == key) return sa_mod_vals[i];
+  return 0;
+}
+static __attribute__((unused)) int32_t sa_modstate_set(uint64_t key, uint64_t val) {
+  for (uint64_t i = 0; i < sa_mod_n; i++)
+    if (sa_mod_keys[i] == key) { sa_mod_vals[i] = val; return 0; }
+  sa_mod_keys = realloc(sa_mod_keys, (sa_mod_n + 1) * sizeof(uint64_t));
+  sa_mod_vals = realloc(sa_mod_vals, (sa_mod_n + 1) * sizeof(uint64_t));
+  sa_mod_keys[sa_mod_n] = key;
+  sa_mod_vals[sa_mod_n] = val;
+  sa_mod_n++;
+  return 0;
+}|}
+  end;
+  let emit_core (s : func_sig) =
+    let n = List.length s.params in
+    let p i = Printf.sprintf "sa_p%d" i in
+    let float_p i =
+      match (List.nth s.params i).pty with
+      | F64 | F32 -> Printf.sprintf "(double)%s" (p i)
+      | _ -> Printf.sprintf "sa_f64((uint64_t)%s)" (p i)
+    in
+    let base = if n >= 2 then p 1 else "10" in
+    let fmt_text =
+      (* (prelude lines, text expr, length expr) for fmt producers *)
+      match s.fname with
+      | "sa_fmt_i64" | "sa_fmt_i64_into" ->
+          ( [ "char sa_tmp[128]; int sa_tl;";
+              Printf.sprintf
+                "if ((int64_t)%s == 16) sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%llx\", (unsigned long long)%s); else if ((int64_t)%s == 8) sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%llo\", (unsigned long long)%s); else sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%lld\", (long long)%s);"
+                base (p 0) base (p 0) (p 0) ],
+            "sa_tmp", "(uint64_t)sa_tl" )
+      | "sa_fmt_u64" | "sa_fmt_u64_into" ->
+          ( [ "char sa_tmp[128]; int sa_tl;";
+              Printf.sprintf
+                "if ((int64_t)%s == 16) sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%llx\", (unsigned long long)%s); else sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%llu\", (unsigned long long)%s);"
+                base (p 0) (p 0) ],
+            "sa_tmp", "(uint64_t)sa_tl" )
+      | "sa_fmt_f64" | "sa_fmt_f64_into" ->
+          let prec = if n >= 2 then p 1 else "6" in
+          ( [ "char sa_tmp[512]; int sa_tl;";
+              Printf.sprintf
+                "sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%%.*f\", (int)%s, %s);"
+                prec (float_p 0) ],
+            "sa_tmp", "(uint64_t)sa_tl" )
+      | "sa_fmt_f64_shortest" | "sa_fmt_f64_shortest_into" ->
+          ( [ "char sa_tmp[128]; int sa_tl;";
+              Printf.sprintf "sa_tl = sa_fmt_shortest(sa_tmp, sizeof sa_tmp, %s);"
+                (float_p 0) ],
+            "sa_tmp", "(uint64_t)sa_tl" )
+      | "sa_fmt_bool" | "sa_fmt_bool_into" ->
+          ( [], Printf.sprintf "(%s ? \"true\" : \"false\")" (p 0),
+            Printf.sprintf "(uint64_t)(%s ? 4 : 5)" (p 0) )
+      | "sa_fmt_bytes" ->
+          ([], Printf.sprintf "(const char *)%s" (p 0),
+           Printf.sprintf "(uint64_t)%s" (p 1))
+      | "sa_fmt_bytes_into" ->
+          ([], Printf.sprintf "(const char *)%s" (p 0),
+           Printf.sprintf "(uint64_t)%s" (p 1))
+      | _ -> ([], "0", "0")
+    in
+    let body =
+      match s.fname with
+      | "sa_std_println" when n >= 2 ->
+          Some
+            ( [ Printf.sprintf
+                  "fwrite(%s, 1, (size_t)%s, stdout); putchar('\\n'); fflush(stdout);"
+                  (p 0) (p 1) ],
+              "0" )
+      | "sa_modstate_get_u64" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_modstate_get((uint64_t)%s)" (p 0))
+      | "sa_modstate_set_u64" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_modstate_set((uint64_t)%s, (uint64_t)%s)"
+                (p 0) (p 1) )
+      | "sa_fmt_i64" | "sa_fmt_u64" | "sa_fmt_f64" | "sa_fmt_f64_shortest"
+      | "sa_fmt_bool" when n >= 1 ->
+          let (pre, text, len) = fmt_text in
+          Some (pre, Printf.sprintf "sa_fmt_new(%s, %s)" text len)
+      | "sa_fmt_bytes" when n >= 2 ->
+          let (pre, text, len) = fmt_text in
+          Some (pre, Printf.sprintf "sa_fmt_new(%s, %s)" text len)
+      | "sa_fmt_buffer_data" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_fmt_data((uint64_t)%s)" (p 0))
+      | "sa_fmt_buffer_len" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_fmt_len((uint64_t)%s)" (p 0))
+      | "sa_fmt_buffer_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_fmt_free((uint64_t)%s)" (p 0))
+      | "sa_fmt_i64_into" | "sa_fmt_u64_into" | "sa_fmt_f64_into"
+        when n >= 5 ->
+          let (pre, text, len) = fmt_text in
+          Some
+            ( pre,
+              Printf.sprintf "sa_fmt_into(%s, %s, %s, (uint64_t)%s, %s)"
+                text len (p 2) (p 3) (p 4) )
+      | "sa_fmt_bool_into" | "sa_fmt_f64_shortest_into" when n >= 4 ->
+          let (pre, text, len) = fmt_text in
+          Some
+            ( pre,
+              Printf.sprintf "sa_fmt_into(%s, %s, %s, (uint64_t)%s, %s)"
+                text len (p 1) (p 2) (p 3) )
+      | "sa_fmt_bytes_into" when n >= 5 ->
+          let (pre, text, len) = fmt_text in
+          Some
+            ( pre,
+              Printf.sprintf "sa_fmt_into(%s, %s, %s, (uint64_t)%s, %s)"
+                text len (p 2) (p 3) (p 4) )
+      | _ -> None
+    in
+    match body with
+    | None -> false
+    | Some (prelude, value) ->
+        emit
+          (Printf.sprintf "static %s %s(%s) {" (extern_ret_type s)
+             (sanitize s.fname) (extern_params s true));
+        List.iter (fun line -> emit ("  " ^ line)) prelude;
+        if s.return_fallible then
+          emit
+            (Printf.sprintf
+               "  return (struct sa_fallible){ 0, (uint64_t)(uintptr_t)(%s) };"
+               value)
+        else
+          (match s.return_ty with
+           | Void -> emit (Printf.sprintf "  (void)(%s);" value)
+           | F32 -> emit (Printf.sprintf "  return (float)(%s);" value)
+           | F64 -> emit (Printf.sprintf "  return (double)(%s);" value)
+           | Ptr | Blob_handle ->
+               emit (Printf.sprintf "  return (void *)(uintptr_t)(%s);" value)
+           | t ->
+               emit (Printf.sprintf "  return (%s)(%s);" (c_type t) value));
+        emit "}";
+        true
+  in
   List.iter
     (fun (s : func_sig) ->
-       if not (List.mem s.fname builtin_externs) then begin
-         let ps =
-           match s.params with
-           | [] -> if s.is_variadic then "" else "void"
-           | ps ->
-               String.concat ", " (List.map (fun p -> c_type p.pty) ps)
-               ^ (if s.is_variadic then ", ..." else "")
-         in
-         emit
-           (Printf.sprintf "extern %s %s(%s);"
-              (if s.return_fallible then "struct sa_fallible"
-               else c_type s.return_ty)
-              (sanitize s.fname) ps)
-       end)
+       if List.mem s.fname builtin_externs
+          || List.mem s.fname libc_externs
+       then ()
+       else if List.mem s.fname core_externs && emit_core s then ()
+       else emit_weak_stub s)
     externs;
   List.iter
     (fun s ->
@@ -572,12 +816,10 @@ let emit_c (m : module_) : string =
                         | F64 -> Printf.sprintf "sa_f64(%s)" e
                         | t -> Printf.sprintf "(%s)(%s)" (c_type t) e)
                      cs.params
-                     (arg_strs
-                      @ List.init
-                          (max 0
-                             (List.length cs.params
-                              - List.length arg_strs))
-                          (fun _ -> "0"))
+                     (List.init (List.length cs.params) (fun i ->
+                          match List.nth_opt arg_strs i with
+                          | Some e -> e
+                          | None -> "0"))
                  in
                  let extra =
                    if List.length arg_strs > List.length cs.params then
