@@ -54723,20 +54723,2074 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
-  run_case "stub_f_sha256" (prelude ^ {|@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+  (* F-class crypto_rest whole-family expansion (muse 61117
+     order 3): all 23 names mirrored from lib/interp.ml
+     (md5/sha1/sha256/sha384/sha512, hmac x3 + hex x2,
+     pbkdf2/hkdf, crypto_random_bytes/timing_safe_equal,
+     pem_decode, x509_validity, ecdsa signature DER<->raw,
+     rsa_oaep_sha256_decrypt, rsa_generate_keypair, and the
+     hash_new/hash_update/hash_digest/buf_length handle trio
+     over the shared next_handle counter base 100000).
+     Expected values verified against the interpreter (sa run)
+     before encoding; digests/HMAC/PBKDF2 cross-checked with
+     Python hashlib, HKDF with RFC 5869 case 1, OAEP
+     ciphertext and the x509 certificate produced by OpenSSL,
+     keygen pinned by argument validation plus a
+     sign/verify roundtrip with the generated keys.
+     The stub_f_sha256 pin is replaced. *)
+  run_case "core_crypto_hash" (prelude ^ {|@const IKM = hex:\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b
+@const HSALT = hex:\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c
+@const HINFO = hex:\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9
+@const ERR_MSG = utf8:"err\n"
 @const ABC = utf8:"abc"
+@const EMPTY = utf8:""
+@const KEY = utf8:"key"
+@const MSG = utf8:"The quick brown fox jumps over the lazy dog"
+@const PW = utf8:"password"
+@const SALT = utf8:"salt"
+@extern sa_md5(d: ptr, len: u64, out: ptr) -> i32
+@extern sa_sha1(d: ptr, len: u64, out: ptr) -> i32
+@extern sa_sha256(d: ptr, len: u64, out: ptr) -> i32
+@extern sa_sha384(d: ptr, len: u64, out: ptr) -> i32
+@extern sa_sha512(d: ptr, len: u64, out: ptr) -> i32
+@extern sa_hmac_sha1(k: ptr, klen: u64, m: ptr, mlen: u64, out: ptr) -> i32
+@extern sa_hmac_sha256(k: ptr, klen: u64, m: ptr, mlen: u64, out: ptr) -> i32
+@extern sa_hmac_sha512(k: ptr, klen: u64, m: ptr, mlen: u64, out: ptr) -> i32
+@extern sa_hmac_sha1_hex(k: ptr, klen: u64, m: ptr, mlen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@extern sa_hmac_sha256_hex(k: ptr, klen: u64, m: ptr, mlen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@extern sa_pbkdf2_hmac_sha256(pw: ptr, pwlen: u64, salt: ptr, slen: u64, iter: u64, out: ptr, olen: u64) -> i32
+@extern sa_hkdf_sha256(salt: ptr, slen: u64, ikm: ptr, ilen: u64, info: ptr, flen: u64, out: ptr, olen: u64) -> i32
+@extern sa_crypto_random_bytes(out: ptr, len: u64) -> i32
+@extern sa_crypto_timing_safe_equal(a: ptr, alen: u64, b: ptr, blen: u64, out: ptr) -> i32
+@extern hash_new() -> u64
+@extern hash_update(h: u64, d: ptr, len: u64) -> u64
+@extern hash_digest(h: u64) -> u64
+@extern buf_length(h: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
 @main() -> i32:
 L_E:
-    slot = alloc 32
-    store slot+0, 77 as u64
-    r = call @sa_sha256(&ABC, 3, &slot)
-    v = load slot+0 as u64
-    s = add r, v
-    ok = eq s, 76
-    !r
+    cnt = 0
+    buf = alloc 256
+    slot = alloc 8
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_md5(&ABC, 3, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 144)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 152)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 60)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 210)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 176)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 214)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 150)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 63)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 125)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 40)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 225)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 127)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 114)
+    cnt = add cnt, c
+    !c
+    r = call @sa_md5(&EMPTY, 0, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 212)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 29)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 140)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 217)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 143)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 178)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 4)
+    cnt = add cnt, c
+    !c
+    r = call @sa_sha1(&ABC, 3, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 169)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 153)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 62)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 71)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 129)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 106)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 186)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 62)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 37)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 113)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 194)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 156)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 208)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 216)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 157)
+    cnt = add cnt, c
+    !c
+    r = call @sa_sha1(&EMPTY, 0, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 218)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 163)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 238)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 94)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 107)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 75)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 13)
+    cnt = add cnt, c
+    !c
+    r = call @sa_sha256(&ABC, 3, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 186)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 22)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 191)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 143)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 207)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 234)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 64)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 222)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 93)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 174)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 35)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 176)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 163)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 150)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 23)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 156)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 180)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 16)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 242)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 21)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 173)
+    cnt = add cnt, c
+    !c
+    r = call @sa_sha256(&EMPTY, 0, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 227)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 176)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 196)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 66)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 152)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 252)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 28)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 20)
+    cnt = add cnt, c
+    !c
+    r = call @sa_sha384(&ABC, 3, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 203)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 63)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 69)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 163)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 94)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 139)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 181)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 160)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 61)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 154)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 198)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 7)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 39)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 171)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 14)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 222)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 209)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 26)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 139)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 96)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 90)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 67)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 237)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 128)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 134)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 7)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 43)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 161)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 231)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 204)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 35)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 40, 88)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 41, 186)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 42, 236)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 43, 161)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 44, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 45, 200)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 46, 37)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 47, 167)
+    cnt = add cnt, c
+    !c
+    r = call @sa_sha384(&EMPTY, 0, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 176)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 96)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 167)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 81)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 172)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 150)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 56)
+    cnt = add cnt, c
+    !c
+    r = call @sa_sha512(&ABC, 3, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 221)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 175)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 161)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 147)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 186)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 204)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 73)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 174)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 18)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 230)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 250)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 78)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 137)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 169)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 126)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 162)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 158)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 238)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 230)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 75)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 85)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 211)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 154)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 33)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 146)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 153)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 42)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 39)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 193)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 168)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 40, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 41, 186)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 42, 60)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 43, 35)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 44, 163)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 45, 254)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 46, 235)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 47, 189)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 48, 69)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 49, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 50, 68)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 51, 35)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 52, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 53, 60)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 54, 232)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 55, 14)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 56, 42)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 57, 154)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 58, 201)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 59, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 60, 165)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 61, 76)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 62, 164)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 63, 159)
+    cnt = add cnt, c
+    !c
+    r = call @sa_sha512(&EMPTY, 0, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 207)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 131)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 225)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 126)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 239)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 184)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 189)
+    cnt = add cnt, c
+    !c
+    r = call @sa_sha256(&ABC, neg, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 227)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 176)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 196)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 66)
+    cnt = add cnt, c
+    !c
+    r = call @sa_sha256(&zp, 3, &buf)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_sha256(&ABC, 3, &zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_sha256(&zp, 0, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hmac_sha1(&KEY, 3, &MSG, 43, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 222)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 124)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 155)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 133)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 184)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 183)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 138)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 166)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 188)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 138)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 247)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 144)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 28)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 157)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 180)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 217)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hmac_sha256(&KEY, 3, &MSG, 43, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 247)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 188)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 131)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 244)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 132)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 36)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 177)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 152)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 230)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 170)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 177)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 67)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 239)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 89)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 161)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 73)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 70)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 23)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 89)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 151)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 71)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 157)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 188)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 26)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 60)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 216)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hmac_sha512(&KEY, 3, &MSG, 43, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 180)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 42)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 240)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 144)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 87)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 186)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 193)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 226)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 212)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 23)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 228)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 138)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 144)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 181)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 127)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 18)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 171)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 66)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 138)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 232)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 199)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 61)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 210)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 251)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 130)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 249)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 165)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 73)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 247)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 183)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 145)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 40, 165)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 41, 180)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 42, 25)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 43, 21)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 44, 238)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 45, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 46, 30)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 47, 195)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 48, 147)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 49, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 50, 87)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 51, 228)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 52, 226)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 53, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 54, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 55, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 56, 208)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 57, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 58, 42)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 59, 250)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 60, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 61, 190)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 62, 235)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 63, 58)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hmac_sha256(&zp, 3, &MSG, 43, &buf)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hmac_sha256(&KEY, 3, &MSG, 43, &zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hmac_sha1_hex(&KEY, 3, &MSG, 43, &buf, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
     !v
-    !s
+    c = call @chkb(&buf, 0, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 57)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hmac_sha1_hex(&KEY, 3, &MSG, 43, &buf, 4, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_hmac_sha1_hex(&KEY, 3, &MSG, 43, &zp, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hmac_sha1_hex(&KEY, 3, &MSG, 43, &buf, 128, &zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hmac_sha256_hex(&KEY, 3, &MSG, 43, &buf, 128, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 0, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 40, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 41, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 42, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 43, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 44, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 45, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 46, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 47, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 48, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 49, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 50, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 51, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 52, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 53, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 54, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 55, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 56, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 57, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 58, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 59, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 60, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 61, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 62, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 63, 56)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hmac_sha256_hex(&KEY, 3, &MSG, 43, &buf, 4, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_hmac_sha256_hex(&KEY, 3, &MSG, 43, &zp, 128, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hmac_sha256_hex(&KEY, 3, &MSG, 43, &buf, 128, &zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pbkdf2_hmac_sha256(&PW, 8, &SALT, 4, 4096, &buf, 40)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 197)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 228)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 213)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 146)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 136)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 200)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 170)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 182)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 132)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 92)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 76)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 141)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 150)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 40)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 147)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 160)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 206)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 78)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 17)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 164)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 150)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 170)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 152)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 19)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 74)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 247)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 173)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 152)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 193)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 180)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 88)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 206)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 63)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pbkdf2_hmac_sha256(&PW, 8, &SALT, 4, 0, &buf, 40)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pbkdf2_hmac_sha256(&PW, 8, &SALT, 4, 1, &buf, neg)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pbkdf2_hmac_sha256(&PW, 8, &SALT, 4, 1, &zp, 40)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pbkdf2_hmac_sha256(&PW, 8, &SALT, 4, 1, &zp, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hkdf_sha256(&HSALT, 13, &IKM, 22, &HINFO, 10, &buf, 42)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 60)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 178)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 37)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 250)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 172)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 213)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 144)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 67)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 208)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 42)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 144)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 207)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 26)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 90)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 76)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 93)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 176)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 86)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 236)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 196)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 197)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 191)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 213)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 184)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 135)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 24)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 40, 88)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 41, 101)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hkdf_sha256(&EMPTY, 0, &IKM, 22, &EMPTY, 0, &buf, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 141)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 164)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 231)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 117)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 165)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 193)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 143)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 113)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 128)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 42)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 60)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 90)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 184)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 161)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 31)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 92)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 94)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 225)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 135)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 158)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 195)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 69)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 78)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 95)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 60)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 141)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 45)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hkdf_sha256(&HSALT, 13, &IKM, 22, &HINFO, 10, &buf, 8161)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hkdf_sha256(&HSALT, 13, &IKM, 22, &HINFO, 10, &buf, neg)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_hkdf_sha256(&HSALT, 13, &IKM, 22, &HINFO, 10, &zp, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 1234605616436508552 as u64
+    r = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABC, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1234605615003729921)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_crypto_timing_safe_equal(&ABC, 3, &KEY, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1234605615003729920)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABC, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABC, 3, &zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_crypto_timing_safe_equal(&zp, 3, &ABC, 3, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_crypto_random_bytes(&buf, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_crypto_random_bytes(&zp, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_crypto_random_bytes(&zp, 8)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_crypto_random_bytes(&buf, neg)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    store buf+0, 0 as u64
+    store buf+8, 0 as u64
+    store buf+16, 0 as u64
+    store buf+24, 0 as u64
+    r = call @sa_crypto_random_bytes(&buf, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load buf+0 as i64
+    w = load buf+8 as i64
+    x = or v, w
+    !v
+    !w
+    v = load buf+16 as i64
+    w = load buf+24 as i64
+    y = or v, w
+    !v
+    !w
+    z = or x, y
+    !x
+    !y
+    c = call @chk(z, 0)
+    d = sub 1, c
+    !c
+    cnt = add cnt, d
+    !d
+    !z
+    r = call @hash_new()
+    c = call @chk(r, 100000)
+    cnt = add cnt, c
+    !c
+    h1 = 100000
+    r = call @buf_length(h1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @hash_update(h1, &ABC, 3)
+    c = call @chk(r, 100001)
+    cnt = add cnt, c
+    !c
+    r = call @buf_length(100001)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @hash_update(100001, &KEY, 3)
+    c = call @chk(r, 100002)
+    cnt = add cnt, c
+    !c
+    r = call @buf_length(100002)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    r = call @buf_length(h1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @hash_digest(100002)
+    c = call @chk(r, 100003)
+    cnt = add cnt, c
+    !c
+    r = call @buf_length(100003)
+    c = call @chk(r, 32)
+    cnt = add cnt, c
+    !c
+    r = call @hash_digest(999999)
+    c = call @chk(r, 100004)
+    cnt = add cnt, c
+    !c
+    r = call @buf_length(100004)
+    c = call @chk(r, 32)
+    cnt = add cnt, c
+    !c
+    r = call @buf_length(424242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @hash_update(424242, &ABC, 3)
+    c = call @chk(r, 100005)
+    cnt = add cnt, c
+    !c
+    r = call @buf_length(100005)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_new()
+    c = call @chk(r, 100006)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_free(100006)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !h1
+    !buf
     !slot
+    !neg
+    !zp
+    ok = eq cnt, 630
+    !cnt
     br ok -> L_Y, L_N
 L_Y:
     !ok
@@ -54744,6 +56798,906 @@ L_Y:
     return 0
 L_N:
     !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_crypto_pem_x509" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PEM = hex:\x6a\x75\x6e\x6b\x20\x62\x65\x66\x6f\x72\x65\x0a\x2d\x2d\x2d\x2d\x2d\x42\x45\x47\x49\x4e\x20\x54\x45\x53\x54\x20\x4b\x45\x59\x2d\x2d\x2d\x2d\x2d\x0a\x50\x72\x6f\x63\x2d\x54\x79\x70\x65\x3a\x20\x34\x2c\x45\x4e\x43\x52\x59\x50\x54\x45\x44\x0a\x0a\x41\x51\x49\x44\x42\x41\x55\x47\x42\x77\x67\x4a\x43\x67\x73\x4d\x0a\x44\x51\x34\x50\x45\x42\x45\x53\x45\x78\x51\x56\x46\x68\x63\x59\x0a\x47\x52\x6f\x62\x48\x42\x30\x65\x48\x79\x41\x68\x49\x69\x4d\x6b\x0a\x4a\x53\x59\x6e\x4b\x43\x6b\x71\x4b\x79\x77\x74\x4c\x69\x38\x77\x0a\x4d\x54\x49\x7a\x4e\x44\x55\x32\x4e\x7a\x67\x35\x4f\x6a\x73\x3d\x0a\x2d\x2d\x2d\x2d\x2d\x45\x4e\x44\x20\x54\x45\x53\x54\x20\x4b\x45\x59\x2d\x2d\x2d\x2d\x2d\x0a\x6a\x75\x6e\x6b\x20\x61\x66\x74\x65\x72\x0a
+@const PEMBAD = hex:\x2d\x2d\x2d\x2d\x2d\x42\x45\x47\x49\x4e\x20\x54\x45\x53\x54\x20\x4b\x45\x59\x2d\x2d\x2d\x2d\x2d\x0a\x21\x21\x21\x6e\x6f\x74\x62\x36\x34\x21\x21\x21\x0a\x2d\x2d\x2d\x2d\x2d\x45\x4e\x44\x20\x54\x45\x53\x54\x20\x4b\x45\x59\x2d\x2d\x2d\x2d\x2d\x0a
+@const PEMNOEND = hex:\x2d\x2d\x2d\x2d\x2d\x42\x45\x47\x49\x4e\x20\x54\x45\x53\x54\x20\x4b\x45\x59\x2d\x2d\x2d\x2d\x2d\x0a\x41\x51\x49\x44\x42\x41\x55\x47\x42\x77\x67\x4a\x43\x67\x73\x4d\x44\x51\x34\x50\x45\x42\x45\x53\x45\x78\x51\x56\x46\x68\x63\x59\x47\x52\x6f\x62\x48\x42\x30\x65\x48\x79\x41\x68\x49\x69\x4d\x6b\x4a\x53\x59\x6e\x4b\x43\x6b\x71\x4b\x79\x77\x74\x4c\x69\x38\x77\x4d\x54\x49\x7a\x4e\x44\x55\x32\x4e\x7a\x67\x35\x4f\x6a\x73\x3d\x0a
+@const LABEL = utf8:"TEST KEY"
+@const WRONG = utf8:"OTHER"
+@const CERT = hex:\x30\x82\x01\xfa\x30\x82\x01\x63\xa0\x03\x02\x01\x02\x02\x14\x43\xc8\x48\x15\x3a\xf8\xb8\x11\x68\xe0\x52\x06\xb4\x11\x30\xd5\xfd\xdb\x22\x78\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x05\x00\x30\x0f\x31\x0d\x30\x0b\x06\x03\x55\x04\x03\x0c\x04\x74\x65\x73\x74\x30\x1e\x17\x0d\x32\x36\x31\x32\x31\x37\x31\x37\x33\x36\x31\x37\x5a\x17\x0d\x33\x36\x31\x32\x31\x34\x31\x37\x33\x36\x31\x37\x5a\x30\x0f\x31\x0d\x30\x0b\x06\x03\x55\x04\x03\x0c\x04\x74\x65\x73\x74\x30\x81\x9f\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01\x05\x00\x03\x81\x8d\x00\x30\x81\x89\x02\x81\x81\x00\xcd\x5d\xbe\x9d\xbe\x02\xed\xa8\xa6\xfa\x3a\xdd\x6c\xf5\x9b\xb8\x0f\x40\xd1\x3f\xa9\x3b\x09\x0e\x73\x36\x4b\x0f\x6c\xad\x8f\xf6\x4d\x8b\x8c\xa3\x61\x05\x06\x79\x32\x12\x30\x4a\x1f\xce\xff\x40\x9d\xa6\xc6\xdb\x61\xf9\x21\xdd\xfe\x09\xbb\x17\x12\x73\x4e\x4b\xd5\x40\x36\x58\x35\xa5\x15\x03\xf4\x9e\xe2\xb7\x26\x4f\x43\xec\x39\xd0\x38\x22\x4c\xb3\xda\x76\x38\x7e\xb4\x63\x3d\x92\xdb\xec\x43\x79\xd5\x9b\x03\xf0\x97\xa6\x5c\x15\x27\x8c\x9d\x19\x30\x7d\xe4\x35\xae\x29\xa6\x4a\xe0\x5c\x39\x0f\xfd\xd0\x0b\xe1\xd1\xe5\x02\x03\x01\x00\x01\xa3\x53\x30\x51\x30\x1d\x06\x03\x55\x1d\x0e\x04\x16\x04\x14\xa1\x6a\x82\xf1\x28\x33\xe2\x13\x3e\x6c\x70\x7a\xa9\xdd\x62\x36\xfd\x9a\xc9\x7b\x30\x1f\x06\x03\x55\x1d\x23\x04\x18\x30\x16\x80\x14\xa1\x6a\x82\xf1\x28\x33\xe2\x13\x3e\x6c\x70\x7a\xa9\xdd\x62\x36\xfd\x9a\xc9\x7b\x30\x0f\x06\x03\x55\x1d\x13\x01\x01\xff\x04\x05\x30\x03\x01\x01\xff\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x05\x00\x03\x81\x81\x00\x22\x8a\x54\x3e\xa8\x32\x00\xa9\xe5\xc5\xd0\xc4\x23\xff\xb4\xcb\x73\xd9\xf6\x6f\x9f\xc2\xe6\x5f\x1d\xb2\xbf\x3b\xc3\xed\x75\x4b\xb8\xb8\x08\x68\x69\xdf\x5b\x31\x5a\x6e\x50\xf3\x2d\x63\x66\xfd\x8f\x8a\x1b\x78\xa3\x4f\x1f\x72\x8a\x57\x87\xc4\xe2\x7b\x01\x8b\x66\x4e\x64\x44\x23\xc1\x04\x00\x96\xab\xa4\xbb\x58\x8f\x59\x36\x93\xb8\xb9\x8b\xa7\xb7\x46\x07\x60\xa9\x5a\x25\x20\x28\xcb\x1f\xd5\x5a\x93\xb0\x59\xb9\xc2\xb0\xf4\x5d\x6f\x7a\xd2\x09\xb8\xc3\x6f\xeb\xa3\xc2\xb3\x11\xac\xf8\x3c\x63\x13\x6a\xca\xc6\x89\x7e
+@const SIGDER = hex:\x30\x26\x02\x21\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x01\x01
+@const RAW = hex:\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01
+@const RAWZERO = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const DERMIN = hex:\x30\x06\x02\x02\x00\x01\x02\x01\x01
+@const DERNEG = hex:\x30\x06\x02\x01\x80\x02\x01\x01
+@const DERBIG = hex:\x30\x26\x02\x21\x01\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x11\x02\x01\x01
+@extern sa_pem_decode(pem: ptr, plen: u64, label: ptr, llen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@extern sa_x509_validity(cert: ptr, clen: u64, nb: ptr, na: ptr) -> i32
+@extern sa_ecdsa_signature_der_to_raw(der: ptr, dlen: u64, out: ptr) -> i32
+@extern sa_ecdsa_signature_raw_to_der(raw: ptr, out: ptr, cap: u64, olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 1024
+    slot = alloc 8
+    slot2 = alloc 8
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_pem_decode(&PEM, 180, &LABEL, 8, &buf, 1024, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 59)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 0, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 7)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 11)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 12)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 14)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 15)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 16)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 17)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 18)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 19)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 20)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 21)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 22)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 23)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 24)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 25)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 26)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 28)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 29)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 30)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 31)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 33)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 34)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 35)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 36)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 37)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 39)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 40)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 40, 41)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 41, 42)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 42, 43)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 43, 44)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 44, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 45, 46)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 46, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 47, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 48, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 49, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 50, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 51, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 52, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 53, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 54, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 55, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 56, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 57, 58)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 58, 59)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pem_decode(&PEM, 180, &WRONG, 5, &buf, 1024, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pem_decode(&PEMNOEND, 106, &LABEL, 8, &buf, 1024, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pem_decode(&PEMBAD, 61, &LABEL, 8, &buf, 1024, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pem_decode(&PEM, 180, &LABEL, 8, &buf, 4, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 59)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_pem_decode(&PEM, 180, &LABEL, 8, &zp, 1024, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pem_decode(&PEM, 180, &LABEL, 8, &buf, 1024, &zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_pem_decode(&PEM, neg, &LABEL, 8, &buf, 1024, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_x509_validity(&CERT, 510, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1797528977)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 2112888977)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_x509_validity(&CERT, 10, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_validity(&CERT, 510, &zp, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_validity(&CERT, 510, &slot, &zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_validity(&CERT, neg, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_x509_validity(&zp, 10, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&SIGDER, 40, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 128)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 40, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 41, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 42, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 43, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 44, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 45, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 46, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 47, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 48, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 49, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 50, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 51, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 52, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 53, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 54, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 55, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 56, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 57, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 58, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 59, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 60, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 61, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 62, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 63, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_raw_to_der(&RAW, &buf, 1024, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 0, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 33)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 128)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_raw_to_der(&RAWZERO, &buf, 1024, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_raw_to_der(&RAW, &buf, 4, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_ecdsa_signature_raw_to_der(&RAW, &buf, 1024, &zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_raw_to_der(&zp, &buf, 1024, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&DERMIN, 8, &buf)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&DERNEG, 8, &buf)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&DERBIG, 40, &buf)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&SIGDER, 40, &zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_ecdsa_signature_der_to_raw(&SIGDER, neg, &buf)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !buf
+    !slot
+    !slot2
+    !neg
+    !zp
+    ok = eq cnt, 197
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_crypto_rsa" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const KEYDER = hex:\x30\x82\x02\x77\x02\x01\x00\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01\x05\x00\x04\x82\x02\x61\x30\x82\x02\x5d\x02\x01\x00\x02\x81\x81\x00\xcd\x5d\xbe\x9d\xbe\x02\xed\xa8\xa6\xfa\x3a\xdd\x6c\xf5\x9b\xb8\x0f\x40\xd1\x3f\xa9\x3b\x09\x0e\x73\x36\x4b\x0f\x6c\xad\x8f\xf6\x4d\x8b\x8c\xa3\x61\x05\x06\x79\x32\x12\x30\x4a\x1f\xce\xff\x40\x9d\xa6\xc6\xdb\x61\xf9\x21\xdd\xfe\x09\xbb\x17\x12\x73\x4e\x4b\xd5\x40\x36\x58\x35\xa5\x15\x03\xf4\x9e\xe2\xb7\x26\x4f\x43\xec\x39\xd0\x38\x22\x4c\xb3\xda\x76\x38\x7e\xb4\x63\x3d\x92\xdb\xec\x43\x79\xd5\x9b\x03\xf0\x97\xa6\x5c\x15\x27\x8c\x9d\x19\x30\x7d\xe4\x35\xae\x29\xa6\x4a\xe0\x5c\x39\x0f\xfd\xd0\x0b\xe1\xd1\xe5\x02\x03\x01\x00\x01\x02\x81\x81\x00\xc9\x87\xda\x3c\x40\x2f\xed\x7b\x58\xc9\x2c\xa5\x08\x7d\x09\xe0\x19\x0f\xd9\x88\x28\x91\x67\x74\xc7\xb9\x1a\xf5\xbb\x07\xa3\xc3\xe8\x1b\x2e\xdb\x51\xa5\x35\xd2\x0f\x41\xec\x23\x81\x8d\x87\xcd\xa8\x27\xf6\xf3\x68\xf4\xab\xb8\x86\xc8\x93\xd1\xb3\x68\x76\x06\x8e\xdd\xbc\xe4\xfa\xe1\xd3\x45\x0a\x90\xfd\x3e\x76\xa7\x71\xc0\x15\xec\x32\xa1\x2d\x0c\x8c\xde\xfd\x83\x33\x45\x44\xe5\x8e\xab\x0b\x90\x17\x82\xc4\x0d\xf5\x11\x63\xba\x96\x45\x59\xef\x56\xa7\xe6\x49\xd5\x54\xb4\xf3\xbd\x79\x4a\x86\xfe\x65\x39\x10\x16\x6d\x02\x41\x00\xfc\x49\x63\xfe\x8c\x9d\x39\xc4\x6d\x33\x54\xa1\x40\x1a\x5d\x53\xfe\x62\x8f\x9a\x03\xd2\xe1\x02\xee\x17\x4c\x10\x48\xc8\x3c\xae\x7d\x73\x4b\xcf\x32\x2b\x9f\x4f\x33\xe6\xe4\x51\x19\x38\x34\x5c\x9b\x7b\x97\x2f\x96\xf7\x55\x4d\xc8\xc3\x14\xf7\x0f\xf1\x05\x9b\x02\x41\x00\xd0\x63\x8f\x10\x7e\xb7\xe9\x2b\x2a\x4c\xa7\xa7\x99\x5d\xe7\x11\xf9\x5b\xbc\x5b\x9f\xd7\xb4\x3e\x1f\x02\xea\x75\x2e\x1f\xb1\x15\x68\xf6\xd0\x9b\x3f\x27\xd2\x77\xe1\xb8\xad\x7d\x33\x7a\x30\x72\xfe\x21\xfe\xbf\xc6\x99\xa8\x98\x86\xff\x0c\xf7\x51\x65\xbe\x7f\x02\x40\x68\x60\x4c\xb8\x81\xa0\x82\xc7\xdb\x8e\x03\x13\x7b\x9b\xec\xc4\xd5\x58\x1d\xa5\x50\xb3\xac\x58\x33\xfc\xfb\x81\x39\x3b\x6e\xaf\x9a\x43\x5b\x37\xeb\xbf\xd4\x77\x46\x37\xde\x7a\x16\xff\x03\xda\xd4\x90\xfb\x69\xbb\x01\xb5\x0f\x2b\x62\x5a\x88\x24\xd6\x48\xc5\x02\x40\x6b\xe8\x21\xdc\xd8\xc1\x42\xec\x27\x2b\x2a\x65\x8e\xf5\x21\x02\x1d\xad\x73\x0b\xbe\xe9\x63\x5c\x07\x92\xea\xf5\x62\xbc\xe6\x65\xbf\xc4\x8e\xa0\xd5\x43\x39\xa8\xfa\x29\x37\x2c\xed\xcb\x07\xeb\x83\xcc\xf6\xad\x37\x99\xb9\xc3\xc1\xa3\xb0\x83\x20\x93\x1e\xe1\x02\x41\x00\x9b\x5f\x64\x2b\x5d\x36\xf5\xfc\x2b\x4c\x0d\x1e\xc0\xd3\xc5\x08\x95\xe9\x50\x4d\x85\x8c\x41\x14\xe5\xb8\x9d\xaa\xb2\xa0\x91\xc6\x87\xaf\x9e\x14\x63\xff\xa1\x4d\x08\x3a\xd6\xdf\x30\x88\xd3\x3c\x7e\xde\x20\x1e\x2a\x4e\x30\xd1\x00\xfa\x77\xb8\xaa\xde\x49\x47
+@const CT = hex:\x7b\x9c\xcc\xd9\x65\xeb\x71\xa8\x40\xbc\x46\xe1\x45\xce\xe9\x99\x28\x3f\x8c\x29\xb3\xca\x0c\x6b\x79\x8f\x54\x6d\x29\xcb\x18\xf2\xee\xf5\xeb\xd1\x4b\xb3\x4e\x37\xa9\x44\x05\x0c\x16\xa9\xf8\xf0\x3f\x49\x8a\xe4\xe8\x2a\x7d\xf8\xf9\x1b\x47\x1c\x9c\xaa\x78\xcc\xb1\x74\xf9\x15\x03\x62\x64\xda\x68\xdf\x6b\x23\x9b\x21\xae\x3d\xa0\x38\xb2\xc9\xe8\x38\x5f\x4d\x37\x26\xa7\x95\xc7\x42\xa4\x75\x98\xa5\xf4\xa5\x21\xf7\xa6\xc9\xc5\xfb\xa9\x03\x20\x26\xca\x54\xf0\x23\x07\x7d\x23\x75\x19\x96\xab\xda\x9e\xbc\x9e\x2c\xa1\xde
+@const LBL = utf8:"lbl"
+@const LBLBAD = utf8:"xxx"
+@const DIGEST = hex:\xba\x78\x16\xbf\x8f\x01\xcf\xea\x41\x41\x40\xde\x5d\xae\x22\x23\xb0\x03\x61\xa3\x96\x17\x7a\x9c\xb4\x10\xff\x61\xf2\x00\x15\xad
+@extern sa_rsa_oaep_sha256_decrypt(key: ptr, klen: u64, label: ptr, llen: u64, ct: ptr, clen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@extern sa_rsa_generate_keypair(bits: u64, pub: ptr, pubcap: u64, publen: ptr, priv: ptr, privcap: u64, privlen: ptr) -> i32
+@extern sa_rsa_pkcs1_sign(key: ptr, klen: u64, alg: u64, digest: ptr, dlen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@extern sa_rsa_pkcs1_verify(key: ptr, klen: u64, alg: u64, digest: ptr, dlen: u64, sig: ptr, slen: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 8192
+    buf2 = alloc 8192
+    slot = alloc 8
+    slot2 = alloc 8
+    neg = sub 0, 1
+    zp = 0
+    r = call @sa_rsa_oaep_sha256_decrypt(&KEYDER, 635, &LBL, 3, &CT, 128, &buf, 8192, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 112)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_rsa_oaep_sha256_decrypt(&KEYDER, 635, &LBLBAD, 3, &CT, 128, &buf, 8192, &slot)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_rsa_oaep_sha256_decrypt(&KEYDER, 635, &LBL, 3, &CT, 64, &buf, 8192, &slot)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_oaep_sha256_decrypt(&KEYDER, 20, &LBL, 3, &CT, 128, &buf, 8192, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_oaep_sha256_decrypt(&KEYDER, 635, &LBL, 3, &CT, 128, &buf, 4, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_rsa_oaep_sha256_decrypt(&KEYDER, 635, &LBL, 3, &CT, 128, &zp, 8192, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_oaep_sha256_decrypt(&KEYDER, 635, &LBL, 3, &CT, 128, &buf, 8192, &zp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_oaep_sha256_decrypt(&KEYDER, neg, &LBL, 3, &CT, 128, &buf, 8192, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 88 as u64
+    r = call @sa_rsa_generate_keypair(1023, &buf, 8192, &slot, &buf2, 8192, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_rsa_generate_keypair(1025, &buf, 8192, &slot, &buf2, 8192, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_generate_keypair(4098, &buf, 8192, &slot, &buf2, 8192, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_generate_keypair(1024, &buf, 8192, &zp, &buf2, 8192, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_generate_keypair(1024, &buf, 1, &slot, &buf2, 1, &slot2)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    w = sgt v, 100
+    !v
+    c = call @chk(w, 1)
+    !w
+    cnt = add cnt, c
+    !c
+    r = call @sa_rsa_generate_keypair(1024, &buf, 8192, &slot, &buf2, 8192, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    publen = load slot+0 as i64
+    privlen = load slot2+0 as i64
+    sig = alloc 512
+    siglen = alloc 8
+    valid = alloc 8
+    store valid+0, 77 as u64
+    r = call @sa_rsa_pkcs1_sign(&buf2, privlen, 0, &DIGEST, 32, &sig, 512, &siglen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load siglen+0 as i64
+    c = call @chk(v, 128)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_rsa_pkcs1_verify(&buf, publen, 0, &DIGEST, 32, &sig, 128, &valid)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load valid+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !publen
+    !privlen
+    !buf
+    !buf2
+    !slot
+    !slot2
+    !neg
+    !zp
+    !sig
+    !siglen
+    !valid
+    ok = eq cnt, 34
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
   (* F-class compress whole-family expansion (inventory order 1):
