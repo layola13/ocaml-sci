@@ -67947,6 +67947,628 @@ L_E:
     call @sa_print_bytes(&OK_MSG, 3)
     return 0
 |}) 237 "";
+  (* F-class mem/dl/signal whole-family expansion (muse 61117
+     order 9, last of the pure order): all 11 names.  The
+     sa_mem_* four mirror lib/interp.ml in core (tracked
+     allocation table, realloc identity on shrink/zero,
+     panic 1704 on negative size, copy memmove-shaped for
+     both names, count<=0 a no-op).  mmap/munmap/mprotect/
+     signal/dlopen/dlsym/dlclose are libc names: a weak core
+     definition would hijack the host program (ASan runtime
+     dlopen segfaults), so they resolve directly against
+     libc/libdl like the sa_math libm route -- link with
+     -ldl.  The interpreter fakes those seven (fresh zero
+     block, signum return, dlclose 0), so six probe checks
+     pin real libc readings that diverge from the
+     interpreter: munmap of a calloc/interior pointer -1,
+     signal previous-handler/SIG_ERR readings, dlopen of a
+     missing file null.  dlopen/dlsym path/name consts carry
+     an explicit NUL escape (real dlopen needs C strings).
+     core_mem_mmap (37 checks), core_mem_copy (17 checks),
+     core_mem_dl (9 checks), core_mem_realloc_panic exit
+     168 = 128 + (1704 & 127). *)
+  run_case "core_mem_mmap" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern mmap(addr: ptr, size: u64, prot: i32, flags: i32, fd: i32, offset: i64) -> ptr
+@extern munmap(addr: ptr, size: u64) -> i32
+@extern mprotect(addr: ptr, size: u64, prot: i32) -> i32
+@extern sa_mem_free(p: ptr) -> void
+@extern sa_mem_realloc(p: ptr, size: u64) -> ptr
+@extern malloc(size: u64) -> ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sameptr(a: ptr, b: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 16
+    store slot+0, a as ptr
+    store slot+8, b as ptr
+    va = load slot+0 as u64
+    vb = load slot+8 as u64
+    !slot
+    c = eq va, vb
+    !va
+    !vb
+    !a
+    !b
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    zp = 0
+    p = call @mmap(zp, 64, 3, 34, -1, 0)
+    t1 = call @isnull(p)
+    c1 = call @chk(t1, 0)
+    cnt = add cnt, c1
+    !c1
+    !t1
+    t2 = load p+0 as i64
+    c2 = call @chk(t2, 0)
+    cnt = add cnt, c2
+    !c2
+    !t2
+    t3 = load p+56 as i64
+    c3 = call @chk(t3, 0)
+    cnt = add cnt, c3
+    !c3
+    !t3
+    store p+0, 41 as i64
+    t4 = load p+0 as i64
+    c4 = call @chk(t4, 41)
+    cnt = add cnt, c4
+    !c4
+    !t4
+    t5 = call @mprotect(p, 64, 1)
+    c5 = call @chk(t5, 0)
+    cnt = add cnt, c5
+    !c5
+    !t5
+    t6 = call @mprotect(p, 64, 3)
+    c6 = call @chk(t6, 0)
+    cnt = add cnt, c6
+    !c6
+    !t6
+    t7 = call @munmap(p, 64)
+    c7 = call @chk(t7, 0)
+    cnt = add cnt, c7
+    !c7
+    !t7
+    t8 = call @munmap(p, 64)
+    c8 = call @chk(t8, 0)
+    cnt = add cnt, c8
+    !c8
+    !t8
+    z = call @mmap(zp, 0, 3, 34, -1, 0)
+    t9 = call @isnull(z)
+    c9 = call @chk(t9, 0)
+    cnt = add cnt, c9
+    !c9
+    !t9
+    !z
+    w = call @mmap(zp, 32, 3, 34, -1, 0)
+    t10 = call @isnull(w)
+    c10 = call @chk(t10, 0)
+    cnt = add cnt, c10
+    !c10
+    !t10
+    t11 = load w+0 as i64
+    c11 = call @chk(t11, 0)
+    cnt = add cnt, c11
+    !c11
+    !t11
+    t12 = call @munmap(w, 32)
+    c12 = call @chk(t12, 0)
+    cnt = add cnt, c12
+    !c12
+    !t12
+    q0 = call @sa_mem_realloc(zp, 64)
+    t13 = call @isnull(q0)
+    c13 = call @chk(t13, 0)
+    cnt = add cnt, c13
+    !c13
+    !t13
+    store q0+0, 41 as i64
+    q = call @sa_mem_realloc(q0, 128)
+    t14 = load q+0 as i64
+    c14 = call @chk(t14, 41)
+    cnt = add cnt, c14
+    !c14
+    !t14
+    t15 = load q+120 as i64
+    c15 = call @chk(t15, 0)
+    cnt = add cnt, c15
+    !c15
+    !t15
+    r = call @sa_mem_realloc(q, 16)
+    t16 = call @sameptr(r, q)
+    c16 = call @chk(t16, 1)
+    cnt = add cnt, c16
+    !c16
+    !t16
+    t17 = load r+0 as i64
+    c17 = call @chk(t17, 41)
+    cnt = add cnt, c17
+    !c17
+    !t17
+    s = call @sa_mem_realloc(r, 0)
+    t18 = call @isnull(s)
+    c18 = call @chk(t18, 0)
+    cnt = add cnt, c18
+    !c18
+    !t18
+    t19 = call @sameptr(s, r)
+    c19 = call @chk(t19, 1)
+    cnt = add cnt, c19
+    !c19
+    !t19
+    t = call @sa_mem_realloc(s, 32)
+    t20 = call @isnull(t)
+    c20 = call @chk(t20, 0)
+    cnt = add cnt, c20
+    !c20
+    !t20
+    t21 = load t+0 as i64
+    c21 = call @chk(t21, 0)
+    cnt = add cnt, c21
+    !c21
+    !t21
+    u = call @sa_mem_realloc(zp, 32)
+    t22 = call @isnull(u)
+    c22 = call @chk(t22, 0)
+    cnt = add cnt, c22
+    !c22
+    !t22
+    t23 = load u+0 as i64
+    c23 = call @chk(t23, 0)
+    cnt = add cnt, c23
+    !c23
+    !t23
+    store u+0, 7 as i64
+    store u+8, 9 as i64
+    ui = ptr_add u, 8
+    v = call @sa_mem_realloc(ui, 32)
+    !ui
+    t24 = call @isnull(v)
+    c24 = call @chk(t24, 0)
+    cnt = add cnt, c24
+    !c24
+    !t24
+    t25 = load v+0 as i64
+    c25 = call @chk(t25, 0)
+    cnt = add cnt, c25
+    !c25
+    !t25
+    t26 = load u+8 as i64
+    c26 = call @chk(t26, 9)
+    cnt = add cnt, c26
+    !c26
+    !t26
+    t27 = call @sameptr(v, u)
+    c27 = call @chk(t27, 0)
+    cnt = add cnt, c27
+    !c27
+    !t27
+    t28 = call @munmap(t, 32)
+    c28 = call @chk(t28, -1)
+    cnt = add cnt, c28
+    !c28
+    !t28
+    vi = ptr_add v, 8
+    t29 = call @munmap(vi, 24)
+    c29 = call @chk(t29, -1)
+    cnt = add cnt, c29
+    !c29
+    !t29
+    !vi
+    call @sa_mem_free(v)
+    c30 = call @chk(1, 1)
+    cnt = add cnt, c30
+    !c30
+    call @sa_mem_free(u)
+    c31 = call @chk(1, 1)
+    cnt = add cnt, c31
+    !c31
+    call @sa_mem_free(u)
+    c32 = call @chk(1, 1)
+    cnt = add cnt, c32
+    !c32
+    call @sa_mem_free(zp)
+    c33 = call @chk(1, 1)
+    cnt = add cnt, c33
+    !c33
+    m = call @malloc(32)
+    t34 = call @isnull(m)
+    c34 = call @chk(t34, 0)
+    cnt = add cnt, c34
+    !c34
+    !t34
+    store m+0, 55 as i64
+    g = call @sa_mem_realloc(m, 64)
+    t35 = load g+0 as i64
+    c35 = call @chk(t35, 55)
+    cnt = add cnt, c35
+    !c35
+    !t35
+    call @sa_mem_free(g)
+    c36 = call @chk(1, 1)
+    cnt = add cnt, c36
+    !c36
+    m2 = call @malloc(16)
+    store m2+0, 66 as i64
+    call @sa_mem_free(m2)
+    c37 = call @chk(1, 1)
+    cnt = add cnt, c37
+    !c37
+    !m2
+    !g
+    !m
+    !v
+    !u
+    !t
+    !s
+    !r
+    !q
+    !q0
+    !w
+    !p
+    !zp
+    done = eq cnt, 37
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_mem_copy" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const TXT = utf8:"hello"
+@extern sa_mem_copy(dst: ptr, src: ptr, count: u64) -> void
+@extern sa_mem_copy_nonoverlapping(dst: ptr, src: ptr, count: u64) -> void
+@extern signal(signum: i32, handler: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sameptr(a: ptr, b: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 16
+    store slot+0, a as ptr
+    store slot+8, b as ptr
+    va = load slot+0 as u64
+    vb = load slot+8 as u64
+    !slot
+    c = eq va, vb
+    !va
+    !vb
+    !a
+    !b
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    zp = 0
+    src = alloc 32
+    dst = alloc 32
+    store src+0, 10 as i64
+    store src+8, 20 as i64
+    store src+16, 30 as i64
+    store src+24, 40 as i64
+    store dst+0, 99 as i64
+    store dst+8, 99 as i64
+    store dst+16, 99 as i64
+    store dst+24, 99 as i64
+    call @sa_mem_copy(dst, src, 16)
+    t1 = load dst+0 as i64
+    c1 = call @chk(t1, 10)
+    cnt = add cnt, c1
+    !c1
+    !t1
+    t2 = load dst+8 as i64
+    c2 = call @chk(t2, 20)
+    cnt = add cnt, c2
+    !c2
+    !t2
+    t3 = load dst+16 as i64
+    c3 = call @chk(t3, 99)
+    cnt = add cnt, c3
+    !c3
+    !t3
+    call @sa_mem_copy(dst, src, 0)
+    t4 = load dst+16 as i64
+    c4 = call @chk(t4, 99)
+    cnt = add cnt, c4
+    !c4
+    !t4
+    call @sa_mem_copy(dst, src, -1)
+    t5 = load dst+16 as i64
+    c5 = call @chk(t5, 99)
+    cnt = add cnt, c5
+    !c5
+    !t5
+    call @sa_mem_copy_nonoverlapping(dst, src, 32)
+    t6 = load dst+24 as i64
+    c6 = call @chk(t6, 40)
+    cnt = add cnt, c6
+    !c6
+    !t6
+    buf = alloc 32
+    store buf+0, 1 as i64
+    store buf+8, 2 as i64
+    store buf+16, 3 as i64
+    store buf+24, 4 as i64
+    bi = ptr_add buf, 8
+    call @sa_mem_copy(bi, buf, 24)
+    !bi
+    t7 = load buf+8 as i64
+    c7 = call @chk(t7, 1)
+    cnt = add cnt, c7
+    !c7
+    !t7
+    t8 = load buf+16 as i64
+    c8 = call @chk(t8, 2)
+    cnt = add cnt, c8
+    !c8
+    !t8
+    t9 = load buf+24 as i64
+    c9 = call @chk(t9, 3)
+    cnt = add cnt, c9
+    !c9
+    !t9
+    call @sa_mem_copy(zp, src, 16)
+    t10 = load src+0 as i64
+    c10 = call @chk(t10, 10)
+    cnt = add cnt, c10
+    !c10
+    !t10
+    call @sa_mem_copy(dst, zp, 0)
+    t11 = load dst+0 as i64
+    c11 = call @chk(t11, 10)
+    cnt = add cnt, c11
+    !c11
+    !t11
+    t12 = call @signal(2, zp)
+    c12 = call @chk(t12, 0)
+    cnt = add cnt, c12
+    !c12
+    !t12
+    t13 = call @signal(0, zp)
+    c13 = call @chk(t13, -1)
+    cnt = add cnt, c13
+    !c13
+    !t13
+    t14 = call @signal(-1, zp)
+    c14 = call @chk(t14, -1)
+    cnt = add cnt, c14
+    !c14
+    !t14
+    t15 = call @signal(999, src)
+    c15 = call @chk(t15, -1)
+    cnt = add cnt, c15
+    !c15
+    !t15
+    call @sa_mem_copy(dst, &TXT, 5)
+    t16 = load dst+0 as u8
+    c16 = call @chk(t16, 104)
+    cnt = add cnt, c16
+    !c16
+    !t16
+    t17 = load dst+4 as u8
+    c17 = call @chk(t17, 111)
+    cnt = add cnt, c17
+    !c17
+    !t17
+    !buf
+    !dst
+    !src
+    !zp
+    done = eq cnt, 17
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_mem_dl" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PATH = utf8:"libc.so.6\0"
+@const BAD = utf8:"/nonexistent/nope.so\0"
+@const NAME = utf8:"malloc\0"
+@extern dlopen(path: ptr, flags: i32) -> ptr
+@extern dlsym(handle: ptr, name: ptr) -> ptr
+@extern dlclose(handle: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sameptr(a: ptr, b: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 16
+    store slot+0, a as ptr
+    store slot+8, b as ptr
+    va = load slot+0 as u64
+    vb = load slot+8 as u64
+    !slot
+    c = eq va, vb
+    !va
+    !vb
+    !a
+    !b
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    zp = 0
+    h = call @dlopen(&PATH, 2)
+    t1 = call @isnull(h)
+    c1 = call @chk(t1, 0)
+    cnt = add cnt, c1
+    !c1
+    !t1
+    h2 = call @dlopen(zp, 2)
+    t2 = call @isnull(h2)
+    c2 = call @chk(t2, 0)
+    cnt = add cnt, c2
+    !c2
+    !t2
+    h3 = call @dlopen(&BAD, 2)
+    t3 = call @isnull(h3)
+    c3 = call @chk(t3, 1)
+    cnt = add cnt, c3
+    !c3
+    !t3
+    !h3
+    s = call @dlsym(h, &NAME)
+    t4 = call @isnull(s)
+    c4 = call @chk(t4, 0)
+    cnt = add cnt, c4
+    !c4
+    !t4
+    s2 = call @dlsym(h, &NAME)
+    t5 = call @isnull(s2)
+    c5 = call @chk(t5, 0)
+    cnt = add cnt, c5
+    !c5
+    !t5
+    t6 = call @sameptr(s, s2)
+    c6 = call @chk(t6, 1)
+    cnt = add cnt, c6
+    !c6
+    !t6
+    t7 = call @dlclose(h)
+    c7 = call @chk(t7, 0)
+    cnt = add cnt, c7
+    !c7
+    !t7
+    t8 = call @dlclose(h2)
+    c8 = call @chk(t8, 0)
+    cnt = add cnt, c8
+    !c8
+    !t8
+    t9 = call @sameptr(h, h2)
+    c9 = call @chk(t9, 0)
+    cnt = add cnt, c9
+    !c9
+    !t9
+    !s2
+    !s
+    !h2
+    !h
+    !zp
+    done = eq cnt, 9
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_mem_realloc_panic" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_mem_realloc(p: ptr, size: u64) -> ptr
+@main() -> i32:
+L_E:
+    zp = 0
+    p = call @sa_mem_realloc(zp, -1)
+    !p
+    !zp
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 168 "";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
