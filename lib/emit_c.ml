@@ -1365,7 +1365,39 @@ let core_externs =
     "sa_http_client_sse_turn";
     "sa_http_client_sse_turn_ex";
     "sa_http_client_sse_turn_free";
-    "sa_http_client_sse_turn_free_all" ]
+    "sa_http_client_sse_turn_free_all";
+    "sa_pty_spawn";
+    "sa_pty_read";
+    "sa_pty_write";
+    "sa_pty_poll";
+    "sa_pty_resize";
+    "sa_pty_winsize";
+    "sa_pty_pid";
+    "sa_pty_kill";
+    "sa_pty_try_wait";
+    "sa_pty_close";
+    "sa_term_raw_enter";
+    "sa_term_raw_leave";
+    "sa_term_winsize";
+    "sa_term_epoll_create";
+    "sa_term_epoll_ctl";
+    "sa_term_epoll_wait";
+    "sa_term_epoll_close";
+    "sa_std_tui_supported";
+    "sa_std_tui_create";
+    "sa_std_tui_destroy";
+    "sa_std_tui_enter";
+    "sa_std_tui_leave";
+    "sa_std_tui_resize";
+    "sa_std_tui_size";
+    "sa_std_tui_clear";
+    "sa_std_tui_invalidate";
+    "sa_std_tui_set_cell";
+    "sa_std_tui_write_text";
+    "sa_std_tui_render";
+    "sa_std_tui_flush";
+    "sa_std_tui_feed";
+    "sa_std_tui_poll_event" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -2487,6 +2519,43 @@ let http_client_externs =
     "sa_http_client_sse_turn_free";
     "sa_http_client_sse_turn_free_all" ]
 
+(* tui/term/pty whole-family names whose core definition needs
+   the sa_cx_tm_*/sa_cx_pty_*/sa_cx_tui_* helper block (last
+   unruled mirror family) *)
+let term_externs =
+  [ "sa_pty_spawn";
+    "sa_pty_read";
+    "sa_pty_write";
+    "sa_pty_poll";
+    "sa_pty_resize";
+    "sa_pty_winsize";
+    "sa_pty_pid";
+    "sa_pty_kill";
+    "sa_pty_try_wait";
+    "sa_pty_close";
+    "sa_term_raw_enter";
+    "sa_term_raw_leave";
+    "sa_term_winsize";
+    "sa_term_epoll_create";
+    "sa_term_epoll_ctl";
+    "sa_term_epoll_wait";
+    "sa_term_epoll_close";
+    "sa_std_tui_supported";
+    "sa_std_tui_create";
+    "sa_std_tui_destroy";
+    "sa_std_tui_enter";
+    "sa_std_tui_leave";
+    "sa_std_tui_resize";
+    "sa_std_tui_size";
+    "sa_std_tui_clear";
+    "sa_std_tui_invalidate";
+    "sa_std_tui_set_cell";
+    "sa_std_tui_write_text";
+    "sa_std_tui_render";
+    "sa_std_tui_flush";
+    "sa_std_tui_feed";
+    "sa_std_tui_poll_event" ]
+
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
    libm calls).  The generated C carries a link-with--lm comment;
@@ -2562,6 +2631,7 @@ let libc_externs =
     "unlink"; "rmdir"; "rename"; "mkdir"; "chmod"; "link";
     "symlink"; "chown"; "fchown"; "chroot"; "mkfifo";
     "access"; "realpath"; "dup"; "isatty"; "utimes";
+    "tcgetattr"; "tcsetattr"; "poll"; "ioctl"; "gettimeofday";
     (* process helper calls: POSIX fork/pipe/dup2/execvpe/
        waitpid/kill/setsid/setgroups/setgid/setuid/
        getppid/getuid/getgid/fcntl (self-declared); same
@@ -8699,9 +8769,13 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
     List.exists (fun s -> List.mem s.fname http_client_externs)
       externs
   in
+  let term_present =
+    List.exists (fun s -> List.mem s.fname term_externs) externs
+  in
   if probe_present || regex_present || json_present || string_present
      || fs_present || proc_present || net_present
-     || http_server_present || http_client_present then
+     || http_server_present || http_client_present
+     || term_present then
     emit {|/* Shared fs_next handle counter (base 1000000, append-only,
    never reused): the D-class probe family, the E-class
    regex/json families and the fs file family allocate from
@@ -9467,7 +9541,7 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
      || compress_present || cookie_present || crypto_present
      || string_present || env_present || js_present
      || task_present || http_server_present
-     || http_client_present then
+     || http_client_present || term_present then
     emit {|/* Shared next_handle counter (base 100000, append-only,
    never reused): the E-class multipart, toml and yaml families
    and the F-class compress, cookie and crypto_rest families
@@ -24732,7 +24806,8 @@ static SA_UNUSED void sa_cx_mem_copy(void *dst, void *src,
 }
 |};
   if (fs_present || proc_present || net_present
-      || http_server_present || http_client_present)
+      || http_server_present || http_client_present
+      || term_present)
      && not io_time_present then emit {|
 /* std last-error state shared with the io+time block:
    emitted here when that block is absent so fs/proc/net
@@ -24744,7 +24819,8 @@ static SA_UNUSED int32_t sa_cx_finish_std(int32_t code) {
 }
 |};
   if fs_present || proc_present || net_present
-     || http_server_present || http_client_present then emit {|
+     || http_server_present || http_client_present
+     || term_present then emit {|
 /* fs whole-family segment one core helpers (IO backbone,
    inventory cut 1/3 file+read+write): the 39 sa_fs_file_* /
    sa_fs_read_* / sa_fs_write_* / sa_std_fs_* file names plus
@@ -35230,7 +35306,1454 @@ static SA_UNUSED int32_t sa_cx_hc_sse_turn(
 static SA_UNUSED int32_t sa_cx_hc_sse_turn_free(void) {
   return 0;
 }
+|};  if term_present then emit {|/* tui/term/pty whole-family core helpers (last unruled mirror
+   family; tls/ssh/quic/db protocol strong symbols and
+   C/ts/keyring ruled not mirrored): all 32 names mirrored
+   from lib/interp.ml + lib/tui.ml.  tui sessions, term raw
+   sessions and epoll tables allocate from the shared
+   next_handle counter (base 100000); pty handles from their
+   own pty_next counter (base 1), both append-only, never
+   reused.  epoll is a pure table over select exactly as the
+   interpreter (no real epoll fd); entry order is insertion
+   order where the interpreter folds a hashtable.  pty spawn
+   mirrors the interpreter /dev/ptmx path (no openpty, so no
+   -lutil).  No dependency beyond libc.  The Windows form
+   keeps the tables and the tui memory session; tty/pty arms
+   fail, unverified. */
+#if !defined(_WIN32) && defined(__has_include)
+# if __has_include(<termios.h>)
+#  include <termios.h>
+#  define SA_CX_TM_HAVE_TERMIOS 1
+# endif
+# if __has_include(<poll.h>)
+#  include <poll.h>
+#  define SA_CX_TM_HAVE_POLL 1
+# endif
+# if __has_include(<sys/ioctl.h>)
+#  include <sys/ioctl.h>
+#  define SA_CX_TM_HAVE_IOCTL 1
+# endif
+# if __has_include(<sys/select.h>)
+#  include <sys/select.h>
+# endif
+#endif
+#if defined(SA_CX_TM_HAVE_TERMIOS) && defined(SA_CX_TM_HAVE_POLL) \
+    && defined(SA_CX_TM_HAVE_IOCTL)
+#define SA_CX_TM_POSIX 1
+#else
+#define SA_CX_TM_POSIX 0
+#endif
+#ifndef EINTR
+#define EINTR 4
+#endif
+#ifndef EIO
+#define EIO 5
+#endif
+#ifndef EBADF
+#define EBADF 9
+#endif
+#ifndef ENOTTY
+#define ENOTTY 25
+#endif
+#ifndef WNOHANG
+#define WNOHANG 1
+#endif
+#ifndef O_NOCTTY
+#define O_NOCTTY 256
+#endif
+#if SA_CX_TM_POSIX
+extern int tcgetattr(int, struct termios *);
+extern int tcsetattr(int, int, const struct termios *);
+extern int ioctl(int, unsigned long, ...);
+extern int fork(void);
+extern int dup2(int, int);
+extern int execvpe(const char *, char *const *, char *const *);
+extern int waitpid(int, int *, int);
+extern int kill(int, int);
+extern int setsid(void);
+extern char **environ;
+extern void _exit(int);
+extern int poll(struct pollfd *, unsigned long, int);
+extern int select(int, fd_set *, fd_set *, fd_set *,
+                  struct timeval *);
+extern char *getenv(const char *);
+#ifndef TCSANOW
+#define TCSANOW 0
+#endif
+#ifndef TCSAFLUSH
+#define TCSAFLUSH 2
+#endif
+#ifndef TIOCGWINSZ
+#define TIOCGWINSZ 0x5413
+#endif
+#ifndef TIOCSWINSZ
+#define TIOCSWINSZ 0x5414
+#endif
+#ifndef TIOCSCTTY
+#define TIOCSCTTY 0x540E
+#endif
+typedef struct {
+  unsigned short ws_row;
+  unsigned short ws_col;
+  unsigned short ws_xpixel;
+  unsigned short ws_ypixel;
+} sa_cx_tm_winsz;
+static SA_UNUSED void sa_cx_tm_raw(struct termios *t) {
+  /* interpreter raw form: orig with the named fields cleared,
+     csize 8, parenb off, cread on, vmin 1 vtime 0; every
+     other field preserved */
+  t->c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR
+                  | IGNCR | ICRNL | IXON | IXOFF);
+  t->c_oflag &= ~OPOST;
+  t->c_cflag &= ~(CSIZE | PARENB);
+  t->c_cflag |= CS8 | CREAD;
+  t->c_lflag &= ~(ISIG | ICANON | ECHO | ECHOE | ECHOK | ECHONL);
+  t->c_cc[VMIN] = 1;
+  t->c_cc[VTIME] = 0;
+}
+static SA_UNUSED int sa_cx_tm_ioctl_winsz(int fd, int set,
+                                          unsigned int cols,
+                                          unsigned int rows,
+                                          unsigned int *ocols,
+                                          unsigned int *orows) {
+  sa_cx_tm_winsz ws;
+  memset(&ws, 0, sizeof ws);
+  ws.ws_col = (unsigned short)cols;
+  ws.ws_row = (unsigned short)rows;
+  if (ioctl(fd, set ? (unsigned long)TIOCSWINSZ
+                    : (unsigned long)TIOCGWINSZ, &ws) != 0)
+    return -1;
+  if (ocols) *ocols = ws.ws_col;
+  if (orows) *orows = ws.ws_row;
+  return 0;
+}
+#endif
+/* ---- shared fd resolution (term_fd_of_handle) ---- */
+static SA_UNUSED int sa_cx_tm_fd_of(int64_t h) {
+  int64_t hi = sa_cx_fs_i63(h);
+  sa_cx_fs_ent *fe;
+  sa_cx_net_fd_ent *ne;
+  if (hi == 1) return 0;
+  if (hi == 2) return 1;
+  if (hi == 3) return 2;
+  fe = sa_cx_fs_find(h);
+  if (fe) return fe->fd;
+  ne = sa_cx_net_fd_find(h, 2);
+  if (ne) return ne->fd;
+  ne = sa_cx_net_fd_find(h, 1);
+  if (ne) return ne->fd;
+  ne = sa_cx_net_fd_find(h, 3);
+  if (ne) return ne->fd;
+  return -1;
+}
+static SA_UNUSED int64_t sa_cx_tm_i63(uint64_t v) {
+  return sa_cx_fs_i63((int64_t)v);
+}
+/* ---- pty ---- */
+typedef struct {
+  uint64_t h;
+  int master;
+  int pid;
+} sa_cx_pty_ent;
+static sa_cx_pty_ent *sa_cx_ptys SA_UNUSED;
+static uint64_t sa_cx_ptys_n SA_UNUSED;
+static uint64_t sa_cx_pty_next SA_UNUSED = 1;
+static SA_UNUSED sa_cx_pty_ent *sa_cx_pty_find(uint64_t h) {
+  int64_t hi = sa_cx_tm_i63(h);
+  uint64_t i;
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_ptys_n; i++)
+    if (sa_cx_ptys[i].h == (uint64_t)hi) return &sa_cx_ptys[i];
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_pty_spawn(const void *file,
+                                         uint64_t file_len,
+                                         const void *argv,
+                                         uint64_t argv_len,
+                                         uint64_t cols,
+                                         uint64_t rows,
+                                         void *out) {
+  int64_t flen = sa_cx_tm_i63(file_len);
+  int64_t alen = sa_cx_tm_i63(argv_len);
+  int64_t i;
+  int has_nul = 0;
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  if (!file || flen <= 0 || !argv || alen <= 0) return 1;
+  for (i = 0; i < alen; i++) {
+    const unsigned char *e =
+      (const unsigned char *)argv + (uint64_t)i * 16;
+    uint64_t sp;
+    int64_t slen;
+    memcpy(&sp, e, 8);
+    memcpy(&slen, e + 8, 8);
+    slen = sa_cx_tm_i63((uint64_t)slen);
+    if (!sp || slen < 0) return 1;
+  }
+#if SA_CX_TM_POSIX
+  {
+    char *cfile;
+    char **cargv;
+    int master, slave, pid;
+    unsigned int ptsn = 0;
+    int unlock = 0;
+    char pts_path[64];
+    cfile = malloc((uint64_t)flen + 1);
+    cargv = malloc(((uint64_t)alen + 1) * sizeof(char *));
+    if (!cfile || !cargv) { free(cfile); free(cargv); return 6; }
+    memcpy(cfile, file, (size_t)flen);
+    cfile[flen] = 0;
+    if (memchr(cfile, 0, (size_t)flen)) has_nul = 1;
+    for (i = 0; i < alen; i++) {
+      const unsigned char *e =
+        (const unsigned char *)argv + (uint64_t)i * 16;
+      uint64_t sp;
+      int64_t slen;
+      memcpy(&sp, e, 8);
+      memcpy(&slen, e + 8, 8);
+      slen = sa_cx_tm_i63((uint64_t)slen);
+      cargv[i] = malloc((uint64_t)slen + 1);
+      if (!cargv[i]) {
+        int64_t j;
+        for (j = 0; j < i; j++) free(cargv[j]);
+        free(cargv); free(cfile);
+        return 6;
+      }
+      memcpy(cargv[i], (const void *)(uintptr_t)sp, (size_t)slen);
+      cargv[i][slen] = 0;
+      if (memchr(cargv[i], 0, (size_t)slen)) has_nul = 1;
+    }
+    cargv[alen] = 0;
+    master = SA_CX_FS_OPEN("/dev/ptmx", O_RDWR | O_NOCTTY, 0);
+    if (master < 0) goto fail;
+    if (ioctl(master, 0x80045430UL, &ptsn) != 0) goto fail_master;
+    if (ioctl(master, 0x40045431UL, &unlock) != 0) goto fail_master;
+    snprintf(pts_path, sizeof pts_path, "/dev/pts/%u", ptsn);
+    slave = SA_CX_FS_OPEN(pts_path, O_RDWR | O_NOCTTY, 0);
+    if (slave < 0) goto fail_master;
+    if (sa_cx_tm_ioctl_winsz(master, 1,
+                             (unsigned int)(cols & 0xFFFF),
+                             (unsigned int)(rows & 0xFFFF),
+                             0, 0) != 0) {
+      SA_CX_FS_CLOSE(slave);
+      goto fail_master;
+    }
+    pid = fork();
+    if (pid < 0) {
+      SA_CX_FS_CLOSE(slave);
+      goto fail_master;
+    }
+    if (pid == 0) {
+      SA_CX_FS_CLOSE(master);
+      (void)setsid();
+      if (dup2(slave, 0) < 0 || dup2(slave, 1) < 0
+          || dup2(slave, 2) < 0)
+        _exit(127);
+      if (slave > 2) SA_CX_FS_CLOSE(slave);
+      (void)ioctl(0, (unsigned long)TIOCSCTTY, 0);
+      if (!has_nul) execvpe(cfile, cargv, environ);
+      _exit(127);
+    }
+    SA_CX_FS_CLOSE(slave);
+    sa_cx_ptys = realloc(sa_cx_ptys,
+                         (sa_cx_ptys_n + 1) * sizeof(sa_cx_pty_ent));
+    sa_cx_ptys[sa_cx_ptys_n].h = sa_cx_pty_next;
+    sa_cx_ptys[sa_cx_ptys_n].master = master;
+    sa_cx_ptys[sa_cx_ptys_n].pid = pid;
+    sa_cx_ptys_n++;
+    *(uint64_t *)out = sa_cx_pty_next;
+    sa_cx_pty_next++;
+    for (i = 0; i < alen; i++) free(cargv[i]);
+    free(cargv); free(cfile);
+    return 0;
+  fail_master:
+    SA_CX_FS_CLOSE(master);
+  fail:
+    for (i = 0; i < alen; i++) free(cargv[i]);
+    free(cargv); free(cfile);
+    return 6;
+  }
+#else
+  (void)cols; (void)rows; (void)has_nul;
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_pty_read(uint64_t h, void *buf,
+                                        uint64_t cap, void *out) {
+  sa_cx_pty_ent *e;
+  int64_t c = sa_cx_tm_i63(cap);
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  if (!buf) return 1;
+  e = sa_cx_pty_find(h);
+  if (!e) return 2;
+  if (c <= 0) return 0;
+#if SA_CX_TM_POSIX
+  {
+    long n = read(e->master, buf,
+                  (size_t)(c > 65536 ? 65536 : c));
+    if (n >= 0) {
+      *(uint64_t *)out = (uint64_t)n;
+      return 0;
+    }
+    if (errno == EIO || errno == EINTR) return 0;
+    return 6;
+  }
+#else
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_pty_write(uint64_t h,
+                                         const void *buf,
+                                         uint64_t len, void *out) {
+  sa_cx_pty_ent *e;
+  int64_t n = sa_cx_tm_i63(len);
+  int64_t written = 0;
+  int failed = 0;
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  if (!buf) return 1;
+  e = sa_cx_pty_find(h);
+  if (!e) return 2;
+  if (n < 0) return 6;
+  if (n == 0) return 0;
+#if SA_CX_TM_POSIX
+  while (written < n && !failed) {
+    long w = write(e->master,
+                   (const unsigned char *)buf + written,
+                   (size_t)(n - written));
+    if (w < 0) {
+      if (errno != EINTR) failed = 1;
+    } else if (w == 0) failed = 1;
+    else written += w;
+  }
+  *(uint64_t *)out = (uint64_t)written;
+  return failed ? 6 : 0;
+#else
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_pty_poll(uint64_t h,
+                                        uint64_t timeout,
+                                        void *out) {
+  sa_cx_pty_ent *e;
+  int32_t t = (int32_t)(timeout & 0xFFFFFFFF);
+  if (!out) return 1;
+  *(uint32_t *)out = 0;
+  e = sa_cx_pty_find(h);
+  if (!e) return 2;
+#if SA_CX_TM_POSIX
+  {
+    struct pollfd pfd;
+    int rc;
+    uint32_t ev = 0;
+    pfd.fd = e->master;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    rc = poll(&pfd, 1, (int)t);
+    if (rc < 0) return errno == EINTR ? 0 : 6;
+    if (pfd.revents & POLLIN) ev |= 1;
+    if (pfd.revents & (POLLHUP | POLLERR)) ev |= 2;
+    *(uint32_t *)out = ev;
+    return 0;
+  }
+#else
+  (void)t;
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_pty_resize(uint64_t h, uint64_t cols,
+                                          uint64_t rows) {
+  sa_cx_pty_ent *e = sa_cx_pty_find(h);
+  if (!e) return 2;
+#if SA_CX_TM_POSIX
+  return sa_cx_tm_ioctl_winsz(e->master, 1,
+                              (unsigned int)(cols & 0xFFFF),
+                              (unsigned int)(rows & 0xFFFF),
+                              0, 0) == 0 ? 0 : 6;
+#else
+  (void)cols; (void)rows;
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_pty_winsize(uint64_t h, void *ocols,
+                                           void *orows) {
+  sa_cx_pty_ent *e;
+  if (!ocols || !orows) return 1;
+  e = sa_cx_pty_find(h);
+  if (!e) return 2;
+#if SA_CX_TM_POSIX
+  {
+    unsigned int c = 0, r = 0;
+    if (sa_cx_tm_ioctl_winsz(e->master, 0, 0, 0, &c, &r) != 0)
+      return 6;
+    *(uint16_t *)ocols = (uint16_t)c;
+    *(uint16_t *)orows = (uint16_t)r;
+    return 0;
+  }
+#else
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_pty_pid(uint64_t h, void *out) {
+  sa_cx_pty_ent *e;
+  if (!out) return 1;
+  *(int32_t *)out = 0;
+  e = sa_cx_pty_find(h);
+  if (!e) return 2;
+  *(int32_t *)out = (int32_t)e->pid;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_pty_kill(uint64_t h, uint64_t sig) {
+  sa_cx_pty_ent *e = sa_cx_pty_find(h);
+  if (!e) return 2;
+#if SA_CX_TM_POSIX
+  return kill(e->pid, (int)(uint32_t)sig) == 0 ? 0 : 6;
+#else
+  (void)sig;
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_pty_try_wait(uint64_t h, void *done,
+                                            void *status) {
+  sa_cx_pty_ent *e;
+  if (!done || !status) return 1;
+  *(uint32_t *)done = 0;
+  *(int32_t *)status = 0;
+  e = sa_cx_pty_find(h);
+  if (!e) return 2;
+#if SA_CX_TM_POSIX
+  {
+    int raw = 0;
+    int rc = waitpid(e->pid, &raw, WNOHANG);
+    int64_t lo;
+    if (rc == 0) return 0;
+    if (rc < 0) return 6;
+    *(uint32_t *)done = 1;
+    lo = raw & 0x7F;
+    if (lo == 0)
+      *(int32_t *)status = (int32_t)((raw >> 8) & 0xFF);
+    else if (lo == 0x7F)
+      *(int32_t *)status = (int32_t)raw;
+    else
+      *(int32_t *)status = (int32_t)(128 + lo);
+    return 0;
+  }
+#else
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_pty_close(uint64_t h) {
+  int64_t hi = sa_cx_tm_i63(h);
+  uint64_t i;
+  for (i = 0; i < sa_cx_ptys_n; i++) {
+    if (hi >= 0 && sa_cx_ptys[i].h == (uint64_t)hi) {
+      SA_CX_FS_CLOSE(sa_cx_ptys[i].master);
+      sa_cx_ptys_n--;
+      sa_cx_ptys[i] = sa_cx_ptys[sa_cx_ptys_n];
+      return 0;
+    }
+  }
+  return 2;
+}
+/* ---- term raw sessions ---- */
+typedef struct {
+  uint64_t h;
+  int fd;
+#if SA_CX_TM_POSIX
+  struct termios orig;
+#endif
+} sa_cx_tm_sess;
+static sa_cx_tm_sess *sa_cx_tm_sessions SA_UNUSED;
+static uint64_t sa_cx_tm_sessions_n SA_UNUSED;
+static SA_UNUSED int32_t sa_cx_tm_raw_enter(uint64_t h, void *out) {
+  int fd;
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  fd = sa_cx_tm_fd_of((int64_t)h);
+  if (fd < 0) return 2;
+#if SA_CX_TM_POSIX
+  {
+    struct termios orig, raw;
+    uint64_t nh;
+    if (tcgetattr(fd, &orig) != 0)
+      return errno == ENOTTY ? 8 : errno == EBADF ? 2 : 6;
+    raw = orig;
+    sa_cx_tm_raw(&raw);
+    if (tcsetattr(fd, TCSAFLUSH, &raw) != 0)
+      return errno == ENOTTY ? 8 : errno == EBADF ? 2 : 6;
+    nh = sa_nh_alloc();
+    sa_cx_tm_sessions = realloc(
+      sa_cx_tm_sessions,
+      (sa_cx_tm_sessions_n + 1) * sizeof(sa_cx_tm_sess));
+    sa_cx_tm_sessions[sa_cx_tm_sessions_n].h = nh;
+    sa_cx_tm_sessions[sa_cx_tm_sessions_n].fd = fd;
+    sa_cx_tm_sessions[sa_cx_tm_sessions_n].orig = orig;
+    sa_cx_tm_sessions_n++;
+    *(uint64_t *)out = nh;
+    return 0;
+  }
+#else
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_tm_raw_leave(uint64_t h) {
+  int64_t hi = sa_cx_tm_i63(h);
+  uint64_t i;
+  for (i = 0; i < sa_cx_tm_sessions_n; i++) {
+    if (hi >= 0 && sa_cx_tm_sessions[i].h == (uint64_t)hi) {
+#if SA_CX_TM_POSIX
+      int fd = sa_cx_tm_sessions[i].fd;
+      struct termios orig = sa_cx_tm_sessions[i].orig;
+      sa_cx_tm_sessions_n--;
+      sa_cx_tm_sessions[i] =
+        sa_cx_tm_sessions[sa_cx_tm_sessions_n];
+      return tcsetattr(fd, TCSAFLUSH, &orig) == 0 ? 0 : 6;
+#else
+      sa_cx_tm_sessions_n--;
+      sa_cx_tm_sessions[i] =
+        sa_cx_tm_sessions[sa_cx_tm_sessions_n];
+      return 6;
+#endif
+    }
+  }
+  return 2;
+}
+static SA_UNUSED int sa_cx_tm_env_dim(const char *name, int dflt) {
+#if SA_CX_TM_POSIX
+  const char *s = getenv(name);
+  const char *p;
+  int neg = 0;
+  int64_t v = 0;
+  if (!s || !*s) return dflt;
+  p = s;
+  if (*p == '+' || *p == '-') { neg = *p == '-'; p++; }
+  if (!*p) return dflt;
+  for (; *p; p++) {
+    if (*p < '0' || *p > '9') return dflt;
+    v = v * 10 + (*p - '0');
+    if (v > 4611686018427387903LL) return dflt;
+  }
+  return (int)(neg ? -v : v);
+#else
+  (void)name;
+  return dflt;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_tm_winsize(uint64_t h, void *out) {
+  int fd;
+  int rows, cols;
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  fd = sa_cx_tm_fd_of((int64_t)h);
+  if (fd < 0) return 2;
+  if (!SA_CX_FS_ISATTY(fd)) return 8;
+  rows = sa_cx_tm_env_dim("LINES", 24);
+  cols = sa_cx_tm_env_dim("COLUMNS", 80);
+  *(uint16_t *)out = (uint16_t)rows;
+  *(uint16_t *)((unsigned char *)out + 2) = (uint16_t)cols;
+  return 0;
+}
+/* ---- term epoll (pure table over select) ---- */
+typedef struct {
+  uint64_t target;
+  int fd;
+  int64_t events;
+  uint64_t data;
+} sa_cx_tm_ep_ent;
+typedef struct {
+  uint64_t h;
+  sa_cx_tm_ep_ent *ents;
+  uint64_t n;
+} sa_cx_tm_ep;
+static sa_cx_tm_ep *sa_cx_tm_eps SA_UNUSED;
+static uint64_t sa_cx_tm_eps_n SA_UNUSED;
+static SA_UNUSED sa_cx_tm_ep *sa_cx_tm_ep_find(uint64_t h) {
+  int64_t hi = sa_cx_tm_i63(h);
+  uint64_t i;
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_tm_eps_n; i++)
+    if (sa_cx_tm_eps[i].h == (uint64_t)hi) return &sa_cx_tm_eps[i];
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tm_epoll_create(uint64_t flags,
+                                               void *out) {
+  int64_t f = sa_cx_tm_i63(flags);
+  uint64_t nh;
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  if ((f & ~(int64_t)524288) != 0) return 1;
+  nh = sa_nh_alloc();
+  sa_cx_tm_eps = realloc(sa_cx_tm_eps,
+                         (sa_cx_tm_eps_n + 1) * sizeof(sa_cx_tm_ep));
+  sa_cx_tm_eps[sa_cx_tm_eps_n].h = nh;
+  sa_cx_tm_eps[sa_cx_tm_eps_n].ents = 0;
+  sa_cx_tm_eps[sa_cx_tm_eps_n].n = 0;
+  sa_cx_tm_eps_n++;
+  *(uint64_t *)out = nh;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tm_epoll_ctl(uint64_t ep,
+                                            uint64_t op_v,
+                                            uint64_t target,
+                                            uint64_t events_v,
+                                            uint64_t data) {
+  int64_t op = sa_cx_tm_i63(op_v);
+  int64_t events = sa_cx_tm_i63(events_v);
+  sa_cx_tm_ep *e;
+  int fd;
+  uint64_t i;
+  if (op < 1 || op > 3) return 1;
+  if (op != 2 && events == 0) return 1;
+  e = sa_cx_tm_ep_find(ep);
+  if (!e) return 2;
+  fd = sa_cx_tm_fd_of((int64_t)target);
+  if (fd < 0) return 2;
+  for (i = 0; i < e->n; i++) {
+    if (e->ents[i].target == target) {
+      if (op == 1) return 11;
+      if (op == 3) {
+        e->ents[i].fd = fd;
+        e->ents[i].events = events;
+        e->ents[i].data = data;
+        return 0;
+      }
+      e->n--;
+      memmove(&e->ents[i], &e->ents[i + 1],
+              (e->n - i) * sizeof(sa_cx_tm_ep_ent));
+      return 0;
+    }
+  }
+  if (op != 1) return 3;
+  e->ents = realloc(e->ents, (e->n + 1) * sizeof(sa_cx_tm_ep_ent));
+  e->ents[e->n].target = target;
+  e->ents[e->n].fd = fd;
+  e->ents[e->n].events = events;
+  e->ents[e->n].data = data;
+  e->n++;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tm_epoll_wait(uint64_t ep, void *buf,
+                                             uint64_t max_v,
+                                             uint64_t timeout_v,
+                                             void *out) {
+  int64_t max = sa_cx_tm_i63(max_v);
+  int64_t timeout = sa_cx_tm_i63(timeout_v);
+  sa_cx_tm_ep *e;
+  uint64_t i, count = 0;
+  if (!buf || !out) return 1;
+  *(uint64_t *)out = 0;
+  if (max <= 0) return 1;
+  e = sa_cx_tm_ep_find(ep);
+  if (!e) return 2;
+#if SA_CX_TM_POSIX
+  {
+    fd_set rf, wf;
+    struct timeval tv;
+    struct timeval *tvp = 0;
+    int nfds = 0, rc;
+    FD_ZERO(&rf);
+    FD_ZERO(&wf);
+    for (i = 0; i < e->n; i++) {
+      int fd = e->ents[i].fd;
+      if (fd < 0 || fd >= FD_SETSIZE) continue;
+      if (e->ents[i].events & 1) {
+        FD_SET(fd, &rf);
+        if (fd + 1 > nfds) nfds = fd + 1;
+      }
+      if (e->ents[i].events & 4) {
+        FD_SET(fd, &wf);
+        if (fd + 1 > nfds) nfds = fd + 1;
+      }
+    }
+    if (timeout >= 0) {
+      tv.tv_sec = (long)(timeout / 1000);
+      tv.tv_usec = (long)((timeout % 1000) * 1000);
+      tvp = &tv;
+    }
+    rc = select(nfds, &rf, &wf, 0, tvp);
+    if (rc > 0) {
+      for (i = 0; i < e->n && count < (uint64_t)max; i++) {
+        int fd = e->ents[i].fd;
+        uint32_t got = 0;
+        unsigned char *rec;
+        if (fd < 0 || fd >= FD_SETSIZE) continue;
+        if ((e->ents[i].events & 1) && FD_ISSET(fd, &rf)) got |= 1;
+        if ((e->ents[i].events & 4) && FD_ISSET(fd, &wf)) got |= 4;
+        if (!got) continue;
+        rec = (unsigned char *)buf + count * 16;
+        memset(rec, 0, 16);
+        memcpy(rec, &got, 4);
+        memcpy(rec + 8, &e->ents[i].data, 8);
+        count++;
+      }
+    }
+  }
+#else
+  (void)timeout;
+#endif
+  *(uint64_t *)out = count;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tm_epoll_close(uint64_t ep) {
+  int64_t hi = sa_cx_tm_i63(ep);
+  uint64_t i;
+  for (i = 0; i < sa_cx_tm_eps_n; i++) {
+    if (hi >= 0 && sa_cx_tm_eps[i].h == (uint64_t)hi) {
+      free(sa_cx_tm_eps[i].ents);
+      sa_cx_tm_eps_n--;
+      sa_cx_tm_eps[i] = sa_cx_tm_eps[sa_cx_tm_eps_n];
+      return 0;
+    }
+  }
+  return 2;
+}
+/* ---- tui ---- */
+typedef struct {
+  int32_t cp;
+  uint32_t fg;
+  uint32_t bg;
+  uint32_t attrs;
+} sa_cx_tui_cell;
+typedef struct {
+  uint64_t h;
+  int cols;
+  int rows;
+  sa_cx_tui_cell *cur;
+  sa_cx_tui_cell *prev;
+  int entered;
+#if SA_CX_TM_POSIX
+  struct termios saved;
+  int has_saved;
+#endif
+  unsigned char *queue;
+  uint64_t qlen;
+  uint64_t qcap;
+} sa_cx_tui_sess;
+static sa_cx_tui_sess *sa_cx_tuis SA_UNUSED;
+static uint64_t sa_cx_tuis_n SA_UNUSED;
+static SA_UNUSED sa_cx_tui_sess *sa_cx_tui_find(uint64_t h) {
+  int64_t hi = sa_cx_tm_i63(h);
+  uint64_t i;
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_tuis_n; i++)
+    if (sa_cx_tuis[i].h == (uint64_t)hi) return &sa_cx_tuis[i];
+  return 0;
+}
+static SA_UNUSED void sa_cx_tui_fill(sa_cx_tui_cell *cells, int n,
+                                     int invalid) {
+  int i;
+  for (i = 0; i < n; i++) {
+    cells[i].cp = invalid ? -1 : 32;
+    cells[i].fg = invalid ? 0 : 0xFFFFFFFFu;
+    cells[i].bg = invalid ? 0 : 0xFFFFFFFFu;
+    cells[i].attrs = 0;
+  }
+}
+static SA_UNUSED int32_t sa_cx_tui_supported(void *out) {
+  if (!out) return 1;
+  *(uint32_t *)out = 15;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tui_create(uint64_t cols_v,
+                                          uint64_t rows_v,
+                                          void *out) {
+  int64_t cols = (int64_t)cols_v;
+  int64_t rows = (int64_t)rows_v;
+  sa_cx_tui_sess *s;
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  if (cols < 1 || cols > 512 || rows < 1 || rows > 256) return 1;
+  if (sa_cx_tuis_n >= 16) return 5;
+  sa_cx_tuis = realloc(sa_cx_tuis,
+                       (sa_cx_tuis_n + 1) * sizeof(sa_cx_tui_sess));
+  s = &sa_cx_tuis[sa_cx_tuis_n];
+  memset(s, 0, sizeof *s);
+  s->h = sa_nh_alloc();
+  s->cols = (int)cols;
+  s->rows = (int)rows;
+  s->cur = malloc((uint64_t)(cols * rows) * sizeof(sa_cx_tui_cell));
+  s->prev = malloc((uint64_t)(cols * rows) * sizeof(sa_cx_tui_cell));
+  sa_cx_tui_fill(s->cur, (int)(cols * rows), 0);
+  sa_cx_tui_fill(s->prev, (int)(cols * rows), 1);
+  sa_cx_tuis_n++;
+  *(uint64_t *)out = s->h;
+  return 0;
+}
+static SA_UNUSED int sa_cx_tui_write_all(int fd, const char *data,
+                                         uint64_t len) {
+  uint64_t off = 0;
+  while (off < len) {
+    long n = SA_CX_FS_WRITE(fd, data + off, len - off);
+    if (n <= 0) return -1;
+    off += (uint64_t)n;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tui_leave_sess(sa_cx_tui_sess *s) {
+  static const char leave_seq[] =
+    "\033[?25h\033[?1006l\033[?1000l\033[?1049l";
+  int32_t rc = 0;
+  if (!s->entered) return 0;
+  s->entered = 0;
+  if (sa_cx_tui_write_all(1, leave_seq, sizeof leave_seq - 1) != 0)
+    rc = 6;
+#if SA_CX_TM_POSIX
+  if (s->has_saved) {
+    s->has_saved = 0;
+    if (tcsetattr(0, TCSAFLUSH, &s->saved) != 0) rc = 6;
+  }
+#endif
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_tui_destroy(uint64_t h) {
+  int64_t hi = sa_cx_tm_i63(h);
+  uint64_t i;
+  for (i = 0; i < sa_cx_tuis_n; i++) {
+    if (hi >= 0 && sa_cx_tuis[i].h == (uint64_t)hi) {
+      (void)sa_cx_tui_leave_sess(&sa_cx_tuis[i]);
+      free(sa_cx_tuis[i].cur);
+      free(sa_cx_tuis[i].prev);
+      free(sa_cx_tuis[i].queue);
+      sa_cx_tuis_n--;
+      sa_cx_tuis[i] = sa_cx_tuis[sa_cx_tuis_n];
+      return 0;
+    }
+  }
+  return 2;
+}
+static SA_UNUSED int32_t sa_cx_tui_enter(uint64_t h) {
+  static const char enter_seq[] =
+    "\033[?1049h\033[?1000h\033[?1006h\033[?25l\033[2J\033[H";
+  sa_cx_tui_sess *s = sa_cx_tui_find(h);
+  if (!s) return 2;
+  if (s->entered) return 0;
+#if SA_CX_TM_POSIX
+  {
+    struct termios orig, raw;
+    if (tcgetattr(0, &orig) != 0)
+      return errno == ENOTTY ? 8 : 6;
+    raw = orig;
+    sa_cx_tm_raw(&raw);
+    if (tcsetattr(0, TCSAFLUSH, &raw) != 0)
+      return errno == ENOTTY ? 8 : 6;
+    if (sa_cx_tui_write_all(1, enter_seq, sizeof enter_seq - 1)
+        != 0) {
+      int e = errno;
+      (void)tcsetattr(0, TCSAFLUSH, &orig);
+      return e == ENOTTY ? 8 : 6;
+    }
+    s->saved = orig;
+    s->has_saved = 1;
+    s->entered = 1;
+    sa_cx_tui_fill(s->prev, s->cols * s->rows, 1);
+    return 0;
+  }
+#else
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_tui_leave(uint64_t h) {
+  sa_cx_tui_sess *s = sa_cx_tui_find(h);
+  if (!s) return 2;
+  return sa_cx_tui_leave_sess(s);
+}
+static SA_UNUSED int32_t sa_cx_tui_resize(uint64_t h,
+                                          uint64_t cols_v,
+                                          uint64_t rows_v) {
+  int64_t cols = (int64_t)cols_v;
+  int64_t rows = (int64_t)rows_v;
+  sa_cx_tui_sess *s = sa_cx_tui_find(h);
+  sa_cx_tui_cell *cur;
+  int w, hh, x, y;
+  if (!s) return 2;
+  if (cols < 1 || cols > 512 || rows < 1 || rows > 256) return 1;
+  cur = malloc((uint64_t)(cols * rows) * sizeof(sa_cx_tui_cell));
+  sa_cx_tui_fill(cur, (int)(cols * rows), 0);
+  w = (int)cols < s->cols ? (int)cols : s->cols;
+  hh = (int)rows < s->rows ? (int)rows : s->rows;
+  for (y = 0; y < hh; y++)
+    for (x = 0; x < w; x++)
+      cur[y * (int)cols + x] = s->cur[y * s->cols + x];
+  free(s->cur);
+  free(s->prev);
+  s->cur = cur;
+  s->prev = malloc((uint64_t)(cols * rows) * sizeof(sa_cx_tui_cell));
+  sa_cx_tui_fill(s->prev, (int)(cols * rows), 1);
+  s->cols = (int)cols;
+  s->rows = (int)rows;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tui_size(uint64_t h, void *ocols,
+                                        void *orows) {
+  sa_cx_tui_sess *s = sa_cx_tui_find(h);
+  if (!s) return 2;
+  if (!ocols || !orows) return 1;
+  *(uint64_t *)ocols = (uint64_t)s->cols;
+  *(uint64_t *)orows = (uint64_t)s->rows;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tui_clear(uint64_t h) {
+  sa_cx_tui_sess *s = sa_cx_tui_find(h);
+  if (!s) return 2;
+  sa_cx_tui_fill(s->cur, s->cols * s->rows, 0);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tui_invalidate(uint64_t h) {
+  sa_cx_tui_sess *s = sa_cx_tui_find(h);
+  if (!s) return 2;
+  sa_cx_tui_fill(s->prev, s->cols * s->rows, 1);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tui_set_cell_in(sa_cx_tui_sess *s,
+                                               int64_t x, int64_t y,
+                                               uint32_t cp,
+                                               uint32_t fg,
+                                               uint32_t bg,
+                                               uint32_t attrs) {
+  sa_cx_tui_cell *c;
+  if (x < 0 || x >= s->cols || y < 0 || y >= s->rows) return 3;
+  if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return 1;
+  c = &s->cur[y * s->cols + x];
+  c->cp = cp == 0 ? 32 : (int32_t)cp;
+  c->fg = fg;
+  c->bg = bg;
+  c->attrs = attrs & 0x7F;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tui_set_cell(uint64_t h, uint64_t x,
+                                            uint64_t y, uint64_t cp,
+                                            uint64_t fg, uint64_t bg,
+                                            uint64_t attrs) {
+  sa_cx_tui_sess *s = sa_cx_tui_find(h);
+  if (!s) return 2;
+  return sa_cx_tui_set_cell_in(s, (int64_t)x, (int64_t)y,
+                               (uint32_t)cp, (uint32_t)fg,
+                               (uint32_t)bg, (uint32_t)attrs);
+}
+static SA_UNUSED void sa_cx_tui_utf8_decode(const unsigned char *str,
+                                            uint64_t n, uint64_t i,
+                                            int32_t *cp, int *w) {
+  unsigned int b0 = str[i];
+  if (b0 < 0x80) { *cp = (int32_t)b0; *w = 1; return; }
+  if ((b0 & 0xE0) == 0xC0 && i + 1 < n
+      && (str[i + 1] & 0xC0) == 0x80) {
+    *cp = (int32_t)(((b0 & 0x1F) << 6) | (str[i + 1] & 0x3F));
+    *w = 2;
+    return;
+  }
+  if ((b0 & 0xF0) == 0xE0 && i + 2 < n
+      && (str[i + 1] & 0xC0) == 0x80
+      && (str[i + 2] & 0xC0) == 0x80) {
+    *cp = (int32_t)(((b0 & 0x0F) << 12)
+                    | ((str[i + 1] & 0x3F) << 6)
+                    | (str[i + 2] & 0x3F));
+    *w = 3;
+    return;
+  }
+  if ((b0 & 0xF8) == 0xF0 && i + 3 < n
+      && (str[i + 1] & 0xC0) == 0x80
+      && (str[i + 2] & 0xC0) == 0x80
+      && (str[i + 3] & 0xC0) == 0x80) {
+    *cp = (int32_t)(((b0 & 0x07) << 18)
+                    | ((str[i + 1] & 0x3F) << 12)
+                    | ((str[i + 2] & 0x3F) << 6)
+                    | (str[i + 3] & 0x3F));
+    *w = 4;
+    return;
+  }
+  *cp = (int32_t)b0;
+  *w = 1;
+}
+static SA_UNUSED int32_t sa_cx_tui_write_text(uint64_t h, uint64_t x_v,
+                                              uint64_t y_v,
+                                              const void *text,
+                                              uint64_t len_v,
+                                              uint64_t fg, uint64_t bg,
+                                              uint64_t attrs,
+                                              void *out) {
+  int64_t x = (int64_t)x_v;
+  int64_t y = (int64_t)y_v;
+  int64_t len = (int64_t)len_v;
+  sa_cx_tui_sess *s = sa_cx_tui_find(h);
+  int64_t cx, cy, written = 0;
+  uint64_t i = 0;
+  int stop = 0;
+  if (!s) return 2;
+  if (!out) return 1;
+  *(uint64_t *)out = 0;
+  if (x < 0 || x >= s->cols || y < 0 || y >= s->rows) return 3;
+  if (len < 0 || len > 1048576) return 1;
+  if (len > 0 && !text) return 1;
+  cx = x;
+  cy = y;
+  while (i < (uint64_t)len && !stop) {
+    int32_t cp;
+    int w;
+    sa_cx_tui_utf8_decode((const unsigned char *)text,
+                          (uint64_t)len, i, &cp, &w);
+    i += (uint64_t)w;
+    if (cp == 10) {
+      cx = x;
+      cy++;
+      if (cy >= s->rows) stop = 1;
+    } else if (cp == 13) cx = x;
+    else if (cp < 32 || cp == 127) { }
+    else if (cx >= s->cols) stop = 1;
+    else {
+      (void)sa_cx_tui_set_cell_in(s, cx, cy, (uint32_t)cp,
+                                  (uint32_t)fg, (uint32_t)bg,
+                                  (uint32_t)attrs);
+      cx++;
+      written++;
+    }
+  }
+  *(uint64_t *)out = (uint64_t)written;
+  return 0;
+}
+typedef struct {
+  char *data;
+  uint64_t len;
+  uint64_t cap;
+} sa_cx_tui_buf;
+static SA_UNUSED void sa_cx_tui_buf_put(sa_cx_tui_buf *b,
+                                        const char *data,
+                                        uint64_t len) {
+  if (b->len + len > b->cap) {
+    uint64_t cap = b->cap ? b->cap : 256;
+    while (cap < b->len + len) cap *= 2;
+    b->data = realloc(b->data, cap);
+    b->cap = cap;
+  }
+  memcpy(b->data + b->len, data, (size_t)len);
+  b->len += len;
+}
+static SA_UNUSED void sa_cx_tui_buf_puts(sa_cx_tui_buf *b,
+                                         const char *s) {
+  sa_cx_tui_buf_put(b, s, strlen(s));
+}
+static SA_UNUSED char *sa_cx_tui_render(sa_cx_tui_sess *s,
+                                        uint64_t *out_len) {
+  static const struct { uint32_t bit; const char *code; } attr_sgr[7] =
+    { { 1, "1" }, { 2, "2" }, { 4, "3" }, { 8, "4" },
+      { 16, "5" }, { 32, "7" }, { 64, "9" } };
+  sa_cx_tui_buf b;
+  int any = 0;
+  int x, y, k;
+  char tmp[64];
+  memset(&b, 0, sizeof b);
+  for (y = 0; y < s->rows; y++) {
+    for (x = 0; x < s->cols; x++) {
+      int i = y * s->cols + x;
+      sa_cx_tui_cell *c = &s->cur[i];
+      sa_cx_tui_cell *p = &s->prev[i];
+      int32_t cp;
+      char u8[4];
+      int ulen;
+      if (c->cp == p->cp && c->fg == p->fg && c->bg == p->bg
+          && c->attrs == p->attrs)
+        continue;
+      any = 1;
+      snprintf(tmp, sizeof tmp, "\033[%d;%dH\033[0", y + 1, x + 1);
+      sa_cx_tui_buf_puts(&b, tmp);
+      for (k = 0; k < 7; k++) {
+        if (c->attrs & attr_sgr[k].bit) {
+          sa_cx_tui_buf_puts(&b, ";");
+          sa_cx_tui_buf_puts(&b, attr_sgr[k].code);
+        }
+      }
+      if (c->fg != 0xFFFFFFFFu) {
+        snprintf(tmp, sizeof tmp, ";38;2;%u;%u;%u",
+                 (c->fg >> 16) & 0xFF, (c->fg >> 8) & 0xFF,
+                 c->fg & 0xFF);
+        sa_cx_tui_buf_puts(&b, tmp);
+      }
+      if (c->bg != 0xFFFFFFFFu) {
+        snprintf(tmp, sizeof tmp, ";48;2;%u;%u;%u",
+                 (c->bg >> 16) & 0xFF, (c->bg >> 8) & 0xFF,
+                 c->bg & 0xFF);
+        sa_cx_tui_buf_puts(&b, tmp);
+      }
+      sa_cx_tui_buf_puts(&b, "m");
+      cp = c->cp == 0 ? 32 : c->cp;
+      if (cp < 0x80) {
+        u8[0] = (char)cp; ulen = 1;
+      } else if (cp < 0x800) {
+        u8[0] = (char)(0xC0 | (cp >> 6));
+        u8[1] = (char)(0x80 | (cp & 0x3F));
+        ulen = 2;
+      } else if (cp < 0x10000) {
+        u8[0] = (char)(0xE0 | (cp >> 12));
+        u8[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        u8[2] = (char)(0x80 | (cp & 0x3F));
+        ulen = 3;
+      } else {
+        u8[0] = (char)(0xF0 | (cp >> 18));
+        u8[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        u8[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        u8[3] = (char)(0x80 | (cp & 0x3F));
+        ulen = 4;
+      }
+      sa_cx_tui_buf_put(&b, u8, (uint64_t)ulen);
+    }
+  }
+  if (any) sa_cx_tui_buf_puts(&b, "\033[0m");
+  memcpy(s->prev, s->cur,
+         (uint64_t)(s->cols * s->rows) * sizeof(sa_cx_tui_cell));
+  *out_len = b.len;
+  if (!b.data) b.data = malloc(1);
+  return b.data;
+}
+static SA_UNUSED int32_t sa_cx_tui_render_arm(uint64_t h, void *out,
+                                              uint64_t cap_v,
+                                              void *out_len) {
+  int64_t cap = (int64_t)cap_v;
+  sa_cx_tui_sess *s = sa_cx_tui_find(h);
+  sa_cx_tui_cell *saved;
+  char *rendered;
+  uint64_t need = 0;
+  if (!s) return 2;
+  if (!out_len) return 1;
+  saved = malloc((uint64_t)(s->cols * s->rows)
+                 * sizeof(sa_cx_tui_cell));
+  memcpy(saved, s->prev,
+         (uint64_t)(s->cols * s->rows) * sizeof(sa_cx_tui_cell));
+  rendered = sa_cx_tui_render(s, &need);
+  memcpy(s->prev, saved,
+         (uint64_t)(s->cols * s->rows) * sizeof(sa_cx_tui_cell));
+  free(saved);
+  *(uint64_t *)out_len = need;
+  if (cap < 0 || cap < (int64_t)need) {
+    free(rendered);
+    return 9;
+  }
+  if (need > 0 && !out) {
+    free(rendered);
+    return 1;
+  }
+  memcpy(s->prev, s->cur,
+         (uint64_t)(s->cols * s->rows) * sizeof(sa_cx_tui_cell));
+  if (need > 0) memcpy(out, rendered, (size_t)need);
+  free(rendered);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tui_flush(uint64_t h) {
+  sa_cx_tui_sess *s = sa_cx_tui_find(h);
+  char *rendered;
+  uint64_t len = 0;
+  int32_t rc;
+  if (!s) return 2;
+  rendered = sa_cx_tui_render(s, &len);
+  rc = sa_cx_tui_write_all(1, rendered, len) == 0 ? 0 : 6;
+  free(rendered);
+  return rc;
+}
+static SA_UNUSED void sa_cx_tui_queue_push(sa_cx_tui_sess *s,
+                                           const unsigned char *data,
+                                           uint64_t len) {
+  if (s->qlen + len > s->qcap) {
+    uint64_t cap = s->qcap ? s->qcap : 256;
+    while (cap < s->qlen + len) cap *= 2;
+    s->queue = realloc(s->queue, cap);
+    s->qcap = cap;
+  }
+  memcpy(s->queue + s->qlen, data, (size_t)len);
+  s->qlen += len;
+}
+static SA_UNUSED void sa_cx_tui_consume(sa_cx_tui_sess *s,
+                                        uint64_t n) {
+  if (n >= s->qlen) { s->qlen = 0; return; }
+  memmove(s->queue, s->queue + n, (size_t)(s->qlen - n));
+  s->qlen -= n;
+}
+static SA_UNUSED int32_t sa_cx_tui_feed(uint64_t h, const void *bytes,
+                                        uint64_t len_v) {
+  int64_t len = (int64_t)len_v;
+  sa_cx_tui_sess *s = sa_cx_tui_find(h);
+  if (!s) return 2;
+  if (len < 0 || len > 1048576) return 1;
+  if (len > 0 && !bytes) return 1;
+  if (s->qlen + (uint64_t)len > 4096) return 5;
+  if (len > 0)
+    sa_cx_tui_queue_push(s, (const unsigned char *)bytes,
+                         (uint64_t)len);
+  return 0;
+}
+typedef struct {
+  int32_t kind;
+  int32_t code;
+  int32_t x;
+  int32_t y;
+  int32_t mods;
+  int32_t button;
+} sa_cx_tui_event;
+static SA_UNUSED int sa_cx_tui_param(const unsigned char *p,
+                                     uint64_t n) {
+  /* interpreter int_of_string on a CSI param piece, 0 on failure:
+     optional sign then digits (0x/underscore forms diverge) */
+  uint64_t i = 0;
+  int neg = 0;
+  int64_t v = 0;
+  if (n == 0) return 0;
+  if (p[0] == '+' || p[0] == '-') { neg = p[0] == '-'; i = 1; }
+  if (i >= n) return 0;
+  for (; i < n; i++) {
+    if (p[i] < '0' || p[i] > '9') return 0;
+    v = v * 10 + (p[i] - '0');
+    if (v > 4611686018427387903LL) return 0;
+  }
+  return (int)(neg ? -v : v);
+}
+static SA_UNUSED int sa_cx_tui_parse(sa_cx_tui_sess *s,
+                                     sa_cx_tui_event *ev) {
+  const unsigned char *q = s->queue;
+  uint64_t n = s->qlen;
+  memset(ev, 0, sizeof *ev);
+  if (n == 0) return 0;
+  if (q[0] != 27) {
+    int32_t cp;
+    int w;
+    sa_cx_tui_utf8_decode(q, n, 0, &cp, &w);
+    if (w == 1 && q[0] >= 0xC0 && n < 4) {
+      int need = (q[0] & 0xE0) == 0xC0 ? 2
+        : (q[0] & 0xF0) == 0xE0 ? 3
+        : (q[0] & 0xF8) == 0xF0 ? 4 : 1;
+      if (n < (uint64_t)need) return 0;
+    }
+    sa_cx_tui_consume(s, (uint64_t)w);
+    ev->kind = 1;
+    ev->code = cp;
+    ev->mods = cp >= 1 && cp <= 26 && cp != 9 && cp != 13 ? 4 : 0;
+    return 1;
+  }
+  if (n == 1) {
+    sa_cx_tui_consume(s, 1);
+    ev->kind = 1;
+    ev->code = 27;
+    return 1;
+  }
+  if (q[1] == '[') {
+    uint64_t i = 2, p_end;
+    unsigned int final;
+    const unsigned char *params;
+    uint64_t plen;
+    int nums[16];
+    int nnums = 0;
+    int mods, code;
+    while (i < n && q[i] >= 0x30 && q[i] <= 0x3F) i++;
+    p_end = i;
+    while (i < n && q[i] >= 0x20 && q[i] <= 0x2F) i++;
+    if (i >= n) return 0;
+    final = q[i];
+    params = q + 2;
+    plen = p_end - 2;
+    if (plen > 0) {
+      const unsigned char *pp = params;
+      uint64_t pn = plen, start = 0, j;
+      if (pp[0] == '<') { pp++; pn--; }
+      for (j = 0; j <= pn; j++) {
+        if (j == pn || pp[j] == ';') {
+          if (nnums < 16)
+            nums[nnums++] = sa_cx_tui_param(pp + start, j - start);
+          start = j + 1;
+        }
+      }
+    }
+    {
+      int is_mouse = plen > 0 && params[0] == '<'
+        && (final == 'M' || final == 'm');
+      sa_cx_tui_consume(s, i + 1);
+      if (is_mouse) {
+      int b = nnums > 0 ? nums[0] : 0;
+      int nx = nnums > 1 ? nums[1] : 1;
+      int ny = nnums > 2 ? nums[2] : 1;
+      ev->kind = 2;
+      ev->mods = (b & 4 ? 1 : 0) | (b & 8 ? 2 : 0)
+        | (b & 16 ? 4 : 0);
+      ev->button = b & 64 ? 64 + (b & 1) : b & 3;
+      ev->code = final == 'm' ? 0 : b & 32 ? 2 : 1;
+      ev->x = nx - 1 > 0 ? nx - 1 : 0;
+        ev->y = ny - 1 > 0 ? ny - 1 : 0;
+        return 1;
+      }
+    }
+    {
+      int m = nnums > 1 ? nums[1] : 1;
+      mods = m <= 1 ? 0 : (m - 1) & 7;
+    }
+    switch (final) {
+      case 'A': code = 1001; break;
+      case 'B': code = 1002; break;
+      case 'C': code = 1003; break;
+      case 'D': code = 1004; break;
+      case 'H': code = 1005; break;
+      case 'F': code = 1006; break;
+      case 'Z': code = 1023; break;
+      case '~': {
+        int v = nnums > 0 ? nums[0] : 0;
+        switch (v) {
+          case 1: case 7: code = 1005; break;
+          case 2: code = 1009; break;
+          case 3: code = 1010; break;
+          case 4: case 8: code = 1006; break;
+          case 5: code = 1007; break;
+          case 6: code = 1008; break;
+          case 11: code = 1011; break;
+          case 12: code = 1012; break;
+          case 13: code = 1013; break;
+          case 14: code = 1014; break;
+          case 15: code = 1015; break;
+          case 17: code = 1016; break;
+          case 18: code = 1017; break;
+          case 19: code = 1018; break;
+          case 20: code = 1019; break;
+          case 21: code = 1020; break;
+          case 23: code = 1021; break;
+          case 24: code = 1022; break;
+          default: code = 0; break;
+        }
+        break;
+      }
+      default: code = 0; break;
+    }
+    if (code == 0) return 1;
+    ev->kind = 1;
+    ev->code = code;
+    ev->mods = final == 'Z' ? mods | 1 : mods;
+    return 1;
+  }
+  if (q[1] == 'O') {
+    unsigned int final;
+    int code;
+    if (n < 3) return 0;
+    final = q[2];
+    sa_cx_tui_consume(s, 3);
+    switch (final) {
+      case 'A': code = 1001; break;
+      case 'B': code = 1002; break;
+      case 'C': code = 1003; break;
+      case 'D': code = 1004; break;
+      case 'H': code = 1005; break;
+      case 'F': code = 1006; break;
+      case 'P': code = 1011; break;
+      case 'Q': code = 1012; break;
+      case 'R': code = 1013; break;
+      case 'S': code = 1014; break;
+      default: code = 0; break;
+    }
+    if (code == 0) return 1;
+    ev->kind = 1;
+    ev->code = code;
+    return 1;
+  }
+  {
+    int32_t cp;
+    int w;
+    sa_cx_tui_utf8_decode(q, n, 1, &cp, &w);
+    sa_cx_tui_consume(s, 1 + (uint64_t)w);
+    ev->kind = 1;
+    ev->code = cp;
+    ev->mods = 2;
+    return 1;
+  }
+}
+static SA_UNUSED double sa_cx_tui_now(void) {
+#if SA_CX_TM_POSIX
+  struct timeval tv;
+  extern int gettimeofday(struct timeval *, void *);
+  if (gettimeofday(&tv, 0) != 0) return 0;
+  return (double)tv.tv_sec + (double)tv.tv_usec / 1000000.0;
+#else
+  return 0;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
+                                              uint64_t timeout_v,
+                                              void *out) {
+  int64_t tv = (int64_t)timeout_v;
+  int64_t timeout_ms;
+  sa_cx_tui_sess *s = sa_cx_tui_find(h);
+  sa_cx_tui_event ev;
+  int32_t rc = 0;
+  uint32_t fields[8];
+  int i;
+  if (!s) return 2;
+  if (!out) return 1;
+  timeout_ms = tv > 2147483647LL ? 2147483647
+    : tv < -2147483648LL ? -1 : tv;
+  if (!sa_cx_tui_parse(s, &ev)) {
+    double deadline = timeout_ms < 0 ? -1.0
+      : sa_cx_tui_now() + (double)timeout_ms / 1000.0;
+    for (;;) {
+      double wait = timeout_ms < 0 ? -1.0
+        : deadline - sa_cx_tui_now();
+      if (timeout_ms >= 0 && wait <= 0.0) {
+        memset(&ev, 0, sizeof ev);
+        if (s->qlen > 0 && s->queue[0] == 27) {
+          sa_cx_tui_consume(s, 1);
+          ev.kind = 1;
+          ev.code = 27;
+        }
+        break;
+      }
+#if SA_CX_TM_POSIX
+      {
+        fd_set rf;
+        struct timeval stv;
+        struct timeval *stvp = 0;
+        int src;
+        FD_ZERO(&rf);
+        FD_SET(0, &rf);
+        if (wait >= 0.0) {
+          stv.tv_sec = (long)wait;
+          stv.tv_usec = (long)((wait - (double)stv.tv_sec)
+                               * 1000000.0);
+          stvp = &stv;
+        }
+        src = select(1, &rf, 0, 0, stvp);
+        if (src < 0) {
+          memset(&ev, 0, sizeof ev);
+          rc = 6;
+          break;
+        }
+        if (src == 0) continue;
+        {
+          unsigned char buf[1024];
+          long got = read(0, buf, sizeof buf);
+          if (got < 0) {
+            memset(&ev, 0, sizeof ev);
+            rc = 6;
+            break;
+          }
+          if (got == 0) {
+            memset(&ev, 0, sizeof ev);
+            ev.kind = 4;
+            break;
+          }
+          sa_cx_tui_queue_push(s, buf, (uint64_t)got);
+          if (sa_cx_tui_parse(s, &ev)) break;
+        }
+      }
+#else
+      memset(&ev, 0, sizeof ev);
+      break;
+#endif
+    }
+  }
+  fields[0] = (uint32_t)ev.kind;
+  fields[1] = (uint32_t)ev.code;
+  fields[2] = (uint32_t)ev.x;
+  fields[3] = (uint32_t)ev.y;
+  fields[4] = (uint32_t)ev.mods;
+  fields[5] = (uint32_t)ev.button;
+  fields[6] = 0;
+  fields[7] = 0;
+  for (i = 0; i < 8; i++)
+    memcpy((unsigned char *)out + i * 4, &fields[i], 4);
+  return rc;
+}
 |};
+
   let emit_core (s : func_sig) =
     let n = List.length s.params in
     let p i = Printf.sprintf "sa_p%d" i in
@@ -39650,6 +41173,102 @@ static SA_UNUSED int32_t sa_cx_hc_sse_turn_free(void) {
           Some ([], "sa_cx_hc_sse_turn_free()")
       | "sa_http_client_sse_turn_free_all" when n >= 0 ->
           Some ([], "sa_cx_hc_sse_turn_free()")
+      | "sa_pty_spawn" when n >= 7 ->
+          Some ([], Printf.sprintf "sa_cx_pty_spawn(%s, %s, %s, %s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (int_p 3) (int_p 4) (int_p 5) (ptr_p 6))
+      | "sa_pty_read" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_pty_read(%s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3))
+      | "sa_pty_write" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_pty_write(%s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3))
+      | "sa_pty_poll" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_pty_poll(%s, %s, %s)"
+                (int_p 0) (int_p 1) (ptr_p 2))
+      | "sa_pty_resize" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_pty_resize(%s, %s, %s)"
+                (int_p 0) (int_p 1) (int_p 2))
+      | "sa_pty_winsize" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_pty_winsize(%s, %s, %s)"
+                (int_p 0) (ptr_p 1) (ptr_p 2))
+      | "sa_pty_pid" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_pty_pid(%s, %s)"
+                (int_p 0) (ptr_p 1))
+      | "sa_pty_kill" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_pty_kill(%s, %s)"
+                (int_p 0) (int_p 1))
+      | "sa_pty_try_wait" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_pty_try_wait(%s, %s, %s)"
+                (int_p 0) (ptr_p 1) (ptr_p 2))
+      | "sa_pty_close" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_pty_close(%s)"
+                (int_p 0))
+      | "sa_term_raw_enter" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_tm_raw_enter(%s, %s)"
+                (int_p 0) (ptr_p 1))
+      | "sa_term_raw_leave" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_tm_raw_leave(%s)"
+                (int_p 0))
+      | "sa_term_winsize" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_tm_winsize(%s, %s)"
+                (int_p 0) (ptr_p 1))
+      | "sa_term_epoll_create" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_tm_epoll_create(%s, %s)"
+                (int_p 0) (ptr_p 1))
+      | "sa_term_epoll_ctl" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_tm_epoll_ctl(%s, %s, %s, %s, %s)"
+                (int_p 0) (int_p 1) (int_p 2) (int_p 3) (int_p 4))
+      | "sa_term_epoll_wait" when n >= 5 ->
+          Some ([], Printf.sprintf "sa_cx_tm_epoll_wait(%s, %s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (int_p 3) (ptr_p 4))
+      | "sa_term_epoll_close" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_tm_epoll_close(%s)"
+                (int_p 0))
+      | "sa_std_tui_supported" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_tui_supported(%s)"
+                (ptr_p 0))
+      | "sa_std_tui_create" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_tui_create(%s, %s, %s)"
+                (int_p 0) (int_p 1) (ptr_p 2))
+      | "sa_std_tui_destroy" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_tui_destroy(%s)"
+                (int_p 0))
+      | "sa_std_tui_enter" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_tui_enter(%s)"
+                (int_p 0))
+      | "sa_std_tui_leave" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_tui_leave(%s)"
+                (int_p 0))
+      | "sa_std_tui_resize" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_tui_resize(%s, %s, %s)"
+                (int_p 0) (int_p 1) (int_p 2))
+      | "sa_std_tui_size" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_tui_size(%s, %s, %s)"
+                (int_p 0) (ptr_p 1) (ptr_p 2))
+      | "sa_std_tui_clear" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_tui_clear(%s)"
+                (int_p 0))
+      | "sa_std_tui_invalidate" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_tui_invalidate(%s)"
+                (int_p 0))
+      | "sa_std_tui_set_cell" when n >= 7 ->
+          Some ([], Printf.sprintf "sa_cx_tui_set_cell(%s, %s, %s, %s, %s, %s, %s)"
+                (int_p 0) (int_p 1) (int_p 2) (int_p 3) (int_p 4) (int_p 5) (int_p 6))
+      | "sa_std_tui_write_text" when n >= 9 ->
+          Some ([], Printf.sprintf "sa_cx_tui_write_text(%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (int_p 0) (int_p 1) (int_p 2) (ptr_p 3) (int_p 4) (int_p 5) (int_p 6) (int_p 7) (ptr_p 8))
+      | "sa_std_tui_render" when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_tui_render_arm(%s, %s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3))
+      | "sa_std_tui_flush" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_tui_flush(%s)"
+                (int_p 0))
+      | "sa_std_tui_feed" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_tui_feed(%s, %s, %s)"
+                (int_p 0) (ptr_p 1) (int_p 2))
+      | "sa_std_tui_poll_event" when n >= 3 ->
+          Some ([], Printf.sprintf "sa_cx_tui_poll_event(%s, %s, %s)"
+                (int_p 0) (int_p 1) (ptr_p 2))
       | _ when proc_ext_call <> None ->
           (match proc_ext_call with
            | Some call -> Some ([], call)
@@ -39781,7 +41400,8 @@ static SA_UNUSED int32_t sa_cx_hc_sse_turn_free(void) {
        else [])
     @ (if probe_present || regex_present || json_present || string_present
           || fs_present || proc_present || net_present
-          || http_server_present || http_client_present then
+          || http_server_present || http_client_present
+          || term_present then
          [ "sa_fs_next"; "sa_fs_alloc" ]
        else [])
     @ (if probe_present then
@@ -39909,7 +41529,7 @@ static SA_UNUSED int32_t sa_cx_hc_sse_turn_free(void) {
           || compress_present || cookie_present || crypto_present
           || string_present || env_present || js_present
      || task_present || http_server_present
-     || http_client_present then
+     || http_client_present || term_present then
          [ "sa_nh_next"; "sa_nh_alloc" ]
        else [])
     @ (if js_present then
@@ -40257,8 +41877,82 @@ static SA_UNUSED int32_t sa_cx_hc_sse_turn_free(void) {
            "sa_cx_hc_wss";
            "sa_cx_hc_wss_n" ]
        else [])
+    @ (if term_present then
+         [ "SA_CX_TM_HAVE_IOCTL";
+           "SA_CX_TM_HAVE_POLL";
+           "SA_CX_TM_HAVE_TERMIOS";
+           "SA_CX_TM_POSIX";
+           "sa_cx_pty_close";
+           "sa_cx_pty_ent";
+           "sa_cx_pty_find";
+           "sa_cx_pty_kill";
+           "sa_cx_pty_next";
+           "sa_cx_pty_pid";
+           "sa_cx_pty_poll";
+           "sa_cx_pty_read";
+           "sa_cx_pty_resize";
+           "sa_cx_pty_spawn";
+           "sa_cx_pty_try_wait";
+           "sa_cx_pty_winsize";
+           "sa_cx_pty_write";
+           "sa_cx_tm_env_dim";
+           "sa_cx_tm_ep";
+           "sa_cx_tm_ep_ent";
+           "sa_cx_tm_ep_find";
+           "sa_cx_tm_epoll_close";
+           "sa_cx_tm_epoll_create";
+           "sa_cx_tm_epoll_ctl";
+           "sa_cx_tm_epoll_wait";
+           "sa_cx_tm_eps";
+           "sa_cx_tm_eps_n";
+           "sa_cx_tm_fd_of";
+           "sa_cx_tm_i63";
+           "sa_cx_tm_ioctl_winsz";
+           "sa_cx_tm_raw";
+           "sa_cx_tm_raw_enter";
+           "sa_cx_tm_raw_leave";
+           "sa_cx_tm_sess";
+           "sa_cx_tm_sessions";
+           "sa_cx_tm_sessions_n";
+           "sa_cx_tm_winsize";
+           "sa_cx_tm_winsz";
+           "sa_cx_tui_buf";
+           "sa_cx_tui_buf_put";
+           "sa_cx_tui_buf_puts";
+           "sa_cx_tui_cell";
+           "sa_cx_tui_clear";
+           "sa_cx_tui_consume";
+           "sa_cx_tui_create";
+           "sa_cx_tui_destroy";
+           "sa_cx_tui_enter";
+           "sa_cx_tui_event";
+           "sa_cx_tui_feed";
+           "sa_cx_tui_fill";
+           "sa_cx_tui_find";
+           "sa_cx_tui_flush";
+           "sa_cx_tui_invalidate";
+           "sa_cx_tui_leave";
+           "sa_cx_tui_leave_sess";
+           "sa_cx_tui_now";
+           "sa_cx_tui_param";
+           "sa_cx_tui_parse";
+           "sa_cx_tui_poll_event";
+           "sa_cx_tui_queue_push";
+           "sa_cx_tui_render";
+           "sa_cx_tui_render_arm";
+           "sa_cx_tui_resize";
+           "sa_cx_tui_sess";
+           "sa_cx_tui_set_cell";
+           "sa_cx_tui_set_cell_in";
+           "sa_cx_tui_size";
+           "sa_cx_tui_supported";
+           "sa_cx_tui_utf8_decode";
+           "sa_cx_tui_write_all";
+           "sa_cx_tui_write_text" ]
+       else [])
     @ (if (fs_present || proc_present || net_present
-           || http_server_present || http_client_present)
+           || http_server_present || http_client_present
+           || term_present)
           && not io_time_present then
          [ "sa_cx_std_last_error"; "sa_cx_finish_std" ]
        else [])
