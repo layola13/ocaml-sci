@@ -791,6 +791,53 @@
      touching [sa_std_last_error]; sockets in the net
      supervisor, without python3 sends failing where the
      interpreter would succeed),
+     the http async/sse core
+     ([sa_http_client_req_send_async]/
+     [sa_http_client_async_poll]/
+     [sa_http_client_async_take_response]/
+     [sa_http_client_async_free] plus the v2 spellings
+     [sa_http_client_req_send_async_v2]/
+     [sa_http_client_async_poll_v2]/
+     [sa_http_client_async_take_response_v2]/
+     [sa_http_client_async_cancel_v2]/
+     [sa_http_client_async_free_v2] and
+     [sa_http_client_sse_post]/[sa_http_client_sse_read]/
+     [sa_http_client_sse_poll]/[sa_http_client_sse_status]/
+     [sa_http_client_sse_free]/[sa_http_client_sse_turn]/
+     [sa_http_client_sse_turn_ex]/
+     [sa_http_client_sse_turn_free]/
+     [sa_http_client_sse_turn_free_all]):
+     the interpreter's synchronous model (send_async
+     executes now, v1 through the retry wrapper and v2
+     once with an over-max body yielding no response, the
+     response handle allocated before the op handle, a
+     transport failure a done op with no response, v1
+     failures 2 with the out slot untouched and v2 zeroing
+     it first at 5, poll storing u8 ready 1 with the v2
+     timeout ignored, take handing the response over once
+     (v1 null out 2 keeping it, failed/taken/unknown 2;
+     v2 unknown 5, failed/taken 6), cancel_v2 0 for a
+     known op without changing it, free 2/5 unknown),
+     sse_post POSTing once with Authorization Bearer only
+     for a non-null key pointer before Content-Type and
+     Accept, null out/url 1 consuming no handle and every
+     other outcome allocating the handle at 0 with the
+     failure recorded (poll u8 2, status 0), sse_read
+     pieces from the buffered body, sse_turn(_ex) through
+     the retry wrapper (null slots 2 before zeroing, ex
+     pairs stored only when both pointers are non-null,
+     non-200 or transport failure 2) parsing the buffered
+     event stream (blank-line events, trimmed data: lines
+     joined, a [DONE] event discarded whole, a trailing
+     partial event processed, usage captured textually,
+     api_mode 0 Responses deltas/items and other modes
+     chat choices, content echoed to stdout with a final
+     newline, text/calls/usage/reasoning interned ptr/len
+     pairs, 1 when tool calls were collected),
+     turn_free/turn_free_all always 0, none touching
+     [sa_std_last_error]; sockets in the net supervisor,
+     without python3 sends failing where the interpreter
+     would succeed),
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -16137,6 +16184,477 @@ function __http_fetch_bytes(urlPtr, urlLen, buf, cap, outLen) {
     return 6;
   }
 }
+
+/* Http async/sse core (sa_http_client_req_send_async,
+   async_poll, async_take_response, async_free and the v2
+   spellings req_send_async_v2, async_poll_v2,
+   async_take_response_v2, async_cancel_v2, async_free_v2,
+   sa_http_client_sse_post, sse_read, sse_poll, sse_status,
+   sse_free, sse_turn, sse_turn_ex, sse_turn_free,
+   sse_turn_free_all), mirroring the interpreter's
+   synchronous model: send_async executes now (v1 through
+   the retry wrapper, v2 once with a body over the max
+   response bytes yielding no response) and the op is
+   immediately done, the response handle allocated before
+   the op handle on success and a transport failure
+   yielding a done op with no response, v1 failures 2 with
+   the out slot untouched (unknown request first, then a
+   null out, neither executing nor consuming a handle),
+   v2 zeroing the out slot first (null out and unknown
+   request 5), poll storing u8 ready 1 (v1 unknown or
+   null out 2 with the slot untouched, v2 zeroing the
+   ready byte first and unknown 5, the timeout argument
+   ignored), take_response handing the response over once
+   (v1 a null out 2 keeping the response in the op, a
+   failed or taken op and unknown 2 with the slot
+   untouched; v2 zeroing first, unknown 5, failed or
+   taken 6), cancel_v2 reporting 0 for a known op without
+   changing it (take after cancel still succeeds) and 5
+   unknown, free removing the op (2 v1 / 5 v2 unknown,
+   the response itself not freed); sse_post POSTing once
+   with Authorization Bearer (only when the key pointer
+   is non-null, an empty or negative-length key still
+   sending the header), Content-Type application/json and
+   Accept text/event-stream on the wire in that order, a
+   null out or url pointer 1 consuming no handle, every
+   other outcome (transport failure, bad url, any status)
+   allocating the sse handle and returning 0 with the
+   failure recorded, sse_read copying pieces from the
+   buffered body (unknown or null buffer/out 1, the out
+   length zeroed first, cap <= 0 storing 0 without
+   advancing, EOF storing 0), sse_poll storing u8 1, or
+   2 for a failed post (unknown or null out 1),
+   sse_status the status or 0 unknown/failed, sse_free
+   0/1; sse_turn(_ex) POSTing through the retry wrapper
+   (null out slots 2 before any zeroing, the four slots
+   zeroed next, the ex usage/reasoning pairs zeroed and
+   stored only when both pointers of a pair are non-null,
+   a null url 2 after zeroing, transport failure or a
+   non-200 status 2), then parsing the buffered SSE body:
+   events split on blank lines (LF or CRLF), data: lines
+   trimmed and joined, an event carrying [DONE] discarded
+   whole and ending the stream, a trailing partial event
+   still processed, usage captured textually from every
+   payload before JSON parsing, api_mode 0 the Responses
+   delta/item/arguments/completed events and any other
+   mode the chat choices delta (content echoed to stdout
+   as it arrives, reasoning/reasoning_content collected,
+   tool_calls by index with a non-integer index reading
+   as 0), a final newline echoed on success, text and
+   the escaped calls JSON (and usage/reasoning for _ex)
+   stored as interned ptr/len pairs, returning 1 when
+   tool calls were collected and 0 otherwise;
+   turn_free/turn_free_all always 0.  None of the family
+   touches sa_std_last_error; sockets live in the net
+   supervisor, without python3 sends fail where the
+   interpreter would succeed. */
+const __http_async_ops = new Map();
+const __http_sse = new Map();
+function __http_req_send_async(h, out) {
+  const req = __http_reqs.get(Math.trunc(h));
+  if (!req) return 2;
+  if (Math.trunc(out) === 0) return 2;
+  let result = null;
+  try {
+    const resp = __http_do(req);
+    const rh = __next_handle++;
+    __http_resps.set(rh, resp);
+    result = rh;
+  } catch (e) { result = null; }
+  const op = __next_handle++;
+  __http_async_ops.set(op, result);
+  __http_store_out(out, op);
+  return 0;
+}
+function __http_async_poll(h, out) {
+  out = Math.trunc(out);
+  if (out === 0 || !__http_async_ops.has(Math.trunc(h))) return 2;
+  __store(out, "u8", 1);
+  return 0;
+}
+function __http_async_take(h, out) {
+  h = Math.trunc(h);
+  const result = __http_async_ops.get(h);
+  if (result === undefined || result === null) return 2;
+  if (Math.trunc(out) === 0) return 2;
+  __http_async_ops.set(h, null);
+  __http_store_out(out, result);
+  return 0;
+}
+function __http_async_free(h) {
+  return __http_async_ops.delete(Math.trunc(h)) ? 0 : 2;
+}
+function __http_req_send_async_v2(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u64", 0);
+  const req = __http_reqs.get(Math.trunc(h));
+  if (!req) return 5;
+  let result = null;
+  try {
+    const resp = __http_do_once(req);
+    if (resp.body.length <= req.max) {
+      const rh = __next_handle++;
+      __http_resps.set(rh, resp);
+      result = rh;
+    }
+  } catch (e) { result = null; }
+  const op = __next_handle++;
+  __http_async_ops.set(op, result);
+  __store(out, "u64", op);
+  return 0;
+}
+function __http_async_poll_v2(h, timeoutMs, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u8", 0);
+  if (!__http_async_ops.has(Math.trunc(h))) return 5;
+  __store(out, "u8", 1);
+  return 0;
+}
+function __http_async_take_v2(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u64", 0);
+  h = Math.trunc(h);
+  if (!__http_async_ops.has(h)) return 5;
+  const result = __http_async_ops.get(h);
+  if (result === null) return 6;
+  __http_async_ops.set(h, null);
+  __store(out, "u64", result);
+  return 0;
+}
+function __http_async_cancel_v2(h) {
+  return __http_async_ops.has(Math.trunc(h)) ? 0 : 5;
+}
+function __http_async_free_v2(h) {
+  return __http_async_ops.delete(Math.trunc(h)) ? 0 : 5;
+}
+function __http_sse_req(urlPtr, urlLen, bodyPtr, bodyLen, keyPtr, keyLen) {
+  const url = __http_bytes(urlPtr, urlLen);
+  bodyLen = Math.trunc(bodyLen);
+  const body = (bodyLen === 0 || Math.trunc(bodyPtr) === 0)
+    ? new Uint8Array(0) : __http_bytes(bodyPtr, bodyLen);
+  const headers = [
+    [__encoder.encode("Accept"), __encoder.encode("text/event-stream")],
+    [__encoder.encode("Content-Type"),
+     __encoder.encode("application/json")]
+  ];
+  if (Math.trunc(keyPtr) !== 0) {
+    const key = __http_bytes(keyPtr, keyLen);
+    const auth = new Uint8Array(7 + key.length);
+    auth.set(__encoder.encode("Bearer "), 0);
+    auth.set(key, 7);
+    headers.push([__encoder.encode("Authorization"), auth]);
+  }
+  return { method: 2, url: url, headers: headers, body: body,
+           proxy: null, max: 16 * 1024 * 1024, timeout: 0 };
+}
+function __http_sse_post(urlPtr, urlLen, bodyPtr, bodyLen,
+                         keyPtr, keyLen, out) {
+  if (Math.trunc(out) === 0 || Math.trunc(urlPtr) === 0) return 1;
+  const req = __http_sse_req(urlPtr, urlLen, bodyPtr, bodyLen,
+                             keyPtr, keyLen);
+  let status = 0;
+  let respBody = new Uint8Array(0);
+  let failed = false;
+  try {
+    const resp = __http_do_once(req);
+    status = resp.status;
+    respBody = resp.body;
+  } catch (e) { failed = true; }
+  const h = __next_handle++;
+  __http_sse.set(h, { status: status, body: respBody, pos: 0,
+                      failed: failed });
+  __http_store_out(out, h);
+  return 0;
+}
+function __http_sse_read(h, buf, cap, outLen) {
+  const entry = __http_sse.get(Math.trunc(h));
+  if (!entry) return 1;
+  if (Math.trunc(buf) === 0 || Math.trunc(outLen) === 0) return 1;
+  __store(Math.trunc(outLen), "u64", 0);
+  cap = Math.trunc(cap);
+  if (cap <= 0) return 0;
+  const avail = Math.max(0, entry.body.length - entry.pos);
+  const n = Math.min(cap, avail);
+  if (n > 0) {
+    __mem.set(entry.body.subarray(entry.pos, entry.pos + n),
+              Math.trunc(buf));
+    entry.pos += n;
+  }
+  __store(Math.trunc(outLen), "u64", n);
+  return 0;
+}
+function __http_sse_poll(h, out) {
+  const entry = __http_sse.get(Math.trunc(h));
+  if (!entry) return 1;
+  if (Math.trunc(out) === 0) return 1;
+  __store(Math.trunc(out), "u8", entry.failed ? 2 : 1);
+  return 0;
+}
+function __http_sse_status(h) {
+  const entry = __http_sse.get(Math.trunc(h));
+  return entry ? entry.status : 0;
+}
+function __http_sse_free(h) {
+  return __http_sse.delete(Math.trunc(h)) ? 0 : 1;
+}
+function __http_stdout_bytes(bytes) {
+  const fs = __node_fs();
+  if (fs) {
+    try { fs.writeSync(1, Buffer.from(bytes)); return; }
+    catch (e) { /* fall through */ }
+  }
+  if (typeof process !== "undefined" && process.stdout)
+    process.stdout.write(Buffer.from(bytes));
+}
+function __http_sse_turn(ex, urlPtr, urlLen, bodyPtr, bodyLen,
+                         keyPtr, keyLen, apiMode,
+                         textPtr, textLen, callsPtr, callsLen,
+                         usagePtr, usageLen, reasonPtr, reasonLen) {
+  if (Math.trunc(textPtr) === 0 || Math.trunc(textLen) === 0
+      || Math.trunc(callsPtr) === 0 || Math.trunc(callsLen) === 0)
+    return 2;
+  __store(Math.trunc(textPtr), "u64", 0);
+  __store(Math.trunc(textLen), "u64", 0);
+  __store(Math.trunc(callsPtr), "u64", 0);
+  __store(Math.trunc(callsLen), "u64", 0);
+  const usagePair = ex && Math.trunc(usagePtr) !== 0
+    && Math.trunc(usageLen) !== 0;
+  const reasonPair = ex && Math.trunc(reasonPtr) !== 0
+    && Math.trunc(reasonLen) !== 0;
+  if (usagePair) {
+    __store(Math.trunc(usagePtr), "u64", 0);
+    __store(Math.trunc(usageLen), "u64", 0);
+  }
+  if (reasonPair) {
+    __store(Math.trunc(reasonPtr), "u64", 0);
+    __store(Math.trunc(reasonLen), "u64", 0);
+  }
+  if (Math.trunc(urlPtr) === 0) return 2;
+  const req = __http_sse_req(urlPtr, urlLen, bodyPtr, bodyLen,
+                             keyPtr, keyLen);
+  let resp;
+  try {
+    resp = __http_do(req);
+  } catch (e) { return 2; }
+  if (resp.status !== 200) return 2;
+  let text = "";
+  let reasoning = "";
+  let usage = "";
+  const calls = [];
+  let active = [];
+  let streamDone = false;
+  function jget(obj, key) {
+    if (!obj || obj.k !== 7) return null;
+    return __jfind(obj, __encoder.encode(key));
+  }
+  function jstr(v) {
+    return (v && v.k === 5) ? __http_latin1(v.s) : null;
+  }
+  function findActive(key) {
+    for (const entry of active) if (entry.key === key) return entry;
+    return null;
+  }
+  function finalizeKey(key) {
+    const entry = findActive(key);
+    if (!entry) return;
+    active = active.filter(function (e) { return e !== entry; });
+    if (entry.nm !== "") calls.push([entry.cid, entry.nm, entry.args]);
+  }
+  function captureUsage(payload) {
+    const key = "\"usage\"";
+    const n = payload.length;
+    function search(i) {
+      if (i + key.length > n) return;
+      if (payload.substring(i, i + key.length) === key) {
+        let j = i + key.length;
+        while (j < n && (payload[j] === " " || payload[j] === "\t")) j++;
+        if (j < n && payload[j] === ":") {
+          j++;
+          while (j < n && (payload[j] === " " || payload[j] === "\t")) j++;
+          if (j < n && payload[j] === "{") {
+            let depth = 0;
+            let inStr = false;
+            let esc = false;
+            let k = j;
+            let found = false;
+            while (k < n && !found) {
+              const c = payload[k];
+              if (inStr) {
+                if (esc) esc = false;
+                else if (c === "\\") esc = true;
+                else if (c === "\"") inStr = false;
+              } else if (c === "\"") inStr = true;
+              else if (c === "{") depth++;
+              else if (c === "}") {
+                depth--;
+                if (depth === 0) {
+                  usage = payload.substring(j, k + 1);
+                  found = true;
+                }
+              }
+              k++;
+            }
+          } else search(i + key.length);
+        } else search(i + key.length);
+      } else search(i + 1);
+    }
+    search(0);
+  }
+  function handleEvent(payload) {
+    captureUsage(payload);
+    const root = __jparse_doc(__http_latin1_bytes(payload));
+    if (root === null) return;
+    if (Math.trunc(apiMode) === 0) {
+      const type = jstr(jget(root, "type"));
+      if (type === "response.output_text.delta") {
+        const ds = jstr(jget(root, "delta"));
+        if (ds !== null) {
+          __http_stdout_bytes(__http_latin1_bytes(ds));
+          text += ds;
+        }
+      } else if (type === "response.reasoning_summary_text.delta"
+                 || type === "response.reasoning_text.delta") {
+        const ds = jstr(jget(root, "delta"));
+        if (ds !== null) reasoning += ds;
+      } else if (type === "response.output_item.added") {
+        const item = jget(root, "item");
+        if (item && jstr(jget(item, "type")) === "function_call") {
+          const cid = jstr(jget(item, "call_id")) || "";
+          const nm = jstr(jget(item, "name")) || "";
+          finalizeKey(cid);
+          active.push({ key: cid, cid: cid, nm: nm, args: "" });
+        }
+      } else if (type === "response.function_call_arguments.delta") {
+        const itemId = jstr(jget(root, "item_id"));
+        let target = itemId !== null ? findActive(itemId) : null;
+        if (!target && active.length > 0)
+          target = active[active.length - 1];
+        const ds = jstr(jget(root, "delta"));
+        if (target && ds !== null) target.args += ds;
+      } else if (type === "response.completed") {
+        streamDone = true;
+      }
+    } else {
+      const carr = jget(root, "choices");
+      if (carr && carr.k === 6 && carr.a.length > 0) {
+        const delta = jget(carr.a[0], "delta");
+        if (delta) {
+          const cs = jstr(jget(delta, "content"));
+          if (cs !== null) {
+            __http_stdout_bytes(__http_latin1_bytes(cs));
+            text += cs;
+          }
+          const rs = jstr(jget(delta, "reasoning"));
+          if (rs !== null) reasoning += rs;
+          const rcs = jstr(jget(delta, "reasoning_content"));
+          if (rcs !== null) reasoning += rcs;
+          const tcarr = jget(delta, "tool_calls");
+          if (tcarr && tcarr.k === 6) {
+            for (const tc of tcarr.a) {
+              const idxVal = jget(tc, "index");
+              const idx = (idxVal && idxVal.k === 2)
+                ? idxVal.i.toString() : "0";
+              const ids = jstr(jget(tc, "id"));
+              if (ids !== null) {
+                finalizeKey(idx);
+                const func = jget(tc, "function");
+                const nm = func ? (jstr(jget(func, "name")) || "") : "";
+                const ag = func
+                  ? (jstr(jget(func, "arguments")) || "") : "";
+                active.push({ key: idx, cid: ids, nm: nm, args: ag });
+              } else {
+                const entry = findActive(idx);
+                const func = jget(tc, "function");
+                if (entry && func) {
+                  const ds = jstr(jget(func, "arguments"));
+                  if (ds !== null) entry.args += ds;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  function processEvent(ev) {
+    const parts = [];
+    let isDone = false;
+    for (const line of ev.split("\n")) {
+      const trimmed = __http_trim(line);
+      if (trimmed.startsWith("data:")) {
+        const d = __http_trim(trimmed.substring(5));
+        if (d === "[DONE]") isDone = true;
+        else parts.push(d);
+      }
+    }
+    if (isDone) streamDone = true;
+    else if (parts.length > 0) handleEvent(parts.join("\n"));
+  }
+  let rest = __http_latin1(resp.body);
+  while (!streamDone) {
+    let delimPos = -1;
+    let delimLen = 0;
+    for (let i = 0; i + 1 < rest.length; i++) {
+      if (rest[i] === "\n" && rest[i + 1] === "\n") {
+        delimPos = i; delimLen = 2; break;
+      }
+      if (i + 3 < rest.length && rest[i] === "\r" && rest[i + 1] === "\n"
+          && rest[i + 2] === "\r" && rest[i + 3] === "\n") {
+        delimPos = i; delimLen = 4; break;
+      }
+    }
+    if (delimPos < 0) {
+      if (rest !== "") processEvent(rest);
+      break;
+    }
+    processEvent(rest.substring(0, delimPos));
+    rest = rest.substring(delimPos + delimLen);
+  }
+  for (const entry of active)
+    if (entry.nm !== "") calls.push([entry.cid, entry.nm, entry.args]);
+  __http_stdout_bytes(new Uint8Array([10]));
+  function escape(s) {
+    let out = "";
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === "\"") out += "\\\"";
+      else if (c === "\\") out += "\\\\";
+      else if (c === "\n") out += "\\n";
+      else if (c === "\r") out += "\\r";
+      else if (c === "\t") out += "\\t";
+      else out += c;
+    }
+    return out;
+  }
+  const callsJson = "[" + calls.map(function (call) {
+    return "{\"call_id\":\"" + escape(call[0])
+      + "\",\"name\":\"" + escape(call[1])
+      + "\",\"args\":\"" + escape(call[2]) + "\"}";
+  }).join(",") + "]";
+  __store(Math.trunc(textPtr), "ptr",
+          __intern(__http_latin1_bytes(text)));
+  __store(Math.trunc(textLen), "u64", text.length);
+  __store(Math.trunc(callsPtr), "ptr",
+          __intern(__http_latin1_bytes(callsJson)));
+  __store(Math.trunc(callsLen), "u64", callsJson.length);
+  if (usagePair) {
+    __store(Math.trunc(usagePtr), "ptr",
+            __intern(__http_latin1_bytes(usage)));
+    __store(Math.trunc(usageLen), "u64", usage.length);
+  }
+  if (reasonPair) {
+    __store(Math.trunc(reasonPtr), "ptr",
+            __intern(__http_latin1_bytes(reasoning)));
+    __store(Math.trunc(reasonLen), "u64", reasoning.length);
+  }
+  return calls.length > 0 ? 1 : 0;
+}
+function __http_sse_turn_free() {
+  return 0;
+}
 |js}
 
 type ctx = {
@@ -19288,6 +19806,73 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__http_fetch_bytes(%s, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_client_req_send_async" ->
+           assign
+             (Printf.sprintf "__http_req_send_async(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_http_client_async_poll" ->
+           assign
+             (Printf.sprintf "__http_async_poll(%s, %s)" (arg 0) (arg 1))
+       | "sa_http_client_async_take_response" ->
+           assign
+             (Printf.sprintf "__http_async_take(%s, %s)" (arg 0) (arg 1))
+       | "sa_http_client_async_free" ->
+           assign
+             (Printf.sprintf "__http_async_free(%s)" (arg 0))
+       | "sa_http_client_req_send_async_v2" ->
+           assign
+             (Printf.sprintf "__http_req_send_async_v2(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_http_client_async_poll_v2" ->
+           assign
+             (Printf.sprintf "__http_async_poll_v2(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_client_async_take_response_v2" ->
+           assign
+             (Printf.sprintf "__http_async_take_v2(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_http_client_async_cancel_v2" ->
+           assign
+             (Printf.sprintf "__http_async_cancel_v2(%s)" (arg 0))
+       | "sa_http_client_async_free_v2" ->
+           assign
+             (Printf.sprintf "__http_async_free_v2(%s)" (arg 0))
+       | "sa_http_client_sse_post" ->
+           assign
+             (Printf.sprintf
+                "__http_sse_post(%s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_http_client_sse_read" ->
+           assign
+             (Printf.sprintf "__http_sse_read(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_http_client_sse_poll" ->
+           assign
+             (Printf.sprintf "__http_sse_poll(%s, %s)" (arg 0) (arg 1))
+       | "sa_http_client_sse_status" ->
+           assign
+             (Printf.sprintf "__http_sse_status(%s)" (arg 0))
+       | "sa_http_client_sse_free" ->
+           assign
+             (Printf.sprintf "__http_sse_free(%s)" (arg 0))
+       | "sa_http_client_sse_turn" ->
+           assign
+             (Printf.sprintf
+                "__http_sse_turn(false, %s, %s, %s, %s, %s, %s, %s, \
+                 %s, %s, %s, %s, 0, 0, 0, 0)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7) (arg 8) (arg 9) (arg 10))
+       | "sa_http_client_sse_turn_ex" ->
+           assign
+             (Printf.sprintf
+                "__http_sse_turn(true, %s, %s, %s, %s, %s, %s, %s, \
+                 %s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7) (arg 8) (arg 9) (arg 10) (arg 11) (arg 12)
+                (arg 13) (arg 14))
+       | "sa_http_client_sse_turn_free"
+       | "sa_http_client_sse_turn_free_all" ->
+           assign "__http_sse_turn_free()"
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -19335,6 +19920,7 @@ let call_js ctx dst func args =
                     sa_http_client_req_add_*/sa_http_client_req_set_*/\
                     sa_http_client_req_send*/sa_http_client_resp_*/\
                     sa_http_client_body_reader_free/sa_http_fetch_bytes/\
+                    sa_http_client_async_*/sa_http_client_sse_*/\
                     sa_http_client_free/sa_http_client_req_free, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
