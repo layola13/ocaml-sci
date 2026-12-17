@@ -27622,6 +27622,627 @@ L_N:\n\
          report "js diff fs4" false ("runtime: " ^ msg)
      | Interp.Panic_exn (c, m) ->
          report "js diff fs4" false (Printf.sprintf "panic %d %s" c m));
+    (* fs differential step 5: set_permissions/set_times_ms/
+       hard_link/symlink/chown/lchown/fchown/mkfifo/chroot
+       ownership surface.  Host seeds ROOT/f.txt + ROOT/dir1 and
+       re-seeds between interp and node.  Covers kernel mode
+       masking (0o100777 -> 0o777, -1 -> 0o7777), set_times_ms
+       whole/fractional/negative ms verified via metadata
+       accessed/modified (negative whole seconds land pre-epoch,
+       not "now"; negative fractional seconds are EINVAL 1 and
+       leave times unchanged, mirroring OCaml utimes),
+       hard_link nlink/read-back/EEXIST 6/missing 3/dir EPERM 4,
+       symlink read-through and dangling-link follow semantics
+       (set_permissions/set_times_ms/lchown on a dangling link
+       are 3: the interpreter maps lchown to Unix.chown, which
+       follows), chown/fchown to the file's own uid/gid (shape
+       only) plus has_uid/has_gid clear and bad-handle 2,
+       mkfifo is_fifo/mode 0o700/EEXIST 6/missing-parent 3/
+       file-mid-path 6, chroot error paths only (missing 3,
+       file 6; never a real chroot), 79 checks. *)
+    (try
+       let root = Filename.concat dir "fs5" in
+       let f = Filename.concat root "f.txt" in
+       let hard = Filename.concat root "hard.txt" in
+       let hard2 = Filename.concat root "hard2.txt" in
+       let hard3 = Filename.concat root "hard3.txt" in
+       let sym = Filename.concat root "sym.txt" in
+       let dang = Filename.concat root "dang.txt" in
+       let miss = Filename.concat root "missing_xyz" in
+       let fifo = Filename.concat root "fifo" in
+       let nodirfifo = Filename.concat root "nope/fifo" in
+       let filesub = Filename.concat f "sub" in
+       let dir1 = Filename.concat root "dir1" in
+       let cleanup_fs5 () =
+         let rec rm p =
+           match (try Some (Unix.lstat p) with _ -> None) with
+           | None -> ()
+           | Some st when st.Unix.st_kind = Unix.S_DIR ->
+               Array.iter
+                 (fun n -> if n <> "." && n <> ".."
+                     then rm (Filename.concat p n))
+                 (try Sys.readdir p with _ -> [||]);
+               (try Unix.rmdir p with _ -> ())
+           | Some _ -> (try Sys.remove p with _ -> ())
+         in
+         rm root
+       in
+       let setup_fs5 () =
+         cleanup_fs5 ();
+         Unix.mkdir root 0o755;
+         Unix.mkdir dir1 0o755;
+         let oc = open_out_bin f in
+         output_string oc "hello";
+         close_out oc
+       in
+       let fs5_src =
+         Printf.sprintf
+           "@extern sa_fs_set_permissions(&path: ptr, path_len: u64, mode: i64) -> i32\n\
+@extern sa_fs_set_times_ms(&path: ptr, path_len: u64, accessed_ms: i64, modified_ms: i64) -> i32\n\
+@extern sa_fs_hard_link(&from: ptr, from_len: u64, &to: ptr, to_len: u64) -> i32\n\
+@extern sa_fs_symlink(&target: ptr, target_len: u64, &link: ptr, link_len: u64) -> i32\n\
+@extern sa_fs_chown(&path: ptr, path_len: u64, uid: i64, gid: i64, has_uid: i32, has_gid: i32) -> i32\n\
+@extern sa_fs_lchown(&path: ptr, path_len: u64, uid: i64, gid: i64, has_uid: i32, has_gid: i32) -> i32\n\
+@extern sa_fs_fchown(file: u64, uid: i64, gid: i64, has_uid: i32, has_gid: i32) -> i32\n\
+@extern sa_fs_mkfifo(&path: ptr, path_len: u64, mode: i64) -> i32\n\
+@extern sa_fs_chroot(&path: ptr, path_len: u64) -> i32\n\
+@extern sa_fs_file_open(&path: ptr, path_len: u64, flags: u32) -> i64\n\
+@extern sa_fs_file_close(file: u64) -> i32\n\
+@extern sa_fs_remove_file(&path: ptr, path_len: u64) -> i32\n\
+@extern sa_fs_read_file(&path: ptr, path_len: u64, max_bytes: i64) -> u64!\n\
+@extern sa_fs_read_buffer_data(buffer: u64) -> &ptr\n\
+@extern sa_fs_read_buffer_len(buffer: u64) -> u64\n\
+@extern sa_fs_read_buffer_free(^buffer: u64) -> i32\n\
+@extern sa_fs_metadata(&path: ptr, path_len: u64) -> u64!\n\
+@extern sa_fs_metadata_mode(m: u64) -> i64\n\
+@extern sa_fs_metadata_uid(m: u64) -> i64\n\
+@extern sa_fs_metadata_gid(m: u64) -> i64\n\
+@extern sa_fs_metadata_nlink(m: u64) -> i64\n\
+@extern sa_fs_metadata_is_fifo(m: u64) -> i64\n\
+@extern sa_fs_metadata_is_symlink(m: u64) -> i64\n\
+@extern sa_fs_metadata_accessed_ms(m: u64) -> i64\n\
+@extern sa_fs_metadata_modified_ms(m: u64) -> i64\n\
+@extern sa_fs_metadata_free(^m: u64) -> i32\n\
+@const F = utf8:\"%s\"\n\
+@const HARD = utf8:\"%s\"\n\
+@const HARD2 = utf8:\"%s\"\n\
+@const HARD3 = utf8:\"%s\"\n\
+@const SYM = utf8:\"%s\"\n\
+@const DANG = utf8:\"%s\"\n\
+@const MISS = utf8:\"%s\"\n\
+@const FIFO = utf8:\"%s\"\n\
+@const NODIRFIFO = utf8:\"%s\"\n\
+@const FILESUB = utf8:\"%s\"\n\
+@const DIR1 = utf8:\"%s\"\n\
+@const REL = utf8:\"f.txt\"\n\
+@const RELMISS = utf8:\"nope_xyz\"\n\
+@const NL = utf8:\"\\n\"\n\
+@chk(v: i64, want: i64) -> i64:\n\
+L_E:\n\
+    ok = eq v, want\n\
+    !v\n\
+    !want\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@chkr(v: i64, lo: i64, hi: i64) -> i64:\n\
+L_E:\n\
+    a = sge v, lo\n\
+    b = sle v, hi\n\
+    ok = and a, b\n\
+    !v\n\
+    !lo\n\
+    !hi\n\
+    !a\n\
+    !b\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@main() -> i32!:\n\
+L_E:\n\
+    cnt = 0 as i64\n\
+    v = call @sa_fs_set_permissions(&F, %d, 416)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&F, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_mode(m)\n\
+    c = call @chk(v, 416)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_set_permissions(&F, %d, 33279)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&F, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_mode(m)\n\
+    c = call @chk(v, 511)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_set_permissions(&F, %d, -1)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&F, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_mode(m)\n\
+    c = call @chk(v, 4095)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_set_permissions(&F, %d, 420)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_set_permissions(&MISS, %d, 420)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_set_times_ms(&F, %d, 1700000000000, 1600000000000)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&F, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_accessed_ms(m)\n\
+    c = call @chk(v, 1700000000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_modified_ms(m)\n\
+    c = call @chk(v, 1600000000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_set_times_ms(&F, %d, 1700000000123, 1600000000456)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&F, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_accessed_ms(m)\n\
+    c = call @chkr(v, 1700000000122, 1700000000123)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_modified_ms(m)\n\
+    c = call @chkr(v, 1600000000455, 1600000000456)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_set_times_ms(&F, %d, -1000000, -2000000)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&F, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_accessed_ms(m)\n\
+    c = call @chk(v, -1000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_modified_ms(m)\n\
+    c = call @chk(v, -2000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_set_times_ms(&F, %d, -1000500, -2000250)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&F, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_accessed_ms(m)\n\
+    c = call @chk(v, -1000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_modified_ms(m)\n\
+    c = call @chk(v, -2000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_set_times_ms(&MISS, %d, 0, 0)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_hard_link(&F, %d, &HARD, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&HARD, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_nlink(m)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&F, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_nlink(m)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&HARD, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 5)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_hard_link(&F, %d, &HARD, %d)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_hard_link(&MISS, %d, &HARD2, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_hard_link(&DIR1, %d, &HARD3, %d)\n\
+    c = call @chk(v, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_symlink(&REL, 5, &SYM, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&SYM, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_is_symlink(m)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&SYM, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 5)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_symlink(&REL, 5, &SYM, %d)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_symlink(&RELMISS, 8, &DANG, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&DANG, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_is_symlink(m)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_set_permissions(&DANG, %d, 420)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_set_times_ms(&DANG, %d, 0, 0)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&F, %d)\n\
+    m = ? t\n\
+    uid = call @sa_fs_metadata_uid(m)\n\
+    gid = call @sa_fs_metadata_gid(m)\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    c = call @chkr(uid, 0, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    c = call @chkr(gid, 0, 4294967295)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    v = call @sa_fs_chown(&F, %d, uid, gid, 1, 1)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&F, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_uid(m)\n\
+    c = call @chk(v, uid)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_gid(m)\n\
+    c = call @chk(v, gid)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_chown(&F, %d, 0, 0, 0, 0)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_chown(&MISS, %d, uid, gid, 1, 1)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_lchown(&SYM, %d, uid, gid, 1, 1)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_lchown(&DANG, %d, uid, gid, 1, 1)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    fh = call @sa_fs_file_open(&F, %d, 1)\n\
+    c = call @chkr(fh, 1000000, 2000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    v = call @sa_fs_fchown(fh, uid, gid, 1, 1)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_fchown(fh, 0, 0, 0, 0)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_file_close(fh)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fh\n\
+    v = call @sa_fs_fchown(999999, uid, gid, 1, 1)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !uid\n\
+    !gid\n\
+    v = call @sa_fs_mkfifo(&FIFO, %d, 448)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&FIFO, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_is_fifo(m)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_mode(m)\n\
+    c = call @chk(v, 448)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_mkfifo(&FIFO, %d, 448)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_mkfifo(&NODIRFIFO, %d, 448)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_mkfifo(&FILESUB, %d, 448)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_chroot(&MISS, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_chroot(&F, %d)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_chroot(&FILESUB, %d)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_file(&FIFO, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_remove_file(&HARD, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_metadata(&F, %d)\n\
+    m = ? t\n\
+    v = call @sa_fs_metadata_nlink(m)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    ok = eq cnt, 79\n\
+    !cnt\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+L_N:\n\
+    !ok\n\
+    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    return 1\n\
+           "
+           f hard hard2 hard3 sym dang miss fifo nodirfifo filesub dir1 (String.length f)
+           (String.length f) (String.length f) (String.length f) (String.length f)
+           (String.length f) (String.length f) (String.length miss) (String.length f)
+           (String.length f) (String.length f) (String.length f) (String.length f)
+           (String.length f) (String.length f) (String.length f) (String.length miss)
+           (String.length f) (String.length hard) (String.length hard) (String.length f)
+           (String.length hard) (String.length f) (String.length hard) (String.length miss)
+           (String.length hard2) (String.length dir1) (String.length hard3) (String.length sym)
+           (String.length sym) (String.length sym) (String.length sym) (String.length dang)
+           (String.length dang) (String.length dang) (String.length dang) (String.length f)
+           (String.length f) (String.length f) (String.length f) (String.length miss)
+           (String.length sym) (String.length dang) (String.length f) (String.length fifo)
+           (String.length fifo) (String.length fifo) (String.length nodirfifo)
+           (String.length filesub) (String.length miss) (String.length f) (String.length filesub)
+           (String.length fifo) (String.length hard) (String.length f)
+       in
+       let fs5_src = prog fs5_src in
+       let run_interp () =
+         let m = Compile.load_source ~filename:"<test>" fs5_src in
+         ignore (Compile.verify m);
+         let out = Buffer.create 256 in
+         let code =
+           Interp.run_module m ~argv:[] ~gas_limit:None
+             ~stdout:(Buffer.add_string out) ~stderr:(fun _ -> ())
+         in
+         (code, Buffer.contents out)
+       in
+       setup_fs5 ();
+       let (icode, iout) = run_interp () in
+       setup_fs5 ();
+       let (ncode, nout) = run_node "fs5" fs5_src `Esm in
+       cleanup_fs5 ();
+       report "js diff fs5"
+         (icode = ncode && iout = nout && icode = 0)
+         (Printf.sprintf "interp=(%d,[%s]) node=(%d,[%s])"
+            icode iout ncode nout)
+     with
+     | Trap.Trap_exn r ->
+         report "js diff fs5" false ("trap " ^ Trap.name r.Trap.trap)
+     | Emit_js.Emit_error msg ->
+         report "js diff fs5" false ("emit: " ^ msg)
+     | Interp.Runtime_error msg ->
+         report "js diff fs5" false ("runtime: " ^ msg)
+     | Interp.Panic_exn (c, m) ->
+         report "js diff fs5" false (Printf.sprintf "panic %d %s" c m));
     (* handle-1 write goes to stdout, mirroring the interpreter *)
     (try
        let src =

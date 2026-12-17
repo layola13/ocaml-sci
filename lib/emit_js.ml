@@ -74,7 +74,21 @@
      [fs_mkdir_p], create_dir is single-level, remove_path/
      remove_dir_all recurse on lstat so symlinks are unlinked not
      followed, copy_file reads the whole source then
-     create/truncates the target 0o666),
+     create/truncates the target 0o666), the
+     [sa_fs_set_permissions]/[sa_fs_set_times_ms]/
+     [sa_fs_hard_link]/[sa_fs_symlink]/[sa_fs_chown]/
+     [sa_fs_lchown]/[sa_fs_fchown]/[sa_fs_mkfifo]/[sa_fs_chroot]
+     ownership surface (mode masked to 0o7777 as the kernel does,
+     chown and lchown both follow symlinks exactly as the
+     interpreter's [Unix.chown] mapping, has_uid/has_gid clear to
+     -1, negative set_times_ms goes through touch(1) because libuv
+     reads negative times as "now" while the interpreter passes
+     them to utimes(2) (negative fractional seconds are EINVAL 1
+     there, after path lookup), mkfifo goes through mkfifo(1) with the
+     umask applied because node has no mkfifoSync, chroot mirrors
+     the interpreter's error paths -- ENOENT 3, ENOTDIR 6, EPERM 4
+     for non-root -- and throws loudly on the success path node
+     cannot perform),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -1237,6 +1251,18 @@ function __node_fs() {
   } catch (e) { __fs = null; }
   return __fs;
 }
+let __cp = undefined;
+function __node_cp() {
+  if (__cp !== undefined) return __cp;
+  __cp = null;
+  try {
+    if (typeof process !== "undefined" && process.getBuiltinModule)
+      __cp = process.getBuiltinModule("node:child_process");
+    else if (typeof require !== "undefined")
+      __cp = require("node:child_process");
+  } catch (e) { __cp = null; }
+  return __cp;
+}
 function __io_stream_write(h, bytes) {
   if (typeof process !== "undefined" && process.stdout) {
     (h === 3 ? process.stderr : process.stdout).write(bytes);
@@ -1905,6 +1931,147 @@ function __fs_copy_file(fromPtr, fromLen, toPtr, toLen) {
     } catch (e) { return 6; }
     finally { try { fs.closeSync(ofd); } catch (e) {} }
   } catch (e) { return __fs_err(e); }
+}
+function __fs_set_permissions(ptr, len, mode) {
+  try {
+    __fs_need().chmodSync(__fs_path_buf(ptr, len),
+      Math.trunc(mode) & 0o7777);
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __fs_set_times_ms(ptr, len, accessedMs, modifiedMs) {
+  const fs = __fs_need();
+  const p = __fs_path_buf(ptr, len);
+  accessedMs = Math.trunc(accessedMs);
+  modifiedMs = Math.trunc(modifiedMs);
+  if (accessedMs >= 0 && modifiedMs >= 0) {
+    try {
+      fs.utimesSync(p, accessedMs / 1000, modifiedMs / 1000);
+      return 0;
+    } catch (e) { return __fs_err(e); }
+  }
+  /* libuv reads negative times as "now"; the interpreter passes
+     them to utimes(2), landing pre-epoch.  Keep exact ms via
+     touch(1) per side; the path goes through utf8 decode here, so
+     non-utf8 paths are lossy on this branch only.  Negative
+     fractional seconds are EINVAL (1) there -- OCaml's timespec
+     conversion yields a negative tv_nsec -- checked after the
+     path lookup, mirroring utimensat error order. */
+  let st;
+  try { st = fs.statSync(p); } catch (e) { return __fs_err(e); }
+  if ((accessedMs < 0 && accessedMs % 1000 !== 0) ||
+      (modifiedMs < 0 && modifiedMs % 1000 !== 0))
+    return 1;
+  const cp = __node_cp();
+  if (!cp)
+    throw new Error(
+      "sa-js: sa_fs_set_times_ms negative time needs node child_process");
+  const path = __fs_path(ptr, len);
+  const sides = [["-a", accessedMs], ["-m", modifiedMs]];
+  for (const side of sides) {
+    try {
+      cp.execFileSync("touch",
+        [side[0], "-d", "@" + (side[1] / 1000), "--", path],
+        { stdio: "ignore" });
+    } catch (e) {
+      const uid = (typeof process !== "undefined" && process.getuid)
+        ? process.getuid() : 0;
+      if (uid !== 0 && st.uid !== uid) return 4;
+      return 6;
+    }
+  }
+  return 0;
+}
+function __fs_hard_link(fromPtr, fromLen, toPtr, toLen) {
+  try {
+    __fs_need().linkSync(__fs_path_buf(fromPtr, fromLen),
+      __fs_path_buf(toPtr, toLen));
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __fs_symlink(targetPtr, targetLen, linkPtr, linkLen) {
+  try {
+    __fs_need().symlinkSync(__fs_path_buf(targetPtr, targetLen),
+      __fs_path_buf(linkPtr, linkLen));
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __fs_chown(ptr, len, uid, gid, hasUid, hasGid) {
+  /* The interpreter maps both sa_fs_chown and sa_fs_lchown to
+     Unix.chown (follows symlinks); mirror that quirk.  uid/gid
+     truncate to uid_t/gid_t as the C cast there does. */
+  try {
+    __fs_need().chownSync(__fs_path_buf(ptr, len),
+      hasUid ? (Math.trunc(uid) === -1 ? -1 : Math.trunc(uid) >>> 0) : -1,
+      hasGid ? (Math.trunc(gid) === -1 ? -1 : Math.trunc(gid) >>> 0) : -1);
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __fs_fchown(h, uid, gid, hasUid, hasGid) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  try {
+    __fs_need().fchownSync(e.fd,
+      hasUid ? (Math.trunc(uid) === -1 ? -1 : Math.trunc(uid) >>> 0) : -1,
+      hasGid ? (Math.trunc(gid) === -1 ? -1 : Math.trunc(gid) >>> 0) : -1);
+    return 0;
+  } catch (err) { return __fs_err(err); }
+}
+function __fs_chroot(ptr, len) {
+  /* Node cannot chroot the host process.  Mirror the
+     interpreter's error paths (path lookup first: ENOENT 3,
+     ENOTDIR 6; then EPERM 4 without privilege) and fail loudly
+     where the interpreter would succeed. */
+  const fs = __fs_need();
+  let st;
+  try { st = fs.statSync(__fs_path_buf(ptr, len)); }
+  catch (e) { return __fs_err(e); }
+  if (!st.isDirectory()) return 6;
+  const uid = (typeof process !== "undefined" && process.getuid)
+    ? process.getuid() : 0;
+  if (uid !== 0) return 4;
+  throw new Error(
+    "sa-js: sa_fs_chroot success path unsupported " +
+    "(node cannot chroot the host process)");
+}
+function __fs_mkfifo(ptr, len, mode) {
+  /* Node has no mkfifoSync; go through mkfifo(1).  The
+     interpreter's Unix.mkfifo applies the umask, GNU mkfifo -m
+     does not, so pass the effective mode (and chmod after for
+     special bits, which -m rejects).  Path is utf8-decoded for
+     the child, so non-utf8 paths are lossy here. */
+  const fs = __fs_need();
+  const p = __fs_path_buf(ptr, len);
+  try { fs.lstatSync(p); return 6; }
+  catch (e) { if (!e || e.code !== "ENOENT") return __fs_err(e); }
+  const cp = __node_cp();
+  if (!cp)
+    throw new Error(
+      "sa-js: sa_fs_mkfifo needs node child_process (no fs.mkfifoSync)");
+  const umask = (typeof process !== "undefined" && process.umask)
+    ? process.umask() : 0;
+  const eff = (Math.trunc(mode) & 0o7777) & ~umask;
+  try {
+    cp.execFileSync("mkfifo",
+      ["-m", (eff & 0o777).toString(8), "--", __fs_path(ptr, len)],
+      { stdio: "ignore" });
+  } catch (e) {
+    try { fs.lstatSync(p); return 6; } catch (_) {}
+    const slash = p.lastIndexOf(47);
+    const dir = slash < 0 ? Buffer.from(".")
+      : slash === 0 ? Buffer.from("/") : p.subarray(0, slash);
+    try {
+      const dst = fs.lstatSync(dir);
+      if (!dst.isDirectory()) return 6;
+    } catch (e2) { return __fs_err(e2); }
+    try { fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK); }
+    catch (e3) { return __fs_err(e3); }
+    return 6;
+  }
+  if (eff & 0o7000) {
+    try { fs.chmodSync(p, eff); } catch (e) { return __fs_err(e); }
+  }
+  return 0;
 }
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
@@ -2665,6 +2832,37 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__fs_copy_file(%s, %s, %s, %s)" (arg 0)
                 (arg 1) (arg 2) (arg 3))
+       | "sa_fs_set_permissions" ->
+           assign
+             (Printf.sprintf "__fs_set_permissions(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_fs_set_times_ms" ->
+           assign
+             (Printf.sprintf "__fs_set_times_ms(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_fs_hard_link" ->
+           assign
+             (Printf.sprintf "__fs_hard_link(%s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_fs_symlink" ->
+           assign
+             (Printf.sprintf "__fs_symlink(%s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3))
+       | "sa_fs_chown" | "sa_fs_lchown" ->
+           assign
+             (Printf.sprintf "__fs_chown(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_fs_fchown" ->
+           assign
+             (Printf.sprintf "__fs_fchown(%s, %s, %s, %s, %s)" (arg 0)
+                (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_fs_chroot" ->
+           assign
+             (Printf.sprintf "__fs_chroot(%s, %s)" (arg 0) (arg 1))
+       | "sa_fs_mkfifo" ->
+           assign
+             (Printf.sprintf "__fs_mkfifo(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -2677,7 +2875,10 @@ let call_js ctx dst func args =
                     sa_fs_read_*/sa_fs_write_*/sa_fs_dir_*/\
                     sa_fs_remove_*/sa_fs_rename/sa_fs_make_dir*/\
                     sa_fs_create_dir*/sa_fs_mkdir_p/sa_fs_copy_file/\
-                    sa_std_fs_read_dir_*/sa_std_fs_remove, \
+                    sa_fs_set_permissions/sa_fs_set_times_ms/\
+                    sa_fs_hard_link/sa_fs_symlink/sa_fs_chown/\
+                    sa_fs_lchown/sa_fs_fchown/sa_fs_mkfifo/\
+                    sa_fs_chroot/sa_std_fs_read_dir_*/sa_std_fs_remove, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
