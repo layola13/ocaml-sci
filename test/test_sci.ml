@@ -22998,6 +22998,30 @@ let test_emit_c () =
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
+  (* zext masks to the lhs tracked source width (interpreter is the
+     referee), not the target width: an i8 load of 0xff sign-extends
+     into the slot, zext to u64 must still yield 255 *)
+  run_case "zext_i8"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    p = alloc 8\n\n        \    store p+0, 255 as u8\n    b = load p+0 as i8\n\n        \    w = zext b as u64\n    ok = eq w, 255\n\n        \    !p\n    !b\n    !w\n    br ok -> L_Y, L_N\n\n        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\n        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case "zext_param_u8"
+    (prelude
+     ^ "@f(x: u8) -> i64:\nL_E:\n    w = zext x as u64\n    !x\n\n        \    return w\n\n        @main() -> i32:\nL_E:\n    r = call @f(511)\n\n        \    ok = eq r, 255\n    !r\n    br ok -> L_Y, L_N\n\n        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\n        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* tracked-type rules follow the interpreter: add on a u8 widens the
+     tracked type to u64 (zext keeps 300), assign propagates i8
+     (zext to u32 still masks to 8 bits) *)
+  run_case "zext_track"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    p = alloc 8\n\n        \    store p+0, 200 as u8\n    b = load p+0 as u8\n\n        \    s = add b, 100\n    w = zext s as u64\n\n        \    ok1 = eq w, 300\n    store p+1, 255 as u8\n\n        \    q = ptr_add p, 1\n    d = load q+0 as i8\n    c = d\n\n        \    w2 = zext c as u32\n    ok2 = eq w2, 255\n\n        \    !p\n    !b\n    !s\n    !w\n    !q\n    !c\n    !w2\n\n        \    br ok1 -> L_A, L_N\n\n        L_A:\n    !ok1\n    br ok2 -> L_Y, L_N2\n\n        L_Y:\n    !ok2\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\n        L_N:\n    !ok1\n    !ok2\n    return 1\n\n        L_N2:\n    !ok2\n    return 1\n")
+    0 "ok\n";
+  (* sext/trunc already match the interpreter (target-width based);
+     pinned here so the zext fix cannot regress them *)
+  run_case "conv_sext_trunc"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    p = alloc 8\n\n        \    store p+0, 255 as u8\n    b = load p+0 as i8\n\n        \    s = sext b as i64\n    ok1 = eq s, -1\n\n        \    big = 511 as u64\n    t1 = trunc big as u8\n\n        \    ok2 = eq t1, 255\n    t2 = trunc big as i8\n\n        \    ok3 = eq t2, -1\n    s2 = sext big as i8\n\n        \    ok4 = eq s2, -1\n\n        \    !p\n    !b\n    !s\n    !big\n    !t1\n    !t2\n    !s2\n\n        \    br ok1 -> L_A, L_N\n\n        L_A:\n    !ok1\n    br ok2 -> L_B, L_N2\n\n        L_B:\n    !ok2\n    br ok3 -> L_C, L_N3\n\n        L_C:\n    !ok3\n    br ok4 -> L_Y, L_N4\n\n        L_Y:\n    !ok4\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\n        L_N:\n    !ok1\n    !ok2\n    !ok3\n    !ok4\n    return 1\n\n        L_N2:\n    !ok2\n    !ok3\n    !ok4\n    return 1\n\n        L_N3:\n    !ok3\n    !ok4\n    return 1\n\n        L_N4:\n    !ok4\n    return 1\n")
+    0 "ok\n";
   (* unsupported instruction must fail loudly, never silently emit *)
   let loud =
     try
