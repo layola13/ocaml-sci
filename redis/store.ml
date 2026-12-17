@@ -4,13 +4,14 @@ let sets:(string,(string,unit)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let zsets:(string,(string,float)Hashtbl.t)Hashtbl.t=Hashtbl.create 64
 let expiry:(string,float)Hashtbl.t=Hashtbl.create 64
 let tbl : (string,string) Hashtbl.t = Hashtbl.create 1024
-let exec args = match List.map String.uppercase_ascii args, args with
+let expired k = match Hashtbl.find_opt expiry k with Some t when t <= Unix.gettimeofday() -> Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; Hashtbl.remove expiry k; true | _ -> false
+let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
  | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
  | "SET"::_, _::k::v::_ -> Hashtbl.replace tbl k v; Resp.Simple "OK"
  | "GET"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
- | "DEL"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> if Hashtbl.mem tbl k then (Hashtbl.remove tbl k; a+1) else a) 0 ks))
- | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> if Hashtbl.mem tbl k then a+1 else a) 0 ks))
+ | "DEL"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> if Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k then (Hashtbl.remove tbl k; Hashtbl.remove hashes k; Hashtbl.remove lists k; Hashtbl.remove sets k; Hashtbl.remove zsets k; a+1) else a) 0 ks))
+ | "EXISTS"::_, _::ks -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> if Hashtbl.mem tbl k || Hashtbl.mem hashes k || Hashtbl.mem lists k || Hashtbl.mem sets k || Hashtbl.mem zsets k then a+1 else a) 0 ks))
  | "INCR"::_, _::k::_ ->
    (match Hashtbl.find_opt tbl k with Some v when (try ignore (Int64.of_string v); false with _->true) -> Resp.Error "ERR value is not an integer or out of range" | _ -> let cur=match Hashtbl.find_opt tbl k with None->0L|Some v->Int64.of_string v in let nv=Int64.add cur 1L in Hashtbl.replace tbl k (Int64.to_string nv); Resp.Int nv)
  | "TYPE"::_, _::k::_ -> Resp.Simple (if Hashtbl.mem tbl k then "string" else if Hashtbl.mem hashes k then "hash" else if Hashtbl.mem lists k then "list" else if Hashtbl.mem sets k then "set" else if Hashtbl.mem zsets k then "zset" else "none")
