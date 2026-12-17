@@ -81,7 +81,7 @@ let copy_audit = ref (0, 0, 0, 0, 0, 0, 0, 0, 0)
    producers consumed by the next instruction (stack-forwarding
    candidates), branches whose cond is a single-use compare in
    the same segment (cmp-br fusion candidates) *)
-let perf_audit = ref (0, 0, 0, 0, 0, 0, 0, 0)
+let perf_audit = ref (0, 0, 0, 0, 0, 0, 0, 0, 0)
 
 (* unit 22: raised when a candidate structured region turns out
    not to be structurable; the segments stay dispatch units *)
@@ -1118,6 +1118,10 @@ let emit_br2 ctx b seg_idx is_last t e push_cond =
     if not fall_t then emit_jump ctx b t
   end
   else if fall_e then begin
+    if claim_depth ctx t <> None then begin
+      let (a, b, c, d, e, f, g, h, i) = !perf_audit in
+      perf_audit := (a, b, c, d, e, f, g, h, i + 1)
+    end;
     push_cond ();
     byte b 0x04; byte b 0x40; (* if *)
     incr ctx.nest;
@@ -1126,6 +1130,10 @@ let emit_br2 ctx b seg_idx is_last t e push_cond =
     byte b 0x0b
   end
   else if fall_t then begin
+    if claim_depth ctx e <> None then begin
+      let (a, b, c, d, e, f, g, h, i) = !perf_audit in
+      perf_audit := (a, b, c, d, e, f, g, h, i + 1)
+    end;
     push_cond ();
     byte b 0x45 (* i32.eqz *);
     byte b 0x04; byte b 0x40; (* if *)
@@ -2209,10 +2217,10 @@ let audit_perf segments uses owning_regs =
        in
        go None seg)
     segments;
-  let (a, b, c, d, e, f, g, h) = !perf_audit in
+  let (a, b, c, d, e, f, g, h, i) = !perf_audit in
   perf_audit :=
     (a + !ac, b + !ar, c + !rt, d + !ro, e + !dead, f + !adj,
-     g + !br, h + !brc)
+     g + !br, h + !brc, i)
 
 (* unit 23 assign-copy elimination, as an IR rewrite before
    segmentation and every per-function analysis, so provenance /
@@ -3780,10 +3788,10 @@ let emit_wasm (m : module_) : string =
          "WASM_COPY_AUDIT assigns=%d reg_src=%d self=%d dead_dst=%d \
           prod_adj=%d elig=%d other=%d other_elig=%d status=%d\n%!"
          a r sf d p e o oe st;
-       let (a, b, c, d, e, f, g, h) = !perf_audit in
+       let (a, b, c, d, e, f, g, h, i) = !perf_audit in
        Printf.eprintf
          "WASM_PERF_AUDIT alloc_const=%d alloc_reg=%d release=%d \
           release_owning=%d dead_dst=%d single_adj=%d br=%d \
-          br_cmp_single=%d\n%!"
-         a b c d e f g h);
+          br_cmp_single=%d if_br=%d\n%!"
+         a b c d e f g h i);
   Buffer.contents out

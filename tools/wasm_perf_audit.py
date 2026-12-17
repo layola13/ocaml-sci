@@ -29,9 +29,9 @@ TMP = tempfile.mkdtemp(prefix="wasm_perf_audit_")
 AUDIT = re.compile(
     r"WASM_PERF_AUDIT alloc_const=(\d+) alloc_reg=(\d+) release=(\d+) "
     r"release_owning=(\d+) dead_dst=(\d+) single_adj=(\d+) br=(\d+) "
-    r"br_cmp_single=(\d+)")
+    r"br_cmp_single=(\d+) if_br=(\d+)")
 KEYS = ("alloc_const", "alloc_reg", "release", "release_owning",
-        "dead_dst", "single_adj", "br", "br_cmp_single")
+        "dead_dst", "single_adj", "br", "br_cmp_single", "if_br")
 
 
 def audit(name, src):
@@ -54,7 +54,7 @@ def report(label, rows, fails):
     print(f"alloc const={tot['alloc_const']} reg={tot['alloc_reg']} "
           f"release={tot['release']} owning={tot['release_owning']}")
     print(f"dead_dst={tot['dead_dst']} single_adj={tot['single_adj']} "
-          f"br={tot['br']} br_cmp_single={tot['br_cmp_single']}")
+          f"br={tot['br']} br_cmp_single={tot['br_cmp_single']} if_br={tot['if_br']}")
     for r in sorted(rows, key=lambda r: -r["single_adj"])[:10]:
         if r["single_adj"] == 0:
             break
