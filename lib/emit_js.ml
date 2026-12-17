@@ -48,7 +48,16 @@
      counter as the interpreter, error codes mirroring its
      [fs_err_code] map, [file_read] discards the byte count and
      [file_flush] always returns 0 exactly as there; seek position
-     is tracked per handle because node has no lseekSync),
+     is tracked per handle because node has no lseekSync), the
+     whole-file [sa_fs_read_file]/[sa_fs_read_to_string]/
+     [sa_fs_read_file_base64] (fallible fmt handles; reads cap at
+     [max_bytes] and silently truncate exactly as the interpreter's
+     [fs_read_all_fd], negative cap is status 6), [sa_fs_write_file]/
+     [sa_fs_write_file_base64] (create/truncate 0o666; base64 decode
+     is the interpreter's strict multiple-of-4 form and runs before
+     the file is touched), [sa_fs_read_file_view] (out ptr/len
+     slots zeroed first) and the [sa_fs_read_buffer_*] trio over
+     the same fmt-buffer table,
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -1532,6 +1541,95 @@ function __fs_metadata_free(h) {
   __fs_metas.delete(Math.trunc(h));
   return 0;
 }
+function __fs_read_capped(ptr, len, maxb) {
+  const fs = __fs_need();
+  maxb = Math.trunc(maxb);
+  const fd = fs.openSync(__fs_path(ptr, len), fs.constants.O_RDONLY, 0);
+  try {
+    const parts = [];
+    let total = 0;
+    while (total < maxb) {
+      const want = Math.min(8192, maxb - total);
+      const buf = Buffer.alloc(want);
+      const n = fs.readSync(fd, buf, 0, want, null);
+      if (n <= 0) break;
+      parts.push(buf.subarray(0, n));
+      total += n;
+    }
+    const out = new Uint8Array(total);
+    let off = 0;
+    for (const p of parts) { out.set(p, off); off += p.length; }
+    return out;
+  } finally { try { fs.closeSync(fd); } catch (e) {} }
+}
+function __fs_read_file(ptr, len, maxb, kind) {
+  try {
+    const content = __fs_read_capped(ptr, len, maxb);
+    if (content.length > Math.trunc(maxb)) return [6, 0];
+    if (kind === 1) {
+      try { new TextDecoder("utf-8", { fatal: true }).decode(content); }
+      catch (e) { return [1, 0]; }
+      return [0, __fmt_new(content)];
+    }
+    if (kind === 2)
+      return [0, __fmt_text(Buffer.from(content).toString("base64"))];
+    return [0, __fmt_new(content)];
+  } catch (e) { return [__fs_err(e), 0]; }
+}
+function __b64_decode_strict(bytes) {
+  const val = function (c) {
+    if (c >= 65 && c <= 90) return c - 65;
+    if (c >= 97 && c <= 122) return c - 71;
+    if (c >= 48 && c <= 57) return c + 4;
+    if (c === 43) return 62;
+    if (c === 47) return 63;
+    throw new Error("base64");
+  };
+  const n = bytes.length;
+  const out = [];
+  for (let i = 0; i < n; i += 4) {
+    if (n - i < 4) throw new Error("base64");
+    const c2 = bytes[i + 2], c3 = bytes[i + 3];
+    const v0 = val(bytes[i]), v1 = val(bytes[i + 1]);
+    const v2 = c2 === 61 ? 0 : val(c2);
+    const v3 = c3 === 61 ? 0 : val(c3);
+    out.push(((v0 << 2) | (v1 >> 4)) & 255);
+    if (c2 !== 61) out.push((((v1 & 15) << 4) | (v2 >> 2)) & 255);
+    if (c3 !== 61) out.push((((v2 & 3) << 6) | v3) & 255);
+  }
+  return Uint8Array.from(out);
+}
+function __fs_write_file(ptr, len, dataPtr, dataLen, b64) {
+  const fs = __fs_need();
+  try {
+    let data = __bytes(dataPtr, dataLen);
+    if (b64) data = __b64_decode_strict(data);
+    const fd = fs.openSync(__fs_path(ptr, len),
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC,
+      0o666);
+    try {
+      let sent = 0;
+      while (sent < data.length) {
+        const n = fs.writeSync(fd, data, sent, data.length - sent, null);
+        if (n <= 0) return 6;
+        sent += n;
+      }
+      return 0;
+    } catch (e) { return 6; }
+    finally { try { fs.closeSync(fd); } catch (e) {} }
+  } catch (e) { return __fs_err(e); }
+}
+function __fs_read_file_view(ptr, len, maxb, outPtr, outLen) {
+  __store(outPtr, "ptr", 0);
+  __store(outLen, "u64", 0);
+  try {
+    const content = __fs_read_capped(ptr, len, maxb);
+    if (content.length > Math.trunc(maxb)) return 6;
+    __store(outPtr, "ptr", __intern(content));
+    __store(outLen, "u64", content.length);
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -1683,6 +1781,8 @@ let call_js ctx dst func args =
      wrapped with status 0, as the interpreter wraps it. *)
   let native_fallible =
     func = "sa_fs_metadata" || func = "sa_fs_metadata_json"
+    || func = "sa_fs_read_file" || func = "sa_fs_read_to_string"
+    || func = "sa_fs_read_file_base64"
   in
   let declared_fallible =
     match find_sig ctx.m func with
@@ -2177,6 +2277,36 @@ let call_js ctx dst func args =
                 (js_string field))
        | "sa_fs_metadata_free" ->
            assign (Printf.sprintf "__fs_metadata_free(%s)" (arg 0))
+       | "sa_fs_read_file" ->
+           assign
+             (Printf.sprintf "__fs_read_file(%s, %s, %s, 0)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_fs_read_to_string" ->
+           assign
+             (Printf.sprintf "__fs_read_file(%s, %s, %s, 1)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_fs_read_file_base64" ->
+           assign
+             (Printf.sprintf "__fs_read_file(%s, %s, %s, 2)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_fs_write_file" ->
+           assign
+             (Printf.sprintf "__fs_write_file(%s, %s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_fs_write_file_base64" ->
+           assign
+             (Printf.sprintf "__fs_write_file(%s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_fs_read_file_view" ->
+           assign
+             (Printf.sprintf "__fs_read_file_view(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_fs_read_buffer_data" ->
+           assign (Printf.sprintf "__fmt_data(Math.trunc(%s))" (arg 0))
+       | "sa_fs_read_buffer_len" ->
+           assign (Printf.sprintf "__fmt_len(Math.trunc(%s))" (arg 0))
+       | "sa_fs_read_buffer_free" ->
+           assign (Printf.sprintf "__fmt_free(Math.trunc(%s))" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -2185,7 +2315,8 @@ let call_js ctx dst func args =
                  ^ "' (js provides print/exit/argv, sa_math_*, sa_fmt_*, \
                     sa_str_*/sa_string_*, sa_parse_float, \
                     sa_unicode_normalize, sa_bytes_buffer_*, sa_time_*, sa_env_*, \
-                    sa_io_*, sa_fs_file_*/sa_fs_metadata*, \
+                    sa_io_*, sa_fs_file_*/sa_fs_metadata*/\
+                    sa_fs_read_*/sa_fs_write_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 

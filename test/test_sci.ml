@@ -25959,6 +25959,416 @@ L_N:\n\
          report "js diff fs" false ("runtime: " ^ msg)
      | Interp.Panic_exn (c, m) ->
          report "js diff fs" false (Printf.sprintf "panic %d %s" c m));
+    (* fs differential step 2: whole-file read/write/view + read
+       buffer trio.  Same temp paths both sides; the program writes
+       the files first.  Covers the cap-truncation and negative-cap
+       status, strict-utf8 status 1, base64 both ways (invalid input
+       leaves the file untouched; the AB=C padding quirk mirrors the
+       interpreter decoder), view out-slot zeroing, and directory
+       read/write status 6.  51 checks; stdout + exit code must
+       agree exactly. *)
+    (try
+       let p_path = Filename.concat dir "fs2_data.txt" in
+       let p2_path = Filename.concat dir "fs2_data2.bin" in
+       let p_miss = Filename.concat dir "fs2_missing.txt" in
+       let p_nodir = Filename.concat dir "no_such_dir_xyz/f.txt" in
+       (try Sys.remove p_path with _ -> ());
+       (try Sys.remove p2_path with _ -> ());
+       (try Sys.remove p_miss with _ -> ());
+       let fs2_src =
+         Printf.sprintf
+           "@extern sa_fs_read_file(&path: ptr, path_len: u64, max_bytes: i64) -> u64!\n\
+@extern sa_fs_read_to_string(&path: ptr, path_len: u64, max_bytes: i64) -> u64!\n\
+@extern sa_fs_read_file_base64(&path: ptr, path_len: u64, max_bytes: i64) -> u64!\n\
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32\n\
+@extern sa_fs_write_file_base64(&path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32\n\
+@extern sa_fs_read_file_view(&path: ptr, path_len: u64, max_bytes: i64, &out_ptr: ptr, &out_len: ptr) -> i32\n\
+@extern sa_fs_read_buffer_data(buffer: u64) -> &ptr\n\
+@extern sa_fs_read_buffer_len(buffer: u64) -> u64\n\
+@extern sa_fs_read_buffer_free(^buffer: u64) -> i32\n\
+@const P = utf8:\"%s\"\n\
+@const P2 = utf8:\"%s\"\n\
+@const PMISS = utf8:\"%s\"\n\
+@const PDIR = utf8:\"%s\"\n\
+@const PNODIR = utf8:\"%s\"\n\
+@const DATA = utf8:\"hello fs\\nXYZ\"\n\
+@const B64 = utf8:\"aGVsbG8gZnMKWFla\"\n\
+@const BADB64 = utf8:\"!!!\"\n\
+@const QUIRK = utf8:\"AB=C\"\n\
+@const NL = utf8:\"\\n\"\n\
+@chk(v: i64, want: i64) -> i64:\n\
+L_E:\n\
+    ok = eq v, want\n\
+    !v\n\
+    !want\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@main() -> i32!:\n\
+L_E:\n\
+    cnt = 0 as i64\n\
+    buf = alloc 64\n\
+    slot = alloc 8\n\
+    slot2 = alloc 8\n\
+    v = call @sa_fs_write_file(&P, %d, &DATA, 12)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&P, %d, 100)\n\
+    h = ? t\n\
+    h2 = add h, 0\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 12)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    b0 = load p+0 as u8\n\
+    c = call @chk(b0, 104)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !b0\n\
+    call @sa_print_bytes(&p, 12)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_read_buffer_len(h2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_read_buffer_data(h2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !h2\n\
+    t = call @sa_fs_read_file(&P, %d, 5)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 5)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&P, %d, 0)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&P, %d, -1)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    t = call @sa_fs_read_file(&PMISS, %d, 100)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    t = call @sa_fs_read_to_string(&P, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 12)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store buf+0, 255 as u8\n\
+    store buf+1, 254 as u8\n\
+    store buf+2, 65 as u8\n\
+    v = call @sa_fs_write_file(&P2, %d, &buf, 3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_to_string(&P2, %d, 100)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    t = call @sa_fs_read_file(&P2, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    b0 = load p+2 as u8\n\
+    c = call @chk(b0, 65)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !b0\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file_base64(&P, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 16)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 16)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_write_file_base64(&P2, %d, &B64, 16)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&P2, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 12)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 12)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_write_file_base64(&P2, %d, &BADB64, 3)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&P2, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 12)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_write_file_base64(&P2, %d, &QUIRK, 4)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&P2, %d, 100)\n\
+    h = ? t\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    b0 = load p+0 as u8\n\
+    c = call @chk(b0, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !b0\n\
+    b0 = load p+1 as u8\n\
+    c = call @chk(b0, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !b0\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_write_file(&PNODIR, %d, &DATA, 12)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_read_file_view(&P, %d, 100, &slot, &slot2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    vl = load slot2+0 as u64\n\
+    c = call @chk(vl, 12)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !vl\n\
+    vp = load slot+0 as ptr\n\
+    b0 = load vp+0 as u8\n\
+    c = call @chk(b0, 104)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !b0\n\
+    call @sa_print_bytes(&vp, 4)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !vp\n\
+    v = call @sa_fs_read_file_view(&P, %d, 4, &slot, &slot2)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    vl = load slot2+0 as u64\n\
+    c = call @chk(vl, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !vl\n\
+    v = call @sa_fs_read_file_view(&PMISS, %d, 100, &slot, &slot2)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    vp = load slot+0 as ptr\n\
+    c = call @chk(vp, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !vp\n\
+    vl = load slot2+0 as u64\n\
+    c = call @chk(vl, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !vl\n\
+    v = call @sa_fs_read_file_view(&P, %d, -1, &slot, &slot2)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    t = call @sa_fs_read_file(&PDIR, %d, 100)\n\
+    s = load t+0 as i64\n\
+    c = call @chk(s, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !s\n\
+    z = load t+8 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !t\n\
+    v = call @sa_fs_write_file(&PDIR, %d, &DATA, 12)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_read_buffer_len(99999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_read_buffer_data(99999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    m = 99999 as u64\n\
+    v = call @sa_fs_read_buffer_free(^m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    ok = eq cnt, 51\n\
+    !cnt\n\
+    !buf\n\
+    !slot\n\
+    !slot2\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+L_N:\n\
+    !ok\n\
+    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    return 1\n\
+"
+           p_path p2_path p_miss dir p_nodir
+           (String.length p_path) (String.length p_path) (String.length p_path) (String.length p_path) (String.length p_path) (String.length p_miss) (String.length p_path) (String.length p2_path) (String.length p2_path) (String.length p2_path) (String.length p_path) (String.length p2_path) (String.length p2_path) (String.length p2_path) (String.length p2_path) (String.length p2_path) (String.length p2_path) (String.length p_nodir) (String.length p_path) (String.length p_path) (String.length p_miss) (String.length p_path) (String.length dir) (String.length dir)
+       in
+       let fs2_src = prog fs2_src in
+       let run_interp () =
+         let m = Compile.load_source ~filename:"<test>" fs2_src in
+         ignore (Compile.verify m);
+         let out = Buffer.create 256 in
+         let code =
+           Interp.run_module m ~argv:[] ~gas_limit:None
+             ~stdout:(Buffer.add_string out) ~stderr:(fun _ -> ())
+         in
+         (code, Buffer.contents out)
+       in
+       let (icode, iout) = run_interp () in
+       let (ncode, nout) = run_node "fs2" fs2_src `Esm in
+       (try Sys.remove p_path with _ -> ());
+       (try Sys.remove p2_path with _ -> ());
+       report "js diff fs2"
+         (icode = ncode && iout = nout && icode = 0)
+         (Printf.sprintf "interp=(%d,[%s]) node=(%d,[%s])" icode iout ncode
+            nout)
+     with
+     | Trap.Trap_exn r ->
+         report "js diff fs2" false ("trap " ^ Trap.name r.Trap.trap)
+     | Emit_js.Emit_error msg -> report "js diff fs2" false ("emit: " ^ msg)
+     | Interp.Runtime_error msg ->
+         report "js diff fs2" false ("runtime: " ^ msg)
+     | Interp.Panic_exn (c, m) ->
+         report "js diff fs2" false (Printf.sprintf "panic %d %s" c m));
     (* handle-1 write goes to stdout, mirroring the interpreter *)
     (try
        let src =
