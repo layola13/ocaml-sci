@@ -177,9 +177,9 @@ sqlite WHERE IS NULL / IS NOT NULL（单元 16，interp 与 ASM
 及 AND/OR 两条件组合（另一侧可为普通比较或另一 IS 条件），
 SELECT/UPDATE/DELETE 全支持。NULL 与 NaN 均算 null：IS NULL
 命中 NaN 格、IS NOT NULL 不命中，与比较永不命中同一口径。
-IS TRUE/FALSE、IS 与值比较、? IS NULL、ISNULL 连写、未知列
-均 prepare/query/exec 报错 1 且 out 槽清零；参数不参与
-IS NULL，另一侧 ? 参数按书写顺序绑定）、
+IS TRUE/FALSE 与 IS 与值比较见单元 21；? IS NULL、ISNULL
+连写、未知列均 prepare/query/exec 报错 1 且 out 槽清零；
+参数不参与 IS NULL，另一侧 ? 参数按书写顺序绑定）、
 sqlite WHERE BETWEEN（单元 17，interp 与 ASM 同语义：
 col [NOT] BETWEEN v1 AND v2 含界，等价 col >= v1 AND
 col <= v2，内部 AND 归条件自身，故 BETWEEN 条件可与
@@ -225,6 +225,17 @@ CREATE/DROP/INSERT/SELECT/UPDATE/DELETE 对第三、四张
 表全功能，WHERE/聚合/prepare+bind+step 同口径；
 ASM 每 db 步长 8192→16384（四 4096 表槽）、
 sa_sqlite_dbs .bss 131072→262144，scratch 布局不变）、
+sqlite WHERE IS 等值（单元 21，interp 与 ASM 同语义：
+col IS v / col IS NOT v，v 为字面量或 ? 参数按书写顺序
+绑定，单条件及 AND/OR 两条件组合（两侧均可），
+SELECT/UPDATE/DELETE 全支持。IS 同 = 但 NULL/NaN 算一个
+值：NULL IS NULL 命中、NULL/NaN 格 IS NOT 非空值命中、
+非空值 IS NULL 不命中，IS NOT 为精确否定；非空两侧按
+普通等值（int/real 数值等值、text/blob 同类字节等值）。
+IS NULL / IS NOT NULL 为 v=NULL 情形（单元 16 口径不变），
+IS TRUE/FALSE 按 TRUE/FALSE 字面量 1/0（active=2 时
+IS TRUE 不命中）。缺值、? IS v、括号值、未知列、第三
+条件均 prepare/query/exec 报错 1 且 out 槽清零）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

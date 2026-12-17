@@ -403,10 +403,12 @@ type my_result = {
    joined by AND or OR (same or different columns; AND
    and OR never mix, no parentheses): a comparison
    col op v with op one of = != <> < <= > >=, or
-   col IS NULL / col IS NOT NULL (NULL and NaN both count
-   as null there, so IS NULL hits a NaN cell and
-   IS NOT NULL misses it; IS TRUE/FALSE, IS with a value,
-   and ? IS NULL are SQLITE_ERROR), or
+   col IS [NOT] v (IS equality: like = except NULL/NaN
+   counts as a value, so NULL IS NULL hits, a NULL/NaN
+   cell IS NOT a non-null value hits, and IS NOT is the
+   exact negation; IS NULL / IS NOT NULL are the v=NULL
+   case, IS TRUE/FALSE are v=1/0 as TRUE/FALSE literals
+   parse, and ? IS NULL is SQLITE_ERROR), or
    col [NOT] BETWEEN v1 AND v2 (inclusive bounds, equal to
    col >= v1 AND col <= v2; the inner AND belongs to the
    condition, so a BETWEEN condition still joins a second
@@ -500,12 +502,14 @@ type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
 
 (* One WHERE condition: a comparison, IS [NOT] NULL
    (the bool is true for IS NULL, false for IS NOT NULL),
+   IS [NOT] value (the bool is true for the NOT form),
    [NOT] BETWEEN lo AND hi, [NOT] IN (values), or
    [NOT] LIKE pattern [ESCAPE 'c']; for the last three
    the bool is true for the NOT form. *)
 type sqlite_cond =
   | Sq_cond_cmp of string * sqlite_op * sqlite_value
   | Sq_cond_null of string * bool
+  | Sq_cond_is of string * bool * sqlite_value
   | Sq_cond_between of string * bool * sqlite_value * sqlite_value
   | Sq_cond_in of string * bool * sqlite_value list
   | Sq_cond_like of string * bool * sqlite_value * char option
@@ -681,9 +685,9 @@ let sq_parse (sql : string) : sqlite_parsed =
     let cond () =
       let col = name () in
       if accept_kw "IS" then begin
-        let is_null = not (accept_kw "NOT") in
-        expect_kw "NULL";
-        Sq_cond_null (col, is_null)
+        let neg = accept_kw "NOT" in
+        if accept_kw "NULL" then Sq_cond_null (col, not neg)
+        else Sq_cond_is (col, neg, value ())
       end else begin
         let form =
           if accept_kw "NOT" then begin
@@ -1092,6 +1096,21 @@ let sq_where_matches t binds (is_or, conds) row =
     | Sq_cond_null (col, is_null) ->
         let i = Option.get (sq_col_index t col) in
         sq_cell_is_null (List.nth row i) = is_null
+    | Sq_cond_is (col, neg, v) ->
+        let i = Option.get (sq_col_index t col) in
+        let cell = List.nth row i in
+        let other = sq_resolve binds v in
+        (* IS equality: NULL/NaN is a value here, equal
+           only to NULL/NaN; otherwise ordinary equality
+           (numeric across int/real, text/blob in class).
+           IS NOT is the exact negation. *)
+        let equal =
+          match sq_cell_is_null cell, sq_cell_is_null other with
+          | true, true -> true
+          | true, false | false, true -> false
+          | false, false -> sq_cell_cmp cell other = Some 0
+        in
+        equal <> neg
     | Sq_cond_between (col, neg, lo, hi) ->
         let i = Option.get (sq_col_index t col) in
         let cell = List.nth row i in
@@ -1147,6 +1166,7 @@ let sq_validate_where t (_, conds) =
          match cond with
          | Sq_cond_cmp (c, _, _) -> c
          | Sq_cond_null (c, _) -> c
+         | Sq_cond_is (c, _, _) -> c
          | Sq_cond_between (c, _, _, _) -> c
          | Sq_cond_in (c, _, _) -> c
          | Sq_cond_like (c, _, _, _) -> c
