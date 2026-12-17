@@ -505,7 +505,30 @@
      unbounded, cap overflow copying the truncated
      prefix with out_len left 0, ipv6 format compressing
      the longest zero run of at least two with no
-     ipv4-mapped special case);
+     ipv4-mapped special case), the net address handles
+     ([sa_net_addr_host]/[sa_net_addr_host_len]/
+     [sa_net_addr_port]/[sa_net_addr_family]/
+     [sa_net_addr_scope_id]/[sa_net_addr_free] as a native
+     fallible pair, [sa_std_net_addr_format],
+     [sa_std_net_to_socket_addr_first]/
+     [sa_std_net_to_socket_addr_list] and
+     [sa_std_net_addr_list_next]/
+     [sa_std_net_addr_list_remaining]/
+     [sa_std_net_addr_list_reset]/[sa_std_net_addr_list_free]:
+     handles from the shared 1000000 counter, host text the
+     dotted quad or eight uncompressed hex groups plus
+     "%scope", format bracketing the v6 host text with cap
+     overflow 9 and out_len left 0, unknown getters 0 with
+     [sa_std_last_error] 2 and known getters leaving it
+     untouched, resolution literal-first with scoped v6,
+     non-literal names through a python3 helper calling the
+     same libc getaddrinfo (first result, v6 scope dropped;
+     list form falling back to gethostbyname ipv4s only when
+     resolution fails, otherwise a one-item list), bad port
+     1 with the out slot zeroed first, unresolvable 6,
+     list next storing has/handle and 0/0 when exhausted,
+     list free always 0, an empty host resolving as the
+     local host; without python3 a non-literal name is 6);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -12162,6 +12185,213 @@ function __net_ascii_format(kind, addr, buf, cap, outLen) {
   __store(outLen, "u64", enc.length);
   return 1;
 }
+/* Net address handles (sa_net_addr_* / sa_std_net_addr_format /
+   sa_std_net_to_socket_addr_first/list / sa_std_net_addr_list_*),
+   mirroring the interpreter: handles from the shared 1000000
+   counter, host text is the dotted quad or the eight uncompressed
+   hex groups plus "%scope", format brackets the v6 host text.
+   Resolution is literal-first (the ascii parsers above, scoped
+   v6 included); a non-literal name goes through a python3 helper
+   calling the same libc getaddrinfo the interpreter uses (first
+   result only, v6 scope dropped), and the list form falls back
+   to gethostbyname's ipv4 list only when that fails -- node has
+   no synchronous DNS.  Without python3 a non-literal name is 6.
+   The host bytes truncate at the first NUL for the resolver,
+   as the interpreter's C-string call does, and an empty host
+   resolves like a null node name (the interpreter passes
+   NULL), i.e. the local host. */
+const __net_addrs = new Map();
+const __net_addr_lists = new Map();
+function __net_host_text(na) {
+  if (!na.v6)
+    return na.ip[0] + "." + na.ip[1] + "." + na.ip[2] + "." + na.ip[3];
+  const groups = [];
+  for (let i = 0; i < 8; i++)
+    groups.push(((na.ip[2 * i + 1] << 8) | na.ip[2 * i]).toString(16));
+  return groups.join(":") + (na.scope !== 0 ? "%" + na.scope : "");
+}
+function __net_alloc_addr(na) {
+  const h = __fs_next++;
+  __net_addrs.set(h, na);
+  return h;
+}
+function __net_dns(mode, hostBytes, port) {
+  const cp = __node_cp();
+  if (!cp || !cp.spawnSync) return null;
+  let b64 = "";
+  const CH = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  for (let i = 0; i < hostBytes.length; i += 3) {
+    const a = hostBytes[i];
+    const b = i + 1 < hostBytes.length ? hostBytes[i + 1] : 0;
+    const c = i + 2 < hostBytes.length ? hostBytes[i + 2] : 0;
+    b64 += CH[a >> 2] + CH[((a & 3) << 4) | (b >> 4)]
+      + (i + 1 < hostBytes.length ? CH[((b & 15) << 2) | (c >> 6)] : "=")
+      + (i + 2 < hostBytes.length ? CH[c & 63] : "=");
+  }
+  const script = "import socket,sys,base64\n"
+    + "host=base64.b64decode(sys.argv[2]).split(b'\\0')[0]\n"
+    + "host=host if host else None\n"
+    + "try:\n"
+    + (mode === 0
+       ? " infos=socket.getaddrinfo(host,int(sys.argv[3]))\n"
+         + " fam,sa=infos[0][0],infos[0][4]\n"
+         + " sys.stdout.write(str(int(fam))+' '+str(sa[0]))\n"
+       : " sys.stdout.write(' '.join(socket.gethostbyname_ex(host)[2]))\n")
+    + "except Exception:\n pass\n";
+  let res;
+  try {
+    res = cp.spawnSync("python3", ["-c", script, "x", b64, String(port)],
+                       { encoding: "utf8", timeout: 60000 });
+  } catch (e) { return null; }
+  if (res.error || res.status !== 0 || typeof res.stdout !== "string"
+      || res.stdout === "")
+    return null;
+  return res.stdout;
+}
+function __net_resolve(hostBytes, port) {
+  const host = __latin1(hostBytes);
+  const ip4 = __parse_ipv4(host);
+  if (ip4) return { ip: ip4, port: port, v6: false, scope: 0 };
+  const scoped = __parse_ipv6_scoped(host);
+  if (scoped) return { ip: scoped[0], port: port, v6: true, scope: scoped[1] };
+  const out = __net_dns(0, hostBytes, port);
+  if (out === null) return null;
+  const sp = out.indexOf(" ");
+  if (sp < 0) return null;
+  const fam = parseInt(out.slice(0, sp), 10);
+  let ipText = out.slice(sp + 1);
+  const pct = ipText.indexOf("%");
+  if (pct >= 0) ipText = ipText.slice(0, pct);
+  if (fam === 10) {
+    const b16 = __parse_ipv6(ipText);
+    return b16 ? { ip: b16, port: port, v6: true, scope: 0 } : null;
+  }
+  const b4 = __parse_ipv4(ipText);
+  return b4 ? { ip: b4, port: port, v6: false, scope: 0 } : null;
+}
+function __net_addr_get(h) {
+  const na = __net_addrs.get(Math.trunc(h));
+  if (!na) { __last_error = 2; return null; }
+  return na;
+}
+function __net_addr_host(h) {
+  const na = __net_addr_get(h);
+  return na ? __intern(__encoder.encode(__net_host_text(na))) : 0;
+}
+function __net_addr_host_len(h) {
+  const na = __net_addr_get(h);
+  return na ? __net_host_text(na).length : 0;
+}
+function __net_addr_port(h) {
+  const na = __net_addr_get(h);
+  return na ? na.port : 0;
+}
+function __net_addr_family(h) {
+  const na = __net_addr_get(h);
+  return na ? (na.v6 ? 10 : 2) : 0;
+}
+function __net_addr_scope_id(h) {
+  const na = __net_addr_get(h);
+  return na && na.v6 ? na.scope : 0;
+}
+function __net_addr_free(h) {
+  if (__net_addrs.delete(Math.trunc(h))) {
+    __last_error = 0;
+    return [0, 0];
+  }
+  __last_error = 2;
+  return [2, 0];
+}
+function __net_addr_format(h, buf, cap, outLen) {
+  outLen = Math.trunc(outLen);
+  if (outLen === 0) return __finish(1);
+  __store(outLen, "u64", 0);
+  buf = Math.trunc(buf);
+  cap = Math.trunc(cap);
+  if (buf === 0 && cap !== 0) return __finish(1);
+  const na = __net_addrs.get(Math.trunc(h));
+  if (!na) return __finish(2);
+  const text = na.v6
+    ? "[" + __net_host_text(na) + "]:" + na.port
+    : __net_host_text(na) + ":" + na.port;
+  const enc = __encoder.encode(text);
+  if (enc.length > cap) return __finish(9);
+  __mem.set(enc, buf);
+  __store(outLen, "u64", enc.length);
+  return __finish(0);
+}
+function __net_to_addr(hostPtr, hostLen, port, out, list) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  port = Math.trunc(port);
+  if (port < 0 || port > 65535) return 1;
+  hostPtr = Math.trunc(hostPtr);
+  hostLen = Math.trunc(hostLen);
+  if (hostPtr === 0 && hostLen > 0) return 6;
+  let hostBytes;
+  try { hostBytes = __bytes(hostPtr, hostLen); }
+  catch (e) { return 6; }
+  if (!list) {
+    const na = __net_resolve(hostBytes, port);
+    if (!na) return 6;
+    __store(out, "u64", __net_alloc_addr(na));
+    return 0;
+  }
+  let addrs = null;
+  const na = __net_resolve(hostBytes, port);
+  if (na) addrs = [na];
+  else {
+    const out2 = __net_dns(1, hostBytes, port);
+    if (out2 !== null) {
+      addrs = [];
+      for (const ipText of out2.split(" ")) {
+        const b4 = __parse_ipv4(ipText);
+        if (b4) addrs.push({ ip: b4, port: port, v6: false, scope: 0 });
+      }
+    }
+  }
+  if (!addrs || addrs.length === 0) return 6;
+  const h = __fs_next++;
+  __net_addr_lists.set(h, { addrs: addrs, idx: 0 });
+  __store(out, "u64", h);
+  return 0;
+}
+function __net_addr_list_next(lh, outHas, outHandle) {
+  const lst = __net_addr_lists.get(Math.trunc(lh));
+  if (!lst) return 2;
+  outHas = Math.trunc(outHas);
+  outHandle = Math.trunc(outHandle);
+  if (outHas === 0 || outHandle === 0)
+    throw new Error("sa-js: store to non-pointer");
+  if (lst.idx >= lst.addrs.length) {
+    __store(outHas, "u64", 0);
+    __store(outHandle, "u64", 0);
+    return 0;
+  }
+  const na = lst.addrs[lst.idx++];
+  __store(outHas, "u64", 1);
+  __store(outHandle, "u64", __net_alloc_addr(na));
+  return 0;
+}
+function __net_addr_list_remaining(lh, out) {
+  const lst = __net_addr_lists.get(Math.trunc(lh));
+  if (!lst) return 2;
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", lst.addrs.length - lst.idx);
+  return 0;
+}
+function __net_addr_list_reset(lh) {
+  const lst = __net_addr_lists.get(Math.trunc(lh));
+  if (!lst) return 2;
+  lst.idx = 0;
+  return 0;
+}
+function __net_addr_list_free(lh) {
+  __net_addr_lists.delete(Math.trunc(lh));
+  return 0;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -12317,6 +12547,7 @@ let call_js ctx dst func args =
     || func = "sa_fs_read_file_base64"
     || func = "sa_fs_read_dir_json" || func = "sa_fs_read_dir_entries"
     || func = "sa_test_fallible_i32_value"
+    || func = "sa_net_addr_free"
   in
   let declared_fallible =
     match find_sig ctx.m func with
@@ -14401,6 +14632,42 @@ let call_js ctx dst func args =
              (Printf.sprintf
                 "__net_ascii_format(3, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_net_addr_host" ->
+           assign (Printf.sprintf "__net_addr_host(%s)" (arg 0))
+       | "sa_net_addr_host_len" ->
+           assign (Printf.sprintf "__net_addr_host_len(%s)" (arg 0))
+       | "sa_net_addr_port" ->
+           assign (Printf.sprintf "__net_addr_port(%s)" (arg 0))
+       | "sa_net_addr_family" ->
+           assign (Printf.sprintf "__net_addr_family(%s)" (arg 0))
+       | "sa_net_addr_scope_id" ->
+           assign (Printf.sprintf "__net_addr_scope_id(%s)" (arg 0))
+       | "sa_net_addr_free" ->
+           assign (Printf.sprintf "__net_addr_free(%s)" (arg 0))
+       | "sa_std_net_addr_format" ->
+           assign
+             (Printf.sprintf "__net_addr_format(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_to_socket_addr_first" ->
+           assign
+             (Printf.sprintf "__net_to_addr(%s, %s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_to_socket_addr_list" ->
+           assign
+             (Printf.sprintf "__net_to_addr(%s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_addr_list_next" ->
+           assign
+             (Printf.sprintf "__net_addr_list_next(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_net_addr_list_remaining" ->
+           assign
+             (Printf.sprintf "__net_addr_list_remaining(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_net_addr_list_reset" ->
+           assign (Printf.sprintf "__net_addr_list_reset(%s)" (arg 0))
+       | "sa_std_net_addr_list_free" ->
+           assign (Printf.sprintf "__net_addr_list_free(%s)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -14437,7 +14704,9 @@ let call_js ctx dst func args =
                     fd_open/fd_read/fd_close/signal/sqlite3_*/\
                     dlopen/dlsym/dlclose/npm_*/os_user_info/\
                     ui_username/sa_pty_*/sa_net_ipv4_*/\
-                    sa_net_ipv6_*/sa_net_socket_addr_*, \
+                    sa_net_ipv6_*/sa_net_socket_addr_*/\
+                    sa_net_addr_*/sa_std_net_addr_*/\
+                    sa_std_net_to_socket_addr_*, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
