@@ -75265,6 +75265,1386 @@ L_E:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 134 "";
+  (* std_net+net_plain whole-family expansion segment one
+     (IO backbone cut 1/4, tcp both generations): 70 names
+     core-mirrored over the shared sa_fs_alloc counter with
+     net listener/stream/addr/opt tables; fs close arms
+     consult the net tables.  Differential vs interpreter
+     on loopback: core_net_tcp_std (188 checks),
+     core_net_tcp_plain (43), fallible status exits 6/2.
+     Plain fallible names are declared plain u64 in the
+     main probe (value form); status form is pinned by
+     the two exit cases.  Bad-host arms are not pinned:
+     this environment resolves wildcard DNS. *)
+  run_case "core_net_tcp_std" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HOST = utf8:"127.0.0.1"
+@const BADHOST = utf8:"no_such_host_xyz.invalid"
+@const HELLO = utf8:"hello"
+@const WORLD = utf8:"world!"
+@const AB = utf8:"ab"
+@const CDE = utf8:"cde"
+@const SFNAME = utf8:"sa_c_net_sf.txt"
+@const SFDATA = utf8:"sendfile-data"
+@extern sa_std_net_tcp_listen(h: ptr, hlen: u64, port: u64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect(h: ptr, hlen: u64, port: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(h: ptr, hlen: u64, port: u64, ns: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_addr(a: u64, ns: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_all(h: ptr, hlen: u64, port: u64, ns: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peek(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read_vectored(h: u64, iovs: ptr, count: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_vectored(h: u64, iovs: ptr, count: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nonblocking(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_nonblocking(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_stream_set_read_timeout(h: u64, ns: i64) -> i32
+@extern sa_std_net_tcp_stream_set_write_timeout(h: u64, ns: i64) -> i32
+@extern sa_std_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nodelay(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_stream_nodelay(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_recv_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_recv_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_send_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_send_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_linger(h: u64, on: i64, ns: i64) -> i32
+@extern sa_std_net_tcp_stream_linger(h: u64, out: ptr, out2: ptr) -> i32
+@extern sa_std_net_tcp_stream_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_quickack(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_stream_quickack(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_deferaccept(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_stream_deferaccept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_keepalive(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_stream_keepalive(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_keepalive_params(h: u64, a: i64, b: i64, c: i64) -> i32
+@extern sa_std_net_tcp_stream_send_file(h: u64, fh: u64, off: i64, count: i64, out: ptr, outo: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_reuseaddr(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseport(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_take_error(h: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i32
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 64
+    buf2 = alloc 64
+    iovs = alloc 32
+    neg = sub 0, 1
+    r = call @sa_std_net_tcp_listen(&HOST, 9, 0, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000000)
+    cnt = add cnt, c
+    !c
+    !v
+    lh = load slot+0 as u64
+    port = load slot2+0 as u32
+    c = call @chkge(port, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    r = call @sa_std_net_tcp_listen(&HOST, 9, port, slot, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_connect(&HOST, 9, port, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000001)
+    cnt = add cnt, c
+    !c
+    !v
+    sh = load slot+0 as u64
+    r = call @sa_std_net_tcp_accept(lh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000002)
+    cnt = add cnt, c
+    !c
+    !v
+    ah = load slot+0 as u64
+    r = call @sa_std_net_tcp_connect(&HOST, 9, port, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000003)
+    cnt = add cnt, c
+    !c
+    !v
+    sh2 = load slot+0 as u64
+    r = call @sa_std_net_tcp_accept_addr(lh, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000004)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 1000005)
+    cnt = add cnt, c
+    !c
+    !v
+    ah2 = load slot+0 as u64
+    r = call @sa_std_net_tcp_listener_local_addr(lh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000006)
+    cnt = add cnt, c
+    !c
+    !v
+    laddr = load slot+0 as u64
+    r = call @sa_std_net_tcp_stream_local_addr(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000007)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_peer_addr(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000008)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_write(sh, &HELLO, 5, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_peek(ah, buf, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_net_tcp_stream_read(ah, buf, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_net_tcp_stream_write(ah, &WORLD, 6, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_read(sh, buf, 3, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_read(sh, buf, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    store iovs+0, &AB as ptr
+    store iovs+8, 2 as u64
+    store iovs+16, &CDE as ptr
+    store iovs+24, 3 as u64
+    r = call @sa_std_net_tcp_stream_write_vectored(sh, iovs, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    store iovs+0, buf as ptr
+    store iovs+8, 2 as u64
+    store iovs+16, buf2 as ptr
+    store iovs+24, 8 as u64
+    r = call @sa_std_net_tcp_stream_read_vectored(ah, iovs, 2, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf2, 0, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf2, 2, 101)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    r = call @sa_std_net_tcp_stream_write_vectored(sh, iovs, 0, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_net_tcp_stream_read_vectored(ah, iovs, 0, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_set_read_timeout(sh, 123456789)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read_timeout(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 123456789)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_set_write_timeout(sh, 987654321)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_write_timeout(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 987654321)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_set_nodelay(sh, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_nodelay(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_set_ttl(sh, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_ttl(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_set_recv_buffer_size(sh, 8192)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_recv_buffer_size(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 8192)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_set_send_buffer_size(sh, 16384)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_send_buffer_size(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 16384)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_set_quickack(sh, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_quickack(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_set_deferaccept(sh, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_deferaccept(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_set_keepalive(sh, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_keepalive(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_set_linger(sh, 1, 999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_linger(sh, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 999)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_set_keepalive_params(sh, 11, 22, 33)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_std_net_tcp_stream_take_error(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_listener_set_reuseaddr(lh, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_listener_set_reuseport(lh, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_listener_set_only_v6(lh, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_listener_only_v6(lh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_listener_set_ttl(lh, 65)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_listener_ttl(lh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_net_tcp_listener_take_error(lh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_set_nodelay(424242, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_nodelay(424242, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_read_timeout(424243, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_net_tcp_stream_take_error(424242, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_listener_take_error(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_set_nonblocking(sh, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_set_nonblocking(sh, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_set_nonblocking(424242, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_listener_set_nonblocking(424242, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_listener_set_nonblocking(lh, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_accept(lh, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_listener_set_nonblocking(lh, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_try_clone(sh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000009)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_listener_try_clone(lh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000010)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_net_tcp_stream_from_raw_fd(neg, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_net_tcp_listener_from_raw_fd(neg, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_from_raw_fd(0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000011)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_listener_from_raw_fd(0, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000012)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_connect_timeout(&HOST, 9, port, 5000000000, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000013)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_accept(lh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000014)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_connect_timeout(&HOST, 9, 70000, 5000000000, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect_timeout(&HOST, 9, port, 0, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect_timeout_all(&HOST, 9, port, 5000000000, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000015)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_accept(lh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000016)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_connect_timeout_all(&HOST, 9, 70000, 5000000000, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect_timeout_all(&HOST, 9, port, 0, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect_timeout_addr(424242, 0, slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect_timeout_addr(424242, 5000000000, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect_timeout_addr(laddr, 5000000000, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000017)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_accept(lh, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000018)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_listen(&HOST, 9, 0, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000019)
+    cnt = add cnt, c
+    !c
+    !v
+    lh2 = load slot+0 as u64
+    port2 = load slot2+0 as u32
+    r = call @sa_fs_file_close(lh2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect_timeout(&HOST, 9, port2, 5000000000, slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_connect(&HOST, 9, port2, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_write_file(&SFNAME, 13, &SFDATA, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_open_read(&SFNAME, 13, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000020)
+    cnt = add cnt, c
+    !c
+    !v
+    fh = load slot+0 as u64
+    r = call @sa_std_net_tcp_stream_send_file(sh, fh, 4, 5, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_read(ah, buf, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkp(buf, 0, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 4, 45)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_net_tcp_stream_send_file(sh, fh, 10, 100, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u64
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_read(ah, buf, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_tcp_stream_send_file(sh, fh, 0, 1, 0, slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_send_file(424242, fh, 0, 1, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_send_file(sh, 424242, 0, 1, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_accept(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_accept_addr(424242, slot, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_listener_local_addr(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read(424242, buf, 64, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_peek(424242, buf, 64, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_write(424242, &HELLO, 5, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read_vectored(424242, iovs, 2, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_write_vectored(424242, iovs, 2, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_local_addr(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_peer_addr(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_try_clone(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_listener_try_clone(424242, slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(ah2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read(sh2, buf, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_fs_file_close(ah)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_file_close(ah)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_file_close(lh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(sh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    ok = eq cnt, 188
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_net_tcp_plain" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HOST = utf8:"127.0.0.1"
+@const PING = utf8:"ping"
+@const PONG = utf8:"pong"
+@extern sa_std_net_tcp_listen(h: ptr, hlen: u64, port: u64, out: ptr, outp: ptr) -> i32
+@extern sa_net_tcp_listener_bind(h: ptr, hlen: u64, port: u64) -> u64
+@extern sa_net_tcp_connect(h: ptr, hlen: u64, port: u64) -> u64
+@extern sa_net_tcp_listener_accept(h: u64) -> u64
+@extern sa_net_tcp_listener_local_addr(h: u64) -> u64
+@extern sa_net_tcp_stream_read(h: u64, buf: ptr, cap: u64) -> u64
+@extern sa_net_tcp_stream_write_all(h: u64, buf: ptr, len: u64) -> u64
+@extern sa_net_tcp_stream_read_exact(h: u64, buf: ptr, len: u64) -> u64
+@extern sa_net_tcp_stream_close(h: u64) -> u64
+@extern sa_net_tcp_listener_close(h: u64) -> u64
+@extern sa_net_tcp_stream_peer_addr(h: u64) -> i64
+@extern sa_net_tcp_stream_peek(h: u64, buf: ptr, cap: u64) -> i64
+@extern sa_net_tcp_stream_write(h: u64, buf: ptr, len: u64) -> i64
+@extern sa_net_tcp_stream_shutdown(h: u64, how: i64) -> i32
+@extern sa_net_tcp_stream_flush(h: u64) -> i32
+@extern sa_net_tcp_stream_set_read_timeout(h: u64, ns: i64) -> i32
+@extern sa_net_tcp_stream_set_write_timeout(h: u64, ns: i64) -> i32
+@extern sa_net_tcp_stream_set_nodelay(h: u64, en: i64) -> i32
+@extern sa_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_nonblocking(h: u64, en: i64) -> i32
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 64
+    neg2 = sub 0, 2
+    r = call @sa_std_net_tcp_listen(&HOST, 9, 0, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1000000)
+    cnt = add cnt, c
+    !c
+    !v
+    lh = load slot+0 as u64
+    port = load slot2+0 as u32
+    sh = call @sa_net_tcp_connect(&HOST, 9, port)
+    c = call @chk(sh, 1000001)
+    cnt = add cnt, c
+    !c
+    ah = call @sa_net_tcp_listener_accept(lh)
+    c = call @chk(ah, 1000002)
+    cnt = add cnt, c
+    !c
+    la = call @sa_net_tcp_listener_local_addr(lh)
+    c = call @chk(la, 1000003)
+    cnt = add cnt, c
+    !c
+    pa = call @sa_net_tcp_stream_peer_addr(sh)
+    c = call @chk(pa, 1000004)
+    cnt = add cnt, c
+    !c
+    !pa
+    r = call @sa_net_tcp_stream_peer_addr(424242)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    wv = call @sa_net_tcp_stream_write_all(sh, &PING, 4)
+    c = call @chk(wv, 0)
+    cnt = add cnt, c
+    !c
+    !wv
+    fr = call @sa_net_tcp_stream_peek(ah, buf, 64)
+    pv = call @sa_net_tcp_stream_peek(ah, buf, 64)
+    c = call @chk(pv, 4)
+    cnt = add cnt, c
+    !c
+    !pv
+    rv = call @sa_net_tcp_stream_read_exact(ah, buf, 4)
+    c = call @chk(rv, 0)
+    cnt = add cnt, c
+    !c
+    !rv
+    c = call @chkp(buf, 0, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 103)
+    cnt = add cnt, c
+    !c
+    wv2 = call @sa_net_tcp_stream_write(ah, &PONG, 4)
+    c = call @chk(wv2, 4)
+    cnt = add cnt, c
+    !c
+    !wv2
+    n = call @sa_net_tcp_stream_read(sh, buf, 64)
+    c = call @chk(n, 4)
+    cnt = add cnt, c
+    !c
+    !n
+    c = call @chkp(buf, 0, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 1, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 2, 110)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(buf, 3, 103)
+    cnt = add cnt, c
+    !c
+    pv = call @sa_net_tcp_stream_peek(424242, buf, 64)
+    c = call @chk(pv, neg2)
+    cnt = add cnt, c
+    !c
+    !pv
+    wv2 = call @sa_net_tcp_stream_write(424242, &PING, 4)
+    c = call @chk(wv2, neg2)
+    cnt = add cnt, c
+    !c
+    !wv2
+    r = call @sa_net_tcp_stream_set_read_timeout(ah, 111)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_set_read_timeout(424242, 111)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_set_write_timeout(ah, 222)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_set_write_timeout(424242, 222)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_set_nodelay(ah, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_set_nodelay(424242, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_set_ttl(ah, 63)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_set_ttl(424242, 63)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_set_nonblocking(ah, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_set_nonblocking(424242, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_set_nonblocking(ah, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_flush(ah)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_flush(424242)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_shutdown(sh, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_shutdown(424242, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    n = call @sa_net_tcp_stream_read(ah, buf, 64)
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    !c
+    !n
+    lh2 = call @sa_net_tcp_listener_bind(&HOST, 9, 0)
+    c = call @chk(lh2, 1000005)
+    cnt = add cnt, c
+    !c
+    cv = call @sa_net_tcp_listener_close(lh2)
+    c = call @chk(cv, 0)
+    cnt = add cnt, c
+    !c
+    !cv
+    cv = call @sa_net_tcp_stream_close(ah)
+    c = call @chk(cv, 0)
+    cnt = add cnt, c
+    !c
+    !cv
+    cv = call @sa_net_tcp_stream_close(sh)
+    c = call @chk(cv, 0)
+    cnt = add cnt, c
+    !c
+    !cv
+    cv = call @sa_net_tcp_listener_close(lh)
+    c = call @chk(cv, 0)
+    cnt = add cnt, c
+    !c
+    !cv
+    ok = eq cnt, 43
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_net_tcp_bind_conflict" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HOST = utf8:"127.0.0.1"
+@extern sa_std_net_tcp_listen(h: ptr, hlen: u64, port: u64, out: ptr, outp: ptr) -> i32
+@extern sa_net_tcp_listener_bind(h: ptr, hlen: u64, port: u64) -> u64!
+@main() -> i32!:
+L_E:
+    slot = alloc 8
+    slot2 = alloc 8
+    r = call @sa_std_net_tcp_listen(&HOST, 9, 0, slot, slot2)
+    !r
+    port = load slot2+0 as u32
+    fr = call @sa_net_tcp_listener_bind(&HOST, 9, port)
+    lh = ? fr
+    return lh
+|}) 6 "";
+  run_case "core_net_tcp_close_twice" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HOST = utf8:"127.0.0.1"
+@extern sa_net_tcp_listener_bind(h: ptr, hlen: u64, port: u64) -> u64!
+@extern sa_net_tcp_listener_close(h: u64) -> u64!
+@main() -> i32!:
+L_E:
+    fr = call @sa_net_tcp_listener_bind(&HOST, 9, 0)
+    lh = ? fr
+    fr2 = call @sa_net_tcp_listener_close(lh)
+    cv = ? fr2
+    !cv
+    fr3 = call @sa_net_tcp_listener_close(lh)
+    cv2 = ? fr3
+    return cv2
+|}) 2 "";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
