@@ -1,0 +1,48 @@
+@extern sa_global_bytes_set(&name: ptr, name_len: u64, &value: ptr, value_len: u64) -> i32
+@extern sa_global_bytes_get(&name: ptr, name_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_idmap_new(&out: ptr) -> i32
+@extern sa_idmap_set(handle: u64, key: u64, &value: ptr, value_len: u64) -> i32
+@extern sa_idmap_get(handle: u64, key: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_idmap_free(handle: u64) -> i32
+@const KEY = utf8:"color"
+@const BLUE = utf8:"blue"
+@const ITEM = utf8:"one"
+
+@main() -> i32:
+entry:
+    slot = stack_alloc 8
+    left = stack_alloc 8
+    right = stack_alloc 8
+    store slot+0, 0 as u64
+    store left+0, 0x1122334400000000 as u64
+    store right+0, 0x5544332200000000 as u64
+    gs = call @sa_global_bytes_set(&KEY, 5, &BLUE, 4)
+    gg = call @sa_global_bytes_get(&KEY, 5, &left, 4, &slot)
+    gl = load slot+0 as u64
+    gt = load left+0 as u64
+    mn = call @sa_idmap_new(&slot)
+    map = load slot+0 as u64
+    ms = call @sa_idmap_set(map, 11, &ITEM, 3)
+    mg = call @sa_idmap_get(map, 11, &right, 8, &slot)
+    ml = load slot+0 as u64
+    mt = load right+0 as u64
+    mf = call @sa_idmap_free(map)
+    !slot
+    !left
+    !right
+    s1 = or gs, gg
+    s2 = or mn, ms
+    s3 = or mg, mf
+    s4 = or s1, s2
+    statuses = or s4, s3
+    s_ok = eq statuses, 0
+    g_len = eq gl, 4
+    g_text = eq gt, 0x1122334465756c62
+    m_len = eq ml, 3
+    m_text = eq mt, 0x5544332200656e6f
+    g_ok = and g_len, g_text
+    m_ok = and m_len, m_text
+    contents = and g_ok, m_ok
+    all_ok = and s_ok, contents
+    status = sub 1, all_ok
+    return status

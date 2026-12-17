@@ -1722,6 +1722,24 @@ let native_f64_to_integer_cast () =
      List.length (List.filter (String.equal "cvtsi2sd xmm0, rax") lines) <> 1 then
     failwith "f64 assignment casts must truncate and preserve the full unsigned range"
 
+let native_complete_bytes_copy_out () =
+  let path = "test/fixtures/native_complete_bytes_copy_out/main.sa" in
+  let m = Flattener.parse_file path in
+  let _, proof = Compile.verify_asm m in
+  let lines = Emit_asm.emit_asm ~asm_calls:proof m |> String.split_on_char '\n' |> List.map String.trim in
+  let rec checked_copy = function
+    | ".Lsa_bytes_copy_out:" :: "mov [r8], rdx" :: "cmp rdx, rcx" ::
+      "ja .Lsa_bytes_copy_out_trunc" :: "test rdx, rdx" ::
+      "jz .Lsa_bytes_copy_out_done" :: "test rdi, rdi" ::
+      "jz .Lsa_bytes_copy_out_invalid" :: "mov rcx, rdx" :: "cld" ::
+      "rep movsb" :: _ -> true
+    | _ :: rest -> checked_copy rest
+    | [] -> false
+  in
+  if List.length (List.filter (String.equal "call .Lsa_bytes_copy_out") lines) <> 2 ||
+     not (checked_copy lines) then
+    failwith "both byte getters must publish length, then decide before touching the caller buffer"
+
 let decimal_exponent_in_mixed_call () =
   let source price = {|#def e1 = 2
 @remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
@@ -2838,6 +2856,7 @@ let () =
     | [_; "native-f64-literal-cast"] -> ("native-f64-literal-cast", native_f64_literal_cast)
     | [_; "native-f64-register-cast"] -> ("native-f64-register-cast", native_f64_register_cast)
     | [_; "native-f64-to-integer-cast"] -> ("native-f64-to-integer-cast", native_f64_to_integer_cast)
+    | [_; "native-complete-bytes-copy-out"] -> ("native-complete-bytes-copy-out", native_complete_bytes_copy_out)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "signed-to-f32-rounds-at-conversion"] ->

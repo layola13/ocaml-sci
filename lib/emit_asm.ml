@@ -13708,7 +13708,38 @@ let emit_builtins m buf =
     e "    xor eax, eax";
     e "    ret";
   end;
-  if declared "sa_global_bytes_get" && not (defined "sa_global_bytes_get") then begin
+  let native_global_bytes_get =
+    declared "sa_global_bytes_get" && not (defined "sa_global_bytes_get")
+  in
+  let native_idmap_get =
+    declared "sa_idmap_get" && not (defined "sa_idmap_get")
+  in
+  if native_global_bytes_get || native_idmap_get then begin
+    (* After lookup: destination, stored bytes, length, capacity, out_len.
+       Report the required length even on truncation, but commit the
+       caller-buffer copy only when the complete value fits. *)
+    e ".Lsa_bytes_copy_out:";
+    e "    mov [r8], rdx";
+    e "    cmp rdx, rcx";
+    e "    ja .Lsa_bytes_copy_out_trunc";
+    e "    test rdx, rdx";
+    e "    jz .Lsa_bytes_copy_out_done";
+    e "    test rdi, rdi";
+    e "    jz .Lsa_bytes_copy_out_invalid";
+    e "    mov rcx, rdx";
+    e "    cld";
+    e "    rep movsb";
+    e ".Lsa_bytes_copy_out_done:";
+    e "    xor eax, eax";
+    e "    ret";
+    e ".Lsa_bytes_copy_out_trunc:";
+    e "    mov eax, 9";
+    e "    ret";
+    e ".Lsa_bytes_copy_out_invalid:";
+    e "    mov eax, 1";
+    e "    ret"
+  end;
+  if native_global_bytes_get then begin
     e "sa_global_bytes_get:";
     e "    push r12";
     e "    push r13";
@@ -13720,6 +13751,15 @@ let emit_builtins m buf =
     e "    mov r14, rdx";
     e "    mov r15, rcx";
     e "    mov rbx, r8";
+    e "    test rbx, rbx";
+    e "    jz .Lsa_gbget_invalid";
+    e "    mov qword ptr [rbx], 0";
+    e "    test r12, r12";
+    e "    jz .Lsa_gbget_invalid";
+    e "    test r13, r13";
+    e "    jz .Lsa_gbget_invalid";
+    e "    cmp r13, 1024";
+    e "    ja .Lsa_gbget_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_gbget_loop:";
     e "    cmp r8, 64";
@@ -13748,30 +13788,18 @@ let emit_builtins m buf =
     e "    jmp .Lsa_gbget_loop";
     e ".Lsa_gbget_new:";
     e ".Lsa_gbget_full:";
-    e "    mov qword ptr [rbx], 0";
     e "    mov eax, 3";
     e "    jmp .Lsa_gbget_ret";
     e ".Lsa_gbget_found:";
-    e "    mov rax, [r9+32]";
-    e "    mov [rbx], rax";
-    e "    mov r10, [r9+24]";
-    e "    xor ecx, ecx";
-    e ".Lsa_gbget_copy:";
-    e "    cmp rcx, rax";
-    e "    jae .Lsa_gbget_copied";
-    e "    cmp rcx, r15";
-    e "    jae .Lsa_gbget_copied";
-    e "    movzx edx, byte ptr [r10+rcx]";
-    e "    mov [r14+rcx], dl";
-    e "    inc rcx";
-    e "    jmp .Lsa_gbget_copy";
-    e ".Lsa_gbget_copied:";
-    e "    cmp r15, rax";
-    e "    jb .Lsa_gbget_trunc";
-    e "    xor eax, eax";
+    e "    mov rdi, r14";
+    e "    mov rsi, [r9+24]";
+    e "    mov rdx, [r9+32]";
+    e "    mov rcx, r15";
+    e "    mov r8, rbx";
+    e "    call .Lsa_bytes_copy_out";
     e "    jmp .Lsa_gbget_ret";
-    e ".Lsa_gbget_trunc:";
-    e "    mov eax, 9";
+    e ".Lsa_gbget_invalid:";
+    e "    mov eax, 1";
     e ".Lsa_gbget_ret:";
     e "    pop rbx";
     e "    pop r15";
@@ -14122,7 +14150,7 @@ let emit_builtins m buf =
     e "    pop r12";
     e "    ret";
   end;
-  if declared "sa_idmap_get" && not (defined "sa_idmap_get") then begin
+  if native_idmap_get then begin
     e "sa_idmap_get:";
     e "    push r12";
     e "    push r13";
@@ -14134,6 +14162,9 @@ let emit_builtins m buf =
     e "    mov r14, rdx";
     e "    mov r15, rcx";
     e "    mov rbx, r8";
+    e "    test rbx, rbx";
+    e "    jz .Lsa_idmap_get_invalid";
+    e "    mov qword ptr [rbx], 0";
     e "    test r12, r12";
     e "    jz .Lsa_idmap_get_invalid";
     e "    xor r8d, r8d";
@@ -14167,36 +14198,19 @@ let emit_builtins m buf =
     e "    inc r8";
     e "    jmp .Lsa_idmap_get_eloop";
     e ".Lsa_idmap_get_efound:";
-    e "    mov rax, [r10+24]";
-    e "    mov [rbx], rax";
-    e "    mov rdx, [r10+16]";
-    e "    xor ecx, ecx";
-    e ".Lsa_idmap_get_copy:";
-    e "    cmp rcx, rax";
-    e "    jae .Lsa_idmap_get_copied";
-    e "    cmp rcx, r15";
-    e "    jae .Lsa_idmap_get_copied";
-    e "    movzx esi, byte ptr [rdx+rcx]";
-    e "    mov [r14+rcx], sil";
-    e "    inc rcx";
-    e "    jmp .Lsa_idmap_get_copy";
-    e ".Lsa_idmap_get_copied:";
-    e "    cmp r15, rax";
-    e "    jb .Lsa_idmap_get_trunc";
-    e "    xor eax, eax";
-    e "    jmp .Lsa_idmap_get_ret";
-    e ".Lsa_idmap_get_trunc:";
-    e "    mov eax, 9";
+    e "    mov rdi, r14";
+    e "    mov rsi, [r10+16]";
+    e "    mov rdx, [r10+24]";
+    e "    mov rcx, r15";
+    e "    mov r8, rbx";
+    e "    call .Lsa_bytes_copy_out";
     e "    jmp .Lsa_idmap_get_ret";
     e ".Lsa_idmap_get_miss:";
-    e "    mov qword ptr [rbx], 0";
+    e ".Lsa_idmap_get_notfound:";
     e "    mov eax, 3";
     e "    jmp .Lsa_idmap_get_ret";
     e ".Lsa_idmap_get_invalid:";
     e "    mov eax, 1";
-    e "    jmp .Lsa_idmap_get_ret";
-    e ".Lsa_idmap_get_notfound:";
-    e "    mov eax, 3";
     e ".Lsa_idmap_get_ret:";
     e "    pop rbx";
     e "    pop r15";
