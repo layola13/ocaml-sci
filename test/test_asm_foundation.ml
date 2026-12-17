@@ -1678,6 +1678,22 @@ let native_float_relations () =
     contains (["ucomisd xmm0, xmm1"] @ predicate @ ["movzx rax, al"]) lines) predicates) then
     failwith "native floating relations must use the appropriate unordered policy"
 
+let native_f64_literal_cast () =
+  let path = "test/fixtures/native_f64_literal_cast/main.sa" in
+  let ordinary = Flattener.parse_file path in
+  let m = Flattener.parse_file ~asm_text:true path in
+  let _, proof = Compile.verify_asm m in
+  let count_casts m =
+    Array.fold_left (fun count instruction ->
+      match instruction.Syntax.body with
+      | Syntax.Op { op = Syntax.Op_sitofp; target_ty = Some Sa_types.F64; _ } -> count + 1
+      | _ -> count) 0 m.Syntax.insts
+  in
+  let lines = Emit_asm.emit_asm ~asm_calls:proof m |> String.split_on_char '\n' |> List.map String.trim in
+  if count_casts ordinary <> 0 || count_casts m <> 2 ||
+     List.length (List.filter (String.equal "cvtsi2sd xmm0, rax") lines) <> 2 then
+    failwith "only explicit signed-decimal as f64 must use native numeric conversion"
+
 let decimal_exponent_in_mixed_call () =
   let source price = {|#def e1 = 2
 @remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
@@ -2791,6 +2807,7 @@ let () =
     | [_; "native-f32-return-boundary"] ->
         ("native-f32-return-boundary", native_f32_return_boundary)
     | [_; "native-float-relations"] -> ("native-float-relations", native_float_relations)
+    | [_; "native-f64-literal-cast"] -> ("native-f64-literal-cast", native_f64_literal_cast)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "signed-to-f32-rounds-at-conversion"] ->

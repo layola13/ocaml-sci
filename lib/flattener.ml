@@ -1547,9 +1547,21 @@ let classify_assignment ctx ln lhs rhs =
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs operands" first_word) ())
      | _ ->
-         (* plain assign: dst = value *)
          let src = value_of_text ctx rhs ~file ~lineno in
-         append_inst ctx ln (Assign { dst; src }) ln.text)
+         (* Preserve the explicit numeric cast on the native text path.
+            Only signed decimal literals establish the source type here;
+            a register name or an unsigned bit pattern is not that proof. *)
+         let signed_decimal_literal atom n =
+           String.for_all (function '0' .. '9' | '+' | '-' | '_' -> true | _ -> false) atom &&
+           Int64.of_string_opt atom = Some n
+         in
+         (match Util.split_ws rhs, src with
+          | [ atom; "as"; "f64" ], Imm n
+            when ctx.asm_text && signed_decimal_literal atom n ->
+              append_inst ctx ln
+                (Op { dst; op = Op_sitofp; a = src; b = None; c = None; target_ty = Some F64 })
+                ln.text
+          | _ -> append_inst ctx ln (Assign { dst; src }) ln.text))
 
 let classify_direct ctx ln t =
   let file = ln.file and lineno = ln.lineno in

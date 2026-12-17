@@ -1,0 +1,10 @@
+@main() -> i32:
+entry:
+    debit = -17 as f64
+    credit = 42 as f64
+    fraction = 1.75 as f64
+    whole = fadd debit, credit
+    balance = fadd whole, fraction
+    correct = fcmp_eq balance, 26.75
+    status = sub 1, correct
+    return status
