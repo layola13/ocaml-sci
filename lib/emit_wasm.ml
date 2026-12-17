@@ -416,14 +416,24 @@ let i64_const b n =
   byte b 0x42;
   sleb b n
 
-(* mask / sign-extend the i64 on the stack to [bits] (interp trunc) *)
+(* mask / sign-extend the i64 on the stack to [bits] (interp trunc);
+   unit 20 short forms: i64.extend{8,16,32}_s (1B, was shl/shr 6B),
+   u32 via wrap+extend_i32_u (2B, was mask const+and 6B) *)
 let emit_trunc_to b bits signed =
   if bits < 64 then
-    if signed then begin
-      i64_const b (Int64.of_int (64 - bits));
-      byte b 0x86 (* i64.shl *);
-      i64_const b (Int64.of_int (64 - bits));
-      byte b 0x87 (* i64.shr_s *)
+    if signed then
+      (match bits with
+       | 8 -> byte b 0xc2 (* i64.extend8_s *)
+       | 16 -> byte b 0xc3 (* i64.extend16_s *)
+       | 32 -> byte b 0xc4 (* i64.extend32_s *)
+       | _ ->
+           i64_const b (Int64.of_int (64 - bits));
+           byte b 0x86 (* i64.shl *);
+           i64_const b (Int64.of_int (64 - bits));
+           byte b 0x87 (* i64.shr_s *))
+    else if bits = 32 then begin
+      byte b 0xa7 (* i32.wrap_i64 *);
+      byte b 0xad (* i64.extend_i32_u *)
     end
     else begin
       i64_const b (Int64.sub (Int64.shift_left 1L bits) 1L);
@@ -1702,35 +1712,30 @@ let emit_function m lay type_index_of returns_owning alloc_helper
       segment_of_label; type_index_of; alloc_helper; release_helper }
   in
   let body = Buffer.create 1024 in
-  (* locals: regs beyond params, status, pc (i32), scratch as needed *)
+  (* locals: regs beyond params, status, pc (i32), scratch as needed;
+     unit 20: adjacent same-type locals share one run entry *)
   let extra_regs = List.filteri (fun i _ -> i >= n_params) regs in
-  vec_len body
-    (List.length extra_regs + List.length status_regs + 1
-     + (if need_tmp then 1 else 0) + (if need_tmp32 then 1 else 0)
-     + (if need_aux then 6 else 0));
+  let local_wtys =
+    List.map (fun r -> wty_of_prim (prim_of_reg ctx r)) extra_regs
+    @ List.map (fun _ -> WI64) status_regs
+    @ [ WI32 (* pc *) ]
+    @ (if need_tmp then [ WI64 ] else [])
+    @ (if need_tmp32 then [ WI32 ] else [])
+    @ (if need_aux then [ WI64; WI64; WI64; WI64; WI64; WI64 ] else [])
+  in
+  let runs =
+    List.fold_left
+      (fun acc w ->
+         match acc with
+         | (n, w') :: rest when w' = w -> (n + 1, w) :: rest
+         | _ -> (1, w) :: acc)
+      [] local_wtys
+    |> List.rev
+  in
+  vec_len body (List.length runs);
   List.iter
-    (fun r ->
-       uleb_int body 1;
-       byte body (wty_byte (wty_of_prim (prim_of_reg ctx r))))
-    extra_regs;
-  List.iter
-    (fun _ -> uleb_int body 1; byte body (wty_byte WI64))
-    status_regs;
-  uleb_int body 1;
-  byte body (wty_byte WI32); (* pc *)
-  if need_tmp then begin
-    uleb_int body 1;
-    byte body (wty_byte WI64) (* tmp *)
-  end;
-  if need_tmp32 then begin
-    uleb_int body 1;
-    byte body (wty_byte WI32) (* tmp32 *)
-  end;
-  if need_aux then
-    for _ = 1 to 6 do
-      uleb_int body 1;
-      byte body (wty_byte WI64) (* aux cur/prev/blk/rem/next/size *)
-    done;
+    (fun (n, w) -> uleb_int body n; byte body (wty_byte w))
+    runs;
   (* dispatch loop *)
   byte body 0x03 (* loop *);
   byte body 0x40;
@@ -2096,6 +2101,36 @@ let emit_wasm (m : module_) : string =
     @ List.filter_map
         (fun (addr, t) -> if t = "" then None else Some (addr, t))
         lay.texts
+  in
+  (* unit 20: merge a segment into the previous one (zero-filling
+     the alignment gap) when the gap is smaller than the segment
+     header it saves; order preserved, overlaps never merged *)
+  let sleb_len n =
+    let rec go n acc =
+      let sign = n land 0x40 <> 0 in
+      let rest = n asr 7 in
+      if (rest = 0 && not sign) || (rest = -1 && sign) then acc
+      else go rest (acc + 1)
+    in
+    go n 1
+  in
+  let uleb_len n =
+    let rec go n acc = if n < 128 then acc else go (n lsr 7) (acc + 1) in
+    go n 1
+  in
+  let data_segs =
+    List.fold_left
+      (fun acc (addr, bytes) ->
+         match acc with
+         | (paddr, pbytes) :: rest
+           when addr >= paddr + String.length pbytes
+                && addr - (paddr + String.length pbytes)
+                   < 3 + sleb_len addr + uleb_len (String.length bytes) ->
+             let gap = addr - (paddr + String.length pbytes) in
+             (paddr, pbytes ^ String.make gap '\x00' ^ bytes) :: rest
+         | _ -> (addr, bytes) :: acc)
+      [] data_segs
+    |> List.rev
   in
   if data_segs <> [] then begin
     let sec = Buffer.create 1024 in

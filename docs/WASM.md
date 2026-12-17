@@ -159,11 +159,25 @@ RESULT-WASM-UNIT16.md。单元 17 extern 导入裁剪：量化抽样未用
 导入表再赋函数索引（call/vtable/element/export 全走 func_index
 一致重映射）：963 7281→5472B、81 8888→8767B，抽样中位 727B
 不变，普查仍 1942/1942。审计工具 tools/wasm_import_audit.py
-（SA_WASM_AUDIT=1）。详见 RESULT-WASM-UNIT17.md。
+（SA_WASM_AUDIT=1）。详见 RESULT-WASM-UNIT17.md。单元 18 启动
+优化：net 宿主解析占宿主开销过半，wasm_run.mjs 改懒加载
+net/zlib/os + 同步实例化，hello 超 node 空跑开销 25.3→
+5.4-8.4ms，普查仍 1942/1942。详见 RESULT-WASM-UNIT18.md。
+单元 19 wasm 与 js 差分（sunny-js 只读引用）：1942 例 1865
+一致、wasm_wrong 0，非一致全 js 侧（数值宽度/i64 舍入 23、
+宿主面未长 41、响亮拒绝 10）。详见 RESULT-WASM-UNIT19.md。
+单元 20 体积优化（tools/wasm_size_audit.py 量化）：alloc/
+release 内联对 ~605B/对是主项，可达位点 >=2 抽共享
+$alloc/$release helper（单例内联）、scratch locals 按需
+声明、locals 同类型 run 分组、data 段相邻合并、trunc 短
+编码（extend*_s/wrap+extend）：语料抽样总 200655→158374B
+（-21.1%）、中位 727→620B、max 8767→4048B，examples 总
+67580→35828B（-47.0%），普查仍 1942/1942。详见
+RESULT-WASM-UNIT20.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 40 项
+./_build/default/test/test_wasm.exe          # 结构测试 44 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0

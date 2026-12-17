@@ -196,6 +196,25 @@ L_ENTRY:
     return 0
 |}
 
+(* unit 20 trunc short forms: i8/i16/i32 -> i64.extend*_s,
+   u32 -> wrap+extend_i32_u *)
+let trunc_short =
+  {|
+@main() -> i32:
+L_ENTRY:
+    big = 4294967301 as i64
+    a = trunc big as i8
+    b = trunc big as i16
+    c = trunc big as i32
+    d = trunc big as u32
+    !a
+    !b
+    !c
+    !d
+    !big
+    return 0
+|}
+
 let native_nonempty =
   {|
 @main() -> i32:
@@ -580,26 +599,26 @@ let () =
      a wrongly-emitted release call would add 4B *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 3 && String.length oc = 805);
+    (count_occurrences oc magic_const = 3 && String.length oc = 803);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
-    (count_occurrences bc magic_const = 3 && String.length bc = 806);
+    (count_occurrences bc magic_const = 3 && String.length bc = 802);
   let ic = emit indirect_call in
   check "wasm call_indirect return release recycles"
     (count_occurrences ic magic_const = 3);
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 3 && String.length tc = 901);
+    (count_occurrences tc magic_const = 3 && String.length tc = 889);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 3 && String.length sa = 775);
+    (count_occurrences sa magic_const = 3 && String.length sa = 771);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 3 && String.length sp = 806);
+    (count_occurrences sp magic_const = 3 && String.length sp = 800);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 3 && String.length ec = 831);
+    (count_occurrences ec magic_const = 3 && String.length ec = 825);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"
@@ -640,5 +659,9 @@ let () =
     (has_magic he && count_occurrences he magic_const = 3
      && String.length he < 1200);
   check "wasm helper emit deterministic" (emit helper_extract = he);
+  let ts = emit trunc_short in
+  check "wasm trunc extend short forms"
+    (contains ts "\xc2" && contains ts "\xc3" && contains ts "\xc4");
+  check "wasm trunc emit deterministic" (emit trunc_short = ts);
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
