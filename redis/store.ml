@@ -84,5 +84,9 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "COPY"::_, _::a::b::_ -> (match Hashtbl.find_opt tbl a with Some v->Hashtbl.replace tbl b v;Resp.Int 1L|None->Resp.Int 0L)
  | (("ZRANK"|"ZREVRANK") as cmd)::_, _::k::m::_ -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Bulk None | Some h->if not (Hashtbl.mem h m) then Resp.Bulk None else let sorted=Hashtbl.fold (fun mm sc a->(sc,mm)::a) h [] |> List.sort (fun (a,x) (b,y)->if a<>b then compare a b else compare x y) in let rec find i=function []->None|(_,mm)::r->if mm=m then Some i else find (i+1) r in (match find 0 sorted with Some i->Resp.Int (Int64.of_int (if cmd="ZREVRANK" then List.length sorted-1-i else i))|None->Resp.Bulk None))
  | "ZCOUNT"::_, _::k::lo::hi::_ -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some h->let bound s=let excl=String.length s>0&&s.[0]='(' in let s=if excl then String.sub s 1 (String.length s-1) else s in let v=match String.lowercase_ascii s with "-inf"->neg_infinity|"+inf"|"inf"->infinity|_->(try float_of_string s with _->nan) in (v,excl) in let (lo,lo_excl)=bound lo and (hi,hi_excl)=bound hi in if classify_float lo=FP_nan||classify_float hi=FP_nan then Resp.Error "ERR min or max is not a float" else Resp.Int (Int64.of_int (Hashtbl.fold (fun _ sc a->if (if lo_excl then sc>lo else sc>=lo)&&(if hi_excl then sc<hi else sc<=hi) then a+1 else a) h 0)))
+ | "INFO"::_, _ -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
+ | "COMMAND"::_, _ -> Resp.Array (Some [])
+ | "SELECT"::_, _ -> Resp.Simple "OK"
+ | "AUTH"::_, _ -> Resp.Simple "OK"
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
