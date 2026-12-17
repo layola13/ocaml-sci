@@ -602,7 +602,29 @@
      positive length 6, negative length reading empty,
      unknown handles kind 0 / is_unnamed 1 / null ptr /
      len 0, free [0,0] known and [2,0] unknown, none of
-     the family touching [sa_std_last_error]);
+     the family touching [sa_std_last_error]),
+     the net tcp core ([sa_std_net_tcp_listen]/
+     [sa_std_net_tcp_accept]/[sa_std_net_tcp_accept_addr]/
+     [sa_std_net_tcp_connect]/
+     [sa_std_net_tcp_stream_read]/
+     [sa_std_net_tcp_stream_write]/
+     [sa_std_net_tcp_listener_local_addr]/
+     [sa_std_net_tcp_stream_local_addr]/
+     [sa_std_net_tcp_stream_peer_addr] plus [sa_std_close]
+     over listener/stream handles: handles from the
+     shared 1000000 counter, out slots zeroed before the
+     host read or handle lookup (null out throwing,
+     except read/write reporting 6 after the transfer),
+     unknown handles 2, empty/0.0.0.0 listen host the v4
+     wildcard, ports wrapping modulo 65536, single
+     read/write transfers with cap <= 0 storing 0 and a
+     null read buffer dropping data, accept_addr
+     allocating stream before peer address, errno
+     through [fs_err_code] for listen/accept/connect
+     and 6 for read/write/address queries, one python3
+     supervisor holding all sockets since node has no
+     synchronous socket I/O; without python3 the
+     creating calls report 6);
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -2829,6 +2851,20 @@ function __std_fs_file_seek(h, whence, offset, out) {
 }
 function __std_close(h) {
   h = Math.trunc(h);
+  /* interpreter order: net streams, net listeners, net
+     udp sockets (not landed yet), then fs files */
+  if (__net_streams.has(h)) {
+    const id = __net_streams.get(h);
+    __net_streams.delete(h);
+    __net_cmd("close " + id);
+    return 0;
+  }
+  if (__net_listeners.has(h)) {
+    const id = __net_listeners.get(h);
+    __net_listeners.delete(h);
+    __net_cmd("close " + id);
+    return 0;
+  }
   const e = __fs_files.get(h);
   if (e) {
     __fs_files.delete(h);
@@ -13389,6 +13425,298 @@ function __net_unix_len(h, kind) {
 function __net_unix_free(h) {
   return __net_unix_addrs.delete(Math.trunc(h)) ? [0, 0] : [2, 0];
 }
+/* Net tcp core (sa_std_net_tcp_listen/accept/accept_addr/
+   connect, sa_std_net_tcp_stream_read/write,
+   sa_std_net_tcp_listener_local_addr,
+   sa_std_net_tcp_stream_local_addr/peer_addr, plus
+   sa_std_close over listener/stream handles), mirroring
+   the interpreter: handles from the shared 1000000
+   counter, out slots zeroed before the host is read or
+   the handle is looked up (null out throws like the
+   interpreter's store-to-non-pointer, except read/write
+   whose out store sits inside the error mapping so a
+   null out reports 6 after the transfer), unknown
+   handles 2 with read/write leaving the out slot
+   untouched, listen treating an empty or 0.0.0.0 host
+   as the v4 wildcard and resolving anything else
+   literal-first like the address handles, ports
+   wrapping modulo 65536 in bind/connect exactly as
+   the interpreter's sockaddr port does (a non-literal
+   name with an out-of-range port fails resolution
+   first and reports 6), SO_REUSEADDR and backlog 128,
+   single read/write transfers (cap <= 0 reads nothing
+   and stores 0, a null read buffer drops the data but
+   still stores the count, write length 0 stores 0 and
+   a negative length is 6), accept_addr allocating the
+   stream handle before the peer address handle, local/
+   peer address handles carrying scope 0, errno mapped
+   through the interpreter's fs_err_code for listen/
+   accept/connect and flattened to 6 for read/write/
+   address queries, none of the family touching
+   sa_std_last_error.  Node has no synchronous socket
+   accept/read/write, so one python3 supervisor process
+   holds every listener/stream socket and serves
+   blocking commands over fd 3 exactly like the pty
+   sessions; without python3 the creating calls
+   report 6 where the interpreter would succeed. */
+const __net_listeners = new Map();
+const __net_streams = new Map();
+const __NET_HELPER = [
+  "import base64,errno,os,socket",
+  "def send(s):",
+  "    data=(s+'\\n').encode()",
+  "    while data:",
+  "        data=data[os.write(3,data):]",
+  "def readcmd():",
+  "    line=b''",
+  "    while not line.endswith(b'\\n'):",
+  "        chunk=os.read(3,65536)",
+  "        if not chunk:",
+  "            return None",
+  "        line+=chunk",
+  "    return line.decode().strip().split(' ')",
+  "def unb64(tok):",
+  "    return b'' if tok=='-' else base64.b64decode(tok)",
+  "def b64(data):",
+  "    return base64.b64encode(data).decode() if data else '-'",
+  "socks={}",
+  "nextid=[1]",
+  "def alloc(s):",
+  "    i=nextid[0]; nextid[0]+=1; socks[i]=s; return i",
+  "def addr_of(sa):",
+  "    fam=6 if len(sa)>2 else 4",
+  "    return '%d %s %d'%(fam,b64(sa[0].encode()),sa[1])",
+  "while True:",
+  "    parts=readcmd()",
+  "    if parts is None:",
+  "        break",
+  "    cmd=parts[0]",
+  "    try:",
+  "        if cmd=='listen' or cmd=='connect':",
+  "            fam=socket.AF_INET6 if parts[1]=='6' else socket.AF_INET",
+  "            ip=unb64(parts[2]).decode()",
+  "            port=int(parts[3]); scope=int(parts[4])",
+  "            addr=(ip,port,0,scope) if fam==socket.AF_INET6 else (ip,port)",
+  "            s=socket.socket(fam,socket.SOCK_STREAM)",
+  "            try:",
+  "                if cmd=='listen':",
+  "                    s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)",
+  "                    s.bind(addr)",
+  "                    s.listen(128)",
+  "                    send('ok %d %d'%(alloc(s),s.getsockname()[1]))",
+  "                else:",
+  "                    s.connect(addr)",
+  "                    send('ok %d'%alloc(s))",
+  "            except BaseException:",
+  "                s.close()",
+  "                raise",
+  "        elif cmd=='accept':",
+  "            c,peer=socks[int(parts[1])].accept()",
+  "            send('ok %d %s'%(alloc(c),addr_of(peer)))",
+  "        elif cmd=='read':",
+  "            data=socks[int(parts[1])].recv(int(parts[2]))",
+  "            send('ok %d %s'%(len(data),b64(data)))",
+  "        elif cmd=='write':",
+  "            data=unb64(parts[2])",
+  "            send('ok %d'%socks[int(parts[1])].send(data))",
+  "        elif cmd=='addr':",
+  "            s=socks[int(parts[1])]",
+  "            sa=s.getpeername() if parts[2]=='1' else s.getsockname()",
+  "            send('ok '+addr_of(sa))",
+  "        elif cmd=='close':",
+  "            s=socks.pop(int(parts[1]),None)",
+  "            if s is not None:",
+  "                try:",
+  "                    s.close()",
+  "                except OSError:",
+  "                    pass",
+  "            send('ok')",
+  "        else:",
+  "            send('err 0')",
+  "    except OSError as e:",
+  "        try:",
+  "            send('err %d'%(e.errno or 0))",
+  "        except Exception:",
+  "            break",
+  "    except Exception:",
+  "        try:",
+  "            send('err 0')",
+  "        except Exception:",
+  "            break",
+].join("\n");
+let __net_sess = null;
+let __net_sess_dead = false;
+function __net_supervisor() {
+  if (__net_sess) return __net_sess;
+  if (__net_sess_dead) return null;
+  const cp = __node_cp();
+  if (!cp || !cp.spawn || !__node_fs()) { __net_sess_dead = true; return null; }
+  let child;
+  try {
+    child = cp.spawn("python3", ["-c", __NET_HELPER],
+      { stdio: ["ignore", "ignore", "inherit", "pipe"] });
+  } catch (e) { __net_sess_dead = true; return null; }
+  child.on("error", function () {});
+  const sock = child.stdio && child.stdio[3];
+  const fd = sock && sock._handle && sock._handle.fd;
+  if (typeof fd !== "number" || !__make_blocking(fd)) {
+    try { child.kill(); } catch (e) {}
+    __net_sess_dead = true;
+    return null;
+  }
+  if (child.unref) child.unref();
+  if (sock.unref) sock.unref();
+  __net_sess = { child: child, fd: fd, buf: "" };
+  return __net_sess;
+}
+function __net_cmd(line) {
+  const sess = __net_supervisor();
+  if (!sess) return null;
+  const resp = __pty_cmd(sess, line);
+  if (resp === null) { __net_sess = null; __net_sess_dead = true; }
+  return resp;
+}
+function __net_errno_code(n) {
+  switch (n) {
+    case 2: return 3;
+    case 1: case 13: return 4;
+    case 22: case 14: return 1;
+    case 9: return 2;
+    case 12: return 5;
+    default: return 6;
+  }
+}
+function __net_err_resp(resp) {
+  if (!resp) return 6;
+  const p = resp.split(" ");
+  return p[0] === "err" ? __net_errno_code(parseInt(p[1], 10) || 0) : 6;
+}
+function __net_na_from(fam, ipB64, port) {
+  const ipText = __latin1(Buffer.from(ipB64 || "", "base64"));
+  if (fam === 6) {
+    const b16 = __parse_ipv6(ipText);
+    return { ip: b16 || new Uint8Array(16), port: port, v6: true, scope: 0 };
+  }
+  const b4 = __parse_ipv4(ipText);
+  return { ip: b4 || new Uint8Array(4), port: port, v6: false, scope: 0 };
+}
+function __net_tcp_open(hostPtr, hostLen, port, out, outPort, listen) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  if (listen) {
+    outPort = Math.trunc(outPort);
+    if (outPort === 0) throw new Error("sa-js: store to non-pointer");
+    __store(outPort, "u32", 0);
+  }
+  port = Math.trunc(port);
+  hostPtr = Math.trunc(hostPtr);
+  hostLen = Math.trunc(hostLen);
+  if (hostPtr === 0 && hostLen > 0) return 6;
+  let hostBytes;
+  try { hostBytes = __bytes(hostPtr, hostLen); }
+  catch (e) { return 6; }
+  const host = __latin1(hostBytes);
+  let na;
+  if (listen && (host === "" || host === "0.0.0.0")) {
+    na = { ip: new Uint8Array(4), port: port, v6: false, scope: 0 };
+  } else {
+    na = __net_resolve(hostBytes, port);
+    if (!na) return 6;
+  }
+  const ipText = __net_host_text(na).split("%")[0];
+  const resp = __net_cmd((listen ? "listen " : "connect ")
+    + (na.v6 ? 6 : 4) + " " + __pty_b64(__encoder.encode(ipText))
+    + " " + (port & 0xFFFF) + " " + ((na.scope || 0) >>> 0));
+  if (!resp || !resp.startsWith("ok ")) return __net_err_resp(resp);
+  const parts = resp.split(" ");
+  const h = __fs_next++;
+  (listen ? __net_listeners : __net_streams).set(h, parseInt(parts[1], 10));
+  __store(out, "u64", h);
+  if (listen) __store(outPort, "u32", parseInt(parts[2], 10));
+  return 0;
+}
+function __net_tcp_accept(lh, out, addrOut) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  if (addrOut >= 0) {
+    addrOut = Math.trunc(addrOut);
+    if (addrOut === 0) throw new Error("sa-js: store to non-pointer");
+    __store(addrOut, "u64", 0);
+  }
+  const id = __net_listeners.get(Math.trunc(lh));
+  if (id === undefined) return 2;
+  const resp = __net_cmd("accept " + id);
+  if (!resp || !resp.startsWith("ok ")) return __net_err_resp(resp);
+  const parts = resp.split(" ");
+  const h = __fs_next++;
+  __net_streams.set(h, parseInt(parts[1], 10));
+  __store(out, "u64", h);
+  if (addrOut >= 0) {
+    const na = __net_na_from(parseInt(parts[2], 10), parts[3],
+                             parseInt(parts[4], 10));
+    __store(addrOut, "u64", __net_alloc_addr(na));
+  }
+  return 0;
+}
+function __net_tcp_addr(table, h, out, which) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  const id = table.get(Math.trunc(h));
+  if (id === undefined) return 2;
+  const resp = __net_cmd("addr " + id + " " + which);
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  const parts = resp.split(" ");
+  const na = __net_na_from(parseInt(parts[1], 10), parts[2],
+                           parseInt(parts[3], 10));
+  __store(out, "u64", __net_alloc_addr(na));
+  return 0;
+}
+function __net_tcp_read(sh, buf, cap, out) {
+  const id = __net_streams.get(Math.trunc(sh));
+  if (id === undefined) return 2;
+  cap = Math.trunc(cap);
+  out = Math.trunc(out);
+  if (cap <= 0) {
+    if (out === 0) return 6;
+    __store(out, "u64", 0);
+    return 0;
+  }
+  const resp = __net_cmd("read " + id + " " + cap);
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  const parts = resp.split(" ");
+  const data = Buffer.from(parts[2] || "", "base64");
+  buf = Math.trunc(buf);
+  if (buf !== 0 && data.length > 0) {
+    try { __mem.set(data, buf); } catch (e) { return 6; }
+  }
+  if (out === 0) return 6;
+  __store(out, "u64", parseInt(parts[1], 10));
+  return 0;
+}
+function __net_tcp_write(sh, buf, len, out) {
+  const id = __net_streams.get(Math.trunc(sh));
+  if (id === undefined) return 2;
+  len = Math.trunc(len);
+  out = Math.trunc(out);
+  if (len < 0) return 6;
+  if (len === 0) {
+    if (out === 0) return 6;
+    __store(out, "u64", 0);
+    return 0;
+  }
+  buf = Math.trunc(buf);
+  if (buf === 0) return 6;
+  let data;
+  try { data = __bytes(buf, len); } catch (e) { return 6; }
+  const resp = __net_cmd("write " + id + " " + __pty_b64(data));
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  if (out === 0) return 6;
+  __store(out, "u64", parseInt(resp.split(" ")[1], 10));
+  return 0;
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -15887,6 +16215,42 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__net_unix_len(%s, 2)" (arg 0))
        | "sa_net_unix_addr_free" ->
            assign (Printf.sprintf "__net_unix_free(%s)" (arg 0))
+       | "sa_std_net_tcp_listen" ->
+           assign
+             (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_net_tcp_connect" ->
+           assign
+             (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, -1, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_tcp_accept" ->
+           assign
+             (Printf.sprintf "__net_tcp_accept(%s, %s, -1)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_accept_addr" ->
+           assign
+             (Printf.sprintf "__net_tcp_accept(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_net_tcp_listener_local_addr" ->
+           assign
+             (Printf.sprintf "__net_tcp_addr(__net_listeners, %s, %s, 0)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_local_addr" ->
+           assign
+             (Printf.sprintf "__net_tcp_addr(__net_streams, %s, %s, 0)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_peer_addr" ->
+           assign
+             (Printf.sprintf "__net_tcp_addr(__net_streams, %s, %s, 1)"
+                (arg 0) (arg 1))
+       | "sa_std_net_tcp_stream_read" ->
+           assign
+             (Printf.sprintf "__net_tcp_read(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_tcp_stream_write" ->
+           assign
+             (Printf.sprintf "__net_tcp_write(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -15927,7 +16291,14 @@ let call_js ctx dst func args =
                     sa_net_addr_*/sa_std_net_addr_*/\
                     sa_std_net_to_socket_addr_*/\
                     sa_net_unix_addr_*/\
-                    sa_std_net_unix_addr_from_*, \
+                    sa_std_net_unix_addr_from_*/\
+                    sa_std_net_tcp_listen/sa_std_net_tcp_accept*/\
+                    sa_std_net_tcp_connect/\
+                    sa_std_net_tcp_stream_read/\
+                    sa_std_net_tcp_stream_write/\
+                    sa_std_net_tcp_listener_local_addr/\
+                    sa_std_net_tcp_stream_local_addr/\
+                    sa_std_net_tcp_stream_peer_addr, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 
