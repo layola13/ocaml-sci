@@ -51106,6 +51106,111 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  run_case "sweep_match_combo_e" (prelude ^ {|@extern sa_json_parse(&b: ptr, len: u64) -> u64
+@extern sa_json_object_get_i64(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_toml_parse(&b: ptr, len: u64) -> u64
+@extern sa_toml_get_string(doc: u64, &path: ptr, path_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_yaml_parse(&b: ptr, len: u64) -> u64
+@extern sa_yaml_kind(doc: u64, &path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_regex_compile(&pat: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, &text: ptr, len: u64) -> u64
+@extern sa_std_multipart_parse(&body: ptr, body_len: u64, &ct: ptr, ct_len: u64, &out: ptr) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@const J = utf8:"{\"a\":42}"
+@const K = utf8:"a"
+@const T = utf8:"name = \"xy\"\n"
+@const Y = utf8:"a: 7\n"
+@const P = utf8:"a+"
+@const X = utf8:"caaab"
+@const CT = utf8:"multipart/form-data; boundary=BB"
+@const BD = utf8:"--BB\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\nv\r\n--BB--\r\n"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    slot = alloc 16
+    jn = call @sa_json_parse(&J, 8)
+    c = call @chk(jn, 1000000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_json_object_get_i64(jn, &K, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !jn
+    td = call @sa_toml_parse(&T, 12)
+    c = call @chk(td, 100000)
+    cnt = add cnt, c
+    !c
+    r = call @sa_toml_get_string(td, &K, 1, &slot, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !td
+    yd = call @sa_yaml_parse(&Y, 5)
+    c = call @chk(yd, 100001)
+    cnt = add cnt, c
+    !c
+    r = call @sa_yaml_kind(yd, &K, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !yd
+    re = call @sa_regex_compile(&P, 2, 1)
+    c = call @chk(re, 1000001)
+    cnt = add cnt, c
+    !c
+    m = call @sa_regex_match(re, &X, 5)
+    c = call @chk(m, 1000002)
+    cnt = add cnt, c
+    !c
+    !re
+    !m
+    r = call @sa_std_multipart_parse(&BD, 61, &CT, 32, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    mh = load slot+0 as u64
+    c = call @chk(mh, 100002)
+    cnt = add cnt, c
+    !c
+    n = call @sa_std_multipart_count(mh)
+    c = call @chk(n, 1)
+    cnt = add cnt, c
+    !c
+    !mh
+    !slot
+    ok = eq cnt, 13
+    !cnt
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
