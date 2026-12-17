@@ -902,7 +902,45 @@ let core_externs =
     "sa_fs_dir_entry_free";
     "sa_std_fs_read_dir_entries";
     "sa_std_fs_read_dir_json";
-    "sa_std_fs_dir_entries_get" ]
+    "sa_std_fs_dir_entries_get";
+    "sa_fs_remove_file";
+    "sa_fs_remove_path";
+    "sa_fs_rename";
+    "sa_fs_make_dir";
+    "sa_fs_create_dir";
+    "sa_fs_make_dir_mode";
+    "sa_fs_create_dir_mode";
+    "sa_fs_mkdir_p";
+    "sa_fs_remove_dir";
+    "sa_fs_remove_dir_all";
+    "sa_fs_copy_file";
+    "sa_fs_set_permissions";
+    "sa_fs_set_times_ms";
+    "sa_fs_hard_link";
+    "sa_fs_symlink";
+    "sa_fs_chown";
+    "sa_fs_lchown";
+    "sa_fs_fchown";
+    "sa_fs_chroot";
+    "sa_fs_mkfifo";
+    "sa_fs_watch_create";
+    "sa_fs_watch_add";
+    "sa_fs_watch_remove";
+    "sa_fs_watch_poll";
+    "sa_fs_watch_next";
+    "sa_fs_watch_close";
+    "sa_std_fd_dup_raw";
+    "sa_std_fd_from_raw";
+    "sa_std_fd_into_raw";
+    "sa_std_fd_close_raw";
+    "sa_std_fd_is_terminal";
+    "sa_std_fd_as_raw";
+    "sa_std_fd_dup";
+    "sa_std_fs_remove";
+    "sa_std_fs_exists";
+    "sa_std_fs_try_exists";
+    "sa_std_fs_canonicalize";
+    "sa_std_fs_read_link" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -1558,7 +1596,45 @@ let fs_externs =
     "sa_fs_dir_entry_free";
     "sa_std_fs_read_dir_entries";
     "sa_std_fs_read_dir_json";
-    "sa_std_fs_dir_entries_get" ]
+    "sa_std_fs_dir_entries_get";
+    "sa_fs_remove_file";
+    "sa_fs_remove_path";
+    "sa_fs_rename";
+    "sa_fs_make_dir";
+    "sa_fs_create_dir";
+    "sa_fs_make_dir_mode";
+    "sa_fs_create_dir_mode";
+    "sa_fs_mkdir_p";
+    "sa_fs_remove_dir";
+    "sa_fs_remove_dir_all";
+    "sa_fs_copy_file";
+    "sa_fs_set_permissions";
+    "sa_fs_set_times_ms";
+    "sa_fs_hard_link";
+    "sa_fs_symlink";
+    "sa_fs_chown";
+    "sa_fs_lchown";
+    "sa_fs_fchown";
+    "sa_fs_chroot";
+    "sa_fs_mkfifo";
+    "sa_fs_watch_create";
+    "sa_fs_watch_add";
+    "sa_fs_watch_remove";
+    "sa_fs_watch_poll";
+    "sa_fs_watch_next";
+    "sa_fs_watch_close";
+    "sa_std_fd_dup_raw";
+    "sa_std_fd_from_raw";
+    "sa_std_fd_into_raw";
+    "sa_std_fd_close_raw";
+    "sa_std_fd_is_terminal";
+    "sa_std_fd_as_raw";
+    "sa_std_fd_dup";
+    "sa_std_fs_remove";
+    "sa_std_fs_exists";
+    "sa_std_fs_try_exists";
+    "sa_std_fs_canonicalize";
+    "sa_std_fs_read_link" ]
 
 (* sa_math_* names that resolve straight against libm (same name
    minus the prefix, same semantics as the interpreter's OCaml
@@ -1628,6 +1704,13 @@ let libc_externs =
     (* task-group helper call: POSIX getpid (guarded
        include); same hijack class as above *)
     "getpid";
+    (* fs segment-three helper calls: POSIX unlink/rmdir/
+       rename/mkdir/chmod/link/symlink/chown/fchown/
+       chroot/mkfifo/access/realpath/dup/isatty/utimes
+       (self-declared); same hijack class as above *)
+    "unlink"; "rmdir"; "rename"; "mkdir"; "chmod"; "link";
+    "symlink"; "chown"; "fchown"; "chroot"; "mkfifo";
+    "access"; "realpath"; "dup"; "isatty"; "utimes";
     (* F-class mem/dl/signal direct names: mmap/munmap/
        mprotect/signal/dlopen/dlsym/dlclose resolve against
        libc/libdl directly (guarded includes + -ldl link
@@ -25290,6 +25373,496 @@ static SA_UNUSED int64_t sa_cx_fs_dir_bulk(int64_t h, void *out,
   }
   return (int64_t)n;
 }
+/* fs whole-family segment three core helpers (IO backbone,
+   inventory cut 3/3 remove/rename/link/chown/watch/fd plus
+   std remove/exists/canonicalize/read_link): the last 38
+   fs names, mirrored from lib/interp.ml, closing the fs
+   family at 139 names.  Handles and buffers keep coming
+   from the shared sa_fs_alloc/sa_fmt tables.  Quirks kept
+   verbatim: make_dir/mkdir_p ignore EEXIST per component
+   (an existing file as the final component succeeds, the
+   empty path and "." succeed), lchown calls chown exactly
+   like the interpreter (it follows symlinks), watch is a
+   stub surface returning 8 with watch_create zeroing its
+   out slot, canonicalize echoes the input path when
+   realpath fails unless SA_FS_ROOT is configured (then
+   failure is the fs error and escaping every root is 4),
+   set_times_ms goes through float seconds and utimes so
+   the microsecond truncation matches.  The interpreter
+   proc pidfd table does not exist in generated C yet, so
+   the fd arms see plain fds until the process segment.
+   No dependency beyond libc; POSIX names are self-declared
+   for strict C99.  The Windows form maps what it can
+   (unlink/rmdir/mkdir/chmod/access/dup/isatty) and fails
+   6 for link/symlink/chown/chroot/mkfifo/utimes/readlink
+   and directory tree removal, all untested. */
+#if defined(_WIN32)
+#include <direct.h>
+#define SA_CX_FS_UNLINK _unlink
+#define SA_CX_FS_RMDIR _rmdir
+#define SA_CX_FS_MKDIR(p, m) _mkdir(p)
+#define SA_CX_FS_CHMOD _chmod
+#define SA_CX_FS_ACCESS _access
+#define SA_CX_FS_DUP _dup
+#define SA_CX_FS_ISATTY _isatty
+#else
+extern int unlink(const char *);
+extern int rmdir(const char *);
+extern int mkdir(const char *, unsigned int);
+extern int chmod(const char *, unsigned int);
+extern int link(const char *, const char *);
+extern int symlink(const char *, const char *);
+extern int chown(const char *, unsigned int, unsigned int);
+extern int fchown(int, unsigned int, unsigned int);
+extern int chroot(const char *);
+extern int mkfifo(const char *, unsigned int);
+extern int access(const char *, int);
+extern char *realpath(const char *, char *);
+extern int dup(int);
+extern int isatty(int);
+extern int utimes(const char *, const void *);
+extern long readlink(const char *, char *, size_t);
+#define SA_CX_FS_UNLINK unlink
+#define SA_CX_FS_RMDIR rmdir
+#define SA_CX_FS_MKDIR mkdir
+#define SA_CX_FS_CHMOD chmod
+#define SA_CX_FS_ACCESS access
+#define SA_CX_FS_DUP dup
+#define SA_CX_FS_ISATTY isatty
+#endif
+#ifndef EEXIST
+#define EEXIST 17
+#endif
+#ifndef F_OK
+#define F_OK 0
+#endif
+static SA_UNUSED int32_t sa_cx_fs_mkdir_p(const char *path,
+                                          int64_t mode) {
+  /* interpreter fs_mkdir_p: split on '/', skip empty and
+     "." components, mkdir each prefix ignoring EEXIST */
+  uint64_t cap = strlen(path) + 2;
+  char *cur = malloc(cap);
+  uint64_t clen = 0;
+  const char *p = path;
+  if (path[0] == '/') { cur[0] = '/'; cur[1] = 0; clen = 1; }
+  else cur[0] = 0;
+  while (*p) {
+    const char *slash = strchr(p, '/');
+    uint64_t plen = slash ? (uint64_t)(slash - p) : strlen(p);
+    if (plen > 0 && !(plen == 1 && p[0] == '.')) {
+      if (clen > 0 && cur[clen - 1] != '/') cur[clen++] = '/';
+      memcpy(cur + clen, p, (size_t)plen);
+      clen += plen;
+      cur[clen] = 0;
+      if (SA_CX_FS_MKDIR(cur, (unsigned int)sa_cx_fs_i63(mode)) != 0
+          && errno != EEXIST) {
+        int32_t rc = sa_cx_fs_err();
+        free(cur);
+        return rc;
+      }
+    }
+    if (!slash) break;
+    p = slash + 1;
+  }
+  free(cur);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fs_rm_tree(const char *path) {
+  /* interpreter rm_tree: lstat, recurse into real
+     directories only (symlinks are unlinked), rmdir */
+  sa_cx_fs_stat_t st;
+  if (SA_CX_FS_LSTAT(path, &st) != 0) return sa_cx_fs_err();
+  if ((st.st_mode & 0170000) != 0040000)
+    return SA_CX_FS_UNLINK(path) != 0 ? sa_cx_fs_err() : 0;
+#if defined(SA_CX_FS_HAVE_DIRENT)
+  {
+    DIR *dh = opendir(path);
+    struct dirent *de;
+    if (!dh) return sa_cx_fs_err();
+    while ((de = readdir(dh)) != 0) {
+      uint64_t plen = strlen(path), nlen = strlen(de->d_name);
+      char *child;
+      int32_t rc;
+      if (strcmp(de->d_name, ".") == 0
+          || strcmp(de->d_name, "..") == 0)
+        continue;
+      child = malloc(plen + nlen + 2);
+      memcpy(child, path, (size_t)plen);
+      if (plen > 0 && path[plen - 1] != '/') child[plen++] = '/';
+      memcpy(child + plen, de->d_name, (size_t)nlen + 1);
+      rc = sa_cx_fs_rm_tree(child);
+      free(child);
+      if (rc != 0) { closedir(dh); return rc; }
+    }
+    closedir(dh);
+  }
+  return SA_CX_FS_RMDIR(path) != 0 ? sa_cx_fs_err() : 0;
+#else
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_fs_path_op(void *p, int64_t plen,
+                                          int op, int64_t mode) {
+  /* op 0 unlink, 1 rmdir, 2 mkdir, 3 chmod, 4 mkfifo,
+     5 chroot, 6 mkdir_p, 7 remove_tree */
+  int32_t perr, rc;
+  char *path = sa_cx_fs_path(p, plen, &perr);
+  unsigned int m = (unsigned int)sa_cx_fs_i63(mode);
+  if (!path) return perr;
+  switch (op) {
+    case 0:
+      rc = SA_CX_FS_UNLINK(path) != 0 ? sa_cx_fs_err() : 0;
+      break;
+    case 1:
+      rc = SA_CX_FS_RMDIR(path) != 0 ? sa_cx_fs_err() : 0;
+      break;
+    case 2:
+      rc = SA_CX_FS_MKDIR(path, m) != 0 ? sa_cx_fs_err() : 0;
+      break;
+    case 3:
+      rc = SA_CX_FS_CHMOD(path, m) != 0 ? sa_cx_fs_err() : 0;
+      break;
+#if defined(_WIN32)
+    case 4: case 5:
+      rc = 6;
+      break;
+#else
+    case 4:
+      rc = mkfifo(path, m) != 0 ? sa_cx_fs_err() : 0;
+      break;
+    case 5:
+      rc = chroot(path) != 0 ? sa_cx_fs_err() : 0;
+      break;
+#endif
+    case 6:
+      rc = sa_cx_fs_mkdir_p(path, mode);
+      break;
+    default:
+      rc = sa_cx_fs_rm_tree(path);
+      break;
+  }
+  free(path);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_fs_two_path(void *p1, int64_t l1,
+                                           void *p2, int64_t l2,
+                                           int op) {
+  /* op 0 rename, 1 hard link, 2 symlink, 3 copy_file */
+  int32_t perr, rc;
+  char *a = sa_cx_fs_path(p1, l1, &perr);
+  char *b;
+  if (!a) return perr;
+  b = sa_cx_fs_path(p2, l2, &perr);
+  if (!b) { free(a); return perr; }
+  if (op == 0) {
+    rc = rename(a, b) != 0 ? sa_cx_fs_err() : 0;
+#if defined(_WIN32)
+  } else if (op == 1 || op == 2) {
+    rc = 6;
+#else
+  } else if (op == 1) {
+    rc = link(a, b) != 0 ? sa_cx_fs_err() : 0;
+  } else if (op == 2) {
+    rc = symlink(a, b) != 0 ? sa_cx_fs_err() : 0;
+#endif
+  } else {
+    /* interpreter copy_file: read the whole source (cap
+       256MiB, silent truncation) before opening the
+       destination, so a missing source leaves it alone */
+    int ifd = SA_CX_FS_OPEN(a, O_RDONLY, 0);
+    char *buf = 0;
+    uint64_t len = 0, alloc = 0;
+    int ofd, ok;
+    if (ifd < 0) { rc = sa_cx_fs_err(); free(a); free(b); return rc; }
+    while (len < 268435456ULL) {
+      uint64_t want = 268435456ULL - len;
+      long n;
+      if (want > 8192) want = 8192;
+      if (len + want > alloc) {
+        alloc = alloc ? alloc * 2 : 8192;
+        if (alloc < len + want) alloc = len + want;
+        buf = realloc(buf, (size_t)alloc);
+      }
+      n = (long)SA_CX_FS_READ(ifd, buf + len, want);
+      if (n < 0) {
+        rc = sa_cx_fs_err();
+        SA_CX_FS_CLOSE(ifd);
+        free(buf); free(a); free(b);
+        return rc;
+      }
+      if (n == 0) break;
+      len += (uint64_t)n;
+    }
+    SA_CX_FS_CLOSE(ifd);
+    ofd = SA_CX_FS_OPEN(b, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (ofd < 0) {
+      rc = sa_cx_fs_err();
+      free(buf); free(a); free(b);
+      return rc;
+    }
+    ok = sa_cx_fs_write_all(ofd, buf, (int64_t)len);
+    SA_CX_FS_CLOSE(ofd);
+    free(buf);
+    rc = ok ? 0 : 6;
+  }
+  free(a);
+  free(b);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_fs_set_times(void *p, int64_t plen,
+                                            int64_t a_ms,
+                                            int64_t m_ms) {
+  int32_t perr, rc;
+  char *path = sa_cx_fs_path(p, plen, &perr);
+#if defined(_WIN32)
+  (void)a_ms; (void)m_ms;
+  if (!path) return perr;
+  free(path);
+  return 6;
+#else
+  struct { long tv_sec; long tv_usec; } tv[2];
+  double as, ms;
+  if (!path) return perr;
+  /* interpreter: Unix.utimes with float seconds; the
+     timeval conversion truncates toward zero */
+  as = (double)sa_cx_fs_i63(a_ms) / 1000.0;
+  ms = (double)sa_cx_fs_i63(m_ms) / 1000.0;
+  tv[0].tv_sec = (long)as;
+  tv[0].tv_usec = (long)((as - (double)tv[0].tv_sec) * 1000000.0);
+  tv[1].tv_sec = (long)ms;
+  tv[1].tv_usec = (long)((ms - (double)tv[1].tv_sec) * 1000000.0);
+  rc = utimes(path, tv) != 0 ? sa_cx_fs_err() : 0;
+  free(path);
+  return rc;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_fs_chown(void *p, int64_t plen,
+                                        int64_t uid, int64_t gid,
+                                        int64_t hu, int64_t hg) {
+  /* sa_fs_chown and sa_fs_lchown both land here: the
+     interpreter calls Unix.chown for both names */
+  int32_t perr, rc;
+  char *path = sa_cx_fs_path(p, plen, &perr);
+  if (!path) return perr;
+#if defined(_WIN32)
+  (void)uid; (void)gid; (void)hu; (void)hg;
+  rc = 6;
+#else
+  rc = chown(path,
+             (unsigned int)(hu ? sa_cx_fs_i63(uid) : -1),
+             (unsigned int)(hg ? sa_cx_fs_i63(gid) : -1)) != 0
+           ? sa_cx_fs_err() : 0;
+#endif
+  free(path);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_fs_fchown(int64_t h, int64_t uid,
+                                         int64_t gid, int64_t hu,
+                                         int64_t hg) {
+  sa_cx_fs_ent *e = sa_cx_fs_find(h);
+  if (!e) return 2;
+#if defined(_WIN32)
+  (void)uid; (void)gid; (void)hu; (void)hg;
+  return 6;
+#else
+  return fchown(e->fd,
+                (unsigned int)(hu ? sa_cx_fs_i63(uid) : -1),
+                (unsigned int)(hg ? sa_cx_fs_i63(gid) : -1)) != 0
+             ? sa_cx_fs_err() : 0;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_fs_exists(void *p, int64_t plen,
+                                         void *out, int try_arm) {
+  /* exists: 0 present, 3 otherwise (every failure);
+     try_exists: always 0, out 1/0 */
+  int32_t perr;
+  char *path = sa_cx_fs_path(p, plen, &perr);
+  int ok = 0;
+  if (path) {
+    ok = SA_CX_FS_ACCESS(path, F_OK) == 0;
+    free(path);
+  }
+  if (try_arm) {
+    if (out) *(uint64_t *)out = ok ? 1 : 0;
+    return 0;
+  }
+  return ok ? 0 : 3;
+}
+static SA_UNUSED int32_t sa_cx_fs_canonicalize(void *p,
+                                               int64_t plen,
+                                               void *out) {
+  int64_t len = sa_cx_fs_i63(plen);
+  const char *roots;
+  char *path;
+  int nul;
+  if (out) *(uint64_t *)out = 0;
+  if (len > 0 && !p) return 6;
+  if (len < 0) len = 0;
+  nul = len > 0 && memchr(p, 0, (size_t)len) != 0;
+  path = malloc((size_t)len + 1);
+  if (len > 0) memcpy(path, p, (size_t)len);
+  path[len] = 0;
+  roots = getenv("SA_FS_ROOT");
+  if (!roots || !*roots) {
+    /* no root check: realpath, echoing the input bytes
+       verbatim when it fails */
+    char *canon = 0;
+#if !defined(_WIN32)
+    if (!nul) canon = realpath(path, 0);
+#endif
+    if (out)
+      *(uint64_t *)out = canon
+          ? sa_fmt_new(canon, strlen(canon))
+          : sa_fmt_new(path, (uint64_t)len);
+    free(canon);
+    free(path);
+    return 0;
+  }
+#if defined(_WIN32)
+  free(path);
+  return 6;
+#else
+  {
+    char *canon;
+    const char *r;
+    if (nul) { free(path); return 3; }
+    canon = realpath(path, 0);
+    free(path);
+    if (!canon) return sa_cx_fs_err();
+    r = roots;
+    while (*r) {
+      const char *colon = strchr(r, ':');
+      uint64_t rlen = colon ? (uint64_t)(colon - r) : strlen(r);
+      if (rlen > 0) {
+        char *root = malloc((size_t)rlen + 1);
+        char *rcanon;
+        memcpy(root, r, (size_t)rlen);
+        root[rlen] = 0;
+        rcanon = realpath(root, 0);
+        free(root);
+        if (rcanon) {
+          uint64_t clen = strlen(canon), klen = strlen(rcanon);
+          int allowed = strcmp(canon, rcanon) == 0
+              || (klen == 1 && rcanon[0] == '/' && canon[0] == '/')
+              || (clen > klen && memcmp(canon, rcanon,
+                                        (size_t)klen) == 0
+                  && canon[klen] == '/');
+          free(rcanon);
+          if (allowed) {
+            if (out)
+              *(uint64_t *)out = sa_fmt_new(canon, clen);
+            free(canon);
+            return 0;
+          }
+        }
+      }
+      if (!colon) break;
+      r = colon + 1;
+    }
+    free(canon);
+    return 4;
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_fs_read_link(void *p, int64_t plen,
+                                            void *out) {
+  int32_t perr;
+  char *path = sa_cx_fs_path(p, plen, &perr);
+  if (out) *(uint64_t *)out = 0;
+  if (!path) return perr;
+#if defined(_WIN32)
+  free(path);
+  return 6;
+#else
+  {
+    uint64_t cap = 256;
+    for (;;) {
+      char *buf = malloc((size_t)cap);
+      long n = (long)readlink(path, buf, (size_t)cap);
+      if (n < 0) {
+        int32_t rc = sa_cx_fs_err();
+        free(buf);
+        free(path);
+        return rc;
+      }
+      if ((uint64_t)n < cap) {
+        if (out) *(uint64_t *)out = sa_fmt_new(buf, (uint64_t)n);
+        free(buf);
+        free(path);
+        return 0;
+      }
+      free(buf);
+      cap *= 2;
+    }
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_fs_watch_create(void *out) {
+  if (out) *(uint64_t *)out = 0;
+  return 8;
+}
+static SA_UNUSED int32_t sa_cx_fd_dup_raw(int64_t fdnum,
+                                          void *out) {
+  int64_t fd = sa_cx_fs_i63(fdnum);
+  int fd2;
+  if (out) *(uint64_t *)out = 0;
+  if (fd < 0) return 2;
+  fd2 = SA_CX_FS_DUP((int)fd);
+  if (fd2 < 0) return 6;
+  if (out) *(uint64_t *)out = sa_cx_fs_add(fd2, "");
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fd_from_raw(int64_t fdnum,
+                                           void *out) {
+  int64_t fd = sa_cx_fs_i63(fdnum);
+  if (out) *(uint64_t *)out = 0;
+  if (fd < 0) return 2;
+  if (out) *(uint64_t *)out = sa_cx_fs_add((int)fd, "");
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fd_into_raw(int64_t h, void *out) {
+  sa_cx_fs_ent *e;
+  int fd;
+  if (out) *(int32_t *)out = -1;
+  e = sa_cx_fs_find(h);
+  if (!e) return 2;
+  fd = e->fd;
+  sa_cx_fs_remove(e);
+  if (out) *(int32_t *)out = fd;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fd_as_raw(int64_t h, void *out) {
+  sa_cx_fs_ent *e;
+  if (out) *(int32_t *)out = -1;
+  e = sa_cx_fs_find(h);
+  if (!e) return 2;
+  if (out) *(int32_t *)out = e->fd;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fd_close_raw(int64_t fdnum) {
+  int64_t fd = sa_cx_fs_i63(fdnum);
+  if (fd < 0) return 1;
+  SA_CX_FS_CLOSE((int)fd);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fd_dup(int64_t h, void *out) {
+  sa_cx_fs_ent *e;
+  int fd2;
+  if (out) *(uint64_t *)out = 0;
+  e = sa_cx_fs_find(h);
+  if (!e) return 2;
+  fd2 = SA_CX_FS_DUP(e->fd);
+  if (fd2 < 0) return 6;
+  if (out) *(uint64_t *)out = sa_cx_fs_add(fd2, "");
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fd_is_terminal(int64_t h,
+                                              void *out) {
+  sa_cx_fs_ent *e = sa_cx_fs_find(h);
+  if (!e) return 2;
+  if (out) *(uint64_t *)out = SA_CX_FS_ISATTY(e->fd) ? 1 : 0;
+  return 0;
+}
 |};
   let emit_core (s : func_sig) =
     let n = List.length s.params in
@@ -28061,6 +28634,168 @@ static SA_UNUSED int64_t sa_cx_fs_dir_bulk(int64_t h, void *out,
             ( [],
               Printf.sprintf "sa_cx_fs_dir_get(%s, %s, %s)"
                 (int_p 0) (int_p 1) (ptr_p 2) )
+      (* fs whole-family segment three (IO backbone, cut
+         3/3): helper calls mirror lib/interp.ml argument
+         order and failure codes; watch is a stub surface
+         returning 8 for every arity, as the interpreter
+         ignores its arguments *)
+      | "sa_fs_remove_file" | "sa_std_fs_remove" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_path_op(%s, %s, 0, 0)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_fs_remove_dir" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_path_op(%s, %s, 1, 0)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_fs_create_dir" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_path_op(%s, %s, 2, 511)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_fs_create_dir_mode" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_path_op(%s, %s, 2, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) )
+      | "sa_fs_set_permissions" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_path_op(%s, %s, 3, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) )
+      | "sa_fs_mkfifo" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_path_op(%s, %s, 4, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) )
+      | "sa_fs_chroot" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_path_op(%s, %s, 5, 0)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_fs_make_dir" | "sa_fs_mkdir_p" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_path_op(%s, %s, 6, 511)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_fs_make_dir_mode" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_path_op(%s, %s, 6, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) )
+      | "sa_fs_remove_path" | "sa_fs_remove_dir_all"
+        when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_path_op(%s, %s, 7, 0)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_fs_rename" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_fs_two_path(%s, %s, %s, %s, 0)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (int_p 3) )
+      | "sa_fs_hard_link" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_fs_two_path(%s, %s, %s, %s, 1)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (int_p 3) )
+      | "sa_fs_symlink" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_fs_two_path(%s, %s, %s, %s, 2)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (int_p 3) )
+      | "sa_fs_copy_file" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_fs_two_path(%s, %s, %s, %s, 3)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (int_p 3) )
+      | "sa_fs_set_times_ms" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_set_times(%s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) (int_p 3) )
+      | "sa_fs_chown" | "sa_fs_lchown" when n >= 6 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_fs_chown(%s, %s, %s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (int_p 2) (int_p 3)
+                (int_p 4) (int_p 5) )
+      | "sa_fs_fchown" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_fs_fchown(%s, %s, %s, %s, %s)"
+                (int_p 0) (int_p 1) (int_p 2) (int_p 3)
+                (int_p 4) )
+      | "sa_fs_watch_create" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_watch_create(%s)"
+                (ptr_p 0) )
+      | "sa_fs_watch_add" | "sa_fs_watch_remove"
+      | "sa_fs_watch_poll" | "sa_fs_watch_next"
+      | "sa_fs_watch_close" -> Some ([], "8")
+      | "sa_std_fd_dup_raw" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fd_dup_raw(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_fd_from_raw" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fd_from_raw(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_fd_into_raw" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fd_into_raw(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_fd_close_raw" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fd_close_raw(%s)"
+                (int_p 0) )
+      | "sa_std_fd_is_terminal" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fd_is_terminal(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_fd_as_raw" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fd_as_raw(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_fd_dup" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fd_dup(%s, %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_std_fs_exists" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_exists(%s, %s, 0, 0)"
+                (ptr_p 0) (int_p 1) )
+      | "sa_std_fs_try_exists" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_exists(%s, %s, %s, 1)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_std_fs_canonicalize" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_canonicalize(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_std_fs_read_link" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_fs_read_link(%s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) )
       | _ -> None
     in
     match body with
