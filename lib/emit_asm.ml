@@ -28519,7 +28519,18 @@ let emit_builtins m buf =
       e "    push r15";
       e "    sub rsp, 512";
       e "    mov qword ptr [rsp+464], 0";
+      (* The published multipart entry validates the caller's output
+         slot before clearing it, then the body ceiling and both inputs
+         before examining the header or reserving parser storage. *)
+      e "    test r8, r8";
+      e "    jz .Lmp_parse_fail1";
       e "    mov qword ptr [r8], 0";
+      e "    cmp rsi, 536870912"; (* Zig MAX_BODY = 512 MiB. *)
+      e "    ja .Lmp_parse_fail1";
+      e "    test rdi, rdi";
+      e "    jz .Lmp_parse_fail1";
+      e "    test rdx, rdx";
+      e "    jz .Lmp_parse_fail1";
       e "    mov [rsp], rdi";
       e "    mov [rsp+8], rsi";
       e "    mov [rsp+16], rdx";

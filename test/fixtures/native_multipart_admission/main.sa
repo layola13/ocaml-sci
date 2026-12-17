@@ -1,0 +1,73 @@
+// The exercised declarations are the official multipart ABI.
+@extern sa_std_multipart_parse(&body: ptr, body_len: u64, &content_type: ptr, content_type_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_multipart_free(^handle: u64) -> i32
+@extern sa_std_multipart_count(handle: u64) -> u64
+@extern sa_std_multipart_part_body(handle: u64, index: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@const BODY = utf8:"--parityBoundary\r\nContent-Disposition: form-data; name=\"mode\"\r\n\r\nlocal-mode\r\n--parityBoundary--\r\n"
+@const CT = utf8:"multipart/form-data; boundary=parityBoundary"
+
+@main() -> i32:
+entry:
+    hslot = alloc 8
+    status = call @sa_std_multipart_parse(&BODY, 97, &CT, 44, &hslot)
+    parsed = eq status, 0
+    !status
+    br parsed -> got_handle, parse_error
+parse_error:
+    !hslot
+    return 1
+got_handle:
+    handle = load hslot as u64
+    !hslot
+    pieces = call @sa_std_multipart_count(handle)
+    one = eq pieces, 1
+    !pieces
+    br one -> read_part, count_error
+count_error:
+    count_closed = call @sa_std_multipart_free(^handle)
+    !count_closed
+    return 2
+read_part:
+    ptr_slot = alloc 8
+    len_slot = alloc 8
+    part_status = call @sa_std_multipart_part_body(handle, 0, &ptr_slot, &len_slot)
+    has_part = eq part_status, 0
+    !part_status
+    br has_part -> got_part, part_error
+part_error:
+    !ptr_slot
+    !len_slot
+    part_closed = call @sa_std_multipart_free(^handle)
+    !part_closed
+    return 3
+got_part:
+    len = load len_slot as u64
+    !len_slot
+    same_len = eq len, 10
+    !len
+    br same_len -> read_bytes, length_error
+length_error:
+    !ptr_slot
+    len_closed = call @sa_std_multipart_free(^handle)
+    !len_closed
+    return 4
+read_bytes:
+    body_ptr = load ptr_slot as ptr
+    !ptr_slot
+    first = load body_ptr+0 as u8
+    last = load body_ptr+9 as u8
+    !body_ptr
+    first_ok = eq first, 108
+    last_ok = eq last, 101
+    !first
+    !last
+    closed = call @sa_std_multipart_free(^handle)
+    close_ok = eq closed, 0
+    !closed
+    data_ok = and first_ok, last_ok
+    ok = and data_ok, close_ok
+    br ok -> success, mismatch
+success:
+    return 0
+mismatch:
+    return 5

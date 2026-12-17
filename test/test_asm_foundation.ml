@@ -1289,6 +1289,24 @@ let native_fmt_uppercase_hex () =
   if not (divides_in_hex lines && chooses_case lines) then
     failwith "the documented selector must select both radix 16 and upper-case letters"
 
+let native_multipart_parse_admission () =
+  let m = Flattener.parse_file "test/fixtures/native_multipart_admission/main.sa" in
+  ignore (Compile.verify m);
+  let asm = Emit_asm.emit_asm m in
+  let guard =
+    "    mov qword ptr [rsp+464], 0\n" ^
+    "    test r8, r8\n    jz .Lmp_parse_fail1\n" ^
+    "    mov qword ptr [r8], 0\n" ^
+    "    cmp rsi, 536870912\n    ja .Lmp_parse_fail1\n" ^
+    "    test rdi, rdi\n    jz .Lmp_parse_fail1\n" ^
+    "    test rdx, rdx\n    jz .Lmp_parse_fail1\n" ^
+    "    mov [rsp], rdi\n"
+  in
+  if not (Util.contains asm guard) ||
+     not (Util.contains asm "    call sa_std_multipart_parse\n") ||
+     not (Util.contains asm ".Lmp_parse_fail1:\n    mov eax, 1\n") then
+    failwith "the multipart parser must enforce its published input contract before touching the input"
+
 let native_math_hypot () =
   let m = Flattener.parse_file "test/fixtures/native_math_hypot/main.sa" in
   ignore (Compile.verify m);
@@ -2314,6 +2332,8 @@ let () =
         ("readonly-integer-load-width", readonly_integer_load_width)
     | [_; "local-call-definition-argument"] ->
         ("local-call-definition-argument", local_call_definition_argument)
+    | [_; "native-multipart-parse-admission"] ->
+        ("native-multipart-parse-admission", native_multipart_parse_admission)
     | [_; "native-math-hypot"] -> ("native-math-hypot", native_math_hypot)
     | [_; "native-math-atan2"] -> ("native-math-atan2", native_math_atan2)
     | [_; "native-math-atan"] -> ("native-math-atan", native_math_atan)
