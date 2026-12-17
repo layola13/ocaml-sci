@@ -17,7 +17,11 @@
      The builtin externs sa_print_bytes/sys_print, sys_exit/sa_sys_exit,
      sys_argc and sys_argv are implemented inline when declared but
      not defined, as is the core surface with interpreter semantics
-     (sa_std_println, sa_modstate_*, sa_fmt_* buffer family).  Libc
+     (sa_std_println, sa_modstate_*, sa_fmt_* buffer family).
+     Builtin definitions are static; core definitions are weak on
+     GNU/Clang (SA_CORE_LINK, static elsewhere) so a linked sa_std
+     runtime strong symbol overrides them while the standalone
+     link keeps the inline semantics.  Libc
      externs (malloc/free/strlen/printf/...) resolve against libc.
      Every other extern gets a weak stub definition returning an
      error sentinel with a stderr diagnostic, so generated C links
@@ -169,7 +173,8 @@ let builtin_externs =
 
 (* Core extern surface implemented inline with interpreter semantics
    (lib/interp.ml): println, module state, and the sa_fmt_* buffer
-   family.  Definitions are [static], generated from the declared
+   family.  Definitions carry SA_CORE_LINK (weak on GNU/Clang,
+   static elsewhere), generated from the declared
    signature; an unexpected arity falls back to a weak stub. *)
 let core_externs =
   [ "sa_std_println"; "sa_modstate_get_u64"; "sa_modstate_set_u64";
@@ -259,6 +264,21 @@ let emit_c (m : module_) : string =
        elsewhere.  Without weak symbols the extern stubs become
        strong definitions, so linking the sa_std runtime then fails
        loudly with duplicate symbols instead of overriding.
+     - SA_CORE_LINK: weak on GNU/Clang, so a linked sa_std runtime
+       strong symbol overrides the inline core definition (the
+       standalone link keeps the interpreter semantics); static
+       elsewhere, exactly the pre-weak behaviour, since a strong
+       core definition would duplicate-symbol against both the
+       runtime and a second generated TU.  Builtin externs stay
+       static on every flavour: their semantics are definitional
+       (print/exit/argc/argv wired to main's globals), not runtime
+       policy.  A runtime overriding part of the core family must
+       provide the whole family: fmt handles and modstate are
+       interpreted by whichever side defines the buffer/state
+       trio, so a partial override splits handle semantics.
+       Archive note: a weak core definition satisfies the
+       reference, so an archive runtime member is only pulled by
+       some other undefined symbol (same as the weak stubs).
      - SA_ALLOCA: POSIX alloca (<alloca.h>) where present, MSVC
        _alloca, else __builtin_alloca; same stack semantics.
      - Atomic ops use the GNU/Clang __atomic builtins on plain
@@ -269,9 +289,11 @@ let emit_c (m : module_) : string =
   emit "#if defined(__GNUC__) || defined(__clang__)";
   emit "#define SA_UNUSED __attribute__((unused))";
   emit "#define SA_WEAK __attribute__((weak))";
+  emit "#define SA_CORE_LINK __attribute__((weak))";
   emit "#else";
   emit "#define SA_UNUSED";
   emit "#define SA_WEAK";
+  emit "#define SA_CORE_LINK static";
   emit "#endif";
   emit "#if defined(__has_include)";
   emit "# if __has_include(<alloca.h>)";
@@ -349,7 +371,8 @@ let emit_c (m : module_) : string =
                "static void *sys_argv(int64_t i) { return (i >= 0 && i < sa_argc_g) ? (void *)sa_argv_g[i] : (void *)0; }"
          | _ -> ())
     externs;
-  (* Extern runtime linking: core externs get static definitions with
+  (* Extern runtime linking: core externs get SA_CORE_LINK
+     definitions with
      interpreter semantics, libc externs resolve against libc, and
      every other extern gets a weak stub definition.  Generated C
      therefore links standalone; linking the real sa_std runtime
@@ -646,7 +669,7 @@ static SA_UNUSED int32_t sa_modstate_set(uint64_t key, uint64_t val) {
     | None -> false
     | Some (prelude, value) ->
         emit
-          (Printf.sprintf "static %s %s(%s) {" (extern_ret_type s)
+          (Printf.sprintf "SA_CORE_LINK %s %s(%s) {" (extern_ret_type s)
              (sanitize s.fname) (extern_params s true));
         List.iter (fun line -> emit ("  " ^ line)) prelude;
         if s.return_fallible then
