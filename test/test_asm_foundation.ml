@@ -1620,6 +1620,38 @@ entry:
        ["btr rax, 63"; "bts rdx, 52"; "shl r10, 63"; "or rax, r10"]) then
     failwith "native signed powers must scale the magnitude and restore only the odd sign"
 
+let native_f32_return_boundary () =
+  let m = Flattener.parse_file "test/fixtures/native_f32_return_boundary/main.sa" in
+  let lines = List.map String.trim (String.split_on_char '\n' (Emit_asm.emit_asm m)) in
+  let widened = ["cvtsd2ss xmm0, xmm0"; "cvtss2sd xmm0, xmm0"] in
+  let body name =
+    let rec seek = function
+      | h :: rest when h = "sa_f_" ^ name ^ ":" ->
+          let rec collect acc = function
+            | [] | "ret" :: _ -> List.rev acc
+            | v :: next -> collect (v :: acc) next
+          in
+          collect [] rest
+      | _ :: rest -> seek rest
+      | [] -> failwith ("missing fixture body: " ^ name)
+    in
+    seek lines
+  in
+  let rec includes pattern body =
+    let rec prefix a b = match a, b with
+      | [], _ -> true
+      | x :: xs, y :: ys -> x = y && prefix xs ys
+      | _, [] -> false
+    in
+    match body with
+    | [] -> false
+    | _ :: rest -> prefix pattern body || includes pattern rest
+  in
+  if not (includes ("movq xmm0, rax" :: widened) (body "plain32")) ||
+     not (includes (["movq xmm0, rdx"] @ widened @ ["movq rdx, xmm0"; "xor eax, eax"])
+       (body "checked32")) || includes widened (body "wide64") then
+    failwith "f32 success returns must round within their existing lanes; f64 must stay wide"
+
 let decimal_exponent_in_mixed_call () =
   let source price = {|#def e1 = 2
 @remaining_charge(price: f64, items: i64, unit_fee: f64) -> f64:
@@ -2730,6 +2762,8 @@ let () =
     | [_; "native-math-circular-inverse"] -> ("native-math-circular-inverse", native_math_circular_inverse)
     | [_; "native-checked-i64"] -> ("native-checked-i64", native_checked_i64)
     | [_; "native-signed-power"] -> ("native-signed-power", native_signed_power)
+    | [_; "native-f32-return-boundary"] ->
+        ("native-f32-return-boundary", native_f32_return_boundary)
     | [_; "native-positive-power-fraction"] ->
         ("native-positive-power-fraction", native_positive_power_fraction)
     | [_; "signed-to-f32-rounds-at-conversion"] ->

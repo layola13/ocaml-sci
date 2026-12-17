@@ -230,6 +230,12 @@ let fresh_label ctx hint =
 
 let emit ctx s = Buffer.add_string ctx.buf s; Buffer.add_char ctx.buf '\n'
 
+(* SA lanes carry floats as binary64 bits internally. Round an f32 value
+   once at its semantic boundary and widen that rounded value exactly. *)
+let round_widened_f32 ctx =
+  emit ctx "    cvtsd2ss xmm0, xmm0";
+  emit ctx "    cvtss2sd xmm0, xmm0"
+
 let slot_offset ctx name =
   match Hashtbl.find_opt ctx.slots name with
   | Some off -> off
@@ -617,8 +623,7 @@ let emit_op ctx ?lhs_at_use dst op a b c target_ty =
        emit ctx "    movq xmm0, rax";
        (match target_ty with
         | Some F32 ->
-            emit ctx "    cvtsd2ss xmm0, xmm0";
-            emit ctx "    cvtss2sd xmm0, xmm0";
+            round_widened_f32 ctx;
             emit ctx "    movq rax, xmm0"
         | _ -> ());
        store_op ctx "rax" dst
@@ -785,6 +790,11 @@ let collect_regs_in_inst regs inst =
 
 let emit_function asm_calls m fsig texts =
   let (lo, hi) = func_range m fsig in
+  let returns_f32 =
+    (fsig.fkind = Normal || fsig.fkind = Exported) &&
+    fsig.return_ty = F32 && fsig.return_cap = None &&
+    fsig.return_nominal = None && not fsig.is_variadic
+  in
   let f64_indirect_result i =
     match asm_calls with
     | Some proof -> Referee.Asm_call_returns.uses_f64_lane proof m i
@@ -1439,6 +1449,13 @@ let emit_function asm_calls m fsig texts =
                 emit ctx (Printf.sprintf "    mov rdx, %s" (slot_op ctx r))
             | Some vv ->
                 load_op ctx "rdx" vv;
+                (* Only a newly packed success crosses this value boundary.
+                   An existing fallible pair above is forwarded intact. *)
+                if returns_f32 then begin
+                  emit ctx "    movq xmm0, rdx";
+                  round_widened_f32 ctx;
+                  emit ctx "    movq rdx, xmm0"
+                end;
                 emit ctx "    xor eax, eax")
          end
          else begin
@@ -1447,7 +1464,8 @@ let emit_function asm_calls m fsig texts =
             | Some vv ->
                 if is_float fsig.return_ty then begin
                   load_op ctx "rax" vv;
-                  emit ctx "    movq xmm0, rax"
+                  emit ctx "    movq xmm0, rax";
+                  if returns_f32 then round_widened_f32 ctx
                 end
                 else load_op ctx "rax" vv)
          end;
