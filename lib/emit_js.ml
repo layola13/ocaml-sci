@@ -88,7 +88,20 @@
      umask applied because node has no mkfifoSync, chroot mirrors
      the interpreter's error paths -- ENOENT 3, ENOTDIR 6, EPERM 4
      for non-root -- and throws loudly on the success path node
-     cannot perform),
+     cannot perform), the [sa_fs_watch_*] stubs exactly as the
+     interpreter has them ([watch_create] zeroes its out slot,
+     every watch call returns 8), and the remaining [sa_std_fs_*]
+     out-slot surface (open_read/open_write/open_options/
+     open_create_excl/file_from_raw_fd, file_read/file_write and
+     their [_at] forms, file_seek, exists/try_exists/len,
+     read_file/read_to_string/read_file_base64, metadata/
+     metadata_json/metadata_free, canonicalize with the
+     interpreter's [SA_FS_ROOT] root check, read_link) plus
+     [sa_std_close] over fs handles (out slots zeroed first where
+     the interpreter zeroes them and left untouched where it does
+     not; [_at] forms restore the tracked position on success and
+     leave it at the failure point exactly as its lseek dance
+     does; raw-fd handles read/write at the kernel position),
      fallible returns ([-> ty!]) as [status, payload] pairs with
      [?] propagation and load-from-fallible at offsets 0/8, as in
      the interpreter,
@@ -2073,6 +2086,307 @@ function __fs_mkfifo(ptr, len, mode) {
   }
   return 0;
 }
+function __fs_watch_create(out) {
+  /* Interpreter stub: zero the out slot, always 8 (unsupported). */
+  __store(out, "u64", 0);
+  return 8;
+}
+function __std_fs_open(ptr, len, flags, cmode, custom, out) {
+  __store(out, "u64", 0);
+  const fs = __fs_need();
+  flags = Math.trunc(flags); custom = Math.trunc(custom);
+  const read = (flags & 1) !== 0;
+  const write = (flags & 2) !== 0;
+  const append = (flags & 16) !== 0;
+  const wantsWrite = write || append;
+  const c = fs.constants;
+  let fl = read && wantsWrite ? c.O_RDWR : wantsWrite ? c.O_WRONLY : c.O_RDONLY;
+  if (flags & 4) fl |= c.O_CREAT;
+  if (flags & 8) fl |= c.O_TRUNC;
+  if (append) fl |= c.O_APPEND;
+  if (custom & 128) fl |= c.O_EXCL;
+  try {
+    const path = __fs_path(ptr, len);
+    if (custom & 131072) {
+      /* Interpreter fs_do_open nofollow pre-check: lstat first
+         (missing is ENOENT 3), symlink is ELOOP (default 6). */
+      if (fs.lstatSync(path).isSymbolicLink()) {
+        const e = new Error("ELOOP"); e.code = "ELOOP"; throw e;
+      }
+    }
+    if (custom & 65536) {
+      if (!fs.statSync(path).isDirectory()) {
+        const e = new Error("ENOTDIR"); e.code = "ENOTDIR"; throw e;
+      }
+    }
+    const fd = fs.openSync(path, fl, Math.trunc(cmode) & 0o7777);
+    const h = __fs_next++;
+    __fs_files.set(h, { fd: fd, path: path, pos: 0, append: append });
+    __store(out, "u64", h);
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __std_fs_open_read(ptr, len, out) {
+  __store(out, "u64", 0);
+  const fs = __fs_need();
+  try {
+    const path = __fs_path(ptr, len);
+    const fd = fs.openSync(path, fs.constants.O_RDONLY, 0);
+    const h = __fs_next++;
+    __fs_files.set(h, { fd: fd, path: path, pos: 0, append: false });
+    __store(out, "u64", h);
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __std_fs_open_write(ptr, len, trunc, out) {
+  __store(out, "u64", 0);
+  const fs = __fs_need();
+  const c = fs.constants;
+  let fl = c.O_RDWR | c.O_CREAT;
+  if (Math.trunc(trunc) !== 0) fl |= c.O_TRUNC;
+  try {
+    const path = __fs_path(ptr, len);
+    const fd = fs.openSync(path, fl, 0o666);
+    const h = __fs_next++;
+    __fs_files.set(h, { fd: fd, path: path, pos: 0, append: false });
+    __store(out, "u64", h);
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __std_fs_file_from_raw_fd(fdnum, out) {
+  __store(out, "u64", 0);
+  fdnum = Math.trunc(fdnum);
+  if (fdnum < 0) return 1;
+  const h = __fs_next++;
+  __fs_files.set(h, { fd: fdnum, path: "", pos: 0, append: false, raw: true });
+  __store(out, "u64", h);
+  return 0;
+}
+function __std_fs_file_read(h, ptr, cap, out) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  cap = Math.trunc(cap);
+  try {
+    let n = 0;
+    if (cap > 0) {
+      const buf = Buffer.alloc(cap);
+      n = __fs_need().readSync(e.fd, buf, 0, cap, e.raw ? null : e.pos);
+      if (n > 0) { __mem.set(buf.subarray(0, n), Math.trunc(ptr)); e.pos += n; }
+    }
+    if (out >= 0) __store(out, "u64", n);
+    return 0;
+  } catch (err) { return 6; }
+}
+function __std_fs_file_read_at(h, ptr, cap, offset, out) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  cap = Math.trunc(cap); offset = Math.trunc(offset);
+  /* Interpreter lseeks to offset first (negative fails 6, position
+     untouched), reads, restores. */
+  if (offset < 0) return 6;
+  try {
+    let n = 0;
+    if (cap > 0) {
+      const buf = Buffer.alloc(cap);
+      n = __fs_need().readSync(e.fd, buf, 0, cap, offset);
+      if (n > 0) __mem.set(buf.subarray(0, n), Math.trunc(ptr));
+    }
+    if (out >= 0) __store(out, "u64", n);
+    return 0;
+  } catch (err) { return 6; }
+}
+function __std_fs_file_read_exact_at(h, ptr, len, offset) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  len = Math.trunc(len); offset = Math.trunc(offset);
+  if (offset < 0) return 6;
+  if (len < 0) { e.pos = offset; return 6; }
+  try {
+    const buf = Buffer.alloc(len);
+    let got = 0;
+    while (got < len) {
+      const n = __fs_need().readSync(e.fd, buf, got, len - got, offset + got);
+      if (n <= 0) { e.pos = offset + got; return 6; }
+      got += n;
+    }
+    if (len > 0) __mem.set(buf, Math.trunc(ptr));
+    return 0;
+  } catch (err) { return 6; }
+}
+function __std_fs_file_write(h, ptr, len, out) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  len = Math.trunc(len);
+  try {
+    let n = 0;
+    if (len > 0) {
+      const data = __bytes(ptr, len);
+      n = (e.append || e.raw)
+        ? __fs_need().writeSync(e.fd, data, 0, len, null)
+        : __fs_need().writeSync(e.fd, data, 0, len, e.pos);
+      e.pos = e.append ? __fs_need().fstatSync(e.fd).size : e.pos + n;
+    }
+    if (out >= 0) __store(out, "u64", n);
+    return 0;
+  } catch (err) { return 6; }
+}
+function __std_fs_file_write_at(h, ptr, len, offset, out) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  len = Math.trunc(len); offset = Math.trunc(offset);
+  if (offset < 0) return 6;
+  try {
+    let n = 0;
+    if (len > 0) {
+      const data = __bytes(ptr, len);
+      n = __fs_need().writeSync(e.fd, data, 0, len, offset);
+    }
+    if (out >= 0) __store(out, "u64", n);
+    return 0;
+  } catch (err) { e.pos = offset; return 6; }
+}
+function __std_fs_file_write_all_at(h, ptr, len, offset) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  len = Math.trunc(len); offset = Math.trunc(offset);
+  if (offset < 0) return 6;
+  let sent = 0;
+  try {
+    if (len > 0) {
+      const data = __bytes(ptr, len);
+      while (sent < len) {
+        const n = __fs_need().writeSync(e.fd, data, sent, len - sent,
+          offset + sent);
+        if (n <= 0) { e.pos = offset + sent; return 6; }
+        sent += n;
+      }
+    }
+    return 0;
+  } catch (err) { e.pos = offset + sent; return 6; }
+}
+function __std_fs_file_seek(h, whence, offset, out) {
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  whence = Math.trunc(whence); offset = Math.trunc(offset);
+  let base;
+  if (whence === 0) base = 0;
+  else if (whence === 1) base = e.pos;
+  else if (whence === 2) {
+    try { base = __fs_need().fstatSync(e.fd).size; }
+    catch (err) { return __fs_err(err); }
+  } else return 1;
+  const np = base + offset;
+  if (np < 0) return 1;
+  if (e.raw) {
+    /* No lseekSync: probe the fd (EBADF maps as the interpreter's
+       lseek error does; pipes/sockets are ESPIPE there, 6 here),
+       then track the position explicitly from here on. */
+    let st;
+    try { st = __fs_need().fstatSync(e.fd); }
+    catch (err) { return __fs_err(err); }
+    if (st.isFIFO() || st.isSocket()) return 6;
+    e.raw = false;
+  }
+  e.pos = np;
+  if (out >= 0) __store(out, "u64", np);
+  return 0;
+}
+function __std_close(h) {
+  h = Math.trunc(h);
+  const e = __fs_files.get(h);
+  if (e) {
+    __fs_files.delete(h);
+    try { __fs_need().closeSync(e.fd); } catch (err) {}
+    return 0;
+  }
+  return h >= 1 && h <= 3 ? 0 : 2;
+}
+function __std_fs_exists(ptr, len) {
+  try {
+    __fs_need().accessSync(__fs_path_buf(ptr, len),
+      __fs_need().constants.F_OK);
+    return 0;
+  } catch (e) { return 3; }
+}
+function __std_fs_try_exists(ptr, len, out) {
+  try {
+    __fs_need().accessSync(__fs_path_buf(ptr, len),
+      __fs_need().constants.F_OK);
+    __store(out, "u64", 1);
+  } catch (e) { __store(out, "u64", 0); }
+  return 0;
+}
+function __std_fs_len(ptr, len, out) {
+  try {
+    const st = __fs_need().statSync(__fs_path_buf(ptr, len));
+    __store(out, "u64", st.size);
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
+function __std_fs_read_file(ptr, len, maxb, kind, out) {
+  __store(out, "u64", 0);
+  const r = __fs_read_file(ptr, len, maxb, kind);
+  if (r[0] !== 0) return r[0];
+  __store(out, "u64", r[1]);
+  return 0;
+}
+function __std_fs_metadata(ptr, len, out) {
+  __store(out, "u64", 0);
+  const r = __fs_metadata(ptr, len);
+  if (r[0] !== 0) return r[0];
+  __store(out, "u64", r[1]);
+  return 0;
+}
+function __std_fs_metadata_json(ptr, len, out) {
+  __store(out, "u64", 0);
+  const r = __fs_metadata_json(ptr, len);
+  if (r[0] !== 0) return r[0];
+  __store(out, "u64", r[1]);
+  return 0;
+}
+function __std_fs_canonicalize(ptr, len, out) {
+  __store(out, "u64", 0);
+  const fs = __fs_need();
+  let p;
+  try { p = __fs_path_buf(ptr, len); } catch (e) { return 6; }
+  const rootsEnv = (typeof process !== "undefined" && process.env)
+    ? process.env.SA_FS_ROOT : undefined;
+  if (rootsEnv === undefined || rootsEnv === "") {
+    /* Legacy unrestricted: realpath, echoing the input on failure. */
+    let canon;
+    try { canon = fs.realpathSync(p, { encoding: "buffer" }); }
+    catch (e) { canon = p; }
+    __store(out, "u64", __fmt_new(canon));
+    return 0;
+  }
+  /* Root check configured: no echo fallback (it would defeat the
+     check); escape is EACCES 4 with the out slot left 0, a
+     set-but-all-invalid root list fails closed. */
+  let canon;
+  try { canon = fs.realpathSync(p, { encoding: "buffer" }); }
+  catch (e) { return __fs_err(e); }
+  const canonStr = canon.toString("utf8");
+  const roots = rootsEnv.split(":").filter(function (r) { return r !== ""; });
+  const allowed = roots.some(function (root) {
+    let r;
+    try { r = fs.realpathSync(root); } catch (e) { return false; }
+    return canonStr === r
+      || (r === "/" && canonStr.startsWith("/"))
+      || canonStr.startsWith(r + "/");
+  });
+  if (!allowed) return 4;
+  __store(out, "u64", __fmt_new(canon));
+  return 0;
+}
+function __std_fs_read_link(ptr, len, out) {
+  __store(out, "u64", 0);
+  try {
+    const target = __fs_need().readlinkSync(__fs_path_buf(ptr, len),
+      { encoding: "buffer" });
+    __store(out, "u64", __fmt_new(target));
+    return 0;
+  } catch (e) { return __fs_err(e); }
+}
 function __argv() {
   return (typeof process !== "undefined" && process.argv) ? process.argv.slice(1) : [];
 }
@@ -2863,6 +3177,107 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__fs_mkfifo(%s, %s, %s)" (arg 0)
                 (arg 1) (arg 2))
+       | "sa_fs_watch_create" ->
+           assign (Printf.sprintf "__fs_watch_create(%s)" (arg 0))
+       | "sa_fs_watch_add" | "sa_fs_watch_remove" | "sa_fs_watch_poll"
+       | "sa_fs_watch_next" | "sa_fs_watch_close" ->
+           assign "8"
+       | "sa_std_fs_open_read" ->
+           assign
+             (Printf.sprintf "__std_fs_open_read(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_std_fs_open_write" ->
+           assign
+             (Printf.sprintf "__std_fs_open_write(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_fs_open_options" ->
+           assign
+             (Printf.sprintf "__std_fs_open(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_std_fs_open_create_excl" ->
+           assign
+             (Printf.sprintf "__std_fs_open(%s, %s, 7, 438, 128, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_fs_file_from_raw_fd" ->
+           assign
+             (Printf.sprintf "__std_fs_file_from_raw_fd(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_fs_file_read" ->
+           let out = if List.length argv > 3 then arg 3 else "-1" in
+           assign
+             (Printf.sprintf "__std_fs_file_read(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) out)
+       | "sa_std_fs_file_read_at" ->
+           let out = if List.length argv > 4 then arg 4 else "-1" in
+           assign
+             (Printf.sprintf "__std_fs_file_read_at(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) out)
+       | "sa_std_fs_file_read_exact_at" ->
+           assign
+             (Printf.sprintf "__std_fs_file_read_exact_at(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_fs_file_write" ->
+           let out = if List.length argv > 3 then arg 3 else "-1" in
+           assign
+             (Printf.sprintf "__std_fs_file_write(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) out)
+       | "sa_std_fs_file_write_at" ->
+           let out = if List.length argv > 4 then arg 4 else "-1" in
+           assign
+             (Printf.sprintf "__std_fs_file_write_at(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) out)
+       | "sa_std_fs_file_write_all_at" ->
+           assign
+             (Printf.sprintf "__std_fs_file_write_all_at(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_fs_file_seek" ->
+           let out = if List.length argv > 3 then arg 3 else "-1" in
+           assign
+             (Printf.sprintf "__std_fs_file_seek(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) out)
+       | "sa_std_close" ->
+           assign (Printf.sprintf "__std_close(%s)" (arg 0))
+       | "sa_std_fs_exists" ->
+           assign
+             (Printf.sprintf "__std_fs_exists(%s, %s)" (arg 0) (arg 1))
+       | "sa_std_fs_try_exists" ->
+           assign
+             (Printf.sprintf "__std_fs_try_exists(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_std_fs_len" ->
+           assign
+             (Printf.sprintf "__std_fs_len(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_std_fs_read_file" ->
+           assign
+             (Printf.sprintf "__std_fs_read_file(%s, %s, %s, 0, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_fs_read_to_string" ->
+           assign
+             (Printf.sprintf "__std_fs_read_file(%s, %s, %s, 1, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_fs_read_file_base64" ->
+           assign
+             (Printf.sprintf "__std_fs_read_file(%s, %s, %s, 2, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_fs_metadata" ->
+           assign
+             (Printf.sprintf "__std_fs_metadata(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
+       | "sa_std_fs_metadata_json" ->
+           assign
+             (Printf.sprintf "__std_fs_metadata_json(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_fs_metadata_free" ->
+           assign (Printf.sprintf "__fs_metadata_free(%s)" (arg 0))
+       | "sa_std_fs_canonicalize" ->
+           assign
+             (Printf.sprintf "__std_fs_canonicalize(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_fs_read_link" ->
+           assign
+             (Printf.sprintf "__std_fs_read_link(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -2878,7 +3293,7 @@ let call_js ctx dst func args =
                     sa_fs_set_permissions/sa_fs_set_times_ms/\
                     sa_fs_hard_link/sa_fs_symlink/sa_fs_chown/\
                     sa_fs_lchown/sa_fs_fchown/sa_fs_mkfifo/\
-                    sa_fs_chroot/sa_std_fs_read_dir_*/sa_std_fs_remove, \
+                    sa_fs_chroot/sa_fs_watch_*/sa_std_fs_*/sa_std_close, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
 

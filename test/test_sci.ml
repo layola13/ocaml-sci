@@ -28243,6 +28243,1494 @@ L_N:\n\
          report "js diff fs5" false ("runtime: " ^ msg)
      | Interp.Panic_exn (c, m) ->
          report "js diff fs5" false (Printf.sprintf "panic %d %s" c m));
+    (* fs6: watch stubs (create zeroes out slot, all return 8) and
+       the remaining sa_std_fs_* out-slot surface: exists/
+       try_exists/len (len leaves the slot untouched on error),
+       open_read/open_write/open_options (excl 128, nofollow
+       131072, directory 65536 custom bits)/open_create_excl,
+       file_read/write with out byte counts, _at forms restoring
+       the position on success and leaving it at the failure
+       point, file_seek whence/negative/bad-handle, std_close
+       (fs handle, 1/3 ok, 0/unknown 2), file_from_raw_fd
+       (negative 1, bogus fd read/write 6 seek 2), read_file trio
+       (truncate at max, negative max 6, invalid utf8 1, base64),
+       metadata/metadata_json/metadata_free, canonicalize
+       unrestricted (missing echoes input) and read_link
+       (regular file EINVAL 1), 203 checks; plus fs6 canon:
+       SA_FS_ROOT root check in three phases (root allows inside,
+       /etc escapes 4, missing 3; all-invalid root fails closed;
+       root list with an invalid entry still allows). *)
+    (try
+       let root = Filename.concat dir "fs6" in
+       let f = Filename.concat root "f.txt" in
+       let bin = Filename.concat root "bin.dat" in
+       let sym = Filename.concat root "sym.txt" in
+       let dang = Filename.concat root "dang.txt" in
+       let miss = Filename.concat root "missing_xyz" in
+       let dir1 = Filename.concat root "dir1" in
+       let newf = Filename.concat root "new.txt" in
+       let opt = Filename.concat root "opt.txt" in
+       let excl = Filename.concat root "excl.txt" in
+       let nodirf = Filename.concat root "nope/x.txt" in
+       let cleanup_fs6 () =
+         let rec rm p =
+           match (try Some (Unix.lstat p) with _ -> None) with
+           | None -> ()
+           | Some st when st.Unix.st_kind = Unix.S_DIR ->
+               Array.iter
+                 (fun n -> if n <> "." && n <> ".."
+                     then rm (Filename.concat p n))
+                 (try Sys.readdir p with _ -> [||]);
+               (try Unix.rmdir p with _ -> ())
+           | Some _ -> (try Sys.remove p with _ -> ())
+         in
+         rm root
+       in
+       let setup_fs6 () =
+         cleanup_fs6 ();
+         Unix.mkdir root 0o755;
+         Unix.mkdir dir1 0o755;
+         let oc = open_out_bin f in
+         output_string oc "hello world";
+         close_out oc;
+         let oc = open_out_bin bin in
+         output_string oc "\255\254";
+         close_out oc;
+         Unix.symlink "f.txt" sym;
+         Unix.symlink "nope_xyz" dang
+       in
+       let saved_root = Sys.getenv_opt "SA_FS_ROOT" in
+       let restore_root () =
+         match saved_root with
+         | Some v -> Unix.putenv "SA_FS_ROOT" v
+         | None -> Unix.putenv "SA_FS_ROOT" ""
+       in
+       let fs6_src =
+         Printf.sprintf
+           "@extern sa_fs_watch_create(&out: ptr) -> i32\n\
+@extern sa_fs_watch_add(w: u64, &path: ptr, path_len: u64) -> i32\n\
+@extern sa_fs_watch_remove(w: u64, &path: ptr, path_len: u64) -> i32\n\
+@extern sa_fs_watch_poll(w: u64, timeout_ms: i64) -> i32\n\
+@extern sa_fs_watch_next(w: u64, &out: ptr) -> i32\n\
+@extern sa_fs_watch_close(w: u64) -> i32\n\
+@extern sa_std_fs_exists(&path: ptr, path_len: u64) -> i32\n\
+@extern sa_std_fs_try_exists(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+@extern sa_std_fs_len(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+@extern sa_std_fs_open_read(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+@extern sa_std_fs_open_write(&path: ptr, path_len: u64, trunc: i32, &out: ptr) -> i32\n\
+@extern sa_std_fs_open_options(&path: ptr, path_len: u64, flags: i64, cmode: i64, custom: i64, &out: ptr) -> i32\n\
+@extern sa_std_fs_open_create_excl(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+@extern sa_std_fs_file_from_raw_fd(fd: i64, &out: ptr) -> i32\n\
+@extern sa_std_fs_file_read(fh: u64, &buf: ptr, cap: u64, &out: ptr) -> i32\n\
+@extern sa_std_fs_file_read_at(fh: u64, &buf: ptr, cap: u64, offset: i64, &out: ptr) -> i32\n\
+@extern sa_std_fs_file_read_exact_at(fh: u64, &buf: ptr, len: i64, offset: i64) -> i32\n\
+@extern sa_std_fs_file_write(fh: u64, &data: ptr, len: u64, &out: ptr) -> i32\n\
+@extern sa_std_fs_file_write_at(fh: u64, &data: ptr, len: u64, offset: i64, &out: ptr) -> i32\n\
+@extern sa_std_fs_file_write_all_at(fh: u64, &data: ptr, len: u64, offset: i64) -> i32\n\
+@extern sa_std_fs_file_seek(fh: u64, whence: i64, offset: i64, &out: ptr) -> i32\n\
+@extern sa_std_close(h: u64) -> i32\n\
+@extern sa_std_fs_read_file(&path: ptr, path_len: u64, max_bytes: i64, &out: ptr) -> i32\n\
+@extern sa_std_fs_read_to_string(&path: ptr, path_len: u64, max_bytes: i64, &out: ptr) -> i32\n\
+@extern sa_std_fs_read_file_base64(&path: ptr, path_len: u64, max_bytes: i64, &out: ptr) -> i32\n\
+@extern sa_fs_read_buffer_data(buffer: u64) -> &ptr\n\
+@extern sa_fs_read_buffer_len(buffer: u64) -> u64\n\
+@extern sa_fs_read_buffer_free(^buffer: u64) -> i32\n\
+@extern sa_std_fs_metadata(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+@extern sa_std_fs_metadata_json(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+@extern sa_std_fs_metadata_free(m: u64) -> i32\n\
+@extern sa_fs_metadata_len(m: u64) -> i64\n\
+@extern sa_fs_metadata_is_file(m: u64) -> i64\n\
+@extern sa_std_fs_canonicalize(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+@extern sa_std_fs_read_link(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+@const F = utf8:\"%s\"\n\
+@const BIN = utf8:\"%s\"\n\
+@const SYM = utf8:\"%s\"\n\
+@const DANG = utf8:\"%s\"\n\
+@const MISS = utf8:\"%s\"\n\
+@const DIR1 = utf8:\"%s\"\n\
+@const NEW = utf8:\"%s\"\n\
+@const OPT = utf8:\"%s\"\n\
+@const EXCL = utf8:\"%s\"\n\
+@const NODIRF = utf8:\"%s\"\n\
+@const HELLO = utf8:\"HELLO\"\n\
+@const WORLD = utf8:\"WORLD\"\n\
+@const ABC = utf8:\"abc\"\n\
+@const DEE = utf8:\"d\"\n\
+@const BANG = utf8:\"!\"\n\
+@const NL = utf8:\"\\n\"\n\
+@chk(v: i64, want: i64) -> i64:\n\
+L_E:\n\
+    ok = eq v, want\n\
+    !v\n\
+    !want\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@chkr(v: i64, lo: i64, hi: i64) -> i64:\n\
+L_E:\n\
+    a = sge v, lo\n\
+    b = sle v, hi\n\
+    ok = and a, b\n\
+    !v\n\
+    !lo\n\
+    !hi\n\
+    !a\n\
+    !b\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@main() -> i32!:\n\
+L_E:\n\
+    cnt = 0 as i64\n\
+    slot = alloc 8\n\
+    buf = alloc 64\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_fs_watch_create(&slot)\n\
+    c = call @chk(v, 8)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_fs_watch_add(0, &F, %d)\n\
+    c = call @chk(v, 8)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_watch_remove(0, &F, %d)\n\
+    c = call @chk(v, 8)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_watch_poll(0, 0)\n\
+    c = call @chk(v, 8)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_fs_watch_next(0, &slot)\n\
+    c = call @chk(v, 8)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 777)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_fs_watch_close(0)\n\
+    c = call @chk(v, 8)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_watch_close(999999)\n\
+    c = call @chk(v, 8)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_exists(&F, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_exists(&MISS, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_exists(&SYM, %d)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_exists(&DANG, %d)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_try_exists(&F, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_try_exists(&MISS, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_len(&F, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 11)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_len(&SYM, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 11)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_len(&MISS, %d, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 777)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_len(&DIR1, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chkr(z, 0, 1000000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_read(&MISS, %d, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_read(&F, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    fh = load slot+0 as u64\n\
+    c = call @chkr(fh, 1000000, 2000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    v = call @sa_std_fs_file_read(fh, &buf, 5, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    call @sa_print_bytes(&buf, 5)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    v = call @sa_std_fs_file_read(fh, &buf, 100, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    call @sa_print_bytes(&buf, 6)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    v = call @sa_std_fs_file_read(fh, &buf, 100, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_read(fh, &buf, 0, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_seek(fh, 0, 6, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_read(fh, &buf, 5, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    call @sa_print_bytes(&buf, 5)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    v = call @sa_std_fs_file_seek(fh, 1, -11, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_seek(fh, 2, -5, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_seek(fh, 2, 100, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 111)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_read(fh, &buf, 5, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_seek(fh, 9, 0, &slot)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_seek(fh, 0, -1, &slot)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_seek(999999, 0, 0, &slot)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_read_at(fh, &buf, 5, 0, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    call @sa_print_bytes(&buf, 5)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    v = call @sa_std_fs_file_read(fh, &buf, 5, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_read_at(fh, &buf, 5, -1, &slot)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_read_at(fh, &buf, 0, 3, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_read_at(fh, &buf, 0, -1, &slot)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_read_exact_at(fh, &buf, 5, 6)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    call @sa_print_bytes(&buf, 5)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    v = call @sa_std_fs_file_read_exact_at(fh, &buf, 5, 9)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_read(fh, &buf, 5, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_read_exact_at(fh, &buf, -1, 0)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_read(fh, &buf, 5, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    call @sa_print_bytes(&buf, 5)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    v = call @sa_std_fs_file_read_exact_at(fh, &buf, 0, -1)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_read(999999, &buf, 5, &slot)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_read_at(999999, &buf, 5, 0, &slot)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_read_exact_at(999999, &buf, 5, 0)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_close(fh)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_close(fh)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fh\n\
+    v = call @sa_std_close(1)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_close(3)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_close(0)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_close(999999)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_write(&NEW, %d, 0, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    fh = load slot+0 as u64\n\
+    c = call @chkr(fh, 1000000, 2000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    v = call @sa_std_fs_file_write(fh, &HELLO, 5, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_write_at(fh, &WORLD, 5, 5, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_seek(fh, 1, 0, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_write_all_at(fh, &BANG, 1, 10)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_write_at(fh, &BANG, 1, -1, &slot)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_write_all_at(fh, &BANG, 1, -1)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_write(999999, &HELLO, 5, &slot)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_write_at(999999, &HELLO, 5, 0, &slot)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_write_all_at(999999, &HELLO, 5, 0)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_seek(fh, 0, 0, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_read(fh, &buf, 11, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 11)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    call @sa_print_bytes(&buf, 11)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_len(&NEW, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 11)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_close(fh)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fh\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_write(&NEW, %d, 1, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    fh = load slot+0 as u64\n\
+    c = call @chkr(fh, 1000000, 2000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_len(&NEW, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_close(fh)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fh\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_write(&NODIRF, %d, 0, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_options(&OPT, %d, 7, 420, 0, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    fh = load slot+0 as u64\n\
+    c = call @chkr(fh, 1000000, 2000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    v = call @sa_std_fs_file_write(fh, &ABC, 3, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_seek(fh, 0, 0, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_fs_file_read(fh, &buf, 3, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    call @sa_print_bytes(&buf, 3)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    v = call @sa_std_close(fh)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fh\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_options(&OPT, %d, 7, 420, 128, &slot)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_create_excl(&EXCL, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    fh = load slot+0 as u64\n\
+    c = call @chkr(fh, 1000000, 2000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    v = call @sa_std_close(fh)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fh\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_create_excl(&EXCL, %d, &slot)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_options(&SYM, %d, 1, 0, 131072, &slot)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_options(&MISS, %d, 1, 0, 131072, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_options(&F, %d, 1, 0, 65536, &slot)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_options(&DIR1, %d, 1, 0, 65536, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    fh = load slot+0 as u64\n\
+    c = call @chkr(fh, 1000000, 2000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    v = call @sa_std_close(fh)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fh\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_options(&MISS, %d, 1, 0, 65536, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_open_options(&OPT, %d, 16, 0, 0, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    fh = load slot+0 as u64\n\
+    c = call @chkr(fh, 1000000, 2000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    v = call @sa_std_fs_file_write(fh, &DEE, 1, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    v = call @sa_std_close(fh)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fh\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_len(&OPT, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_file_from_raw_fd(-1, &slot)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_file_from_raw_fd(9999, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    fh = load slot+0 as u64\n\
+    c = call @chkr(fh, 1000000, 2000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    v = call @sa_std_fs_file_read(fh, &buf, 4, &slot)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_write(fh, &HELLO, 5, &slot)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_file_seek(fh, 0, 0, &slot)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_close(fh)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_close(fh)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !fh\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_file(&F, %d, 100, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 11)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 11)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_file(&F, %d, 5, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 5)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_file(&MISS, %d, 100, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_file(&F, %d, -1, &slot)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_to_string(&F, %d, 100, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 11)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_to_string(&BIN, %d, 100, &slot)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_file(&BIN, %d, 100, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_file_base64(&F, %d, 100, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 16)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 16)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_file_base64(&MISS, %d, 100, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_metadata(&F, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    m = load slot+0 as u64\n\
+    c = call @chkr(m, 1000000, 2000000)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    v = call @sa_fs_metadata_len(m)\n\
+    c = call @chk(v, 11)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_fs_metadata_is_file(m)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_std_fs_metadata_free(m)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !m\n\
+    v = call @sa_std_fs_metadata_free(999999)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_metadata(&MISS, %d, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_metadata_json(&F, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chkr(v, 100, 400)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    b = load p+0 as u8\n\
+    c = call @chk(b, 123)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !b\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_metadata_json(&MISS, %d, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_canonicalize(&F, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    n = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chkr(n, 1, 4096)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_canonicalize(&MISS, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, %d)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    n = call @sa_fs_read_buffer_len(h)\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_canonicalize(&SYM, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    n = call @sa_fs_read_buffer_len(h)\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, n)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    !n\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_link(&SYM, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 5)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_link(&DANG, %d, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    v = call @sa_fs_read_buffer_len(h)\n\
+    c = call @chk(v, 8)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    p = call @sa_fs_read_buffer_data(h)\n\
+    call @sa_print_bytes(&p, 8)\n\
+    call @sa_print_bytes(&NL, 1)\n\
+    !p\n\
+    v = call @sa_fs_read_buffer_free(^h)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_link(&F, %d, &slot)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_read_link(&MISS, %d, &slot)\n\
+    c = call @chk(v, 3)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !slot\n\
+    !buf\n\
+    ok = eq cnt, 203\n\
+    !cnt\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+L_N:\n\
+    !ok\n\
+    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    return 1\n"
+           f bin sym dang miss dir1 newf opt excl nodirf
+           (String.length f)
+           (String.length f)
+           (String.length f)
+           (String.length miss)
+           (String.length sym)
+           (String.length dang)
+           (String.length f)
+           (String.length miss)
+           (String.length f)
+           (String.length sym)
+           (String.length miss)
+           (String.length dir1)
+           (String.length miss)
+           (String.length f)
+           (String.length newf)
+           (String.length newf)
+           (String.length newf)
+           (String.length newf)
+           (String.length nodirf)
+           (String.length opt)
+           (String.length opt)
+           (String.length excl)
+           (String.length excl)
+           (String.length sym)
+           (String.length miss)
+           (String.length f)
+           (String.length dir1)
+           (String.length miss)
+           (String.length opt)
+           (String.length opt)
+           (String.length f)
+           (String.length f)
+           (String.length miss)
+           (String.length f)
+           (String.length f)
+           (String.length bin)
+           (String.length bin)
+           (String.length f)
+           (String.length miss)
+           (String.length f)
+           (String.length miss)
+           (String.length f)
+           (String.length miss)
+           (String.length f)
+           (String.length miss)
+           (String.length miss)
+           (String.length sym)
+           (String.length sym)
+           (String.length dang)
+           (String.length f)
+           (String.length miss)
+       in
+       let fs6_src = prog fs6_src in
+       let run_interp src =
+         let m = Compile.load_source ~filename:"<test>" src in
+         ignore (Compile.verify m);
+         let out = Buffer.create 256 in
+         let code =
+           Interp.run_module m ~argv:[] ~gas_limit:None
+             ~stdout:(Buffer.add_string out) ~stderr:(fun _ -> ())
+         in
+         (code, Buffer.contents out)
+       in
+       Unix.putenv "SA_FS_ROOT" "";
+       setup_fs6 ();
+       let (icode, iout) = run_interp fs6_src in
+       setup_fs6 ();
+       let (ncode, nout) = run_node "fs6" fs6_src `Esm in
+       report "js diff fs6"
+         (icode = ncode && iout = nout && icode = 0)
+         (Printf.sprintf "interp=(%d,[%s]) node=(%d,[%s])"
+            icode iout ncode nout);
+       (* canonicalize root check, three SA_FS_ROOT phases *)
+       let canon_src w1 lo hi w2 w3 =
+         prog
+           (Printf.sprintf
+              "@extern sa_std_fs_canonicalize(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+@const F = utf8:\"%s\"\n\
+@const MISS = utf8:\"%s\"\n\
+@const ETC = utf8:\"/etc\"\n\
+@chk(v: i64, want: i64) -> i64:\n\
+L_E:\n\
+    ok = eq v, want\n\
+    !v\n\
+    !want\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@chkr(v: i64, lo: i64, hi: i64) -> i64:\n\
+L_E:\n\
+    a = sge v, lo\n\
+    b = sle v, hi\n\
+    ok = and a, b\n\
+    !v\n\
+    !lo\n\
+    !hi\n\
+    !a\n\
+    !b\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    return 1\n\
+L_N:\n\
+    !ok\n\
+    return 0\n\
+@main() -> i32!:\n\
+L_E:\n\
+    cnt = 0 as i64\n\
+    slot = alloc 8\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_canonicalize(&F, %d, &slot)\n\
+    c = call @chk(v, %d)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chkr(z, %d, %d)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_canonicalize(&ETC, 4, &slot)\n\
+    c = call @chk(v, %d)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_std_fs_canonicalize(&MISS, %d, &slot)\n\
+    c = call @chk(v, %d)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    z = load slot+0 as u64\n\
+    c = call @chk(z, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !z\n\
+    !slot\n\
+    ok = eq cnt, 6\n\
+    !cnt\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+L_N:\n\
+    !ok\n\
+    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    return 1\n"
+              f miss (String.length f) w1 lo hi w2 (String.length miss) w3)
+       in
+       let phases =
+         [ (root, 0, 1, 2000000000, 4, 3);
+           ("/nonexistent_xyz_123", 4, 0, 0, 4, 3);
+           (root ^ ":/nonexistent_xyz_123", 0, 1, 2000000000, 4, 3) ]
+       in
+       let canon_ok = ref true in
+       let canon_detail = Buffer.create 256 in
+       List.iteri
+         (fun i (roots, w1, lo, hi, w2, w3) ->
+            let src = canon_src w1 lo hi w2 w3 in
+            Unix.putenv "SA_FS_ROOT" roots;
+            setup_fs6 ();
+            let (icode, iout) = run_interp src in
+            setup_fs6 ();
+            let (ncode, nout) =
+              run_node (Printf.sprintf "fs6canon%d" i) src `Esm
+            in
+            if not (icode = ncode && iout = nout && icode = 0) then begin
+              canon_ok := false;
+              Buffer.add_string canon_detail
+                (Printf.sprintf "phase%d interp=(%d,[%s]) node=(%d,[%s]) "
+                   i icode iout ncode nout)
+            end)
+         phases;
+       restore_root ();
+       cleanup_fs6 ();
+       report "js diff fs6 canon" !canon_ok (Buffer.contents canon_detail)
+     with
+     | Trap.Trap_exn r ->
+         report "js diff fs6" false ("trap " ^ Trap.name r.Trap.trap)
+     | Emit_js.Emit_error msg ->
+         report "js diff fs6" false ("emit: " ^ msg)
+     | Interp.Runtime_error msg ->
+         report "js diff fs6" false ("runtime: " ^ msg)
+     | Interp.Panic_exn (c, m) ->
+         report "js diff fs6" false (Printf.sprintf "panic %d %s" c m));
     (* handle-1 write goes to stdout, mirroring the interpreter *)
     (try
        let src =
