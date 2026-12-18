@@ -66,6 +66,7 @@ const server = net.createServer((sock) => {
   let txn = "I";
   const stmts = new Map(); // name -> sql
   let portal = null;       // {stmt, params}
+  let skipUntilSync = false; // extended-protocol error recovery
   const send = (...parts) => sock.write(Buffer.concat(parts));
   const authOkTail = () => {
     send(msg("R", u32(0)),
@@ -130,6 +131,7 @@ const server = net.createServer((sock) => {
     if (sql === "badprep") {
       send(errResp("ERROR", "42P01", "relation \"badprep\" does not exist",
                    ""));
+      skipUntilSync = true;
       return;
     }
     stmts.set(name, sql);
@@ -268,6 +270,7 @@ const server = net.createServer((sock) => {
       return;
     }
     // stage query
+    if (skipUntilSync && kind !== "S" && kind !== "X") return;
     if (kind === "Q") {
       const sql = body.subarray(0, body.length - 1).toString("latin1");
       handleQuery(sql);
@@ -306,6 +309,7 @@ const server = net.createServer((sock) => {
       stmts.delete(name);
       send(msg("3", Buffer.alloc(0))); // CloseComplete
     } else if (kind === "S") {
+      skipUntilSync = false;
       send(ready(txn));
     } else if (kind === "X") {
       sock.end();

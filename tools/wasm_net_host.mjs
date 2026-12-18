@@ -6590,5 +6590,134 @@ export function makeNetEnv(H) {
       return 0n;
     },
   });
+  // unit 54b: prepare + stmt binds/execute/free
+  const pgBind = (kind) => (h, idxV, v, vlen) => {
+    const st = pgStmts.get(Number(h));
+    if (!st) return 2n;
+    const index = pgInt(idxV);
+    if (index < 1 || index > st.binds.length) return 1n;
+    let value;
+    if (kind === "null") value = null;
+    else if (kind === "text") {
+      const s = pgSlice(v, vlen);
+      if (!s) return 1n;
+      value = s;
+    } else if (kind === "i64") value = Buffer.from(v.toString(), "latin1");
+    else if (kind === "f64")
+      value = Buffer.from(myFmtG17(v), "latin1");
+    else value = Buffer.from(v !== 0n ? "t" : "f", "latin1");
+    st.binds[index - 1] = value;
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_pg_prepare(h, sptr, slen, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      if (c.dead) return 7n;
+      const sql = pgSlice(sptr, slen);
+      if (!sql || sql.length === 0 || sql.includes(0)) return 1n;
+      c.err = null;
+      c.stmtCounter += 1;
+      const sname = Buffer.from("sa_pg_" + c.stmtCounter, "latin1");
+      try {
+        pgSend(c, "P", Buffer.concat([
+          sname, Buffer.from([0]), sql, Buffer.from([0, 0, 0])]));
+        pgSend(c, "D", Buffer.concat([
+          Buffer.from("S", "latin1"), sname, Buffer.from([0])]));
+        pgSend(c, "S", Buffer.alloc(0));
+        let params = 0, sawError = false;
+        for (;;) {
+          const [kind, body] = pgReadMsg(c);
+          if (kind === "Z") {
+            if (body.length === 1)
+              c.txn = String.fromCharCode(body[0]);
+            break;
+          }
+          if (kind === "t") {
+            if (body.length < 2) throw PG_PROTO;
+            params = body.readUInt16BE(0);
+          } else if (kind === "E") {
+            c.err = pgParseError(body); sawError = true;
+          } else if (kind === "T" || kind === "n" || kind === "1" ||
+                     kind === "S" || kind === "N" || kind === "A" ||
+                     kind === "K") {
+            if (kind === "S") pgParamStatus(c, body);
+          } else { c.dead = true; throw PG_PROTO; }
+        }
+        if (sawError) return 12n;
+        const sid = allocHandle();
+        pgStmts.set(sid, { conn: Number(h), name: sname,
+                           binds: Array.from({ length: params },
+                                             () => null) });
+        storeU64(out, BigInt(sid));
+        return 0n;
+      } catch (e) {
+        c.dead = true;
+        return 7n;
+      }
+    },
+    sa_pg_stmt_param_count(h, out) {
+      const st = pgStmts.get(Number(h));
+      if (!st) return 2n;
+      if (out === 0n) return 1n;
+      storeU64(out, BigInt(st.binds.length));
+      return 0n;
+    },
+    sa_pg_stmt_free(h) {
+      const st = pgStmts.get(Number(h));
+      if (!st) return 2n;
+      pgStmts.delete(Number(h));
+      const c = pgConns.get(st.conn);
+      if (c && !c.dead) {
+        try {
+          pgSend(c, "C", Buffer.concat([
+            Buffer.from("S", "latin1"), st.name, Buffer.from([0])]));
+          pgSend(c, "S", Buffer.alloc(0));
+          pgDrain(c, false);
+        } catch { c.dead = true; }
+      }
+      return 0n;
+    },
+    sa_pg_bind_null: pgBind("null"),
+    sa_pg_bind_text: pgBind("text"),
+    sa_pg_bind_i64: pgBind("i64"),
+    sa_pg_bind_f64: pgBind("f64"),
+    sa_pg_bind_bool: pgBind("bool"),
+    sa_pg_execute(h, stmtH) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      const st = pgStmts.get(Number(stmtH));
+      if (!st) return 2n;
+      if (st.conn !== Number(h)) return 1n;
+      if (c.dead) return 7n;
+      c.err = null; c.fields = []; c.rows = [];
+      c.tag = Buffer.alloc(0); c.hasResult = false;
+      try {
+        const parts = [Buffer.from([0]), st.name, Buffer.from([0])];
+        const u16b = (v) => {
+          const b = Buffer.alloc(2); b.writeUInt16BE(v); return b;
+        };
+        const u32b = (v) => {
+          const b = Buffer.alloc(4); b.writeUInt32BE(v >>> 0); return b;
+        };
+        parts.push(u16b(0), u16b(st.binds.length));
+        for (const b of st.binds) {
+          if (b === null) parts.push(u32b(0xffffffff));
+          else parts.push(u32b(b.length), b);
+        }
+        parts.push(u16b(0));
+        pgSend(c, "B", Buffer.concat(parts));
+        pgSend(c, "D", Buffer.from("P\0", "latin1"));
+        pgSend(c, "E", Buffer.concat([Buffer.from([0]), u32b(0)]));
+        pgSend(c, "S", Buffer.alloc(0));
+        return BigInt(pgDrain(c, true));
+      } catch (e) {
+        c.dead = true;
+        return e === PG_PROTO ? 7n : 6n;
+      }
+    },
+  });
   return env;
 }
