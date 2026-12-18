@@ -3094,7 +3094,7 @@ static SA_UNUSED void sa_reg_grow(void) {
   sa_reg_tab = nt;
   sa_reg_cap = ncap;
 }
-static SA_UNUSED int64_t sa_reg_exact(void *p) {
+static SA_UNUSED SA_INLINE int64_t sa_reg_exact(void *p) {
   if (!p || !sa_reg_cap) return -1;
   uint64_t j = sa_reg_hash(p) & (sa_reg_cap - 1);
   while (sa_reg_tab[j].ptr) {
@@ -3187,6 +3187,26 @@ static SA_INLINE void sa_reg_memo_invalidate(void *p,
    destinations keep the muse-ruled sentinel-on-cap; a
    const recv target inside cap fails in the kernel
    (EFAULT) instead of segfaulting, registered. */
+/* Inline inbound predicate (mem fast path, perf baseline
+   suggestion 1; funnel fast path, suggestion 4): when the
+   1-entry memo block is non-const and the whole access lies
+   inside it, real memory is authoritative (shadow bytes
+   only live at offsets >= the registered size, const blocks
+   excluded by the memo flag), so the access is bare --
+   bit-identical to the slow path.  Defined in the registry
+   chunk so the stage/out funnel wrappers below can use it
+   even when no memory instruction emits the fast chunk. */
+static SA_UNUSED SA_INLINE int sa_cx_inbound_fast(void *base,
+                                                  int64_t off,
+                                                  int64_t need) {
+  uintptr_t a = (uintptr_t)base;
+  uintptr_t b = (uintptr_t)sa_reg_memo_base;
+  uintptr_t d;
+  if (!b || sa_reg_memo_const || off < 0 || need < 0) return 0;
+  d = a - b;
+  return d <= sa_reg_memo_size &&
+         (uint64_t)off + (uint64_t)need <= sa_reg_memo_size - d;
+}
 struct sa_const_ent { void *base; uint64_t size; };
 static struct sa_const_ent *sa_const_tab SA_UNUSED;
 static uint64_t sa_const_cap SA_UNUSED;
@@ -3228,6 +3248,24 @@ static SA_UNUSED void sa_const_add(void *base, uint64_t size) {
   if (!sa_const_tab[j].base) sa_const_n++;
   sa_const_tab[j].base = base;
   sa_const_tab[j].size = size;
+}
+/* Exact-base funnel predicate: the alternating in/out
+   funnel shape thrashes the 1-entry memo (stage input sets
+   it, out_copy output replaces it), so the stage/out
+   wrappers also probe the exact table inline.  A hit with
+   need inside the registered size and no const mark means
+   real memory is authoritative exactly as in the slow
+   path (a written const is excluded by the const probe;
+   an unwritten const falls to the slow path, which
+   returns the array).  Interior pointers miss here and
+   take the memo predicate or the slow path. */
+static SA_UNUSED SA_INLINE int sa_cx_exact_inbound(void *p,
+                                                   int64_t need) {
+  int64_t exact;
+  if (!p || need <= 0) return 0;
+  exact = sa_reg_exact(p);
+  return exact >= need &&
+         !(sa_const_n && sa_const_size(p) >= 0);
 }
 /* Slack-store shadow overflow table: bytes at block offsets
    >= the registered size live in a side buffer keyed by block
@@ -3865,7 +3903,7 @@ static SA_UNUSED void *sa_reg_stack(void *p, uint64_t size) {
   if need_stage then emit {|static char *sa_stage_buf[4] SA_UNUSED;
 static uint64_t sa_stage_cap[4] SA_UNUSED;
 static unsigned sa_stage_next SA_UNUSED;
-static SA_UNUSED void *sa_cx_stage(const void *p, int64_t len) {
+static SA_UNUSED void *sa_cx_stage_slow(const void *p, int64_t len) {
   void *blk;
   uint64_t blk_size;
   if (!p || len <= 0) return (void *)p;
@@ -3874,9 +3912,9 @@ static SA_UNUSED void *sa_cx_stage(const void *p, int64_t len) {
   /* a written const block reads back through its shadow
      even inside the const size; the array still holds the
      original bytes */
-  int merge = len > avail ||
-    (sa_const_size(blk) >= 0 && sa_shadow_find(blk));
-  if (!merge) return (void *)p;
+  int written_const = sa_shadow_live &&
+    sa_const_size(blk) >= 0 && sa_shadow_find(blk);
+  if (len <= avail && !written_const) return (void *)p;
   unsigned slot = sa_stage_next++ & 3u;
   if (sa_stage_cap[slot] < (uint64_t)len) {
     char *nb = (char *)realloc(sa_stage_buf[slot], (size_t)len);
@@ -3884,7 +3922,7 @@ static SA_UNUSED void *sa_cx_stage(const void *p, int64_t len) {
     sa_stage_buf[slot] = nb;
     sa_stage_cap[slot] = (uint64_t)len;
   }
-  if (sa_const_size(blk) >= 0 && sa_shadow_find(blk)) {
+  if (written_const) {
     sa_shadow_read(blk, blk_size, blk_size - (uint64_t)avail,
                    sa_stage_buf[slot], (uint64_t)len);
     return sa_stage_buf[slot];
@@ -3896,12 +3934,35 @@ static SA_UNUSED void *sa_cx_stage(const void *p, int64_t len) {
                  (uint64_t)(len - avail));
   return sa_stage_buf[slot];
 }
+/* Staging fast path (perf baseline suggestion 4 split:
+   stage+out_copy tax ~30 of 60 ns/iter gcc on a cheap
+   esc_html funnel, ~35 of 948 on sha256): an in-bounds
+   non-const input needs no staging copy, and the memo /
+   exact predicates prove that inline; everything else
+   (slack, written const, interior miss, unknown) takes
+   the slow path above unchanged. */
+static SA_UNUSED SA_INLINE void *sa_cx_stage(const void *p,
+                                             int64_t len) {
+  if (!p || len <= 0) return (void *)p;
+  if (sa_cx_inbound_fast((void *)p, 0, len) ||
+      sa_cx_exact_inbound((void *)p, len))
+    return (void *)p;
+  return sa_cx_stage_slow(p, len);
+}
 |};
-  if need_out then emit {|static SA_UNUSED int sa_cx_out_ok(const void *p, int64_t need) {
+  if need_out then emit {|static SA_UNUSED int sa_cx_out_ok_slow(const void *p, int64_t need) {
   int64_t avail;
   if (!p || need <= 0) return 1;
   avail = sa_reg_lookup((void *)p);
   return avail < 0 || need <= avail;
+}
+static SA_UNUSED SA_INLINE int sa_cx_out_ok(const void *p,
+                                            int64_t need) {
+  if (!p || need <= 0) return 1;
+  if (sa_cx_inbound_fast((void *)p, 0, need) ||
+      sa_cx_exact_inbound((void *)p, need))
+    return 1;
+  return sa_cx_out_ok_slow(p, need);
 }
 /* Same-block alias for in-place writers.  True
    begin-inside-begin nesting on one block is unreachable
@@ -3957,7 +4018,7 @@ static SA_UNUSED void *sa_cx_alias_snapshot(const void *src,
    NULL is a no-op here (arms keep their own NULL codes).
    Recv/read cap destinations keep the muse-ruled
    sentinel-on-cap (datagram retained), not converted. */
-static SA_UNUSED void sa_cx_out_copy(void *out, const void *src,
+static SA_UNUSED void sa_cx_out_copy_slow(void *out, const void *src,
                                      int64_t n) {
   void *blk;
   uint64_t blk_size;
@@ -3983,7 +4044,24 @@ static SA_UNUSED void sa_cx_out_copy(void *out, const void *src,
                   src, (uint64_t)n);
   free(snap);
 }
-static SA_UNUSED void sa_cx_out_zero(void *out, int64_t n) {
+/* Funnel-out fast path: an in-bounds non-const destination
+   with a non-overlapping source is a bare memmove, exactly
+   what the slow path's shadow_write reduces to there; the
+   overlap snapshot, slack and const shapes keep the slow
+   path. */
+static SA_UNUSED SA_INLINE void sa_cx_out_copy(void *out,
+                                               const void *src,
+                                               int64_t n) {
+  if (!out || n <= 0) return;
+  if ((sa_cx_inbound_fast(out, 0, n) ||
+       sa_cx_exact_inbound(out, n)) &&
+      !sa_cx_overlap(src, n, out, n)) {
+    sa_raw_memmove(out, src, (size_t)n);
+    return;
+  }
+  sa_cx_out_copy_slow(out, src, n);
+}
+static SA_UNUSED void sa_cx_out_zero_slow(void *out, int64_t n) {
   void *blk;
   uint64_t blk_size;
   int64_t avail;
@@ -3996,6 +4074,16 @@ static SA_UNUSED void sa_cx_out_zero(void *out, int64_t n) {
   sa_shadow_memset(blk, blk_size, blk_size - (uint64_t)avail,
                    0, (uint64_t)n);
 }
+static SA_UNUSED SA_INLINE void sa_cx_out_zero(void *out,
+                                               int64_t n) {
+  if (!out || n <= 0) return;
+  if (sa_cx_inbound_fast(out, 0, n) ||
+      sa_cx_exact_inbound(out, n)) {
+    sa_raw_memset(out, 0, (size_t)n);
+    return;
+  }
+  sa_cx_out_zero_slow(out, n);
+}
 /* In-place exact-need writers: begin returns a writable
    contiguous pointer (the shadow buffer at the block offset
    when the registered block is too small, with the real
@@ -4003,7 +4091,7 @@ static SA_UNUSED void sa_cx_out_zero(void *out, int64_t n) {
    out itself otherwise).  End syncs the in-bounds prefix
    back.  Arms must end on every path after begin, error
    paths included, to preserve partial-write visibility. */
-static SA_UNUSED void *sa_cx_out_begin(void *out, int64_t need) {
+static SA_UNUSED void *sa_cx_out_begin_slow(void *out, int64_t need) {
   void *blk;
   uint64_t blk_size, at;
   int64_t avail;
@@ -4023,7 +4111,15 @@ static SA_UNUSED void *sa_cx_out_begin(void *out, int64_t need) {
     sa_raw_memcpy(e->buf + at, out, (size_t)avail);
   return e->buf + at;
 }
-static SA_UNUSED void sa_cx_out_end(void *out, int64_t need,
+static SA_UNUSED SA_INLINE void *sa_cx_out_begin(void *out,
+                                                 int64_t need) {
+  if (!out || need <= 0) return out;
+  if (sa_cx_inbound_fast(out, 0, need) ||
+      sa_cx_exact_inbound(out, need))
+    return out;
+  return sa_cx_out_begin_slow(out, need);
+}
+static SA_UNUSED void sa_cx_out_end_slow(void *out, int64_t need,
                                     void *w) {
   void *blk;
   uint64_t blk_size, k;
@@ -4038,24 +4134,30 @@ static SA_UNUSED void sa_cx_out_end(void *out, int64_t need,
                                        : (uint64_t)need;
   if (k) sa_raw_memcpy(out, w, (size_t)k);
 }
+static SA_UNUSED SA_INLINE void sa_cx_out_end(void *out,
+                                              int64_t need,
+                                              void *w) {
+  if (!out || !w || w == out || need <= 0) return;
+  sa_cx_out_end_slow(out, need, w);
+}
 /* Fixed-size out slots: a registered block smaller than the
    slot width shadow-writes the overshoot (the interpreter
    zero-grows and the write lands; load reads it back).
    Unknown pointers write bare as before; NULL skips (it
    previously crashed; skipping is the safe side). */
-static SA_UNUSED void sa_cx_slot64(void *p, uint64_t v) {
+static SA_UNUSED SA_INLINE void sa_cx_slot64(void *p, uint64_t v) {
   if (p) sa_cx_out_copy(p, &v, 8);
 }
-static SA_UNUSED void sa_cx_slot32(void *p, uint32_t v) {
+static SA_UNUSED SA_INLINE void sa_cx_slot32(void *p, uint32_t v) {
   if (p) sa_cx_out_copy(p, &v, 4);
 }
-static SA_UNUSED void sa_cx_slot8(void *p, uint8_t v) {
+static SA_UNUSED SA_INLINE void sa_cx_slot8(void *p, uint8_t v) {
   if (p) sa_cx_out_copy(p, &v, 1);
 }
-static SA_UNUSED void sa_cx_slotf64(void *p, double v) {
+static SA_UNUSED SA_INLINE void sa_cx_slotf64(void *p, double v) {
   if (p) sa_cx_out_copy(p, &v, 8);
 }
-static SA_UNUSED void sa_cx_slotptr(void *p, void *v) {
+static SA_UNUSED SA_INLINE void sa_cx_slotptr(void *p, void *v) {
   if (p) sa_cx_out_copy(p, &v, 8);
 }
 |};
@@ -4307,17 +4409,8 @@ static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte,
    base) falls through to the checked helpers above, which
    refill the memo for the next access.  Semantics unchanged;
    referee-proven programs need no new ruling because the
-   check is dynamic and exact. */
-static SA_INLINE int sa_cx_inbound_fast(void *base, int64_t off,
-                                        int64_t need) {
-  uintptr_t a = (uintptr_t)base;
-  uintptr_t b = (uintptr_t)sa_reg_memo_base;
-  uintptr_t d;
-  if (!b || sa_reg_memo_const || off < 0 || need < 0) return 0;
-  d = a - b;
-  return d <= sa_reg_memo_size &&
-         (uint64_t)off + (uint64_t)need <= sa_reg_memo_size - d;
-}
+   check is dynamic and exact.  The predicate itself is
+   defined in the registry chunk (funnel wrappers share it). */
 /* packed-struct access: a plain unaligned load/store with
    no fortify __memcpy_chk wrapper (the compiler can see a
    const array / small alloc at some call sites and would
@@ -43552,8 +43645,11 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_reg_memo_base"; "sa_reg_memo_size";
       "sa_reg_memo_invalidate";
       "sa_stage_buf"; "sa_stage_cap"; "sa_stage_next";
-      "sa_cx_stage"; "sa_cx_out_ok"; "sa_cx_out_copy";
-      "sa_cx_out_zero"; "sa_cx_out_begin"; "sa_cx_out_end";
+      "sa_cx_stage"; "sa_cx_stage_slow"; "sa_cx_out_ok";
+      "sa_cx_out_ok_slow"; "sa_cx_out_copy"; "sa_cx_out_copy_slow";
+      "sa_cx_exact_inbound";
+      "sa_cx_out_zero"; "sa_cx_out_zero_slow"; "sa_cx_out_begin";
+      "sa_cx_out_begin_slow"; "sa_cx_out_end"; "sa_cx_out_end_slow";
       "sa_cx_overlap"; "sa_cx_alias_snapshot";
       "sa_cx_slot64";
       "sa_cx_slot32"; "sa_cx_slot8"; "sa_cx_slotf64";
