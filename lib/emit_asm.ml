@@ -11334,7 +11334,11 @@ let emit_builtins m buf =
     e "    mov r11, rsi";
     e "    jmp .Lsa_fmt_finish"
   end;
-  (* _into variants: (value, base, out, out_cap, &out_len) -> i32 status *)
+  (* _into variants -> i32 status; i64/u64/f64/bytes five-arg
+     (value, base-or-len, out, out_cap, &out_len), bool/shortest
+     four-arg (value, out, out_cap, &out_len).  Signed clamp:
+     negative cap copies nothing, negative bytes len is empty
+     (interp min(cap, slen) with to_copy > 0 gate). *)
   if declared "sa_fmt_u64_into" && not (defined "sa_fmt_u64_into") then begin
     e "sa_fmt_u64_into:";
     e "    sub rsp, 64";
@@ -11349,6 +11353,9 @@ let emit_builtins m buf =
     e "    pop rdx";
     e "    pop r8";
     e "    mov [r8], r11";
+    e "    xor eax, eax";
+    e "    test rcx, rcx";
+    e "    cmovs rcx, rax";
     e "    cmp rcx, r11";
     e "    cmovae rcx, r11";
     e "    mov rsi, r10";
@@ -11379,6 +11386,9 @@ let emit_builtins m buf =
     e "    pop rdx";
     e "    pop r8";
     e "    mov [r8], r11";
+    e "    xor eax, eax";
+    e "    test rcx, rcx";
+    e "    cmovs rcx, rax";
     e "    cmp rcx, r11";
     e "    cmovae rcx, r11";
     e "    mov rsi, r10";
@@ -11400,11 +11410,15 @@ let emit_builtins m buf =
     e "    lea r10, [rip + sa_fmt_true_str]";
     e "    mov r11d, 4";
     e ".Lfmt_into_copy:";
-    e "    mov [r8], r11";
-    e "    cmp rcx, r11";
-    e "    cmovae rcx, r11";
+    e "    mov [rcx], r11";
+    e "    xor eax, eax";
+    e "    test rdx, rdx";
+    e "    cmovs rdx, rax";
+    e "    cmp rdx, r11";
+    e "    cmovae rdx, r11";
+    e "    mov rdi, rsi";
     e "    mov rsi, r10";
-    e "    mov rdi, rdx";
+    e "    mov rcx, rdx";
     e "    cld";
     e "    rep movsb";
     e "    xor eax, eax";
@@ -11414,7 +11428,13 @@ let emit_builtins m buf =
     e "sa_fmt_bytes_into:";
     e "    mov r10, rdi";
     e "    mov r11, rsi";
+    e "    xor eax, eax";
+    e "    test r11, r11";
+    e "    cmovs r11, rax";
     e "    mov [r8], r11";
+    e "    xor eax, eax";
+    e "    test rcx, rcx";
+    e "    cmovs rcx, rax";
     e "    cmp rcx, r11";
     e "    cmovae rcx, r11";
     e "    mov rsi, r10";
@@ -30894,6 +30914,9 @@ e ".Lmp_fin_fail1:";
     e "    pop rcx";
     e "    pop rdx";
     e "    mov [r8], r11";
+    e "    xor eax, eax";
+    e "    test rcx, rcx";
+    e "    cmovs rcx, rax";
     e "    cmp rcx, r11";
     e "    cmovae rcx, r11";
     e "    mov rsi, r10";
@@ -31076,6 +31099,9 @@ e ".Lmp_fin_fail1:";
     e "    pop rdx";
     e "    pop rsi";
     e "    mov [rcx], r11";
+    e "    xor eax, eax";
+    e "    test rdx, rdx";
+    e "    cmovs rdx, rax";
     e "    cmp rdx, r11";
     e "    cmovae rdx, r11";
     e "    mov rdi, rsi";
