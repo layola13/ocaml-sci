@@ -5,7 +5,7 @@
 // net host. Loaded lazily on first call (unit 18 mechanism);
 // probe-buffer state is core-owned (H.probe*) so handles from
 // the net http2 client_request read back through buffer_* here.
-import { createHash, createCipheriv, createDecipheriv,
+import { createHash, createHmac, createCipheriv, createDecipheriv,
          createPrivateKey, createPublicKey } from "node:crypto";
 import { readSync, writeSync, readFileSync, writeFileSync } from "node:fs";
 // interp settings-JSON -> packed SETTINGS payload (sci dialect);
@@ -6274,6 +6274,48 @@ export function makePureEnv(H) {
         return 0n;
       } catch { return 1n; }
     },
+  });
+  // ---- hmac_sha1 family (unit 66a; interp sa_hmac_sha1*) ----
+  // (key,klen,msg,mlen,out) raw 20B; _hex (...,out,cap,out_len)
+  // 40B lower hex. len<=0 reads empty (interp bytes_of_ptr);
+  // out/out_len null -> 1; _hex stores out_len before cap -> 9
+  // and before null key/msg/out checks; bad out_len ptr throws
+  // (interp mem_store uncaught, crash mirror); bad key/msg/out
+  // ptr inside try -> 1. Node createHmac byte-equal.
+  const hmacDigest = (alg, key, klen, msg, mlen) => {
+    const kl = suI63(klen), ml = suI63(mlen);
+    const keyB = kl <= 0 ? Buffer.alloc(0) : memBytes(key, BigInt(kl));
+    const msgB = ml <= 0 ? Buffer.alloc(0) : memBytes(msg, BigInt(ml));
+    return createHmac(alg, keyB).update(msgB).digest();
+  };
+  const hmacRaw = (alg) => (key, klen, msg, mlen, out) => {
+    if (BigInt(out) === 0n) return 1n;
+    const kl = suI63(klen), ml = suI63(mlen);
+    if ((kl > 0 && BigInt(key) === 0n) ||
+        (ml > 0 && BigInt(msg) === 0n)) return 1n;
+    try {
+      writeMem(out, hmacDigest(alg, key, klen, msg, mlen));
+      return 0n;
+    } catch { return 1n; }
+  };
+  const hmacHex = (alg, need) =>
+    (key, klen, msg, mlen, out, cap, outLen) => {
+      if (BigInt(outLen) === 0n) return 1n;
+      storeU64(outLen, BigInt(need)); // bad ptr throws (crash mirror)
+      if (suI63(cap) < need) return 9n;
+      const kl = suI63(klen), ml = suI63(mlen);
+      if ((kl > 0 && BigInt(key) === 0n) ||
+          (ml > 0 && BigInt(msg) === 0n) ||
+          BigInt(out) === 0n) return 1n;
+      try {
+        writeMem(out, Buffer.from(
+          hmacDigest(alg, key, klen, msg, mlen).toString("hex")));
+        return 0n;
+      } catch { return 1n; }
+    };
+  Object.assign(env, {
+    sa_hmac_sha1: hmacRaw("sha1"),
+    sa_hmac_sha1_hex: hmacHex("sha1", 40),
   });
   return env;
 }
