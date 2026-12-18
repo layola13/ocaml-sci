@@ -94738,6 +94738,181 @@ L_N:
     (contains cut4a_c "sa_cx_load_bits((void *)(uintptr_t)"
      && contains cut4a_c "sa_cx_atomic_load_bits((void *)(uintptr_t)"
      && contains cut4a_c "sa_cx_stage((void *)(uintptr_t)");
+  (* allocation registry cut 4b: store-side panic 101 on
+     registered overshoot (store/atomic_store/rmw/cmpxchg/
+     memset/memcpy+memmove dst), exact-base only, interior
+     falls back (cut 4c).  Interpreter zero-grows and runs
+     every overshoot arm ok (verified main.exe run before
+     encoding); C panics 101 exit 229, safe-side divergence
+     same family as cut 2 sentinel.  Legit in-bounds arms
+     pinned by core_alloc_registry_cut4b (10 checks). *)
+  run_case "core_alloc_registry_cut4b" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 16
+    store p+0, 41 as i64
+    v = load p+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+15, 7 as u8
+    v = load p+15 as u8
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    atomic_store p+8, 42 as i64 seq_cst
+    v = atomic_load p+8 as i64 seq_cst
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    old = atomic_rmw_add p+0, 1 as i64 acq_rel
+    c = call @chk(old, 41)
+    cnt = add cnt, c
+    !c
+    !old
+    v = load p+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    old, okv = cmpxchg p+0, 42, 43 as i64 acq_rel acquire
+    c = call @chk(okv, 1)
+    cnt = add cnt, c
+    !c
+    !old
+    !okv
+    v = load p+0 as i64
+    c = call @chk(v, 43)
+    cnt = add cnt, c
+    !c
+    !v
+    memset p, 65, 16
+    v = load p+15 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    d = alloc 16
+    memcpy d, p, 16
+    v = load d+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    memset d, 66, 16
+    memmove p, d, 16
+    v = load p+0 as u8
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    !d
+    !p
+    ok = eq cnt, 10
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_alloc_registry_cut4b_store_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    store p+4096, 42 as i64
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4b_straddle_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    store p+4, 42 as i64
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4b_atomic_store_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    atomic_store p+4096, 42 as i64 seq_cst
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4b_rmw_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    old = atomic_rmw_add p+4096, 1 as i64 acq_rel
+    !old
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4b_cmpxchg_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    old, okv = cmpxchg p+4096, 0, 1 as i64 acq_rel acquire
+    !old
+    !okv
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4b_memset_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    memset p, 65, 4096
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4b_memcpy_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    s = alloc 8192
+    memcpy p, s, 4096
+    !s
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_cut4b_memmove_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    s = alloc 8192
+    memmove p, s, 4096
+    !s
+    !p
+    return 0
+|}) 229 "";
+  let cut4b_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+          \    store p+0, 1 as i64\n\
+          \    atomic_store p+0, 1 as i64 seq_cst\n\
+          \    old = atomic_rmw_add p+0, 1 as i64 acq_rel\n\
+          \    old2, okv = cmpxchg p+0, 2, 3 as i64 acq_rel acquire\n\
+          \    memset p, 65, 8\n\
+          \    d = alloc 8\n\
+          \    memcpy d, p, 8\n\
+          \    memmove d, p, 8\n\
+          \    !old\n    !old2\n    !okv\n    !p\n    !d\n    return 0\n")
+  in
+  check "emit_c alloc registry cut4b store check"
+    (contains cut4b_c "sa_cx_store_check((void *)(uintptr_t)");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
