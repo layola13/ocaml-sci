@@ -13037,6 +13037,1528 @@ L_BAD:
 |}
 
 
+let legacy_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const HOST4 = utf8:"127.0.0.1"
+@const HOST6 = utf8:"::1"
+@const BADH = utf8:"a..b"
+@const EMPTY = utf8:""
+@const ANY4 = utf8:"0.0.0.0"
+@const HELLO = utf8:"hello"
+@const WORLD = utf8:"world!"
+@const XY = utf8:"xy"
+@extern sa_net_tcp_listener_bind(&host: ptr, host_len: u64, port: u32) -> u64!
+@extern sa_net_tcp_listener_accept(listener: u64) -> u64!
+@extern sa_net_tcp_listener_local_addr(listener: u64) -> u64!
+@extern sa_net_tcp_listener_close(listener: u64) -> i32!
+@extern sa_net_tcp_connect(&host: ptr, host_len: u64, port: u32) -> u64!
+@extern sa_net_tcp_stream_read(stream: u64, buf: ptr, cap: u64) -> u64!
+@extern sa_net_tcp_stream_write_all(stream: u64, &buf: ptr, len: u64) -> i32!
+@extern sa_net_tcp_stream_read_exact(stream: u64, buf: ptr, len: u64) -> i32!
+@extern sa_net_tcp_stream_peek(stream: u64, buf: ptr, cap: u64) -> i32
+@extern sa_net_tcp_stream_write(stream: u64, &buf: ptr, len: u64) -> i32
+@extern sa_net_tcp_stream_flush(stream: u64) -> i32
+@extern sa_net_tcp_stream_shutdown(stream: u64, how: i32) -> i32
+@extern sa_net_tcp_stream_close(stream: u64) -> i32!
+@extern sa_net_tcp_stream_peer_addr(stream: u64) -> i32
+@extern sa_net_tcp_stream_set_read_timeout(stream: u64, timeout_ns: u64) -> i32
+@extern sa_net_tcp_stream_set_write_timeout(stream: u64, timeout_ns: u64) -> i32
+@extern sa_net_tcp_stream_set_nodelay(stream: u64, enabled: i32) -> i32
+@extern sa_net_tcp_stream_set_ttl(stream: u64, ttl: u32) -> i32
+@extern sa_net_tcp_stream_set_nonblocking(stream: u64, enabled: i32) -> i32
+@extern sa_net_udp_bind(&host: ptr, host_len: u64, port: u32) -> i32
+@extern sa_net_udp_connect(socket: u64, &host: ptr, host_len: u64, port: u32) -> i32
+@extern sa_net_udp_local_addr(socket: u64) -> i32
+@extern sa_net_udp_send(socket: u64, &buf: ptr, len: u64) -> i32
+@extern sa_net_udp_recv(socket: u64, buf: ptr, cap: u64) -> i32
+@extern sa_net_udp_peek(socket: u64, buf: ptr, cap: u64) -> i32
+@extern sa_net_udp_send_to(socket: u64, &buf: ptr, len: u64, &host: ptr, host_len: u64, port: u32) -> i32
+@extern sa_net_udp_recv_from(socket: u64, buf: ptr, cap: u64, &out_addr: ptr) -> i32
+@extern sa_net_udp_peek_from(socket: u64, buf: ptr, cap: u64, &out_addr: ptr) -> i32
+@extern sa_net_udp_set_read_timeout(socket: u64, timeout_ns: u64) -> i32
+@extern sa_net_udp_set_write_timeout(socket: u64, timeout_ns: u64) -> i32
+@extern sa_net_udp_set_broadcast(socket: u64, enabled: i32) -> i32
+@extern sa_net_udp_set_ttl(socket: u64, ttl: u32) -> i32
+@extern sa_net_udp_set_nonblocking(socket: u64, enabled: i32) -> i32
+@extern sa_net_udp_set_multicast_loop_v4(socket: u64, enabled: i32) -> i32
+@extern sa_net_udp_set_multicast_ttl_v4(socket: u64, ttl: u32) -> i32
+@extern sa_net_udp_join_multicast_v4(socket: u64, &mh: ptr, mh_len: u64, &ih: ptr, ih_len: u64) -> i32
+@extern sa_net_udp_leave_multicast_v4(socket: u64, &mh: ptr, mh_len: u64, &ih: ptr, ih_len: u64) -> i32
+@extern sa_net_udp_join_multicast_v6(socket: u64, &mh: ptr, mh_len: u64, idx: u32) -> i32
+@extern sa_net_udp_leave_multicast_v6(socket: u64, &mh: ptr, mh_len: u64, idx: u32) -> i32
+@extern sa_net_udp_close(socket: u64) -> i32
+@extern sa_net_addr_port(addr: u64) -> u32
+@extern sa_net_addr_family(addr: u64) -> u32
+@extern sa_net_addr_host_len(addr: u64) -> u64
+@extern sa_net_addr_free(addr: u64) -> i32!
+@extern sa_std_close(handle: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    ok = ne v, 0
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    buf = alloc 64
+    aslot = alloc 8
+    np = 0 as ptr
+    v = call @sa_net_addr_port(999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_listener_accept(999)
+    v = load t+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_local_addr(999)
+    v = load t+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_read(999, buf, 8)
+    v = load t+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_write_all(999, &HELLO, 5)
+    v = load t+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_read_exact(999, buf, 5)
+    v = load t+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_close(999)
+    v = load t+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_close(999)
+    v = load t+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_tcp_stream_peer_addr(999)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_peek(999, buf, 8)
+    c = call @chk(v, -2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_write(999, &HELLO, 5)
+    c = call @chk(v, -2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_shutdown(999, 1)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_flush(999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_set_read_timeout(999, 1000)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_set_write_timeout(999, 1000)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_set_nodelay(999, 1)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_set_ttl(999, 64)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_set_nonblocking(999, 1)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_send(999, &HELLO, 5)
+    c = call @chk(v, -2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_recv(999, buf, 8)
+    c = call @chk(v, -2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_peek(999, buf, 8)
+    c = call @chk(v, -2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_send_to(999, &HELLO, 5, &HOST4, 9, 9)
+    c = call @chk(v, -2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_recv_from(999, buf, 8, &aslot)
+    c = call @chk(v, -2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_peek_from(999, buf, 8, &aslot)
+    c = call @chk(v, -2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_connect(999, &HOST4, 9, 9)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_local_addr(999)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_read_timeout(999, 1000)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_write_timeout(999, 1000)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_broadcast(999, 1)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_ttl(999, 64)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_nonblocking(999, 1)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_multicast_loop_v4(999, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_multicast_ttl_v4(999, 7)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_join_multicast_v4(999, &HOST4, 9, &HOST4, 9)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_leave_multicast_v4(999, &HOST4, 9, &HOST4, 9)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_join_multicast_v6(999, &HOST6, 3, 0)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_leave_multicast_v6(999, &HOST6, 3, 0)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_close(999)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_listener_bind(&BADH, 4, 0)
+    v = load t+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_connect(&BADH, 4, 9)
+    v = load t+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_bind(&np, 3, 0)
+    v = load t+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_connect(&np, 3, 9)
+    v = load t+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_udp_bind(&BADH, 4, 0)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_bind(&np, 3, 0)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_listener_bind(&HOST4, 9, 0)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    lst = load t+8 as i64
+    v = load t+8 as i64
+    c = call @chk(v, 1000000)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_local_addr(lst)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    la = load t+8 as i64
+    v = load t+8 as i64
+    c = call @chk(v, 1000001)
+    cnt = add cnt, c
+    !c
+    !t
+    port = call @sa_net_addr_port(la)
+    v = port
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_family(la)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_host_len(la)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(la)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_connect(&HOST4, 9, port)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    cli = load t+8 as i64
+    v = load t+8 as i64
+    c = call @chk(v, 1000002)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_accept(lst)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    acc = load t+8 as i64
+    v = load t+8 as i64
+    c = call @chk(v, 1000003)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_tcp_stream_peer_addr(cli)
+    c = call @chk(v, 1000004)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_port(1000004)
+    c = call @chk(v, port)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_family(1000004)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(1000004)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_tcp_stream_peer_addr(acc)
+    c = call @chk(v, 1000005)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_port(1000005)
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(1000005)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_tcp_stream_write(cli, &HELLO, 5)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_peek(acc, buf, 16)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_stream_read(acc, buf, 2)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !t
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 101)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_stream_read_exact(acc, buf, 3)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    c = call @chkb(&buf, 0, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 111)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_stream_read(acc, buf, 0)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_read(acc, buf, -1)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_write_all(acc, &WORLD, 6)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_read_exact(cli, buf, 6)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    c = call @chkb(&buf, 0, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 33)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_write(cli, &HELLO, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_write(cli, &HELLO, -1)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_write(cli, &np, 3)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_stream_write_all(cli, &np, 3)
+    v = load t+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_write_all(cli, &np, 0)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_write_all(cli, &HELLO, -2)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_tcp_stream_peek(acc, buf, -1)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_write(cli, &XY, 2)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_peek(acc, buf, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_stream_read_exact(acc, buf, 2)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    c = call @chkb(&buf, 0, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 121)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_stream_read_exact(acc, np, 0)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_read_exact(acc, buf, -1)
+    v = load t+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_tcp_stream_set_read_timeout(cli, 1000000000)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_set_write_timeout(cli, 1000000000)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_set_nodelay(cli, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_set_ttl(cli, 64)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_set_nonblocking(cli, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_peek(cli, buf, 16)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_set_nonblocking(cli, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_flush(cli)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_shutdown(cli, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_stream_read(acc, buf, 16)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_read_exact(acc, buf, 1)
+    v = load t+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_tcp_stream_shutdown(acc, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_shutdown(cli, 7)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_stream_close(cli)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_close(cli)
+    v = load t+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_read(cli, buf, 8)
+    v = load t+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_std_close(acc)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_stream_close(acc)
+    v = load t+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_close(lst)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_close(lst)
+    v = load t+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_accept(lst)
+    v = load t+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_bind(&EMPTY, 0, 0)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    lst2 = load t+8 as i64
+    v = load t+8 as i64
+    c = call @chk(v, 1000006)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_local_addr(lst2)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    la2 = load t+8 as i64
+    v = load t+8 as i64
+    c = call @chk(v, 1000007)
+    cnt = add cnt, c
+    !c
+    !t
+    port2 = call @sa_net_addr_port(la2)
+    v = port2
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_family(la2)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_host_len(la2)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(la2)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_close(lst2)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_connect(&HOST4, 9, port2)
+    v = load t+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_connect(&EMPTY, 0, port2)
+    v = load t+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_bind(&ANY4, 7, 65536)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    lst3 = load t+8 as i64
+    v = load t+8 as i64
+    c = call @chk(v, 1000008)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_local_addr(lst3)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    la3 = load t+8 as i64
+    v = load t+8 as i64
+    c = call @chk(v, 1000009)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_addr_port(la3)
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(la3)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_close(lst3)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_bind(&HOST6, 3, 0)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    lst6 = load t+8 as i64
+    v = load t+8 as i64
+    c = call @chk(v, 1000010)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_local_addr(lst6)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    la6 = load t+8 as i64
+    v = load t+8 as i64
+    c = call @chk(v, 1000011)
+    cnt = add cnt, c
+    !c
+    !t
+    port6 = call @sa_net_addr_port(la6)
+    v = port6
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_family(la6)
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_host_len(la6)
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(la6)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_connect(&HOST6, 3, port6)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    cli6 = load t+8 as i64
+    v = load t+8 as i64
+    c = call @chk(v, 1000012)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_accept(lst6)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    acc6 = load t+8 as i64
+    v = load t+8 as i64
+    c = call @chk(v, 1000013)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_write_all(cli6, &XY, 2)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_read_exact(acc6, buf, 2)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    c = call @chkb(&buf, 0, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 121)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_tcp_stream_close(cli6)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_stream_close(acc6)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @sa_net_tcp_listener_close(lst6)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_udp_bind(&HOST4, 9, 0)
+    c = call @chk(v, 1000014)
+    cnt = add cnt, c
+    !c
+    ua = 1000014
+    v = call @sa_net_udp_local_addr(ua)
+    c = call @chk(v, 1000015)
+    cnt = add cnt, c
+    !c
+    pa = call @sa_net_addr_port(1000015)
+    v = pa
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_family(1000015)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(1000015)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_udp_bind(&HOST4, 9, 0)
+    c = call @chk(v, 1000016)
+    cnt = add cnt, c
+    !c
+    ub = 1000016
+    v = call @sa_net_udp_local_addr(ub)
+    c = call @chk(v, 1000017)
+    cnt = add cnt, c
+    !c
+    pb = call @sa_net_addr_port(1000017)
+    v = pb
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(1000017)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_udp_connect(ua, &HOST4, 9, pb)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_connect(ub, &HOST4, 9, pa)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_send(ua, &HELLO, 5)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_peek(ub, buf, 16)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_peek_from(ub, buf, 16, &aslot)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    ah = load aslot+0 as i64
+    v = ah
+    c = call @chk(v, 1000018)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_port(ah)
+    c = call @chk(v, pa)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(ah)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_udp_recv(ub, buf, 16)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_send_to(ua, &WORLD, 6, &HOST4, 9, pb)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_recv_from(ub, buf, 16, &aslot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 100)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 33)
+    cnt = add cnt, c
+    !c
+    ah = load aslot+0 as i64
+    v = ah
+    c = call @chk(v, 1000019)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_port(ah)
+    c = call @chk(v, pa)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(ah)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_udp_send(ua, &HELLO, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_recv(ub, buf, 16)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_send_to(ua, &HELLO, 0, &HOST4, 9, pb)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_recv_from(ub, buf, 16, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_send(ua, &XY, 2)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_peek(ub, buf, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_recv(ub, buf, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_nonblocking(ub, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_recv(ub, buf, 16)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_peek(ub, buf, 16)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_recv_from(ub, buf, 16, &aslot)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_nonblocking(ub, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store aslot+0, 777 as i64
+    v = call @sa_net_udp_recv(ub, buf, -1)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_peek(ub, buf, -1)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_recv_from(ub, buf, -1, &aslot)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = load aslot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_send(ua, &HELLO, -1)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_send(ua, &np, 3)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_send_to(ua, &HELLO, 5, &BADH, 4, pb)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_send_to(ua, &HELLO, 5, &np, 3, pb)
+    c = call @chk(v, -6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_connect(ua, &BADH, 4, pb)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_connect(ua, &np, 3, pb)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_read_timeout(ua, 1000000000)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_write_timeout(ua, 1000000000)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_broadcast(ua, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_ttl(ua, 64)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_multicast_loop_v4(ua, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_set_multicast_ttl_v4(ua, 7)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_join_multicast_v4(ua, &HOST4, 9, &HOST4, 9)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_leave_multicast_v4(ua, &HOST4, 9, &HOST4, 9)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_join_multicast_v6(ua, &HOST6, 3, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_leave_multicast_v6(ua, &HOST6, 3, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_close(ua)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_close(ua)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_send(ua, &HELLO, 5)
+    c = call @chk(v, -2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(ub)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_close(ub)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_bind(&EMPTY, 0, 0)
+    c = call @chk(v, 1000020)
+    cnt = add cnt, c
+    !c
+    uc = 1000020
+    v = call @sa_net_udp_local_addr(uc)
+    c = call @chk(v, 1000021)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_family(1000021)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_host_len(1000021)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(1000021)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_udp_close(uc)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_bind(&ANY4, 7, 65536)
+    c = call @chk(v, 1000022)
+    cnt = add cnt, c
+    !c
+    ud = 1000022
+    v = call @sa_net_udp_local_addr(ud)
+    c = call @chk(v, 1000023)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_port(1000023)
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(1000023)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_udp_close(ud)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_bind(&HOST4, 9, 0)
+    c = call @chk(v, 1000024)
+    cnt = add cnt, c
+    !c
+    ue = 1000024
+    v = call @sa_net_udp_local_addr(ue)
+    c = call @chk(v, 1000025)
+    cnt = add cnt, c
+    !c
+    pe = call @sa_net_addr_port(1000025)
+    v = pe
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(1000025)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_udp_bind(&HOST4, 9, pe)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_close(ue)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_bind(&HOST4, 9, pe)
+    c = call @chk(v, 1000026)
+    cnt = add cnt, c
+    !c
+    ue2 = 1000026
+    v = call @sa_net_udp_close(ue2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_bind(&HOST6, 3, 0)
+    c = call @chk(v, 1000027)
+    cnt = add cnt, c
+    !c
+    u6 = 1000027
+    v = call @sa_net_udp_local_addr(u6)
+    c = call @chk(v, 1000028)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_family(1000028)
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    t = call @sa_net_addr_free(1000028)
+    v = load t+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load t+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = call @sa_net_udp_close(u6)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_addr_port(999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_tcp_stream_flush(999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_udp_close(999)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 324
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+
 let udp_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const HOST4 = utf8:"127.0.0.1"
@@ -64061,6 +65583,8 @@ L_N:\n\
            family touching sa_std_last_error; exact
            otherwise, bound ports shape-only *)
         ("udp", udp_src);
+        ("legacy", legacy_src);
+        ("netlegacy2", netlegacy2_src);
         (* tcp options/timeout/peek/vectored/clone/raw-fd/
            send-file (the remaining sa_std_net_tcp_* names):
            options are bookkeeping remembered per bare

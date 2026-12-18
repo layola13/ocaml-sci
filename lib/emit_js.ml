@@ -728,6 +728,23 @@
      peek_from cap 0 waiting, none touching
      [sa_std_last_error]; without python3 the creating
      calls report 6);
+     the legacy net family (the pre-std [sa_net_tcp_*]/
+     [sa_net_udp_*] spellings over the same stream/
+     listener/udp tables: tcp open/accept/address/read/
+     write_all/read_exact/close as native fallible
+     [status, payload] pairs with no out slots, peer/
+     local address and udp bind returning the handle
+     directly, byte-count forms returning the count or
+     -2 unknown / -6 failure, flush always 0, shutdown
+     how 0/1/other, option setters checking the table
+     except the multicast loop/ttl bookkeeping forms,
+     multicast join/leave known-0/unknown-2, host
+     length <= 0 reading empty, ports wrapping modulo
+     65536, udp recv cap 0 consuming and peek cap 0
+     waiting, recv_from allocating the peer address
+     only for a non-null out slot, none touching
+     [sa_std_last_error]; without python3 the creating
+     calls fail),
      the http client/request construction core
      ([sa_http_client_new]/[sa_http_client_new_with_profile]/
      [sa_http_client_new_with_proxy]/
@@ -14530,6 +14547,281 @@ function __net_udp_recv_from(sh, buf, cap, out, addrOut) {
   __store(addrOut, "u64", ah);
   return 0;
 }
+/* Legacy net family (sa_net_tcp_* and sa_net_udp_*, the
+   pre-std spellings over the same stream/listener/udp
+   tables, so handles cross over with the std forms and
+   sa_std_close), mirroring the interpreter: the tcp
+   open/accept/address/read/write_all/read_exact/close
+   forms are native fallible [status, payload] pairs
+   with no out slots, stream peer address and udp
+   bind/local address return the handle directly (bind
+   failures the bare fs_err_code or 6), the byte-count
+   forms (tcp peek/write, udp send/recv/peek/send_to/
+   recv_from/peek_from) return the count or a negative
+   -2 unknown / -6 failure, flush always 0, shutdown
+   how 0/1/other = receive/send/all, option setters
+   check the table first (unknown 2) except the udp
+   multicast loop/ttl setters which share the std
+   bookkeeping form and always return 0, multicast
+   join/leave are 0 for a known udp handle and 2
+   otherwise with the arguments ignored, a host length
+   <= 0 reading empty (bind wildcard, connect/send_to
+   resolving the empty host) and a null host with
+   positive length failing, ports wrapping modulo
+   65536 in the sockaddr, read cap <= 0 and write_all/
+   read_exact length 0 succeeding without touching the
+   buffer, read_exact leaving the buffer untouched on
+   a short EOF, negative peek/recv caps -6, udp recv
+   cap 0 consuming the datagram and peek cap 0 waiting
+   without consuming (both routed through the
+   recvfrom supervisor commands, since python recv(0)
+   short-circuits), recv_from allocating the peer
+   address handle only for a non-null out slot, raw
+   from_raw_fd file entries reading/writing through
+   the tcp forms and failing the udp/shutdown/peek/
+   address forms, none of the family touching
+   sa_std_last_error.  Sockets live in the same
+   python3 supervisor; without python3 the creating
+   calls fail where the interpreter would succeed. */
+function __legacy_host_bytes(ptr, len) {
+  len = Math.trunc(len);
+  if (len <= 0) return new Uint8Array(0);
+  ptr = Math.trunc(ptr);
+  if (ptr === 0) return null;
+  try { return __bytes(ptr, len); } catch (e) { return null; }
+}
+function __legacy_na(ptr, len, port, wildcard) {
+  const hb = __legacy_host_bytes(ptr, len);
+  if (!hb) return null;
+  const host = __latin1(hb);
+  if (wildcard && (host === "" || host === "0.0.0.0"))
+    return { ip: new Uint8Array(4), port: port, v6: false, scope: 0 };
+  return __net_resolve(hb, port);
+}
+function __legacy_tcp_open(ptr, len, port, listen) {
+  port = Math.trunc(port);
+  const na = __legacy_na(ptr, len, port, listen);
+  if (!na) return [6, 0];
+  const wire = __net_na_wire(na);
+  if (wire === null) return [6, 0];
+  const resp = __net_cmd((listen ? "listen " : "connect ") + wire);
+  if (!resp || !resp.startsWith("ok ")) return [__net_err_resp(resp), 0];
+  const h = __fs_next++;
+  (listen ? __net_listeners : __net_streams)
+    .set(h, parseInt(resp.split(" ")[1], 10));
+  return [0, h];
+}
+function __legacy_tcp_accept(lh) {
+  const id = __net_listeners.get(Math.trunc(lh));
+  if (id === undefined) return [2, 0];
+  if (typeof id !== "number") {
+    const fs = __node_fs();
+    if (fs) {
+      try { fs.fstatSync(id.raw); }
+      catch (e) { return [e && e.code === "EBADF" ? 2 : 6, 0]; }
+    }
+    return [6, 0];
+  }
+  const resp = __net_cmd("accept " + id);
+  if (!resp || !resp.startsWith("ok ")) return [__net_err_resp(resp), 0];
+  const h = __fs_next++;
+  __net_streams.set(h, parseInt(resp.split(" ")[1], 10));
+  return [0, h];
+}
+function __legacy_addr_pair(table, h, which) {
+  const id = table.get(Math.trunc(h));
+  if (id === undefined) return [2, 0];
+  if (typeof id !== "number") return [6, 0];
+  const resp = __net_cmd("addr " + id + " " + which);
+  if (!resp || !resp.startsWith("ok ")) return [6, 0];
+  const parts = resp.split(" ");
+  const na = __net_na_from(parseInt(parts[1], 10), parts[2],
+                           parseInt(parts[3], 10));
+  return [0, __net_alloc_addr(na)];
+}
+function __legacy_addr_handle(table, h, which) {
+  const r = __legacy_addr_pair(table, h, which);
+  return r[0] === 0 ? r[1] : r[0];
+}
+function __legacy_close_pair(table, h) {
+  h = Math.trunc(h);
+  const id = table.get(h);
+  if (id === undefined) return [2, 0];
+  table.delete(h);
+  __net_entry_close(id);
+  return [0, 0];
+}
+function __legacy_copy(buf, data) {
+  buf = Math.trunc(buf);
+  if (buf !== 0 && data.length > 0) {
+    try { __mem.set(data, buf); } catch (e) { return false; }
+  }
+  return true;
+}
+function __legacy_tcp_read(sh, buf, cap) {
+  const id = __net_streams.get(Math.trunc(sh));
+  if (id === undefined) return [2, 0];
+  cap = Math.trunc(cap);
+  if (cap <= 0) return [0, 0];
+  const data = __net_entry_read(id, cap);
+  if (data === null) return [6, 0];
+  if (!__legacy_copy(buf, data)) return [6, 0];
+  return [0, data.length];
+}
+function __legacy_tcp_write_all(sh, buf, len) {
+  const id = __net_streams.get(Math.trunc(sh));
+  if (id === undefined) return [2, 0];
+  len = Math.trunc(len);
+  if (len <= 0) return [0, 0];
+  buf = Math.trunc(buf);
+  if (buf === 0) return [6, 0];
+  let data;
+  try { data = __bytes(buf, len); } catch (e) { return [6, 0]; }
+  return __net_entry_write_all(id, data) === null ? [6, 0] : [0, 0];
+}
+function __legacy_tcp_read_exact(sh, buf, len) {
+  const id = __net_streams.get(Math.trunc(sh));
+  if (id === undefined) return [2, 0];
+  len = Math.trunc(len);
+  if (len < 0) return [6, 0];
+  if (len === 0) return [0, 0];
+  const acc = new Uint8Array(len);
+  let got = 0;
+  while (got < len) {
+    const data = __net_entry_read(id, len - got);
+    if (data === null || data.length === 0) return [6, 0];
+    acc.set(data, got);
+    got += data.length;
+  }
+  if (!__legacy_copy(buf, acc)) return [6, 0];
+  return [0, 0];
+}
+function __legacy_tcp_peek(sh, buf, cap) {
+  const id = __net_streams.get(Math.trunc(sh));
+  if (id === undefined) return -2;
+  cap = Math.trunc(cap);
+  if (cap < 0) return -6;
+  if (typeof id !== "number") return -6;
+  if (cap === 0) {
+    /* recv(MSG_PEEK) with a zero cap waits for data or
+       EOF and returns 0 without consuming; python
+       recv(0) short-circuits, so poll first */
+    const pr = __net_cmd("poll " + id + " 1 86400000");
+    return pr && pr.startsWith("ok ") ? 0 : -6;
+  }
+  const resp = __net_cmd("peek " + id + " " + cap);
+  if (!resp || !resp.startsWith("ok ")) return -6;
+  const parts = resp.split(" ");
+  const data = Buffer.from(parts[2] || "", "base64");
+  if (!__legacy_copy(buf, data)) return -6;
+  return parseInt(parts[1], 10);
+}
+function __legacy_tcp_write(sh, buf, len) {
+  const id = __net_streams.get(Math.trunc(sh));
+  if (id === undefined) return -2;
+  len = Math.trunc(len);
+  if (len < 0) return -6;
+  if (len === 0) return 0;
+  buf = Math.trunc(buf);
+  if (buf === 0) return -6;
+  let data;
+  try { data = __bytes(buf, len); } catch (e) { return -6; }
+  const n = __net_entry_write(id, data);
+  return n === null ? -6 : n;
+}
+function __legacy_tcp_shutdown(sh, how) {
+  const id = __net_streams.get(Math.trunc(sh));
+  if (id === undefined) return 2;
+  if (typeof id !== "number") return 6;
+  how = Math.trunc(how);
+  const sd = how === 0 ? 0 : how === 1 ? 1 : 2;
+  const resp = __net_cmd("xshutdown " + id + " " + sd);
+  return resp && resp.startsWith("ok") ? 0 : 6;
+}
+function __legacy_opt_set(table, h, key, v) {
+  if (!table.has(Math.trunc(h))) return 2;
+  return __net_opt_set(h, key, v);
+}
+function __legacy_udp_bind(ptr, len, port) {
+  port = Math.trunc(port);
+  const na = __legacy_na(ptr, len, port, true);
+  if (!na) return 6;
+  const wire = __net_na_wire(na);
+  if (wire === null) return 6;
+  const resp = __net_cmd("ubind " + wire);
+  if (!resp || !resp.startsWith("ok ")) return __net_err_resp(resp);
+  const h = __fs_next++;
+  __net_udps.set(h, parseInt(resp.split(" ")[1], 10));
+  return h;
+}
+function __legacy_udp_connect(sh, ptr, len, port) {
+  const id = __net_udps.get(Math.trunc(sh));
+  if (id === undefined) return 2;
+  const na = __legacy_na(ptr, len, Math.trunc(port), false);
+  if (!na) return 6;
+  if (typeof id !== "number") return 6;
+  const wire = __net_na_wire(na);
+  if (wire === null) return 6;
+  const resp = __net_cmd("uconnect " + id + " " + wire);
+  return resp && resp.startsWith("ok") ? 0 : 6;
+}
+function __legacy_udp_payload(buf, len) {
+  len = Math.trunc(len);
+  if (len < 0) return null;
+  if (len === 0) return new Uint8Array(0);
+  buf = Math.trunc(buf);
+  if (buf === 0) return null;
+  try { return __bytes(buf, len); } catch (e) { return null; }
+}
+function __legacy_udp_send(sh, buf, len) {
+  const id = __net_udps.get(Math.trunc(sh));
+  if (id === undefined) return -2;
+  const data = __legacy_udp_payload(buf, len);
+  if (data === null) return -6;
+  if (typeof id !== "number") return -6;
+  const resp = __net_cmd("usend " + id + " " + __pty_b64(data));
+  if (!resp || !resp.startsWith("ok ")) return -6;
+  return parseInt(resp.split(" ")[1], 10);
+}
+function __legacy_udp_send_to(sh, buf, len, ptr, hlen, port) {
+  const id = __net_udps.get(Math.trunc(sh));
+  if (id === undefined) return -2;
+  const na = __legacy_na(ptr, hlen, Math.trunc(port), false);
+  if (!na) return -6;
+  const data = __legacy_udp_payload(buf, len);
+  if (data === null) return -6;
+  if (typeof id !== "number") return -6;
+  const wire = __net_na_wire(na);
+  if (wire === null) return -6;
+  const resp = __net_cmd("usendto " + id + " " + wire + " "
+                         + __pty_b64(data));
+  if (!resp || !resp.startsWith("ok ")) return -6;
+  return parseInt(resp.split(" ")[1], 10);
+}
+function __legacy_udp_recv_from(sh, buf, cap, outAddr, peek) {
+  const id = __net_udps.get(Math.trunc(sh));
+  if (id === undefined) return -2;
+  cap = Math.trunc(cap);
+  if (cap < 0) return -6;
+  if (typeof id !== "number") return -6;
+  const resp = __net_cmd((peek ? "upeekfrom " : "urecvfrom ")
+                         + id + " " + cap);
+  if (!resp || !resp.startsWith("ok ")) return -6;
+  const parts = resp.split(" ");
+  const data = Buffer.from(parts[2] || "", "base64");
+  if (!__legacy_copy(buf, data)) return -6;
+  outAddr = Math.trunc(outAddr);
+  if (outAddr !== 0) {
+    const na = __net_na_from(parseInt(parts[3], 10), parts[4],
+                             parseInt(parts[5], 10));
+    const ah = __net_alloc_addr(na);
+    try { __store(outAddr, "u64", ah); } catch (e) { return -6; }
+  }
+  return parseInt(parts[1], 10);
+}
+function __legacy_udp_member(sh) {
+  return __net_udps.has(Math.trunc(sh)) ? 0 : 2;
+}
 /* Net tcp step3: the rest of sa_std_net_tcp_* (connect
    timeout forms, peek, vectored read/write, send_file,
    try_clone, from_raw_fd, set_nonblocking and every
@@ -18214,6 +18506,15 @@ let call_js ctx dst func args =
     || func = "sa_test_fallible_i32_value"
     || func = "sa_net_addr_free"
     || func = "sa_net_unix_addr_free"
+    || func = "sa_net_tcp_listener_bind"
+    || func = "sa_net_tcp_listener_accept"
+    || func = "sa_net_tcp_listener_local_addr"
+    || func = "sa_net_tcp_connect"
+    || func = "sa_net_tcp_stream_read"
+    || func = "sa_net_tcp_stream_write_all"
+    || func = "sa_net_tcp_stream_read_exact"
+    || func = "sa_net_tcp_stream_close"
+    || func = "sa_net_tcp_listener_close"
   in
   let declared_fallible =
     match find_sig ctx.m func with
@@ -20555,6 +20856,159 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__net_unix_len(%s, 2)" (arg 0))
        | "sa_net_unix_addr_free" ->
            assign (Printf.sprintf "__net_unix_free(%s)" (arg 0))
+       | "sa_net_tcp_listener_bind" ->
+           assign
+             (Printf.sprintf "__legacy_tcp_open(%s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_tcp_connect" ->
+           assign
+             (Printf.sprintf "__legacy_tcp_open(%s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_tcp_listener_accept" ->
+           assign (Printf.sprintf "__legacy_tcp_accept(%s)" (arg 0))
+       | "sa_net_tcp_listener_local_addr" ->
+           assign
+             (Printf.sprintf "__legacy_addr_pair(__net_listeners, %s, 0)"
+                (arg 0))
+       | "sa_net_tcp_stream_peer_addr" ->
+           assign
+             (Printf.sprintf "__legacy_addr_handle(__net_streams, %s, 1)"
+                (arg 0))
+       | "sa_net_tcp_stream_read" ->
+           assign
+             (Printf.sprintf "__legacy_tcp_read(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_tcp_stream_write_all" ->
+           assign
+             (Printf.sprintf "__legacy_tcp_write_all(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_tcp_stream_read_exact" ->
+           assign
+             (Printf.sprintf "__legacy_tcp_read_exact(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_tcp_stream_peek" ->
+           assign
+             (Printf.sprintf "__legacy_tcp_peek(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_tcp_stream_write" ->
+           assign
+             (Printf.sprintf "__legacy_tcp_write(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_tcp_stream_flush" -> assign "0"
+       | "sa_net_tcp_stream_shutdown" ->
+           assign
+             (Printf.sprintf "__legacy_tcp_shutdown(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_net_tcp_stream_close" ->
+           assign
+             (Printf.sprintf "__legacy_close_pair(__net_streams, %s)"
+                (arg 0))
+       | "sa_net_tcp_listener_close" ->
+           assign
+             (Printf.sprintf "__legacy_close_pair(__net_listeners, %s)"
+                (arg 0))
+       | "sa_net_tcp_stream_set_read_timeout" ->
+           assign
+             (Printf.sprintf
+                "__legacy_opt_set(__net_streams, %s, \"rtime\", %s)"
+                (arg 0) (arg 1))
+       | "sa_net_tcp_stream_set_write_timeout" ->
+           assign
+             (Printf.sprintf
+                "__legacy_opt_set(__net_streams, %s, \"wtime\", %s)"
+                (arg 0) (arg 1))
+       | "sa_net_tcp_stream_set_nodelay" ->
+           assign
+             (Printf.sprintf
+                "__legacy_opt_set(__net_streams, %s, \"nodelay\", %s)"
+                (arg 0) (arg 1))
+       | "sa_net_tcp_stream_set_ttl" ->
+           assign
+             (Printf.sprintf
+                "__legacy_opt_set(__net_streams, %s, \"ttl\", %s)"
+                (arg 0) (arg 1))
+       | "sa_net_tcp_stream_set_nonblocking" ->
+           assign
+             (Printf.sprintf "__net_set_nonblocking(__net_streams, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_net_udp_bind" ->
+           assign
+             (Printf.sprintf "__legacy_udp_bind(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_udp_connect" ->
+           assign
+             (Printf.sprintf "__legacy_udp_connect(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_net_udp_local_addr" ->
+           assign
+             (Printf.sprintf "__legacy_addr_handle(__net_udps, %s, 0)"
+                (arg 0))
+       | "sa_net_udp_send" ->
+           assign
+             (Printf.sprintf "__legacy_udp_send(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_udp_recv" ->
+           assign
+             (Printf.sprintf "__legacy_udp_recv_from(%s, %s, %s, 0, false)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_udp_peek" ->
+           assign
+             (Printf.sprintf "__legacy_udp_recv_from(%s, %s, %s, 0, true)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_net_udp_send_to" ->
+           assign
+             (Printf.sprintf
+                "__legacy_udp_send_to(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_net_udp_recv_from" ->
+           assign
+             (Printf.sprintf
+                "__legacy_udp_recv_from(%s, %s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_net_udp_peek_from" ->
+           assign
+             (Printf.sprintf
+                "__legacy_udp_recv_from(%s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_net_udp_set_read_timeout" ->
+           assign
+             (Printf.sprintf
+                "__legacy_opt_set(__net_udps, %s, \"rtime\", %s)"
+                (arg 0) (arg 1))
+       | "sa_net_udp_set_write_timeout" ->
+           assign
+             (Printf.sprintf
+                "__legacy_opt_set(__net_udps, %s, \"wtime\", %s)"
+                (arg 0) (arg 1))
+       | "sa_net_udp_set_broadcast" ->
+           assign
+             (Printf.sprintf
+                "__legacy_opt_set(__net_udps, %s, \"bcast\", %s)"
+                (arg 0) (arg 1))
+       | "sa_net_udp_set_ttl" ->
+           assign
+             (Printf.sprintf
+                "__legacy_opt_set(__net_udps, %s, \"ttl\", %s)"
+                (arg 0) (arg 1))
+       | "sa_net_udp_set_nonblocking" ->
+           assign
+             (Printf.sprintf "__net_set_nonblocking(__net_udps, %s, %s)"
+                (arg 0) (arg 1))
+       | "sa_net_udp_set_multicast_loop_v4" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"mloop4\", %s)"
+                (arg 0) (arg 1))
+       | "sa_net_udp_set_multicast_ttl_v4" ->
+           assign
+             (Printf.sprintf "__net_opt_set(%s, \"mttl4\", %s)"
+                (arg 0) (arg 1))
+       | "sa_net_udp_join_multicast_v4" | "sa_net_udp_leave_multicast_v4"
+       | "sa_net_udp_join_multicast_v6" | "sa_net_udp_leave_multicast_v6" ->
+           assign (Printf.sprintf "__legacy_udp_member(%s)" (arg 0))
+       | "sa_net_udp_close" ->
+           assign
+             (Printf.sprintf "__legacy_close_pair(__net_udps, %s)[0]"
+                (arg 0))
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"
