@@ -274,6 +274,8 @@ const envTarget = {
     // mirroring bin/main.ml Panic_exn handling. _at file/line/
     // col args ignored, as in interp. code truncated to OCaml
     // int (63-bit) for both print and exit computation.
+    // unit 87a: interp host probe, always 0 (not bun)
+    sa_host_is_bun: () => 0n,
     sa_assert_eq_i64(actual, expected, code) {
       if (BigInt(actual) === BigInt(expected)) return;
       const c = BigInt.asIntN(63, BigInt(code));
@@ -867,7 +869,7 @@ const loadNet = () => {
 const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_mysql_|sa_pg_|sa_std_(?!compress_|multipart_|process_))/;
 // Pure names (unit 29): http2 pure + quic/http3 missing-library
 // surface; http2 client_request stays net (real h2c connection).
-const PURE_NAME = /^(sa_bcrypt_(hash|verify)$|sa_b64dec|sa_hexdec|sa_base64url_|sa_esc_html$|sa_pem_decode$|sa_x509_subject|sa_x509_(spki|public_key|validity)$|sa_unicode_normalize$|sa_rsa_pkcs1_|sa_rsa_(jwk_to_spki|spki_to_jwk|oaep_sha256_decrypt|generate_keypair)$|sa_hmac_sha256|sa_hmac_sha1|sa_sha1$|sa_sha256$|sa_sha384$|sa_sha512$|sa_md5$|sa_hmac_sha512$|sa_hkdf_sha256$|sa_pbkdf2_hmac_sha256$|sa_aes_gcm_|sa_ecdsa_p256_|sa_ecdsa_signature_|sa_ed25519_(public_|sign$|verify$|seed_from_pkcs8$)|sa_crypto_(random_bytes|timing_safe_equal)$|sa_string_index_|sa_string_last_|sa_string_starts_with$|sa_string_ends_with$|sa_string_code_point_at$|sa_str_trim_|sa_str_utf8_|sa_str_is_ascii$|sa_parse_float$|sa_str_eq_ignore_ascii_case$|sa_bytes_buffer_|sa_ts_|sa_cookie_|sa_toml_|sa_yaml_|sa_regex_|sa_std_(quic_|http3_|http2_(?!client_request)|ws_(accept_key|frame_|unmask|client_(supported|status_json|buffer_))|tui_))/;
+const PURE_NAME = /^(sa_mfind_u8$|sa_bcrypt_(hash|verify)$|sa_b64dec|sa_hexdec|sa_base64url_|sa_esc_html$|sa_pem_decode$|sa_x509_subject|sa_x509_(spki|public_key|validity)$|sa_unicode_normalize$|sa_rsa_pkcs1_|sa_rsa_(jwk_to_spki|spki_to_jwk|oaep_sha256_decrypt|generate_keypair)$|sa_hmac_sha256|sa_hmac_sha1|sa_sha1$|sa_sha256$|sa_sha384$|sa_sha512$|sa_md5$|sa_hmac_sha512$|sa_hkdf_sha256$|sa_pbkdf2_hmac_sha256$|sa_aes_gcm_|sa_ecdsa_p256_|sa_ecdsa_signature_|sa_ed25519_(public_|sign$|verify$|seed_from_pkcs8$)|sa_crypto_(random_bytes|timing_safe_equal)$|sa_string_index_|sa_string_last_|sa_string_starts_with$|sa_string_ends_with$|sa_string_code_point_at$|sa_str_trim_|sa_str_utf8_|sa_str_is_ascii$|sa_parse_float$|sa_str_eq_ignore_ascii_case$|sa_bytes_buffer_|sa_ts_|sa_cookie_|sa_toml_|sa_yaml_|sa_regex_|sa_std_(quic_|http3_|http2_(?!client_request)|ws_(accept_key|frame_|unmask|client_(supported|status_json|buffer_))|tui_))/;
 const env = new Proxy(envTarget, {
   get(target, name) {
     if (name in target) return target[name];

@@ -7984,5 +7984,24 @@ export function makePureEnv(H) {
       } catch { return 1n; }
     },
   });
+  // ---- memfind byte search (unit 87a; interp try-wrapped:
+  // hay read first, null/bad hay ptr with hlen > 0 -> raw
+  // hlen arg back; empty needle -> 0; needle longer than
+  // hay or null needle ptr -> hay length; negative needle
+  // len reads empty -> 0; not found -> hay length) ----
+  Object.assign(env, {
+    sa_mfind_u8: (hay, hlen, ndl, nlen) => {
+      try {
+        const h = suBytes(hay, hlen);
+        const nl = suI63(nlen);
+        if (nl === 0) return 0n;
+        if (nl > h.length) return BigInt(h.length);
+        if (nl > 0 && BigInt(ndl) === 0n) return BigInt(h.length);
+        const n = suBytes(ndl, nlen);
+        const idx = h.indexOf(n);
+        return BigInt(idx < 0 ? h.length : idx);
+      } catch { return BigInt(hlen); }
+    },
+  });
   return env;
 }
