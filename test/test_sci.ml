@@ -99042,6 +99042,32 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* prelude on-demand semantic pin: const + libc printf only, no
+     registry/funnel/checked chunk is referenced (interpreter does
+     not implement printf; sum 1..100 = 5050 hand-verified) *)
+  run_case "core_prelude_ondemand"
+    {|@extern printf(&fmt: ptr, ...) -> i32
+@const FMT = utf8:"v=%d\n"
+@main() -> i32:
+L_E:
+    i = 1
+    s = 0
+L_LOOP:
+    done = sgt i, 100
+    br done -> L_END, L_BODY
+L_BODY:
+    !done
+    s = add s, i
+    i = add i, 1
+    jmp L_LOOP
+L_END:
+    !done
+    !i
+    r = call @printf(&FMT, s)
+    !r
+    !s
+    return 0
+|} 0 "v=5050\n";
   let shadow_c =
     emit_src
       (prelude
@@ -99079,6 +99105,58 @@ L_BAD:
     (contains shadow_c "sa_cx_load_fast"
      && contains shadow_c "sa_cx_store_fast"
      && contains shadow_c "sa_reg_memo_const");
+  (* prelude on-demand (perf baseline suggestion 2): the registry/
+     shadow/funnel/checked/fast prelude chunks emit only when an
+     instruction or declared extern can reference them; a pure
+     compute program carries none of it *)
+  let pure_c =
+    emit_src
+      "@main() -> i32:\nL_E:\n    i = 0\n    s = 0\nL_LOOP:\n\
+       \    done = eq i, 100\n    br done -> L_END, L_BODY\nL_BODY:\n\
+       \    !done\n    s = add s, i\n    i = add i, 1\n    jmp L_LOOP\n\
+       L_END:\n    !done\n    !i\n    r = and s, 63\n    !s\n\
+       \    return r\n"
+  in
+  let loadstore_c =
+    emit_src
+      "@main() -> i32:\nL_E:\n    p = alloc 64\n\
+       \    store p+0, 41 as i64\n    v = load p+0 as i64\n\
+       \    !v\n    !p\n    return 0\n"
+  in
+  let print_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n\
+          \    return 0\n")
+  in
+  let stack_c =
+    emit_src
+      "@main() -> i32:\nL_E:\n    p = stack_alloc 64\n\
+       \    store p+0, 41 as i64\n    v = load p+0 as i64\n\
+       \    !v\n    !p\n    return 0\n"
+  in
+  let core_c =
+    emit_src
+      "@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32\n\
+       @main() -> i32:\nL_E:\n    p = alloc 64\n    o = alloc 32\n\
+       \    r = call @sa_sha256(&p, 64, &o)\n    !r\n    !o\n    !p\n\
+       \    return 0\n"
+  in
+  check "emit_c prelude on-demand"
+    (not (contains pure_c "sa_reg_tab")
+     && not (contains pure_c "sa_shadow_tab")
+     && not (contains pure_c "sa_cx_stage")
+     && not (contains pure_c "sa_cx_load_fast")
+     && String.length pure_c < 10000
+     && contains loadstore_c "sa_reg_tab"
+     && contains loadstore_c "sa_cx_load_fast"
+     && not (contains loadstore_c "sa_cx_out_copy")
+     && not (contains loadstore_c "sa_reg_frame_tab")
+     && contains print_c "sa_cx_stage"
+     && not (contains print_c "sa_cx_load_fast")
+     && contains stack_c "sa_reg_frame_tab"
+     && contains core_c "sa_cx_out_copy"
+     && contains core_c "sa_cx_stage");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
