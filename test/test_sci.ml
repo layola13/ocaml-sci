@@ -182,6 +182,33 @@ let test_parser () =
   expect_trap "forbidden property chain"
     ("@main() -> i32:\nL_ENTRY:\n    x = a.b.c\n    return 0\n")
     Trap.Forbidden_syntax;
+  (* flattener narrow-strict (muse 64836 option C): a multi-word
+     atom is never a legal value (cast/borrow strip earlier), so
+     typo'd instructions / infix forms trap instead of silently
+     becoming a Text_lit pointer to the source text; single-token
+     dotted text and quoted strings stay legal *)
+  expect_trap "forbidden multiword typo op"
+    ("@main() -> i32:\nL_ENTRY:\n    a = 1\n    x = addd a, a\n    !a\n    !x\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden multiword infix"
+    ("@main() -> i32:\nL_ENTRY:\n    x = 1 + 2\n    !x\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden multiword op operand"
+    ("@main() -> i32:\nL_ENTRY:\n    a = 40\n    y = add a, hello world\n    !a\n    !y\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden multiword store value"
+    ("@main() -> i32:\nL_ENTRY:\n    p = alloc 8\n    store p+0, hello world as i64\n    !p\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden multiword return"
+    ("@main() -> i32:\nL_ENTRY:\n    return hello world\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden multiword alloc size"
+    ("@main() -> i32:\nL_ENTRY:\n    x = alloc hello world\n    !x\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_ok "single-token dotted text"
+    ("@main() -> i32:\nL_ENTRY:\n    x = foo.bar\n    !x\n    return 0\n");
+  expect_ok "quoted multiword text"
+    ("@main() -> i32:\nL_ENTRY:\n    x = \"hi there\"\n    !x\n    return 0\n");
   (* macro with %param-constructed export name (DYN_CALL shape) *)
   expect_ok "macro param-constructed export"
     ("[MACRO] GETV %out, %obj\n\
@@ -60927,6 +60954,33 @@ let gate_src =
   prog "@extern sa_net_udp_join_multicast_v4(handle: u64) -> i32\n@main() -> i32:\nL_E:\n    r = call @sa_net_udp_join_multicast_v4(0)\n    !r\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n"
 
 let test_interp () =
+  (* bytes_into five-arg layout (muse 64836 option A): the bytes
+     value occupies two slots (ptr, len), so out/cap/out_len are
+     args 2/3/4 like i64_into; the old four-arg grouping made the
+     canonical form die with store-to-non-pointer *)
+  expect_run "sa_fmt_bytes_into five-arg"
+    ("@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
+      @extern sa_fmt_bytes_into(&msg: ptr, len: i64, out: ptr, cap: i64, out_len: ptr) -> i32\n\
+      @const HELLO_MSG = utf8:\"hello\"\n\
+      @const BAR_MSG = utf8:\"|\"\n\
+      @const NL_MSG = utf8:\"\\n\"\n\
+      @main() -> i32:\nL_E:\n\
+      \    buf = alloc 64\n\
+      \    memset buf, 88, 64\n\
+      \    lp = alloc 8\n\
+      \    store lp+0, 777 as i64\n\
+      \    rc = call @sa_fmt_bytes_into(&HELLO_MSG, 5, &buf, 2, &lp)\n\
+      \    call @sa_print_bytes(&buf, 5)\n\
+      \    call @sa_print_bytes(&BAR_MSG, 1)\n\
+      \    n = load lp+0 as u64\n\
+      \    d = add n, 48\n\
+      \    slot = alloc 8\n\
+      \    store slot+0, d as u8\n\
+      \    call @sa_print_bytes(&slot, 1)\n\
+      \    call @sa_print_bytes(&NL_MSG, 1)\n\
+      \    !rc\n    !n\n    !d\n    !slot\n    !buf\n    !lp\n\
+      \    return 0\n")
+    0 "heXXX|5\n";
   expect_run "hello print"
     (prog "@main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
     0 "ok\n";
@@ -61729,6 +61783,160 @@ let test_asm_e2e () =
         ("native_empty",
          "@main() -> i32:\nL_E:\n    $call void asm sideeffect \"\", \"\"()$\n    return 7\n",
          7, "");
+        (* _into family: bool four-arg layout + signed len/cap clamp
+           (muse 65008 order 1); expectation verified interp + C *)
+        ("fmt_into",
+         {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const NL = utf8:"\n"
+@const BAR = utf8:"|"
+@const HELLO = utf8:"hello"
+@extern sa_fmt_bool_into(v: i64, out: ptr, cap: i64, out_len: ptr) -> i32
+@extern sa_fmt_bytes_into(&msg: ptr, len: i64, out: ptr, cap: i64, out_len: ptr) -> i32
+@extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: i64, out_len: ptr) -> i32
+@extern sa_fmt_u64_into(v: u64, base: i64, out: ptr, cap: i64, out_len: ptr) -> i32
+@extern sa_fmt_f64_into(v: f64, prec: i64, out: ptr, cap: i64, out_len: ptr) -> i32
+@extern sa_fmt_f64_shortest_into(v: f64, out: ptr, cap: i64, out_len: ptr) -> i32
+@show(&buf: ptr, &lp: ptr) -> i32:
+L_E:
+    call @sa_print_bytes(&buf, 5)
+    call @sa_print_bytes(&BAR, 1)
+    n = load lp+0 as i64
+    d = add n, 48
+    store lp+0, d as u8
+    call @sa_print_bytes(&lp, 1)
+    call @sa_print_bytes(&NL, 1)
+    !n
+    !d
+    !buf
+    !lp
+    return 0
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    lp = alloc 8
+    memset buf, 88, 64
+    rc = call @sa_fmt_bool_into(1, &buf, 64, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_bool_into(0, &buf, -1, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_bytes_into(&HELLO, -1, &buf, 64, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_bytes_into(&HELLO, 5, &buf, -1, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_bytes_into(&HELLO, 5, &buf, 2, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_i64_into(42, 10, &buf, -1, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_i64_into(-7, 10, &buf, 64, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_u64_into(42, 10, &buf, -1, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_f64_into(1.5, 2, &buf, -1, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_f64_into(1.5, 2, &buf, 64, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_f64_shortest_into(1.5, &buf, -1, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_f64_shortest_into(1.5, &buf, 64, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    !buf
+    !lp
+    return 0
+|},
+         0, "trueX|4\nXXXXX|5\nXXXXX|0\nXXXXX|5\nheXXX|5\nXXXXX|2\n-7XXX|2\nXXXXX|2\nXXXXX|4\n1.50X|4\nXXXXX|3\n1.5XX|3\n");
+        (* div/rem zero panic 100 exit 228 + INT64_MIN/-1 wrap
+           (muse 65008 order 2); expectation verified interp + C *)
+        ("sdiv_zero",
+         "@main() -> i32:\nL_E:\n    q = sdiv 10, 0\n    !q\n    return 0\n",
+         228, "");
+        ("udiv_zero",
+         "@main() -> i32:\nL_E:\n    q = udiv 10, 0\n    !q\n    return 0\n",
+         228, "");
+        ("srem_zero",
+         "@main() -> i32:\nL_E:\n    q = srem 10, 0\n    !q\n    return 0\n",
+         228, "");
+        ("urem_zero",
+         "@main() -> i32:\nL_E:\n    q = urem 10, 0\n    !q\n    return 0\n",
+         228, "");
+        ("div_zero",
+         "@main() -> i32:\nL_E:\n    q = div 10, 0\n    !q\n    return 0\n",
+         228, "");
+        ("rem_zero",
+         "@main() -> i32:\nL_E:\n    q = rem 10, 0\n    !q\n    return 0\n",
+         228, "");
+        ("sdiv_overflow",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    q = sdiv -9223372036854775808, -1\n    ok = eq q, -9223372036854775808\n    !q\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("srem_overflow",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    q = srem -9223372036854775808, -1\n    ok = eq q, 0\n    !q\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("div_normal",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    a = sdiv -7, 2\n    b = srem -7, 2\n    c = udiv 7, 2\n    d = urem 7, 2\n    e = sdiv 0, -1\n    f = srem 0, -1\n    s1 = eq a, -3\n    s2 = eq b, -1\n    s3 = eq c, 3\n    s4 = eq d, 1\n    s5 = eq e, 0\n    s6 = eq f, 0\n    t1 = add s1, s2\n    t2 = add s3, s4\n    t3 = add s5, s6\n    t4 = add t1, t2\n    tot = add t4, t3\n    ok = eq tot, 6\n    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n    !s1\n    !s2\n    !s3\n    !s4\n    !s5\n    !s6\n    !t1\n    !t2\n    !t3\n    !t4\n    !tot\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        (* ordinary-op result widening for zext/shr source width
+           (muse 65008 order 3); expectation verified interp + C *)
+        ("zext_widen",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 200 as u8\n    b = load p+0 as u8\n    s = add b, 100\n    w = zext s as u64\n    ok = eq w, 300\n    !p\n    !b\n    !s\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("zext_widen_i8",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 100 as u8\n    b = load p+0 as i8\n    s = add b, 200\n    w = zext s as u64\n    ok = eq w, 300\n    !p\n    !b\n    !s\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("zext_widen_u32",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, -1 as u32\n    b = load p+0 as u32\n    s = add b, 1\n    w = zext s as u64\n    ok = eq w, 4294967296\n    !p\n    !b\n    !s\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("zext_widen_shr",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 200 as u8\n    b = load p+0 as u8\n    s = add b, 100\n    w = shr s, 1\n    ok = eq w, 150\n    !p\n    !b\n    !s\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("zext_widen_neg",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 200 as u8\n    b = load p+0 as u8\n    s = neg b\n    w = zext s as u64\n    ok = eq w, -200\n    !p\n    !b\n    !s\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("zext_direct",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 255 as u8\n    b = load p+0 as i8\n    w = zext b as u64\n    ok = eq w, 255\n    !p\n    !b\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
         ("loop",
          prelude ^
          "@main() -> i32:\nL_E:\n    buf = alloc 4\n    store buf+0, 65 as u8\n    store buf+1, 66 as u8\n    call @sa_print_bytes(&buf, 2)\n    !buf\n    return 0\n",
@@ -437103,6 +437311,32 @@ L_END:
      && contains pure_c "development -O1"
      && contains core_c "shipping -O2"
      && contains core_c "development -O1");
+  (* partial override A+B / narrow return A+D (muse 64822): the
+     generated header warns whole-family + whole-archive, spells
+     the slot ABI, and lists declared core signatures in slot
+     form (narrow i8 return still uint64_t) for runtime authors *)
+  let narrow_core_c =
+    emit_src
+      "@extern sa_fmt_buffer_len(h: u64) -> i8\n\
+       @extern sa_fmt_buffer_free(h: u64) -> i32\n\
+       @main() -> i32:\nL_E:\n    n = call @sa_fmt_buffer_len(1)\n\
+       \    r = call @sa_fmt_buffer_free(1)\n    !r\n    !n\n\
+       \    return 0\n"
+  in
+  check "emit_c runtime override header note"
+    (contains pure_c "whole family"
+     && contains pure_c "--whole-archive"
+     && contains pure_c "slot ABI"
+     && contains pure_c "cannot be overridden"
+     && not (contains pure_c "declared core runtime signatures")
+     && contains core_c "declared core runtime signatures"
+     && contains core_c
+          "uint64_t sa_sha256(void * sa_p0, uint64_t sa_p1, \
+           void * sa_p2);"
+     && contains narrow_core_c
+          "uint64_t sa_fmt_buffer_len(uint64_t sa_p0);"
+     && contains narrow_core_c
+          "uint64_t sa_fmt_buffer_free(uint64_t sa_p0);");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\

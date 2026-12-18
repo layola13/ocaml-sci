@@ -466,15 +466,43 @@ let emit_op ctx dst op a b c target_ty =
         | None ->
             load_op ctx "rcx" (b_required ());
             load_op ctx "rax" a;
-            if use_unsigned then begin
-              emit ctx "    xor edx, edx";
-              emit ctx "    div rcx"
-            end
-            else begin
-              emit ctx "    cqo";
-              emit ctx "    idiv rcx"
-            end;
-            if is_rem then emit ctx "    mov rax, rdx");
+       (* division by zero panics 100 (exit 228) like the
+          interpreter; signed INT64_MIN / -1 wraps (srem = 0)
+          instead of trapping SIGFPE in idiv (muse 65008) *)
+       let l_panic = fresh_label ctx "div_zero" in
+       let l_done = fresh_label ctx "div_done" in
+       emit ctx "    test rcx, rcx";
+       emit ctx (Printf.sprintf "    jz %s" l_panic);
+       if use_unsigned then begin
+         emit ctx "    xor edx, edx";
+         emit ctx "    div rcx"
+       end
+       else begin
+         let l_do = fresh_label ctx "div_do" in
+         emit ctx "    cmp rcx, -1";
+         emit ctx (Printf.sprintf "    jne %s" l_do);
+         (* rax+rax = 0 iff rax is 0 or INT64_MIN *)
+         emit ctx "    mov rdx, rax";
+         emit ctx "    add rdx, rdx";
+         emit ctx (Printf.sprintf "    jnz %s" l_do);
+         emit ctx "    test rax, rax";
+         emit ctx (Printf.sprintf "    jz %s" l_do);
+         (match op with
+          | Op_srem | Op_rem -> emit ctx "    xor eax, eax"
+          | _ -> ());
+         emit ctx (Printf.sprintf "    jmp %s" l_done);
+         emit ctx (Printf.sprintf "%s:" l_do);
+         emit ctx "    cqo";
+         emit ctx "    idiv rcx"
+       end;
+       if is_rem then emit ctx "    mov rax, rdx";
+       emit ctx (Printf.sprintf "    jmp %s" l_done);
+       emit ctx (Printf.sprintf "%s:" l_panic);
+       emit ctx "    mov edi, 228";
+       emit ctx "    mov eax, 60";
+       emit ctx "    syscall";
+       emit ctx "    ud2";
+       emit ctx (Printf.sprintf "%s:" l_done););
        trunc ();
        store_op ctx "rax" dst
    | Op_neg ->
@@ -890,7 +918,10 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
     max 16 (((raw + 15) / 16) * 16)
   in
   (* per-register type inference for alias-op signedness (div/rem/
-     gt/lt/shr follow the lhs type, as in sci's interpreter) *)
+     gt/lt/shr follow the lhs type, as in sci's interpreter) and
+     zext/shr source width; ordinary-op results widen like the
+     interpreter frame_ty (unsigned -> u64, else i64) so a u8 add
+     result is not masked back to 8 bits by a later zext *)
   let reg_ty : (string, prim_type) Hashtbl.t = Hashtbl.create 32 in
   let fallible_payload : (string, prim_type) Hashtbl.t = Hashtbl.create 8 in
   let set_ty n t = Hashtbl.replace reg_ty n t in
@@ -936,7 +967,10 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
           else if op_is_compare op then I1
           else if op_is_conversion op then
             (match target_ty with Some t -> t | None -> value_ty_of a)
-          else value_ty_of a
+          else
+            (match value_ty_of a with
+             | U8 | U16 | U32 | U64 -> U64
+             | _ -> I64)
         in
         set_ty dst rt
     | Ptr_add { dst; _ } -> set_ty dst Ptr
@@ -12561,7 +12595,11 @@ sa_std_http2_perform_server_handshake|}
     e "    mov r11, rsi";
     e "    jmp .Lsa_fmt_finish"
   end;
-  (* _into variants: (value, base, out, out_cap, &out_len) -> i32 status *)
+  (* _into variants -> i32 status; i64/u64/f64/bytes five-arg
+     (value, base-or-len, out, out_cap, &out_len), bool/shortest
+     four-arg (value, out, out_cap, &out_len).  Signed clamp:
+     negative cap copies nothing, negative bytes len is empty
+     (interp min(cap, slen) with to_copy > 0 gate). *)
   if declared "sa_fmt_u64_into" && not (defined "sa_fmt_u64_into") then begin
     e "sa_fmt_u64_into:";
     e "    sub rsp, 64";
@@ -12576,6 +12614,9 @@ sa_std_http2_perform_server_handshake|}
     e "    pop rdx";
     e "    pop r8";
     e "    mov [r8], r11";
+    e "    xor eax, eax";
+    e "    test rcx, rcx";
+    e "    cmovs rcx, rax";
     e "    cmp rcx, r11";
     e "    cmovae rcx, r11";
     e "    mov rsi, r10";
@@ -12606,6 +12647,9 @@ sa_std_http2_perform_server_handshake|}
     e "    pop rdx";
     e "    pop r8";
     e "    mov [r8], r11";
+    e "    xor eax, eax";
+    e "    test rcx, rcx";
+    e "    cmovs rcx, rax";
     e "    cmp rcx, r11";
     e "    cmovae rcx, r11";
     e "    mov rsi, r10";
@@ -12627,11 +12671,15 @@ sa_std_http2_perform_server_handshake|}
     e "    lea r10, [rip + sa_fmt_true_str]";
     e "    mov r11d, 4";
     e ".Lfmt_into_copy:";
-    e "    mov [r8], r11";
-    e "    cmp rcx, r11";
-    e "    cmovae rcx, r11";
+    e "    mov [rcx], r11";
+    e "    xor eax, eax";
+    e "    test rdx, rdx";
+    e "    cmovs rdx, rax";
+    e "    cmp rdx, r11";
+    e "    cmovae rdx, r11";
+    e "    mov rdi, rsi";
     e "    mov rsi, r10";
-    e "    mov rdi, rdx";
+    e "    mov rcx, rdx";
     e "    cld";
     e "    rep movsb";
     e "    xor eax, eax";
@@ -12641,7 +12689,13 @@ sa_std_http2_perform_server_handshake|}
     e "sa_fmt_bytes_into:";
     e "    mov r10, rdi";
     e "    mov r11, rsi";
+    e "    xor eax, eax";
+    e "    test r11, r11";
+    e "    cmovs r11, rax";
     e "    mov [r8], r11";
+    e "    xor eax, eax";
+    e "    test rcx, rcx";
+    e "    cmovs rcx, rax";
     e "    cmp rcx, r11";
     e "    cmovae rcx, r11";
     e "    mov rsi, r10";
@@ -60697,6 +60751,9 @@ sa_toml_array_push_table sa_toml_stringify|}) || declared "sa_yaml_stringify" ||
     e "    pop rcx";
     e "    pop rdx";
     e "    mov [r8], r11";
+    e "    xor eax, eax";
+    e "    test rcx, rcx";
+    e "    cmovs rcx, rax";
     e "    cmp rcx, r11";
     e "    cmovae rcx, r11";
     e "    mov rsi, r10";
@@ -60906,6 +60963,9 @@ sa_toml_array_push_table sa_toml_stringify|}) || declared "sa_yaml_stringify" ||
     e "    pop rdx";
     e "    pop rsi";
     e "    mov [rcx], r11";
+    e "    xor eax, eax";
+    e "    test rdx, rdx";
+    e "    cmovs rdx, rax";
     e "    cmp rdx, r11";
     e "    cmovae rdx, r11";
     e "    mov rdi, rsi";

@@ -838,6 +838,15 @@ let rec parse_value ctx tok ~file ~lineno =
 
 and parse_value_atom ctx tok ~file ~lineno =
   if tok.[0] = '"' then Text_lit (decode_string_literal ~file ~lineno tok)
+  else if String.contains tok ' ' || String.contains tok '\t' then
+    (* narrow-strict (muse 64836 option C): a multi-word atom is
+       never a legal value -- cast/borrow forms strip earlier in
+       parse_value -- so typo'd instructions and infix forms trap
+       loudly instead of silently becoming a Text_lit pointer to
+       the source text; single-token dotted/qualified names keep
+       the text-operand surface below *)
+    trap_at Trap.Forbidden_syntax ~file ~lineno
+      ~msg:(Printf.sprintf "multi-word operand '%s'" tok) ()
   else if Util.is_ident tok then
     if Hashtbl.mem ctx.consts tok then Const_ref tok else Reg tok
   else if is_int_pattern tok then

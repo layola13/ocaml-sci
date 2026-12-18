@@ -21636,7 +21636,10 @@ and call_builtin it name args =
             bytes_of_ptr it (need 0) len
       in
       let (outv, capv, lenv) =
-        if name = "sa_fmt_bool_into" || name = "sa_fmt_bytes_into" ||
+        (* bytes value occupies two slots (ptr, len), so bytes_into
+           is five-arg like i64_into (muse 64836 option A); only
+           bool/shortest values occupy one slot *)
+        if name = "sa_fmt_bool_into" ||
            name = "sa_fmt_f64_shortest_into" then
           (need 1, need 2, need 3)
         else (need 2, need 3, need 4)
