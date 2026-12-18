@@ -1797,6 +1797,33 @@ export function makeExtEnv(H) {
                 process.stdin.setRawMode(false);
               return 0n;
             },
+            // unit 72c: sa_term_winsize (1-name pick, term
+            // family). interp: out null -> 1, out u64 zeroed,
+            // absent handle -> 2, tty -> rows u16 at out /
+            // cols u16 at out+2 from LINES/COLUMNS env
+            // (int_of_string, fallback 24/80), non-tty -> 8.
+            // Same std-only resolution disclosure as enter.
+            sa_term_winsize(h, out) {
+              if (out === 0n) return 1n;
+              storeU64(out, 0n);
+              const s = stdStream(h);
+              if (!s) return 2n;
+              if (!s[1].isTTY) return 8n;
+              const envInt = (name, dflt) => {
+                const v = process.env[name];
+                if (v === undefined ||
+                    !/^[+-]?(0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|[0-9][0-9_]*)$/
+                      .test(v)) return dflt;
+                const n = Number(v.replace(/_/g, ""));
+                return Number.isSafeInteger(n) ? n : dflt;
+              };
+              const dv = new DataView(memory.buffer);
+              dv.setUint16(Number(out),
+                           envInt("LINES", 24) & 0xFFFF, true);
+              dv.setUint16(Number(out) + 2,
+                           envInt("COLUMNS", 80) & 0xFFFF, true);
+              return 0n;
+            },
           };
         })(),
         // unit 67: keyring family. interp dlopens libsecret-1
