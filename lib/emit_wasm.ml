@@ -3398,6 +3398,48 @@ let peephole_once (n_params : int) (s : string) : string =
              (match !cstack with _ :: t -> cstack := t | [] -> ())
          | _ -> ())
       insts;
+    (* unit 37: const 0; local.set/tee x deletes when x is a
+       non-param local with no prior reference in the body and
+       the pair is not inside a loop construct -- wasm locals
+       are zero-initialized, the pair executes at most once
+       before any read/write of x, so x already holds 0 (the
+       alloc/release helpers' dst/prev initializers and entry
+       register zeroing).  Tee keeps the const value.  The
+       fixpoint iteration re-checks eligibility, so a second
+       const-0 set exposed by deleting the first also deletes
+       when nothing wrote x between them. *)
+    let const0_elig = Array.make (Array.length insts) false in
+    let seen_ref = Array.make (n_params + n_extra) false in
+    let loop_depth = ref 0 in
+    let cstack2 = ref [] in
+    Array.iteri
+      (fun idx (op, operand, _, _) ->
+         (if (op = 0x41 || op = 0x42) && operand = 0L
+             && !loop_depth = 0 && idx + 1 < Array.length insts then
+            let (op2, operand2, _, _) = insts.(idx + 1) in
+            let tgt = Int64.to_int operand2 in
+            if (op2 = 0x21 || op2 = 0x22)
+               && tgt >= n_params && tgt < n_params + n_extra
+               && not seen_ref.(tgt)
+            then const0_elig.(idx) <- true);
+         (match op with
+          | 0x20 | 0x21 | 0x22 ->
+              let idx2 = Int64.to_int operand in
+              if idx2 >= 0 && idx2 < n_params + n_extra then
+                seen_ref.(idx2) <- true
+          | _ -> ());
+         match op with
+         | 0x02 | 0x03 | 0x04 ->
+             cstack2 := op :: !cstack2;
+             if op = 0x03 then incr loop_depth
+         | 0x0b ->
+             (match !cstack2 with
+              | c :: t ->
+                  cstack2 := t;
+                  if c = 0x03 then decr loop_depth
+              | [] -> ())
+         | _ -> ())
+      insts;
     (* unit 34: const;const;binop/cmp folding (no div/rem: trap
        semantics; shifts mask like the hardware) *)
     let const_fold k =
@@ -3472,6 +3514,14 @@ let peephole_once (n_params : int) (s : string) : string =
              && (innermost.(!k) = 0x02 || innermost.(!k) = 0x04) ->
           (* unit 34: br 0 to the immediately following end *)
           incr k
+      | (0x41 | 0x42), Some (0x21, _, _, _)
+        when operand = 0L && const0_elig.(!k) ->
+          (* unit 37: const 0; set of a zero-init local deletes *)
+          k := !k + 2
+      | (0x41 | 0x42), Some (0x22, _, _, _)
+        when operand = 0L && const0_elig.(!k) ->
+          Buffer.add_substring out s start (stop - start);
+          k := !k + 2
       | (0x41 | 0x42), _ when const_fold !k <> None ->
           let (is_i32, v) = Option.get (const_fold !k) in
           byte out (if is_i32 then 0x41 else 0x42);

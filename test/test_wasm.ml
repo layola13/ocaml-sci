@@ -676,13 +676,15 @@ let () =
      heap magic by 12B (4 sites x 3B); unit 36 fresh-release
      inline fast path adds ~26B per fresh site (owning/try q,
      stack s+b, split big/s1/s2/big2, escaped q+slot) and the
-     alloc br_if fast path +1B inline *)
+     alloc br_if fast path +1B inline; unit 37 const-0 set
+     deletion shrank each by a further 8B (helper dst/prev
+     zero-init initializers) *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 4 && String.length oc = 747);
+    (count_occurrences oc magic_const = 4 && String.length oc = 739);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
-    (count_occurrences bc magic_const = 4 && String.length bc = 725);
+    (count_occurrences bc magic_const = 4 && String.length bc = 717);
   let ic = emit indirect_call in
   check "wasm call_indirect return release recycles"
     (count_occurrences ic magic_const = 4);
@@ -693,17 +695,17 @@ let () =
   check "wasm table kept for call_indirect" (contains ic "table");
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 4 && String.length tc = 793 (* unit 30 if-br -3B, unit 31 dead tail -6B *));
+    (count_occurrences tc magic_const = 4 && String.length tc = 781 (* unit 30 if-br -3B, unit 31 dead tail -6B *));
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 4 && String.length sa = 760);
+    (count_occurrences sa magic_const = 4 && String.length sa = 752);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 4 && String.length sp = 839);
+    (count_occurrences sp magic_const = 4 && String.length sp = 831);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 4 && String.length ec = 792);
+    (count_occurrences ec magic_const = 4 && String.length ec = 784);
   (* unit 36 fresh release: same-segment alloc + single release,
      no alias/escape -- inline empty-list fast path, magic count
      unchanged (alloc x3 + validated fallback x1), exact length
@@ -720,7 +722,7 @@ L_E:
   in
   check "wasm fresh release fast path"
     (count_occurrences (emit fresh_release) magic_const = 4
-     && String.length (emit fresh_release) = 674);
+     && String.length (emit fresh_release) = 670);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"
@@ -890,7 +892,7 @@ L_ENTRY:
   in
   check "wasm borrow copy kept, release no-op"
     (count_occurrences (emit borrow_copy) magic_const = 4
-     && String.length (emit borrow_copy) = 650);
+     && String.length (emit borrow_copy) = 646);
   (* unit 27 stack forwarding: single-use producer emits into
      the consumer slot; byte-equal to the nested form is not
      expressible, so pin that the forwarded module is smaller
@@ -1145,5 +1147,30 @@ L_ENTRY:
 |}
      in
      contains m "\x59\x0d" && not (contains m "\x53\x45\x0d"));
+  (* unit 37: const 0; local.set of a non-param local with no
+     prior reference outside a loop deletes (zero-init) -- the
+     zeroed register reads as the constant, byte-equal to the
+     literal form *)
+  check "wasm const0 set deleted byte-equal"
+    (emit {|
+@f() -> i64:
+L_ENTRY:
+    x = 0
+    y = add x, 1
+    return y
+@main() -> i32:
+L_ENTRY:
+    r = call @f()
+    return 0
+|} = emit {|
+@f() -> i64:
+L_ENTRY:
+    y = add 0, 1
+    return y
+@main() -> i32:
+L_ENTRY:
+    r = call @f()
+    return 0
+|});
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1
