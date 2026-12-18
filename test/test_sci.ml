@@ -96760,6 +96760,80 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* resweep9 combo: json empty-key A+ order arms read back
+     (bad handle get_bool empty key = 2, array root get_i64
+     empty key = 2, klen -1 empty-key lookup bool = 0/1,
+     normal i64 = 42, 6 checks); verified both ends manually
+     before insert. *)
+  run_case "sweep_json_order_combo_resweep9" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const DOC = utf8:"{\"\":true,\"n\":42}"
+@const ARR = utf8:"[1,2]"
+@const KEY_N = utf8:"n"
+@extern sa_json_parse(&bytes: ptr, len: u64) -> u64
+@extern sa_json_object_get_bool(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    root = call @sa_json_parse(&DOC, 16)
+    arr = call @sa_json_parse(&ARR, 5)
+    r = call @sa_json_object_get_bool(77, &KEY_N, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_i64(arr, &KEY_N, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_bool(root, &KEY_N, -1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load slot+0 as u8
+    c = call @chk(bv, 1)
+    cnt = add cnt, c
+    !c
+    !bv
+    r = call @sa_json_object_get_i64(root, &KEY_N, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    !root
+    !arr
+    !slot
+    ok = eq cnt, 6
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   let shadow_c =
     emit_src
       (prelude
