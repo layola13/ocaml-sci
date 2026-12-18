@@ -904,6 +904,12 @@ export function makeExtEnv(H) {
     },
     sa_pthread_join: () => 0n,
     pthread_drop() {},
+    // thread identity/yield (unit 83a; interp current_id is
+    // getpid, yield_now is a no-op returning 0). The pid
+    // value is process-defined; shape (positive, stable
+    // across calls) matches interp.
+    sa_thread_current_id: () => BigInt(process.pid),
+    sa_thread_yield_now: () => 0n,
     sa_task_spawn(entry, arg, outp) {
       const h = allocHandle();
       storeU64(outp, BigInt(h));
