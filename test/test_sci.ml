@@ -61811,6 +61811,269 @@ let test_asm_e2e () =
     check "asm atomic lock/xchg/mfence text"
       (asm_contains "lock xadd" && asm_contains "lock cmpxchg"
        && asm_contains "xchg" && mfence_count = 1);
+    (* printf variadic (muse 65008 order 5): float extras must go
+       to xmm0-7 with al = vector count, GP extras keep their own
+       register sequence, overflow of both classes goes on the
+       stack in argument order, and rsp stays 16-byte aligned at
+       the call.  Expectations verified against build-c + cc;
+       the interpreter has no printf (unknown extern).  The asm
+       stub labels for printf/fflush are renamed so the real libc
+       symbols link in. *)
+    let printf_cases =
+      let pre =
+        "@extern printf(&fmt: ptr, ...) -> i32\n\
+         @extern fflush(p: ptr) -> i32\n"
+      in
+      [ ("printf_mix",
+         pre
+         ^ {|@const PFMT = utf8:"d=%d ld=%ld s=%s f=%f x=%x u=%u c=%c\n\0"
+@const PSTR = utf8:"hi\0"
+@main() -> i32:
+L_E:
+    x = 1.5 as f64
+    r = call @printf(&PFMT, -7, 1234567890123, &PSTR, x, 255, 42, 65)
+    f = call @fflush(0)
+    !r
+    !f
+    !x
+    return 0
+|},
+         "d=-7 ld=1234567890123 s=hi f=1.500000 x=ff u=42 c=A\n");
+        ("printf_many",
+         pre
+         ^ {|@const PFMT = utf8:"%f %f %f %f %f %f %f %f %f %f %d %d %d %d %d %d %d\n\0"
+@main() -> i32:
+L_E:
+    a = 0.5 as f64
+    b = 1.5 as f64
+    c = 2.5 as f64
+    d = 3.5 as f64
+    e = 4.5 as f64
+    g = 5.5 as f64
+    h = 6.5 as f64
+    i = 7.5 as f64
+    j = 8.5 as f64
+    k = 9.5 as f64
+    r = call @printf(&PFMT, a, b, c, d, e, g, h, i, j, k, 11, 22, 33, 44, 55, 66, 77)
+    f = call @fflush(0)
+    !r
+    !f
+    !a
+    !b
+    !c
+    !d
+    !e
+    !g
+    !h
+    !i
+    !j
+    !k
+    return 0
+|},
+         "0.500000 1.500000 2.500000 3.500000 4.500000 5.500000 \
+          6.500000 7.500000 8.500000 9.500000 11 22 33 44 55 66 77\n");
+        ("printf_nofloat",
+         pre
+         ^ {|@const PFMT = utf8:"%d %d %d %d %d %d %d %d\n\0"
+@main() -> i32:
+L_E:
+    r = call @printf(&PFMT, 1, 2, 3, 4, 5, 6, 7, 8)
+    f = call @fflush(0)
+    !r
+    !f
+    return 0
+|},
+         "1 2 3 4 5 6 7 8\n");
+        ("printf_f32",
+         pre
+         ^ {|@const PFMT = utf8:"f=%f d=%d\n\0"
+@main() -> i32:
+L_E:
+    x = 2.5 as f32
+    r = call @printf(&PFMT, x, 9)
+    f = call @fflush(0)
+    !r
+    !f
+    !x
+    return 0
+|},
+         "f=2.500000 d=9\n");
+        ("printf_interleave",
+         pre
+         ^ {|@const PFMT = utf8:"%d %f %d %f %d %d %d %d %d %f\n\0"
+@main() -> i32:
+L_E:
+    a = 1.25 as f64
+    b = 2.25 as f64
+    c = 3.25 as f64
+    r = call @printf(&PFMT, 10, a, 20, b, 30, 40, 50, 60, 70, c)
+    f = call @fflush(0)
+    !r
+    !f
+    !a
+    !b
+    !c
+    return 0
+|},
+         "10 1.250000 20 2.250000 30 40 50 60 70 3.250000\n");
+        (* stack_alloc 0 alignment + @const trailing NUL: imm
+           size 0 must still subtract 16 (rsp alignment at libc
+           calls), byte consts (incl. empty/repeat) carry a
+           trailing NUL like emit_c so %s does not read into
+           the adjacent const.  Expectations verified build-c;
+           interpreter has no printf. *)
+        ("stk0_printf",
+         pre
+         ^ {|@const PFMT = utf8:"f=%f d=%d\n\0"
+@main() -> i32:
+L_E:
+    p = stack_alloc 0
+    x = 1.5 as f64
+    r = call @printf(&PFMT, x, 9)
+    f = call @fflush(0)
+    !r
+    !f
+    !x
+    return 0
+|},
+         "f=1.500000 d=9\n");
+        ("stk_dyn0_printf",
+         pre
+         ^ {|@const PFMT = utf8:"f=%f d=%d\n\0"
+@main() -> i32:
+L_E:
+    n = 0 as i64
+    p = stack_alloc n
+    x = 1.5 as f64
+    r = call @printf(&PFMT, x, 9)
+    f = call @fflush(0)
+    !r
+    !f
+    !x
+    !n
+    return 0
+|},
+         "f=1.500000 d=9\n");
+        ("const_nonul",
+         pre
+         ^ {|@const PA = utf8:"AAA"
+@const PB = utf8:"BBB\0"
+@const PFMT = utf8:"s=%s\n\0"
+@main() -> i32:
+L_E:
+    r = call @printf(&PFMT, &PA)
+    f = call @fflush(0)
+    !r
+    !f
+    return 0
+|},
+         "s=AAA\n");
+        ("const_empty",
+         pre
+         ^ {|@const PE = utf8:""
+@const PB = utf8:"BBB\0"
+@const PFMT = utf8:"s=[%s]\n\0"
+@main() -> i32:
+L_E:
+    r = call @printf(&PFMT, &PE)
+    f = call @fflush(0)
+    !r
+    !f
+    return 0
+|},
+         "s=[]\n");
+        ("const_fmt_nonul",
+         pre
+         ^ {|@const PFMT = utf8:"hi\n"
+@const PZ = utf8:"ZZZ\0"
+@main() -> i32:
+L_E:
+    r = call @printf(&PFMT)
+    f = call @fflush(0)
+    !r
+    !f
+    return 0
+|},
+         "hi\n");
+        ("const_repeat",
+         pre
+         ^ {|@const PR = repeat:3 of 'A'
+@const PB = utf8:"BBB\0"
+@const PFMT = utf8:"s=%s\n\0"
+@main() -> i32:
+L_E:
+    r = call @printf(&PFMT, &PR)
+    f = call @fflush(0)
+    !r
+    !f
+    return 0
+|},
+         "s=AAA\n") ]
+    in
+    if Sys.command "command -v cc >/dev/null 2>&1" <> 0 then begin
+      incr skipped;
+      Printf.printf "skip asm printf variadic e2e (cc not available)\n%!"
+    end
+    else begin
+      let replace_all s needle repl =
+        let buf = Buffer.create (String.length s) in
+        let n = String.length needle in
+        let rec go i =
+          if i + n <= String.length s && String.sub s i n = needle then begin
+            Buffer.add_string buf repl;
+            go (i + n)
+          end
+          else if i < String.length s then begin
+            Buffer.add_char buf s.[i];
+            go (i + 1)
+          end
+        in
+        go 0;
+        Buffer.contents buf
+      in
+      List.iter
+        (fun (name, src, want_out) ->
+           try
+             let m = Compile.load_source ~filename:"<asm-printf>" src in
+             ignore (Compile.verify m);
+             let asm =
+               replace_all
+                 (replace_all (Emit_asm.emit_asm m) "\nprintf:\n"
+                    "\n.Lprintf_stub:\n")
+                 "\nfflush:\n" "\n.Lfflush_stub:\n"
+             in
+             let spath = Filename.concat dir (name ^ ".s") in
+             let bpath = Filename.concat dir (name ^ ".bin") in
+             let oc = open_out spath in
+             output_string oc asm;
+             close_out oc;
+             let build =
+               Sys.command
+                 (Printf.sprintf "cc -nostartfiles -o %s %s" bpath spath)
+             in
+             if build <> 0 then
+               report ("asm e2e " ^ name) false "cc link failed"
+             else begin
+               let ic = Unix.open_process_in (bpath ^ " 2>/dev/null") in
+               let buf = Buffer.create 64 in
+               (try
+                  while true do
+                    Buffer.add_channel buf ic 128
+                  done
+                with End_of_file -> ());
+               let status = Unix.close_process_in ic in
+               let code =
+                 match status with Unix.WEXITED c -> c | _ -> -1
+               in
+               report ("asm e2e " ^ name)
+                 (code = 0 && Buffer.contents buf = want_out)
+                 (Printf.sprintf "code=%d out=[%s]" code
+                    (Buffer.contents buf))
+             end
+           with Trap.Trap_exn r ->
+             report ("asm e2e " ^ name) false ("trap " ^ Trap.name r.Trap.trap))
+        printf_cases
+    end;
     let cases =
       [ ("hello",
          prelude ^ "@main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n",
@@ -61949,6 +62212,20 @@ L_E:
          prelude ^
          "@main() -> i32:\nL_E:\n    a = sdiv -7, 2\n    b = srem -7, 2\n    c = udiv 7, 2\n    d = urem 7, 2\n    e = sdiv 0, -1\n    f = srem 0, -1\n    s1 = eq a, -3\n    s2 = eq b, -1\n    s3 = eq c, 3\n    s4 = eq d, 1\n    s5 = eq e, 0\n    s6 = eq f, 0\n    t1 = add s1, s2\n    t2 = add s3, s4\n    t3 = add s5, s6\n    t4 = add t1, t2\n    tot = add t4, t3\n    ok = eq tot, 6\n    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n    !s1\n    !s2\n    !s3\n    !s4\n    !s5\n    !s6\n    !t1\n    !t2\n    !t3\n    !t4\n    !tot\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
          0, "ok\n");
+        (* stack_alloc size guard: outside [0, 1 GiB] panics 107
+           exit 235 like interpreter/C, imm and dynamic alike *)
+        ("stk_neg",
+         "@main() -> i32:\nL_E:\n    p = stack_alloc -8\n    !p\n    return 0\n",
+         235, "");
+        ("stk_dyn_neg",
+         "@main() -> i32:\nL_E:\n    n = -8 as i64\n    p = stack_alloc n\n    !p\n    !n\n    return 0\n",
+         235, "");
+        ("stk_huge",
+         "@main() -> i32:\nL_E:\n    p = stack_alloc 1073741825\n    !p\n    return 0\n",
+         235, "");
+        ("stk_dyn_huge",
+         "@main() -> i32:\nL_E:\n    n = 1073741825 as i64\n    p = stack_alloc n\n    !p\n    !n\n    return 0\n",
+         235, "");
         (* ordinary-op result widening for zext/shr source width
            (muse 65008 order 3); expectation verified interp + C *)
         ("zext_widen",
@@ -402736,6 +403013,227 @@ L_BAD:
         @main() -> i32:\nL_E:\n    a = call @g(1)\n    b = call @g(0)\n\
         \    !a\n    !b\n    return 0\n")
     0 "v=1.000000\nv=2.500000\n";
+  (* generic div/rem/shr/lt/gt signedness follows the lhs tracked
+     type like the interpreter (unsigned lhs -> unsigned form,
+     logical shr masked to lhs width; sdiv/udiv stay explicit);
+     expectations verified against the interpreter first,
+     14 checks + signed INT64_MIN/-1 wrap *)
+  run_case "generic_signedness" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sh(v: u8) -> i64:
+L_E:
+    r = shr v, 1
+    !v
+    return r
+@lh(v: u8) -> i64:
+L_E:
+    r = lshr v, 1
+    !v
+    return r
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 8
+    store p+0, -7 as i64
+    x = load p+0 as u64
+    q = div x, 2
+    c = call @chk(q, 9223372036854775804)
+    cnt = add cnt, c
+    !c
+    !q
+    r = rem x, 2
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    s = shr x, 1
+    c = call @chk(s, 9223372036854775804)
+    cnt = add cnt, c
+    !c
+    !s
+    t = lt x, 0
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    g = gt x, 0
+    c = call @chk(g, 1)
+    cnt = add cnt, c
+    !c
+    !g
+    y = load p+0 as i64
+    q2 = div y, 2
+    c = call @chk(q2, -3)
+    cnt = add cnt, c
+    !c
+    !q2
+    r2 = rem y, 2
+    c = call @chk(r2, -1)
+    cnt = add cnt, c
+    !c
+    !r2
+    s2 = shr y, 1
+    c = call @chk(s2, -4)
+    cnt = add cnt, c
+    !c
+    !s2
+    t2 = lt y, 0
+    c = call @chk(t2, 1)
+    cnt = add cnt, c
+    !c
+    !t2
+    g2 = gt y, 0
+    c = call @chk(g2, 0)
+    cnt = add cnt, c
+    !c
+    !g2
+    sd = sdiv x, 2
+    c = call @chk(sd, -3)
+    cnt = add cnt, c
+    !c
+    !sd
+    ud = udiv y, 2
+    c = call @chk(ud, 9223372036854775804)
+    cnt = add cnt, c
+    !c
+    !ud
+    a1 = call @sh(300)
+    c = call @chk(a1, 22)
+    cnt = add cnt, c
+    !c
+    !a1
+    a2 = call @lh(300)
+    c = call @chk(a2, 22)
+    cnt = add cnt, c
+    !c
+    !a2
+    !x
+    !y
+    !p
+    ok = eq cnt, 14
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "div_overflow_c" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_E:
+    p = alloc 8
+    store p+0, -9223372036854775808 as i64
+    m = load p+0 as i64
+    q = sdiv m, -1
+    r = srem m, -1
+    a = eq q, -9223372036854775808
+    b = eq r, 0
+    s = add a, b
+    ok = eq s, 2
+    !q
+    !r
+    !a
+    !b
+    !s
+    !m
+    !p
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* same-sign merge stays fine; sign-class (or shr mask width)
+     conflict at a merge fails loudly, never picks one path *)
+  run_case "merge_div_unsigned_widths" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@f(c: i64) -> i64:
+L_E:
+    p = alloc 8
+    store p+0, -7 as i64
+    cond = ne c, 0
+    br cond -> L_A, L_B
+L_A:
+    !cond
+    x = load p+0 as u64
+    jmp L_M
+L_B:
+    !cond
+    x = load p+0 as u32
+    jmp L_M
+L_M:
+    q = div x, 2
+    !x
+    !p
+    return q
+@main() -> i32:
+L_E:
+    a = call @f(1)
+    b = call @f(0)
+    ok1 = eq a, 9223372036854775804
+    ok2 = eq b, 2147483644
+    s = add ok1, ok2
+    ok = eq s, 2
+    !a
+    !b
+    !ok1
+    !ok2
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  let merge_sign_src op =
+    "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+     \    store p+0, -7 as i64\n    c = eq 1, 1\n\
+     \    br c -> L_U, L_I\n\
+     L_U:\n    x = load p+0 as u64\n    jmp L_J\n\
+     L_I:\n    x = load p+0 as i64\n    jmp L_J\n\
+     L_J:\n    z = " ^ op ^ " x, 2\n    !z\n    !x\n    !c\n    !p\n\
+     \    return 0\n"
+  in
+  check "emit_c merge div sign conflict fails loudly"
+    (emit_fails (merge_sign_src "div"));
+  check "emit_c merge rem sign conflict fails loudly"
+    (emit_fails (merge_sign_src "rem"));
+  check "emit_c merge shr sign conflict fails loudly"
+    (emit_fails (merge_sign_src "shr"));
+  check "emit_c merge lt sign conflict fails loudly"
+    (emit_fails (merge_sign_src "lt"));
+  check "emit_c merge gt sign conflict fails loudly"
+    (emit_fails (merge_sign_src "gt"));
+  check "emit_c merge shr width conflict fails loudly"
+    (emit_fails
+       "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+        \    store p+0, 300 as u64\n    c = eq 1, 1\n\
+        \    br c -> L_U, L_I\n\
+        L_U:\n    x = load p+0 as u8\n    jmp L_J\n\
+        L_I:\n    x = load p+0 as u16\n    jmp L_J\n\
+        L_J:\n    z = shr x, 1\n    !z\n    !x\n    !c\n    !p\n\
+        \    return 0\n");
   (* straight-line redefinition: the first zext must mask to the
      i8 width in force at that point, not the u64 redefinition
      textually after it *)
@@ -450856,6 +451354,78 @@ L_E:
     !m
     !out
     !p
+    ok = eq cnt, 5
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* resweep15 combo: post-resweep14 arms read-back
+     (bytes_into five-arg cap2 need 5 byte 104 guard 88,
+     u8 add zext widen 300, sdiv -7/2 = -3; 5 checks,
+     expectations verified both ends ok exit 0). *)
+  run_case "sweep_combo_resweep15" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HELLO_MSG = utf8:"hello"
+@extern sa_fmt_bytes_into(&msg: ptr, len: i64, out: ptr, cap: i64, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 16
+    memset buf, 88, 16
+    lp = alloc 8
+    rc = call @sa_fmt_bytes_into(&HELLO_MSG, 5, &buf, 2, &lp)
+    n = load lp+0 as u64
+    c = call @chk(n, 5)
+    cnt = add cnt, c
+    !c
+    !n
+    !rc
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 104)
+    cnt = add cnt, c
+    !c
+    !b0
+    b2 = load buf+2 as u8
+    c = call @chk(b2, 88)
+    cnt = add cnt, c
+    !c
+    !b2
+    p = alloc 8
+    store p+0, 200 as u8
+    b = load p+0 as u8
+    s = add b, 100
+    w = zext s as u64
+    c = call @chk(w, 300)
+    cnt = add cnt, c
+    !c
+    !b
+    !s
+    !w
+    q = sdiv -7, 2
+    c = call @chk(q, -3)
+    cnt = add cnt, c
+    !c
+    !q
+    !p
+    !buf
+    !lp
     ok = eq cnt, 5
     br ok -> L_OK, L_BAD
 L_OK:

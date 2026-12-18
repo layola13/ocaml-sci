@@ -27,7 +27,10 @@
    for exchange and seq_cst store); on x86 TSO plain mov already
    satisfies acquire load / release store, and only seq_cst
    fences emit mfence.  Invalid load/store orderings strengthen
-   to seq_cst, mirroring emit_c. *)
+   to seq_cst, mirroring emit_c.  Variadic callees (printf) use
+   SysV classification: float arguments in xmm0-7 with al as the
+   vector count, GP arguments in their own sequence, overflow on
+   the stack in argument order, rsp 16-byte aligned at the call. *)
 
 open Syntax
 open Sa_types
@@ -776,37 +779,80 @@ let emit_op ctx dst op a b c target_ty =
 
 let arg_regs = [| "rdi"; "rsi"; "rdx"; "rcx"; "r8"; "r9" |]
 
-let emit_push_stack_args ctx args =
-  (* push stack arguments right-to-left so arg 7 lands at [rsp];
-     reverse once instead of List.nth per stack arg (O(arity^2)) *)
-  let extra = List.length args - 6 in
-  if extra > 0 then begin
-    let rec go k = function
-      | a :: rest when k > 0 ->
-          load_op ctx "rax" a.aval;
-          emit ctx "    push rax";
-          go (k - 1) rest
-      | _ -> ()
-    in
-    go extra (List.rev args)
-  end
+(* Push stack arguments right-to-left so the first stack argument
+   lands at [rsp].  Returns the pad slot count (0 or 1) keeping
+   rsp 16-byte aligned at the call: the prologue leaves rsp
+   16-byte aligned, so an odd stack-argument count needs one pad
+   slot below them (a misaligned rsp segfaults in libc printf). *)
+let emit_push_stack_args ctx stack_args =
+  let pad = List.length stack_args mod 2 in
+  if pad = 1 then emit ctx "    sub rsp, 8";
+  List.iter
+    (fun a ->
+       load_op ctx "rax" a.aval;
+       emit ctx "    push rax")
+    (List.rev stack_args);
+  pad
 
-let emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty =
-  let n = List.length args in
-  let extra = max 0 (n - 6) in
-  (* U0: SysV stack alignment for libc callees in dynamic mode:
-     odd stack-arg count needs an 8-byte pad below the stack args.
-     Static output is unchanged. *)
-  let pad = if ctx.dynamic && extra mod 2 = 1 then 8 else 0 in
-  if pad > 0 then emit ctx "    sub rsp, 8";
-  emit_push_stack_args ctx args;
+(* [variadic_params] is [Some params] for a variadic callee
+   (printf shape): SysV classification then applies -- fixed
+   parameters by declared type, extras by tracked type (float
+   slots hold f64 bits, so an f32 extra is already the promoted
+   double).  Float arguments go to xmm0-7, GP arguments keep
+   their own rdi-r9 sequence, overflow of either class goes on
+   the stack in argument order, and al carries the vector count.
+   Non-variadic calls keep the internal all-GP convention. *)
+let emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty
+    ~variadic_params =
+  let arg_is_float i a =
+    match variadic_params with
+    | None -> false
+    | Some params ->
+        let ty =
+          match List.nth_opt params i with
+          | Some prm -> prm.pty
+          | None ->
+              (match a.aval with
+               | Reg r ->
+                   (match Hashtbl.find_opt ctx.reg_ty r with
+                    | Some t -> t
+                    | None -> I64)
+               | Float_lit _ -> F64
+               | Const_ref _ | Text_lit _ -> Ptr
+               | Imm _ | Imm_u _ -> I64)
+        in
+        ty = F32 || ty = F64
+  in
+  let gp_args = ref [] in
+  let xmm_args = ref [] in
+  let stack_args = ref [] in
   List.iteri
     (fun i a ->
-       if i < 6 then load_op ctx arg_regs.(i) a.aval)
+       if arg_is_float i a then begin
+         if List.length !xmm_args < 8 then xmm_args := a :: !xmm_args
+         else stack_args := a :: !stack_args
+       end
+       else if List.length !gp_args < 6 then gp_args := a :: !gp_args
+       else stack_args := a :: !stack_args)
     args;
-  emit2 ctx "    call " (target_label);
-  if extra > 0 || pad > 0 then
-    emit2 ctx "    add rsp, " (string_of_int ((8 * extra + pad)));
+  let gp_args = List.rev !gp_args in
+  let xmm_args = List.rev !xmm_args in
+  let stack_args = List.rev !stack_args in
+  let pad = emit_push_stack_args ctx stack_args in
+  List.iteri (fun i a -> load_op ctx arg_regs.(i) a.aval) gp_args;
+  List.iteri
+    (fun i a ->
+       load_op ctx "rax" a.aval;
+       emit ctx (Printf.sprintf "    movq xmm%d, rax" i))
+    xmm_args;
+  (match variadic_params with
+   | Some _ ->
+       emit ctx (Printf.sprintf "    mov eax, %d" (List.length xmm_args))
+   | None -> ());
+  emit ctx (Printf.sprintf "    call %s" target_label);
+  let cleanup = List.length stack_args + pad in
+  if cleanup > 0 then
+    emit ctx (Printf.sprintf "    add rsp, %d" (8 * cleanup));
   (match dst with
    | None -> ctx.rax_cache <- None
    | Some d ->
@@ -1232,15 +1278,34 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
          emit ctx (if ctx.object_mode then "    call sa_oom_die" else "    call .Lsa_oom_die");
          emit2 ctx l_done ":"
      | Alloc { dst; size; stack = true; arena = _ } ->
+         (* size guard mirrors interpreter/C: outside [0, 1 GiB]
+            panics 107 (exit 235).  Immediate sizes use the
+            preallocated stack region when one was assigned
+            (nginx), else subtract at least 16 so rsp stays
+            16-byte aligned at libc calls (printf %f movaps). *)
          (match size with
-          | Imm _ | Imm_u _ ->
-              (match Hashtbl.find_opt stack_regions dst with
-               | Some off ->
-                   emit ctx (Printf.sprintf "    lea rax, [rbp%d]" off);
-                   store_op ctx "rax" dst
-               | None -> emit_error "stack_alloc region missing")
+          | Imm n | Imm_u n ->
+              if Int64.compare n 0L < 0
+                 || Int64.compare n 1073741824L > 0 then begin
+                emit ctx "    mov edi, 235";
+                emit ctx "    mov eax, 60";
+                emit ctx "    syscall"
+              end
+              else
+                (match Hashtbl.find_opt stack_regions dst with
+                 | Some off ->
+                     emit ctx (Printf.sprintf "    lea rax, [rbp%d]" off);
+                     store_op ctx "rax" dst
+                 | None ->
+                     let sz = ((Int64.to_int n + 15) / 16) * 16 in
+                     emit ctx (Printf.sprintf "    sub rsp, %d" (max 16 sz));
+                     emit ctx "    mov rax, rsp";
+                     store_op ctx "rax" dst)
           | _ ->
               load_op ctx "rax" size;
+              emit ctx "    cmp rax, 1073741824";
+              let l_fail = fresh_label ctx "stk_fail" in
+              emit ctx (Printf.sprintf "    ja %s" l_fail);
               emit ctx "    add rax, 15";
               emit ctx "    and rax, -16";
               emit ctx "    test rax, rax";
@@ -1250,7 +1315,14 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
               emit2 ctx l_nz ":";
               emit ctx "    sub rsp, rax";
               emit ctx "    mov rax, rsp";
-              store_op ctx "rax" dst)
+              store_op ctx "rax" dst;
+              let l_done = fresh_label ctx "stk_done" in
+              emit ctx (Printf.sprintf "    jmp %s" l_done);
+              emit ctx (Printf.sprintf "%s:" l_fail);
+              emit ctx "    mov edi, 235";
+              emit ctx "    mov eax, 60";
+              emit ctx "    syscall";
+              emit ctx (Printf.sprintf "%s:" l_done))
      | Load { dst; base; offset; ty; is_take = _ } ->
          emit_load ctx dst ty base offset
      | Store { base; offset; value; ty; move = _ } -> emit_store ctx base offset value ty
@@ -1402,20 +1474,24 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
            | Some cs when has_body cs -> fn_label cs
            | _ -> sanitize func
          in
+         let variadic_params =
+           match callee with
+           | Some cs when cs.is_variadic -> Some cs.params
+           | _ -> None
+         in
          emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty
+           ~variadic_params
      | Call_indirect { dst; fn; args; _ } ->
-         let n = List.length args in
-         let extra = max 0 (n - 6) in
-         let pad = if ctx.dynamic && extra mod 2 = 1 then 8 else 0 in
-         if pad > 0 then emit ctx "    sub rsp, 8";
-         emit_push_stack_args ctx args;
+         let stack_args = List.filteri (fun i _ -> i >= 6) args in
+         let pad = emit_push_stack_args ctx stack_args in
          List.iteri
            (fun i a -> if i < 6 then load_op ctx arg_regs.(i) a.aval)
            args;
          load_op ctx "rax" fn;
          emit ctx "    call rax";
-         if extra > 0 || pad > 0 then
-           emit2 ctx "    add rsp, " (string_of_int ((8 * extra + pad)));
+         let cleanup = List.length stack_args + pad in
+         if cleanup > 0 then
+           emit ctx (Printf.sprintf "    add rsp, %d" (8 * cleanup));
          (match dst with
           | Some d -> store_op ctx "rax" d
           | None -> ctx.rax_cache <- None)
@@ -165692,13 +165768,19 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
                  e (Printf.sprintf "    .quad %s" lbl))
               c.vtable_slots
         | _ ->
+       (* trailing NUL terminator, not counted in the SA-visible
+          length, mirroring emit_c: C-string consumers (printf
+          format/%s, libc strlen externs) must not read into
+          the adjacent const *)
        (match c.crepeat_count with
         | Some n ->
             e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes));
             e (Printf.sprintf "    .fill %d, 1, %d" n
-                 (match c.crepeat_byte with Some b -> b | None -> 0))
+                 (match c.crepeat_byte with Some b -> b | None -> 0));
+            e "    .byte 0"
         | None ->
-            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes)))))
+            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes));
+            e "    .byte 0")))
     m.consts;
   end;
   if mode = Object then
