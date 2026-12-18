@@ -283,19 +283,28 @@ let inline_candidates (m : module_) defined =
      expanded instructions per candidate.  Unit 89 pricing:
      budget knobs are env-tunable for the ladder measurement
      (tools/wasm_inline_pricing.py); defaults are the landed
-     budget.  MAX_EXPANDED <= 0 means no expanded cap. *)
+     budget.  MAX_EXPANDED <= 0 means no expanded cap.
+     Unit 89 landed budget, priced on the ladder: tier1
+     <=8 inst at <=8 sites (examples size unchanged, corpus
+     sample slightly smaller; multi4 process net 75.7 ->
+     16-28ms), tier2 <=24 inst at a single site (examples
+     -9B, sample +2.6% median 492 -> 495; leaf13 process
+     net 76 -> ~47ms).  9-24 inst at multiple sites priced
+     sample +10-12% and was not taken (leaf17x4-shaped
+     gains foregone); 16 inst unbounded was examples
+     644KB -> 1.39MB. *)
   let max_inst =
     inline_budget_env "SA_WASM_INLINE_MAX_INST" 8 in
   let max_sites =
-    inline_budget_env "SA_WASM_INLINE_MAX_SITES" 1 in
+    inline_budget_env "SA_WASM_INLINE_MAX_SITES" 8 in
   let max_expanded =
     inline_budget_env "SA_WASM_INLINE_MAX_EXPANDED" 0 in
   (* second tier (unit 89): a larger leaf may inline at fewer
      sites; disabled when MAX_INST2 <= 0 *)
   let max_inst2 =
-    inline_budget_env "SA_WASM_INLINE_MAX_INST2" 0 in
+    inline_budget_env "SA_WASM_INLINE_MAX_INST2" 24 in
   let max_sites2 =
-    inline_budget_env "SA_WASM_INLINE_MAX_SITES2" 0 in
+    inline_budget_env "SA_WASM_INLINE_MAX_SITES2" 1 in
   let sites = Hashtbl.create 64 in
   Array.iter
     (fun inst ->
