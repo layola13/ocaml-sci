@@ -17,6 +17,7 @@ export function makeExtEnv(H) {
   const allocSizes = new Map();   // ptr(BigInt) -> length
   const chans = new Map();        // id -> {q:[], cap, closed}
   const idmaps = new Map();       // unit 69: h -> Map(key -> Buffer)
+  const idsets = new Map();       // unit 80: h -> Set(key)
   // growvec family (unit 77; interp 32-byte header
   // {data,len,cap,rsv} in memory over a page-rounded
   // zero reservation; header/data are hostAlloc'd and
@@ -1967,6 +1968,27 @@ export function makeExtEnv(H) {
               if (!m) return rc;
               m.clear();
               return 0n;
+            },
+          };
+        })(),
+        // unit 80a: identity-set new/free. Interp: handle
+        // 0 -> 1, absent handle -> 3; handles from the
+        // shared host counter (interp next_handle likewise
+        // shared; values may collide numerically across
+        // families, standing disclosure).
+        ...(() => {
+          const hid = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+          return {
+            sa_idset_new(out) {
+              const h = allocHandle();
+              idsets.set(h, new Set());
+              storeU64(out, BigInt(h));
+              return 0n;
+            },
+            sa_idset_free(h) {
+              const id = hid(h);
+              if (id === 0) return 1n;
+              return idsets.delete(id) ? 0n : 3n;
             },
           };
         })(),
