@@ -209,6 +209,32 @@ let test_parser () =
     ("@main() -> i32:\nL_ENTRY:\n    x = foo.bar\n    !x\n    return 0\n");
   expect_ok "quoted multiword text"
     ("@main() -> i32:\nL_ENTRY:\n    x = \"hi there\"\n    !x\n    return 0\n");
+  (* repeat literal range (repeat-eval option A): negative count
+     crashed interp/C uncaught while asm .fill silently emptied;
+     byte outside 0..255 crashed interp/C while asm truncated.
+     Parse-time Forbidden_syntax makes all three ends loud. *)
+  expect_trap "forbidden repeat neg count"
+    ("@const R = repeat:-1 of 'A'\n\
+      @main() -> i32:\nL_ENTRY:\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden repeat byte 300"
+    ("@const R = repeat:3 of 300\n\
+      @main() -> i32:\nL_ENTRY:\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden repeat byte neg"
+    ("@const R = repeat:3 of -1\n\
+      @main() -> i32:\nL_ENTRY:\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_trap "forbidden repeat byte 0x100"
+    ("@const R = repeat:3 of 0x100\n\
+      @main() -> i32:\nL_ENTRY:\n    return 0\n")
+    Trap.Forbidden_syntax;
+  expect_ok "repeat count0 byte255"
+    ("@const R = repeat:0 of 255\n\
+      @main() -> i32:\nL_ENTRY:\n    return 0\n");
+  expect_ok "repeat normal"
+    ("@const R = repeat:3 of 'A'\n\
+      @main() -> i32:\nL_ENTRY:\n    return 0\n");
   (* macro with %param-constructed export name (DYN_CALL shape) *)
   expect_ok "macro param-constructed export"
     ("[MACRO] GETV %out, %obj\n\
