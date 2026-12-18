@@ -65,6 +65,24 @@ const fsErr = (e) =>
   e.code === "ENOENT" ? 3n : e.code === "EACCES" || e.code === "EPERM" ? 4n
   : e.code === "EINVAL" ? 1n : e.code === "EBADF" ? 2n
   : e.code === "ENOMEM" ? 5n : 6n;
+// interp last_errno_state (unit 78c): raw errno of the most
+// recent failing sa_fd_* call, 0 until first failure,
+// successes do not clear. Only fd_* failures are wired so
+// far; interp also notes sa_fs_* failures (the last-errno
+// reader extern itself is still a gap name).
+let lastErrno = 0n;
+const ERRNO_OF = { EPERM: 1, ENOENT: 2, EINTR: 4, EIO: 5, EBADF: 9,
+  ECHILD: 10, EAGAIN: 11, ENOMEM: 12, EACCES: 13, EFAULT: 14,
+  EBUSY: 16, EEXIST: 17, EXDEV: 18, ENODEV: 19, ENOTDIR: 20,
+  EISDIR: 21, EINVAL: 22, ENFILE: 23, EMFILE: 24, EFBIG: 27,
+  ENOSPC: 28, ESPIPE: 29, EROFS: 30, EPIPE: 32, ENAMETOOLONG: 36,
+  ENOSYS: 38, ENOTEMPTY: 39, ELOOP: 40, EOPNOTSUPP: 95,
+  EAFNOSUPPORT: 97, EADDRINUSE: 98, EADDRNOTAVAIL: 99,
+  ECONNRESET: 104, ETIMEDOUT: 110, ECONNREFUSED: 111 };
+const noteErrno = (e) => {
+  if (e && typeof e.code === "string")
+    lastErrno = BigInt(ERRNO_OF[e.code] ?? 5);
+};
 const memBytes = (ptr, len) =>
   Buffer.from(new Uint8Array(memory.buffer, Number(ptr), Number(len)));
 const memStr = (ptr, len) => memBytes(ptr, len).toString("utf8");
@@ -406,6 +424,18 @@ const envTarget = {
     sa_io_close(h) {
       const hh = BigInt.asIntN(63, BigInt(h));
       return hh >= 1n && hh <= 3n ? 0n : 2n;
+    },
+    // io_flush (unit 78c; interp constant 0, args ignored)
+    sa_io_flush() { return 0n; },
+    // fd_close (unit 78c; interp Unix.close on the raw OS
+    // fd, 0 on success, -1 with raw errno in last_errno on
+    // failure). The argument is a raw OS fd exactly as
+    // interp; host handle numbers from into_raw are not OS
+    // fds (std_fd disclosure), so closing one of those
+    // closes whatever OS fd shares the number.
+    sa_fd_close(fd) {
+      try { FS().closeSync(Number(BigInt.asIntN(63, BigInt(fd)))); return 0n; }
+      catch (e) { noteErrno(e); return -1n; }
     },
     // io_buffer trio (unit 63b; interp fmt_buffers table, same
     // Map and codes as env_buffer above)
