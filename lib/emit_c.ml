@@ -2977,7 +2977,12 @@ let emit_c (m : module_) : string =
        memory; there is no semantics-identical C11 <stdatomic.h>
        spelling for atomic access through unqualified pointers, so
        that surface is guarded, not translated.
-     - rdtsc uses __builtin_ia32_rdtsc (x86 GNU/Clang only). *)
+     - rdtsc uses __builtin_ia32_rdtsc (x86 GNU/Clang only).
+     - Large repeat consts fill from a GNU/Clang constructor
+       where available; elsewhere the main wrapper and the
+       lazy registry init call the same fill, so a no-main
+       non-GNU TU must reach one of those before reading the
+       const through a bare libc pointer. *)
   emit "#if defined(__GNUC__) || defined(__clang__)";
   emit "#define SA_UNUSED __attribute__((unused))";
   emit "#define SA_WEAK __attribute__((weak))";
@@ -43685,6 +43690,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_shadow_write"; "sa_shadow_read"; "sa_shadow_memset";
       "sa_const_ent"; "sa_const_tab"; "sa_const_cap";
       "sa_const_n"; "sa_const_add"; "sa_const_size";
+      "sa_const_fill"; "sa_const_filled"; "sa_const_ctor";
       "sa_bits32";
       "sa_raw_memcpy"; "sa_raw_memset"; "sa_raw_memmove";
       "sa_reg_ptab"; "sa_reg_pcap"; "sa_reg_pn";
@@ -45069,7 +45075,29 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     defined;
   (* repeat consts materialise as cbytes followed by count
      copies of the repeat byte, mirroring the interpreter;
-     cbytes alone is empty for a pure repeat literal *)
+     cbytes alone is empty for a pure repeat literal.
+     A large repeat must not expand into the generated C:
+     at 256 MiB the OCaml-side expansion OOM-killed build-c
+     and cc1 OOM-killed on both the GNU range designator and
+     a struct-doubling initializer, so counts above the
+     threshold become a BSS array filled once by
+     sa_const_fill (constructor on GNU/Clang, plus the main
+     wrapper and lazy registry init).  The backing is then
+     writable where a small repeat stays .rodata; checked
+     writes still route through the const shadow either way.
+     Sizes are arithmetic everywhere below so the large form
+     never materialises on the OCaml side either. *)
+  let const_size (c : const_decl) =
+    match c.ckind with
+    | VTable -> List.length c.vtable_slots * 8
+    | Utf8 | Hex | Repeat | Struct_ ->
+        String.length c.cbytes
+        + (match c.crepeat_count with Some n -> n | None -> 0)
+  in
+  let large_repeat (c : const_decl) =
+    match c.crepeat_count with Some n -> n > 4096 | None -> false
+  in
+  let has_large_repeat = List.exists large_repeat m.consts in
   let const_bytes (c : const_decl) =
     match c.crepeat_count with
     | Some n ->
@@ -45102,6 +45130,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
              (Printf.sprintf "static uint64_t %s[] = { %s };"
                 (const_name c)
                 (if slots = [] then "0" else String.concat ", " slots))
+       | Utf8 | Hex | Repeat | Struct_ when large_repeat c ->
+           emit
+             (Printf.sprintf "static unsigned char %s[%d];"
+                (const_name c) (const_size c + 1))
        | Utf8 | Hex | Repeat | Struct_ ->
            let bytes = const_bytes c in
            if String.length bytes = 0 then
@@ -45126,17 +45158,46 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                   (String.concat ", " (List.rev !parts)))
            end)
     m.consts;
+  if has_large_repeat then begin
+    emit "static int sa_const_filled;";
+    emit "static SA_UNUSED void sa_const_fill(void) {";
+    emit "  if (sa_const_filled) return;";
+    emit "  sa_const_filled = 1;";
+    List.iter
+      (fun (c : const_decl) ->
+         if large_repeat c then begin
+           let pre = String.length c.cbytes in
+           String.iteri
+             (fun i ch ->
+                emit
+                  (Printf.sprintf "  %s[%d] = %d;" (const_name c) i
+                     (Char.code ch)))
+             c.cbytes;
+           let byte = match c.crepeat_byte with Some b -> b | None -> 0 in
+           let n = match c.crepeat_count with Some n -> n | None -> 0 in
+           if byte <> 0 then
+             emit
+               (Printf.sprintf "  memset(%s%s, %d, %dULL);"
+                  (const_name c)
+                  (if pre = 0 then ""
+                   else Printf.sprintf " + %d" pre)
+                  byte n)
+         end)
+      m.consts;
+    emit "}";
+    emit "#if defined(__GNUC__) || defined(__clang__)";
+    emit
+      "__attribute__((constructor)) static SA_UNUSED void sa_const_ctor(void) { sa_const_fill(); }";
+    emit "#endif"
+  end;
   (* const registration only exists with the registry chunk;
      without it nothing can look a const up *)
   if need_registry then begin
   emit "static void sa_reg_init(void) {";
+  if has_large_repeat then emit "  sa_const_fill();";
   List.iter
     (fun (c : const_decl) ->
-       let size =
-         match c.ckind with
-         | VTable -> List.length c.vtable_slots * 8
-         | Utf8 | Hex | Repeat | Struct_ -> String.length (const_bytes c)
-       in
+       let size = const_size c in
        emit
          (Printf.sprintf "  sa_reg_add((void *)%s, %dULL);"
             (const_name c) size);
@@ -46252,6 +46313,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
    | Some s ->
        emit "int main(int argc, char **argv) {";
        emit "  sa_argc_g = argc; sa_argv_g = argv;";
+       if has_large_repeat then emit "  sa_const_fill();";
        if s.return_fallible then begin
          emit
            (Printf.sprintf "  struct sa_fallible sa_r = %s();" (fn_name s));
