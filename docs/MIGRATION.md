@@ -451,7 +451,8 @@ ASM 第四分组列区落 scratch 52592（col）/52600
 （name[16]），ORDER BY 分组键编码扩 -5，既有布局
 不动）、
 sqlite 六条件 WHERE（单元 38，interp 与 ASM 同语义：
-WHERE 至多六条件，条件形全套（比较、IS [NOT] 值/NULL、
+WHERE 至多六条件（当时第七条件报错，单元 42 起七条件），
+条件形全套（比较、IS [NOT] 值/NULL、
 [NOT] BETWEEN/IN/LIKE/GLOB），同连接符六 AND/六 OR 与
 混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
 （OR 的 AND 组，判别形测试钉死）；单层括号可组
@@ -509,6 +510,24 @@ prepare/query/exec 报错 1 且 out 槽清零；
 ASM 第五分组列区落 scratch 54912（col）/54920
 （name[16]），ORDER BY 分组键编码扩 -6，既有布局
 不动）、
+sqlite 七条件 WHERE（单元 42，interp 与 ASM 同语义：
+WHERE 至多七条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB），同连接符七 AND/七 OR 与
+混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
+（OR 的 AND 组，判别形测试钉死）；单层括号可组
+三至七条件中任意相邻两条件（七条件六种位置
+(a k b) k c k d k e k f k g、a k (b k c) k d k e k f k g、
+a k b k (c k d) k e k f k g、a k b k c k (d k e) k f k g、
+a k b k c k d k (e k f) k g、a k b k c k d k e k (f k g)），
+分组覆盖优先、余下条件与组作一个原子按同一优先级
+组合；? 参数按书写顺序绑定；SELECT（ORDER BY/LIMIT/
+GROUP BY/HAVING/DISTINCT 组合）、UPDATE、DELETE 全
+支持。第八条件、第二对括号、嵌套括号、括号内单
+条件/三条件、括号无外侧条件、未闭合括号、未知列
+（任一条件）均 prepare/query/exec 报错 1 且 out 槽
+清零；ASM 第七条件区落 scratch 54944 起
+（flag/col/name/val/op/val2/in_vals/in_n/like tokens），
+conn6 在 55544，既有布局不动）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
