@@ -835,3 +835,24 @@ string_to 242 检查双路 ok。
 缺口 144→136，普查
 1942/1942，test_wasm 76/76。
 详见 RESULT-WASM-UNIT70.md。
+
+单元 71 完整度续：io 四合
+write/write_all 2 +
+writev_all/pairs 2 +
+mem_copy/nonoverlapping 2 +
+thread_local supported/slot 2 清。
+四族全入 core（io_read 旁）。
+io_write h 1/2 stdout、3 stderr，
+h 外回 2 out 不动，数据先读；
+writev_all 段表 stride>=16、
+h=1 读后丢弃，pairs 钳位切片
+故障回 6 已写保留；mem_copy
+快照拷贝重叠 memmove 形、
+dst null 静默丢弃；thread_local
+supported null 回 -22 存 u32 1、
+slot 每 key 8 字节零 cell 持久。
+io_write 25 + io_writev 22 +
+mem_copy 18 + thread_local 20
+检查双路 ok。缺口 136→128，
+普查 1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT71.md。
