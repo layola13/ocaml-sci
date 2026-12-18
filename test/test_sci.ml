@@ -99603,6 +99603,32 @@ L_END:
      && contains pure_c "development -O1"
      && contains core_c "shipping -O2"
      && contains core_c "development -O1");
+  (* partial override A+B / narrow return A+D (muse 64822): the
+     generated header warns whole-family + whole-archive, spells
+     the slot ABI, and lists declared core signatures in slot
+     form (narrow i8 return still uint64_t) for runtime authors *)
+  let narrow_core_c =
+    emit_src
+      "@extern sa_fmt_buffer_len(h: u64) -> i8\n\
+       @extern sa_fmt_buffer_free(h: u64) -> i32\n\
+       @main() -> i32:\nL_E:\n    n = call @sa_fmt_buffer_len(1)\n\
+       \    r = call @sa_fmt_buffer_free(1)\n    !r\n    !n\n\
+       \    return 0\n"
+  in
+  check "emit_c runtime override header note"
+    (contains pure_c "whole family"
+     && contains pure_c "--whole-archive"
+     && contains pure_c "slot ABI"
+     && contains pure_c "cannot be overridden"
+     && not (contains pure_c "declared core runtime signatures")
+     && contains core_c "declared core runtime signatures"
+     && contains core_c
+          "uint64_t sa_sha256(void * sa_p0, uint64_t sa_p1, \
+           void * sa_p2);"
+     && contains narrow_core_c
+          "uint64_t sa_fmt_buffer_len(uint64_t sa_p0);"
+     && contains narrow_core_c
+          "uint64_t sa_fmt_buffer_free(uint64_t sa_p0);");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
