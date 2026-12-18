@@ -724,7 +724,8 @@ k e k f k g k (h k i) k j、a k b k c k d k e k f k g k h k
 (i k j)），分组覆盖优先、余下条件与组作一个
 原子按同一优先级组合；? 参数按书写顺序绑定；SELECT
 （ORDER BY/LIMIT/GROUP BY/HAVING/DISTINCT 组合）、
-UPDATE、DELETE 全支持。第十一条件、第二对括号、嵌套
+UPDATE、DELETE 全支持。第十一条件（当时，单元 57 起
+十一条件）、第二对括号、嵌套
 括号、括号内单条件/三条件、括号无外侧条件、未闭合
 括号、未知列（任一条件）均 prepare/query/exec 报错 1
 且 out 槽清零；ASM 第十条件区落 scratch 61912 起
@@ -761,7 +762,30 @@ prepare/query/exec 报错 1 且 out 槽清零，
 query_json/step_json 按九键字典序产行；
 ASM 第九键区落 scratch 64160（col/name/desc/item），
 既有布局不动）、
-sys 文件内在函数与 sa_std_read。
+sqlite 十一条件 WHERE（单元 57，interp 与 ASM 同语义：
+WHERE 至多十一条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB），同连接符十一 AND/十一 OR
+与混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
+（OR 的 AND 组，判别形测试钉死）；单层括号可组
+三至十一条件中任意相邻两条件（十一条件十种位置
+(a k b) k c k d k e k f k g k h k i k j k l、a k (b k c) k d
+k e k f k g k h k i k j k l、a k b k (c k d) k e k f k g k h
+k i k j k l、a k b k c k (d k e) k f k g k h k i k j k l、
+a k b k c k d k (e k f) k g k h k i k j k l、a k b k c k d
+k e k (f k g) k h k i k j k l、a k b k c k d k e k f k
+(g k h) k i k j k l、a k b k c k d k e k f k g k (h k i) k j
+k l、a k b k c k d k e k f k g k h k (i k j) k l、a k b k c
+k d k e k f k g k h k i k (j k l)），分组覆盖优先、余下
+条件与组作一个原子按同一优先级组合；? 参数按书写
+顺序绑定；SELECT（ORDER BY/LIMIT/GROUP BY/HAVING/
+DISTINCT 组合）、UPDATE、DELETE 全支持。第十二条件、
+第二对括号、嵌套括号、括号内单条件/三条件、括号无
+外侧条件、未闭合括号、未知列（任一条件）均
+prepare/query/exec 报错 1 且 out 槽清零；ASM 第十一
+条件区落 scratch 64208 起（flag/col/name/val/op/val2/
+in_vals/in_n/like tokens），conn10 在 64808，既有布局
+不动）、
+sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
 ## Phase 3：SAB（暂缓，规格已确认）
