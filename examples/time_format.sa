@@ -1,0 +1,543 @@
+// time family: format_utc/utc_now/buffer/cpu (unit 57b);
+// format shapes + p4 pad-before-sign quirk mirror interp
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_time_format_utc(ms: i64, fmt: u64) -> u64
+@extern sa_time_utc_now(&out: ptr) -> i32
+@extern sa_time_buffer_data(handle: u64) -> ptr
+@extern sa_time_buffer_len(handle: u64) -> u64
+@extern sa_time_buffer_free(handle: u64) -> i32
+@extern sa_time_cpu_ns() -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_time_get_full_year(ms: i64) -> i64
+@extern sa_time_get_month(ms: i64) -> i64
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_hours(ms: i64) -> i64
+@extern sa_time_get_minutes(ms: i64) -> i64
+@extern sa_time_get_seconds(ms: i64) -> i64
+@extern sa_time_get_milliseconds(ms: i64) -> i64
+@extern sa_fmt_i64(v: i64, base: u64) -> u64
+@extern sa_fmt_buffer_data(handle: u64) -> ptr
+@extern sa_fmt_buffer_len(handle: u64) -> u64
+@extern sa_fmt_buffer_free(handle: u64) -> i32
+@extern sa_std_last_error() -> i32
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const S0 = utf8:"Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time)"
+@const S1 = utf8:"Thu Jan 01 1970"
+@const S2 = utf8:"00:00:00 GMT+0000 (Coordinated Universal Time)"
+@const S3 = utf8:"Thu, 01 Jan 1970 00:00:00 GMT"
+@const S4 = utf8:"Thu Feb 29 2024 12:34:56 GMT+0000 (Coordinated Universal Time)"
+@const S5 = utf8:"Thu, 29 Feb 2024 12:34:56 GMT"
+@const S6 = utf8:"Wed Dec 31 1969 23:59:59 GMT+0000 (Coordinated Universal Time)"
+@const S7 = utf8:"Fri Jan 01 00-1"
+@const S8 = utf8:"Fri Jan 01 00-1 00:00:00 GMT+0000 (Coordinated Universal Time)"
+@const S9 = utf8:"Fri Dec 31 9999"
+@const S10 = utf8:"Mon Mar 01 2100"
+@const S11 = utf8:""
+@const S12 = utf8:"-12345"
+
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+
+@burn(n: i64) -> i64:
+L_E:
+    acc = 0 as i64
+    i = 0 as i64
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    acc = add acc, i
+    i = add i, 1
+    jmp L_LOOP
+L_YES:
+    !done
+    !i
+    !n
+    return acc
+
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    buf = alloc 64
+    nullp = 0 as ptr
+    h1 = call @sa_time_format_utc(0, 0)
+    dp1 = call @sa_time_buffer_data(h1)
+    ln1 = call @sa_time_buffer_len(h1)
+    c1 = call @str_eq(dp1, ln1, &S0, 62)
+    cnt = add cnt, c1
+    !c1
+    !ln1
+    !dp1
+    h2 = call @sa_time_format_utc(0, 1)
+    dp2 = call @sa_time_buffer_data(h2)
+    ln2 = call @sa_time_buffer_len(h2)
+    c2 = call @str_eq(dp2, ln2, &S1, 15)
+    cnt = add cnt, c2
+    !c2
+    !ln2
+    !dp2
+    h3 = call @sa_time_format_utc(0, 2)
+    dp3 = call @sa_time_buffer_data(h3)
+    ln3 = call @sa_time_buffer_len(h3)
+    c3 = call @str_eq(dp3, ln3, &S2, 46)
+    cnt = add cnt, c3
+    !c3
+    !ln3
+    !dp3
+    h4 = call @sa_time_format_utc(0, 3)
+    dp4 = call @sa_time_buffer_data(h4)
+    ln4 = call @sa_time_buffer_len(h4)
+    c4 = call @str_eq(dp4, ln4, &S3, 29)
+    cnt = add cnt, c4
+    !c4
+    !ln4
+    !dp4
+    h5 = call @sa_time_format_utc(1709210096789, 0)
+    dp5 = call @sa_time_buffer_data(h5)
+    ln5 = call @sa_time_buffer_len(h5)
+    c5 = call @str_eq(dp5, ln5, &S4, 62)
+    cnt = add cnt, c5
+    !c5
+    !ln5
+    !dp5
+    h6 = call @sa_time_format_utc(1709210096789, 3)
+    dp6 = call @sa_time_buffer_data(h6)
+    ln6 = call @sa_time_buffer_len(h6)
+    c6 = call @str_eq(dp6, ln6, &S5, 29)
+    cnt = add cnt, c6
+    !c6
+    !ln6
+    !dp6
+    h7 = call @sa_time_format_utc(-1, 0)
+    dp7 = call @sa_time_buffer_data(h7)
+    ln7 = call @sa_time_buffer_len(h7)
+    c7 = call @str_eq(dp7, ln7, &S6, 62)
+    cnt = add cnt, c7
+    !c7
+    !ln7
+    !dp7
+    h8 = call @sa_time_format_utc(-62198755200000, 1)
+    dp8 = call @sa_time_buffer_data(h8)
+    ln8 = call @sa_time_buffer_len(h8)
+    c8 = call @str_eq(dp8, ln8, &S7, 15)
+    cnt = add cnt, c8
+    !c8
+    !ln8
+    !dp8
+    h9 = call @sa_time_format_utc(-62198755200000, 0)
+    dp9 = call @sa_time_buffer_data(h9)
+    ln9 = call @sa_time_buffer_len(h9)
+    c9 = call @str_eq(dp9, ln9, &S8, 62)
+    cnt = add cnt, c9
+    !c9
+    !ln9
+    !dp9
+    h10 = call @sa_time_format_utc(253402300799999, 1)
+    dp10 = call @sa_time_buffer_data(h10)
+    ln10 = call @sa_time_buffer_len(h10)
+    c10 = call @str_eq(dp10, ln10, &S9, 15)
+    cnt = add cnt, c10
+    !c10
+    !ln10
+    !dp10
+    h11 = call @sa_time_format_utc(4107542400000, 1)
+    dp11 = call @sa_time_buffer_data(h11)
+    ln11 = call @sa_time_buffer_len(h11)
+    c11 = call @str_eq(dp11, ln11, &S10, 15)
+    cnt = add cnt, c11
+    !c11
+    !ln11
+    !dp11
+    h12 = call @sa_time_format_utc(0, 4)
+    dp12 = call @sa_time_buffer_data(h12)
+    ln12 = call @sa_time_buffer_len(h12)
+    c12 = call @str_eq(dp12, ln12, &S11, 0)
+    cnt = add cnt, c12
+    !c12
+    !ln12
+    !dp12
+    h13 = call @sa_time_format_utc(0, -1)
+    dp13 = call @sa_time_buffer_data(h13)
+    ln13 = call @sa_time_buffer_len(h13)
+    c13 = call @str_eq(dp13, ln13, &S11, 0)
+    cnt = add cnt, c13
+    !c13
+    !ln13
+    !dp13
+    h14 = call @sa_time_format_utc(0, 99)
+    dp14 = call @sa_time_buffer_data(h14)
+    ln14 = call @sa_time_buffer_len(h14)
+    c14 = call @str_eq(dp14, ln14, &S11, 0)
+    cnt = add cnt, c14
+    !c14
+    !ln14
+    !dp14
+    v15 = call @sa_time_buffer_free(h1)
+    c15 = call @chk(v15, 0)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_time_buffer_free(h1)
+    c16 = call @chk(v16, 2)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_std_last_error()
+    c17 = call @chk(v17, 2)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_time_buffer_len(h1)
+    c18 = call @chk(v18, 0)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_time_buffer_data(h1)
+    c19 = call @chk(v19, 0)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_time_buffer_free(0)
+    c20 = call @chk(v20, 2)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = call @sa_time_buffer_free(999999)
+    c21 = call @chk(v21, 2)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = call @sa_time_buffer_len(999999)
+    c22 = call @chk(v22, 0)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = call @sa_time_buffer_data(999999)
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = call @sa_time_buffer_free(h2)
+    c24 = call @chk(v24, 0)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    v25 = call @sa_time_buffer_free(h3)
+    c25 = call @chk(v25, 0)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = call @sa_time_buffer_free(h4)
+    c26 = call @chk(v26, 0)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = call @sa_time_buffer_free(h5)
+    c27 = call @chk(v27, 0)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_time_buffer_free(h6)
+    c28 = call @chk(v28, 0)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    v29 = call @sa_time_buffer_free(h7)
+    c29 = call @chk(v29, 0)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    v30 = call @sa_time_buffer_free(h8)
+    c30 = call @chk(v30, 0)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = call @sa_time_buffer_free(h9)
+    c31 = call @chk(v31, 0)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = call @sa_time_buffer_free(h10)
+    c32 = call @chk(v32, 0)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    v33 = call @sa_time_buffer_free(h11)
+    c33 = call @chk(v33, 0)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = call @sa_time_buffer_free(h12)
+    c34 = call @chk(v34, 0)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = call @sa_time_buffer_free(h13)
+    c35 = call @chk(v35, 0)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    v36 = call @sa_time_buffer_free(h14)
+    c36 = call @chk(v36, 0)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = call @sa_std_last_error()
+    c37 = call @chk(v37, 0)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    !h1
+    !h2
+    !h3
+    !h4
+    !h5
+    !h6
+    !h7
+    !h8
+    !h9
+    !h10
+    !h11
+    !h12
+    !h13
+    !h14
+    h38 = call @sa_fmt_i64(-12345, 10)
+    dp38 = call @sa_time_buffer_data(h38)
+    ln38 = call @sa_time_buffer_len(h38)
+    c38 = call @str_eq(dp38, ln38, &S12, 6)
+    cnt = add cnt, c38
+    !c38
+    !ln38
+    !dp38
+    v39 = call @sa_time_buffer_free(h38)
+    c39 = call @chk(v39, 0)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = call @sa_fmt_buffer_len(h38)
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    !h38
+    h41 = call @sa_time_format_utc(0, 1)
+    dp41 = call @sa_fmt_buffer_data(h41)
+    ln41 = call @sa_fmt_buffer_len(h41)
+    c41 = call @str_eq(dp41, ln41, &S1, 15)
+    cnt = add cnt, c41
+    !c41
+    !ln41
+    !dp41
+    v42 = call @sa_fmt_buffer_free(h41)
+    c42 = call @chk(v42, 0)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    v43 = call @sa_time_buffer_len(h41)
+    c43 = call @chk(v43, 0)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    !h41
+    v44 = call @sa_time_utc_now(&nullp)
+    c44 = call @chk(v44, 1)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    v45 = call @sa_std_last_error()
+    c45 = call @chk(v45, 1)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    store buf+23, 171 as u8
+    before46 = call @sa_time_unix_ms()
+    v47 = call @sa_time_utc_now(&buf)
+    c47 = call @chk(v47, 0)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = call @sa_std_last_error()
+    c48 = call @chk(v48, 0)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    after46 = call @sa_time_unix_ms()
+    ms46 = load buf+0 as i64
+    ns46 = load buf+8 as i64
+    q46 = div ns46, 1000000
+    c46 = call @chk(q46, ms46)
+    cnt = add cnt, c46
+    !c46
+    !q46
+    !ns46
+    ge46 = sge ms46, before46
+    c46 = call @chk(ge46, 1)
+    cnt = add cnt, c46
+    !c46
+    !ge46
+    le46 = sle ms46, after46
+    c46 = call @chk(le46, 1)
+    cnt = add cnt, c46
+    !c46
+    !le46
+    !before46
+    !after46
+    fv47 = load buf+16 as u16
+    gv47 = call @sa_time_get_full_year(ms46)
+    c47 = call @chk(fv47, gv47)
+    cnt = add cnt, c47
+    !c47
+    !gv47
+    !fv47
+    fv48 = load buf+18 as u8
+    gv48 = call @sa_time_get_month(ms46)
+    gv48 = add gv48, 1
+    c48 = call @chk(fv48, gv48)
+    cnt = add cnt, c48
+    !c48
+    !gv48
+    !fv48
+    fv49 = load buf+19 as u8
+    gv49 = call @sa_time_get_date(ms46)
+    c49 = call @chk(fv49, gv49)
+    cnt = add cnt, c49
+    !c49
+    !gv49
+    !fv49
+    fv50 = load buf+20 as u8
+    gv50 = call @sa_time_get_hours(ms46)
+    c50 = call @chk(fv50, gv50)
+    cnt = add cnt, c50
+    !c50
+    !gv50
+    !fv50
+    fv51 = load buf+21 as u8
+    gv51 = call @sa_time_get_minutes(ms46)
+    c51 = call @chk(fv51, gv51)
+    cnt = add cnt, c51
+    !c51
+    !gv51
+    !fv51
+    fv52 = load buf+22 as u8
+    gv52 = call @sa_time_get_seconds(ms46)
+    c52 = call @chk(fv52, gv52)
+    cnt = add cnt, c52
+    !c52
+    !gv52
+    !fv52
+    fv53 = load buf+24 as u16
+    gv53 = call @sa_time_get_milliseconds(ms46)
+    c53 = call @chk(fv53, gv53)
+    cnt = add cnt, c53
+    !c53
+    !gv53
+    !fv53
+    fv54 = load buf+23 as u8
+    c54 = call @chk(fv54, 171)
+    cnt = add cnt, c54
+    !c54
+    !fv54
+    !ms46
+    cpu1_55 = call @sa_time_cpu_ns()
+    ge55 = sge cpu1_55, 0
+    c55 = call @chk(ge55, 1)
+    cnt = add cnt, c55
+    !c55
+    !ge55
+    burn55 = call @burn(3000000)
+    cpu2_55 = call @sa_time_cpu_ns()
+    gt55 = sgt cpu2_55, cpu1_55
+    c55 = call @chk(gt55, 1)
+    cnt = add cnt, c55
+    !c55
+    !gt55
+    cpu3_55 = call @sa_time_cpu_ns()
+    ge55 = sge cpu3_55, cpu2_55
+    c55 = call @chk(ge55, 1)
+    cnt = add cnt, c55
+    !c55
+    !ge55
+    !cpu3_55
+    !cpu2_55
+    !burn55
+    !cpu1_55
+    !nullp
+    !buf
+    ok = eq cnt, 61
+    !cnt
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

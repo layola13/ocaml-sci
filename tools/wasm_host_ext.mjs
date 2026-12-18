@@ -259,6 +259,84 @@ export function makeExtEnv(H) {
       storeU64(out, BigInt.asUintN(64, ms));
       return finishStd(0);
     },
+    // time family (unit 57b)
+    sa_time_format_utc(ms, fmtId) {
+      const [year, month, day, hour, minute, second, , days] =
+        civilParts(ms);
+      const wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        [Number(modFloor(days + 4n, 7n))];
+      const mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        [Number(month) - 1];
+      const p2 = (v) => padNum(v, 2);
+      // interp appendFour: zero-pad before sign to total width 4
+      // (year -1 -> "00-1", unlike iso pad_num "-001")
+      const p4 = (v) => {
+        const str = v.toString();
+        return str.length >= 4 ? str : "0".repeat(4 - str.length) + str;
+      };
+      let text;
+      switch (fmtId) {
+        case 0n:
+          text = `${wd} ${mon} ${p2(day)} ${p4(year)} ${p2(hour)}:`
+            + `${p2(minute)}:${p2(second)}`
+            + " GMT+0000 (Coordinated Universal Time)";
+          break;
+        case 1n: text = `${wd} ${mon} ${p2(day)} ${p4(year)}`; break;
+        case 2n:
+          text = `${p2(hour)}:${p2(minute)}:${p2(second)}`
+            + " GMT+0000 (Coordinated Universal Time)";
+          break;
+        case 3n:
+          text = `${wd}, ${p2(day)} ${mon} ${p4(year)} ${p2(hour)}:`
+            + `${p2(minute)}:${p2(second)} GMT`;
+          break;
+        default: text = ""; break;
+      }
+      return fmtHandle(text);
+    },
+    sa_time_utc_now(out) {
+      if (out === 0n) return finishStd(1);
+      const nowMs = BigInt(Date.now());
+      const sub = BigInt(Math.floor((performance.now() % 1) * 1e6));
+      const nowNs = nowMs * 1000000n + sub;
+      const [y, mo, d, h, mi, sec, milli] = civilParts(nowMs);
+      const dv = new DataView(getMemory().buffer);
+      const o = Number(out);
+      dv.setBigUint64(o, BigInt.asUintN(64, nowMs), true);
+      dv.setBigUint64(o + 8, BigInt.asUintN(64, nowNs), true);
+      dv.setUint16(o + 16, Number(BigInt.asUintN(16, y)), true);
+      dv.setUint8(o + 18, Number(mo));
+      dv.setUint8(o + 19, Number(d));
+      dv.setUint8(o + 20, Number(h));
+      dv.setUint8(o + 21, Number(mi));
+      dv.setUint8(o + 22, Number(sec));
+      // offset 23 untouched (interp padding)
+      dv.setUint16(o + 24, Number(milli), true);
+      return finishStd(0);
+    },
+    sa_time_buffer_data(h) {
+      const v = handles.get(Number(h));
+      return v === undefined ? 0n
+        : hostAlloc(Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8"));
+    },
+    sa_time_buffer_len(h) {
+      const v = handles.get(Number(h));
+      return BigInt(v === undefined ? 0
+        : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
+    },
+    sa_time_buffer_free(h) {
+      if (handles.has(Number(h))) {
+        handles.delete(Number(h));
+        return finishStd(0);
+      }
+      return finishStd(2);
+    },
+    // interp Sys.time (process CPU) in ns
+    sa_time_cpu_ns() {
+      const u = process.cpuUsage();
+      return BigInt(u.user + u.system) * 1000n;
+    },
     // malloc family (hostAlloc-backed, leaked on free)
     malloc: (n) => hostMalloc(n),
     free() {},
