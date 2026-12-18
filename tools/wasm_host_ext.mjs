@@ -236,6 +236,33 @@ export function makeExtEnv(H) {
         : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
     },
     sa_fmt_buffer_free(h) { handles.delete(Number(h)); return 0n; },
+    // string_from family (unit 64b; interp fmt_new handles).
+    // char_code takes the low byte only (single raw byte, may be
+    // invalid UTF-8); code_point maps out-of-range/surrogate to
+    // U+FFFD then UTF-8 encodes; from_bytes copies raw bytes,
+    // len <= 0 is the empty handle, null/OOB with len > 0 -> 0.
+    sa_string_from_char_code(code) {
+      const h = allocHandle();
+      handles.set(h, Buffer.from([Number(code & 0xFFn)]));
+      return BigInt(h);
+    },
+    sa_string_from_code_point(code) {
+      let cp = Number(BigInt.asIntN(63, code));
+      if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+        cp = 0xFFFD;
+      const h = allocHandle();
+      handles.set(h, Buffer.from(String.fromCodePoint(cp), "utf8"));
+      return BigInt(h);
+    },
+    sa_string_from_bytes(ptr, len) {
+      if (ptr === 0n && len > 0n) return 0n;
+      try {
+        const h = allocHandle();
+        handles.set(h, len <= 0n ? Buffer.alloc(0)
+          : Buffer.from(memBytes(ptr, len)));
+        return BigInt(h);
+      } catch { return 0n; }
+    },
     // time family (unit 57a; handles share the fmt table as in
     // interp fmt_buffers, so fmt_buffer_* reads time handles too)
     sa_time_get_full_year: (ms) => civilParts(ms)[0],

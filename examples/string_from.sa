@@ -1,0 +1,189 @@
+// string_from family (unit 64b): char_code low byte only,
+// code_point invalid/surrogate -> U+FFFD then UTF-8,
+// from_bytes raw copy, len<=0 empty handle, null+len>0 -> 0.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_string_from_char_code(code: i64) -> u64
+@extern sa_string_from_code_point(code: i64) -> u64
+@extern sa_string_from_bytes(&data: ptr, len: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const HELLO = utf8:"hello"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(h: u64, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    p = call @sa_fmt_buffer_data(h)
+    q = add p, idx
+    v = load q+0 as u8
+    c = call @chk(v, want)
+    return c
+@chklen(h: u64, want: i64) -> i64:
+L_ENTRY:
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chk(n, want)
+    return c
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+
+    h = call @sa_string_from_char_code(65)
+    c = call @chklen(h, 1)
+    cnt = add cnt, c
+    c = call @chkb(h, 0, 65)
+    cnt = add cnt, c
+    h = call @sa_string_from_char_code(0)
+    c = call @chklen(h, 1)
+    cnt = add cnt, c
+    c = call @chkb(h, 0, 0)
+    cnt = add cnt, c
+    h = call @sa_string_from_char_code(322)
+    c = call @chkb(h, 0, 66)
+    cnt = add cnt, c
+    h = call @sa_string_from_char_code(neg1)
+    c = call @chkb(h, 0, 255)
+    cnt = add cnt, c
+    h = call @sa_string_from_char_code(128512)
+    c = call @chkb(h, 0, 0)
+    cnt = add cnt, c
+
+    h = call @sa_string_from_code_point(65)
+    c = call @chklen(h, 1)
+    cnt = add cnt, c
+    c = call @chkb(h, 0, 65)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(0)
+    c = call @chklen(h, 1)
+    cnt = add cnt, c
+    c = call @chkb(h, 0, 0)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(127)
+    c = call @chklen(h, 1)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(128)
+    c = call @chklen(h, 2)
+    cnt = add cnt, c
+    c = call @chkb(h, 0, 194)
+    cnt = add cnt, c
+    c = call @chkb(h, 1, 128)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(233)
+    c = call @chkb(h, 0, 195)
+    cnt = add cnt, c
+    c = call @chkb(h, 1, 169)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(2047)
+    c = call @chkb(h, 0, 223)
+    cnt = add cnt, c
+    c = call @chkb(h, 1, 191)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(2048)
+    c = call @chklen(h, 3)
+    cnt = add cnt, c
+    c = call @chkb(h, 0, 224)
+    cnt = add cnt, c
+    c = call @chkb(h, 1, 160)
+    cnt = add cnt, c
+    c = call @chkb(h, 2, 128)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(20013)
+    c = call @chkb(h, 0, 228)
+    cnt = add cnt, c
+    c = call @chkb(h, 1, 184)
+    cnt = add cnt, c
+    c = call @chkb(h, 2, 173)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(65535)
+    c = call @chkb(h, 0, 239)
+    cnt = add cnt, c
+    c = call @chkb(h, 1, 191)
+    cnt = add cnt, c
+    c = call @chkb(h, 2, 191)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(128512)
+    c = call @chklen(h, 4)
+    cnt = add cnt, c
+    c = call @chkb(h, 0, 240)
+    cnt = add cnt, c
+    c = call @chkb(h, 1, 159)
+    cnt = add cnt, c
+    c = call @chkb(h, 2, 152)
+    cnt = add cnt, c
+    c = call @chkb(h, 3, 128)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(1114111)
+    c = call @chkb(h, 0, 244)
+    cnt = add cnt, c
+    c = call @chkb(h, 1, 143)
+    cnt = add cnt, c
+    c = call @chkb(h, 2, 191)
+    cnt = add cnt, c
+    c = call @chkb(h, 3, 191)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(neg1)
+    c = call @chklen(h, 3)
+    cnt = add cnt, c
+    c = call @chkb(h, 0, 239)
+    cnt = add cnt, c
+    c = call @chkb(h, 1, 191)
+    cnt = add cnt, c
+    c = call @chkb(h, 2, 189)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(1114112)
+    c = call @chklen(h, 3)
+    cnt = add cnt, c
+    c = call @chkb(h, 2, 189)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(55296)
+    c = call @chklen(h, 3)
+    cnt = add cnt, c
+    c = call @chkb(h, 0, 239)
+    cnt = add cnt, c
+    h = call @sa_string_from_code_point(57343)
+    c = call @chklen(h, 3)
+    cnt = add cnt, c
+    c = call @chkb(h, 2, 189)
+    cnt = add cnt, c
+
+    h = call @sa_string_from_bytes(&HELLO, 5)
+    c = call @chklen(h, 5)
+    cnt = add cnt, c
+    c = call @chkb(h, 0, 104)
+    cnt = add cnt, c
+    c = call @chkb(h, 4, 111)
+    cnt = add cnt, c
+    h = call @sa_string_from_bytes(&HELLO, 0)
+    c = call @chklen(h, 0)
+    cnt = add cnt, c
+    p = call @sa_fmt_buffer_data(h)
+    c = sgt p, 0
+    cnt = add cnt, c
+    h = call @sa_string_from_bytes(&HELLO, neg1)
+    c = call @chklen(h, 0)
+    cnt = add cnt, c
+    h = call @sa_string_from_bytes(&nullp, 3)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    h = call @sa_string_from_bytes(&nullp, 0)
+    c = call @chklen(h, 0)
+    cnt = add cnt, c
+
+    done = eq cnt, 56
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
