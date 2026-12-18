@@ -228,16 +228,44 @@ let emit_op ctx dst op a b c target_ty =
          op = Op_udiv || op = Op_urem ||
          ((op = Op_div || op = Op_rem) && unsigned_lhs)
        in
+       (* division by zero panics 100 (exit 228) like the
+          interpreter; signed INT64_MIN / -1 wraps (srem = 0)
+          instead of trapping SIGFPE in idiv (muse 65008) *)
+       let l_panic = fresh_label ctx "div_zero" in
+       let l_done = fresh_label ctx "div_done" in
+       emit ctx "    test rcx, rcx";
+       emit ctx (Printf.sprintf "    jz %s" l_panic);
        if use_unsigned then begin
          emit ctx "    xor edx, edx";
          emit ctx "    div rcx"
        end
        else begin
+         let l_do = fresh_label ctx "div_do" in
+         emit ctx "    cmp rcx, -1";
+         emit ctx (Printf.sprintf "    jne %s" l_do);
+         (* rax+rax = 0 iff rax is 0 or INT64_MIN *)
+         emit ctx "    mov rdx, rax";
+         emit ctx "    add rdx, rdx";
+         emit ctx (Printf.sprintf "    jnz %s" l_do);
+         emit ctx "    test rax, rax";
+         emit ctx (Printf.sprintf "    jz %s" l_do);
+         (match op with
+          | Op_srem | Op_rem -> emit ctx "    xor eax, eax"
+          | _ -> ());
+         emit ctx (Printf.sprintf "    jmp %s" l_done);
+         emit ctx (Printf.sprintf "%s:" l_do);
          emit ctx "    cqo";
          emit ctx "    idiv rcx"
        end;
        (match op with
         | Op_srem | Op_rem | Op_urem -> emit ctx "    mov rax, rdx" | _ -> ());
+       emit ctx (Printf.sprintf "    jmp %s" l_done);
+       emit ctx (Printf.sprintf "%s:" l_panic);
+       emit ctx "    mov edi, 228";
+       emit ctx "    mov eax, 60";
+       emit ctx "    syscall";
+       emit ctx "    ud2";
+       emit ctx (Printf.sprintf "%s:" l_done);
        trunc ();
        store_op ctx "rax" dst
    | Op_neg ->
