@@ -1760,6 +1760,16 @@ let rec classify_line ctx ln =
                          trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                            ~msg:"bad repeat byte" ())
                 in
+                (* range-check at parse time (repeat-eval A):
+                   negative count / byte outside 0..255 crashed
+                   interp/C uncaught while asm .fill silently
+                   emptied/truncated; trap here, all ends loud *)
+                if count < 0 then
+                  trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                    ~msg:"repeat count must be >= 0" ();
+                if byte < 0 || byte > 255 then
+                  trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+                    ~msg:"repeat byte must be in 0..255" ();
                 repeat_info := Some (count, byte);
                 (Repeat, "", [])
           end
