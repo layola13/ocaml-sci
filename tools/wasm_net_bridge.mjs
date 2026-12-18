@@ -338,6 +338,210 @@ function keyringCall(req) {
   keyringChain = keyringChain.then(run, run);
   return keyringChain;
 }
+// unit 85: pty backend. Node has no pty API, so a persistent
+// python3 helper owns real ptys (os.openpty + fork/setsid/
+// TIOCSCTTY/execvpe, mirroring interp pty_spawn; exec failure
+// surfaces as child exit 127). No python3 -> spawn status 6.
+const PTY_PY = \`
+import sys, json, base64, os, fcntl, termios, struct, select, signal, errno
+ptys = {}
+next_id = 1
+def b64d(s):
+    return base64.b64decode(s) if s is not None else b""
+for line in sys.stdin:
+    req = json.loads(line)
+    op = req["op"]
+    try:
+        if op == "spawn":
+            file = b64d(req["file"])
+            argv = [b64d(a) for a in req["argv"]]
+            master, slave = os.openpty()
+            try:
+                fcntl.ioctl(master, termios.TIOCSWINSZ,
+                            struct.pack("HHHH", req["rows"],
+                                        req["cols"], 0, 0))
+                pid = os.fork()
+                if pid == 0:
+                    try:
+                        os.close(master)
+                        os.setsid()
+                        os.dup2(slave, 0)
+                        os.dup2(slave, 1)
+                        os.dup2(slave, 2)
+                        if slave > 2:
+                            os.close(slave)
+                        try:
+                            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+                        except OSError:
+                            pass
+                        os.execvpe(file, argv, os.environ)
+                    except BaseException:
+                        pass
+                    os._exit(127)
+            except BaseException:
+                os.close(master)
+                os.close(slave)
+                raise
+            os.close(slave)
+            wid = next_id
+            next_id += 1
+            ptys[wid] = {"master": master, "pid": pid}
+            out = {"status": 0, "id": wid, "pid": pid}
+        elif op == "read":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                try:
+                    data = os.read(p["master"], min(req["cap"], 65536))
+                    out = {"status": 0,
+                           "data": base64.b64encode(data).decode()}
+                except OSError as e:
+                    if e.errno in (errno.EIO, errno.EINTR):
+                        out = {"status": 0, "data": ""}
+                    else:
+                        out = {"status": 6}
+        elif op == "write":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                data = b64d(req["data"])
+                written = 0
+                status = 0
+                while written < len(data):
+                    try:
+                        n = os.write(p["master"], data[written:])
+                    except OSError as e:
+                        if e.errno == errno.EINTR:
+                            continue
+                        status = 6
+                        break
+                    if n <= 0:
+                        status = 6
+                        break
+                    written += n
+                out = {"status": status, "n": written}
+        elif op == "poll":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                po = select.poll()
+                po.register(p["master"], select.POLLIN)
+                try:
+                    ev = po.poll(req["timeout_ms"])
+                except OSError as e:
+                    if e.errno == errno.EINTR:
+                        out = {"status": 0, "events": 0}
+                    else:
+                        out = {"status": 6}
+                else:
+                    events = 0
+                    for _, e in ev:
+                        if e & select.POLLIN:
+                            events |= 1
+                        if e & (select.POLLHUP | select.POLLERR):
+                            events |= 2
+                    out = {"status": 0, "events": events}
+        elif op == "resize":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                fcntl.ioctl(p["master"], termios.TIOCSWINSZ,
+                            struct.pack("HHHH", req["rows"],
+                                        req["cols"], 0, 0))
+                out = {"status": 0}
+        elif op == "kill":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                try:
+                    os.kill(p["pid"], req["sig"])
+                    out = {"status": 0}
+                except OSError:
+                    out = {"status": 6}
+        elif op == "try_wait":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                try:
+                    wpid, st = os.waitpid(p["pid"], os.WNOHANG)
+                except OSError:
+                    out = {"status": 6}
+                else:
+                    if wpid == 0:
+                        out = {"status": 0, "done": 0, "code": 0}
+                    elif os.WIFEXITED(st):
+                        out = {"status": 0, "done": 1,
+                               "code": os.WEXITSTATUS(st)}
+                    elif os.WIFSIGNALED(st):
+                        out = {"status": 0, "done": 1,
+                               "code": 128 + os.WTERMSIG(st)}
+                    else:
+                        out = {"status": 0, "done": 1, "code": st}
+        elif op == "winsize":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                raw = fcntl.ioctl(p["master"], termios.TIOCGWINSZ,
+                                  struct.pack("HHHH", 0, 0, 0, 0))
+                rows, cols, _, _ = struct.unpack("HHHH", raw)
+                out = {"status": 0, "cols": cols, "rows": rows}
+        elif op == "close":
+            p = ptys.pop(req["id"], None)
+            if p is None:
+                out = {"status": 2}
+            else:
+                try:
+                    os.close(p["master"])
+                except OSError:
+                    pass
+                out = {"status": 0}
+        else:
+            out = {"status": 6}
+    except Exception as e:
+        out = {"status": 6, "message": str(e)}
+    sys.stdout.write(json.dumps(out) + chr(10))
+    sys.stdout.flush()
+\`;
+let ptyProc = null;
+let ptyBuf = "";
+let ptyWaiters = [];
+let ptyChain = Promise.resolve();
+function ptyCall(req) {
+  const run = () => new Promise((resolve) => {
+    if (!ptyProc) {
+      const { spawn } = require("node:child_process");
+      ptyProc = spawn("python3", ["-u", "-c", PTY_PY],
+                      { stdio: ["pipe", "pipe", "inherit"] });
+      ptyProc.stdout.on("data", (d) => {
+        ptyBuf += d.toString("utf8");
+        let idx;
+        while ((idx = ptyBuf.indexOf("\\n")) >= 0) {
+          const line = ptyBuf.slice(0, idx);
+          ptyBuf = ptyBuf.slice(idx + 1);
+          const w = ptyWaiters.shift();
+          if (w) w(JSON.parse(line));
+        }
+      });
+      ptyProc.on("error", (e) => {
+        const w = ptyWaiters.shift();
+        if (w) w({ status: 6, message: "python3 helper: " + e.message });
+        ptyProc = null;
+      });
+      ptyProc.on("exit", () => { ptyProc = null; });
+    }
+    ptyWaiters.push(resolve);
+    ptyProc.stdin.write(JSON.stringify(req) + "\\n");
+  });
+  ptyChain = ptyChain.then(run, run);
+  return ptyChain;
+}
 let sshEngine = null;
 let dtlsEngine = null;
 async function handle(req) {
@@ -877,6 +1081,9 @@ async function handle(req) {
     }
     case "keyring": {
       return await keyringCall(req.sub);
+    }
+    case "pty": {
+      return await ptyCall(req.sub);
     }
     default:
       throw Object.assign(new Error("unknown op " + req.op), { code: "EINVAL" });

@@ -1,0 +1,63 @@
+// memfind u32 word search (unit 87b): LE words,
+// needle masked u32, not found -> cnt, cnt <= 0 ->
+// cnt, null ptr cnt > 0 -> cnt.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_mfind_u32(ptr: ptr, cnt: i64, needle: i64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    neg3 = sub 0, 3
+    nullp = 0 as ptr
+    buf = alloc 32
+    store buf+0, 10 as u32
+    store buf+4, 20 as u32
+    store buf+8, 30 as u32
+    store buf+12, 20 as u32
+    store buf+16, neg1 as u32
+    r = call @sa_mfind_u32(buf, 5, 20)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_mfind_u32(buf, 5, 30)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_mfind_u32(buf, 5, 99)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    r = call @sa_mfind_u32(buf, 0, 20)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mfind_u32(buf, neg3, 20)
+    c = call @chk(r, neg3)
+    cnt = add cnt, c
+    r = call @sa_mfind_u32(nullp, 4, 20)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    r = call @sa_mfind_u32(buf, 5, neg1)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    big = add 4294967296, 20
+    r = call @sa_mfind_u32(buf, 5, big)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !buf
+    done = eq cnt, 8
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

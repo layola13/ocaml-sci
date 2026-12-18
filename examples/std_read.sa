@@ -1,0 +1,116 @@
+// std read (unit 87c): out zeroed first, absent
+// handle 2, cap<=0 reads nothing, null buf reads
+// and drops data (status 0, out=n, position
+// advanced). Fixture: /tmp/wasm_std_read_probe.txt
+// contains "hello world" (rebuilt externally).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(path: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_read(h: u64, buf: ptr, cap: i64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PATH = utf8:"/tmp/wasm_std_read_probe.txt"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    out = alloc 8
+    buf = alloc 128
+    r = call @sa_std_fs_open_read(&PATH, 28, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load out+0 as u64
+    gt = sgt h, 0
+    c = call @chk(gt, 1)
+    cnt = add cnt, c
+    store out+0, 777 as u64
+    r = call @sa_std_read(h, buf, 5, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load out+0 as u64
+    c = call @chk(n, 5)
+    cnt = add cnt, c
+    b = load buf+0 as u8
+    c = call @chk(b, 104)
+    cnt = add cnt, c
+    b = load buf+4 as u8
+    c = call @chk(b, 111)
+    cnt = add cnt, c
+    r = call @sa_std_read(h, buf, 100, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load out+0 as u64
+    c = call @chk(n, 6)
+    cnt = add cnt, c
+    b = load buf+0 as u8
+    c = call @chk(b, 32)
+    cnt = add cnt, c
+    r = call @sa_std_read(h, buf, 10, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load out+0 as u64
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    r = call @sa_std_read(h, nullp, 5, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_read(h, buf, 0, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_read(h, buf, neg1, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store out+0, 777 as u64
+    r = call @sa_std_read(999999, buf, 5, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    n = load out+0 as u64
+    c = call @chk(n, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_file_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_open_read(&PATH, 28, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load out+0 as u64
+    store out+0, 777 as u64
+    r = call @sa_std_read(h, nullp, 5, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load out+0 as u64
+    c = call @chk(n, 5)
+    cnt = add cnt, c
+    r = call @sa_std_read(h, buf, 100, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n = load out+0 as u64
+    c = call @chk(n, 6)
+    cnt = add cnt, c
+    b = load buf+0 as u8
+    c = call @chk(b, 32)
+    cnt = add cnt, c
+    r = call @sa_fs_file_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !out
+    !buf
+    done = eq cnt, 24
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

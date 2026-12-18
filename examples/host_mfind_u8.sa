@@ -1,0 +1,77 @@
+// host probe + memfind byte search (unit 87a): bun
+// probe always 0; find returns index or hay length,
+// empty needle 0, null hay ptr returns raw hlen.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_host_is_bun() -> i64
+@extern sa_mfind_u8(hay: ptr, hlen: i64, ndl: ptr, nlen: i64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const HAY = utf8:"hello world hello"
+@const WORLD = utf8:"world"
+@const HELLO = utf8:"hello"
+@const XYZ = utf8:"xyz"
+@const LO = utf8:"lo"
+@const LLO = utf8:"llo"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg2 = sub 0, 2
+    neg3 = sub 0, 3
+    nullp = 0 as ptr
+    r = call @sa_host_is_bun()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mfind_u8(&HAY, 17, &WORLD, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_mfind_u8(&HAY, 17, &HELLO, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mfind_u8(&HAY, 17, &XYZ, 3)
+    c = call @chk(r, 17)
+    cnt = add cnt, c
+    r = call @sa_mfind_u8(&HAY, 17, &XYZ, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mfind_u8(&HAY, 17, &HAY, 18)
+    c = call @chk(r, 17)
+    cnt = add cnt, c
+    r = call @sa_mfind_u8(&HAY, 17, nullp, 3)
+    c = call @chk(r, 17)
+    cnt = add cnt, c
+    r = call @sa_mfind_u8(nullp, 5, &LO, 2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    r = call @sa_mfind_u8(nullp, 0, &LO, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mfind_u8(&HAY, neg3, &LO, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mfind_u8(&HAY, 17, &LO, neg2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mfind_u8(&HAY, 5, &LO, 2)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_mfind_u8(&HAY, 5, &LLO, 3)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    done = eq cnt, 13
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

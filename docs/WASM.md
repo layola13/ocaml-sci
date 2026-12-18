@@ -1226,3 +1226,130 @@ ok。缺口 42→34，普查
 1942/1942，test_wasm
 76/76。详见
 RESULT-WASM-UNIT83.md。
+
+单元 84 rsa+x509+unicode
+八合（rsa generate/
+jwk_to_spki/oaep/spki_to_
+jwk + x509 public_key/
+spki/validity + unicode_
+normalize）清。全入 pure
+宿主，cert parts 泛化。
+jwk 无填充 base64url、
+'=' 无效；oaep 手工
+MGF1-SHA256，解析后失败
+全回 4；generate even
+1024..4096 node keygen
+SPKI+PKCS#8；public_key
+algo 1/2/3/4 先存后 cap
+回 9；validity UTCTime
+yy 枢轴、ss60 可；
+normalize len≤0 回 0 先
+于 form 校验，严格
+UTF-8，Panic 1402 镜像
+rc250（node Unicode 版本
+分叉披露）。rsa_jwk_spki
+38 + rsa_oaep_generate 44
++ x509_spki_public 35 +
+x509_validity_unicode 40
+检查双路 ok。缺口
+34→26，普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT84.md。
+
+单元 85 pty 八合
+（spawn/read/write/poll/
+resize/pid/kill/try_wait，
+留 pts_number）清。
+全入 ext 宿主，真 pty
+在桥接 worker 的
+python3 helper（openpty
++fork/setsid/TIOCSCTTY/
+execvpe；无 python3
+spawn 回 6 披露）；
+句柄 1 起不复用，
+winsize/close 改接真表。
+spawn out 先清零后验
+file/argv 条目，exec
+失败子进程 127；
+read EIO/EINTR→0/n=0，
+write 部分计数存后
+回 6；poll events
+1 可读/2 hangup；
+try_wait 信号 128+sig、
+已 reap→6。阻塞桥接
+rpc 上限 120s 披露。
+pty_spawn_pid 29 +
+pty_read_write 30+循环 +
+pty_poll_resize 24 +
+pty_kill_try_wait 22
+检查双路 ok。缺口
+26→18，普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT85.md。
+单元 86 bcrypt+fs+if
+八合（bcrypt hash/
+verify、fs chroot/
+fchown/lchown、if
+nametoindex/ifaddrs_json、
+monotonic_ns）清。
+bcrypt 入 pure，
+EksBlowfish 全移植
+interp Bcrypt（$2x$
+符号扩展、pw NUL 截断、
+不可处理 hash 回 0
+match 0）；fs 三名入
+ext，lchown 镜像 interp
+共享 chown 臂跟随
+symlink，chroot 经
+python3 子进程尝试
+（回码镜像、宿主根不
+变分叉披露）；if 两名
+与 monotonic_ns 为
+interp C stub 名，宿主
+SA 形投影（ifindex 读
+sysfs、ifaddrs fmt 句柄
+JSON 同 C schema、
+CLOCK_MONOTONIC ns）。
+bcrypt 62 + chroot/
+fchown 19 + lchown 14
+检查双路 ok，
+nametoindex 6 +
+ifaddrs/monotonic 10
+检查 wasm ok。缺口
+18→10，普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT86.md。
+
+单元 87（十合清零）：
+host_is_bun、mfind_u8/
+u32、pty_pts_number、
+std_read、std_url_parse、
+task_monitor、
+task_net_wait、
+test_debug_i64、
+test_fallible_i32_value
+十名清，宿主缺口
+10→0（审计 1347/1347）。
+host_is_bun/test 两名入
+core（bun 恒 0、debug
+sink 最新 16 条故障吞、
+fallible [0,原值]）；
+mfind 两名与 url_parse
+入 pure（memfind 未找到
+回 hay 长/cnt、null hay
+回原参；url 全移植
+interp userinfo/括号/
+端口/copy_out 截断序）；
+pty_pts/std_read/task
+两名入 ext（pts 为 C
+stub 投影坏 fd -9 有效
+fd -25；std_read out 先
+清零、null buf 读后丢
+弃回 0；monitor 给 cap1
+chan 预载 (handle,0)、
+net_wait interest 校验
+回 1/2）。探针双路 ok
+（pts wasm ok）。普查
+1942/1942，test_wasm
+76/76。详见
+RESULT-WASM-UNIT87.md。

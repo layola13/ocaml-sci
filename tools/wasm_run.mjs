@@ -6,7 +6,25 @@
 // status when non-zero, else the payload (interp/asm convention).
 // Usage: node tools/wasm_run.mjs prog.wasm [exportName]
 import { readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, enableCompileCache } from "node:module";
+// Unit 88b startup: completeness rounds grew the lazy host files
+// (pure 309KB / net 276KB / ext 199KB; first import 11-12ms each).
+// V8 compile cache turns repeat parses into cache hits (~4-8ms
+// measured on pure/ext programs). Enabled before any lazy require;
+// this file's own parse is already paid. Cache dir under tmpdir
+// (WASM_COMPILE_CACHE_DIR overrides, WASM_COMPILE_CACHE=0 opts
+// out; NODE_COMPILE_CACHE already set also wins). Failures are
+// swallowed: cache is an optimization, never a requirement.
+if (process.env.WASM_COMPILE_CACHE !== "0" &&
+    !process.env.NODE_COMPILE_CACHE &&
+    typeof enableCompileCache === "function") {
+  try {
+    const os = createRequire(import.meta.url)("node:os");
+    const dir = process.env.WASM_COMPILE_CACHE_DIR ||
+      `${os.tmpdir()}/ocaml-sci-wasm-ccache`;
+    enableCompileCache(dir);
+  } catch { /* no cache, plain parse */ }
+}
 // Unit 18 startup: net host (4754 lines, ~13ms parse), zlib and os
 // load lazily on first use; a hello-class program pays none of it.
 // require(esm) loads the .mjs net host synchronously at first net
@@ -134,6 +152,7 @@ const hostMalloc = (n) => {
 };
 const modstate = new Map();
 const tlCells = new Map(); // unit 71d thread_local cells
+const tdScalars = []; // unit 87e test debug scalars
 const numChecked = (r) => { // unit 83d checked i64 arithmetic
   if (r > 9223372036854775807n || r < -9223372036854775808n) {
     FS().writeSync(2, "PANIC: code=9001 arithmetic overflow\n");
@@ -274,6 +293,21 @@ const envTarget = {
     // mirroring bin/main.ml Panic_exn handling. _at file/line/
     // col args ignored, as in interp. code truncated to OCaml
     // int (63-bit) for both print and exit computation.
+    // unit 87a: interp host probe, always 0 (not bun)
+    sa_host_is_bun: () => 0n,
+    // unit 87e: test debug scalar sink (interp keeps
+    // newest 16 (name, value), faults swallowed, void)
+    // + fallible value constructor (status 0, payload
+    // the raw i64 arg).
+    sa_test_debug_i64(name, nlen, v) {
+      try {
+        const n = Number(BigInt.asIntN(63, BigInt(nlen)));
+        const s = n <= 0 ? "" : memStr(name, BigInt(n));
+        tdScalars.unshift([s, BigInt(v)]);
+        if (tdScalars.length > 16) tdScalars.length = 16;
+      } catch {}
+    },
+    sa_test_fallible_i32_value(v) { return [0n, BigInt(v)]; },
     sa_assert_eq_i64(actual, expected, code) {
       if (BigInt(actual) === BigInt(expected)) return;
       const c = BigInt.asIntN(63, BigInt(code));
@@ -867,7 +901,7 @@ const loadNet = () => {
 const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_mysql_|sa_pg_|sa_std_(?!compress_|multipart_|process_))/;
 // Pure names (unit 29): http2 pure + quic/http3 missing-library
 // surface; http2 client_request stays net (real h2c connection).
-const PURE_NAME = /^(sa_b64dec|sa_hexdec|sa_base64url_|sa_esc_html$|sa_pem_decode$|sa_x509_subject|sa_x509_(spki|public_key|validity)$|sa_unicode_normalize$|sa_rsa_pkcs1_|sa_rsa_(jwk_to_spki|spki_to_jwk|oaep_sha256_decrypt|generate_keypair)$|sa_hmac_sha256|sa_hmac_sha1|sa_sha1$|sa_sha256$|sa_sha384$|sa_sha512$|sa_md5$|sa_hmac_sha512$|sa_hkdf_sha256$|sa_pbkdf2_hmac_sha256$|sa_aes_gcm_|sa_ecdsa_p256_|sa_ecdsa_signature_|sa_ed25519_(public_|sign$|verify$|seed_from_pkcs8$)|sa_crypto_(random_bytes|timing_safe_equal)$|sa_string_index_|sa_string_last_|sa_string_starts_with$|sa_string_ends_with$|sa_string_code_point_at$|sa_str_trim_|sa_str_utf8_|sa_str_is_ascii$|sa_parse_float$|sa_str_eq_ignore_ascii_case$|sa_bytes_buffer_|sa_ts_|sa_cookie_|sa_toml_|sa_yaml_|sa_regex_|sa_std_(quic_|http3_|http2_(?!client_request)|ws_(accept_key|frame_|unmask|client_(supported|status_json|buffer_))|tui_))/;
+const PURE_NAME = /^(sa_std_url_parse$|sa_mfind_(u8|u32)$|sa_bcrypt_(hash|verify)$|sa_b64dec|sa_hexdec|sa_base64url_|sa_esc_html$|sa_pem_decode$|sa_x509_subject|sa_x509_(spki|public_key|validity)$|sa_unicode_normalize$|sa_rsa_pkcs1_|sa_rsa_(jwk_to_spki|spki_to_jwk|oaep_sha256_decrypt|generate_keypair)$|sa_hmac_sha256|sa_hmac_sha1|sa_sha1$|sa_sha256$|sa_sha384$|sa_sha512$|sa_md5$|sa_hmac_sha512$|sa_hkdf_sha256$|sa_pbkdf2_hmac_sha256$|sa_aes_gcm_|sa_ecdsa_p256_|sa_ecdsa_signature_|sa_ed25519_(public_|sign$|verify$|seed_from_pkcs8$)|sa_crypto_(random_bytes|timing_safe_equal)$|sa_string_index_|sa_string_last_|sa_string_starts_with$|sa_string_ends_with$|sa_string_code_point_at$|sa_str_trim_|sa_str_utf8_|sa_str_is_ascii$|sa_parse_float$|sa_str_eq_ignore_ascii_case$|sa_bytes_buffer_|sa_ts_|sa_cookie_|sa_toml_|sa_yaml_|sa_regex_|sa_std_(quic_|http3_|http2_(?!client_request)|ws_(accept_key|frame_|unmask|client_(supported|status_json|buffer_))|tui_))/;
 const env = new Proxy(envTarget, {
   get(target, name) {
     if (name in target) return target[name];

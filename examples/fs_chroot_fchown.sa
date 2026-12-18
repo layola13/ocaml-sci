@@ -1,0 +1,108 @@
+// fs_chroot + fs_fchown (unit 86b); interp
+// Unix.chroot / Unix.fchown (absent handle -> 2,
+// -1 for absent uid/gid). Host chroot attempted in
+// a python3 child: return codes mirror, host root
+// unchanged (interp chroots itself; subdir chroot
+// last for that reason). Runs as root. Tree
+// prebuilt externally: /tmp/wasm_fs_chroot_probe/
+// {file.txt,subdir/} rebuilt before each run.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_chroot(path: ptr, len: u64) -> i32
+@extern sa_fs_fchown(h: u64, uid: i64, gid: i64, has_uid: i64, has_gid: i64) -> i32
+@extern sa_std_fs_open_write(path: ptr, len: u64, trunc: u64, out: ptr) -> u64
+@extern sa_fs_file_close(h: u64) -> u64
+@extern sa_fs_metadata(path: ptr, plen: u64) -> i64!
+@extern sa_fs_metadata_uid(h: u64) -> u64
+@extern sa_fs_metadata_free(h: u64) -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const FILE = utf8:"/tmp/wasm_fs_chroot_probe/file.txt"
+@const SUB = utf8:"/tmp/wasm_fs_chroot_probe/subdir"
+@const NOPE = utf8:"/tmp/wasm_fs_chroot_probe/nope"
+@const ROOT = utf8:"/"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    out = alloc 8
+    store out+0, 0 as u64
+    st = call @sa_std_fs_open_write(&FILE, 34, 0, out)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    h = load out+0 as u64
+    gt = sgt h, 0
+    c = call @chk(gt, 1)
+    cnt = add cnt, c
+    r = call @sa_fs_fchown(h, 0, 0, 1, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_fchown(h, 0, 0, 0, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_fchown(h, 12345, 0, 1, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 34)
+    mh = ? md
+    r = call @sa_fs_metadata_uid(mh)
+    c = call @chk(r, 12345)
+    cnt = add cnt, c
+    r = call @sa_fs_metadata_free(mh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_fchown(h, 0, 0, 1, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_fchown(424242, 0, 0, 1, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_fs_fchown(0, 0, 0, 1, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_fs_fchown(neg1, 0, 0, 1, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_fs_file_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_fchown(h, 0, 0, 1, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_fs_chroot(&NOPE, 30)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_chroot(&FILE, 34)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_chroot(&FILE, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_chroot(nullp, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_chroot(&ROOT, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_chroot(&SUB, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !out
+    done = eq cnt, 19
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

@@ -1,0 +1,139 @@
+// pty spawn+pid (unit 85a): real pty via bridge python3
+// helper; out null -> 1, out zeroed then bad file/argv -> 1,
+// argv entry null/negative len -> 1; pid out i32 zeroed,
+// absent -> 2; winsize/close ride the same table.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_pty_spawn(file: ptr, file_len: u64, argv: ptr, argv_len: u64, cols: u64, rows: u64, out: ptr) -> i32
+@extern sa_pty_pid(h: u64, out: ptr) -> i32
+@extern sa_pty_winsize(h: u64, cols: ptr, rows: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const TRUE_P = utf8:"/bin/true"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    out = alloc 64
+    seg = alloc 32
+    nullp = 0 as ptr
+    store seg+0, &TRUE_P as ptr
+    store seg+8, 9 as u64
+    store out+0, 777 as u64
+    r = call @sa_pty_spawn(&TRUE_P, 9, seg, 1, 80, 24, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load out+0 as u64
+    c = call @chk(h, 1)
+    cnt = add cnt, c
+    store out+0, 555 as i32
+    r = call @sa_pty_pid(h, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    pid = load out+0 as i32
+    gt = sgt pid, 0
+    c = call @chk(gt, 1)
+    cnt = add cnt, c
+    store out+0, 111 as u16
+    store out+2, 222 as u16
+    rptr = ptr_add out, 2
+    r = call @sa_pty_winsize(h, out, rptr)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    cols = load out+0 as u16
+    c = call @chk(cols, 80)
+    cnt = add cnt, c
+    rows = load out+2 as u16
+    c = call @chk(rows, 24)
+    cnt = add cnt, c
+    r = call @sa_pty_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pty_close(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pty_pid(h, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = load out+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_pty_spawn(&TRUE_P, 9, seg, 1, 80, 24, nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    store out+0, 777 as u64
+    r = call @sa_pty_spawn(nullp, 9, seg, 1, 80, 24, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load out+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_pty_spawn(&TRUE_P, 0, seg, 1, 80, 24, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pty_spawn(&TRUE_P, neg1, seg, 1, 80, 24, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pty_spawn(&TRUE_P, 9, nullp, 1, 80, 24, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pty_spawn(&TRUE_P, 9, seg, 0, 80, 24, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    store seg+0, nullp as ptr
+    r = call @sa_pty_spawn(&TRUE_P, 9, seg, 1, 80, 24, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    store seg+0, &TRUE_P as ptr
+    store seg+8, neg1 as u64
+    r = call @sa_pty_spawn(&TRUE_P, 9, seg, 1, 80, 24, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    store seg+8, 9 as u64
+    store out+0, 555 as i32
+    r = call @sa_pty_pid(999, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = load out+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_pty_pid(1, nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    store out+0, 777 as u64
+    r = call @sa_pty_spawn(&TRUE_P, 9, seg, 1, 65561, 65560, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load out+0 as u64
+    c = call @chk(h, 2)
+    cnt = add cnt, c
+    r = call @sa_pty_winsize(h, out, rptr)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    cols = load out+0 as u16
+    c = call @chk(cols, 25)
+    cnt = add cnt, c
+    rows = load out+2 as u16
+    c = call @chk(rows, 24)
+    cnt = add cnt, c
+    r = call @sa_pty_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 29
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

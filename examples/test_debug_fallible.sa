@@ -1,0 +1,75 @@
+// test debug + fallible value (unit 87e): debug
+// sink swallows faults (null name, empty name,
+// many entries), fallible wraps value status 0.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_test_debug_i64(name: ptr, nlen: i64, v: i64) -> void
+@extern sa_test_fallible_i32_value(v: i64) -> i32!
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const NAME = utf8:"answer"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg7 = sub 0, 7
+    nullp = 0 as ptr
+    call @sa_test_debug_i64(&NAME, 6, 42)
+    call @sa_test_debug_i64(nullp, 5, 1)
+    call @sa_test_debug_i64(&NAME, 0, 2)
+    call @sa_test_debug_i64(nullp, 0, 3)
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    lt = slt i, 20
+    br lt -> L_BODY, L_DONE
+L_BODY:
+    !lt
+    call @sa_test_debug_i64(&NAME, 6, i)
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_DONE:
+    !lt
+    !i
+    r = call @sa_test_fallible_i32_value(42)
+    st = load r+0 as i64
+    v = load r+8 as i64
+    !r
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    r = call @sa_test_fallible_i32_value(neg7)
+    st = load r+0 as i64
+    v = load r+8 as i64
+    !r
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    c = call @chk(v, neg7)
+    cnt = add cnt, c
+    r = call @sa_test_fallible_i32_value(0)
+    st = load r+0 as i64
+    v = load r+8 as i64
+    !r
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    done = eq cnt, 6
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

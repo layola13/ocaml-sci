@@ -1,0 +1,66 @@
+// if_nametoindex (unit 86c, wasm only): interp C
+// stub name, direct SA call is unknown extern in
+// interp (verified); host projection (ptr,len) ->
+// ifindex via /sys/class/net/<name>/ifindex, 0 = no
+// such interface, NUL truncates like the C string
+// the stub receives, '/' names -> 0 like libc.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_if_nametoindex(name: ptr, len: u64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const LO = utf8:"lo"
+@const HOST0 = utf8:"host0"
+@const NOSUCH = utf8:"nosuchif0"
+@const SLASH = utf8:"lo/../lo"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    namebuf = alloc 8
+    r = call @sa_if_nametoindex(&LO, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_if_nametoindex(&HOST0, 5)
+    gt = sgt r, 0
+    c = call @chk(gt, 1)
+    cnt = add cnt, c
+    r = call @sa_if_nametoindex(&NOSUCH, 9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_if_nametoindex(&LO, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_if_nametoindex(&SLASH, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store namebuf+0, 108 as u8
+    n1 = ptr_add namebuf, 1
+    store n1+0, 111 as u8
+    n2 = ptr_add namebuf, 2
+    store n2+0, 0 as u8
+    n3 = ptr_add namebuf, 3
+    store n3+0, 120 as u8
+    r = call @sa_if_nametoindex(namebuf, 4)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !n1
+    !n2
+    !n3
+    !namebuf
+    done = eq cnt, 6
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

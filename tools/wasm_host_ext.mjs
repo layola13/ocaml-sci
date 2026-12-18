@@ -967,6 +967,32 @@ export function makeExtEnv(H) {
     sa_task_live_count(outp) { storeU64(outp, 0n); return 0n; },
     sa_task_deadlock_guard_arm: () => 0n,
     sa_task_trap_info: () => 2n,
+    // unit 87d: monitor mirror: done task -> fresh chan
+    // (cap 1) preloaded (handle, 0), status 0; absent
+    // -> out zeroed, 2. Null out crashes (mem_store).
+    // net_wait mirror: out_ready u32 zeroed first (null
+    // crashes), interest 0 or bits outside 1|2|4 -> 1,
+    // else 2 (no net task ever ready in interp model).
+    sa_task_monitor(h, out) {
+      if (out === 0n) throw new Error("store to non-pointer");
+      const id = Number(BigInt.asIntN(63, BigInt(h)));
+      if (tasksDone.has(id)) {
+        const ch = allocHandle();
+        chans.set(ch, { q: [[BigInt(id), 0n]], cap: 1,
+                        closed: false });
+        storeU64(out, BigInt(ch));
+        return 0n;
+      }
+      storeU64(out, 0n);
+      return 2n;
+    },
+    sa_task_net_wait(_h, interest, _timeout, outReady) {
+      if (outReady === 0n) throw new Error("store to non-pointer");
+      storeU32(outReady, 0);
+      const i = BigInt.asIntN(63, BigInt(interest));
+      if (i === 0n || (i & ~7n) !== 0n) return 1n;
+      return 2n;
+    },
     sa_task_yield: () => 0n,
     sa_task_sleep_ms(ms) {
       if (BigInt.asUintN(64, ms) > 18446744073709n) return 1n;
@@ -1607,6 +1633,24 @@ export function makeExtEnv(H) {
             return 0n;
           } catch { return 6n; }
         },
+        // unit 87c: std read mirror: out u64 zeroed first
+        // (null out crashes like interp mem_store), absent
+        // handle -> 2, cap <= 0 reads nothing -> 0, read
+        // errors fs_err_code; null buf reads and drops
+        // the data (interp mem_copy_in null is a no-op),
+        // status 0 with out = n, position advanced.
+        sa_std_read(h, buf, cap, outN) {
+          if (outN === 0n) throw new Error("store to non-pointer");
+          storeU64(outN, 0n);
+          const f = getFile(h); if (!f) return 2n;
+          try {
+            const c = Number(BigInt.asIntN(63, BigInt(cap)));
+            const n = readInto(f, buf === 0n && c > 0
+              ? hostMalloc(c) : buf, c);
+            storeU64(outN, BigInt(n));
+            return 0n;
+          } catch (e) { return errCode(e); }
+        },
         sa_std_fs_file_read_at(h, buf, cap, offset, outN) {
           const f = getFile(h); if (!f) return 2n;
           try {
@@ -2056,6 +2100,201 @@ export function makeExtEnv(H) {
             },
           };
         })(),
+        // unit 86b: sa_fs_chroot + sa_fs_fchown; interp
+        // Unix.chroot / Unix.fchown (absent handle -> 2,
+        // -1 for absent uid/gid flags, fs_err_code map).
+        // Node has no chrootSync; chroot is attempted in
+        // a python3 ctypes child (mkfifo route) so the
+        // host process root never changes -- a successful
+        // chroot therefore does not affect later host fs
+        // ops, unlike interp which chroots itself
+        // (disclosed fork; return codes mirror). No
+        // python3 -> 6. fchownSync accepts -1.
+        ...(() => {
+          const pathArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? "" : memStr(ptr, len);
+          };
+          const errCode = (e) => { noteErrno(e); return ({
+            ENOENT: 3n, EACCES: 4n, EPERM: 4n, EINVAL: 1n,
+            EFAULT: 1n, EBADF: 2n, ENOMEM: 5n, EEXIST: 6n,
+          }[e?.code] ?? 6n); };
+          const errnoName = { 1: "EPERM", 2: "ENOENT",
+            9: "EBADF", 12: "ENOMEM", 13: "EACCES",
+            14: "EFAULT", 17: "EEXIST", 20: "ENOTDIR",
+            22: "EINVAL", 36: "ENAMETOOLONG", 40: "ELOOP" };
+          const errnoCode = (e) => {
+            if (errnoName[e]) noteErrno({ code: errnoName[e] });
+            return ({ 2: 3n, 13: 4n, 1: 4n, 22: 1n, 14: 1n,
+              9: 2n, 12: 5n, 17: 6n }[e] ?? 6n);
+          };
+          return {
+            sa_fs_chroot(ptr, len) {
+              try {
+                const path = pathArg(ptr, len);
+                const r = CP().spawnSync("python3", ["-c",
+                  "import ctypes,sys;" +
+                  "libc=ctypes.CDLL(None,use_errno=True);" +
+                  "rc=libc.chroot(sys.argv[1].encode());" +
+                  "sys.exit(0 if rc==0 else ctypes.get_errno())",
+                  path], { encoding: "utf8" });
+                if (r.error || r.status === null) return 6n;
+                return r.status === 0 ? 0n : errnoCode(r.status);
+              } catch (e) {
+                return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+              }
+            },
+            sa_fs_fchown(h, uid, gid, hasUid, hasGid) {
+              const f = fsFiles.get(
+                Number(BigInt.asIntN(63, BigInt(h))));
+              if (!f) return 2n;
+              try {
+                FS().fchownSync(f.fd,
+                  BigInt(hasUid) !== 0n
+                    ? Number(BigInt.asIntN(63, BigInt(uid))) : -1,
+                  BigInt(hasGid) !== 0n
+                    ? Number(BigInt.asIntN(63, BigInt(gid))) : -1);
+                return 0n;
+              } catch (e) { return errCode(e); }
+            },
+          };
+        })(),
+        // unit 86c: sa_fs_lchown + sa_if_nametoindex.
+        // lchown shares interp's chown arm (Unix.chown,
+        // follows symlinks -- the link itself is never
+        // chowned; mirrored, not lchownSync).
+        // nametoindex is an interp C stub name (not a
+        // dispatch arm; direct SA call is unknown extern
+        // in interp): SA-shaped projection
+        // (ptr,len) -> ifindex, 0 = no such interface,
+        // name truncated at first NUL like the C string
+        // the stub receives; host reads
+        // /sys/class/net/<name>/ifindex, names with '/'
+        // rejected to 0 like libc. len<=0 -> 0; bad ptr
+        // throws (bytes_of_ptr crash mirror).
+        ...(() => {
+          const pathArg = (ptr, len) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            return n <= 0 ? "" : memStr(ptr, len);
+          };
+          const errCode = (e) => { noteErrno(e); return ({
+            ENOENT: 3n, EACCES: 4n, EPERM: 4n, EINVAL: 1n,
+            EFAULT: 1n, EBADF: 2n, ENOMEM: 5n, EEXIST: 6n,
+          }[e?.code] ?? 6n); };
+          return {
+            sa_fs_lchown(ptr, len, uid, gid, hasUid, hasGid) {
+              try {
+                FS().chownSync(pathArg(ptr, len),
+                  BigInt(hasUid) !== 0n
+                    ? Number(BigInt.asIntN(63, BigInt(uid))) : -1,
+                  BigInt(hasGid) !== 0n
+                    ? Number(BigInt.asIntN(63, BigInt(gid))) : -1);
+                return 0n;
+              } catch (e) {
+                return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+              }
+            },
+            sa_if_nametoindex(ptr, len) {
+              const n = Number(BigInt.asIntN(63, BigInt(len)));
+              if (n <= 0) return 0n;
+              const raw = memBytes(ptr, BigInt(n));
+              const nul = raw.indexOf(0);
+              const name = (nul < 0 ? raw : raw.subarray(0, nul))
+                .toString("utf8");
+              if (!name || name.includes("/")) return 0n;
+              try {
+                const text = FS().readFileSync(
+                  `/sys/class/net/${name}/ifindex`, "utf8");
+                const idx = parseInt(text, 10);
+                return Number.isInteger(idx) && idx > 0
+                  ? BigInt(idx) : 0n;
+              } catch { return 0n; }
+            },
+          };
+        })(),
+        // unit 86d: sa_ifaddrs_json + sa_monotonic_ns.
+        // Both interp C stub names (not dispatch arms;
+        // direct SA call is unknown extern in interp).
+        // ifaddrs projection mirrors the dispatch
+        // caller shape (out_handle) -> status: null -> 1,
+        // out u64 zeroed, fmt handle stored, failure
+        // -> 6; JSON schema matches the C getifaddrs
+        // snapshot ({name,family,address,netmask,
+        // prefix_len,broadcast,scope_id}, family 2/10)
+        // via os.networkInterfaces (entry order and
+        // broadcast derivation host-defined, same route
+        // as the net host surface). monotonic_ns is
+        // CLOCK_MONOTONIC ns (process.hrtime).
+        ...(() => {
+          const parseIpv4 = (s) => {
+            const parts = String(s).split(".");
+            if (parts.length !== 4) return null;
+            const out = parts.map((p) => Number(p));
+            return out.every((v) => Number.isInteger(v) &&
+              v >= 0 && v <= 255) ? out : null;
+          };
+          return {
+            sa_ifaddrs_json(outHandle) {
+              if (BigInt(outHandle) === 0n) return 1n;
+              storeU64(outHandle, 0n);
+              try {
+                const items = [];
+                for (const [name, list] of Object.entries(
+                       OS().networkInterfaces())) {
+                  for (const a of list ?? []) {
+                    const v6 = a.family === "IPv6";
+                    let prefix = 0;
+                    if (!v6) {
+                      const mk = parseIpv4(a.netmask);
+                      if (mk) for (const b of mk)
+                        prefix += b.toString(2)
+                          .split("1").length - 1;
+                    } else {
+                      // expand :: and count mask bits
+                      const halves = String(a.netmask).split("::");
+                      const groups = [];
+                      const left = halves[0]
+                        ? halves[0].split(":") : [];
+                      const right = halves.length > 1 && halves[1]
+                        ? halves[1].split(":") : [];
+                      const fill = 8 - left.length - right.length;
+                      for (const g of left) groups.push(g);
+                      for (let i = 0; i < fill; i++)
+                        groups.push("0");
+                      for (const g of right) groups.push(g);
+                      for (const g of groups) {
+                        let v = parseInt(g, 16) || 0;
+                        while (v) { prefix += v & 1; v >>= 1; }
+                      }
+                    }
+                    let broadcast = null;
+                    if (!v6 && !a.internal && prefix < 31) {
+                      const ip = parseIpv4(a.address);
+                      const mk = parseIpv4(a.netmask);
+                      if (ip && mk)
+                        broadcast = [0, 1, 2, 3]
+                          .map((i) => ip[i] | (~mk[i] & 0xff))
+                          .join(".");
+                    }
+                    items.push({ name, family: v6 ? 10 : 2,
+                      address: a.address, netmask: a.netmask,
+                      prefix_len: prefix, broadcast,
+                      scope_id: v6 ? (a.scopeid ?? 0) : 0 });
+                  }
+                }
+                const json = JSON.stringify(items);
+                if (json === "") return 6n;
+                storeU64(outHandle, fmtHandle(json));
+                return 0n;
+              } catch { return 6n; }
+            },
+            sa_monotonic_ns() {
+              return process.hrtime.bigint();
+            },
+          };
+        })(),
         // unit 69c: sa_idmap_set family (+ new/free: the
         // whole idmap family was unregistered and set/get
         // are unusable without new). Interp: handle 0 -> 1,
@@ -2253,11 +2492,13 @@ export function makeExtEnv(H) {
             },
           };
         })(),
-        // unit 64a: sa_pty_winsize family. sa_pty_winsize mirrors
-        // interp dispatch: both outs validated before the handle
-        // (null -> 1), outs not zeroed; the host has no pty table
-        // yet (pty spawn family still missing), so every handle
-        // is absent -> 2, outs untouched. get/set are interp C
+        // unit 64a/85a: pty family. Handles start at 1 and are
+        // never reused (interp pty_next); the real pty lives in
+        // the bridge worker's python3 helper (unit 85, node has
+        // no pty API). sa_pty_winsize mirrors interp dispatch:
+        // both outs validated before the handle (null -> 1),
+        // outs not zeroed, absent handle -> 2 outs untouched.
+        // get/set are interp C
         // stub names (pty_stubs.c), not dispatch arms: a direct
         // call is unknown-extern in interp; the host mirrors the
         // stub fd semantics instead (packed cols|rows<<16, 0, or
@@ -2265,6 +2506,13 @@ export function makeExtEnv(H) {
         // tty size comes from process stdio columns/rows, set on
         // a std tty is a no-op success.
         ...(() => {
+          const ptys = new Map();  // h -> {wid, pid}
+          let ptyNext = 1;
+          const hid = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+          const ptyRpc = (sub) => {
+            try { return procRpc({ op: "pty", sub }); }
+            catch { return { status: 6 }; }
+          };
           const stdTty = (fd) => {
             const s = fd === 0 ? process.stdin
               : fd === 1 ? process.stdout
@@ -2277,9 +2525,163 @@ export function makeExtEnv(H) {
             return stdTty(fd) ? 0n : -25n;
           };
           return {
+            // unit 85a: spawn+pid. interp: out null -> 1 (out
+            // not touched), out zeroed, then file/argv null or
+            // len <= 0 -> 1; every argv entry validated before
+            // opening anything (null ptr / negative len -> 1,
+            // unreadable entry table -> 1); cols/rows masked
+            // u16; openpty/fork failure -> 6; exec failure is
+            // child exit 127 with spawn still 0. pid: out null
+            // -> 1, out i32 zeroed, absent -> 2, else child pid
+            // (value process-defined, shape-equal).
+            sa_pty_spawn(file, fileLen, argv, argvLen, cols, rows, out) {
+              if (out === 0n) return 1n;
+              storeU64(out, 0n);
+              const fl = BigInt.asIntN(63, BigInt(fileLen));
+              const al = BigInt.asIntN(63, BigInt(argvLen));
+              if (file === 0n || fl <= 0n || argv === 0n || al <= 0n)
+                return 1n;
+              const entries = [];
+              try {
+                for (let i = 0n; i < al; i++) {
+                  const sp = loadU64(argv + i * 16n);
+                  const sl = BigInt.asIntN(63,
+                    loadU64(argv + i * 16n + 8n));
+                  if (sp === 0n || sl < 0n) return 1n;
+                  entries.push([sp, sl]);
+                }
+              } catch { return 1n; }
+              let fileB, argvB;
+              try {
+                fileB = memBytes(file, fl);
+                argvB = entries.map(([sp, sl]) => memBytes(sp, sl));
+              } catch { return 6n; }
+              const r = ptyRpc({ op: "spawn",
+                file: fileB.toString("base64"),
+                argv: argvB.map((b) => b.toString("base64")),
+                cols: Number(BigInt(cols) & 0xFFFFn),
+                rows: Number(BigInt(rows) & 0xFFFFn) });
+              if (!r || r.status !== 0) return 6n;
+              const h = ptyNext++;
+              ptys.set(h, { wid: r.id, pid: r.pid });
+              storeU64(out, BigInt(h));
+              return 0n;
+            },
+            sa_pty_pid(h, out) {
+              if (out === 0n) return 1n;
+              storeU32(out, 0);
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              storeU32(out, p.pid);
+              return 0n;
+            },
+            // unit 85b: read+write. interp: out null -> 1, out
+            // u64 zeroed, buf null -> 1, absent -> 2; read
+            // cap <= 0 -> 0 (n stays 0), single read capped
+            // 65536, EIO/EINTR -> 0 with n=0, other io -> 6;
+            // write len < 0 -> 6, len 0 -> 0, loop until all
+            // written, partial count stored even on failure
+            // -> 6. Blocking like interp; bridge rpc cap
+            // 120s where interp blocks forever (disclosed).
+            sa_pty_read(h, buf, cap, out) {
+              if (out === 0n) return 1n;
+              storeU64(out, 0n);
+              if (buf === 0n) return 1n;
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const capI = BigInt.asIntN(63, BigInt(cap));
+              if (capI <= 0n) return 0n;
+              const r = ptyRpc({ op: "read", id: p.wid,
+                                 cap: Number(capI) });
+              if (!r || r.status !== 0) return 6n;
+              const data = Buffer.from(r.data || "", "base64");
+              if (data.length)
+                new Uint8Array(memory.buffer).set(data, Number(buf));
+              storeU64(out, BigInt(data.length));
+              return 0n;
+            },
+            sa_pty_write(h, buf, len, out) {
+              if (out === 0n) return 1n;
+              storeU64(out, 0n);
+              if (buf === 0n) return 1n;
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const lenI = BigInt.asIntN(63, BigInt(len));
+              if (lenI < 0n) return 6n;
+              if (lenI === 0n) return 0n;
+              let data;
+              try { data = memBytes(buf, lenI); }
+              catch { return 6n; }
+              const r = ptyRpc({ op: "write", id: p.wid,
+                                 data: data.toString("base64") });
+              if (!r || r.n === undefined) return 6n;
+              storeU64(out, BigInt(r.n));
+              return r.status === 0 ? 0n : 6n;
+            },
+            // unit 85c: poll+resize. interp poll: out null
+            // -> 1, out u32 zeroed, absent -> 2, timeout i32
+            // sign-extended (negative blocks, bridge rpc cap
+            // 120s disclosed), events 1 readable / 2 hup|err,
+            // EINTR -> 0 zero events, other io -> 6. resize:
+            // absent -> 2, cols/rows u16 masked, ioctl fail
+            // -> 6.
+            sa_pty_poll(h, timeoutMs, out) {
+              if (out === 0n) return 1n;
+              storeU32(out, 0);
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const t = Number(BigInt.asIntN(32, BigInt(timeoutMs)));
+              const r = ptyRpc({ op: "poll", id: p.wid,
+                                 timeout_ms: t });
+              if (!r || r.status !== 0) return 6n;
+              storeU32(out, r.events);
+              return 0n;
+            },
+            sa_pty_resize(h, cols, rows) {
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const r = ptyRpc({ op: "resize", id: p.wid,
+                cols: Number(BigInt(cols) & 0xFFFFn),
+                rows: Number(BigInt(rows) & 0xFFFFn) });
+              return r && r.status === 0 ? 0n : 6n;
+            },
+            // unit 85d: kill+try_wait. interp kill: absent
+            // -> 2, sig u32 masked, kill failure -> 6.
+            // try_wait: either out null -> 1, done u32 / code
+            // i32 zeroed, absent -> 2, running -> 0 done=0,
+            // exited code, signaled 128+sig, stopped raw
+            // status, waitpid error (already reaped) -> 6.
+            sa_pty_kill(h, sig) {
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const r = ptyRpc({ op: "kill", id: p.wid,
+                sig: Number(BigInt(sig) & 0xFFFFFFFFn) });
+              return r && r.status === 0 ? 0n : 6n;
+            },
+            sa_pty_try_wait(h, doneOut, codeOut) {
+              if (doneOut === 0n || codeOut === 0n) return 1n;
+              storeU32(doneOut, 0);
+              storeU32(codeOut, 0);
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const r = ptyRpc({ op: "try_wait", id: p.wid });
+              if (!r || r.status !== 0) return 6n;
+              if (r.done) {
+                storeU32(doneOut, 1);
+                storeU32(codeOut, r.code);
+              }
+              return 0n;
+            },
             sa_pty_winsize(h, colsOut, rowsOut) {
               if (colsOut === 0n || rowsOut === 0n) return 1n;
-              return 2n;
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const r = ptyRpc({ op: "winsize", id: p.wid });
+              if (!r || r.status !== 0) return 6n;
+              const dv = new DataView(memory.buffer);
+              dv.setUint16(Number(colsOut), r.cols & 0xFFFF, true);
+              dv.setUint16(Number(rowsOut), r.rows & 0xFFFF, true);
+              return 0n;
             },
             sa_pty_winsize_get(fd) {
               const n = Number(BigInt.asIntN(63, fd));
@@ -2308,14 +2710,27 @@ export function makeExtEnv(H) {
             sa_pty_ioctl_ptr_int(fd, request, arg) {
               return fdErr(Number(BigInt.asIntN(63, fd)));
             },
-            // unit 72d: sa_pty_close (1-name pick, pty family).
-            // interp dispatch: absent handle -> 2, present ->
-            // remove + close master -> 0. Host has no pty
-            // table yet (spawn family missing, cf. winsize
-            // above), so every handle is absent -> 2, same as
-            // interp without a spawned pty.
+            // unit 87b: pts number C stub (TIOCGPTN on a
+            // ptmx master -> number, else -errno), not a
+            // dispatch arm: direct call unknown-extern in
+            // interp. Host projection: bad fd -EBADF 9, any
+            // valid fd -ENOTTY 25 (node has no ioctl and a
+            // ptmx master fd is not identifiable host-side;
+            // bridge pty masters are not exposed as fds).
+            sa_pty_pts_number(fd) {
+              const e = fdErr(Number(BigInt.asIntN(63, fd)));
+              return e === -9n ? -9n : -25n;
+            },
+            // unit 72d/85a: sa_pty_close. interp dispatch:
+            // absent handle -> 2, present -> remove + close
+            // master -> 0 (close errors swallowed).
             sa_pty_close(h) {
-              return 2n;
+              const id = hid(h);
+              const p = ptys.get(id);
+              if (!p) return 2n;
+              ptys.delete(id);
+              ptyRpc({ op: "close", id: p.wid });
+              return 0n;
             },
           };
         })(),
