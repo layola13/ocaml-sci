@@ -94347,6 +94347,164 @@ L_N:
     return 1
 |}) 0 "ok\n";
 
+  (* Allocation registry cut 2: write/recv/out sentinel pins.
+     Registered destination smaller than cap/need returns the
+     arm sentinel before any byte moves (interpreter zero-grows
+     and succeeds: registered divergence, safe side); legit
+     exact-size arms unchanged.  UDP legit recv runs first so
+     fail-before cannot block on an empty queue. *)
+  run_case "core_alloc_registry_cut2" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PNULL = utf8:"/dev/null"
+@const HOST = utf8:"127.0.0.1"
+@const PING = utf8:"ping"
+@const ABC = utf8:"abc"
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_read(h: u64, buf: ptr, cap: u64) -> i32
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_crypto_random_bytes(out: ptr, len: u64) -> i32
+@extern sa_std_net_udp_bind(h: ptr, hlen: u64, port: u64, out: ptr) -> i32
+@extern sa_std_net_udp_connect(h: u64, hp: ptr, hlen: u64, port: u64) -> i32
+@extern sa_std_net_udp_send(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_udp_recv(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    small = alloc 8
+    big = alloc 256
+    r = call @sa_std_fs_open_read(&PNULL, 9, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot+0 as u64
+    r = call @sa_fs_file_read(fh, small, 64)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_file_read(fh, small, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !fh
+    r = call @sa_esc_html(&ABC, 100, &small)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 100, &big)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    tiny = alloc 1
+    r = call @sa_fmt_i64_into(12345, 10, tiny, 64, slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_fmt_i64_into(12345, 10, big, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_base64url_encode(&small, 30, &small, 64, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_base64url_encode(&small, 30, &big, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_crypto_random_bytes(small, 64)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_crypto_random_bytes(big, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_bind(&HOST, 9, 49401, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    uh = load slot+0 as u64
+    r = call @sa_std_net_udp_connect(uh, &HOST, 9, 49401)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv(uh, big, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv(uh, small, 64, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    !uh
+    !tiny
+    !big
+    !small
+    !slot
+    ok = eq cnt, 20
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
