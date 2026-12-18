@@ -21829,6 +21829,666 @@ L_BAD:
     return 1
 |}
 
+(* quic2: with-library loopback differential (raw stream echo +
+   http3 request/response); cert/key/port substituted by the
+   harness, handles shape-checked (registry bases) because the
+   interpreter registry persists across tests in-process *)
+let quic2_src cert key port =
+  let s = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const HOST = utf8:"127.0.0.1"
+@const SNI = utf8:"localhost"
+@const ALPN = utf8:"h3"
+@const CERT = utf8:"@@CERT@@"
+@const KEY = utf8:"@@KEY@@"
+@const PING = utf8:"ping-quic"
+@const PONG = utf8:"pong-quic"
+@const GET = utf8:"GET"
+@const PATH = utf8:"/hello"
+@const FPATH = utf8:":path"
+@const FMETH = utf8:":method"
+@const FNOPE = utf8:"x-nope"
+@const BODY = utf8:"hello-h3"
+@extern sa_std_quic_supported(&out: ptr) -> i32
+@extern sa_std_quic_endpoint_create(&out_handle: ptr) -> i32
+@extern sa_std_quic_endpoint_destroy(endpoint: u64) -> i32
+@extern sa_std_quic_client_connect(endpoint: u64, &host: ptr, host_len: u64, port: u32, &server_name: ptr, server_name_len: u64, &ca_file: ptr, ca_file_len: u64, &alpn: ptr, alpn_len: u64, &out_conn: ptr) -> i32
+@extern sa_std_quic_server_listen(endpoint: u64, port: u32, &cert_file: ptr, cert_file_len: u64, &key_file: ptr, key_file_len: u64) -> i32
+@extern sa_std_quic_server_poll(endpoint: u64, timeout_ms: u32) -> i32
+@extern sa_std_quic_server_accept(endpoint: u64, &out_conn: ptr) -> i32
+@extern sa_std_quic_conn_poll(conn: u64, timeout_ms: u32) -> i32
+@extern sa_std_quic_conn_handshake_completed(conn: u64, &out_done: ptr) -> i32
+@extern sa_std_quic_conn_close(conn: u64) -> i32
+@extern sa_std_quic_stream_open(conn: u64, &out_stream_id: ptr) -> i32
+@extern sa_std_quic_stream_write(conn: u64, stream_id: i64, &data: ptr, data_len: u64, fin: u32, &out_written: ptr) -> i32
+@extern sa_std_quic_stream_read(conn: u64, stream_id: i64, &out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32
+@extern sa_std_http3_session_create(&out_handle: ptr) -> i32
+@extern sa_std_http3_session_bind(session: u64, quic_conn: u64) -> i32
+@extern sa_std_http3_session_destroy(session: u64) -> i32
+@extern sa_std_http3_submit_request(session: u64, &method: ptr, method_len: u64, &authority: ptr, authority_len: u64, &path: ptr, path_len: u64, &body: ptr, body_len: u64, &out_stream_id: ptr) -> i32
+@extern sa_std_http3_server_next_request(session: u64, &out_stream_id: ptr) -> i32
+@extern sa_std_http3_request_field(session: u64, stream_id: i64, &name: ptr, name_len: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32
+@extern sa_std_http3_submit_response(session: u64, stream_id: i64, status: u32, &body: ptr, body_len: u64) -> i32
+@extern sa_std_http3_response_status(session: u64, stream_id: i64, &out_status: ptr) -> i32
+@extern sa_std_http3_stream_read(session: u64, stream_id: i64, &out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkgt(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sgt v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@pump(ep: i64, conn: i64, server: i64, &slot: ptr) -> i64:
+L_ENTRY:
+    r = call @sa_std_quic_server_poll(ep, 2)
+    !r
+    r = call @sa_std_quic_conn_poll(conn, 2)
+    !r
+    has = eq server, 0
+    br has -> L_ACCEPT, L_POLL
+L_POLL:
+    !has
+    r = call @sa_std_quic_conn_poll(server, 0)
+    !r
+    return server
+L_ACCEPT:
+    !has
+    r = call @sa_std_quic_server_accept(ep, &slot)
+    c = eq r, 0
+    !r
+    br c -> L_GOT, L_NONE
+L_GOT:
+    !c
+    s = load slot+0 as i64
+    !server
+    return s
+L_NONE:
+    !c
+    return server
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 64
+    np = 0 as ptr
+    le0 = call @sa_std_last_error()
+    r = call @sa_std_quic_supported(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_quic_endpoint_create(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    ep = load slot+0 as i64
+    c = call @chkgt(ep, 1048576)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_quic_endpoint_create(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    cep = load slot+0 as i64
+    c = call @chkgt(cep, 1048576)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_quic_server_listen(ep, @@PORT@@, &CERT, @@CERTLEN@@, &KEY, @@KEYLEN@@)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_quic_server_listen(ep, @@PORT@@, &CERT, @@CERTLEN@@, &KEY, @@KEYLEN@@)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_quic_client_connect(cep, &HOST, 9, @@PORT@@, &SNI, 9, &CERT, @@CERTLEN@@, &ALPN, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    conn = load slot+0 as i64
+    c = call @chkgt(conn, 2097152)
+    cnt = add cnt, c
+    !c
+    server = 0
+    i = 0
+L_HS:
+    done_i = sge i, 300
+    br done_i -> L_HS_FAIL, L_HS_BODY
+L_HS_BODY:
+    !done_i
+    server = call @pump(ep, conn, server, &slot)
+    r = call @sa_std_quic_conn_handshake_completed(conn, &slot)
+    !r
+    d1 = load slot+0 as i64
+    has = eq server, 0
+    br has -> L_HS_NO, L_HS_SRV
+L_HS_SRV:
+    !has
+    r = call @sa_std_quic_conn_handshake_completed(server, &slot2)
+    !r
+    d2 = load slot2+0 as i64
+    jmp L_HS_CHK
+L_HS_NO:
+    !has
+    d2 = 0
+L_HS_CHK:
+    b1 = eq d1, 1
+    !d1
+    b2 = eq d2, 1
+    !d2
+    both = and b1, b2
+    !b1
+    !b2
+    br both -> L_HS_OK, L_HS_NEXT
+L_HS_NEXT:
+    !both
+    i = add i, 1
+    jmp L_HS
+L_HS_FAIL:
+    !done_i
+    !i
+    jmp L_STREAM
+L_HS_OK:
+    !both
+    !i
+    cnt = add cnt, 1
+    c = call @chkgt(server, 2097152)
+    cnt = add cnt, c
+    !c
+L_STREAM:
+    r = call @sa_std_quic_stream_open(conn, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    sid = load slot+0 as i64
+    c = call @chk(sid, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_quic_stream_write(conn, sid, &PING, 9, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    acc = 0
+    i = 0
+    nullok = 0
+L_SRD:
+    done_i = sge i, 300
+    br done_i -> L_SRD_FAIL, L_SRD_BODY
+L_SRD_BODY:
+    !done_i
+    server = call @pump(ep, conn, server, &slot)
+    bp = ptr_add buf, acc
+    cap = sub 64, acc
+    r = call @sa_std_quic_stream_read(server, sid, &bp, cap, &slot, &slot2)
+    !bp
+    !cap
+    c = eq r, 0
+    br c -> L_SRD_GOT, L_SRD_NEXT
+L_SRD_GOT:
+    !c
+    !r
+    n = load slot+0 as i64
+    acc = add acc, n
+    !n
+    fin = load slot2+0 as i64
+    c = eq fin, 1
+    !fin
+    br c -> L_SRD_OK, L_SRD_NEXT2
+L_SRD_NEXT:
+    !c
+    !r
+L_SRD_NEXT2:
+    !c
+    i = add i, 1
+    jmp L_SRD
+L_SRD_FAIL:
+    !done_i
+    !i
+    jmp L_SRD_END
+L_SRD_OK:
+    !c
+    !i
+    cnt = add cnt, 1
+    c = call @chk(acc, 9)
+    cnt = add cnt, c
+    !c
+    m = call @memcmp(&buf, &PING, 9)
+    c = call @chk(m, 0)
+    cnt = add cnt, c
+    !c
+    !m
+    !acc
+    !nullok
+L_SRD_END:
+    r = call @sa_std_quic_stream_write(server, sid, &PONG, 9, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    acc = 0
+    i = 0
+    nullok = 0
+L_CRD:
+    done_i = sge i, 300
+    br done_i -> L_CRD_FAIL, L_CRD_BODY
+L_CRD_BODY:
+    !done_i
+    server = call @pump(ep, conn, server, &slot)
+    r = call @sa_std_quic_stream_read(conn, sid, &np, 64, &slot, &slot2)
+    c = eq r, -22
+    !r
+    br c -> L_CRD_NULL, L_CRD_READ
+L_CRD_NULL:
+    !c
+    nullok = 1
+    jmp L_CRD_READ
+L_CRD_READ:
+    !c
+    bp = ptr_add buf, acc
+    cap = sub 64, acc
+    r = call @sa_std_quic_stream_read(conn, sid, &bp, cap, &slot, &slot2)
+    !bp
+    !cap
+    c = eq r, 0
+    br c -> L_CRD_GOT, L_CRD_NEXT
+L_CRD_GOT:
+    !c
+    !r
+    n = load slot+0 as i64
+    acc = add acc, n
+    !n
+    fin = load slot2+0 as i64
+    c = eq fin, 1
+    !fin
+    br c -> L_CRD_OK, L_CRD_NEXT2
+L_CRD_NEXT:
+    !c
+    !r
+L_CRD_NEXT2:
+    !c
+    i = add i, 1
+    jmp L_CRD
+L_CRD_FAIL:
+    !done_i
+    !i
+    jmp L_CRD_END
+L_CRD_OK:
+    !c
+    !i
+    cnt = add cnt, 1
+    c = call @chk(acc, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chk(nullok, 1)
+    cnt = add cnt, c
+    !c
+    m = call @memcmp(&buf, &PONG, 9)
+    c = call @chk(m, 0)
+    cnt = add cnt, c
+    !c
+    !m
+    !acc
+    !nullok
+L_CRD_END:
+    r = call @sa_std_http3_session_create(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    csess = load slot+0 as i64
+    c = call @chkgt(csess, 3145728)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_http3_session_create(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    ssess = load slot+0 as i64
+    c = call @chkgt(ssess, 3145728)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_http3_session_bind(csess, conn)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_http3_session_bind(ssess, server)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_http3_session_bind(csess, conn)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    i = 0
+L_PUMP20:
+    done_i = sge i, 20
+    br done_i -> L_PUMP20_DONE, L_PUMP20_BODY
+L_PUMP20_BODY:
+    !done_i
+    server = call @pump(ep, conn, server, &slot)
+    i = add i, 1
+    jmp L_PUMP20
+L_PUMP20_DONE:
+    !done_i
+    !i
+    r = call @sa_std_http3_submit_request(csess, &GET, 3, &SNI, 9, &PATH, 6, &buf, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    hsid = load slot+0 as i64
+    c = call @chk(hsid, 4)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_http3_submit_request(csess, &GET, 0, &SNI, 9, &PATH, 6, &buf, 0, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    req = -1
+    i = 0
+L_NREQ:
+    done_i = sge i, 300
+    br done_i -> L_NREQ_FAIL, L_NREQ_BODY
+L_NREQ_BODY:
+    !done_i
+    server = call @pump(ep, conn, server, &slot)
+    r = call @sa_std_http3_server_next_request(ssess, &slot)
+    c = eq r, 0
+    !r
+    br c -> L_NREQ_OK, L_NREQ_NEXT
+L_NREQ_NEXT:
+    !c
+    i = add i, 1
+    jmp L_NREQ
+L_NREQ_FAIL:
+    !done_i
+    !i
+    jmp L_NREQ_END
+L_NREQ_OK:
+    !c
+    !i
+    req = load slot+0 as i64
+    cnt = add cnt, 1
+    c = call @chk(req, 4)
+    cnt = add cnt, c
+    !c
+L_NREQ_END:
+    r = call @sa_std_http3_request_field(ssess, req, &FPATH, 5, &buf, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    m = call @memcmp(&buf, &PATH, 6)
+    c = call @chk(m, 0)
+    cnt = add cnt, c
+    !c
+    !m
+    r = call @sa_std_http3_request_field(ssess, req, &FMETH, 7, &buf, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_http3_request_field(ssess, req, &FNOPE, 6, &buf, 64, &slot)
+    c = call @chk(r, -11)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_http3_request_field(ssess, req, &FPATH, 5, &buf, 3, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_http3_submit_response(ssess, req, 200, &BODY, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    acc = 0
+    i = 0
+    nullok = 0
+L_H3RD:
+    done_i = sge i, 300
+    br done_i -> L_H3RD_FAIL, L_H3RD_BODY
+L_H3RD_BODY:
+    !done_i
+    server = call @pump(ep, conn, server, &slot)
+    r = call @sa_std_http3_stream_read(csess, hsid, &np, 64, &slot, &slot2)
+    c = eq r, -22
+    !r
+    br c -> L_H3RD_NULL, L_H3RD_READ
+L_H3RD_NULL:
+    !c
+    nullok = 1
+    jmp L_H3RD_READ
+L_H3RD_READ:
+    !c
+    bp = ptr_add buf, acc
+    cap = sub 64, acc
+    r = call @sa_std_http3_stream_read(csess, hsid, &bp, cap, &slot, &slot2)
+    !bp
+    !cap
+    c = eq r, 0
+    br c -> L_H3RD_GOT, L_H3RD_NEXT
+L_H3RD_GOT:
+    !c
+    !r
+    n = load slot+0 as i64
+    acc = add acc, n
+    !n
+    fin = load slot2+0 as i64
+    c = eq fin, 1
+    !fin
+    br c -> L_H3RD_OK, L_H3RD_NEXT2
+L_H3RD_NEXT:
+    !c
+    !r
+L_H3RD_NEXT2:
+    !c
+    i = add i, 1
+    jmp L_H3RD
+L_H3RD_FAIL:
+    !done_i
+    !i
+    jmp L_H3RD_END
+L_H3RD_OK:
+    !c
+    !i
+    cnt = add cnt, 1
+    c = call @chk(acc, 8)
+    cnt = add cnt, c
+    !c
+    c = call @chk(nullok, 1)
+    cnt = add cnt, c
+    !c
+    m = call @memcmp(&buf, &BODY, 8)
+    c = call @chk(m, 0)
+    cnt = add cnt, c
+    !c
+    !m
+    !acc
+    !nullok
+L_H3RD_END:
+    r = call @sa_std_http3_response_status(csess, hsid, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 200)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_quic_stream_open(5, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_quic_conn_poll(0, 0)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_std_quic_conn_handshake_completed(5, &slot)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_http3_session_destroy(csess)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_http3_session_destroy(csess)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_http3_session_destroy(ssess)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_quic_conn_close(conn)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_quic_conn_close(conn)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_quic_conn_close(server)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_quic_endpoint_destroy(ep)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_quic_endpoint_destroy(cep)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_quic_endpoint_destroy(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    le1 = call @sa_std_last_error()
+    c = call @chk(le1, le0)
+    cnt = add cnt, c
+    !c
+    !le0
+    !le1
+    !ep
+    !cep
+    !conn
+    !server
+    !sid
+    !csess
+    !ssess
+    !hsid
+    !req
+    !slot
+    !slot2
+    !buf
+    !np
+    done = eq cnt, 67
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|} in
+  let s = str_replace_all s "@@CERT@@" cert in
+  let s = str_replace_all s "@@KEY@@" key in
+  let s =
+    str_replace_all s "@@CERTLEN@@" (string_of_int (String.length cert))
+  in
+  let s =
+    str_replace_all s "@@KEYLEN@@" (string_of_int (String.length key))
+  in
+  str_replace_all s "@@PORT@@" (string_of_int port)
+
 let wsclient1_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const PYB = utf8:"python3"
@@ -378624,6 +379284,52 @@ L_N:\n\
         | Emit_js.Emit_error msg ->
             report ("js diff " ^ name) false ("emit: " ^ msg))
       cases;
+    (* quic2 loopback: needs the four libraries (toolchain dir,
+       saved SA_QUIC_LIB_DIR, or system dir), openssl cert, cc
+       and python3 for the JS helper; skipped (reported) when
+       any is absent.  SA_QUIC_LIB_DIR points both sides at the
+       same directory; the no-library probe caliber stays pinned
+       for quic1 above. *)
+    (let lib_candidates =
+       (match List.assoc_opt "SA_QUIC_LIB_DIR" saved_env with
+        | Some (Some d) when d <> "" -> [ d ]
+        | _ -> [])
+       @ [ Filename.concat (Sys.getenv "HOME")
+             "workspace/toolchain/root/usr/lib/x86_64-linux-gnu";
+           "/usr/lib/x86_64-linux-gnu" ]
+     in
+     let libdir =
+       List.find_opt
+         (fun d ->
+           Sys.file_exists (Filename.concat d "libngtcp2.so.9")
+           && Sys.file_exists
+                (Filename.concat d "libngtcp2_crypto_gnutls.so.2")
+           && Sys.file_exists (Filename.concat d "libnghttp3.so.3"))
+         lib_candidates
+     in
+     match (libdir, quic_cert_pair ()) with
+     | Some dir, Some (cert, key)
+       when Sys.file_exists "/usr/bin/cc"
+            && Sys.file_exists "/usr/bin/python3" ->
+         let src = quic2_src cert key (quic_free_port ()) in
+         Unix.putenv "SA_QUIC_LIB_DIR" dir;
+         (try
+            let (icode, iout) = run_str src in
+            let (ncode, nout) = run_node "quic2" src `Esm in
+            report "js diff quic2"
+              (icode = ncode && iout = nout)
+              (Printf.sprintf "interp=(%d,[%s]) node=(%d,[%s])"
+                 icode iout ncode nout)
+          with
+          | Trap.Trap_exn r ->
+              report "js diff quic2" false
+                ("trap " ^ Trap.name r.Trap.trap)
+          | Emit_js.Emit_error msg ->
+              report "js diff quic2" false ("emit: " ^ msg));
+         Unix.putenv "SA_QUIC_LIB_DIR" "/nonexistent-bear-quic"
+     | _ ->
+         report "js diff quic2" true
+           "skipped: quic libraries/cert/cc/python3 unavailable");
     List.iter
       (fun (k, v) -> Unix.putenv k (match v with Some x -> x | None -> ""))
       saved_env;
