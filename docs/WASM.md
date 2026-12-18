@@ -669,3 +669,21 @@ term_epoll 57 检查双路 ok。
 缺口 217→205，普查 1942/1942，
 test_wasm 76/76。
 详见 RESULT-WASM-UNIT62.md。
+
+单元 63 完整度续：env_buffer 3 名 +
+io_buffer 3 名 + io_read 3 名清。
+env/io buffer 入 core 宿主，与
+fmt_buffer/env_xdg 同 handles 表
+（interp fmt_buffers）：缺席 data/
+len 回 0、free 恒 0、空句柄 data
+非空、跨族同表。io_read 入 core：
+stdin handle 1 专属，他句柄回 2
+out 不动；read 单读错误/EOF n=0，
+read_exact 不足回 6 不拷贝，
+read_line 逐字节含换行、maxb
+截断、句柄入 fmt 表；负 cap/len
+抛错镜像 interp。env_buffer 32 +
+io_buffer 29 + io_read 49 检查双路
+ok。缺口 205→196，普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT63.md。
