@@ -12,7 +12,7 @@ export function makeExtEnv(H) {
   const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
           loadU32, writeOut, callEntry, sleepMs, fmtHandle,
           hostMalloc, handles, allocHandle, env, Z, OS, FS, fsFiles,
-          getMemory, procRpc, finishStd } = H;
+          getMemory, procRpc, finishStd, noteErrno } = H;
   const memory = { get buffer() { return getMemory().buffer; } };
   const allocSizes = new Map();   // ptr(BigInt) -> length
   const chans = new Map();        // id -> {q:[], cap, closed}
@@ -1258,9 +1258,9 @@ export function makeExtEnv(H) {
     // 3 not found / 4 permission / 5 nomem / 6 other; out-params
     // zeroed before the attempt where interp does so.
     ...(() => {
-      const errCode = (e) => ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
+      const errCode = (e) => { noteErrno(e); return ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
         EINVAL: 1n, EFAULT: 1n, EBADF: 2n, ENOMEM: 5n,
-        EEXIST: 6n }[e?.code] ?? 6n);
+        EEXIST: 6n }[e?.code] ?? 6n); };
       const pathOf = (ptr, len) => memStr(ptr, len);
       const openFlags = (flags, custom) => {
         const F = FS().constants;
@@ -2701,8 +2701,8 @@ export function makeExtEnv(H) {
     // encoding (exit<<8 | signal); core-dump bit and stopped
     // status are not observable via node and stay 0/-1.
     ...(() => {
-      const errCode = (e) => ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
-        EINVAL: 1n, EFAULT: 1n, EBADF: 2n, ENOMEM: 5n }[e?.code] ?? 6n);
+      const errCode = (e) => { noteErrno(e); return ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
+        EINVAL: 1n, EFAULT: 1n, EBADF: 2n, ENOMEM: 5n }[e?.code] ?? 6n); };
       const procs = new Map();   // handle -> {wid,pid,pgid,pidfd,status}
       const pidfds = new Map();  // pidfd handle -> proc handle
       const rpc = (req) => {

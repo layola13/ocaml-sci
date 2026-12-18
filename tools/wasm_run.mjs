@@ -61,15 +61,16 @@ const buildArgv = () => {
   return argvPtrs;
 };
 const fsBuffers = new Map(); // ptr(BigInt) -> length
-const fsErr = (e) =>
-  e.code === "ENOENT" ? 3n : e.code === "EACCES" || e.code === "EPERM" ? 4n
+const fsErr = (e) => {
+  noteErrno(e);
+  return e.code === "ENOENT" ? 3n : e.code === "EACCES" || e.code === "EPERM" ? 4n
   : e.code === "EINVAL" ? 1n : e.code === "EBADF" ? 2n
   : e.code === "ENOMEM" ? 5n : 6n;
-// interp last_errno_state (unit 78c): raw errno of the most
-// recent failing sa_fd_* call, 0 until first failure,
-// successes do not clear. Only fd_* failures are wired so
-// far; interp also notes sa_fs_* failures (the last-errno
-// reader extern itself is still a gap name).
+};
+// interp last_errno_state (units 78c/81d): raw errno of
+// the most recent failing sa_fd_* / sa_fs_* call (interp
+// fs_err_code notes every Unix_error), 0 until first
+// failure, successes do not clear.
 let lastErrno = 0n;
 const ERRNO_OF = { EPERM: 1, ENOENT: 2, EINTR: 4, EIO: 5, EBADF: 9,
   ECHILD: 10, EAGAIN: 11, ENOMEM: 12, EACCES: 13, EFAULT: 14,
@@ -366,6 +367,21 @@ const envTarget = {
         return 0n;
       return fmtHandle(parts.join(":"));
     },
+    // env split_paths_json (unit 81d; interp
+    // split_keep_empty on ':' then json_string_array:
+    // empty input -> [""], leading/trailing/double ':'
+    // keep empty parts; no try in interp, so null/bad ptr
+    // len > 0 throws through, crash mirror. Input is
+    // UTF-8 decoded like the rest of the env family:
+    // non-UTF-8 bytes do not round-trip, disclosed.)
+    sa_env_split_paths_json(ptr, len) {
+      const n = Number(BigInt.asIntN(63, BigInt(len)));
+      if (n > 0 && BigInt(ptr) === 0n)
+        throw new Error("sa_env_split_paths_json null ptr");
+      const input = n <= 0 ? "" : memStr(ptr, BigInt(n));
+      return fmtHandle("[" + input.split(":")
+        .map(jsonEscapeStr).join(",") + "]");
+    },
     // env_xdg family (unit 59b; interp env_xdg_home/env_xdg_dirs):
     // result is an fmt handle (fmt_buffer_data/len/free read it,
     // same table as interp fmt_buffers). Non-empty XDG var wins
@@ -472,6 +488,9 @@ const envTarget = {
           data, 0, data.length, null));
       } catch (e) { noteErrno(e); return -1n; }
     },
+    // last_errno reader (unit 81d; interp
+    // last_errno_state verbatim)
+    sa_last_errno() { return lastErrno; },
     // io_buffer trio (unit 63b; interp fmt_buffers table, same
     // Map and codes as env_buffer above)
     sa_io_buffer_data(h) {
@@ -761,7 +780,7 @@ const loadExt = () => {
   const H = {
     memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32,
     writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles,
-    finishStd,
+    finishStd, noteErrno,
     allocHandle: () => nextHandle++, env, Z, OS, FS, fsFiles,
     getMemory: () => memory,
     // unit 41: process family rides the bridge worker (real
@@ -812,7 +831,7 @@ const loadNet = () => {
     loadU64,
     allocHandle: () => nextHandle++,
     allocFmt: (text) => fmtHandle(text),
-    finishStd, getStdLastError,
+    finishStd, getStdLastError, noteErrno,
     callEntry,
     sleepMs,
     probeAlloc, probeEntry, probeDelete,

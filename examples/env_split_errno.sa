@@ -1,0 +1,895 @@
+// env split_paths_json + last_errno (unit 81d):
+// split keep-empty on ':', JSON array handle;
+// errno 0 initially, fd/fs failures note raw
+// errno, successes do not clear.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_env_split_paths_json(p: ptr, len: u64) -> i64
+@extern sa_last_errno() -> i64
+@extern sa_fd_read(fd: u64, buf: ptr, cap: u64) -> i64
+@extern sa_fs_remove_file(path: ptr, len: u64) -> i32
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> i64
+@extern sa_fmt_buffer_free(h: u64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@case0(buf: ptr, pbuf: ptr, rbuf: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    v1 = call @sa_last_errno()
+    c2 = call @chk(v1, 0)
+    cnt = add cnt, c2
+    !c2
+    !v1
+    v3 = call @sa_fd_read(9999, buf, 4)
+    c4 = call @chk(v3, -1)
+    cnt = add cnt, c4
+    !c4
+    !v3
+    v5 = call @sa_last_errno()
+    c6 = call @chk(v5, 9)
+    cnt = add cnt, c6
+    !c6
+    !v5
+    v7 = call @sa_fd_read(9999, buf, neg1)
+    c8 = call @chk(v7, -1)
+    cnt = add cnt, c8
+    !c8
+    !v7
+    v9 = call @sa_last_errno()
+    c10 = call @chk(v9, 22)
+    cnt = add cnt, c10
+    !c10
+    !v9
+    v11 = call @sa_fd_read(9999, buf, 0)
+    c12 = call @chk(v11, 0)
+    cnt = add cnt, c12
+    !c12
+    !v11
+    v13 = call @sa_last_errno()
+    c14 = call @chk(v13, 22)
+    cnt = add cnt, c14
+    !c14
+    !v13
+    store buf+0, 47 as u8
+    store buf+1, 116 as u8
+    store buf+2, 109 as u8
+    store buf+3, 112 as u8
+    store buf+4, 47 as u8
+    store buf+5, 115 as u8
+    store buf+6, 97 as u8
+    store buf+7, 56 as u8
+    store buf+8, 49 as u8
+    store buf+9, 100 as u8
+    store buf+10, 45 as u8
+    store buf+11, 110 as u8
+    store buf+12, 111 as u8
+    store buf+13, 45 as u8
+    store buf+14, 115 as u8
+    store buf+15, 117 as u8
+    store buf+16, 99 as u8
+    store buf+17, 104 as u8
+    store buf+18, 45 as u8
+    store buf+19, 102 as u8
+    store buf+20, 105 as u8
+    store buf+21, 108 as u8
+    store buf+22, 101 as u8
+    store buf+23, 45 as u8
+    store buf+24, 120 as u8
+    store buf+25, 121 as u8
+    store buf+26, 122 as u8
+    v15 = call @sa_fs_remove_file(buf, 27)
+    c16 = call @chk(v15, 3)
+    cnt = add cnt, c16
+    !c16
+    !v15
+    v17 = call @sa_last_errno()
+    c18 = call @chk(v17, 2)
+    cnt = add cnt, c18
+    !c18
+    !v17
+    store buf+0, 97 as u8
+    store buf+1, 58 as u8
+    store buf+2, 98 as u8
+    store buf+3, 58 as u8
+    store buf+4, 99 as u8
+    h19 = call @sa_env_split_paths_json(buf, 5)
+    ln20 = call @sa_fmt_buffer_len(h19)
+    c21 = call @chk(ln20, 13)
+    cnt = add cnt, c21
+    !c21
+    !ln20
+    dp22 = call @sa_fmt_buffer_data(h19)
+    bb23 = load dp22+0 as u8
+    cb24 = call @chk(bb23, 91)
+    cnt = add cnt, cb24
+    !cb24
+    !bb23
+    !dp22
+    dp25 = call @sa_fmt_buffer_data(h19)
+    bb26 = load dp25+1 as u8
+    cb27 = call @chk(bb26, 34)
+    cnt = add cnt, cb27
+    !cb27
+    !bb26
+    !dp25
+    dp28 = call @sa_fmt_buffer_data(h19)
+    bb29 = load dp28+2 as u8
+    cb30 = call @chk(bb29, 97)
+    cnt = add cnt, cb30
+    !cb30
+    !bb29
+    !dp28
+    dp31 = call @sa_fmt_buffer_data(h19)
+    bb32 = load dp31+3 as u8
+    cb33 = call @chk(bb32, 34)
+    cnt = add cnt, cb33
+    !cb33
+    !bb32
+    !dp31
+    dp34 = call @sa_fmt_buffer_data(h19)
+    bb35 = load dp34+4 as u8
+    cb36 = call @chk(bb35, 44)
+    cnt = add cnt, cb36
+    !cb36
+    !bb35
+    !dp34
+    dp37 = call @sa_fmt_buffer_data(h19)
+    bb38 = load dp37+5 as u8
+    cb39 = call @chk(bb38, 34)
+    cnt = add cnt, cb39
+    !cb39
+    !bb38
+    !dp37
+    dp40 = call @sa_fmt_buffer_data(h19)
+    bb41 = load dp40+6 as u8
+    cb42 = call @chk(bb41, 98)
+    cnt = add cnt, cb42
+    !cb42
+    !bb41
+    !dp40
+    dp43 = call @sa_fmt_buffer_data(h19)
+    bb44 = load dp43+7 as u8
+    cb45 = call @chk(bb44, 34)
+    cnt = add cnt, cb45
+    !cb45
+    !bb44
+    !dp43
+    dp46 = call @sa_fmt_buffer_data(h19)
+    bb47 = load dp46+8 as u8
+    cb48 = call @chk(bb47, 44)
+    cnt = add cnt, cb48
+    !cb48
+    !bb47
+    !dp46
+    dp49 = call @sa_fmt_buffer_data(h19)
+    bb50 = load dp49+9 as u8
+    cb51 = call @chk(bb50, 34)
+    cnt = add cnt, cb51
+    !cb51
+    !bb50
+    !dp49
+    dp52 = call @sa_fmt_buffer_data(h19)
+    bb53 = load dp52+10 as u8
+    cb54 = call @chk(bb53, 99)
+    cnt = add cnt, cb54
+    !cb54
+    !bb53
+    !dp52
+    dp55 = call @sa_fmt_buffer_data(h19)
+    bb56 = load dp55+11 as u8
+    cb57 = call @chk(bb56, 34)
+    cnt = add cnt, cb57
+    !cb57
+    !bb56
+    !dp55
+    dp58 = call @sa_fmt_buffer_data(h19)
+    bb59 = load dp58+12 as u8
+    cb60 = call @chk(bb59, 93)
+    cnt = add cnt, cb60
+    !cb60
+    !bb59
+    !dp58
+    fr61 = call @sa_fmt_buffer_free(h19)
+    !fr61
+    !h19
+    h62 = call @sa_env_split_paths_json(buf, 0)
+    ln63 = call @sa_fmt_buffer_len(h62)
+    c64 = call @chk(ln63, 4)
+    cnt = add cnt, c64
+    !c64
+    !ln63
+    dp65 = call @sa_fmt_buffer_data(h62)
+    bb66 = load dp65+0 as u8
+    cb67 = call @chk(bb66, 91)
+    cnt = add cnt, cb67
+    !cb67
+    !bb66
+    !dp65
+    dp68 = call @sa_fmt_buffer_data(h62)
+    bb69 = load dp68+1 as u8
+    cb70 = call @chk(bb69, 34)
+    cnt = add cnt, cb70
+    !cb70
+    !bb69
+    !dp68
+    dp71 = call @sa_fmt_buffer_data(h62)
+    bb72 = load dp71+2 as u8
+    cb73 = call @chk(bb72, 34)
+    cnt = add cnt, cb73
+    !cb73
+    !bb72
+    !dp71
+    dp74 = call @sa_fmt_buffer_data(h62)
+    bb75 = load dp74+3 as u8
+    cb76 = call @chk(bb75, 93)
+    cnt = add cnt, cb76
+    !cb76
+    !bb75
+    !dp74
+    fr77 = call @sa_fmt_buffer_free(h62)
+    !fr77
+    !h62
+    store buf+0, 58 as u8
+    h78 = call @sa_env_split_paths_json(buf, 1)
+    ln79 = call @sa_fmt_buffer_len(h78)
+    c80 = call @chk(ln79, 7)
+    cnt = add cnt, c80
+    !c80
+    !ln79
+    dp81 = call @sa_fmt_buffer_data(h78)
+    bb82 = load dp81+0 as u8
+    cb83 = call @chk(bb82, 91)
+    cnt = add cnt, cb83
+    !cb83
+    !bb82
+    !dp81
+    dp84 = call @sa_fmt_buffer_data(h78)
+    bb85 = load dp84+1 as u8
+    cb86 = call @chk(bb85, 34)
+    cnt = add cnt, cb86
+    !cb86
+    !bb85
+    !dp84
+    dp87 = call @sa_fmt_buffer_data(h78)
+    bb88 = load dp87+2 as u8
+    cb89 = call @chk(bb88, 34)
+    cnt = add cnt, cb89
+    !cb89
+    !bb88
+    !dp87
+    dp90 = call @sa_fmt_buffer_data(h78)
+    bb91 = load dp90+3 as u8
+    cb92 = call @chk(bb91, 44)
+    cnt = add cnt, cb92
+    !cb92
+    !bb91
+    !dp90
+    dp93 = call @sa_fmt_buffer_data(h78)
+    bb94 = load dp93+4 as u8
+    cb95 = call @chk(bb94, 34)
+    cnt = add cnt, cb95
+    !cb95
+    !bb94
+    !dp93
+    dp96 = call @sa_fmt_buffer_data(h78)
+    bb97 = load dp96+5 as u8
+    cb98 = call @chk(bb97, 34)
+    cnt = add cnt, cb98
+    !cb98
+    !bb97
+    !dp96
+    dp99 = call @sa_fmt_buffer_data(h78)
+    bb100 = load dp99+6 as u8
+    cb101 = call @chk(bb100, 93)
+    cnt = add cnt, cb101
+    !cb101
+    !bb100
+    !dp99
+    fr102 = call @sa_fmt_buffer_free(h78)
+    !fr102
+    !h78
+    store buf+0, 97 as u8
+    store buf+1, 58 as u8
+    h103 = call @sa_env_split_paths_json(buf, 2)
+    ln104 = call @sa_fmt_buffer_len(h103)
+    c105 = call @chk(ln104, 8)
+    cnt = add cnt, c105
+    !c105
+    !ln104
+    dp106 = call @sa_fmt_buffer_data(h103)
+    bb107 = load dp106+0 as u8
+    cb108 = call @chk(bb107, 91)
+    cnt = add cnt, cb108
+    !cb108
+    !bb107
+    !dp106
+    dp109 = call @sa_fmt_buffer_data(h103)
+    bb110 = load dp109+1 as u8
+    cb111 = call @chk(bb110, 34)
+    cnt = add cnt, cb111
+    !cb111
+    !bb110
+    !dp109
+    dp112 = call @sa_fmt_buffer_data(h103)
+    bb113 = load dp112+2 as u8
+    cb114 = call @chk(bb113, 97)
+    cnt = add cnt, cb114
+    !cb114
+    !bb113
+    !dp112
+    dp115 = call @sa_fmt_buffer_data(h103)
+    bb116 = load dp115+3 as u8
+    cb117 = call @chk(bb116, 34)
+    cnt = add cnt, cb117
+    !cb117
+    !bb116
+    !dp115
+    dp118 = call @sa_fmt_buffer_data(h103)
+    bb119 = load dp118+4 as u8
+    cb120 = call @chk(bb119, 44)
+    cnt = add cnt, cb120
+    !cb120
+    !bb119
+    !dp118
+    dp121 = call @sa_fmt_buffer_data(h103)
+    bb122 = load dp121+5 as u8
+    cb123 = call @chk(bb122, 34)
+    cnt = add cnt, cb123
+    !cb123
+    !bb122
+    !dp121
+    dp124 = call @sa_fmt_buffer_data(h103)
+    bb125 = load dp124+6 as u8
+    cb126 = call @chk(bb125, 34)
+    cnt = add cnt, cb126
+    !cb126
+    !bb125
+    !dp124
+    dp127 = call @sa_fmt_buffer_data(h103)
+    bb128 = load dp127+7 as u8
+    cb129 = call @chk(bb128, 93)
+    cnt = add cnt, cb129
+    !cb129
+    !bb128
+    !dp127
+    fr130 = call @sa_fmt_buffer_free(h103)
+    !fr130
+    !h103
+    store buf+0, 58 as u8
+    store buf+1, 97 as u8
+    h131 = call @sa_env_split_paths_json(buf, 2)
+    ln132 = call @sa_fmt_buffer_len(h131)
+    c133 = call @chk(ln132, 8)
+    cnt = add cnt, c133
+    !c133
+    !ln132
+    dp134 = call @sa_fmt_buffer_data(h131)
+    bb135 = load dp134+0 as u8
+    cb136 = call @chk(bb135, 91)
+    cnt = add cnt, cb136
+    !cb136
+    !bb135
+    !dp134
+    dp137 = call @sa_fmt_buffer_data(h131)
+    bb138 = load dp137+1 as u8
+    cb139 = call @chk(bb138, 34)
+    cnt = add cnt, cb139
+    !cb139
+    !bb138
+    !dp137
+    dp140 = call @sa_fmt_buffer_data(h131)
+    bb141 = load dp140+2 as u8
+    cb142 = call @chk(bb141, 34)
+    cnt = add cnt, cb142
+    !cb142
+    !bb141
+    !dp140
+    dp143 = call @sa_fmt_buffer_data(h131)
+    bb144 = load dp143+3 as u8
+    cb145 = call @chk(bb144, 44)
+    cnt = add cnt, cb145
+    !cb145
+    !bb144
+    !dp143
+    dp146 = call @sa_fmt_buffer_data(h131)
+    bb147 = load dp146+4 as u8
+    cb148 = call @chk(bb147, 34)
+    cnt = add cnt, cb148
+    !cb148
+    !bb147
+    !dp146
+    dp149 = call @sa_fmt_buffer_data(h131)
+    bb150 = load dp149+5 as u8
+    cb151 = call @chk(bb150, 97)
+    cnt = add cnt, cb151
+    !cb151
+    !bb150
+    !dp149
+    dp152 = call @sa_fmt_buffer_data(h131)
+    bb153 = load dp152+6 as u8
+    cb154 = call @chk(bb153, 34)
+    cnt = add cnt, cb154
+    !cb154
+    !bb153
+    !dp152
+    dp155 = call @sa_fmt_buffer_data(h131)
+    bb156 = load dp155+7 as u8
+    cb157 = call @chk(bb156, 93)
+    cnt = add cnt, cb157
+    !cb157
+    !bb156
+    !dp155
+    fr158 = call @sa_fmt_buffer_free(h131)
+    !fr158
+    !h131
+    store buf+0, 97 as u8
+    store buf+1, 58 as u8
+    store buf+2, 58 as u8
+    store buf+3, 98 as u8
+    h159 = call @sa_env_split_paths_json(buf, 4)
+    ln160 = call @sa_fmt_buffer_len(h159)
+    c161 = call @chk(ln160, 12)
+    cnt = add cnt, c161
+    !c161
+    !ln160
+    dp162 = call @sa_fmt_buffer_data(h159)
+    bb163 = load dp162+0 as u8
+    cb164 = call @chk(bb163, 91)
+    cnt = add cnt, cb164
+    !cb164
+    !bb163
+    !dp162
+    dp165 = call @sa_fmt_buffer_data(h159)
+    bb166 = load dp165+1 as u8
+    cb167 = call @chk(bb166, 34)
+    cnt = add cnt, cb167
+    !cb167
+    !bb166
+    !dp165
+    dp168 = call @sa_fmt_buffer_data(h159)
+    bb169 = load dp168+2 as u8
+    cb170 = call @chk(bb169, 97)
+    cnt = add cnt, cb170
+    !cb170
+    !bb169
+    !dp168
+    dp171 = call @sa_fmt_buffer_data(h159)
+    bb172 = load dp171+3 as u8
+    cb173 = call @chk(bb172, 34)
+    cnt = add cnt, cb173
+    !cb173
+    !bb172
+    !dp171
+    dp174 = call @sa_fmt_buffer_data(h159)
+    bb175 = load dp174+4 as u8
+    cb176 = call @chk(bb175, 44)
+    cnt = add cnt, cb176
+    !cb176
+    !bb175
+    !dp174
+    dp177 = call @sa_fmt_buffer_data(h159)
+    bb178 = load dp177+5 as u8
+    cb179 = call @chk(bb178, 34)
+    cnt = add cnt, cb179
+    !cb179
+    !bb178
+    !dp177
+    dp180 = call @sa_fmt_buffer_data(h159)
+    bb181 = load dp180+6 as u8
+    cb182 = call @chk(bb181, 34)
+    cnt = add cnt, cb182
+    !cb182
+    !bb181
+    !dp180
+    dp183 = call @sa_fmt_buffer_data(h159)
+    bb184 = load dp183+7 as u8
+    cb185 = call @chk(bb184, 44)
+    cnt = add cnt, cb185
+    !cb185
+    !bb184
+    !dp183
+    dp186 = call @sa_fmt_buffer_data(h159)
+    bb187 = load dp186+8 as u8
+    cb188 = call @chk(bb187, 34)
+    cnt = add cnt, cb188
+    !cb188
+    !bb187
+    !dp186
+    dp189 = call @sa_fmt_buffer_data(h159)
+    bb190 = load dp189+9 as u8
+    cb191 = call @chk(bb190, 98)
+    cnt = add cnt, cb191
+    !cb191
+    !bb190
+    !dp189
+    dp192 = call @sa_fmt_buffer_data(h159)
+    bb193 = load dp192+10 as u8
+    cb194 = call @chk(bb193, 34)
+    cnt = add cnt, cb194
+    !cb194
+    !bb193
+    !dp192
+    dp195 = call @sa_fmt_buffer_data(h159)
+    bb196 = load dp195+11 as u8
+    cb197 = call @chk(bb196, 93)
+    cnt = add cnt, cb197
+    !cb197
+    !bb196
+    !dp195
+    fr198 = call @sa_fmt_buffer_free(h159)
+    !fr198
+    !h159
+    store buf+0, 47 as u8
+    store buf+1, 117 as u8
+    store buf+2, 115 as u8
+    store buf+3, 114 as u8
+    store buf+4, 47 as u8
+    store buf+5, 98 as u8
+    store buf+6, 105 as u8
+    store buf+7, 110 as u8
+    store buf+8, 58 as u8
+    store buf+9, 47 as u8
+    store buf+10, 98 as u8
+    store buf+11, 105 as u8
+    store buf+12, 110 as u8
+    h199 = call @sa_env_split_paths_json(buf, 13)
+    ln200 = call @sa_fmt_buffer_len(h199)
+    c201 = call @chk(ln200, 19)
+    cnt = add cnt, c201
+    !c201
+    !ln200
+    dp202 = call @sa_fmt_buffer_data(h199)
+    bb203 = load dp202+0 as u8
+    cb204 = call @chk(bb203, 91)
+    cnt = add cnt, cb204
+    !cb204
+    !bb203
+    !dp202
+    dp205 = call @sa_fmt_buffer_data(h199)
+    bb206 = load dp205+1 as u8
+    cb207 = call @chk(bb206, 34)
+    cnt = add cnt, cb207
+    !cb207
+    !bb206
+    !dp205
+    dp208 = call @sa_fmt_buffer_data(h199)
+    bb209 = load dp208+2 as u8
+    cb210 = call @chk(bb209, 47)
+    cnt = add cnt, cb210
+    !cb210
+    !bb209
+    !dp208
+    dp211 = call @sa_fmt_buffer_data(h199)
+    bb212 = load dp211+3 as u8
+    cb213 = call @chk(bb212, 117)
+    cnt = add cnt, cb213
+    !cb213
+    !bb212
+    !dp211
+    dp214 = call @sa_fmt_buffer_data(h199)
+    bb215 = load dp214+4 as u8
+    cb216 = call @chk(bb215, 115)
+    cnt = add cnt, cb216
+    !cb216
+    !bb215
+    !dp214
+    dp217 = call @sa_fmt_buffer_data(h199)
+    bb218 = load dp217+5 as u8
+    cb219 = call @chk(bb218, 114)
+    cnt = add cnt, cb219
+    !cb219
+    !bb218
+    !dp217
+    dp220 = call @sa_fmt_buffer_data(h199)
+    bb221 = load dp220+6 as u8
+    cb222 = call @chk(bb221, 47)
+    cnt = add cnt, cb222
+    !cb222
+    !bb221
+    !dp220
+    dp223 = call @sa_fmt_buffer_data(h199)
+    bb224 = load dp223+7 as u8
+    cb225 = call @chk(bb224, 98)
+    cnt = add cnt, cb225
+    !cb225
+    !bb224
+    !dp223
+    dp226 = call @sa_fmt_buffer_data(h199)
+    bb227 = load dp226+8 as u8
+    cb228 = call @chk(bb227, 105)
+    cnt = add cnt, cb228
+    !cb228
+    !bb227
+    !dp226
+    dp229 = call @sa_fmt_buffer_data(h199)
+    bb230 = load dp229+9 as u8
+    cb231 = call @chk(bb230, 110)
+    cnt = add cnt, cb231
+    !cb231
+    !bb230
+    !dp229
+    dp232 = call @sa_fmt_buffer_data(h199)
+    bb233 = load dp232+10 as u8
+    cb234 = call @chk(bb233, 34)
+    cnt = add cnt, cb234
+    !cb234
+    !bb233
+    !dp232
+    dp235 = call @sa_fmt_buffer_data(h199)
+    bb236 = load dp235+11 as u8
+    cb237 = call @chk(bb236, 44)
+    cnt = add cnt, cb237
+    !cb237
+    !bb236
+    !dp235
+    dp238 = call @sa_fmt_buffer_data(h199)
+    bb239 = load dp238+12 as u8
+    cb240 = call @chk(bb239, 34)
+    cnt = add cnt, cb240
+    !cb240
+    !bb239
+    !dp238
+    dp241 = call @sa_fmt_buffer_data(h199)
+    bb242 = load dp241+13 as u8
+    cb243 = call @chk(bb242, 47)
+    cnt = add cnt, cb243
+    !cb243
+    !bb242
+    !dp241
+    dp244 = call @sa_fmt_buffer_data(h199)
+    bb245 = load dp244+14 as u8
+    cb246 = call @chk(bb245, 98)
+    cnt = add cnt, cb246
+    !cb246
+    !bb245
+    !dp244
+    dp247 = call @sa_fmt_buffer_data(h199)
+    bb248 = load dp247+15 as u8
+    cb249 = call @chk(bb248, 105)
+    cnt = add cnt, cb249
+    !cb249
+    !bb248
+    !dp247
+    dp250 = call @sa_fmt_buffer_data(h199)
+    bb251 = load dp250+16 as u8
+    cb252 = call @chk(bb251, 110)
+    cnt = add cnt, cb252
+    !cb252
+    !bb251
+    !dp250
+    dp253 = call @sa_fmt_buffer_data(h199)
+    bb254 = load dp253+17 as u8
+    cb255 = call @chk(bb254, 34)
+    cnt = add cnt, cb255
+    !cb255
+    !bb254
+    !dp253
+    dp256 = call @sa_fmt_buffer_data(h199)
+    bb257 = load dp256+18 as u8
+    cb258 = call @chk(bb257, 93)
+    cnt = add cnt, cb258
+    !cb258
+    !bb257
+    !dp256
+    fr259 = call @sa_fmt_buffer_free(h199)
+    !fr259
+    !h199
+    store buf+0, 97 as u8
+    store buf+1, 34 as u8
+    store buf+2, 98 as u8
+    store buf+3, 92 as u8
+    store buf+4, 99 as u8
+    store buf+5, 9 as u8
+    store buf+6, 100 as u8
+    h260 = call @sa_env_split_paths_json(buf, 7)
+    ln261 = call @sa_fmt_buffer_len(h260)
+    c262 = call @chk(ln261, 14)
+    cnt = add cnt, c262
+    !c262
+    !ln261
+    dp263 = call @sa_fmt_buffer_data(h260)
+    bb264 = load dp263+0 as u8
+    cb265 = call @chk(bb264, 91)
+    cnt = add cnt, cb265
+    !cb265
+    !bb264
+    !dp263
+    dp266 = call @sa_fmt_buffer_data(h260)
+    bb267 = load dp266+1 as u8
+    cb268 = call @chk(bb267, 34)
+    cnt = add cnt, cb268
+    !cb268
+    !bb267
+    !dp266
+    dp269 = call @sa_fmt_buffer_data(h260)
+    bb270 = load dp269+2 as u8
+    cb271 = call @chk(bb270, 97)
+    cnt = add cnt, cb271
+    !cb271
+    !bb270
+    !dp269
+    dp272 = call @sa_fmt_buffer_data(h260)
+    bb273 = load dp272+3 as u8
+    cb274 = call @chk(bb273, 92)
+    cnt = add cnt, cb274
+    !cb274
+    !bb273
+    !dp272
+    dp275 = call @sa_fmt_buffer_data(h260)
+    bb276 = load dp275+4 as u8
+    cb277 = call @chk(bb276, 34)
+    cnt = add cnt, cb277
+    !cb277
+    !bb276
+    !dp275
+    dp278 = call @sa_fmt_buffer_data(h260)
+    bb279 = load dp278+5 as u8
+    cb280 = call @chk(bb279, 98)
+    cnt = add cnt, cb280
+    !cb280
+    !bb279
+    !dp278
+    dp281 = call @sa_fmt_buffer_data(h260)
+    bb282 = load dp281+6 as u8
+    cb283 = call @chk(bb282, 92)
+    cnt = add cnt, cb283
+    !cb283
+    !bb282
+    !dp281
+    dp284 = call @sa_fmt_buffer_data(h260)
+    bb285 = load dp284+7 as u8
+    cb286 = call @chk(bb285, 92)
+    cnt = add cnt, cb286
+    !cb286
+    !bb285
+    !dp284
+    dp287 = call @sa_fmt_buffer_data(h260)
+    bb288 = load dp287+8 as u8
+    cb289 = call @chk(bb288, 99)
+    cnt = add cnt, cb289
+    !cb289
+    !bb288
+    !dp287
+    dp290 = call @sa_fmt_buffer_data(h260)
+    bb291 = load dp290+9 as u8
+    cb292 = call @chk(bb291, 92)
+    cnt = add cnt, cb292
+    !cb292
+    !bb291
+    !dp290
+    dp293 = call @sa_fmt_buffer_data(h260)
+    bb294 = load dp293+10 as u8
+    cb295 = call @chk(bb294, 116)
+    cnt = add cnt, cb295
+    !cb295
+    !bb294
+    !dp293
+    dp296 = call @sa_fmt_buffer_data(h260)
+    bb297 = load dp296+11 as u8
+    cb298 = call @chk(bb297, 100)
+    cnt = add cnt, cb298
+    !cb298
+    !bb297
+    !dp296
+    dp299 = call @sa_fmt_buffer_data(h260)
+    bb300 = load dp299+12 as u8
+    cb301 = call @chk(bb300, 34)
+    cnt = add cnt, cb301
+    !cb301
+    !bb300
+    !dp299
+    dp302 = call @sa_fmt_buffer_data(h260)
+    bb303 = load dp302+13 as u8
+    cb304 = call @chk(bb303, 93)
+    cnt = add cnt, cb304
+    !cb304
+    !bb303
+    !dp302
+    fr305 = call @sa_fmt_buffer_free(h260)
+    !fr305
+    !h260
+    h306 = call @sa_env_split_paths_json(buf, neg1)
+    ln307 = call @sa_fmt_buffer_len(h306)
+    c308 = call @chk(ln307, 4)
+    cnt = add cnt, c308
+    !c308
+    !ln307
+    dp309 = call @sa_fmt_buffer_data(h306)
+    bb310 = load dp309+0 as u8
+    cb311 = call @chk(bb310, 91)
+    cnt = add cnt, cb311
+    !cb311
+    !bb310
+    !dp309
+    dp312 = call @sa_fmt_buffer_data(h306)
+    bb313 = load dp312+1 as u8
+    cb314 = call @chk(bb313, 34)
+    cnt = add cnt, cb314
+    !cb314
+    !bb313
+    !dp312
+    dp315 = call @sa_fmt_buffer_data(h306)
+    bb316 = load dp315+2 as u8
+    cb317 = call @chk(bb316, 34)
+    cnt = add cnt, cb317
+    !cb317
+    !bb316
+    !dp315
+    dp318 = call @sa_fmt_buffer_data(h306)
+    bb319 = load dp318+3 as u8
+    cb320 = call @chk(bb319, 93)
+    cnt = add cnt, cb320
+    !cb320
+    !bb319
+    !dp318
+    fr321 = call @sa_fmt_buffer_free(h306)
+    !fr321
+    !h306
+    h322 = call @sa_env_split_paths_json(nullp, 0)
+    ln323 = call @sa_fmt_buffer_len(h322)
+    c324 = call @chk(ln323, 4)
+    cnt = add cnt, c324
+    !c324
+    !ln323
+    dp325 = call @sa_fmt_buffer_data(h322)
+    bb326 = load dp325+0 as u8
+    cb327 = call @chk(bb326, 91)
+    cnt = add cnt, cb327
+    !cb327
+    !bb326
+    !dp325
+    dp328 = call @sa_fmt_buffer_data(h322)
+    bb329 = load dp328+1 as u8
+    cb330 = call @chk(bb329, 34)
+    cnt = add cnt, cb330
+    !cb330
+    !bb329
+    !dp328
+    dp331 = call @sa_fmt_buffer_data(h322)
+    bb332 = load dp331+2 as u8
+    cb333 = call @chk(bb332, 34)
+    cnt = add cnt, cb333
+    !cb333
+    !bb332
+    !dp331
+    dp334 = call @sa_fmt_buffer_data(h322)
+    bb335 = load dp334+3 as u8
+    cb336 = call @chk(bb335, 93)
+    cnt = add cnt, cb336
+    !cb336
+    !bb335
+    !dp334
+    fr337 = call @sa_fmt_buffer_free(h322)
+    !fr337
+    !h322
+    return cnt
+@main() -> i32:
+L_ENTRY:
+    cnt = 0 as i64
+    buf = alloc 256
+    pbuf = alloc 128
+    rbuf = alloc 128
+    nullp = 0 as ptr
+    neg1 = sub 0, 1
+    neg5 = sub 0, 5
+    r0 = call @case0(buf, pbuf, rbuf, nullp, neg1, neg5)
+    cnt = add cnt, r0
+    !r0
+    done = eq cnt, 112
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
