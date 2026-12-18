@@ -551,5 +551,39 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
                                                     Resp.Bulk (Some (Printf.sprintf "%.17g" lat))])] else [])))) hits)))))
  | "GEOSEARCH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'geosearch' command"
  | "BITCOUNT"::_, _::k::_ -> Resp.Int (Int64.of_int (match Hashtbl.find_opt tbl k with Some v->String.fold_left (fun a c->let n=Char.code c in a+ (n land 1)+((n lsr 1) land 1)+((n lsr 2) land 1)+((n lsr 3) land 1)+((n lsr 4) land 1)+((n lsr 5) land 1)+((n lsr 6) land 1)+((n lsr 7) land 1)) 0 v|None->0))
+ | "GETBIT"::_, _::k::off::rest ->
+   if rest <> [] then Resp.Error "ERR wrong number of arguments for 'getbit' command"
+   else if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong
+   else (match (try Some (int_of_string off) with _ -> None) with
+     | Some off when off >= 0 ->
+       let byte = off / 8 and bit = 7 - (off mod 8) in
+       (match Hashtbl.find_opt tbl k with
+        | Some v when byte < String.length v ->
+          Resp.Int (Int64.of_int ((Char.code v.[byte] lsr bit) land 1))
+        | _ -> Resp.Int 0L)
+     | _ -> Resp.Error "ERR bit offset is not an integer or out of range")
+ | "GETBIT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'getbit' command"
+ | "SETBIT"::_, _::k::off::value::rest ->
+   if rest <> [] then Resp.Error "ERR wrong number of arguments for 'setbit' command"
+   else if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong
+   else (match (try Some (int_of_string off) with _ -> None),
+               (try Some (int_of_string value) with _ -> None) with
+     | Some off, Some bitval when off >= 0 && (bitval = 0 || bitval = 1) ->
+       let byte = off / 8 and bit = 7 - (off mod 8) in
+       let old = match Hashtbl.find_opt tbl k with Some v -> v | None -> "" in
+       let buf = Bytes.make (max (String.length old) (byte + 1)) '\000' in
+       Bytes.blit_string old 0 buf 0 (String.length old);
+       let prev = (Char.code (Bytes.get buf byte) lsr bit) land 1 in
+       let cur = Char.code (Bytes.get buf byte) in
+       Bytes.set buf byte
+         (Char.chr (if bitval = 1 then cur lor (1 lsl bit)
+                    else cur land lnot (1 lsl bit)));
+       Hashtbl.replace tbl k (Bytes.to_string buf);
+       Resp.Int (Int64.of_int prev)
+     | Some off, _ when off < 0 -> Resp.Error "ERR bit offset is not an integer or out of range"
+     | _, Some bitval when bitval <> 0 && bitval <> 1 ->
+       Resp.Error "ERR bit is not an integer or out of range"
+     | _ -> Resp.Error "ERR bit offset is not an integer or out of range")
+ | "SETBIT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'setbit' command"
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
