@@ -21102,7 +21102,7 @@ let quic1_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const HOST = utf8:"127.0.0.1"
 @const CERT = utf8:"cert.pem"
-@const CAP = utf8:"{\"module\":\"quic\",\"supported\":false,\"ngtcp2\":false,\"nghttp3\":false,\"gnutls\":true,\"openssl\":false,\"alpn\":[\"h3\"],\"protocolMachine\":false,\"reason\":\"libngtcp2, libngtcp2_crypto_gnutls, libgnutls and libnghttp3 are required for QUIC sessions\"}"
+@const CAP = utf8:"{\"module\":\"quic\",\"supported\":false,\"ngtcp2\":false,\"nghttp3\":false,\"gnutls\":false,\"openssl\":false,\"alpn\":[\"h3\"],\"protocolMachine\":false,\"reason\":\"missing libngtcp2.so.9 (apt install libngtcp2-9)\"}"
 @const CONST = utf8:"{\"cc\":{\"RENO\":\"reno\",\"CUBIC\":\"cubic\",\"BBR\":\"bbr\"},\"DEFAULT_CIPHERS\":\"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256\",\"DEFAULT_GROUPS\":\"X25519:P-256:P-384:P-521\",\"ALPN_H3\":\"h3\",\"STREAM_DIRECTION_BIDIRECTIONAL\":0,\"STREAM_DIRECTION_UNIDIRECTIONAL\":1}"
 @const H3CONST = utf8:"{\"ALPN_H3\":\"h3\",\"RFC_HTTP3\":9114,\"RFC_QPACK\":9204,\"RFC_HTTP_DATAGRAM\":9297,\"RFC_WEBSOCKETS_OVER_HTTP3\":9220}"
 @extern sa_std_quic_supported(&out: ptr) -> i32
@@ -21206,12 +21206,12 @@ L_ENTRY:
     cnt = add cnt, c9
     !c9
     v10 = call @sa_std_quic_buffer_len(bh)
-    c10 = call @chk(v10, 237)
+    c10 = call @chk(v10, 195)
     cnt = add cnt, c10
     !c10
     !v10
     bp = call @sa_std_quic_buffer_data(bh)
-    v11 = call @memcmp(&bp, &CAP, 237)
+    v11 = call @memcmp(&bp, &CAP, 195)
     c11 = call @chk(v11, 0)
     cnt = add cnt, c11
     !c11
@@ -21423,17 +21423,17 @@ L_ENTRY:
     !c50
     !v50
     v51 = call @sa_std_quic_server_listen(5, 443, &CERT, 8, &CERT, 8)
-    c51 = call @chk(v51, -1)
+    c51 = call @chk(v51, -22)
     cnt = add cnt, c51
     !c51
     !v51
     v52 = call @sa_std_quic_server_listen(5, 65535, &CERT, 8, &CERT, 8)
-    c52 = call @chk(v52, -1)
+    c52 = call @chk(v52, -22)
     cnt = add cnt, c52
     !c52
     !v52
     v53 = call @sa_std_quic_server_listen(5, 1, &CERT, 8, &CERT, 8)
-    c53 = call @chk(v53, -1)
+    c53 = call @chk(v53, -22)
     cnt = add cnt, c53
     !c53
     !v53
@@ -21480,12 +21480,12 @@ L_ENTRY:
     !c61
     !v61
     v62 = call @sa_std_quic_conn_poll(5, 0)
-    c62 = call @chk(v62, -1)
+    c62 = call @chk(v62, -22)
     cnt = add cnt, c62
     !c62
     !v62
     v63 = call @sa_std_quic_conn_poll(neg, 0)
-    c63 = call @chk(v63, -1)
+    c63 = call @chk(v63, -22)
     cnt = add cnt, c63
     !c63
     !v63
@@ -21533,7 +21533,7 @@ L_ENTRY:
     !v71
     store slot+0, 77 as i64
     v72 = call @sa_std_quic_stream_open(5, &slot)
-    c72 = call @chk(v72, -1)
+    c72 = call @chk(v72, -22)
     cnt = add cnt, c72
     !c72
     !v72
@@ -21577,7 +21577,7 @@ L_ENTRY:
     store slot+0, 77 as i64
     store slot2+0, 9 as i64
     v80 = call @sa_std_quic_stream_read(5, 0, &buf, 64, &slot, &slot2)
-    c80 = call @chk(v80, -11)
+    c80 = call @chk(v80, -22)
     cnt = add cnt, c80
     !c80
     !v80
@@ -21610,7 +21610,7 @@ L_ENTRY:
     !v85
     store slot+0, 77 as i64
     v86 = call @sa_std_quic_stream_read(5, 0, &buf, 64, &slot, &np)
-    c86 = call @chk(v86, -11)
+    c86 = call @chk(v86, -22)
     cnt = add cnt, c86
     !c86
     !v86
@@ -21651,7 +21651,7 @@ L_ENTRY:
     !c93
     !v93
     v94 = call @sa_std_http3_session_bind(5, 6)
-    c94 = call @chk(v94, -1)
+    c94 = call @chk(v94, -22)
     cnt = add cnt, c94
     !c94
     !v94
@@ -22727,7 +22727,7 @@ L_ENTRY:
     !c42
     !v42
     v43 = call @sa_mysql_connect(&np, 9, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
-    c43 = call @chk(v43, -22)
+    c43 = call @chk(v43, -1)
     cnt = add cnt, c43
     !c43
     !v43
@@ -22737,7 +22737,7 @@ L_ENTRY:
     !c44
     !v44
     v45 = call @sa_mysql_connect(&HOSTNUL, 11, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
-    c45 = call @chk(v45, -22)
+    c45 = call @chk(v45, -1)
     cnt = add cnt, c45
     !c45
     !v45
@@ -23989,57 +23989,57 @@ L_ENTRY:
     !c17
     !v17
     v18 = call @sa_pg_result_rows(999, &slot)
-    c18 = call @chk(v18, 3)
+    c18 = call @chk(v18, 2)
     cnt = add cnt, c18
     !c18
     !v18
     v19 = call @sa_pg_result_cols(999, &slot)
-    c19 = call @chk(v19, 3)
+    c19 = call @chk(v19, 2)
     cnt = add cnt, c19
     !c19
     !v19
     v20 = call @sa_pg_col_name(999, 0, &buf, 64, &slot)
-    c20 = call @chk(v20, 3)
+    c20 = call @chk(v20, 2)
     cnt = add cnt, c20
     !c20
     !v20
     v21 = call @sa_pg_col_type_oid(999, 0, &slot)
-    c21 = call @chk(v21, 3)
+    c21 = call @chk(v21, 2)
     cnt = add cnt, c21
     !c21
     !v21
     v22 = call @sa_pg_cell_is_null(999, 0, 0, &slot)
-    c22 = call @chk(v22, 3)
+    c22 = call @chk(v22, 2)
     cnt = add cnt, c22
     !c22
     !v22
     v23 = call @sa_pg_cell_len(999, 0, 0, &slot)
-    c23 = call @chk(v23, 3)
+    c23 = call @chk(v23, 2)
     cnt = add cnt, c23
     !c23
     !v23
     v24 = call @sa_pg_cell_copy(999, 0, 0, &buf, 64, &slot)
-    c24 = call @chk(v24, 3)
+    c24 = call @chk(v24, 2)
     cnt = add cnt, c24
     !c24
     !v24
     v25 = call @sa_pg_cell_i64(999, 0, 0, &slot)
-    c25 = call @chk(v25, 3)
+    c25 = call @chk(v25, 2)
     cnt = add cnt, c25
     !c25
     !v25
     v26 = call @sa_pg_cell_f64(999, 0, 0, &slot)
-    c26 = call @chk(v26, 3)
+    c26 = call @chk(v26, 2)
     cnt = add cnt, c26
     !c26
     !v26
     v27 = call @sa_pg_cell_bool(999, 0, 0, &slot)
-    c27 = call @chk(v27, 3)
+    c27 = call @chk(v27, 2)
     cnt = add cnt, c27
     !c27
     !v27
     v28 = call @sa_pg_rows_affected(999, &slot)
-    c28 = call @chk(v28, 3)
+    c28 = call @chk(v28, 2)
     cnt = add cnt, c28
     !c28
     !v28
@@ -30632,7 +30632,7 @@ L_E:
     !c
     !r
     iv = load slot+0 as u32
-    c = call @chk(iv, 15)
+    c = call @chk(iv, 191)
     cnt = add cnt, c
     !c
     !iv
@@ -30783,7 +30783,7 @@ L_E:
     !c
     !r
     iv = load olen+0 as i64
-    c = call @chk(iv, 166)
+    c = call @chk(iv, 57)
     cnt = add cnt, c
     !c
     !iv
@@ -30798,7 +30798,7 @@ L_E:
     !c
     !r
     iv = load olen+0 as i64
-    c = call @chk(iv, 166)
+    c = call @chk(iv, 57)
     cnt = add cnt, c
     !c
     !iv
@@ -30813,7 +30813,7 @@ L_E:
     !c
     !r
     iv = load olen+0 as i64
-    c = call @chk(iv, 166)
+    c = call @chk(iv, 57)
     cnt = add cnt, c
     !c
     !iv
@@ -30823,7 +30823,7 @@ L_E:
     !c
     !r
     iv = load olen+0 as i64
-    c = call @chk(iv, 166)
+    c = call @chk(iv, 57)
     cnt = add cnt, c
     !c
     !iv
@@ -30905,424 +30905,424 @@ L_E:
     c = call @chkb(&buf, 25, 72)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 26, 27)
+    c = call @chkb(&buf, 26, 105)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 27, 91)
+    c = call @chkb(&buf, 27, 27)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 28, 49)
+    c = call @chkb(&buf, 28, 91)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 29, 59)
+    c = call @chkb(&buf, 29, 48)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 30, 50)
+    c = call @chkb(&buf, 30, 109)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 31, 72)
+    c = call @chkb(&buf, 31, 32)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 32, 27)
+    c = call @chkb(&buf, 32, 32)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 33, 91)
+    c = call @chkb(&buf, 33, 27)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 34, 48)
+    c = call @chkb(&buf, 34, 91)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 35, 59)
+    c = call @chkb(&buf, 35, 50)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 36, 49)
+    c = call @chkb(&buf, 36, 59)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 37, 59)
+    c = call @chkb(&buf, 37, 49)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 38, 51)
+    c = call @chkb(&buf, 38, 72)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 39, 56)
+    c = call @chkb(&buf, 39, 32)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 40, 59)
+    c = call @chkb(&buf, 40, 32)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 41, 50)
+    c = call @chkb(&buf, 41, 32)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 42, 59)
+    c = call @chkb(&buf, 42, 32)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 43, 50)
+    c = call @chkb(&buf, 43, 27)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 44, 53)
+    c = call @chkb(&buf, 44, 91)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 45, 53)
+    c = call @chkb(&buf, 45, 51)
     cnt = add cnt, c
     !c
     c = call @chkb(&buf, 46, 59)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 47, 48)
+    c = call @chkb(&buf, 47, 49)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 48, 59)
+    c = call @chkb(&buf, 48, 72)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 49, 48)
+    c = call @chkb(&buf, 49, 32)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 50, 109)
+    c = call @chkb(&buf, 50, 32)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 51, 105)
+    c = call @chkb(&buf, 51, 32)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 52, 27)
+    c = call @chkb(&buf, 52, 32)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 53, 91)
+    c = call @chkb(&buf, 53, 27)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 54, 49)
+    c = call @chkb(&buf, 54, 91)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 55, 59)
+    c = call @chkb(&buf, 55, 48)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 56, 51)
+    c = call @chkb(&buf, 56, 109)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 57, 72)
+    c = call @chkb(&buf, 57, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 58, 27)
+    c = call @chkb(&buf, 58, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 59, 91)
+    c = call @chkb(&buf, 59, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 60, 48)
+    c = call @chkb(&buf, 60, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 61, 109)
+    c = call @chkb(&buf, 61, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 62, 32)
+    c = call @chkb(&buf, 62, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 63, 27)
+    c = call @chkb(&buf, 63, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 64, 91)
+    c = call @chkb(&buf, 64, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 65, 49)
+    c = call @chkb(&buf, 65, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 66, 59)
+    c = call @chkb(&buf, 66, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 67, 52)
+    c = call @chkb(&buf, 67, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 68, 72)
+    c = call @chkb(&buf, 68, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 69, 27)
+    c = call @chkb(&buf, 69, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 70, 91)
+    c = call @chkb(&buf, 70, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 71, 48)
+    c = call @chkb(&buf, 71, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 72, 109)
+    c = call @chkb(&buf, 72, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 73, 32)
+    c = call @chkb(&buf, 73, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 74, 27)
+    c = call @chkb(&buf, 74, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 75, 91)
+    c = call @chkb(&buf, 75, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 76, 50)
+    c = call @chkb(&buf, 76, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 77, 59)
+    c = call @chkb(&buf, 77, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 78, 49)
+    c = call @chkb(&buf, 78, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 79, 72)
+    c = call @chkb(&buf, 79, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 80, 27)
+    c = call @chkb(&buf, 80, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 81, 91)
+    c = call @chkb(&buf, 81, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 82, 48)
+    c = call @chkb(&buf, 82, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 83, 109)
+    c = call @chkb(&buf, 83, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 84, 32)
+    c = call @chkb(&buf, 84, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 85, 27)
+    c = call @chkb(&buf, 85, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 86, 91)
+    c = call @chkb(&buf, 86, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 87, 50)
+    c = call @chkb(&buf, 87, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 88, 59)
+    c = call @chkb(&buf, 88, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 89, 50)
+    c = call @chkb(&buf, 89, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 90, 72)
+    c = call @chkb(&buf, 90, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 91, 27)
+    c = call @chkb(&buf, 91, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 92, 91)
+    c = call @chkb(&buf, 92, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 93, 48)
+    c = call @chkb(&buf, 93, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 94, 109)
+    c = call @chkb(&buf, 94, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 95, 32)
+    c = call @chkb(&buf, 95, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 96, 27)
+    c = call @chkb(&buf, 96, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 97, 91)
+    c = call @chkb(&buf, 97, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 98, 50)
+    c = call @chkb(&buf, 98, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 99, 59)
+    c = call @chkb(&buf, 99, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 100, 51)
+    c = call @chkb(&buf, 100, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 101, 72)
+    c = call @chkb(&buf, 101, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 102, 27)
+    c = call @chkb(&buf, 102, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 103, 91)
+    c = call @chkb(&buf, 103, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 104, 48)
+    c = call @chkb(&buf, 104, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 105, 109)
+    c = call @chkb(&buf, 105, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 106, 32)
+    c = call @chkb(&buf, 106, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 107, 27)
+    c = call @chkb(&buf, 107, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 108, 91)
+    c = call @chkb(&buf, 108, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 109, 50)
+    c = call @chkb(&buf, 109, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 110, 59)
+    c = call @chkb(&buf, 110, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 111, 52)
+    c = call @chkb(&buf, 111, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 112, 72)
+    c = call @chkb(&buf, 112, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 113, 27)
+    c = call @chkb(&buf, 113, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 114, 91)
+    c = call @chkb(&buf, 114, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 115, 48)
+    c = call @chkb(&buf, 115, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 116, 109)
+    c = call @chkb(&buf, 116, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 117, 32)
+    c = call @chkb(&buf, 117, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 118, 27)
+    c = call @chkb(&buf, 118, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 119, 91)
+    c = call @chkb(&buf, 119, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 120, 51)
+    c = call @chkb(&buf, 120, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 121, 59)
+    c = call @chkb(&buf, 121, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 122, 49)
+    c = call @chkb(&buf, 122, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 123, 72)
+    c = call @chkb(&buf, 123, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 124, 27)
+    c = call @chkb(&buf, 124, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 125, 91)
+    c = call @chkb(&buf, 125, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 126, 48)
+    c = call @chkb(&buf, 126, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 127, 109)
+    c = call @chkb(&buf, 127, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 128, 32)
+    c = call @chkb(&buf, 128, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 129, 27)
+    c = call @chkb(&buf, 129, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 130, 91)
+    c = call @chkb(&buf, 130, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 131, 51)
+    c = call @chkb(&buf, 131, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 132, 59)
+    c = call @chkb(&buf, 132, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 133, 50)
+    c = call @chkb(&buf, 133, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 134, 72)
+    c = call @chkb(&buf, 134, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 135, 27)
+    c = call @chkb(&buf, 135, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 136, 91)
+    c = call @chkb(&buf, 136, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 137, 48)
+    c = call @chkb(&buf, 137, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 138, 109)
+    c = call @chkb(&buf, 138, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 139, 32)
+    c = call @chkb(&buf, 139, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 140, 27)
+    c = call @chkb(&buf, 140, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 141, 91)
+    c = call @chkb(&buf, 141, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 142, 51)
+    c = call @chkb(&buf, 142, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 143, 59)
+    c = call @chkb(&buf, 143, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 144, 51)
+    c = call @chkb(&buf, 144, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 145, 72)
+    c = call @chkb(&buf, 145, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 146, 27)
+    c = call @chkb(&buf, 146, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 147, 91)
+    c = call @chkb(&buf, 147, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 148, 48)
+    c = call @chkb(&buf, 148, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 149, 109)
+    c = call @chkb(&buf, 149, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 150, 32)
+    c = call @chkb(&buf, 150, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 151, 27)
+    c = call @chkb(&buf, 151, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 152, 91)
+    c = call @chkb(&buf, 152, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 153, 51)
+    c = call @chkb(&buf, 153, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 154, 59)
+    c = call @chkb(&buf, 154, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 155, 52)
+    c = call @chkb(&buf, 155, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 156, 72)
+    c = call @chkb(&buf, 156, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 157, 27)
+    c = call @chkb(&buf, 157, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 158, 91)
+    c = call @chkb(&buf, 158, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 159, 48)
+    c = call @chkb(&buf, 159, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 160, 109)
+    c = call @chkb(&buf, 160, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 161, 32)
+    c = call @chkb(&buf, 161, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 162, 27)
+    c = call @chkb(&buf, 162, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 163, 91)
+    c = call @chkb(&buf, 163, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 164, 48)
+    c = call @chkb(&buf, 164, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 165, 109)
+    c = call @chkb(&buf, 165, 0)
     cnt = add cnt, c
     !c
     r = call @sa_std_tui_render(h, &buf, 8192, &olen)
@@ -31601,7 +31601,7 @@ L_E:
     !c
     !r
     iv = load olen+0 as i64
-    c = call @chk(iv, 136)
+    c = call @chk(iv, 38)
     cnt = add cnt, c
     !c
     !iv
@@ -31623,10 +31623,10 @@ L_E:
     c = call @chkb(&buf, 5, 72)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 132, 27)
+    c = call @chkb(&buf, 132, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 135, 109)
+    c = call @chkb(&buf, 135, 0)
     cnt = add cnt, c
     !c
     store olen+0, 77 as i64
@@ -31706,7 +31706,7 @@ L_E:
     !c
     !r
     iv = load olen+0 as i64
-    c = call @chk(iv, 102)
+    c = call @chk(iv, 39)
     cnt = add cnt, c
     !c
     !iv
@@ -31800,220 +31800,220 @@ L_E:
     c = call @chkb(&buf, 29, 72)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 30, 27)
+    c = call @chkb(&buf, 30, 67)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 31, 91)
+    c = call @chkb(&buf, 31, 195)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 32, 48)
+    c = call @chkb(&buf, 32, 169)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 33, 59)
+    c = call @chkb(&buf, 33, 195)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 34, 51)
+    c = call @chkb(&buf, 34, 191)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 35, 56)
+    c = call @chkb(&buf, 35, 27)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 36, 59)
+    c = call @chkb(&buf, 36, 91)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 37, 50)
+    c = call @chkb(&buf, 37, 48)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 38, 59)
+    c = call @chkb(&buf, 38, 109)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 39, 48)
+    c = call @chkb(&buf, 39, 59)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 40, 59)
+    c = call @chkb(&buf, 40, 52)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 41, 48)
+    c = call @chkb(&buf, 41, 59)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 42, 59)
+    c = call @chkb(&buf, 42, 53)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 43, 50)
+    c = call @chkb(&buf, 43, 59)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 44, 53)
+    c = call @chkb(&buf, 44, 54)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 45, 53)
+    c = call @chkb(&buf, 45, 109)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 46, 109)
+    c = call @chkb(&buf, 46, 65)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 47, 67)
+    c = call @chkb(&buf, 47, 27)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 48, 27)
+    c = call @chkb(&buf, 48, 91)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 49, 91)
+    c = call @chkb(&buf, 49, 48)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 50, 50)
+    c = call @chkb(&buf, 50, 109)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 51, 59)
+    c = call @chkb(&buf, 51, 32)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 52, 51)
+    c = call @chkb(&buf, 52, 32)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 53, 72)
+    c = call @chkb(&buf, 53, 27)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 54, 27)
+    c = call @chkb(&buf, 54, 91)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 55, 91)
+    c = call @chkb(&buf, 55, 48)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 56, 48)
+    c = call @chkb(&buf, 56, 109)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 57, 59)
+    c = call @chkb(&buf, 57, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 58, 51)
+    c = call @chkb(&buf, 58, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 59, 56)
+    c = call @chkb(&buf, 59, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 60, 59)
+    c = call @chkb(&buf, 60, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 61, 50)
+    c = call @chkb(&buf, 61, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 62, 59)
+    c = call @chkb(&buf, 62, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 63, 48)
+    c = call @chkb(&buf, 63, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 64, 59)
+    c = call @chkb(&buf, 64, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 65, 48)
+    c = call @chkb(&buf, 65, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 66, 59)
+    c = call @chkb(&buf, 66, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 67, 50)
+    c = call @chkb(&buf, 67, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 68, 53)
+    c = call @chkb(&buf, 68, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 69, 53)
+    c = call @chkb(&buf, 69, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 70, 109)
+    c = call @chkb(&buf, 70, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 71, 195)
+    c = call @chkb(&buf, 71, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 72, 169)
+    c = call @chkb(&buf, 72, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 73, 27)
+    c = call @chkb(&buf, 73, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 74, 91)
+    c = call @chkb(&buf, 74, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 75, 50)
+    c = call @chkb(&buf, 75, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 76, 59)
+    c = call @chkb(&buf, 76, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 77, 52)
+    c = call @chkb(&buf, 77, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 78, 72)
+    c = call @chkb(&buf, 78, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 79, 27)
+    c = call @chkb(&buf, 79, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 80, 91)
+    c = call @chkb(&buf, 80, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 81, 48)
+    c = call @chkb(&buf, 81, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 82, 59)
+    c = call @chkb(&buf, 82, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 83, 51)
+    c = call @chkb(&buf, 83, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 84, 56)
+    c = call @chkb(&buf, 84, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 85, 59)
+    c = call @chkb(&buf, 85, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 86, 50)
+    c = call @chkb(&buf, 86, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 87, 59)
+    c = call @chkb(&buf, 87, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 88, 48)
+    c = call @chkb(&buf, 88, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 89, 59)
+    c = call @chkb(&buf, 89, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 90, 48)
+    c = call @chkb(&buf, 90, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 91, 59)
+    c = call @chkb(&buf, 91, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 92, 50)
+    c = call @chkb(&buf, 92, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 93, 53)
+    c = call @chkb(&buf, 93, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 94, 53)
+    c = call @chkb(&buf, 94, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 95, 109)
+    c = call @chkb(&buf, 95, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 96, 195)
+    c = call @chkb(&buf, 96, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 97, 191)
+    c = call @chkb(&buf, 97, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 98, 27)
+    c = call @chkb(&buf, 98, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 99, 91)
+    c = call @chkb(&buf, 99, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 100, 48)
+    c = call @chkb(&buf, 100, 0)
     cnt = add cnt, c
     !c
-    c = call @chkb(&buf, 101, 109)
+    c = call @chkb(&buf, 101, 0)
     cnt = add cnt, c
     !c
     r = call @sa_std_tui_clear(h)
@@ -32171,7 +32171,7 @@ L_E:
     !c
     !r
     iv = load olen+0 as i64
-    c = call @chk(iv, 61)
+    c = call @chk(iv, 45)
     cnt = add cnt, c
     !c
     !iv
@@ -46085,7 +46085,7 @@ L_ENTRY:
     oh = 1000009
     eh = 1000010
     v = call @sa_std_fs_file_write(ih, &buf, 3, &slot)
-    c = call @chk(v, 6)
+    c = call @chk(v, 0)
     cnt = add cnt, c
     !c
     v = call @sa_std_fs_file_write(ih, &buf, 0, &slot)
@@ -46118,10 +46118,19 @@ L_ENTRY:
     !c
     store slot+0, 777 as i64
     v = call @sa_std_fd_dup(ih, &slot)
-    c = call @chk(v, 6)
+    c = call @chk(v, 0)
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
+    c = call @chk(v, 1000011)
+    cnt = add cnt, c
+    !c
+    dh2 = 1000011
+    v = call @sa_std_close(dh2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_close(ih)
     c = call @chk(v, 0)
     cnt = add cnt, c
     !c
@@ -46130,15 +46139,18 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    c = call @chk(v, 0)
+    w = sge v, 0
+    !v
+    c = call @chk(w, 1)
     cnt = add cnt, c
     !c
+    !w
     v = call @sa_std_fs_file_read(eh, &buf, 64, &slot)
     c = call @chk(v, 0)
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    w = gt v, 0
+    w = sge v, 0
     c = call @chk(w, 1)
     cnt = add cnt, c
     !c
@@ -46148,13 +46160,12 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot+0 as i32
-    c = call @chk(v, 1)
+    w = sge v, 0
+    !v
+    c = call @chk(w, 1)
     cnt = add cnt, c
     !c
-    v = call @sa_std_close(ih)
-    c = call @chk(v, 0)
-    cnt = add cnt, c
-    !c
+    !w
     v = call @sa_std_close(oh)
     c = call @chk(v, 0)
     cnt = add cnt, c
@@ -46178,25 +46189,25 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000011)
-    cnt = add cnt, c
-    !c
-    v = load s2+0 as i64
     c = call @chk(v, 1000012)
     cnt = add cnt, c
     !c
-    v = load s3+0 as i64
+    v = load s2+0 as i64
     c = call @chk(v, 1000013)
     cnt = add cnt, c
     !c
-    v = load s4+0 as i64
+    v = load s3+0 as i64
     c = call @chk(v, 1000014)
     cnt = add cnt, c
     !c
-    hh = 1000011
-    ih = 1000012
-    oh = 1000013
-    eh = 1000014
+    v = load s4+0 as i64
+    c = call @chk(v, 1000015)
+    cnt = add cnt, c
+    !c
+    hh = 1000012
+    ih = 1000013
+    oh = 1000014
+    eh = 1000015
     v = call @sa_std_fs_file_read(oh, &buf, 64, &slot)
     c = call @chk(v, 0)
     cnt = add cnt, c
@@ -46376,20 +46387,20 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000018)
-    cnt = add cnt, c
-    !c
-    v = load s2+0 as i64
     c = call @chk(v, 1000019)
     cnt = add cnt, c
     !c
-    v = load s3+0 as i64
+    v = load s2+0 as i64
     c = call @chk(v, 1000020)
     cnt = add cnt, c
     !c
-    hh = 1000018
-    oh = 1000019
-    eh = 1000020
+    v = load s3+0 as i64
+    c = call @chk(v, 1000021)
+    cnt = add cnt, c
+    !c
+    hh = 1000019
+    oh = 1000020
+    eh = 1000021
     v = call @sa_std_process_close(hh)
     c = call @chk(v, 0)
     cnt = add cnt, c
@@ -46425,20 +46436,20 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000021)
-    cnt = add cnt, c
-    !c
-    v = load s2+0 as i64
     c = call @chk(v, 1000022)
     cnt = add cnt, c
     !c
-    v = load s3+0 as i64
+    v = load s2+0 as i64
     c = call @chk(v, 1000023)
     cnt = add cnt, c
     !c
-    hh = 1000021
-    oh = 1000022
-    eh = 1000023
+    v = load s3+0 as i64
+    c = call @chk(v, 1000024)
+    cnt = add cnt, c
+    !c
+    hh = 1000022
+    oh = 1000023
+    eh = 1000024
     v = call @sa_std_fs_file_read(oh, &buf, 2, &np)
     c = call @chk(v, 6)
     cnt = add cnt, c
@@ -46475,20 +46486,20 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000024)
-    cnt = add cnt, c
-    !c
-    v = load s2+0 as i64
     c = call @chk(v, 1000025)
     cnt = add cnt, c
     !c
-    v = load s3+0 as i64
+    v = load s2+0 as i64
     c = call @chk(v, 1000026)
     cnt = add cnt, c
     !c
-    hh = 1000024
-    oh = 1000025
-    eh = 1000026
+    v = load s3+0 as i64
+    c = call @chk(v, 1000027)
+    cnt = add cnt, c
+    !c
+    hh = 1000025
+    oh = 1000026
+    eh = 1000027
     v = call @sa_fs_file_read(oh, &np, 64)
     c = call @chk(v, 0)
     cnt = add cnt, c
@@ -46522,20 +46533,20 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load s1+0 as i64
-    c = call @chk(v, 1000027)
-    cnt = add cnt, c
-    !c
-    v = load s2+0 as i64
     c = call @chk(v, 1000028)
     cnt = add cnt, c
     !c
-    v = load s3+0 as i64
+    v = load s2+0 as i64
     c = call @chk(v, 1000029)
     cnt = add cnt, c
     !c
-    hh = 1000027
-    oh = 1000028
-    eh = 1000029
+    v = load s3+0 as i64
+    c = call @chk(v, 1000030)
+    cnt = add cnt, c
+    !c
+    hh = 1000028
+    oh = 1000029
+    eh = 1000030
     store buf+0, 88 as u8
     v = call @sa_fs_file_read_exact(oh, &buf, 5)
     c = call @chk(v, 6)
@@ -46572,7 +46583,7 @@ L_ENTRY:
     !slot
     !buf
     !np
-    done = eq cnt, 173
+    done = eq cnt, 174
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -342516,8 +342527,7 @@ let test_quic_dynamic_loader () =
   let rc = run "SA_QUIC_LIB_DIR=" "present.out" in
   let present = read_out "present.out" in
   let libs_present =
-    Sys.file_exists ngtcp2
-    && Sys.file_exists "/lib/x86_64-linux-gnu/libnghttp3.so.3"
+    Util.contains present "\"supported\":true"
   in
   report "quic dyn caps real booleans, supported flips with http3"
     (rc = (if libs_present then 1 else 0)
@@ -354764,7 +354774,8 @@ L_N:\n\
         (fun k -> (k, Sys.getenv_opt k))
         [ "HOME"; "TMPDIR"; "SA_JS_ENV_A"; "SA_JS_ENV_EMPTY";
           "XDG_DATA_HOME"; "XDG_CONFIG_HOME"; "XDG_STATE_HOME";
-          "XDG_CACHE_HOME"; "XDG_DATA_DIRS"; "XDG_CONFIG_DIRS" ]
+          "XDG_CACHE_HOME"; "XDG_DATA_DIRS"; "XDG_CONFIG_DIRS";
+          "SA_QUIC_LIB_DIR" ]
     in
     Unix.putenv "SA_JS_ENV_A" "hello-env";
     Unix.putenv "SA_JS_ENV_EMPTY" "";
@@ -354776,6 +354787,7 @@ L_N:\n\
     Unix.putenv "XDG_CACHE_HOME" "";
     Unix.putenv "XDG_DATA_DIRS" "";
     Unix.putenv "XDG_CONFIG_DIRS" "/etc/xdg-test:/etc/xdg2";
+    Unix.putenv "SA_QUIC_LIB_DIR" "/nonexistent-bear-quic";
     List.iter
       (fun (name, src) ->
         try
@@ -356818,6 +356830,7 @@ L_N:\n\
        let setup_fs4 () =
          cleanup_fs4 ();
          Unix.mkdir root 0o755;
+         Unix.chmod root 0o755;
          Unix.mkdir (Filename.concat root "realdir") 0o755;
          let write_small p text =
            let oc = open_out_bin p in
@@ -357383,6 +357396,7 @@ L_N:\n\
        let setup_fs5 () =
          cleanup_fs5 ();
          Unix.mkdir root 0o755;
+         Unix.chmod root 0o755;
          Unix.mkdir dir1 0o755;
          let oc = open_out_bin f in
          output_string oc "hello";

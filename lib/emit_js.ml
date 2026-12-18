@@ -12507,7 +12507,7 @@ function __fd_dup_raw(fdnum, out) {
   if (__proc_synth.has(fdnum)) {
     const rec = __proc_synth.get(fdnum);
     const probe = { proc: rec.st, which: rec.which };
-    if (__proc_stream_dead(probe)) return 6;
+    if (rec.which !== 2 && __proc_stream_dead(probe)) return 6;
     __store(__truncn(__num(out)), "u64",
       __proc_stream_alloc(rec.st, rec.which, false));
     return 0;
@@ -12681,7 +12681,7 @@ function __fd_dup(h, out) {
     return 0;
   }
   if (e.proc) {
-    if (__proc_stream_dead(e)) return 6;
+    if (e.which !== 2 && __proc_stream_dead(e)) return 6;
     __store(__truncn(out), "u64",
       __proc_stream_alloc(e.proc, e.which));
     return 0;
@@ -12970,7 +12970,7 @@ function __tui_leave(s) {
 function __tui_supported(out) {
   out = __truncn(out);
   if (out === 0) return 1;
-  __store(out, "u32", 15);
+  __store(out, "u32", 191);
   return 0;
 }
 function __tui_create(cols, rows, out) {
@@ -12985,7 +12985,7 @@ function __tui_create(cols, rows, out) {
     cols: cols, rows: rows,
     cur: __tui_cells(cols * rows, __tui_default_cell),
     prev: __tui_cells(cols * rows, __tui_invalid_cell),
-    entered: false, queue: new Uint8Array(0)
+    entered: false, queue: new Uint8Array(0), cursor: null
   });
   __store(out, "u64", h);
   return 0;
@@ -13137,6 +13137,8 @@ function __tui_render_bytes(s, commit) {
     for (let i = 0; i < t.length; i++) bytes.push(t.charCodeAt(i));
   };
   let any = false;
+  let expect = -1;
+  let lastStyle = null;
   for (let y = 0; y < s.rows; y++) {
     for (let x = 0; x < s.cols; x++) {
       const i = y * s.cols + x;
@@ -13144,24 +13146,42 @@ function __tui_render_bytes(s, commit) {
       if (c[0] !== p[0] || c[1] !== p[1] || c[2] !== p[2]
           || c[3] !== p[3]) {
         any = true;
-        text = "\x1b[" + (y + 1) + ";" + (x + 1) + "H\x1b[0";
-        for (const pair of attrSgr)
-          if ((c[3] & pair[0]) !== 0) text += ";" + pair[1];
-        if (c[1] !== 4294967295)
-          text += ";38;2;" + ((c[1] >> 16) & 255) + ";"
-            + ((c[1] >> 8) & 255) + ";" + (c[1] & 255);
-        if (c[2] !== 4294967295)
-          text += ";48;2;" + ((c[2] >> 16) & 255) + ";"
-            + ((c[2] >> 8) & 255) + ";" + (c[2] & 255);
-        text += "m";
-        pushText(text);
+        if (expect !== i)
+          pushText("\x1b[" + (y + 1) + ";" + (x + 1) + "H");
+        expect = x + 1 < s.cols ? i + 1 : -1;
+        const style = c[1] + "/" + c[2] + "/" + c[3];
+        if (lastStyle !== style) {
+          lastStyle = style;
+          text = "\x1b[0";
+          for (const pair of attrSgr)
+            if ((c[3] & pair[0]) !== 0) text += ";" + pair[1];
+          if (c[1] !== 4294967295)
+            text += ";38;2;" + ((c[1] >> 16) & 255) + ";"
+              + ((c[1] >> 8) & 255) + ";" + (c[1] & 255);
+          if (c[2] !== 4294967295)
+            text += ";48;2;" + ((c[2] >> 16) & 255) + ";"
+              + ((c[2] >> 8) & 255) + ";" + (c[2] & 255);
+          text += "m";
+          pushText(text);
+        }
         __tui_add_utf8(bytes, c[0] === 0 ? 32 : c[0]);
       }
     }
   }
   if (any) pushText("\x1b[0m");
+  if (s.cursor)
+    pushText("\x1b[" + (s.cursor[1] + 1) + ";" + (s.cursor[0] + 1)
+             + "H" + (s.cursor[2] ? "\x1b[?25h" : "\x1b[?25l"));
   if (commit) s.prev = s.cur.slice();
   return new Uint8Array(bytes);
+}
+function __tui_set_cursor(h, x, y, visible) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  x = __truncn(x); y = __truncn(y);
+  if (x < 0 || x >= s.cols || y < 0 || y >= s.rows) return 3;
+  s.cursor = [x, y, __truncn(visible) !== 0];
+  return 0;
 }
 function __tui_render(h, out, cap, outLen) {
   const s = __tui_session(h);
@@ -13287,6 +13307,16 @@ function __tui_parse_queue(s) {
       else if (p0 === 21n) code = 1020;
       else if (p0 === 23n) code = 1021;
       else if (p0 === 24n) code = 1022;
+    }
+    if (final === "~" && (nth(0, 0) === 200n || nth(0, 0) === 201n))
+      return { kind: nth(0, 0) === 200n ? 5 : 6, code: 0,
+               x: 0, y: 0, mods: 0, button: 0 };
+    if (final === "t" && nth(0, 0) === 8n) {
+      const ry = nth(1, 0), rx = nth(2, 0);
+      if (rx === 0n || ry === 0n) return __tui_no_event();
+      return { kind: 3, code: 0,
+               x: rx > 512n ? 512 : Number(rx),
+               y: ry > 256n ? 256 : Number(ry), mods: 0, button: 0 };
     }
     if (code === 0) return __tui_no_event();
     return __tui_key_event(code, final === "Z" ? mods | 1 : mods);
@@ -14138,10 +14168,10 @@ const __PROC_HELPER = [
   "                    os.close(3)",
   "                    os.close(xerr_r)",
   "                    if mode==2:",
-  "                        os.close(in_r)",
-  "                        os.dup2(in_w,0)",
-  "                        if in_w>2:",
-  "                            os.close(in_w)",
+  "                        os.close(in_w)",
+  "                        os.dup2(in_r,0)",
+  "                        if in_r>2:",
+  "                            os.close(in_r)",
   "                    if mode>=1:",
   "                        os.close(out_r)",
   "                        os.close(err_r)",
@@ -14186,8 +14216,7 @@ const __PROC_HELPER = [
   "                os._exit(127)",
   "            if mode==2:",
   "                os.close(in_r)",
-  "                os.close(in_w)",
-  "                in_r=-1",
+  "                in_r=in_w",
   "            if mode>=1:",
   "                os.close(out_w)",
   "                os.close(err_w)",
@@ -14236,8 +14265,18 @@ const __PROC_HELPER = [
   "                    send('ok %d %s'%(len(data),base64.b64encode(data).decode()))",
   "                except OSError:",
   "                    send('err')",
+  "        elif cmd=='write':",
+  "            if in_r<0:",
+  "                send('err')",
+  "            else:",
+  "                try:",
+  "                    data=unb64(parts[1])",
+  "                    n=os.write(in_r,data)",
+  "                    send('ok %d'%n)",
+  "                except OSError:",
+  "                    send('err')",
   "        elif cmd=='closefd':",
-  "            fd=out_r if parts[1]=='0' else err_r",
+  "            fd=out_r if parts[1]=='0' else (err_r if parts[1]=='1' else in_r)",
   "            if fd>=0:",
   "                try:",
   "                    os.close(fd)",
@@ -14245,8 +14284,10 @@ const __PROC_HELPER = [
   "                    pass",
   "            if parts[1]=='0':",
   "                out_r=-1",
-  "            else:",
+  "            elif parts[1]=='1':",
   "                err_r=-1",
+  "            else:",
+  "                in_r=-1",
   "            send('ok')",
   "        elif cmd=='close':",
   "            for fd in (in_r,out_r,err_r):",
@@ -14634,12 +14675,21 @@ function __proc_stream_write(e, ptr, len, out, stdForm) {
     }
     return 0;
   }
-  return 6;
+  if (e.which !== 2) return 6;
+  let data;
+  try { data = __bytes(ptr, len); } catch (err) { return 6; }
+  const resp = __proc_cmd(e.proc, "write " + __pty_b64(data));
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  if (stdForm) {
+    if (__truncn(out) === 0) return 6;
+    if (out > 0) __store(out, "u64", parseInt(resp.slice(3), 10) || 0);
+  }
+  return 0;
 }
 function __proc_stream_close_entry(e) {
   const st = e.proc;
   if (e.orig) st.origClosed[e.which] = true;
-  if (--st.streamRefs[e.which] <= 0 && e.which !== 2
+  if (--st.streamRefs[e.which] <= 0
       && !st.pipesClosed && st.sess) {
     st.synthDead[e.which] = true;
     __proc_cmd(st, "closefd " + e.which);
@@ -14917,7 +14967,8 @@ const __PTY_HELPER = [
   "        if cmd=='spawn':",
   "            cols=int(parts[1]); rows=int(parts[2])",
   "            file=unb64(parts[3])",
-  "            argv=[unb64(x) for x in parts[4:]]",
+  "            cwd=unb64(parts[4])",
+  "            argv=[unb64(x) for x in parts[5:]]",
   "            master=os.open('/dev/ptmx',os.O_RDWR|os.O_NOCTTY)",
   "            num=struct.unpack('I',fcntl.ioctl(master,0x80045430,struct.pack('I',0)))[0]",
   "            fcntl.ioctl(master,0x40045431,struct.pack('i',0))",
@@ -14938,6 +14989,8 @@ const __PTY_HELPER = [
   "                        fcntl.ioctl(0,0x540E,0)",
   "                    except OSError:",
   "                        pass",
+  "                    if cwd:",
+  "                        os.chdir(cwd)",
   "                    os.execvpe(file,argv,os.environ)",
   "                except BaseException:",
   "                    pass",
@@ -15061,7 +15114,7 @@ function __pty_b64(bytes) {
   return bytes.length === 0 ? "-"
     : Buffer.from(bytes).toString("base64");
 }
-function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, out) {
+function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, cwd, cwdLen, out) {
   out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
@@ -15071,6 +15124,7 @@ function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, out) {
   argvLen = __truncn(argvLen);
   if (file === 0 || fileLen <= 0 || argv === 0 || argvLen <= 0)
     return 1;
+  if (__truncn(cwd) === 0 && __truncn(cwdLen) > 0) return 1;
   const entries = [];
   try {
     for (let i = 0; i < argvLen; i++) {
@@ -15080,8 +15134,10 @@ function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, out) {
       entries.push([sp, slen]);
     }
   } catch (e) { return 1; }
-  let fileB, argvB;
+  let fileB, argvB, cwdB;
   try {
+    cwdB = (__truncn(cwd) === 0 || __truncn(cwdLen) <= 0)
+      ? Buffer.alloc(0) : __bytes(__truncn(cwd), __truncn(cwdLen));
     fileB = __bytes(file, fileLen);
     argvB = entries.map(function (e) { return __bytes(e[0], e[1]); });
   } catch (e) { return 6; }
@@ -15105,6 +15161,7 @@ function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, out) {
   const resp = __pty_cmd(sess,
     "spawn " + (__truncn(cols) & 0xFFFF) + " "
     + (__truncn(rows) & 0xFFFF) + " " + __pty_b64(fileB) + " "
+    + __pty_b64(cwdB) + " "
     + argvB.map(__pty_b64).join(" "));
   if (!resp || !resp.startsWith("ok ")) {
     try { child.kill(); } catch (e) {}
@@ -15193,6 +15250,15 @@ function __pty_pid(h, out) {
   const sess = __ptys.get(__truncn(h));
   if (!sess) return 2;
   __store(out, "i32", sess.pid);
+  return 0;
+}
+function __pty_master_fd(h, out) {
+  out = __truncn(out);
+  if (out === 0) return 1;
+  __store(out, "i32", -1);
+  const sess = __ptys.get(__truncn(h));
+  if (!sess) return 2;
+  __store(out, "i32", sess.fd);
   return 0;
 }
 function __pty_kill(h, sig) {
@@ -19619,13 +19685,68 @@ function __dtls_buffer_free(h) {
    succeeding, unknown -22); none of the surface
    touches sa_std_last_error. */
 const __quic_probe = new Map();
+let __quic_libs_cache = null;
+function __quic_libs() {
+  if (__quic_libs_cache) return __quic_libs_cache;
+  const specs = [["libngtcp2.so.9", "libngtcp2-9"],
+                 ["libngtcp2_crypto_gnutls.so.2",
+                  "libngtcp2-crypto-gnutls2"],
+                 ["libgnutls.so.30", "libgnutls30t64"],
+                 ["libnghttp3.so.3", "libnghttp3-3"]];
+  const fs = __node_fs();
+  const dir = (typeof process !== "undefined" && process.env
+               && process.env.SA_QUIC_LIB_DIR) || "";
+  const present = specs.map(function (sp) {
+    if (!fs) return false;
+    const paths = dir ? [dir + "/" + sp[0]]
+      : ["/lib/x86_64-linux-gnu/" + sp[0],
+         "/usr/lib/x86_64-linux-gnu/" + sp[0],
+         "/usr/lib/" + sp[0], "/lib/" + sp[0]];
+    const ld = (typeof process !== "undefined" && process.env
+                && process.env.LD_LIBRARY_PATH) || "";
+    if (!dir && ld)
+      for (const d of ld.split(":")) if (d) paths.push(d + "/" + sp[0]);
+    return paths.some(function (q) {
+      try { return fs.existsSync(q); } catch (e) { return false; }
+    });
+  });
+  let reason = "ngtcp2 + GnuTLS crypto backend + nghttp3 are available";
+  for (let i = 0; i < specs.length; i++)
+    if (!present[i]) {
+      reason = "missing " + specs[i][0]
+        + " (apt install " + specs[i][1] + ")";
+      break;
+    }
+  __quic_libs_cache = {
+    ngtcp2: present[0] && present[1], gnutls: present[2],
+    nghttp3: present[3], reason: reason
+  };
+  __quic_libs_cache.supported = __quic_libs_cache.ngtcp2
+    && __quic_libs_cache.nghttp3 && __quic_libs_cache.gnutls;
+  return __quic_libs_cache;
+}
+function __quic_capabilities() {
+  const q = __quic_libs();
+  const b = function (v) { return v ? "true" : "false"; };
+  return "{\"module\":\"quic\",\"supported\":" + b(q.supported)
+    + ",\"ngtcp2\":" + b(q.ngtcp2) + ",\"nghttp3\":" + b(q.nghttp3)
+    + ",\"gnutls\":" + b(q.gnutls)
+    + ",\"openssl\":false,\"alpn\":[\"h3\"],\"protocolMachine\":"
+    + b(q.supported) + ",\"reason\":\"" + q.reason + "\"}";
+}
 function __quic_supported(out) {
   out = __truncn(out);
   if (out === 0) return -22;
-  __store(out, "u32", 0);
+  __store(out, "u32", __quic_libs().supported ? 1 : 0);
   return 0;
 }
 function __quic_create(out) {
+  out = __truncn(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  return -1;
+}
+function __quic_client_connect(ep, out) {
   out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
@@ -19645,16 +19766,16 @@ function __quic_server_listen(ep, port) {
   port = __truncn(port);
   if (ep === 0 || port === 0 || port < 0 || port > 65535)
     return -22;
-  return -1;
+  return -22;
 }
 function __quic_conn_poll(conn) {
-  return __truncn(conn) === 0 ? -22 : -1;
+  return -22;
 }
 function __quic_stream_open(conn, out) {
   out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "i64", -1);
-  return __truncn(conn) === 0 ? -22 : -1;
+  return -22;
 }
 function __quic_stream_write(out) {
   out = __truncn(out);
@@ -19668,13 +19789,10 @@ function __quic_stream_read(conn, outRead, outFin, isQuic) {
   __store(outRead, "u64", 0);
   outFin = __truncn(outFin);
   if (outFin !== 0) __store(outFin, "u32", 0);
-  if (__truncn(conn) === 0) return -22;
-  return isQuic ? -11 : -22;
+  return -22;
 }
 function __http3_session_bind(sess, conn) {
-  if (__truncn(sess) === 0 || __truncn(conn) === 0)
-    return -22;
-  return -1;
+  return -22;
 }
 function __http3_submit(out) {
   out = __truncn(out);
@@ -24866,9 +24984,12 @@ function __pg_result_conn(h) {
   const c = __pg_conns.get(__truncn(h));
   return c && c.hasResult ? c : null;
 }
+function __pg_result_missing(h) {
+  return __pg_conns.has(__truncn(h)) ? 3 : 2;
+}
 function __pg_result_num(h, which, out) {
   const c = __pg_result_conn(h);
-  if (!c) return 3;
+  if (!c) return __pg_result_missing(h);
   out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", which === 0 ? c.rows.length : c.fields.length);
@@ -24876,14 +24997,14 @@ function __pg_result_num(h, which, out) {
 }
 function __pg_col_name(h, col, out, cap, outLen) {
   const c = __pg_result_conn(h);
-  if (!c) return 3;
+  if (!c) return __pg_result_missing(h);
   col = __truncn(col);
   if (col < 0 || col >= c.fields.length) return 1;
   return __pg_copy_out(c.fields[col][0], out, cap, outLen);
 }
 function __pg_col_type_oid(h, col, out) {
   const c = __pg_result_conn(h);
-  if (!c) return 3;
+  if (!c) return __pg_result_missing(h);
   col = __truncn(col);
   if (col < 0 || col >= c.fields.length) return 1;
   out = __truncn(out);
@@ -24899,7 +25020,7 @@ function __pg_cell(c, row, col) {
 }
 function __pg_cell_is_null_len(h, row, col, isNull, out) {
   const c = __pg_result_conn(h);
-  if (!c) return 3;
+  if (!c) return __pg_result_missing(h);
   const cell = __pg_cell(c, __truncn(row), __truncn(col));
   if (cell === undefined) return 1;
   out = __truncn(out);
@@ -24910,7 +25031,7 @@ function __pg_cell_is_null_len(h, row, col, isNull, out) {
 }
 function __pg_cell_copy(h, row, col, out, cap, outLen) {
   const c = __pg_result_conn(h);
-  if (!c) return 3;
+  if (!c) return __pg_result_missing(h);
   const cell = __pg_cell(c, __truncn(row), __truncn(col));
   if (cell === undefined) return 1;
   if (cell === null) return 3;
@@ -24956,7 +25077,7 @@ function __pg_parse_f64(s) {
 }
 function __pg_cell_typed(h, row, col, which, out) {
   const c = __pg_result_conn(h);
-  if (!c) return 3;
+  if (!c) return __pg_result_missing(h);
   const cell = __pg_cell(c, __truncn(row), __truncn(col));
   if (cell === undefined) return 1;
   if (cell === null) return 3;
@@ -24980,7 +25101,7 @@ function __pg_cell_typed(h, row, col, which, out) {
 }
 function __pg_rows_affected(h, out) {
   const c = __pg_result_conn(h);
-  if (!c) return 3;
+  if (!c) return __pg_result_missing(h);
   out = __truncn(out);
   if (out === 0) return 1;
   const tag = c.tag.trim();
@@ -31164,9 +31285,15 @@ let call_js ctx dst func args =
        | "sa_pty_spawn" ->
            assign
              (Printf.sprintf
-                "__pty_spawn(%s, %s, %s, %s, %s, %s, %s)"
+                "__pty_spawn(%s, %s, %s, %s, %s, %s, 0, 0, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5)
                 (arg 6))
+       | "sa_pty_spawn_cwd" ->
+           assign
+             (Printf.sprintf
+                "__pty_spawn(%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5)
+                (arg 6) (arg 7) (arg 8))
        | "sa_pty_read" ->
            assign
              (Printf.sprintf "__pty_read(%s, %s, %s, %s)"
@@ -31190,6 +31317,8 @@ let call_js ctx dst func args =
        | "sa_pty_pid" ->
            assign
              (Printf.sprintf "__pty_pid(%s, %s)" (arg 0) (arg 1))
+       | "sa_pty_master_fd" ->
+           assign (Printf.sprintf "__pty_master_fd(%s, %s)" (arg 0) (arg 1))
        | "sa_pty_kill" ->
            assign
              (Printf.sprintf "__pty_kill(%s, %s)" (arg 0) (arg 1))
@@ -31686,7 +31815,7 @@ let call_js ctx dst func args =
        | "sa_std_http3_session_create" ->
            assign (Printf.sprintf "__quic_create(%s)" (arg 0))
        | "sa_std_quic_client_connect" ->
-           assign (Printf.sprintf "__quic_create(%s)" (arg 10))
+           assign (Printf.sprintf "__quic_client_connect(%s, %s)" (arg 0) (arg 10))
        | "sa_std_quic_endpoint_destroy" | "sa_std_quic_conn_close"
        | "sa_std_http3_session_destroy" ->
            assign (Printf.sprintf "__quic_destroy(%s)" (arg 0))
@@ -31729,11 +31858,7 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__http3_response_status(%s)" (arg 2))
        | "sa_std_quic_capabilities_json" ->
-           assign
-             (Printf.sprintf
-                "__quic_json(%s, %s)" (arg 0)
-                (js_string
-                   "{\"module\":\"quic\",\"supported\":false,\"ngtcp2\":false,\"nghttp3\":false,\"gnutls\":true,\"openssl\":false,\"alpn\":[\"h3\"],\"protocolMachine\":false,\"reason\":\"libngtcp2, libngtcp2_crypto_gnutls, libgnutls and libnghttp3 are required for QUIC sessions\"}"))
+           assign (Printf.sprintf "__quic_json(%s, __quic_capabilities())" (arg 0))
        | "sa_std_quic_constants_json" ->
            assign
              (Printf.sprintf
@@ -32170,6 +32295,8 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__tui_feed(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
        | "sa_std_tui_poll_event" ->
            assign (Printf.sprintf "__tui_poll_event(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_std_tui_set_cursor" ->
+           assign (Printf.sprintf "__tui_set_cursor(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
        | "sa_netx_init" ->
            assign (Printf.sprintf "__netx_init(%s, %s)" (arg 0) (arg 1))
        | "sa_netx_listen" ->
