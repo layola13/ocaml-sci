@@ -6421,6 +6421,74 @@ export function makePureEnv(H) {
     sa_md5: digestRaw("md5"),
     sa_hmac_sha512: hmacRaw("sha512"),
   });
+  // ---- hkdf+pbkdf2 (unit 73d; interp sa_hkdf_sha256 /
+  // sa_pbkdf2_hmac_sha256) ----
+  // hkdf (salt,slen,ikm,ilen,info,flen,out,out_len): out_len
+  // <0 or >8160 -> 1, then out null (len>0), then null inputs
+  // with len>0; empty salt = 32 zero bytes (interp), expand
+  // counter from 1. pbkdf2 (pw,pwlen,salt,slen,iterations,
+  // out,out_len): iterations<1 or out_len<0 -> 1, then out
+  // null, then null pw/salt. len<=0 reads empty; out_len 0
+  // writes nothing (null out ok). Manual HMAC-SHA256 loops
+  // byte-equal to interp.
+  const hmac256buf = (key, msg) =>
+    createHmac("sha256", key).update(msg).digest();
+  const readArg = (ptr, len) => {
+    const l = suI63(len);
+    return l <= 0 ? Buffer.alloc(0) : memBytes(ptr, BigInt(l));
+  };
+  Object.assign(env, {
+    sa_hkdf_sha256: (salt, slen, ikm, ilen, info, flen, out, outLen) => {
+      const ol = suI63(outLen);
+      if (ol < 0 || ol > 255 * 32) return 1n;
+      if (ol > 0 && BigInt(out) === 0n) return 1n;
+      if ((suI63(slen) > 0 && BigInt(salt) === 0n) ||
+          (suI63(ilen) > 0 && BigInt(ikm) === 0n) ||
+          (suI63(flen) > 0 && BigInt(info) === 0n)) return 1n;
+      try {
+        let saltB = readArg(salt, slen);
+        if (saltB.length === 0) saltB = Buffer.alloc(32);
+        const prk = hmac256buf(saltB, readArg(ikm, ilen));
+        const infoB = readArg(info, flen);
+        const okm = Buffer.alloc(ol);
+        let prev = Buffer.alloc(0), done = 0, counter = 1;
+        while (done < ol) {
+          prev = hmac256buf(prk,
+            Buffer.concat([prev, infoB, Buffer.from([counter])]));
+          prev.copy(okm, done);
+          done += 32; counter++;
+        }
+        if (ol > 0) writeMem(out, okm);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_pbkdf2_hmac_sha256: (pw, pwlen, salt, slen, iterations, out, outLen) => {
+      const it = suI63(iterations), ol = suI63(outLen);
+      if (it < 1 || ol < 0) return 1n;
+      if (ol > 0 && BigInt(out) === 0n) return 1n;
+      if ((suI63(pwlen) > 0 && BigInt(pw) === 0n) ||
+          (suI63(slen) > 0 && BigInt(salt) === 0n)) return 1n;
+      try {
+        const pwB = readArg(pw, pwlen), saltB = readArg(salt, slen);
+        const dk = Buffer.alloc(ol);
+        let done = 0, block = 1;
+        while (done < ol) {
+          const idx = Buffer.alloc(4);
+          idx.writeUInt32BE(block);
+          let u = hmac256buf(pwB, Buffer.concat([saltB, idx]));
+          const t = Buffer.from(u);
+          for (let i = 2; i <= it; i++) {
+            u = hmac256buf(pwB, u);
+            for (let j = 0; j < 32; j++) t[j] ^= u[j];
+          }
+          t.copy(dk, done);
+          done += 32; block++;
+        }
+        if (ol > 0) writeMem(out, dk);
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
   // ---- rsa_pkcs1 family (unit 66c; interp sa_rsa_pkcs1_*) ----
   // verify (key,klen,hash_alg,digest,dlen,sig,slen,out_valid),
   // sign (key,klen,hash_alg,digest,dlen,out,cap,out_len).
