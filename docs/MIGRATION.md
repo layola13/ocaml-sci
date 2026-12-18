@@ -555,7 +555,8 @@ DESC 尾）、同值稳定保插入序，同列多键合法（后键
 不生效）；与 WHERE/GROUP BY 五列/HAVING 六条件/
 DISTINCT/LIMIT/OFFSET 可组合，聚合查询六键均须指
 别名或分组列（含未选出的分组列），DISTINCT 六键
-均须指结果列。第七键、任一键未知列/序数/尾逗号、
+均须指结果列。第七键（当时，单元 48 起七键）、
+任一键未知列/序数/尾逗号、
 UPDATE/DELETE 带 ORDER BY 均 prepare/query/exec
 报错 1 且 out 槽清零，
 query_json/step_json 按六键字典序产行；
@@ -607,6 +608,22 @@ GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
 prepare/query/exec 报错 1 且 out 槽清零；
 ASM 第七条件区落 scratch 57872、conn6 在 57968、
 having7_cells 落 57976（pseudo-item sel_n+6），
+既有布局不动）、
+sqlite 七键 ORDER BY（单元 48，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+[, col3 [ASC|DESC][, col4 [ASC|DESC]
+[, col5 [ASC|DESC][, col6 [ASC|DESC]
+[, col7 [ASC|DESC]]]]]]]，至多七键、
+各带方向，字典序比较，NULL/NaN 每键最小（ASC 首、
+DESC 尾）、同值稳定保插入序，同列多键合法（后键
+不生效）；与 WHERE/GROUP BY 六列/HAVING 七条件/
+DISTINCT/LIMIT/OFFSET 可组合，聚合查询七键均须指
+别名或分组列（含未选出的分组列），DISTINCT 七键
+均须指结果列。第八键、任一键未知列/序数/尾逗号、
+UPDATE/DELETE 带 ORDER BY 均 prepare/query/exec
+报错 1 且 out 槽清零，
+query_json/step_json 按七键字典序产行；
+ASM 第七键区落 scratch 59520（col/name/desc/item），
 既有布局不动）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
