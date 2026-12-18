@@ -4064,20 +4064,23 @@ export function makeNetEnv(H) {
       `"alpn":"${jsonEsc(s.alpn || "")}","session_reused":false}`
     : `{"version":"${s.protocol || "TLSv1.3"}","cipher":"${s.cipher}",` +
       `"alpn":"${jsonEsc(s.alpn || "")}"}`;
-  const tlsBufferTrio = (fam) => ({
-    [`sa_std_tls_${fam}_buffer_data`]: (h) => {
-      const e = probeEntry("tls_" + fam, h);
-      return e ? hostAlloc(e.buf) : 0n;
-    },
-    [`sa_std_tls_${fam}_buffer_len`]: (h) => {
-      const e = probeEntry("tls_" + fam, h);
-      return BigInt(e ? e.buf.length : 0);
-    },
-    [`sa_std_tls_${fam}_buffer_free`]: (h) => {
-      if (h === 0n) return 0n;
-      return probeEntry("tls_" + fam, h) && probeDelete(h) ? 0n : -22n;
-    },
-  });
+  // unit 58: buffer trio registered under literal names (was
+  // dynamically keyed since unit 42, invisible to the gap audit);
+  // semantics mirror interp probe_buffers dispatch: family must
+  // match, absent/negative handle data 0 / len 0 / free -22,
+  // free(0) is 0.
+  const tlsBufferData = (fam) => (h) => {
+    const e = probeEntry("tls_" + fam, h);
+    return e ? hostAlloc(e.buf) : 0n;
+  };
+  const tlsBufferLen = (fam) => (h) => {
+    const e = probeEntry("tls_" + fam, h);
+    return BigInt(e ? e.buf.length : 0);
+  };
+  const tlsBufferFree = (fam) => (h) => {
+    if (h === 0n) return 0n;
+    return probeEntry("tls_" + fam, h) && probeDelete(h) ? 0n : -22n;
+  };
   const tlsSupported = (out) => {
     if (out === 0n) return -22n;
     storeU32(out, 1);
@@ -4210,7 +4213,9 @@ export function makeNetEnv(H) {
     sa_std_tls_client_status_json: tlsStatusJson("client",
       '{"module":"tls_client","backend":"std.crypto.tls",' +
       '"supported":true,"protocolMachine":true}'),
-    ...tlsBufferTrio("client"),
+    sa_std_tls_client_buffer_data: tlsBufferData("client"),
+    sa_std_tls_client_buffer_len: tlsBufferLen("client"),
+    sa_std_tls_client_buffer_free: tlsBufferFree("client"),
     sa_std_tls_client_config_new(out) {
       if (out === 0n) return -22n;
       storeU64(out, 0n);
@@ -4366,7 +4371,9 @@ export function makeNetEnv(H) {
     sa_std_tls_server_status_json: tlsStatusJson("server",
       '{"module":"tls_server","backend":"native-ocaml",' +
       '"supported":true,"protocolMachine":true}'),
-    ...tlsBufferTrio("server"),
+    sa_std_tls_server_buffer_data: tlsBufferData("server"),
+    sa_std_tls_server_buffer_len: tlsBufferLen("server"),
+    sa_std_tls_server_buffer_free: tlsBufferFree("server"),
     sa_std_tls_server_ctx_create: tlsCtxCreate(false),
     sa_std_tls_server_ctx_create_memory: tlsCtxCreate(true),
     sa_std_tls_server_ctx_free(h) {
@@ -4922,7 +4929,9 @@ export function makeNetEnv(H) {
   };
   Object.assign(env, {
     sa_std_tls_shaped_supported: tlsSupported,
-    ...tlsBufferTrio("shaped"),
+    sa_std_tls_shaped_buffer_data: tlsBufferData("shaped"),
+    sa_std_tls_shaped_buffer_len: tlsBufferLen("shaped"),
+    sa_std_tls_shaped_buffer_free: tlsBufferFree("shaped"),
     sa_std_tls_shaped_connect: tlsShapedConnect("connect"),
     sa_std_tls_shaped_start_tls: tlsShapedConnect("start"),
     sa_std_tls_shaped_read: tlsReadWrite("client", true),

@@ -1,0 +1,208 @@
+// tls probe-buffer trio (unit 58): client/server/shaped
+// buffer_data/len/free over family-tagged probe buffers.
+// Producers: client/server status_json (no network); shaped
+// has no status producer, its trio is checked on absent /
+// cross-family / zero / negative handles here and on a live
+// negotiated_json buffer in tls_shaped.sa (unit 42c).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_tls_client_status_json(&out: ptr) -> i32
+@extern sa_std_tls_server_status_json(&out: ptr) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    neg22 = sub 0, 22
+    neg1 = sub 0, 1
+    r = call @sa_std_tls_client_status_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bh = load slot+0 as u64
+    c = sgt bh, 0
+    cnt = add cnt, c
+    bl = call @sa_std_tls_client_buffer_len(bh)
+    c = call @chk(bl, 90)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_client_buffer_data(bh)
+    c = sgt bp, 0
+    cnt = add cnt, c
+    b0 = load bp+0 as u8
+    c = call @chk(b0, 123)
+    cnt = add cnt, c
+    b0 = load bp+89 as u8
+    c = call @chk(b0, 125)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_server_buffer_len(bh)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_server_buffer_data(bh)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_server_buffer_free(bh)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_shaped_buffer_len(bh)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_shaped_buffer_data(bh)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_buffer_free(bh)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_client_buffer_len(bh)
+    c = call @chk(bl, 90)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_buffer_free(bh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_buffer_free(bh)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_client_buffer_len(bh)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_client_buffer_data(bh)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_server_status_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bh = load slot+0 as u64
+    bl = call @sa_std_tls_server_buffer_len(bh)
+    c = call @chk(bl, 88)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_server_buffer_data(bh)
+    b0 = load bp+0 as u8
+    c = call @chk(b0, 123)
+    cnt = add cnt, c
+    b0 = load bp+87 as u8
+    c = call @chk(b0, 125)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_client_buffer_len(bh)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_buffer_free(bh)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_shaped_buffer_len(bh)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_buffer_free(bh)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_tls_server_buffer_free(bh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_server_buffer_free(bh)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_client_buffer_data(0)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_client_buffer_len(0)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_buffer_free(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_server_buffer_data(0)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_server_buffer_len(0)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_server_buffer_free(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_shaped_buffer_data(0)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_shaped_buffer_len(0)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_buffer_free(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_client_buffer_data(neg1)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_client_buffer_len(neg1)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_buffer_free(neg1)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_server_buffer_data(neg1)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_server_buffer_len(neg1)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_server_buffer_free(neg1)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_shaped_buffer_data(neg1)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_shaped_buffer_len(neg1)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_buffer_free(neg1)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_client_buffer_data(999999)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_client_buffer_len(999999)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_buffer_free(999999)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_server_buffer_data(999999)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_server_buffer_len(999999)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_server_buffer_free(999999)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    bp = call @sa_std_tls_shaped_buffer_data(999999)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    bl = call @sa_std_tls_shaped_buffer_len(999999)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_buffer_free(999999)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    done = eq cnt, 54
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
