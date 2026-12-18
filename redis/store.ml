@@ -908,11 +908,13 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "UNWATCH"::_, _ -> watched:=[];Resp.Simple "OK"
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
-type conn={mutable in_multi:bool;mutable queue:string list list}
-let make_conn ()={in_multi=false;queue=[]}
+type conn={mutable in_multi:bool;mutable queue:string list list;mutable watched:((string*string option) list)}
+let make_conn ()={in_multi=false;queue=[];watched=[]}
 let exec_conn c args=match List.map String.uppercase_ascii args with
  |"MULTI"::_ -> c.in_multi<-true;c.queue<-[];Resp.Simple "OK"
  |"DISCARD"::_ -> c.in_multi<-false;c.queue<-[];Resp.Simple "OK"
- |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) !watched then (watched:=[];Resp.Array None) else (watched:=[];Resp.Array (Some (List.map exec q)))
+ |"WATCH"::_ -> (match args with _::ks->c.watched<-List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks|_->());Resp.Simple "OK"
+ |"UNWATCH"::_ -> c.watched<-[];Resp.Simple "OK"
+ |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map exec q)))
  |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
  |_ -> exec args
