@@ -3717,6 +3717,38 @@ static SA_UNUSED void sa_cx_out_end(void *out, int64_t need,
                                        : (uint64_t)need;
   if (k) sa_raw_memcpy(out, w, (size_t)k);
 }
+/* Same-block alias for in-place writers.  True
+   begin-inside-begin nesting on one block is unreachable
+   from the SA surface: no converted arm (sock parse x2,
+   base64url enc/dec, random) calls back into SA code or
+   another funnel arm between begin and end, the js
+   callback surface is poll-model, and the thread arms are
+   synchronous.  What a caller can do in one call is alias
+   the input with the destination or the out_len slot.
+   The interpreter snapshots the input (bytes_of_ptr)
+   before the out_len store and the out copy, so an
+   in-place writer must snapshot too when the ranges
+   overlap; otherwise an expanding encode overwrites
+   unread input in-bounds, and the out_len slot store
+   corrupts the input head.  Sequential reuse of one
+   block across calls needs no help: begin copies the
+   authoritative real prefix over the shadow prefix and
+   end syncs it back. */
+static SA_UNUSED int sa_cx_overlap(const void *a, int64_t an,
+                                   const void *b, int64_t bn) {
+  uintptr_t x = (uintptr_t)a, y = (uintptr_t)b;
+  if (!a || !b || an <= 0 || bn <= 0) return 0;
+  if (x < y) return y - x < (uint64_t)an;
+  return x - y < (uint64_t)bn;
+}
+static SA_UNUSED void *sa_cx_alias_snapshot(const void *src,
+                                            int64_t len) {
+  void *p;
+  if (len <= 0) return 0;
+  p = malloc((size_t)len);
+  if (p) sa_raw_memcpy(p, src, (size_t)len);
+  return p;
+}
 /* Fixed-size out slots: a registered block smaller than the
    slot width shadow-writes the overshoot (the interpreter
    zero-grows and the write lands; load reads it back).
@@ -4618,13 +4650,21 @@ static SA_UNUSED int32_t sa_cx_base64url_encode(void *data, int64_t dlen,
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
   if (dlen < 0 || dlen > SA_CX_DATA_MAX || (dlen > 0 && !data))
     return 1;
+  void *orig = data;
   data = sa_cx_stage(data, dlen);
   if (!out_len) return 1;
   int64_t rem = dlen % 3;
   uint64_t need = (uint64_t)(dlen / 3) * 4 + (rem ? (uint64_t)rem + 1 : 0);
+  void *snap = 0;
+  if (sa_cx_overlap(orig, dlen, out, (int64_t)need) ||
+      sa_cx_overlap(orig, dlen, out_len, 8)) {
+    snap = sa_cx_alias_snapshot(data, dlen);
+    if (dlen > 0 && !snap) return 1;
+    data = snap;
+  }
   sa_cx_slot64(out_len, need);
-  if (need > cap) return 9;
-  if (!out) return 1;
+  if (need > cap) { free(snap); return 9; }
+  if (!out) { free(snap); return 1; }
   const unsigned char *s = (const unsigned char *)data;
   char *o = (char *)sa_cx_out_begin(out, (int64_t)need);
   int64_t i = 0;
@@ -4648,6 +4688,7 @@ static SA_UNUSED int32_t sa_cx_base64url_encode(void *data, int64_t dlen,
     o[m++] = tbl[(b1 & 15) << 2];
   }
   sa_cx_out_end(out, (int64_t)need, o);
+  free(snap);
   return 0;
 }
 static SA_UNUSED int sa_cx_b64url_val(unsigned char ch) {
@@ -4663,6 +4704,7 @@ static SA_UNUSED int32_t sa_cx_base64url_decode(void *data, int64_t dlen0,
                                                 void *out_len) {
   if (dlen0 < 0 || dlen0 > SA_CX_DATA_MAX || (dlen0 > 0 && !data))
     return 1;
+  void *orig = data;
   data = sa_cx_stage(data, dlen0);
   const unsigned char *s = (const unsigned char *)data;
   int64_t n = dlen0;
@@ -4671,9 +4713,16 @@ static SA_UNUSED int32_t sa_cx_base64url_decode(void *data, int64_t dlen0,
   if (n % 4 == 1) return 1;
   uint64_t need = (uint64_t)(n / 4) * 3
                 + (n % 4 == 2 ? 1 : n % 4 == 3 ? 2 : 0);
+  void *snap = 0;
+  if (sa_cx_overlap(orig, dlen0, out, (int64_t)need) ||
+      sa_cx_overlap(orig, dlen0, out_len, 8)) {
+    snap = sa_cx_alias_snapshot(s, n);
+    if (n > 0 && !snap) return 1;
+    s = (const unsigned char *)snap;
+  }
   sa_cx_slot64(out_len, need);
-  if (need > cap) return 9;
-  if (!out) return 1;
+  if (need > cap) { free(snap); return 9; }
+  if (!out) { free(snap); return 1; }
   unsigned char *o =
     (unsigned char *)sa_cx_out_begin(out, (int64_t)need);
   uint64_t m = 0;
@@ -4685,6 +4734,7 @@ static SA_UNUSED int32_t sa_cx_base64url_decode(void *data, int64_t dlen0,
       v[k] = sa_cx_b64url_val(s[i + k]);
       if (v[k] < 0) {
         sa_cx_out_end(out, (int64_t)need, o);
+        free(snap);
         return 1;
       }
     }
@@ -4694,6 +4744,7 @@ static SA_UNUSED int32_t sa_cx_base64url_decode(void *data, int64_t dlen0,
     i += take;
   }
   sa_cx_out_end(out, (int64_t)need, o);
+  free(snap);
   return 0;
 }
 static SA_UNUSED uint64_t sa_cx_b64dec(void *in, int64_t len, void *out) {
@@ -42848,6 +42899,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_stage_buf"; "sa_stage_cap"; "sa_stage_next";
       "sa_cx_stage"; "sa_cx_out_ok"; "sa_cx_out_copy";
       "sa_cx_out_zero"; "sa_cx_out_begin"; "sa_cx_out_end";
+      "sa_cx_overlap"; "sa_cx_alias_snapshot";
       "sa_cx_slot64";
       "sa_cx_slot32"; "sa_cx_slot8"; "sa_cx_slotf64";
       "sa_cx_slotptr"; "sa_cx_load_bits";

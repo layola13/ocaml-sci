@@ -97435,6 +97435,9 @@ L_BAD:
   check "emit_c const shadow routing"
     (contains shadow_c "sa_const_add"
      && contains shadow_c "sa_const_size");
+  check "emit_c out_begin alias snapshot"
+    (contains shadow_c "sa_cx_overlap"
+     && contains shadow_c "sa_cx_alias_snapshot");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
