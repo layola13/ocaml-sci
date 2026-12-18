@@ -1753,6 +1753,52 @@ export function makeExtEnv(H) {
             },
           };
         })(),
+        // unit 72b: sa_term_raw_enter/leave mirror interp
+        // dispatch: out null -> 1 (checked first), out zeroed
+        // before the handle check; handle 1/2/3 = std in/out/
+        // err, other handles resolve via interp net tables
+        // (host ext has none: absent -> 2, disclosed; cf.
+        // term_epoll in net host). tcgetattr ENOTTY -> 8,
+        // EBADF -> 2. On a std tty the session is registered
+        // (stdin setRawMode; stdout/stderr raw mode has no
+        // node equivalent, no-op), leave restores + drops it,
+        // absent session -> 2.
+        ...(() => {
+          const sessions = new Map();   // BigInt -> fd
+          const stdStream = (h) => {
+            const n = Number(BigInt.asIntN(63, h));
+            return n === 1 ? [0, process.stdin]
+              : n === 2 ? [1, process.stdout]
+              : n === 3 ? [2, process.stderr] : null;
+          };
+          return {
+            sa_term_raw_enter(h, out) {
+              if (out === 0n) return 1n;
+              storeU64(out, 0n);
+              const s = stdStream(h);
+              if (!s) return 2n;
+              const [fd, stream] = s;
+              try { FS().fstatSync(fd); } catch { return 2n; }
+              if (!stream.isTTY) return 8n;
+              if (fd === 0 && stream.setRawMode)
+                stream.setRawMode(true);
+              const sess = allocHandle();
+              sessions.set(BigInt(sess), fd);
+              storeU64(out, BigInt(sess));
+              return 0n;
+            },
+            sa_term_raw_leave(sess) {
+              const key = BigInt.asIntN(63, sess);
+              if (!sessions.has(key)) return 2n;
+              const fd = sessions.get(key);
+              sessions.delete(key);
+              if (fd === 0 && process.stdin.isTTY &&
+                  process.stdin.setRawMode)
+                process.stdin.setRawMode(false);
+              return 0n;
+            },
+          };
+        })(),
         // unit 67: keyring family. interp dlopens libsecret-1
         // (SA_KEYRING_LIB override) via keyring_stubs.c; the
         // wasm host rides the bridge worker's persistent
