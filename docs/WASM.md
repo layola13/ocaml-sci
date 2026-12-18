@@ -1286,3 +1286,36 @@ pty_kill_try_wait 22
 26→18，普查 1942/1942，
 test_wasm 76/76。详见
 RESULT-WASM-UNIT85.md。
+单元 86 bcrypt+fs+if
+八合（bcrypt hash/
+verify、fs chroot/
+fchown/lchown、if
+nametoindex/ifaddrs_json、
+monotonic_ns）清。
+bcrypt 入 pure，
+EksBlowfish 全移植
+interp Bcrypt（$2x$
+符号扩展、pw NUL 截断、
+不可处理 hash 回 0
+match 0）；fs 三名入
+ext，lchown 镜像 interp
+共享 chown 臂跟随
+symlink，chroot 经
+python3 子进程尝试
+（回码镜像、宿主根不
+变分叉披露）；if 两名
+与 monotonic_ns 为
+interp C stub 名，宿主
+SA 形投影（ifindex 读
+sysfs、ifaddrs fmt 句柄
+JSON 同 C schema、
+CLOCK_MONOTONIC ns）。
+bcrypt 62 + chroot/
+fchown 19 + lchown 14
+检查双路 ok，
+nametoindex 6 +
+ifaddrs/monotonic 10
+检查 wasm ok。缺口
+18→10，普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT86.md。
