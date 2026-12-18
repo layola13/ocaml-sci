@@ -687,3 +687,19 @@ io_buffer 29 + io_read 49 检查双路
 ok。缺口 205→196，普查 1942/1942，
 test_wasm 76/76。
 详见 RESULT-WASM-UNIT63.md。
+
+单元 64 完整度续：pty_winsize 3 名 +
+string_from 3 名清。pty_winsize 入
+ext 宿主：双 out 先验 null→1 不置
+零，宿主暂无 pty 表全句柄缺席→2；
+get/set 为 interp C stub 名（直呼
+unknown extern），宿主按 stub fd
+语义 packed/-EBADF/-ENOTTY。
+string_from 入 ext fmt 表：
+char_code 低字节 raw、code_point
+越界/代理→U+FFFD、from_bytes
+len<=0 空句柄 null+len>0→0。
+pty_winsize 13 + string_from 56
+检查双路 ok。缺口 196→190，普查
+1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT64.md。
