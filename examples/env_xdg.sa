@@ -1,0 +1,580 @@
+// env_xdg family (unit 59b): data/config/state/cache home dirs
+// + data/config dirs; fmt-handle results read via fmt_buffer_*
+// (same table as interp). Non-empty XDG var verbatim; empty or
+// unset falls back to $HOME+subdir (HOME unset -> 0, HOME=""
+// -> "/"+subdir, trailing slash not doubled); dirs fall back
+// to interp defaults. Env set/remove inside the program so
+// both routes see identical state.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_env_set_var(&key: ptr, klen: u64, &val: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(&key: ptr, klen: u64) -> i32
+@extern sa_env_xdg_data_home_dir() -> u64
+@extern sa_env_xdg_config_home_dir() -> u64
+@extern sa_env_xdg_state_home_dir() -> u64
+@extern sa_env_xdg_cache_home_dir() -> u64
+@extern sa_env_xdg_data_dirs() -> u64
+@extern sa_env_xdg_config_dirs() -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const K_HOME = utf8:"HOME"
+@const V__home_u = utf8:"/home/u"
+@const K_XDG_DATA_HOME = utf8:"XDG_DATA_HOME"
+@const V__x_data = utf8:"/x/data"
+@const K_XDG_CONFIG_HOME = utf8:"XDG_CONFIG_HOME"
+@const V__x_cfg = utf8:"/x/cfg"
+@const K_XDG_STATE_HOME = utf8:"XDG_STATE_HOME"
+@const V__x_state = utf8:"/x/state"
+@const K_XDG_CACHE_HOME = utf8:"XDG_CACHE_HOME"
+@const V__x_cache = utf8:"/x/cache"
+@const K_XDG_DATA_DIRS = utf8:"XDG_DATA_DIRS"
+@const V__a__b = utf8:"/a:/b"
+@const K_XDG_CONFIG_DIRS = utf8:"XDG_CONFIG_DIRS"
+@const V__c__d = utf8:"/c:/d"
+@const V_ = utf8:""
+@const V__home_u__local_share = utf8:"/home/u/.local/share"
+@const V__home_u__config = utf8:"/home/u/.config"
+@const V__home_u__local_state = utf8:"/home/u/.local/state"
+@const V__home_u__cache = utf8:"/home/u/.cache"
+@const V__usr_local_share___usr_share_ = utf8:"/usr/local/share/:/usr/share/"
+@const V__etc_xdg = utf8:"/etc/xdg"
+@const V__home_u_ = utf8:"/home/u/"
+@const V___local_share = utf8:"/.local/share"
+@const V___config = utf8:"/.config"
+@const V___local_state = utf8:"/.local/state"
+@const V___cache = utf8:"/.cache"
+@const V__only_cache = utf8:"/only/cache"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    r = call @sa_env_set_var(&K_HOME, 4, &V__home_u, 7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_DATA_HOME, 13, &V__x_data, 7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_CONFIG_HOME, 15, &V__x_cfg, 6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_STATE_HOME, 14, &V__x_state, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_CACHE_HOME, 14, &V__x_cache, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_DATA_DIRS, 13, &V__a__b, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_CONFIG_DIRS, 15, &V__c__d, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_data_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 7, &V__x_data, 7)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_config_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 6, &V__x_cfg, 6)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_state_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 8, &V__x_state, 8)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_cache_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 8, &V__x_cache, 8)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_data_dirs()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 5, &V__a__b, 5)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_config_dirs()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 5, &V__c__d, 5)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_DATA_HOME, 13, &V_, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_CONFIG_HOME, 15, &V_, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_STATE_HOME, 14, &V_, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_CACHE_HOME, 14, &V_, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_DATA_DIRS, 13, &V_, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_CONFIG_DIRS, 15, &V_, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_data_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 20)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 20, &V__home_u__local_share, 20)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_config_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 15)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 15, &V__home_u__config, 15)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_state_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 20)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 20, &V__home_u__local_state, 20)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_cache_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 14, &V__home_u__cache, 14)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_data_dirs()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 29)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 29, &V__usr_local_share___usr_share_, 29)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_config_dirs()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 8, &V__etc_xdg, 8)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&K_XDG_DATA_HOME, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&K_XDG_CONFIG_HOME, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&K_XDG_STATE_HOME, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&K_XDG_CACHE_HOME, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&K_XDG_DATA_DIRS, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&K_XDG_CONFIG_DIRS, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_HOME, 4, &V__home_u_, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_data_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 20)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 20, &V__home_u__local_share, 20)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_config_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 15)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 15, &V__home_u__config, 15)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_state_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 20)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 20, &V__home_u__local_state, 20)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_cache_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 14, &V__home_u__cache, 14)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_data_dirs()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 29)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 29, &V__usr_local_share___usr_share_, 29)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_config_dirs()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 8, &V__etc_xdg, 8)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_HOME, 4, &V_, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_data_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 13)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 13, &V___local_share, 13)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_config_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 8, &V___config, 8)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_state_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 13)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 13, &V___local_state, 13)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_cache_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 7, &V___cache, 7)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_remove_var(&K_HOME, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_data_home_dir()
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_config_home_dir()
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_state_home_dir()
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_cache_home_dir()
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_data_dirs()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 29)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 29, &V__usr_local_share___usr_share_, 29)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_config_dirs()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 8, &V__etc_xdg, 8)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_env_set_var(&K_XDG_CACHE_HOME, 14, &V__only_cache, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_cache_home_dir()
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 11)
+    cnt = add cnt, c
+    bp = call @sa_fmt_buffer_data(h)
+    c = call @str_eq(bp, 11, &V__only_cache, 11)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = call @sa_env_xdg_data_home_dir()
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    done = eq cnt, 153
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

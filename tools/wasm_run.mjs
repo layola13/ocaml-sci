@@ -114,6 +114,16 @@ const hostMalloc = (n) => {
   return p;
 };
 const modstate = new Map();
+const envXdgHome = (key, subdir) => {
+  const v = process.env[key];
+  if (v) return fmtHandle(v);
+  const home0 = process.env.HOME;
+  if (home0 === undefined) return 0n;
+  const home = home0 === "" ? "/" : home0;
+  return fmtHandle(home.endsWith("/") ? home + subdir
+                                      : home + "/" + subdir);
+};
+const envXdgDirs = (key, dflt) => fmtHandle(process.env[key] || dflt);
 const envTarget = {
     sa_print_bytes(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
     // unit 39: sys_exit mirrors interp Exit_exn(code); unwind via a
@@ -149,6 +159,22 @@ const envTarget = {
       delete process.env[key];
       return 0n;
     },
+    // env_xdg family (unit 59b; interp env_xdg_home/env_xdg_dirs):
+    // result is an fmt handle (fmt_buffer_data/len/free read it,
+    // same table as interp fmt_buffers). Non-empty XDG var wins
+    // verbatim; home dirs fall back to $HOME + subdir (HOME unset
+    // returns 0, HOME="" joins as "/"+subdir, trailing slash on
+    // HOME not doubled); dirs fall back to the interp defaults.
+    // Env state is process.env, shared with set/remove above
+    // (interp env_overrides; same observable lookup). Values are
+    // JS strings: non-UTF-8 env bytes do not round-trip.
+    sa_env_xdg_data_home_dir: () => envXdgHome("XDG_DATA_HOME", ".local/share"),
+    sa_env_xdg_config_home_dir: () => envXdgHome("XDG_CONFIG_HOME", ".config"),
+    sa_env_xdg_state_home_dir: () => envXdgHome("XDG_STATE_HOME", ".local/state"),
+    sa_env_xdg_cache_home_dir: () => envXdgHome("XDG_CACHE_HOME", ".cache"),
+    sa_env_xdg_data_dirs: () =>
+      envXdgDirs("XDG_DATA_DIRS", "/usr/local/share/:/usr/share/"),
+    sa_env_xdg_config_dirs: () => envXdgDirs("XDG_CONFIG_DIRS", "/etc/xdg"),
     sa_modstate_get_u64: (k) => modstate.get(k) ?? 0n,
     sa_modstate_set_u64(k, v) { modstate.set(k, v); return 0n; },
     sa_math_floor: Math.floor, sa_math_ceil: Math.ceil,
