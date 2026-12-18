@@ -96834,6 +96834,288 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* @const straddle/prefix writes (2026-12-18 evaluation):
+     byte consts emit as static const arrays (.rodata), but
+     the referee only rejects a direct borrow store; one
+     alias hop (ptr_add, alloc slot, function parameter,
+     extern out argument) reaches the block and the
+     interpreter writes its zero-grown Bytes block happily.
+     The C shadow write landed the in-bounds prefix in the
+     const array and segfaulted (scratch const-straddle-eval
+     probe.sa: interpreter ok exit 0, build-c 139).  30
+     checks: funnel straddle/in-bounds sha256, ptr_add
+     straddle store + untouched prefix bytes, alloc/param
+     alias store, memset, atomic straddle/in-bounds,
+     rmw/cmpxchg in-bounds, memcpy dst, ipv4 parse into a
+     2-byte const (out_zero + out_copy), base64url encode
+     into 4-byte and 8-byte consts (out_begin straddle and
+     in-bounds), esc_html staging read of a written const,
+     pure slack store.  Expectations verified against the
+     interpreter first. *)
+  run_case "core_const_straddle" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@const K8A = utf8:"ABCDEFGH"
+@const K32 = utf8:"ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
+@const K8B = utf8:"ABCDEFGH"
+@const K8C = utf8:"ABCDEFGH"
+@const K8D = utf8:"ABCDEFGH"
+@const K8E = utf8:"ABCDEFGH"
+@const K8F = utf8:"ABCDEFGH"
+@const K8G = utf8:"ABCDEFGH"
+@const K8H = utf8:"ABCDEFGH"
+@const K8I = utf8:"ABCDEFGH"
+@const K8J = utf8:"ABCDEFGH"
+@const K2 = utf8:"AB"
+@const K4 = utf8:"ABCD"
+@const K8K = utf8:"ABCDEFGH"
+@const IP = utf8:"1.2.3.4"
+@const D1 = utf8:"hello?"
+@extern sa_sha256(&d: ptr, dl: u64, &out: ptr) -> i32
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wr(&p: ptr) -> i64:
+L_E:
+    store p+4, 72623859790382856 as i64
+    v = load p+4 as i64
+    return v
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    buf = alloc 64
+    r = call @sa_sha256(&ABC, 3, &K8A)
+    p = &K8A
+    v = load p+31 as u8
+    c = call @chk(v, 173)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as u8
+    c = call @chk(v, 186)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    !r
+    r = call @sa_sha256(&ABC, 3, &K32)
+    p = &K32
+    v = load p+31 as u8
+    c = call @chk(v, 173)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    !r
+    p = &K8B
+    q = ptr_add p, 4
+    store q+0, 72623859790382856 as i64
+    v = load q+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+3 as u8
+    c = call @chk(v, 68)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    p = &K8C
+    store slot+0, p as ptr
+    q = load slot+0 as ptr
+    store q+4, 72623859790382856 as i64
+    v = load q+4 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    v = call @wr(&K8D)
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    p = &K8E
+    q = ptr_add p, 0
+    memset q, 65, 16
+    v = load q+15 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    p = &K8F
+    q = ptr_add p, 4
+    atomic_store q+0, 72623859790382856 as i64 seq_cst
+    v = atomic_load q+0 as i64 seq_cst
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    p = &K8G
+    q = ptr_add p, 0
+    atomic_store q+0, 42 as i64 seq_cst
+    v = atomic_load q+0 as i64 seq_cst
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    old = atomic_rmw_add q+0, 5 as i64 acq_rel
+    c = call @chk(old, 42)
+    cnt = add cnt, c
+    !c
+    !old
+    v = load q+0 as i64
+    c = call @chk(v, 47)
+    cnt = add cnt, c
+    !c
+    !v
+    old, okv = cmpxchg q+0, 47, 99 as i64 acq_rel acquire
+    c = call @chk(okv, 1)
+    cnt = add cnt, c
+    !c
+    !old
+    !okv
+    v = load q+0 as i64
+    c = call @chk(v, 99)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    store buf+0, 72623859790382856 as i64
+    p = &K8H
+    q = ptr_add p, 4
+    memcpy q, buf, 8
+    v = load q+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    r = call @sa_net_ipv4_parse_ascii(&IP, 7, &K2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    p = &K2
+    v = load p+3 as u8
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    r = call @sa_base64url_encode(&D1, 6, &K4, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    p = &K4
+    v = load p+7 as u8
+    c = call @chk(v, 95)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    p = &K8I
+    q = ptr_add p, 0
+    store q+0, 90 as u8
+    n = call @sa_esc_html(&K8I, 8, &buf)
+    c = call @chk(n, 8)
+    cnt = add cnt, c
+    !c
+    !n
+    v = load buf+0 as u8
+    c = call @chk(v, 90)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    p = &K8J
+    q = ptr_add p, 0
+    store q+4096, 42 as i64
+    v = load q+4096 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    r = call @sa_base64url_encode(&D1, 6, &K8K, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    p = &K8K
+    v = load p+7 as u8
+    c = call @chk(v, 95)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    !slot
+    !buf
+    ok = eq cnt, 30
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   let shadow_c =
     emit_src
       (prelude
