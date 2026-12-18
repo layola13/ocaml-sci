@@ -882,3 +882,26 @@ extern）。缺口 128→122，
 普查 1942/1942，
 test_wasm 76/76。
 详见 RESULT-WASM-UNIT72.md。
+
+单元 73 crypto 八合
+（sha1/sha256/sha384/
+sha512/md5/hmac_sha512/
+hkdf_sha256/
+pbkdf2_hmac_sha256）清。
+全入 pure：digestRaw
+(data,len,out) out null
+先验回 1、len<=0 读空；
+hmac_sha512 复用 hmacRaw；
+hkdf/pbkdf2 手工
+HMAC-SHA256 循环镜像
+interp（空 salt 32 零、
+out_len 上限 8160、
+iterations<1 回 1）。
+sha1_sha256 382 +
+sha384_sha512 802 +
+md5_hmac_sha512 661 +
+hkdf_pbkdf2 541 检查
+双路 ok。缺口 122→114，
+普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT73.md。
