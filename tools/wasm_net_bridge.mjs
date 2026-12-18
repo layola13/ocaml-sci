@@ -17,6 +17,12 @@
 import { Worker } from "node:worker_threads";
 
 export const CHUNK = 1024 * 1024;
+// Unit 90c: binary side channel in the SAB. JSON lives at 64..BIN_OFF;
+// a top-level base64 `data` field over the threshold travels raw at
+// BIN_OFF instead (JSON stringify/parse of a 683 KiB string cost
+// ~2.2 ms per 512 KiB op). Host API unchanged (still base64).
+export const BIN_OFF = 4 * 1024 * 1024;
+const BIN_MIN_B64 = 8192;
 export const BLOCK_CAP_MS = Number(process.env.WASM_NET_TIMEOUT_MS ?? 120000);
 
 const WORKER_SRC = `
@@ -652,7 +658,7 @@ async function handle(req) {
     case "write": {
       const c = conns.get(req.id);
       if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
-      const data = Buffer.from(req.data, "base64");
+      const data = Buffer.isBuffer(req.data) ? req.data : Buffer.from(req.data, "base64");
       await new Promise((resolve, reject) =>
         c.sock.write(data, (e) => e ? reject(e) : resolve()));
       return { n: data.length };
@@ -735,7 +741,7 @@ async function handle(req) {
     case "udp_send": {
       const u = udps.get(req.id);
       if (!u) throw Object.assign(new Error("bad udp"), { code: "EBADF" });
-      const data = Buffer.from(req.data, "base64");
+      const data = Buffer.isBuffer(req.data) ? req.data : Buffer.from(req.data, "base64");
       await new Promise((resolve, reject) => {
         const cb = (e) => e ? reject(e) : resolve();
         if (req.host !== undefined) u.sock.send(data, req.port, req.host, cb);
@@ -1061,7 +1067,7 @@ async function handle(req) {
       const p = procs.get(req.id);
       if (!p || !p.child.stdin)
         throw Object.assign(new Error("bad proc stdin"), { code: "EBADF" });
-      const data = Buffer.from(req.data, "base64");
+      const data = Buffer.isBuffer(req.data) ? req.data : Buffer.from(req.data, "base64");
       await new Promise((resolve, reject) =>
         p.child.stdin.write(data, (e) => e ? reject(e) : resolve()));
       return { n: data.length };
@@ -1097,9 +1103,21 @@ async function pump() {
   busy = true;
   const len = Atomics.load(i32, 1);
   const req = JSON.parse(Buffer.from(u8.slice(64, 64 + len)).toString("utf8"));
+  if (req.binLen !== undefined) {
+    req.data = Buffer.from(u8.subarray(workerData.binOff,
+                                        workerData.binOff + req.binLen));
+    delete req.binLen;
+  }
   let resp;
   try { resp = await handle(req); }
   catch (e) { resp = errResp(e); }
+  if (typeof resp.data === "string" && resp.data.length > 8192) {
+    const raw = Buffer.from(resp.data, "base64");
+    if (raw.length <= u8.length - workerData.binOff) {
+      u8.set(raw, workerData.binOff);
+      resp = { ...resp, data: undefined, binLen: raw.length };
+    }
+  }
   const buf = Buffer.from(JSON.stringify(resp), "utf8");
   u8.set(buf, 64);
   Atomics.store(i32, 1, buf.length);
@@ -1117,7 +1135,7 @@ export function startBridge() {
   const sshPath = new URL("./wasm_ssh_bridge.cjs", import.meta.url).pathname;
   const dtlsPath = new URL("./wasm_dtls_bridge.cjs", import.meta.url).pathname;
   const worker = new Worker(WORKER_SRC,
-    { eval: true, workerData: { sab, sshPath, dtlsPath } });
+    { eval: true, workerData: { sab, sshPath, dtlsPath, binOff: BIN_OFF } });
   worker.unref();
   bridge = { sab, worker, i32: new Int32Array(sab), u8: new Uint8Array(sab), dead: false };
   return bridge;
@@ -1129,8 +1147,17 @@ export function rpc(req, timeoutMs = BLOCK_CAP_MS) {
     console.error("[net rpc]", req.op, req.id ?? "", req.host ?? "", req.port ?? "");
   const b = bridge ?? startBridge();
   if (b.dead) return { error: "EIO", message: "net bridge dead (earlier op timed out)" };
-  const payload = Buffer.from(JSON.stringify({ ...req, timeoutMs }), "utf8");
-  if (payload.length > b.u8.length - 64)
+  let wire = { ...req, timeoutMs };
+  if (typeof req.data === "string" && req.data.length > BIN_MIN_B64) {
+    const raw = Buffer.from(req.data, "base64");
+    if (raw.length <= b.u8.length - BIN_OFF) {
+      b.u8.set(raw, BIN_OFF);
+      wire = { ...wire, data: undefined, binLen: raw.length };
+    }
+  }
+  const payload = Buffer.from(JSON.stringify(wire), "utf8");
+  if (payload.length > (wire.binLen !== undefined ? BIN_OFF - 64
+                                                  : b.u8.length - 64))
     return { error: "EMSGSIZE", message: "net rpc payload too large" };
   b.u8.set(payload, 64);
   Atomics.store(b.i32, 1, payload.length);
@@ -1148,6 +1175,11 @@ export function rpc(req, timeoutMs = BLOCK_CAP_MS) {
   }
   const len = Atomics.load(b.i32, 1);
   const resp = JSON.parse(Buffer.from(b.u8.slice(64, 64 + len)).toString("utf8"));
+  if (resp.binLen !== undefined) {
+    resp.data = Buffer.from(b.u8.subarray(BIN_OFF, BIN_OFF + resp.binLen))
+      .toString("base64");
+    delete resp.binLen;
+  }
   Atomics.store(b.i32, 0, 0);
   Atomics.notify(b.i32, 0);
   if (process.env.WASM_NET_DEBUG)
