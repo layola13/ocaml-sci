@@ -1,0 +1,72 @@
+{
+ "ok": 24000,
+ "bad": 0,
+ "err": 0,
+ "rps": 4220,
+ "slot0_file_total": {
+  "n": 24000,
+  "ns_per_call": 59722,
+  "ns_per_req": 59722.2
+ },
+ "slot1_file_poll": {
+  "n": 24000,
+  "ns_per_call": 3654,
+  "ns_per_req": 3654.1
+ },
+ "slot2_rh_build": {
+  "n": 24000,
+  "ns_per_call": 2002,
+  "ns_per_req": 2001.7
+ },
+ "slot3_rh_send": {
+  "n": 24000,
+  "ns_per_call": 10800,
+  "ns_per_req": 10799.9
+ },
+ "slot4_sendto_syscall": {
+  "n": 24000,
+  "ns_per_call": 7020,
+  "ns_per_req": 7019.7
+ },
+ "slot5_sendfile_loop": {
+  "n": 24000,
+  "ns_per_call": 30720,
+  "ns_per_req": 30719.9
+ },
+ "slot6_sendfile_syscall": {
+  "n": 24000,
+  "ns_per_call": 27072,
+  "ns_per_req": 27072.2
+ },
+ "slot7_file_mark": {
+  "n": 24000,
+  "ns_per_call": 1568,
+  "ns_per_req": 1567.7
+ },
+ "sendto_glue_ns_per_req": 3780.1,
+ "sendfile_glue_ns_per_req": 3647.8,
+ "parts_sum_ns_per_req": 48743.3,
+ "glue_gap_ns_per_req": 10978.9,
+ "sendto_calls_per_req": 1.0,
+ "sendfile_calls_per_req": 1.0,
+ "counts": {
+  "file_total": 24000,
+  "file_poll": 24000,
+  "rh_build": 24000,
+  "rh_send": 24000,
+  "sendto_syscall": 24000,
+  "sendfile_loop": 24000,
+  "sendfile_syscall": 24000,
+  "file_mark": 24000
+ },
+ "anomalies": {
+  "file_total": 0,
+  "file_poll": 0,
+  "rh_build": 0,
+  "rh_send": 0,
+  "sendto_syscall": 0,
+  "sendfile_loop": 0,
+  "sendfile_syscall": 0,
+  "file_mark": 0
+ }
+}
