@@ -543,3 +543,19 @@ as_* 共 object getter conv/array_push×6 node
 211 检查双路 ok。缺口 326→301，普查
 1942/1942，test_wasm 76/76。详见
 RESULT-WASM-UNIT55.md。
+
+单元 56 完整度续：sa_regex 族 22 名全清。
+interp 自研回溯引擎整段移植 pure 宿主
+（PURE_NAME 扩 sa_regex_，未用 JS RegExp）：
+BRE/ERE/icase/newline cflags、类/POSIX/
+锚点/反向引用/词界/区间≤255、2M 步上限，
+exec 显式回溯栈（步数计数同 interp）。
+quirk 照镜像：POSIX 类名首字母被跳
+（[[:digit:]] 失败、[[:ddigit:]] 可用）、
+\d literal、叠量词 nullable 步数上限无
+匹配、pattern NUL 截断/text NUL 拒。replace
+$ 展开（$& $` $' $$ $1-$99 两位优先）、
+split 保留捕获组/limit 截断丢尾。regex 740
++ regex_replace 356 检查双路 ok。缺口
+301→279，普查 1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT56.md。
