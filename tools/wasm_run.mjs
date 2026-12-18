@@ -6,7 +6,25 @@
 // status when non-zero, else the payload (interp/asm convention).
 // Usage: node tools/wasm_run.mjs prog.wasm [exportName]
 import { readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, enableCompileCache } from "node:module";
+// Unit 88b startup: completeness rounds grew the lazy host files
+// (pure 309KB / net 276KB / ext 199KB; first import 11-12ms each).
+// V8 compile cache turns repeat parses into cache hits (~4-8ms
+// measured on pure/ext programs). Enabled before any lazy require;
+// this file's own parse is already paid. Cache dir under tmpdir
+// (WASM_COMPILE_CACHE_DIR overrides, WASM_COMPILE_CACHE=0 opts
+// out; NODE_COMPILE_CACHE already set also wins). Failures are
+// swallowed: cache is an optimization, never a requirement.
+if (process.env.WASM_COMPILE_CACHE !== "0" &&
+    !process.env.NODE_COMPILE_CACHE &&
+    typeof enableCompileCache === "function") {
+  try {
+    const os = createRequire(import.meta.url)("node:os");
+    const dir = process.env.WASM_COMPILE_CACHE_DIR ||
+      `${os.tmpdir()}/ocaml-sci-wasm-ccache`;
+    enableCompileCache(dir);
+  } catch { /* no cache, plain parse */ }
+}
 // Unit 18 startup: net host (4754 lines, ~13ms parse), zlib and os
 // load lazily on first use; a hello-class program pays none of it.
 // require(esm) loads the .mjs net host synchronously at first net
