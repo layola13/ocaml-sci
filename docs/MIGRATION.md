@@ -656,7 +656,7 @@ a k b k c k d k e k f k (g k h) k i、a k b k c k d k e k
 f k g k (h k i)），分组覆盖优先、余下条件与组作一个
 原子按同一优先级组合；? 参数按书写顺序绑定；SELECT
 （ORDER BY/LIMIT/GROUP BY/HAVING/DISTINCT 组合）、
-UPDATE、DELETE 全支持。第十条件、第二对括号、嵌套
+UPDATE、DELETE 全支持。第十条件（当时，单元 54 起十条件）、第二对括号、嵌套
 括号、括号内单条件/三条件、括号无外侧条件、未闭合
 括号、未知列（任一条件）均 prepare/query/exec 报错 1
 且 out 槽清零；ASM 第九条件区落 scratch 59600 起
@@ -707,6 +707,27 @@ DISTINCT、ORDER BY 非分组列均 prepare/query/exec
 报错 1 且 out 槽清零；ASM 第八分组列区落 scratch
 61888（col）/61896（name[16]），ORDER BY 分组键
 编码扩 -9，既有布局不动）、
+sqlite 十条件 WHERE（单元 54，interp 与 ASM 同语义：
+WHERE 至多十条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB），同连接符十 AND/十 OR 与
+混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
+（OR 的 AND 组，判别形测试钉死）；单层括号可组
+三至十条件中任意相邻两条件（十条件九种位置
+(a k b) k c k d k e k f k g k h k i k j、a k (b k c) k d k e
+k f k g k h k i k j、a k b k (c k d) k e k f k g k h k i k j、
+a k b k c k (d k e) k f k g k h k i k j、a k b k c k d k
+(e k f) k g k h k i k j、a k b k c k d k e k (f k g) k h k i
+k j、a k b k c k d k e k f k (g k h) k i k j、a k b k c k d
+k e k f k g k (h k i) k j、a k b k c k d k e k f k g k h k
+(i k j)），分组覆盖优先、余下条件与组作一个
+原子按同一优先级组合；? 参数按书写顺序绑定；SELECT
+（ORDER BY/LIMIT/GROUP BY/HAVING/DISTINCT 组合）、
+UPDATE、DELETE 全支持。第十一条件、第二对括号、嵌套
+括号、括号内单条件/三条件、括号无外侧条件、未闭合
+括号、未知列（任一条件）均 prepare/query/exec 报错 1
+且 out 槽清零；ASM 第十条件区落 scratch 61912 起
+（flag/col/name/val/op/val2/in_vals/in_n/like tokens），
+conn9 在 62512，既有布局不动）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
