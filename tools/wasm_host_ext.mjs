@@ -910,6 +910,19 @@ export function makeExtEnv(H) {
     // across calls) matches interp.
     sa_thread_current_id: () => BigInt(process.pid),
     sa_thread_yield_now: () => 0n,
+    // as/into raw handle projection (unit 83b; interp
+    // stores h itself as u64, 0 handle stores 0 and
+    // returns 2; null out crashes in interp mem_store,
+    // mirrored with a throw).
+    sa_thread_as_pthread_t(h, out) {
+      if (BigInt(out) === 0n)
+        throw new Error("store to non-pointer");
+      storeU64(out, BigInt(h));
+      return BigInt(h) === 0n ? 2n : 0n;
+    },
+    sa_thread_into_pthread_t(h, out) {
+      return env.sa_thread_as_pthread_t(h, out);
+    },
     sa_task_spawn(entry, arg, outp) {
       const h = allocHandle();
       storeU64(outp, BigInt(h));
