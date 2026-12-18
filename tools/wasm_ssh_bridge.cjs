@@ -1616,6 +1616,23 @@ async function handle(req) {
         if (ss) { ss.pending = null; ss.sess.disconnect(); }
         return { status: 0 };
       }
+      case "ssh_client_channel_open": {
+        // peer-script helper: raw client channel for examples
+        const c = clients.get(req.id);
+        try {
+          const ch = await clientOpenChannel(c.sess);
+          const id = nextId++;
+          channels.set(id, ch);
+          return { status: 0, id };
+        } catch { return { status: 6 }; }
+      }
+      case "ssh_client_channel_exec": {
+        const ch = channels.get(req.id);
+        try {
+          await ch.request("exec", [strBuf(unb64(req.command))]);
+          return { status: 0 };
+        } catch { return { status: 6 }; }
+      }
       case "ssh_sftp_serve": {
         // peer-script helper (not an SA surface): serve SFTP v3 on
         // the accepted channel against a filesystem root, for
