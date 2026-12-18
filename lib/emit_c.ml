@@ -2814,6 +2814,13 @@ let emit_c (m : module_) : string =
      direct names are used (POSIX; windows has no libdl,\n\
      -lm only).  zig cc cross targets: x86_64-linux-musl,\n\
      aarch64-linux-musl, x86_64-windows-gnu. */";
+  (* shipping flags (perf baseline suggestion 5, muse 64206):
+     loadstore measured -O1 compile 38% faster / run 8% slower
+     than -O2, -O3 run 40% faster at -O2 compile time *)
+  emit
+    "/* build: shipping -O2 (or -O3: same compile time, faster\n\
+     run); development -O1 (faster compile, slightly slower\n\
+     run). */";
   emit "#include <stdint.h>";
   emit "#include <stddef.h>";
   emit "#include <stdlib.h>";
