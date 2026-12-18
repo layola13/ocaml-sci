@@ -170017,7 +170017,7 @@ let test_emit_c () =
         \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+    1 "";
   run_case "extern_variadic_stub"
     (prelude
      ^ "@extern sa_std_missing_variadic(&fmt: ptr, ...) -> i32\n\
@@ -170025,7 +170025,7 @@ let test_emit_c () =
         \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+    1 "";
   run_case "extern_fallible_stub"
     ("@extern sa_std_missing_fallible() -> i64!\n\
       @main() -> i32!:\nL_E:\n    r = call @sa_std_missing_fallible()\n\
@@ -171033,25 +171033,26 @@ let test_emit_c () =
         \    ok = eq r, -1\n    !r\n    !x\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
-  (* weak stub surface inventory (2026-12-17): sentinel table pins.
-     Signed -1, fallible status 1 and variadic are pinned above
-     (extern_weak_stub / extern_fallible_stub /
-     extern_variadic_stub); void, unsigned, ptr and float sentinels
-     are pinned here.  A stub call always prints a stderr
-     diagnostic, but a program that ignores the sentinel keeps
-     running: the interpreter instead raises Runtime_error for an
-     unknown extern (exit 1) and implements 1269 extern names that
-     emit_c weak-stubs (e.g. sa_math_sqrt below, interpreter
-     sqrt(16.0) = 4.0, stub sentinel 0.0).  Abort-vs-sentinel is a
-     semantic ruling registered for muse, not changed here; these
-     pins document current behaviour. *)
+    1 "";
+  (* weak stub surface inventory (2026-12-17) + abort C hybrid
+     (muse 63932): unknown externs (any name outside the ruled
+     strong-symbol / not-mirrored family prefixes) and core/math
+     arity fallbacks print the stderr diagnostic then exit(1),
+     aligning the interpreter trap (unknown extern / missing
+     argument, exit 1); the sentinel-check recovery shape no
+     longer continues.  Ruled-family names keep the sentinel
+     (-1 signed, 0 unsigned/ptr/float, fallible status 1) so
+     capability probes, partial runtimes and fallible
+     propagation keep working; a linked runtime strong symbol
+     still overrides either stub form.  The pins below flipped
+     from sentinel recovery (exit 0 "ok") to exit 1 with no
+     stdout; extern_fallible_stub already exited 1. *)
   run_case "stub_void_continues"
     (prelude
      ^ "@extern sa_std_missing_void(x: i64) -> void\n\
         @main() -> i32:\nL_E:\n    call @sa_std_missing_void(7)\n\
         \    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
-    0 "ok\n";
+    1 "";
   run_case "stub_unsigned_zero"
     (prelude
      ^ "@extern sa_std_missing_u64(x: i64) -> u64\n\
@@ -171059,7 +171060,7 @@ let test_emit_c () =
         \    ok = eq r, 0\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+    1 "";
   run_case "stub_ptr_null"
     (prelude
      ^ "@extern sa_std_missing_ptr(x: i64) -> ptr\n\
@@ -171067,7 +171068,7 @@ let test_emit_c () =
         \    ok = eq r, 0\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+    1 "";
   run_case "stub_float_zero"
     (prelude
      ^ "@extern sa_std_missing_f64(x: i64) -> f64\n\
@@ -171075,7 +171076,7 @@ let test_emit_c () =
         \    ok = fcmp_eq r, 0.0\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+    1 "";
   (* sa_math_sqrt libm-direct (A-class expansion, muse 60270):
      interpreter and generated C both return 4.0; link needs -lm,
      which the harness carries *)
@@ -171088,8 +171089,8 @@ let test_emit_c () =
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
   (* core name with too few declared params falls back to a weak
-     stub; the interpreter traps on the missing argument instead.
-     Registered divergence pin. *)
+     stub; hybrid ruling: the stub exits 1 like the interpreter
+     missing-argument trap, no sentinel recovery. *)
   run_case "stub_core_arity_fallback"
     (prelude
      ^ "@extern sa_fmt_i64() -> u64\n\
@@ -171097,7 +171098,7 @@ let test_emit_c () =
         \    ok = eq r, 0\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
-    0 "ok\n";
+    1 "";
   (* capability probe: interpreter stores u32 1 and returns 0
      (-22 on null out); stub returns -1 and leaves out untouched.
      Mirroring the constant in core would claim http2 support the
@@ -171111,6 +171112,71 @@ let test_emit_c () =
         \    v = load slot+0 as u64\n    s = add r, v\n\
         \    ok = eq s, 76\n    !r\n    !v\n    !s\n    !slot\n\
         \    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  (* abort C hybrid (muse 63932): unknown extern exits 1 after
+     the diagnostic, prior stdout flushed, no continuation;
+     math arity fallback likewise; ruled-family names keep the
+     sentinel; an unknown spelling inside a ruled prefix keeps
+     the sentinel too (prefix drift, registered); a runtime
+     strong symbol overrides the fatal stub.  Expectations
+     hand-verified against the interpreter (unknown/arity trap
+     exit 1; ruled names succeed there, sentinel divergence is
+     the ruled strong-symbol route). *)
+  run_case "hybrid_unknown_after_print"
+    (prelude
+     ^ "@extern sa_std_missing_thing(x: i64) -> i32\n\
+        @main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n\
+        \    r = call @sa_std_missing_thing(7)\n    !r\n\
+        \    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
+    1 "ok\n";
+  run_case "hybrid_arity_math"
+    (prelude
+     ^ "@extern sa_math_sqrt() -> f64\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_math_sqrt()\n\
+        \    ok = fcmp_eq r, 0.0\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    1 "";
+  run_case "hybrid_ruled_sentinel"
+    (prelude
+     ^ "@extern sa_std_tls_client_supported(&out: ptr) -> i32\n\
+        @extern sa_ts_available() -> i32\n\
+        @extern sa_keyring_available() -> i32\n\
+        @extern sa_mysql_supported(&out: ptr) -> i32\n\
+        @extern sqlite3_step(h: u64) -> i32\n\
+        @const ERR_MSG = utf8:\"err\\n\"\n\
+        @main() -> i32:\nL_E:\n    slot = alloc 8\n\
+        \    store slot+0, 77 as u64\n\
+        \    a = call @sa_std_tls_client_supported(&slot)\n\
+        \    b = call @sa_ts_available()\n\
+        \    c = call @sa_keyring_available()\n\
+        \    d = call @sa_mysql_supported(&slot)\n\
+        \    e = call @sqlite3_step(1)\n\
+        \    v = load slot+0 as u64\n\
+        \    s = add a, b\n    s = add s, c\n    s = add s, d\n\
+        \    s = add s, e\n    s = add s, v\n\
+        \    ok = eq s, 72\n\
+        \    !a\n    !b\n    !c\n    !d\n    !e\n    !v\n    !s\n    !slot\n\
+        \    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n")
+    0 "ok\n";
+  run_case "hybrid_ruled_prefix_unknown"
+    (prelude
+     ^ "@extern sa_std_tls_foo(x: i64) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_std_tls_foo(7)\n\
+        \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
+        L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+        L_N:\n    !ok\n    return 1\n")
+    0 "ok\n";
+  run_case ~rt:"#include <stdint.h>\nint32_t sa_std_missing_thing(int64_t x) { return (int32_t)(x + 35); }\n"
+    "hybrid_strong_override"
+    (prelude
+     ^ "@extern sa_std_missing_thing(x: i64) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_std_missing_thing(7)\n\
+        \    ok = eq r, 42\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
@@ -196858,10 +196924,12 @@ L_BAD:
      parameters (omitted names are a pre-C23 extension both gcc and
      clang reject under -pedantic-errors); __attribute__/__atomic_*/
      __builtin_* sit in the reserved namespace and pass. *)
+  (* pedantic weak-stub shape; ruled prefix keeps the sentinel
+     under the abort C hybrid (unknown my_ext would exit 1) *)
   run_case ~ccflags:"-std=c11 -pedantic-errors -O1" "gnu_pedantic_weak"
     (prelude
-     ^ "@extern my_ext(x: i64) -> i64\n\
-        @main() -> i32:\nL_E:\n    r = call @my_ext(3)\n\
+     ^ "@extern sa_std_tls_foo(x: i64) -> i64\n\
+        @main() -> i32:\nL_E:\n    r = call @sa_std_tls_foo(3)\n\
         \    ok = eq r, -1\n    !r\n    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
@@ -196946,6 +197014,29 @@ L_BAD:
      && contains core_c "#define SA_CORE_LINK __attribute__((weak))"
      && contains core_c "#define SA_CORE_LINK static"
      && contains core_c "static void sa_print_bytes");
+  (* abort C hybrid (muse 63932): unknown/arity weak stubs carry
+     exit(1) after the diagnostic; ruled-family stubs keep the
+     sentinel return and no exit *)
+  let hybrid_c =
+    emit_src
+      (prelude
+       ^ "@extern sa_std_missing_thing(x: i64) -> i32\n\
+          @extern sa_std_tls_client_supported(&out: ptr) -> i32\n\
+          @extern sa_fmt_i64() -> u64\n\
+          @main() -> i32:\nL_E:\n    slot = alloc 8\n\
+          \    a = call @sa_std_tls_client_supported(&slot)\n\
+          \    r = call @sa_std_missing_thing(7)\n\
+          \    g = call @sa_fmt_i64()\n\
+          \    s = add a, r\n    s = add s, g\n    !s\n    !slot\n\
+          \    return 0\n")
+  in
+  check "emit_c hybrid stub exit"
+    (contains hybrid_c
+       "unimplemented extern sa_std_missing_thing (weak stub; link the sa_std runtime to override)\\n\");\n  exit(1);"
+     && contains hybrid_c
+          "unimplemented extern sa_fmt_i64 (weak stub; link the sa_std runtime to override)\\n\");\n  exit(1);"
+     && contains hybrid_c
+          "unimplemented extern sa_std_tls_client_supported (weak stub; link the sa_std runtime to override)\\n\");\n  return (int32_t)-1;");
   (* examples/corpus differential sweep (184 programs): bare &const
      borrow must address the sa_const_ array, never a zero local slot;
      non-finite float literals must not emit bare inf/nan; undeclared
@@ -199163,6 +199254,283 @@ L_E:
     !olen
     !algo
     ok = eq cnt, 18
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* recv-shaped cap over-write cut: huge cap (2^40) on
+     fs/stream/udp/unix-datagram read arms caps at the
+     interpreter 1 GiB bound with sentinel 6 (plain -6),
+     verified against the interpreter (main.exe run).
+     io_read/read_exact huge cap verified manually only
+     (suite stdin has no EOF; interpreter dies
+     Out_of_memory there, C sentinel 6, registered).  Each
+     consuming arm is fed a fresh ping first so the
+     fail-before C read cannot block; legit 64-byte reads
+     echo 4 after.  pty_read/epoll_wait huge values stay
+     legit (interpreter chunk/entry caps), unchanged. *)
+  run_case "core_recv_huge_cap" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PNULL = utf8:"/dev/null"
+@const HOST = utf8:"127.0.0.1"
+@const PING = utf8:"ping"
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_read(h: u64, buf: ptr, cap: u64) -> i32
+@extern sa_fs_file_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_std_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read_at(h: u64, buf: ptr, cap: u64, off: i64, out: ptr) -> i32
+@extern sa_std_fs_file_read_exact_at(h: u64, buf: ptr, len: u64, off: i64) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peek(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_peek(h: u64, buf: ptr, cap: u64) -> i64
+@extern sa_std_net_udp_bind(h: ptr, hlen: u64, port: u64, out: ptr) -> i32
+@extern sa_std_net_udp_connect(h: u64, hp: ptr, hlen: u64, port: u64) -> i32
+@extern sa_std_net_udp_send(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_udp_recv(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_net_udp_peek(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_net_udp_recv_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_udp_recv_msg(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr, outl: ptr, o6: ptr, o7: ptr, o8: ptr) -> i32
+@extern sa_net_udp_recv(h: u64, buf: ptr, cap: u64) -> i64
+@extern sa_std_net_unix_datagram_recv_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_datagram_peek_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    slot = alloc 8
+    slot2 = alloc 8
+    huge = 1099511627776
+    neg6 = sub 0, 6
+    r = call @sa_std_fs_open_read(&PNULL, 9, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot+0 as u64
+    r = call @sa_fs_file_read(fh, buf, huge)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_read(fh, buf, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_file_read(fh, buf, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_file_read_at(fh, buf, huge, 0, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_file_read_exact(fh, buf, huge)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_file_read_exact_at(fh, buf, huge, 0)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_file_read(fh, buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !fh
+    r = call @sa_std_net_unix_pair(slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    s1 = load slot+0 as u64
+    s2 = load slot2+0 as u64
+    r = call @sa_std_net_tcp_stream_write(s2, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_peek(s1, buf, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_tcp_stream_peek(s1, buf, huge)
+    c = call @chk(r, neg6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read(s1, buf, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_write(s2, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_tcp_stream_read(s1, buf, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    !s1
+    !s2
+    r = call @sa_std_net_udp_bind(&HOST, 9, 49399, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    uh = load slot+0 as u64
+    r = call @sa_std_net_udp_connect(uh, &HOST, 9, 49399)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_peek(uh, buf, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv_from(uh, buf, huge, slot, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv_msg(uh, buf, huge, slot, slot2, slot2, slot2, slot2, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_udp_recv(uh, buf, huge)
+    c = call @chk(r, neg6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv(uh, buf, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv(uh, buf, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    !uh
+    r = call @sa_std_net_unix_datagram_pair(slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    d1 = load slot+0 as u64
+    d2 = load slot2+0 as u64
+    r = call @sa_std_net_udp_send(d2, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_peek_from(d1, buf, huge, slot, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_recv_from(d1, buf, huge, slot, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(d2, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_unix_datagram_recv_from(d1, buf, 64, slot, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    !d1
+    !d2
+    !neg6
+    !huge
+    !slot2
+    !slot
+    !buf
+    ok = eq cnt, 37
     !cnt
     br ok -> L_Y, L_N
 L_Y:
@@ -240932,6 +241300,5369 @@ L_N:
     return 1
 |}) 0 "ok\n";
 
+  (* resweep4 closing combo: the two resweep3 -> resweep4
+     conversions in one program -- peer_src stub_surface ->
+     match via sa_esc_html core mirror, missing mismatch ->
+     match via fs huge-path cap (canonicalize rc 6, out 0).
+     8 checks, differential vs interpreter. *)
+  run_case "sweep_match_combo_resweep4" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_std_fs_canonicalize(p: ptr, plen: u64, out: ptr) -> i32
+@const HTML = utf8:"<a&b>"
+@const PMISS = utf8:"sa_cx_no_such_xyz"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_E:
+    q = ptr_add p, idx
+    v = load q+0 as u8
+    !q
+    !idx
+    !p
+    c = call @chk(v, want)
+    !v
+    !want
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    slot = alloc 8
+    r = call @sa_esc_html(&HTML, 5, &buf)
+    c = call @chk(r, 15)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&buf, 0, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 38)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 59)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as u64
+    huge = 1099511627776
+    r = call @sa_std_fs_canonicalize(&PMISS, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !huge
+    !slot
+    !buf
+    ok = eq cnt, 8
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+
+  (* allocation registry cut 1 (2026-12-18): sub-cap overshoot
+     read funnels zero-fill staging.  13 checks, differential
+     vs interpreter: sha256 @const len 1048576 digest over
+     abc+zeros, sha256 alloc-8 len 100, esc_html alloc-8
+     len 100 writes 100 zero-padded, toml_parse overshoot
+     handle 0, alloc/release/realloc sha256 overshoot. *)
+  run_case "core_alloc_registry" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_toml_parse(&bytes: ptr, len: u64) -> u64
+@const ABC = utf8:"abc"
+@const TOML = utf8:"a = 1\n"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_E:
+    q = ptr_add p, idx
+    v = load q+0 as u8
+    !q
+    !idx
+    !p
+    c = call @chk(v, want)
+    !v
+    !want
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 128
+    r = call @sa_sha256(&ABC, 1048576, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&buf, 0, 185)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 101)
+    cnt = add cnt, c
+    !c
+    p = alloc 8
+    store p+0, 97 as u8
+    q = ptr_add p, 1
+    store q+0, 98 as u8
+    !q
+    q = ptr_add p, 2
+    store q+0, 99 as u8
+    !q
+    r = call @sa_sha256(&p, 100, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&buf, 0, 223)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 53)
+    cnt = add cnt, c
+    !c
+    out = alloc 256
+    r = call @sa_esc_html(&p, 100, &out)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    c = call @chkb(&out, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 50, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 99, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_toml_parse(&TOML, 1000)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    !h
+    !p
+    p2 = alloc 8
+    store p2+0, 97 as u8
+    r = call @sa_sha256(&p2, 100, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !p2
+    !out
+    !buf
+    ok = eq cnt, 13
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+
+  (* Allocation registry cut 2: write/recv/out sentinel pins.
+     Registered destination smaller than cap/need returns the
+     arm sentinel before any byte moves (interpreter zero-grows
+     and succeeds: registered divergence, safe side); legit
+     exact-size arms unchanged.  UDP legit recv runs first so
+     fail-before cannot block on an empty queue. *)
+  run_case "core_alloc_registry_cut2" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PNULL = utf8:"/dev/null"
+@const HOST = utf8:"127.0.0.1"
+@const PING = utf8:"ping"
+@const ABC = utf8:"abc"
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_read(h: u64, buf: ptr, cap: u64) -> i32
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_crypto_random_bytes(out: ptr, len: u64) -> i32
+@extern sa_std_net_udp_bind(h: ptr, hlen: u64, port: u64, out: ptr) -> i32
+@extern sa_std_net_udp_connect(h: u64, hp: ptr, hlen: u64, port: u64) -> i32
+@extern sa_std_net_udp_send(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_udp_recv(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    small = alloc 8
+    big = alloc 256
+    r = call @sa_std_fs_open_read(&PNULL, 9, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot+0 as u64
+    r = call @sa_fs_file_read(fh, small, 64)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_file_read(fh, small, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !fh
+    r = call @sa_esc_html(&ABC, 100, &small)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 100, &big)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    tiny = alloc 1
+    r = call @sa_fmt_i64_into(12345, 10, tiny, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_fmt_i64_into(12345, 10, big, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_base64url_encode(&small, 30, &small, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_base64url_encode(&small, 30, &big, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_crypto_random_bytes(small, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_crypto_random_bytes(big, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_bind(&HOST, 9, 49401, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    uh = load slot+0 as u64
+    r = call @sa_std_net_udp_connect(uh, &HOST, 9, 49401)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv(uh, big, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv(uh, small, 64, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    !uh
+    !tiny
+    !big
+    !small
+    !slot
+    ok = eq cnt, 20
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+
+  (* Allocation registry cut 3: helper-buffer registration.
+     Data pointers exposed by fmt/bytes_buffer/growvec tables
+     register at expose; oversized out need sentinels (cut 2
+     shape), legit exact-size arms unchanged. *)
+  run_case "core_alloc_registry_cut3" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_bytes_buffer_new() -> u64
+@extern sa_bytes_buffer_append(h: u64, d: ptr, len: u64) -> i32
+@extern sa_bytes_buffer_data(h: u64) -> ptr
+@extern sa_bytes_buffer_len(h: u64) -> u64
+@extern sa_growvec_new(elem: u64, max: u64) -> ptr
+@extern sa_growvec_data_ptr(gv: ptr) -> ptr
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    fh = call @sa_fmt_i64(123, 10)
+    v = call @sa_fmt_buffer_len(fh)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p = call @sa_fmt_buffer_data(fh)
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !fh
+    bh = call @sa_bytes_buffer_new()
+    r = call @sa_bytes_buffer_append(bh, &ABC, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    p = call @sa_bytes_buffer_data(bh)
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_bytes_buffer_append(bh, &ABC, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_bytes_buffer_len(bh)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    p = call @sa_bytes_buffer_data(bh)
+    r = call @sa_esc_html(&ABC, 6, &p)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !bh
+    gv = call @sa_growvec_new(8, 4)
+    p = call @sa_growvec_data_ptr(gv)
+    r = call @sa_esc_html(&ABC, 8192, &p)
+    c = call @chk(r, 8192)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !gv
+    ok = eq cnt, 11
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* Allocation registry cut 4a: instruction-level load /
+     atomic_load checked-zero + memcpy source staging,
+     exact-base only.  13 checks, differential vs
+     interpreter: overshoot i64/u8/f64 loads read 0,
+     straddling loads zero-fill the past-end part (signed
+     straddle stays positive), atomic overshoot/straddle,
+     memcpy src overshoot zero-pads into dst, in-bounds
+     sign extension unchanged.  Interior/unknown bases
+     fall back (registered, cut 4c). *)
+  run_case "core_alloc_registry_cut4a" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 8
+    store p+0, 72623859790382856 as i64
+    v = load p+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+4096 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+4 as i64
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+7 as i16
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+4096 as f64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = atomic_load p+4096 as i64 seq_cst
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = atomic_load p+6 as i32 seq_cst
+    c = call @chk(v, 258)
+    cnt = add cnt, c
+    !c
+    !v
+    dst = alloc 8192
+    memcpy dst, p, 4096
+    v = load dst+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load dst+8 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load dst+4095 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !dst
+    q = alloc 8
+    store q+0, -1 as i64
+    v = load q+7 as i16
+    c = call @chk(v, 255)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+0 as i8
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    ok = eq cnt, 13
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  let cut4a_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+          \    v = load p+4096 as i64\n\
+          \    w = atomic_load p+4096 as i64 seq_cst\n\
+          \    d = alloc 8192\n\
+          \    memcpy d, p, 4096\n\
+          \    !v\n    !w\n    !p\n    !d\n    return 0\n")
+  in
+  check "emit_c alloc registry cut4a load staging"
+    (contains cut4a_c "sa_cx_load_fast((void *)(uintptr_t)"
+     && contains cut4a_c "sa_cx_atomic_load_fast((void *)(uintptr_t)"
+     && contains cut4a_c "sa_cx_stage((void *)(uintptr_t)");
+  (* allocation registry cut 4b: store-side panic 101 on
+     registered overshoot (store/atomic_store/rmw/cmpxchg/
+     memset/memcpy+memmove dst), exact-base only, interior
+     falls back (cut 4c).  Interpreter zero-grows and runs
+     every overshoot arm ok (verified main.exe run before
+     encoding); C panicked 101 exit 229 until the
+     slack-store shadow table closed the divergence (the
+     eight overshoot arms below now expect ok).  Legit
+     in-bounds arms pinned by core_alloc_registry_cut4b
+     (10 checks). *)
+  run_case "core_alloc_registry_cut4b" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 16
+    store p+0, 41 as i64
+    v = load p+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+15, 7 as u8
+    v = load p+15 as u8
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    atomic_store p+8, 42 as i64 seq_cst
+    v = atomic_load p+8 as i64 seq_cst
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    old = atomic_rmw_add p+0, 1 as i64 acq_rel
+    c = call @chk(old, 41)
+    cnt = add cnt, c
+    !c
+    !old
+    v = load p+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    old, okv = cmpxchg p+0, 42, 43 as i64 acq_rel acquire
+    c = call @chk(okv, 1)
+    cnt = add cnt, c
+    !c
+    !old
+    !okv
+    v = load p+0 as i64
+    c = call @chk(v, 43)
+    cnt = add cnt, c
+    !c
+    !v
+    memset p, 65, 16
+    v = load p+15 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    d = alloc 16
+    memcpy d, p, 16
+    v = load d+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    memset d, 66, 16
+    memmove p, d, 16
+    v = load p+0 as u8
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    !d
+    !p
+    ok = eq cnt, 10
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_alloc_registry_cut4b_store_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    store p+4096, 42 as i64
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_straddle_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    store p+4, 42 as i64
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_atomic_store_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    atomic_store p+4096, 42 as i64 seq_cst
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_rmw_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    old = atomic_rmw_add p+4096, 1 as i64 acq_rel
+    !old
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_cmpxchg_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    old, okv = cmpxchg p+4096, 0, 1 as i64 acq_rel acquire
+    !old
+    !okv
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_memset_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    memset p, 65, 4096
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_memcpy_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    s = alloc 8192
+    memcpy p, s, 4096
+    !s
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4b_memmove_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    s = alloc 8192
+    memmove p, s, 4096
+    !s
+    !p
+    return 0
+|}) 0 "";
+  let cut4b_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+          \    store p+0, 1 as i64\n\
+          \    atomic_store p+0, 1 as i64 seq_cst\n\
+          \    old = atomic_rmw_add p+0, 1 as i64 acq_rel\n\
+          \    old2, okv = cmpxchg p+0, 2, 3 as i64 acq_rel acquire\n\
+          \    memset p, 65, 8\n\
+          \    d = alloc 8\n\
+          \    memcpy d, p, 8\n\
+          \    memmove d, p, 8\n\
+          \    !old\n    !old2\n    !okv\n    !p\n    !d\n    return 0\n")
+  in
+  check "emit_c alloc registry shadow store"
+    (contains cut4b_c "sa_cx_store_fast((void *)(uintptr_t)");
+  (* allocation registry cut 4c: interior interval lookup
+     closing the funnel + instruction interior hole together.
+     sa_reg_lookup returns remaining bytes for interior and
+     end pointers of registered blocks (page-hash index for
+     blocks <= 64 KiB, sorted large-block list above), so
+     cut 1 staging, cut 2 out-guard, cut 4a load-zero and
+     cut 4b store panic all apply at interior bases.
+     20 checks: 19 exact vs interpreter (verified main.exe
+     run; interior/end/multi-page/large overshoot loads read
+     zero, straddles zero-fill, memcpy src zero-pads, esc_html
+     interior-in stages), 1 cut 2 sentinel divergence
+     (esc_html interior-out too small: interpreter zero-grows
+     returns 8, C returns 0).  Nine interior store-side
+     overshoot cases now land in the shadow table and
+     expect ok.  Unknown pointers still fall back. *)
+  run_case "core_alloc_registry_cut4c" (prelude ^ {|@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@const ERR_MSG = utf8:"err\n"
+@const LT2 = utf8:"<<"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 64
+    store p+8, 72623859790382856 as i64
+    q = ptr_add p, 8
+    v = load q+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+52 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+56, 16909060 as i32
+    v = load q+48 as i64
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    v = atomic_load q+4096 as i64 seq_cst
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store q+16, 41 as i64
+    old = atomic_rmw_add q+16, 1 as i64 acq_rel
+    c = call @chk(old, 41)
+    cnt = add cnt, c
+    !c
+    !old
+    old, okv = cmpxchg q+16, 42, 43 as i64 acq_rel acquire
+    c = call @chk(okv, 1)
+    cnt = add cnt, c
+    !c
+    !old
+    !okv
+    dst = alloc 8192
+    memcpy dst, q, 4096
+    v = load dst+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load dst+56 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load dst+4095 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !dst
+    e = ptr_add p, 64
+    v = load e+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !e
+    !q
+    !p
+    ip = alloc 8
+    store ip+2, 60 as u8
+    iq = ptr_add ip, 2
+    out = alloc 8192
+    r = call @sa_esc_html(&iq, 100, &out)
+    c = call @chk(r, 103)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load out+0 as u8
+    c = call @chk(v, 38)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+102 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !out
+    !iq
+    !ip
+    ob = alloc 8
+    oq = ptr_add ob, 4
+    r = call @sa_esc_html(&LT2, 2, &oq)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    !oq
+    !ob
+    mp = alloc 8192
+    store mp+4000, 65 as u8
+    mq = ptr_add mp, 4000
+    v = load mq+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load mq+8192 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !mq
+    !mp
+    bp = alloc 200000
+    store bp+100000, 77 as u8
+    bq = ptr_add bp, 100000
+    v = load bq+0 as u8
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load bq+200000 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store bp+199996, 16909060 as i32
+    v = load bq+99996 as i64
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    !bq
+    !bp
+    ok = eq cnt, 20
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_alloc_registry_cut4c_store_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    store q+4096, 42 as i64
+    !q
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_straddle_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 60
+    store q+0, 42 as i64
+    !q
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_atomic_store_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    atomic_store q+4096, 42 as i64 seq_cst
+    !q
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_rmw_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    old = atomic_rmw_add q+4096, 1 as i64 acq_rel
+    !old
+    !q
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_cmpxchg_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    old, okv = cmpxchg q+4096, 0, 1 as i64 acq_rel acquire
+    !old
+    !okv
+    !q
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_memset_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    memset q, 65, 4096
+    !q
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_memcpy_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    s = alloc 8192
+    memcpy q, s, 4096
+    !s
+    !q
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_end_store_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 64
+    store q+0, 42 as i64
+    !q
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_cut4c_large_store_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 200000
+    q = ptr_add p, 100000
+    store q+200000, 42 as i64
+    !q
+    !p
+    return 0
+|}) 0 "";
+  let cut4c_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = alloc 64\n\
+          \    q = ptr_add p, 8\n\
+          \    v = load q+4096 as i64\n\
+          \    !v\n    !q\n    !p\n    return 0\n")
+  in
+  check "emit_c alloc registry cut4c interior lookup"
+    (contains cut4c_c "sa_reg_interior");
+  run_case "core_alloc_registry_fixed_out" (prelude ^ {|@const ABC = utf8:"abc"
+@const SEED = hex:\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60
+@const IP = utf8:"1.2.3.4"
+@const IP6 = utf8:"::1"
+@const ISO = utf8:"2025-01-01T00:00:00Z"
+@const KEY256 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const NONCE = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const PT = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const PW = utf8:"hello-cxu"
+@const SIGDER = hex:\x30\x26\x02\x21\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x01\x01
+@const ERR_MSG = utf8:"err\n"
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_ed25519_sign(&seed: ptr, &msg: ptr, msg_len: u64, &out_sig: ptr) -> i32
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_ipv6_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_bcrypt_hash(&pw: ptr, pw_len: u64, cost: u32, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ecdsa_signature_der_to_raw(&der: ptr, der_len: u64, &out_raw: ptr) -> i32
+@extern sa_crypto_timing_safe_equal(&a: ptr, alen: u64, &b: ptr, blen: u64, &out: ptr) -> i32
+@extern sa_time_parse_iso(&iso: ptr, len: u64, &out_ms: ptr) -> i32
+@extern sa_fmt_i64_into(v: i64, base: i64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    small = alloc 8
+    olen = alloc 8
+    r = call @sa_sha256(&ABC, 3, &small)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    big = alloc 64
+    r = call @sa_sha256(&ABC, 3, &big)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load big+0 as u8
+    c = call @chk(bv, 186)
+    cnt = add cnt, c
+    !c
+    !bv
+    !big
+    r = call @sa_ed25519_sign(&SEED, &ABC, 3, &small)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    tiny = alloc 2
+    r = call @sa_net_ipv4_parse_ascii(&IP, 7, &tiny)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_ipv6_parse_ascii(&IP6, 3, &small)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_aes_gcm_encrypt(&KEY256, 32, &NONCE, &ABC, 0, &PT, 16, &small, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_bcrypt_hash(&PW, 9, 4, &small, 128, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_ecdsa_signature_der_to_raw(&SIGDER, 40, &small)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABC, 3, &tiny)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !tiny
+    r = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABC, 3, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    slot4 = alloc 4
+    r = call @sa_time_parse_iso(&ISO, 20, &slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot4+0 as i32
+    c = call @chk(v, 522812416)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot4
+    slot8 = alloc 8
+    r = call @sa_time_parse_iso(&ISO, 20, &slot8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot8+0 as i64
+    c = call @chk(v, 1735689600000)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot8
+    buf = alloc 64
+    olen4 = alloc 4
+    r = call @sa_fmt_i64_into(12345, 10, &buf, 64, &olen4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen4+0 as i32
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    !olen4
+    r = call @sa_fmt_i64_into(12345, 10, &buf, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    !olen
+    !small
+    ok = eq cnt, 20
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* Allocation registry non-buffer exposed pointers:
+     register-on-expose for json/toml/yaml/cookie intern and
+     multipart part_body / regex group pointers.  28 checks;
+     esc_html overshoot sentinel is the registered safe-side
+     divergence (interpreter zero-grows). *)
+  run_case "core_alloc_registry_nonbuf" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@const JDOC = utf8:"{\"k\":\"abc\"}"
+@const K = utf8:"k"
+@const TDOC = utf8:"a = \"abc\""
+@const YDOC = utf8:"a: abc"
+@const A = utf8:"a"
+@const CDOC = utf8:"a=abc"
+@const CT = utf8:"multipart/form-data; boundary=Bb"
+@const MBODY = hex:\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x74\x22\x0d\x0a\x0d\x0a\x57\x6f\x72\x6c\x64\x0d\x0a\x2d\x2d\x42\x62\x2d\x2d\x0d\x0a
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_json_parse(&b: ptr, len: u64) -> u64
+@extern sa_json_object_get_string(node: u64, &key: ptr, key_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_json_string_ptr(node: u64) -> ptr
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_toml_parse(&b: ptr, len: u64) -> u64
+@extern sa_toml_get_string(doc: u64, &path: ptr, path_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_yaml_parse(&b: ptr, len: u64) -> u64
+@extern sa_yaml_get_string(doc: u64, &path: ptr, path_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_cookie_parse_set_cookie(&b: ptr, len: u64) -> u64
+@extern sa_cookie_value(handle: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_regex_compile(&pat: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, &text: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_std_multipart_parse(&body: ptr, body_len: u64, &ct: ptr, ct_len: u64, &out: ptr) -> i32
+@extern sa_std_multipart_part_body(h: u64, idx: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    h = call @sa_json_parse(&JDOC, 11)
+    r = call @sa_json_object_get_string(h, &K, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !h
+    h = call @sa_json_parse(&JDOC, 11)
+    r = call @sa_json_object_key_at(h, 0, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 1, &p)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !h
+    h = call @sa_toml_parse(&TDOC, 9)
+    r = call @sa_toml_get_string(h, &A, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !h
+    h = call @sa_yaml_parse(&YDOC, 6)
+    r = call @sa_yaml_get_string(h, &A, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !h
+    h = call @sa_cookie_parse_set_cookie(&CDOC, 5)
+    r = call @sa_cookie_value(h, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !h
+    re = call @sa_regex_compile(&ABC, 3, 1)
+    m = call @sa_regex_match(re, &ABC, 3)
+    v = call @sa_regex_group_len(m, 0)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p = call @sa_regex_group_ptr(m, 0)
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !m
+    !re
+    r = call @sa_std_multipart_parse(&MBODY, 65, &CT, 32, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h = load slot+0 as u64
+    r = call @sa_std_multipart_part_body(h, 0, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 5, &p)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    !p
+    !h
+    !slot
+    !slot2
+    ok = eq cnt, 28
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  let fixed_out_c =
+    emit_src
+      (prelude
+       ^ "@extern sa_time_parse_iso(&iso: ptr, len: u64, &out_ms: ptr) -> i32\n\
+          @const ISO = utf8:\"2025-01-01T00:00:00Z\"\n\
+          @main() -> i32:\nL_E:\n    slot = alloc 8\n\
+          \    r = call @sa_time_parse_iso(&ISO, 20, &slot)\n\
+          \    !r\n    !slot\n    return 0\n")
+  in
+  check "emit_c fixed-size out slot guard"
+    (contains fixed_out_c "sa_cx_slot64");
+  (* Allocation registry stack_alloc: frame-stack registration
+     with pop on every return path.  10 checks; esc_html/sha256
+     sentinel arms are the registered safe-side divergence
+     (interpreter zero-grows). *)
+  run_case "core_alloc_registry_stack" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@rec(n: i64) -> i64:
+L_E:
+    p = stack_alloc 8
+    store p+0, n as u64
+    v = load p+4096 as i64
+    cond = eq n, 0
+    br cond -> L_B, L_R
+L_B:
+    !cond
+    r = load p+0 as i64
+    r = add r, v
+    !v
+    !p
+    return r
+L_R:
+    !cond
+    m = sub n, 1
+    r = call @rec(m)
+    !m
+    w = load p+0 as i64
+    r = add r, w
+    r = add r, v
+    !w
+    !v
+    !p
+    return r
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = stack_alloc 8
+    v = load p+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+0, 42 as u64
+    v = load p+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&ABC, 3, &p)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_sha256(&ABC, 3, &p)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    q = ptr_add p, 4
+    v = load q+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    s = call @rec(10)
+    c = call @chk(s, 55)
+    cnt = add cnt, c
+    !c
+    !s
+    r = call @sa_esc_html(&ABC, 100, &p)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    i = 0
+    acc = 0
+    jmp L_H
+L_H:
+    cond = lt i, 100
+    br cond -> L_B2, L_D
+L_B2:
+    !cond
+    t = stack_alloc 16
+    store t+0, i as u64
+    v = load t+4096 as i64
+    acc = add acc, v
+    !v
+    w = load t+0 as i64
+    acc = add acc, w
+    !w
+    !t
+    i = add i, 1
+    jmp L_H
+L_D:
+    !cond
+    !i
+    c = call @chk(acc, 4950)
+    cnt = add cnt, c
+    !c
+    !acc
+    !p
+    ok = eq cnt, 10
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_alloc_registry_stack_store_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = stack_alloc 8
+    store p+4096, 42 as i64
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_stack_memset_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    p = stack_alloc 8
+    memset p, 65, 4096
+    !p
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_stack_negsize_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    n = sub 0, 8
+    p = stack_alloc n
+    !p
+    !n
+    return 0
+|}) 235 "";
+  (* resweep5 (2026-12-18): corpus slack-store arms slack_ok /
+     growth_capped (alloc 16, store +2048/+8192) interpreter
+     zero-grow ok; C panicked 101 until the shadow table
+     closed the divergence, both arms now expect ok. *)
+  run_case "sweep_slack_store_resweep5" (prelude ^ {|@main() -> i32:
+L_E:
+    buf = alloc 16
+    store buf+2048, 7 as u64
+    !buf
+    return 0
+|}) 0 "";
+  run_case "sweep_growth_store_resweep5" (prelude ^ {|@main() -> i32:
+L_E:
+    buf = alloc 16
+    store buf+8192, 1 as u64
+    !buf
+    return 0
+|}) 0 "";
+  (* resweep6 (2026-12-18): corpus slack_ok / growth_capped
+     converted mismatch -> match after the shadow table; one
+     program pins both arms with read-back (store +2048 = 7,
+     store +8192 = 1, sum 8), verified ok on interpreter and
+     build-c first. *)
+  run_case "sweep_slack_combo_resweep6" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_E:
+    buf = alloc 16
+    store buf+2048, 7 as u64
+    store buf+8192, 1 as u64
+    a = load buf+2048 as u64
+    b = load buf+8192 as u64
+    c = add a, b
+    ok = eq c, 8
+    br ok -> L_OK, L_ERR
+L_OK:
+    call sa_print_bytes(&OK_MSG, 3)
+    !buf
+    return 0
+L_ERR:
+    call sa_print_bytes(&ERR_MSG, 4)
+    !buf
+    return 1
+|}) 0 "ok\n";
+  let stack_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = stack_alloc 8\n\
+          \    !p\n    return 0\n")
+  in
+  check "emit_c alloc registry stack frame"
+    (contains stack_c "sa_reg_stack"
+     && contains stack_c "sa_reg_frame_pop");
+  (* Same-page interior scan memo (2026-12-18): 1-entry memo
+     of the last interior hit (base+size) so repeated interior
+     accesses into one block skip the crowded-page scan;
+     invalidation on overlapping sa_reg_add/sa_reg_remove.
+     Semantics unchanged: 15 checks verified against the
+     interpreter first (memo fill/switch/switch-back, end
+     pointer, esc_html staging repeat, large-block repeat,
+     sa_mem_free then larger realloc interior store, 100
+     alloc/free cycles).  Two store-side slack arms expect
+     ok since the shadow table.  Emit-text check pins
+     sa_reg_memo_base (the fail-before arm: the semantic
+     probe passes before, memo is performance-only). *)
+  run_case "core_alloc_registry_memo" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_mem_free(p: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    a = alloc 64
+    store a+8, 72623859790382856 as i64
+    q = ptr_add a, 8
+    v = load q+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    b = alloc 64
+    store b+8, 12345 as i64
+    r = ptr_add b, 8
+    v = load r+0 as i64
+    c = call @chk(v, 12345)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    store a+56, 16909060 as i32
+    v = load q+48 as i64
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    e = ptr_add a, 64
+    v = load e+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !e
+    ip = alloc 8
+    store ip+2, 60 as u8
+    iq = ptr_add ip, 2
+    out = alloc 8192
+    rr = call @sa_esc_html(&iq, 100, &out)
+    c = call @chk(rr, 103)
+    cnt = add cnt, c
+    !c
+    !rr
+    rr = call @sa_esc_html(&iq, 100, &out)
+    c = call @chk(rr, 103)
+    cnt = add cnt, c
+    !c
+    !rr
+    v = load out+102 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !out
+    !iq
+    !ip
+    bp = alloc 200000
+    store bp+100000, 77 as u8
+    bq = ptr_add bp, 100000
+    v = load bq+0 as u8
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load bq+200000 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load bq+200000 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !bq
+    !bp
+    !q
+    call @sa_mem_free(a)
+    !a
+    d = alloc 8192
+    s = ptr_add d, 8
+    store s+4096, 42 as i64
+    v = load s+4096 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    !s
+    !d
+    !r
+    !b
+    i = 0
+    acc = 0
+    jmp L_H
+L_H:
+    cond = lt i, 100
+    br cond -> L_B2, L_D
+L_B2:
+    !cond
+    t = alloc 64
+    store t+8, i as u64
+    tq = ptr_add t, 8
+    v = load tq+4096 as i64
+    acc = add acc, v
+    !v
+    w = load tq+0 as i64
+    acc = add acc, w
+    !w
+    !tq
+    !t
+    i = add i, 1
+    jmp L_H
+L_D:
+    !cond
+    !i
+    c = call @chk(acc, 4950)
+    cnt = add cnt, c
+    !c
+    !acc
+    ok = eq cnt, 15
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_alloc_registry_memo_store_slack" (prelude ^ {|@main() -> i32:
+L_E:
+    a = alloc 64
+    q = ptr_add a, 8
+    v = load q+0 as i64
+    !v
+    store q+4096, 42 as i64
+    !q
+    !a
+    return 0
+|}) 0 "";
+  run_case "core_alloc_registry_memo_free_slack" (prelude ^ {|@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_E:
+    a = alloc 8192
+    q = ptr_add a, 8
+    v = load q+0 as i64
+    !v
+    !q
+    call @sa_mem_free(a)
+    !a
+    b = alloc 64
+    r = ptr_add b, 8
+    store r+4096, 42 as i64
+    !r
+    !b
+    return 0
+|}) 0 "";
+  let memo_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = alloc 64\n\
+          \    q = ptr_add p, 8\n\
+          \    v = load q+4096 as i64\n\
+          \    !v\n    !q\n    !p\n    return 0\n")
+  in
+  check "emit_c alloc registry interior memo"
+    (contains memo_c "sa_reg_memo_base");
+  (* slack-store shadow table (2026-12-18, muse ruled do):
+     overshoot stores land in a per-block shadow overflow
+     buffer and read back, aligning the interpreter zero-grow
+     semantics exactly (cut 4b panic 101 divergence closed;
+     the 23 former panic probes above now expect ok).
+     28 checks verified against the interpreter first
+     (scratch alloc-reg-shadow/probe.sa ok exit 0; build-c
+     panic 101 exit 229 before): exact/interior/straddle
+     store, atomic store/rmw/cmpxchg/min/max slack, memset/
+     memcpy/sa_mem_copy dst overshoot, memcpy src from
+     slack, esc_html funnel read of slack bytes, sa_mem_free
+     and stack frame-pop shadow cleanup, shadow growth
+     preservation.  Past-cap store still panics 101 both
+     ends.  Emit-text check pins sa_shadow_write. *)
+  run_case "core_alloc_registry_shadow" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_mem_free(p: ptr) -> void
+@extern sa_mem_copy(dst: ptr, src: ptr, count: i64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@stk() -> i64:
+L_E:
+    p = stack_alloc 8
+    v = load p+4096 as i64
+    store p+4096, 42 as i64
+    !p
+    return v
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 16
+    store p+2048, 7 as u64
+    v = load p+2048 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+2040 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    q = ptr_add p, 8
+    store q+4096, 42 as i64
+    v = load p+4104 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    s = alloc 8
+    store s+4, 72623859790382856 as i64
+    v = load s+4 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load s+8 as u32
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    !s
+    atomic_store p+8192, 11 as i64 seq_cst
+    v = atomic_load p+8192 as i64 seq_cst
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    old = atomic_rmw_add p+12288, 5 as i64 acq_rel
+    c = call @chk(old, 0)
+    cnt = add cnt, c
+    !c
+    !old
+    old = atomic_rmw_add p+12288, 5 as i64 acq_rel
+    c = call @chk(old, 5)
+    cnt = add cnt, c
+    !c
+    !old
+    old, okv = cmpxchg p+12288, 10, 20 as i64 acq_rel acquire
+    c = call @chk(okv, 1)
+    cnt = add cnt, c
+    !c
+    !old
+    !okv
+    old, okv = cmpxchg p+12288, 10, 30 as i64 acq_rel acquire
+    c = call @chk(okv, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(old, 20)
+    cnt = add cnt, c
+    !c
+    !old
+    !okv
+    old = atomic_rmw_max p+16384, 10 as i64 acq_rel
+    c = call @chk(old, 0)
+    cnt = add cnt, c
+    !c
+    !old
+    old = atomic_rmw_min p+16384, 3 as i64 acq_rel
+    c = call @chk(old, 10)
+    cnt = add cnt, c
+    !c
+    !old
+    v = load p+16384 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    m = alloc 8
+    memset m, 65, 4096
+    v = load m+4095 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load m+8 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    d = alloc 8192
+    memcpy d, m, 4096
+    v = load d+4095 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    e = alloc 8
+    memcpy e, d, 4096
+    v = load e+4095 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    f = alloc 8
+    call @sa_mem_copy(f, d, 4096)
+    v = load f+4095 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    !f
+    !e
+    !d
+    !m
+    store p+4096, 60 as u8
+    out = alloc 8192
+    r = call @sa_esc_html(&p, 4104, &out)
+    c = call @chk(r, 4107)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load out+4096 as u8
+    c = call @chk(v, 38)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load out+4099 as u8
+    c = call @chk(v, 59)
+    cnt = add cnt, c
+    !c
+    !v
+    !out
+    g = alloc 64
+    store g+4096, 42 as i64
+    call @sa_mem_free(g)
+    !g
+    g2 = alloc 64
+    v = load g2+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store g2+4096, 43 as i64
+    v = load g2+4096 as i64
+    c = call @chk(v, 43)
+    cnt = add cnt, c
+    !c
+    !v
+    !g2
+    v = call @stk()
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @stk()
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+100, 1 as i64
+    store p+100000, 2 as i64
+    v = load p+100 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+100000 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    ok = eq cnt, 28
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_alloc_registry_shadow_pastcap_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 16
+    store p+1073741824, 1 as u64
+    !p
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_funnel_out" (prelude ^ {|@const ABC = utf8:"abc"
+@const IP = utf8:"1.2.3.4"
+@const ISO = utf8:"2025-01-01T00:00:00Z"
+@const LT = utf8:"<a>"
+@const KEY256 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const NONCE = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const PT = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const ERR_MSG = utf8:"err\n"
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_time_parse_iso(&iso: ptr, len: u64, &out_ms: ptr) -> i32
+@extern sa_fmt_i64_into(v: i64, base: i64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    small = alloc 8
+    r = call @sa_sha256(&ABC, 3, &small)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load small+0 as u8
+    c = call @chk(bv, 186)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load small+31 as u8
+    c = call @chk(bv, 173)
+    cnt = add cnt, c
+    !c
+    !bv
+    !small
+    tiny = alloc 2
+    r = call @sa_net_ipv4_parse_ascii(&IP, 7, &tiny)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load tiny+3 as u8
+    c = call @chk(bv, 4)
+    cnt = add cnt, c
+    !c
+    !bv
+    !tiny
+    slot4 = alloc 4
+    r = call @sa_time_parse_iso(&ISO, 20, &slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot4+0 as i64
+    c = call @chk(v, 1735689600000)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot4
+    buf = alloc 4
+    olen4 = alloc 4
+    r = call @sa_fmt_i64_into(12345, 10, &buf, 64, &olen4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+4 as u8
+    c = call @chk(bv, 53)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load olen4+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    !olen4
+    ebuf = alloc 4
+    r = call @sa_esc_html(&LT, 3, &ebuf)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load ebuf+0 as u8
+    c = call @chk(bv, 38)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load ebuf+8 as u8
+    c = call @chk(bv, 59)
+    cnt = add cnt, c
+    !c
+    !bv
+    !ebuf
+    abuf = alloc 8
+    aolen = alloc 4
+    r = call @sa_aes_gcm_encrypt(&KEY256, 32, &NONCE, &ABC, 0, &PT, 16, &abuf, 64, &aolen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load aolen+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    !abuf
+    !aolen
+    bbuf = alloc 2
+    bolen = alloc 8
+    r = call @sa_base64url_encode(&ABC, 3, &bbuf, 64, &bolen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load bbuf+3 as u8
+    c = call @chk(bv, 106)
+    cnt = add cnt, c
+    !c
+    !bv
+    !bbuf
+    !bolen
+    c = call @chk(cnt, 17)
+    br c -> L_OK, L_BAD
+L_OK:
+    !c
+    !cnt
+    return 0
+L_BAD:
+    !c
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "";
+  (* resweep7 combo: funnel-out shadow arms read back
+     (sha256 into alloc 8 byte 31, ipv4 parse into alloc 2
+     byte 3, iso slot into alloc 4); verified both ends
+     manually before insert. *)
+  run_case "sweep_funnel_combo_resweep7" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@const IP = utf8:"1.2.3.4"
+@const ISO = utf8:"2025-01-01T00:00:00Z"
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_time_parse_iso(&iso: ptr, len: u64, &out_ms: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    small = alloc 8
+    r = call @sa_sha256(&ABC, 3, &small)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load small+31 as u8
+    c = call @chk(bv, 173)
+    cnt = add cnt, c
+    !c
+    !bv
+    !small
+    tiny = alloc 2
+    r = call @sa_net_ipv4_parse_ascii(&IP, 7, &tiny)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load tiny+3 as u8
+    c = call @chk(bv, 4)
+    cnt = add cnt, c
+    !c
+    !bv
+    !tiny
+    slot4 = alloc 4
+    r = call @sa_time_parse_iso(&ISO, 20, &slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot4+0 as i64
+    c = call @chk(v, 1735689600000)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot4
+    c = call @chk(cnt, 6)
+    br c -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    !c
+    !cnt
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    !c
+    !cnt
+    return 1
+|}) 0 "ok\n";
+  (* narrow-declaration truncation: core/builtin extern integer
+     params and returns are full u64 slots in the interpreter
+     (declared narrow types ignored); C cast at the call site and
+     the narrow wrapper prototype truncated.  Arms: fmt base i32
+     2^32+16 decimal, buffer_len return i8 = 200, fmt_into cap i32
+     2^32+3 full copy, bcrypt cost u32 2^32+4 (interpreter masks
+     cost to u32, already aligned pin), sha256 len u16 65539
+     zero-grow digest.  Verified interpreter ok / C err manually
+     before insert. *)
+  run_case "core_narrow_decl_truncation" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@const EDEC = hex:\x65\xcc\x81
+@const PW = utf8:"hello"
+@extern sa_fmt_i64(v: i64, base: i32) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> i8
+@extern sa_fmt_bytes(&data: ptr, len: u64) -> u64
+@extern sa_fmt_i64_into(v: i64, base: i64, &out: ptr, cap: i32, &out_len: ptr) -> i32
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@extern sa_bcrypt_hash(&pw: ptr, pw_len: u64, cost: u32, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_sha256(&data: ptr, data_len: u16, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    h = call @sa_fmt_i64(255, 4294967312)
+    p = call @sa_fmt_buffer_data(h)
+    bv = load p+0 as u8
+    c = call @chk(bv, 50)
+    cnt = add cnt, c
+    !c
+    !bv
+    !p
+    v = call @sa_fmt_buffer_len(h)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    !h
+    big = alloc 200
+    memset big, 97, 200
+    h = call @sa_fmt_bytes(&big, 200)
+    v = call @sa_fmt_buffer_len(h)
+    c = call @chk(v, 200)
+    cnt = add cnt, c
+    !c
+    !v
+    !h
+    !big
+    buf = alloc 64
+    olen = alloc 8
+    r = call @sa_fmt_i64_into(12345, 10, &buf, 4294967299, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+4 as u8
+    c = call @chk(bv, 53)
+    cnt = add cnt, c
+    !c
+    !bv
+    r = call @sa_bcrypt_hash(&PW, 5, 4294967300, &buf, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    out = alloc 32
+    r = call @sa_sha256(&ABC, 65539, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load out+0 as u8
+    c = call @chk(bv, 254)
+    cnt = add cnt, c
+    !c
+    !bv
+    !out
+    !buf
+    !olen
+    ok = eq cnt, 8
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_narrow_decl_unicode_form_panic" (prelude ^ {|@const EDEC = hex:\x65\xcc\x81
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @sa_unicode_normalize(&EDEC, 3, 4294967296, &buf, 64)
+    !buf
+    return r
+|}) 250 "";
+  run_case "core_narrow_decl_builtin_len_panic" {|@const ABC = utf8:"abc"
+@extern sa_print_bytes(&msg: ptr, len: i32) -> void
+@main() -> i32:
+L_E:
+    call @sa_print_bytes(&ABC, 4294967299)
+    return 0
+|} 229 "";
+  (* resweep8 combo: narrow-declaration arms read back
+     (fmt base i32 2^32+16 decimal byte 50, buffer_len
+     return i8 = 200, sha256 len u16 65539 digest byte
+     254); verified both ends manually before insert. *)
+  run_case "sweep_narrow_combo_resweep8" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@extern sa_fmt_i64(v: i64, base: i32) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> i8
+@extern sa_fmt_bytes(&data: ptr, len: u64) -> u64
+@extern sa_sha256(&data: ptr, data_len: u16, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    h = call @sa_fmt_i64(255, 4294967312)
+    p = call @sa_fmt_buffer_data(h)
+    bv = load p+0 as u8
+    c = call @chk(bv, 50)
+    cnt = add cnt, c
+    !c
+    !bv
+    !p
+    !h
+    big = alloc 200
+    memset big, 97, 200
+    h = call @sa_fmt_bytes(&big, 200)
+    v = call @sa_fmt_buffer_len(h)
+    c = call @chk(v, 200)
+    cnt = add cnt, c
+    !c
+    !v
+    !h
+    !big
+    out = alloc 32
+    r = call @sa_sha256(&ABC, 65539, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load out+0 as u8
+    c = call @chk(bv, 254)
+    cnt = add cnt, c
+    !c
+    !bv
+    !out
+    c = call @chk(cnt, 4)
+    br c -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    !c
+    !cnt
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    !c
+    !cnt
+    return 1
+|}) 0 "ok\n";
+  (* json empty-key A+ check order: get_bool/i64/f64 check
+     handle/kind before the key in the interpreter (bad handle
+     or non-object root returns 2 even with an empty or
+     unreadable key); C checked the key first and returned 3.
+     Object + empty/unreadable key keeps returning 3 where the
+     interpreter crashes (uncaught Not_found), registered
+     divergence, code value kept at 3 pending ruling.
+     get_string keeps key-first order (empty key returns 1
+     before handle check, same as interpreter).  Order subset
+     verified interpreter ok / C err manually before insert. *)
+  run_case "core_json_empty_key_order" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const DOC = utf8:"{\"\":true,\"n\":42,\"f\":1.5}"
+@const ARR = utf8:"[1,2]"
+@const KEY_N = utf8:"n"
+@extern sa_json_parse(&bytes: ptr, len: u64) -> u64
+@extern sa_json_object_get_string(node: u64, &key: ptr, key_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    root = call @sa_json_parse(&DOC, 24)
+    arr = call @sa_json_parse(&ARR, 5)
+    r = call @sa_json_object_get_bool(77, &KEY_N, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_bool(arr, &KEY_N, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_i64(77, &KEY_N, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_f64(arr, &KEY_N, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_bool(root, &KEY_N, 0, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_bool(77, &KEY_N, 1099511627776, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_bool(root, &KEY_N, 1099511627776, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_string(77, &KEY_N, 0, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_bool(root, &KEY_N, -1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load slot+0 as u8
+    c = call @chk(bv, 1)
+    cnt = add cnt, c
+    !c
+    !bv
+    r = call @sa_json_object_get_i64(root, &KEY_N, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    !root
+    !arr
+    !slot
+    !slot2
+    ok = eq cnt, 12
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* resweep9 combo: json empty-key A+ order arms read back
+     (bad handle get_bool empty key = 2, array root get_i64
+     empty key = 2, klen -1 empty-key lookup bool = 0/1,
+     normal i64 = 42, 6 checks); verified both ends manually
+     before insert. *)
+  run_case "sweep_json_order_combo_resweep9" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const DOC = utf8:"{\"\":true,\"n\":42}"
+@const ARR = utf8:"[1,2]"
+@const KEY_N = utf8:"n"
+@extern sa_json_parse(&bytes: ptr, len: u64) -> u64
+@extern sa_json_object_get_bool(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    root = call @sa_json_parse(&DOC, 16)
+    arr = call @sa_json_parse(&ARR, 5)
+    r = call @sa_json_object_get_bool(77, &KEY_N, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_i64(arr, &KEY_N, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_bool(root, &KEY_N, -1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load slot+0 as u8
+    c = call @chk(bv, 1)
+    cnt = add cnt, c
+    !c
+    !bv
+    r = call @sa_json_object_get_i64(root, &KEY_N, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    !root
+    !arr
+    !slot
+    ok = eq cnt, 6
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* @const straddle/prefix writes (2026-12-18 evaluation):
+     byte consts emit as static const arrays (.rodata), but
+     the referee only rejects a direct borrow store; one
+     alias hop (ptr_add, alloc slot, function parameter,
+     extern out argument) reaches the block and the
+     interpreter writes its zero-grown Bytes block happily.
+     The C shadow write landed the in-bounds prefix in the
+     const array and segfaulted (scratch const-straddle-eval
+     probe.sa: interpreter ok exit 0, build-c 139).  30
+     checks: funnel straddle/in-bounds sha256, ptr_add
+     straddle store + untouched prefix bytes, alloc/param
+     alias store, memset, atomic straddle/in-bounds,
+     rmw/cmpxchg in-bounds, memcpy dst, ipv4 parse into a
+     2-byte const (out_zero + out_copy), base64url encode
+     into 4-byte and 8-byte consts (out_begin straddle and
+     in-bounds), esc_html staging read of a written const,
+     pure slack store.  Expectations verified against the
+     interpreter first. *)
+  run_case "core_const_straddle" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@const K8A = utf8:"ABCDEFGH"
+@const K32 = utf8:"ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
+@const K8B = utf8:"ABCDEFGH"
+@const K8C = utf8:"ABCDEFGH"
+@const K8D = utf8:"ABCDEFGH"
+@const K8E = utf8:"ABCDEFGH"
+@const K8F = utf8:"ABCDEFGH"
+@const K8G = utf8:"ABCDEFGH"
+@const K8H = utf8:"ABCDEFGH"
+@const K8I = utf8:"ABCDEFGH"
+@const K8J = utf8:"ABCDEFGH"
+@const K2 = utf8:"AB"
+@const K4 = utf8:"ABCD"
+@const K8K = utf8:"ABCDEFGH"
+@const IP = utf8:"1.2.3.4"
+@const D1 = utf8:"hello?"
+@extern sa_sha256(&d: ptr, dl: u64, &out: ptr) -> i32
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wr(&p: ptr) -> i64:
+L_E:
+    store p+4, 72623859790382856 as i64
+    v = load p+4 as i64
+    return v
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    buf = alloc 64
+    r = call @sa_sha256(&ABC, 3, &K8A)
+    p = &K8A
+    v = load p+31 as u8
+    c = call @chk(v, 173)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as u8
+    c = call @chk(v, 186)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    !r
+    r = call @sa_sha256(&ABC, 3, &K32)
+    p = &K32
+    v = load p+31 as u8
+    c = call @chk(v, 173)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    !r
+    p = &K8B
+    q = ptr_add p, 4
+    store q+0, 72623859790382856 as i64
+    v = load q+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+3 as u8
+    c = call @chk(v, 68)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    p = &K8C
+    store slot+0, p as ptr
+    q = load slot+0 as ptr
+    store q+4, 72623859790382856 as i64
+    v = load q+4 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    v = call @wr(&K8D)
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    p = &K8E
+    q = ptr_add p, 0
+    memset q, 65, 16
+    v = load q+15 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    p = &K8F
+    q = ptr_add p, 4
+    atomic_store q+0, 72623859790382856 as i64 seq_cst
+    v = atomic_load q+0 as i64 seq_cst
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    p = &K8G
+    q = ptr_add p, 0
+    atomic_store q+0, 42 as i64 seq_cst
+    v = atomic_load q+0 as i64 seq_cst
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    old = atomic_rmw_add q+0, 5 as i64 acq_rel
+    c = call @chk(old, 42)
+    cnt = add cnt, c
+    !c
+    !old
+    v = load q+0 as i64
+    c = call @chk(v, 47)
+    cnt = add cnt, c
+    !c
+    !v
+    old, okv = cmpxchg q+0, 47, 99 as i64 acq_rel acquire
+    c = call @chk(okv, 1)
+    cnt = add cnt, c
+    !c
+    !old
+    !okv
+    v = load q+0 as i64
+    c = call @chk(v, 99)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    store buf+0, 72623859790382856 as i64
+    p = &K8H
+    q = ptr_add p, 4
+    memcpy q, buf, 8
+    v = load q+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    r = call @sa_net_ipv4_parse_ascii(&IP, 7, &K2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    p = &K2
+    v = load p+3 as u8
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    r = call @sa_base64url_encode(&D1, 6, &K4, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    p = &K4
+    v = load p+7 as u8
+    c = call @chk(v, 95)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    p = &K8I
+    q = ptr_add p, 0
+    store q+0, 90 as u8
+    n = call @sa_esc_html(&K8I, 8, &buf)
+    c = call @chk(n, 8)
+    cnt = add cnt, c
+    !c
+    !n
+    v = load buf+0 as u8
+    c = call @chk(v, 90)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+1 as u8
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    p = &K8J
+    q = ptr_add p, 0
+    store q+4096, 42 as i64
+    v = load q+4096 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    r = call @sa_base64url_encode(&D1, 6, &K8K, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    p = &K8K
+    v = load p+7 as u8
+    c = call @chk(v, 95)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    !slot
+    !buf
+    ok = eq cnt, 30
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* resweep10 combo: const straddle arms read back
+     (sha256 into 8-byte const byte31 = 173, byte0 = 186;
+     ptr_add straddle store read back, prefix byte = 65;
+     ipv4 parse into 2-byte const r = 1, byte3 = 4,
+     6 checks); verified both ends manually before insert. *)
+  run_case "sweep_const_combo_resweep10" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@const K8A = utf8:"ABCDEFGH"
+@const K8B = utf8:"ABCDEFGH"
+@const K2 = utf8:"AB"
+@const IP = utf8:"1.2.3.4"
+@extern sa_sha256(&d: ptr, dl: u64, &out: ptr) -> i32
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    r = call @sa_sha256(&ABC, 3, &K8A)
+    p = &K8A
+    v = load p+31 as u8
+    c = call @chk(v, 173)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as u8
+    c = call @chk(v, 186)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    !r
+    p = &K8B
+    q = ptr_add p, 4
+    store q+0, 72623859790382856 as i64
+    v = load q+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    r = call @sa_net_ipv4_parse_ascii(&IP, 7, &K2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    p = &K2
+    v = load p+3 as u8
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    ok = eq cnt, 6
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* out_begin same-block alias/nesting: base64url in==out and
+     out_len==data (interpreter snapshots input before the
+     out_len store and the out copy), decode in==out, small
+     overshoot in==out, sequential same-block reuse across
+     encode/sock-parse/encode, sock text==out (zero-first both
+     ends), out_len==out small; expectations verified against
+     the interpreter first (ok exit 0, 30 checks). *)
+  run_case "core_out_begin_alias" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const SRC = utf8:"hello world!"
+@const ENC = utf8:"aGVsbG8gd29ybGQh"
+@const ABC = utf8:"abc"
+@const SOCK = utf8:"1.2.3.4:80"
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_base64url_decode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_net_socket_addr_v4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    memcpy buf, &SRC, 12
+    olen = alloc 8
+    r = call @sa_base64url_encode(&buf, 12, &buf, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 97)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+15 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load olen+0 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    !olen
+    data = alloc 64
+    memcpy data, &SRC, 12
+    out = alloc 64
+    r = call @sa_base64url_encode(&data, 12, &out, 64, &data)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load out+0 as u8
+    c = call @chk(bv, 97)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load out+15 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load data+0 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    !data
+    !out
+    data = alloc 64
+    memcpy data, &ENC, 16
+    out = alloc 64
+    r = call @sa_base64url_decode(&data, 16, &out, 64, &data)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load out+0 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load out+11 as u8
+    c = call @chk(bv, 33)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load data+0 as i64
+    c = call @chk(v, 12)
+    cnt = add cnt, c
+    !c
+    !v
+    !data
+    !out
+    buf = alloc 64
+    memcpy buf, &ENC, 16
+    olen = alloc 8
+    r = call @sa_base64url_decode(&buf, 16, &buf, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+11 as u8
+    c = call @chk(bv, 33)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    !olen
+    small = alloc 8
+    memcpy small, &ABC, 3
+    olen = alloc 8
+    r = call @sa_base64url_encode(&small, 3, &small, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load small+3 as u8
+    c = call @chk(bv, 106)
+    cnt = add cnt, c
+    !c
+    !bv
+    !small
+    !olen
+    tiny = alloc 2
+    olen = alloc 8
+    r = call @sa_base64url_encode(&ABC, 3, &tiny, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load tiny+3 as u8
+    c = call @chk(bv, 106)
+    cnt = add cnt, c
+    !c
+    !bv
+    r = call @sa_net_socket_addr_v4_parse_ascii(&SOCK, 10, &tiny)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load tiny+0 as u8
+    c = call @chk(bv, 1)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load tiny+4 as u8
+    c = call @chk(bv, 80)
+    cnt = add cnt, c
+    !c
+    !bv
+    r = call @sa_base64url_encode(&ABC, 3, &tiny, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load tiny+3 as u8
+    c = call @chk(bv, 106)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load tiny+4 as u8
+    c = call @chk(bv, 80)
+    cnt = add cnt, c
+    !c
+    !bv
+    !tiny
+    !olen
+    buf = alloc 64
+    memcpy buf, &SOCK, 10
+    r = call @sa_net_socket_addr_v4_parse_ascii(&buf, 10, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 0)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    tiny = alloc 2
+    r = call @sa_base64url_encode(&ABC, 3, &tiny, 64, &tiny)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load tiny+3 as u8
+    c = call @chk(bv, 106)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load tiny+7 as u8
+    c = call @chk(bv, 0)
+    cnt = add cnt, c
+    !c
+    !bv
+    !tiny
+    c = call @chk(cnt, 30)
+    br c -> L_OK, L_BAD
+L_OK:
+    !c
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !c
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* out_copy alias audit: pbkdf2 out==pw/salt and hkdf
+     out==info chunk re-reads, url component/len destinations
+     aliasing the url input, der direct-content partial
+     overlap, plus already-matched temp-source (sha/esc) and
+     slot-first-mirrored (timing/fmt/hmac_hex/aes) shapes;
+     45 checks, expectations verified against the
+     interpreter first (ok exit 0), C err fail-before. *)
+  run_case "core_out_copy_alias" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PW = utf8:"password"
+@const SALT = utf8:"salt"
+@const IKM = utf8:"ikm"
+@const INFO = utf8:"info"
+@const URL = utf8:"https://example.com/path"
+@const ABC = utf8:"abc"
+@const LT = utf8:"<a>"
+@const ABCD = utf8:"abcd"
+@const KEY3 = utf8:"key"
+@const MSG = utf8:"msg"
+@const SPKI = hex:\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f
+@const NONCE = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const PT = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@extern sa_pbkdf2_hmac_sha256(&pw: ptr, pw_len: u64, &salt: ptr, salt_len: u64, iterations: u32, &out: ptr, out_len: u64) -> i32
+@extern sa_hkdf_sha256(&salt: ptr, salt_len: u64, &ikm: ptr, ikm_len: u64, &info: ptr, info_len: u64, &out: ptr, out_len: u64) -> i32
+@extern sa_std_url_parse(&url: ptr, url_len: u64, &scheme_out: ptr, scheme_cap: u64, &scheme_len: ptr, &host_out: ptr, host_cap: u64, &host_len: ptr, &path_out: ptr, path_cap: u64, &path_len: ptr, &out_port: ptr) -> i32
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_crypto_timing_safe_equal(&a: ptr, a_len: u64, &b: ptr, b_len: u64, &out: ptr) -> i32
+@extern sa_fmt_i64_into(v: i64, base: i64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_hmac_sha256_hex(&key: ptr, key_len: u64, &msg: ptr, msg_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ed25519_public_key_from_spki(&der: ptr, der_len: u64, &out_pk: ptr) -> i32
+@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    memcpy buf, &PW, 8
+    r = call @sa_pbkdf2_hmac_sha256(&buf, 8, &SALT, 4, 1, &buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 18)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+31 as u8
+    c = call @chk(bv, 123)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+32 as u8
+    c = call @chk(bv, 77)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+63 as u8
+    c = call @chk(bv, 140)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &SALT, 4
+    r = call @sa_pbkdf2_hmac_sha256(&PW, 8, &buf, 4, 1, &buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+32 as u8
+    c = call @chk(bv, 77)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+63 as u8
+    c = call @chk(bv, 140)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &INFO, 4
+    r = call @sa_hkdf_sha256(&SALT, 4, &IKM, 3, &buf, 4, &buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 254)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+31 as u8
+    c = call @chk(bv, 253)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+32 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+63 as u8
+    c = call @chk(bv, 146)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &SALT, 4
+    r = call @sa_hkdf_sha256(&buf, 4, &IKM, 3, &INFO, 4, &buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+32 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    url = alloc 64
+    memcpy url, &URL, 24
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    q = ptr_add url, 8
+    r = call @sa_std_url_parse(&url, 24, &q, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load hb+0 as u8
+    c = call @chk(bv, 101)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load hb+10 as u8
+    c = call @chk(bv, 109)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load pb+0 as u8
+    c = call @chk(bv, 47)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load sl+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load hl+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !url
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    url = alloc 64
+    memcpy url, &URL, 24
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    q = ptr_add url, 8
+    r = call @sa_std_url_parse(&url, 24, &sb, 64, &q, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load hb+0 as u8
+    c = call @chk(bv, 101)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load hl+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !url
+    !sb
+    !hb
+    !pb
+    !hl
+    !pl
+    !po
+    buf = alloc 64
+    memcpy buf, &ABC, 3
+    r = call @sa_sha256(&buf, 3, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 186)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+31 as u8
+    c = call @chk(bv, 173)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &LT, 3
+    r = call @sa_esc_html(&buf, 3, &buf)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 38)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+8 as u8
+    c = call @chk(bv, 59)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &ABCD, 4
+    r = call @sa_crypto_timing_safe_equal(&buf, 4, &ABCD, 4, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    buf = alloc 64
+    r = call @sa_fmt_i64_into(12345, 10, &buf, 64, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 49)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+4 as u8
+    c = call @chk(bv, 53)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &KEY3, 3
+    out = alloc 64
+    r = call @sa_hmac_sha256_hex(&buf, 3, &MSG, 3, &out, 64, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    bv = load out+0 as u8
+    c = call @chk(bv, 100)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load out+1 as u8
+    c = call @chk(bv, 98)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    !out
+    buf = alloc 64
+    out = alloc 64
+    r = call @sa_aes_gcm_encrypt(&buf, 32, &NONCE, &MSG, 0, &PT, 16, &out, 64, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load buf+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    !out
+    buf = alloc 64
+    memcpy buf, &SPKI, 44
+    q = ptr_add buf, 20
+    r = call @sa_ed25519_public_key_from_spki(&buf, 44, &q)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load q+0 as u8
+    c = call @chk(bv, 32)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load q+31 as u8
+    c = call @chk(bv, 63)
+    cnt = add cnt, c
+    !c
+    !bv
+    !q
+    !buf
+    c = call @chk(cnt, 45)
+    br c -> L_OK, L_BAD
+L_OK:
+    !c
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !c
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* resweep11 combo: out_begin alias three arms read back
+     (encode in==out byte0 = 97, byte15 = 104, olen = 16;
+     encode out_len==data out byte0 = 97, data i64 = 16;
+     decode in==out byte0 = 104, byte11 = 33, 10 checks);
+     verified both ends manually before insert. *)
+  run_case "sweep_alias_combo_resweep11" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const SRC = utf8:"hello world!"
+@const ENC = utf8:"aGVsbG8gd29ybGQh"
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_base64url_decode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    memcpy buf, &SRC, 12
+    olen = alloc 8
+    r = call @sa_base64url_encode(&buf, 12, &buf, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 97)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+15 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load olen+0 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    !olen
+    data = alloc 64
+    memcpy data, &SRC, 12
+    out = alloc 64
+    r = call @sa_base64url_encode(&data, 12, &out, 64, &data)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load out+0 as u8
+    c = call @chk(bv, 97)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load data+0 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    !data
+    !out
+    buf = alloc 64
+    memcpy buf, &ENC, 16
+    olen = alloc 8
+    r = call @sa_base64url_decode(&buf, 16, &buf, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+11 as u8
+    c = call @chk(bv, 33)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    !olen
+    ok = eq cnt, 10
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* resweep12 combo: out_copy alias three arms read back
+     (pbkdf2 pw==out byte0 = 18, byte63 = 140;
+     hkdf info==out byte0 = 254, byte63 = 146;
+     url scheme_out=url+8 host byte0 = 101, byte10 = 109,
+     path byte0 = 47, scheme_len = 5, 11 checks);
+     verified both ends manually before insert. *)
+  run_case "sweep_out_copy_combo_resweep12" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PW = utf8:"password"
+@const SALT = utf8:"salt"
+@const IKM = utf8:"ikm"
+@const INFO = utf8:"info"
+@const URL = utf8:"https://example.com/path"
+@extern sa_pbkdf2_hmac_sha256(&pw: ptr, pw_len: u64, &salt: ptr, salt_len: u64, iterations: u32, &out: ptr, out_len: u64) -> i32
+@extern sa_hkdf_sha256(&salt: ptr, salt_len: u64, &ikm: ptr, ikm_len: u64, &info: ptr, info_len: u64, &out: ptr, out_len: u64) -> i32
+@extern sa_std_url_parse(&url: ptr, url_len: u64, &scheme_out: ptr, scheme_cap: u64, &scheme_len: ptr, &host_out: ptr, host_cap: u64, &host_len: ptr, &path_out: ptr, path_cap: u64, &path_len: ptr, &out_port: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    memcpy buf, &PW, 8
+    r = call @sa_pbkdf2_hmac_sha256(&buf, 8, &SALT, 4, 1, &buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 18)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+63 as u8
+    c = call @chk(bv, 140)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    buf = alloc 64
+    memcpy buf, &INFO, 4
+    r = call @sa_hkdf_sha256(&SALT, 4, &IKM, 3, &buf, 4, &buf, 64)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 254)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+63 as u8
+    c = call @chk(bv, 146)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    url = alloc 64
+    memcpy url, &URL, 24
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    q = ptr_add url, 8
+    r = call @sa_std_url_parse(&url, 24, &q, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load hb+0 as u8
+    c = call @chk(bv, 101)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load hb+10 as u8
+    c = call @chk(bv, 109)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load pb+0 as u8
+    c = call @chk(bv, 47)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load sl+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !url
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    ok = eq cnt, 11
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* resweep13 combo: fd trio constants 3/3/0, parse_float
+     "1.5" = 1.5, hybrid ruled-family sentinel sum 72
+     (5 checks); fd/parse arms verified interpreter ok,
+     whole combo C ok exit 0 (ruled names succeed in the
+     interpreter, sentinel divergence is the ruled
+     strong-symbol route, no clean differential claimed). *)
+  run_case "sweep_hybrid_combo_resweep13" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const NUM = utf8:"1.5"
+@extern fd_open(&path: ptr, path_len: u64) -> i32
+@extern fd_read(h: u64, &out: ptr, cap: u64) -> i32
+@extern fd_close(h: u64) -> i32
+@extern sa_parse_float(&s: ptr, len: u64) -> f64
+@extern sa_std_tls_client_supported(&out: ptr) -> i32
+@extern sa_ts_available() -> i32
+@extern sa_keyring_available() -> i32
+@extern sa_mysql_supported(&out: ptr) -> i32
+@extern sqlite3_step(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    a = call @fd_open(&NUM, 3)
+    c = call @chk(a, 3)
+    cnt = add cnt, c
+    !c
+    !a
+    slot = alloc 8
+    store slot+0, 77 as u64
+    b = call @fd_read(9, &slot, 8)
+    c = call @chk(b, 3)
+    cnt = add cnt, c
+    !c
+    !b
+    d = call @fd_close(9)
+    c = call @chk(d, 0)
+    cnt = add cnt, c
+    !c
+    !d
+    f = call @sa_parse_float(&NUM, 3)
+    okf = fcmp_eq f, 1.5
+    c = call @chk(okf, 1)
+    cnt = add cnt, c
+    !c
+    !okf
+    !f
+    a = call @sa_std_tls_client_supported(&slot)
+    b = call @sa_ts_available()
+    d = call @sa_keyring_available()
+    e = call @sa_mysql_supported(&slot)
+    g = call @sqlite3_step(1)
+    v = load slot+0 as u64
+    s = add a, b
+    s = add s, d
+    s = add s, e
+    s = add s, g
+    s = add s, v
+    c = call @chk(s, 72)
+    cnt = add cnt, c
+    !c
+    !a
+    !b
+    !d
+    !e
+    !g
+    !v
+    !s
+    !slot
+    ok = eq cnt, 5
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* resweep14 combo: optimization-era arms read-back
+     (alloc/store/load fastpath sum 42, esc_html stage/out
+     len 9 bytes 38/59, libc malloc registry store/load 7;
+     5 checks, expectations verified both ends ok exit 0). *)
+  run_case "sweep_opt_combo_resweep14" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const SRC = utf8:"<a>"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr, cap: u64) -> i64
+@extern malloc(size: u64) -> ptr
+@extern free(&p: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 16
+    store p+0, 41 as u64
+    store p+8, 1 as u64
+    x = load p+0 as u64
+    y = load p+8 as u64
+    s = add x, y
+    c = call @chk(s, 42)
+    cnt = add cnt, c
+    !c
+    !x
+    !y
+    !s
+    out = alloc 16
+    n = call @sa_esc_html(&SRC, 3, &out, 16)
+    c = call @chk(n, 9)
+    cnt = add cnt, c
+    !c
+    !n
+    b0 = load out+0 as u8
+    c = call @chk(b0, 38)
+    cnt = add cnt, c
+    !c
+    !b0
+    b8 = load out+8 as u8
+    c = call @chk(b8, 59)
+    cnt = add cnt, c
+    !c
+    !b8
+    m = call @malloc(8)
+    store m+0, 7 as u64
+    v = load m+0 as u64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(&m)
+    !m
+    !out
+    !p
+    ok = eq cnt, 5
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* fd/parse_float mirror (abort-sentinel eval found 4 names
+     outside the ruled stub families): fd_open/fd_read/fd_close
+     constant 3/3/0 ignoring args, sa_parse_float trim +
+     float_of_string (underscore strip, strtod full-consume,
+     hex/inf/nan forms) with 0.0 on any failure; 38 checks,
+     expectations verified against the interpreter first
+     (ok exit 0), C err fail-before (weak stubs). *)
+  run_case "core_fd_parse_float" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern fd_open(&path: ptr, len: u64, flags: i64) -> i64
+@extern fd_read(fd: i64, &buf: ptr, cap: u64) -> i64
+@extern fd_close(fd: i64) -> i64
+@extern sa_parse_float(&ptr: ptr, len: u64) -> f64
+@const PATH = utf8:"/tmp"
+@const N25 = utf8:"2.5"
+@const NEXP = utf8:" -12.5e2 "
+@const BAD = utf8:"abc"
+@const UND = utf8:"1_000.5"
+@const UND2 = utf8:"_1"
+@const HEX = utf8:"0x1.8p1"
+@const HEX2 = utf8:"0x10"
+@const INF = utf8:"inf"
+@const NINF = utf8:"-infinity"
+@const NAN = utf8:"nan"
+@const NANP = utf8:"nan(1)"
+@const BIG = utf8:"1e999"
+@const SMALL = utf8:"1e-999"
+@const NZ = utf8:"-0.0"
+@const EONLY = utf8:"1e"
+@const DOT = utf8:"."
+@const DOT5 = utf8:".5"
+@const ONEDOT = utf8:"1."
+@const DEN = utf8:"5e-324"
+@const SUB = utf8:"2.5x"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chkf(v: f64, want: f64) -> i64:
+L_E:
+    ok = fcmp_eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chknan(v: f64) -> i64:
+L_E:
+    ok = fcmp_ne v, v
+    !v
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chkinf(v: f64) -> i64:
+L_E:
+    ok = fcmp_gt v, 1e308
+    !v
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@chkninf(v: f64) -> i64:
+L_E:
+    ok = fcmp_lt v, -1e308
+    !v
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    buf = alloc 64
+    np = 0 as ptr
+    r = call @fd_open(&PATH, 4, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @fd_read(3, &buf, 16)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @fd_close(3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    neg = sub 0, 1
+    r = call @fd_close(neg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !neg
+    r = call @fd_open(&np, 0, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @fd_read(9999, &np, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    v = call @sa_parse_float(&N25, 3)
+    c = call @chkf(v, 2.5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&NEXP, 9)
+    c = call @chkf(v, -1250.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&BAD, 3)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&BAD, 0)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&UND, 7)
+    c = call @chkf(v, 1000.5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&UND2, 2)
+    c = call @chkf(v, 1.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&HEX, 7)
+    c = call @chkf(v, 3.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&HEX2, 4)
+    c = call @chkf(v, 16.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&INF, 3)
+    c = call @chkinf(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&NINF, 9)
+    c = call @chkninf(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&NAN, 3)
+    c = call @chknan(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&NANP, 6)
+    c = call @chknan(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&BIG, 5)
+    c = call @chkinf(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&SMALL, 6)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&NZ, 4)
+    w = fdiv 1.0, v
+    c = call @chkninf(w)
+    cnt = add cnt, c
+    !c
+    !w
+    !v
+    v = call @sa_parse_float(&EONLY, 2)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&DOT, 1)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&DOT5, 2)
+    c = call @chkf(v, 0.5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&ONEDOT, 2)
+    c = call @chkf(v, 1.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&DEN, 6)
+    w = fcmp_ne v, 0.0
+    wi = and w, w
+    c = call @chk(wi, 1)
+    cnt = add cnt, c
+    !c
+    !wi
+    !w
+    !v
+    v = call @sa_parse_float(&SUB, 3)
+    c = call @chkf(v, 2.5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&SUB, 4)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    neg = sub 0, 1
+    v = call @sa_parse_float(&N25, neg)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    !neg
+    v = call @sa_parse_float(&np, 3)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_parse_float(&N25, 100)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    huge = 1099511627776 as i64
+    v = call @sa_parse_float(&N25, huge)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    !huge
+    wrap = sub 0, 9223372036854775807
+    wrap = sub wrap, 1
+    wrap = add wrap, 3
+    v = call @sa_parse_float(&N25, wrap)
+    c = call @chkf(v, 2.5)
+    cnt = add cnt, c
+    !c
+    !v
+    !wrap
+    v = call @sa_parse_float(&N25, 4611686018427387904)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 12 as u8
+    store buf+1, 50 as u8
+    store buf+2, 46 as u8
+    store buf+3, 53 as u8
+    store buf+4, 12 as u8
+    v = call @sa_parse_float(&buf, 5)
+    c = call @chkf(v, 2.5)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 11 as u8
+    v = call @sa_parse_float(&buf, 4)
+    c = call @chkf(v, 2.5)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 50 as u8
+    store buf+1, 46 as u8
+    store buf+2, 53 as u8
+    store buf+3, 11 as u8
+    v = call @sa_parse_float(&buf, 4)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+1, 0 as u8
+    store buf+2, 53 as u8
+    v = call @sa_parse_float(&buf, 3)
+    c = call @chkf(v, 0.0)
+    cnt = add cnt, c
+    !c
+    !v
+    !np
+    !buf
+    ok = eq cnt, 38
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* unknown-pointer A+F (muse 64169: A keep registered,
+     F register libc malloc family, B deferred): malloc /
+     realloc / free call sites route to registry helpers so
+     malloc blocks get the full cut1-4 treatment (zero-fill,
+     slack shadow, funnel out, realloc shadow migration,
+     shrink/zero identity, interior/double free, dead and
+     interior realloc fresh blocks, alloc-block free/realloc,
+     esc_html funnel into a 4-byte malloc); 35 checks,
+     expectations verified against the interpreter first
+     (ok exit 0), C panic 101 fail-before (unregistered
+     slack store) and ASan heap-buffer-overflow.  Negative
+     size panics mirror the interpreter: malloc 107 exit
+     235, realloc 1704 exit 168; C returned ok fail-before. *)
+  run_case "core_libc_malloc_registry" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HTML = utf8:"<a>"
+@extern malloc(size: u64) -> ptr
+@extern realloc(p: ptr, size: u64) -> ptr
+@extern free(p: ptr) -> void
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@isnull(p: ptr) -> i64:
+L_E:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sameptr(a: ptr, b: ptr) -> i64:
+L_E:
+    slot = alloc 16
+    store slot+0, a as ptr
+    store slot+8, b as ptr
+    va = load slot+0 as u64
+    vb = load slot+8 as u64
+    !slot
+    c = eq va, vb
+    !va
+    !vb
+    !a
+    !b
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    zp = 0
+    p = call @malloc(16)
+    t = call @isnull(p)
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = load p+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+0, 41 as i64
+    v = load p+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+4096, 77 as i64
+    v = load p+4096 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @realloc(p, 8192)
+    t = call @isnull(r)
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = load r+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load r+4096 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load r+8184 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    s = call @realloc(r, 16)
+    t = call @sameptr(s, r)
+    c = call @chk(t, 1)
+    cnt = add cnt, c
+    !c
+    !t
+    v = load s+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load s+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    z = call @realloc(s, 0)
+    t = call @sameptr(z, s)
+    c = call @chk(t, 1)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @isnull(z)
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = load z+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(z)
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    t2 = call @realloc(zp, 32)
+    t = call @isnull(t2)
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = load t2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store t2+0, 7 as i64
+    v = load t2+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(t2)
+    m = call @malloc(0)
+    t = call @isnull(m)
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    store m+0, 5 as i64
+    v = load m+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(m)
+    u = call @malloc(64)
+    store u+0, 9 as i64
+    ui = ptr_add u, 8
+    call @free(ui)
+    !ui
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    w = call @malloc(64)
+    store w+0, 11 as i64
+    v = load w+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(w)
+    call @free(w)
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    call @free(zp)
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    a = call @malloc(64)
+    store a+8, 9 as i64
+    ai = ptr_add a, 8
+    b = call @realloc(ai, 32)
+    !ai
+    v = load b+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load a+8 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(b)
+    call @free(a)
+    d = call @realloc(a, 32)
+    v = load d+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store d+0, 3 as i64
+    v = load d+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(d)
+    e = alloc 16
+    store e+0, 21 as i64
+    call @free(e)
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    f = alloc 16
+    store f+0, 33 as i64
+    store f+4096, 44 as i64
+    g = call @realloc(f, 8192)
+    v = load g+0 as i64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load g+4096 as i64
+    c = call @chk(v, 44)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load g+8184 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(g)
+    !f
+    h = call @malloc(4)
+    n = call @sa_esc_html(&HTML, 3, &h)
+    c = call @chk(n, 9)
+    cnt = add cnt, c
+    !c
+    !n
+    v = load h+8 as u8
+    c = call @chk(v, 59)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load h+0 as u8
+    c = call @chk(v, 38)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(h)
+    !h
+    !g
+    !d
+    !b
+    !a
+    !w
+    !u
+    !m
+    !t2
+    !z
+    !s
+    !r
+    !p
+    !zp
+    ok = eq cnt, 35
+    !cnt
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_libc_malloc_neg_panic" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern malloc(size: u64) -> ptr
+@main() -> i32:
+L_E:
+    p = call @malloc(-1)
+    !p
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 235 "";
+  run_case "core_libc_realloc_neg_panic" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern realloc(p: ptr, size: u64) -> ptr
+@main() -> i32:
+L_E:
+    zp = 0
+    p = call @realloc(zp, -1)
+    !p
+    !zp
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 168 "";
+  run_case "core_mem_fastpath" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const K4 = utf8:"ABCD"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wrconst(&p: ptr) -> i64:
+L_E:
+    store p+0, 6365935209750747224 as i64
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 64
+    store p+0, 41 as i64
+    v = load p+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+8, 42 as i64
+    v = load p+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+8 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+16, 200 as u8
+    v = load p+16 as u8
+    c = call @chk(v, 200)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+20, 70000 as u32
+    v = load p+20 as u32
+    c = call @chk(v, 70000)
+    cnt = add cnt, c
+    !c
+    !v
+    q = ptr_add p, 32
+    store q+0, 43 as i64
+    v = load p+32 as i64
+    c = call @chk(v, 43)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+0 as i64
+    c = call @chk(v, 43)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+60, 72623859790382856 as i64
+    v = load p+60 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+64 as u32
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+128, 44 as i64
+    v = load p+128 as i64
+    c = call @chk(v, 44)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+64 as u32
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    a = alloc 16
+    b = alloc 16
+    store a+0, 1 as i64
+    store b+0, 2 as i64
+    v = load a+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load b+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    store a+0, 3 as i64
+    v = load b+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load a+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    cp = &K4
+    wr = call @wrconst(&K4)
+    !wr
+    v = load cp+0 as i64
+    c = call @chk(v, 6365935209750747224)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load cp+4 as u32
+    c = call @chk(v, 1482184792)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load cp+0 as u8
+    c = call @chk(v, 88)
+    cnt = add cnt, c
+    !c
+    !v
+    atomic_store p+0, 50 as i64 release
+    v = atomic_load p+0 as i64 acquire
+    c = call @chk(v, 50)
+    cnt = add cnt, c
+    !c
+    !v
+    v = atomic_rmw_add p+0, 1 as i64 acq_rel
+    c = call @chk(v, 50)
+    cnt = add cnt, c
+    !c
+    !v
+    old, okv = cmpxchg p+0, 51, 52 as i64 acq_rel acquire
+    c = call @chk(old, 51)
+    cnt = add cnt, c
+    !c
+    !old
+    c = call @chk(okv, 1)
+    cnt = add cnt, c
+    !c
+    !okv
+    v = atomic_load p+0 as i64 relaxed
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    atomic_store p+128, 60 as i64 release
+    v = atomic_load p+128 as i64 acquire
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    v = atomic_rmw_add p+128, 1 as i64 acq_rel
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    memset a, 65, 16
+    v = load a+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load a+15 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    memcpy b, a, 16
+    v = load b+8 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    d = ptr_add p, 56
+    memset d, 66, 16
+    v = load p+64 as u8
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+71 as u8
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as i64
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    !d
+    !cp
+    !b
+    !a
+    !q
+    !p
+    ok = eq cnt, 31
+    !cnt
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* alloc/free inline fast path (perf baseline suggestion 3):
+     semantic pin -- zero-init, slack shadow + drop on free,
+     alloc 0 / 4096 boundary / 8192 fallback / 70000 large,
+     multi-live interior, const-after-alloc memo safety,
+     stack_alloc, alloc/free churn loop; expectations verified
+     against the interpreter before landing *)
+  run_case "core_alloc_inline" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const K4 = utf8:"ABCD"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wrconst(&p: ptr) -> i64:
+L_E:
+    store p+0, 6365935209750747224 as i64
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 64
+    v = load p+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+0, 41 as i64
+    v = load p+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+128, 44 as i64
+    v = load p+128 as i64
+    c = call @chk(v, 44)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    q = alloc 64
+    v = load q+128 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    z = alloc 0
+    store z+0, 7 as i64
+    v = load z+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    !z
+    w = alloc 4096
+    store w+4088, 11 as i64
+    v = load w+4088 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    store w+4096, 12 as i64
+    v = load w+4096 as i64
+    c = call @chk(v, 12)
+    cnt = add cnt, c
+    !c
+    !v
+    !w
+    x = alloc 8192
+    store x+8184, 13 as i64
+    v = load x+8184 as i64
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    !v
+    store x+8192, 14 as i64
+    v = load x+8192 as i64
+    c = call @chk(v, 14)
+    cnt = add cnt, c
+    !c
+    !v
+    !x
+    y = alloc 70000
+    store y+69992, 15 as i64
+    v = load y+69992 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    yi = ptr_add y, 40000
+    store yi+0, 16 as i64
+    v = load y+40000 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    !yi
+    !y
+    a = alloc 16
+    b = alloc 16
+    d = alloc 16
+    store a+0, 1 as i64
+    store b+0, 2 as i64
+    store d+0, 3 as i64
+    v = load a+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load d+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    ai = ptr_add a, 8
+    store ai+0, 9 as i64
+    v = load a+8 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    !ai
+    !b
+    v = load a+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !a
+    !d
+    cp = &K4
+    v = load cp+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    e = alloc 32
+    store e+0, 21 as i64
+    wr = call @wrconst(&K4)
+    !wr
+    v = load cp+0 as i64
+    c = call @chk(v, 6365935209750747224)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load e+0 as i64
+    c = call @chk(v, 21)
+    cnt = add cnt, c
+    !c
+    !v
+    !e
+    f = alloc 32
+    store f+0, 22 as i64
+    v = load cp+0 as u8
+    c = call @chk(v, 88)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load f+0 as i64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    !c
+    !v
+    !f
+    !cp
+    s = stack_alloc 64
+    store s+0, 31 as i64
+    v = load s+0 as i64
+    c = call @chk(v, 31)
+    cnt = add cnt, c
+    !c
+    !v
+    store s+128, 32 as i64
+    v = load s+128 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    !s
+    i = 0
+    sum = 0
+    jmp L_LOOP
+L_LOOP:
+    done = eq i, 1000
+    br done -> L_END, L_BODY
+L_BODY:
+    !done
+    lp = alloc 64
+    store lp+0, i as i64
+    lv = load lp+0 as i64
+    sum = add sum, lv
+    !lv
+    !lp
+    i = add i, 1
+    jmp L_LOOP
+L_END:
+    !done
+    !i
+    c = call @chk(sum, 499500)
+    cnt = add cnt, c
+    !c
+    !sum
+    ok = eq cnt, 24
+    !cnt
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* staging/funnel inline fast path (perf baseline suggestion 4):
+     semantic pin -- alternating in/out funnel loop (memo thrash
+     shape), interior stage, slack stage zero-fill, written-const
+     funnel out+stage, small-out shadow, in==out overlap;
+     expectations verified against the interpreter *)
+  run_case "core_stage_fastpath" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@const K4 = utf8:"abcd"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 16
+    memset p, 97, 16
+    o = alloc 64
+    i = 0
+    s = 0
+L_LOOP:
+    done = eq i, 1000
+    br done -> L_DONE, L_BODY
+L_BODY:
+    !done
+    r = call @sa_esc_html(&p, 16, &o)
+    s = add s, r
+    !r
+    i = add i, 1
+    jmp L_LOOP
+L_DONE:
+    !done
+    !i
+    c = call @chk(s, 16000)
+    cnt = add cnt, c
+    !c
+    !s
+    v = load o+0 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    pi = ptr_add p, 4
+    r = call @sa_esc_html(&pi, 12, &o)
+    c = call @chk(r, 12)
+    cnt = add cnt, c
+    !c
+    !r
+    !pi
+    q = alloc 4
+    memset q, 97, 4
+    r = call @sa_esc_html(&q, 16, &o)
+    c = call @chk(r, 16)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load o+3 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load o+4 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load o+15 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    r = call @sa_esc_html(&p, 16, &K4)
+    c = call @chk(r, 16)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_esc_html(&K4, 4, &o)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load o+0 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    sm = alloc 4
+    r = call @sa_esc_html(&p, 16, &sm)
+    c = call @chk(r, 16)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load sm+15 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    !sm
+    r = call @sa_esc_html(&p, 16, &p)
+    c = call @chk(r, 16)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load p+15 as u8
+    c = call @chk(v, 97)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    !o
+    ok = eq cnt, 14
+    !cnt
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* prelude on-demand semantic pin: const + libc printf only, no
+     registry/funnel/checked chunk is referenced (interpreter does
+     not implement printf; sum 1..100 = 5050 hand-verified) *)
+  run_case "core_prelude_ondemand"
+    {|@extern printf(&fmt: ptr, ...) -> i32
+@const FMT = utf8:"v=%d\n"
+@main() -> i32:
+L_E:
+    i = 1
+    s = 0
+L_LOOP:
+    done = sgt i, 100
+    br done -> L_END, L_BODY
+L_BODY:
+    !done
+    s = add s, i
+    i = add i, 1
+    jmp L_LOOP
+L_END:
+    !done
+    !i
+    r = call @printf(&FMT, s)
+    !r
+    !s
+    return 0
+|} 0 "v=5050\n";
+  let shadow_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+          \    store p+4096, 42 as i64\n\
+          \    v = load p+4096 as i64\n\
+          \    !v\n    !p\n    return 0\n")
+  in
+  check "emit_c alloc registry shadow table"
+    (contains shadow_c "sa_shadow_write"
+     && contains shadow_c "sa_cx_store_bits");
+  check "emit_c const shadow routing"
+    (contains shadow_c "sa_const_add"
+     && contains shadow_c "sa_const_size");
+  check "emit_c out_begin alias snapshot"
+    (contains shadow_c "sa_cx_overlap"
+     && contains shadow_c "sa_cx_alias_snapshot");
+  let libc_malloc_c =
+    emit_src
+      (prelude
+       ^ "@extern malloc(size: u64) -> ptr\n\
+          @extern realloc(p: ptr, size: u64) -> ptr\n\
+          @extern free(p: ptr) -> void\n\
+          @main() -> i32:\nL_E:\n    p = call @malloc(16)\n\
+          \    q = call @realloc(p, 32)\n\
+          \    call @free(q)\n    !q\n    !p\n    return 0\n")
+  in
+  check "emit_c libc malloc registry redirect"
+    (contains libc_malloc_c "sa_cx_libc_malloc"
+     && contains libc_malloc_c "sa_cx_libc_realloc"
+     && contains libc_malloc_c "sa_cx_libc_free"
+     && not (contains libc_malloc_c "SA_CORE_LINK void *malloc")
+     && not (contains libc_malloc_c "SA_WEAK void *malloc"));
+  check "emit_c mem fastpath memo inline"
+    (contains shadow_c "sa_cx_load_fast"
+     && contains shadow_c "sa_cx_store_fast"
+     && contains shadow_c "sa_reg_memo_const");
+  check "emit_c alloc/free inline fast path"
+    (contains shadow_c "SA_INLINE void *sa_reg_alloc"
+     && contains shadow_c "SA_INLINE void sa_reg_free"
+     && contains shadow_c "if (!sa_reg_tab[j].ptr) sa_reg_n++;"
+     && contains shadow_c "sa_shadow_live");
+  (* prelude on-demand (perf baseline suggestion 2): the registry/
+     shadow/funnel/checked/fast prelude chunks emit only when an
+     instruction or declared extern can reference them; a pure
+     compute program carries none of it *)
+  let pure_c =
+    emit_src
+      "@main() -> i32:\nL_E:\n    i = 0\n    s = 0\nL_LOOP:\n\
+       \    done = eq i, 100\n    br done -> L_END, L_BODY\nL_BODY:\n\
+       \    !done\n    s = add s, i\n    i = add i, 1\n    jmp L_LOOP\n\
+       L_END:\n    !done\n    !i\n    r = and s, 63\n    !s\n\
+       \    return r\n"
+  in
+  let loadstore_c =
+    emit_src
+      "@main() -> i32:\nL_E:\n    p = alloc 64\n\
+       \    store p+0, 41 as i64\n    v = load p+0 as i64\n\
+       \    !v\n    !p\n    return 0\n"
+  in
+  let print_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n\
+          \    return 0\n")
+  in
+  let stack_c =
+    emit_src
+      "@main() -> i32:\nL_E:\n    p = stack_alloc 64\n\
+       \    store p+0, 41 as i64\n    v = load p+0 as i64\n\
+       \    !v\n    !p\n    return 0\n"
+  in
+  let core_c =
+    emit_src
+      "@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32\n\
+       @main() -> i32:\nL_E:\n    p = alloc 64\n    o = alloc 32\n\
+       \    r = call @sa_sha256(&p, 64, &o)\n    !r\n    !o\n    !p\n\
+       \    return 0\n"
+  in
+  check "emit_c stage/funnel inline fast path"
+    (contains core_c "SA_INLINE void *sa_cx_stage"
+     && contains core_c "sa_cx_stage_slow"
+     && contains core_c "SA_INLINE void sa_cx_out_copy"
+     && contains core_c "sa_cx_out_copy_slow");
+  check "emit_c prelude on-demand"
+    (not (contains pure_c "sa_reg_tab")
+     && not (contains pure_c "sa_shadow_tab")
+     && not (contains pure_c "sa_cx_stage")
+     && not (contains pure_c "sa_cx_load_fast")
+     && String.length pure_c < 10000
+     && contains loadstore_c "sa_reg_tab"
+     && contains loadstore_c "sa_cx_load_fast"
+     && not (contains loadstore_c "sa_cx_out_copy")
+     && not (contains loadstore_c "sa_reg_frame_tab")
+     && contains print_c "sa_cx_stage"
+     && not (contains print_c "sa_cx_load_fast")
+     && contains stack_c "sa_reg_frame_tab"
+     && contains core_c "sa_cx_out_copy"
+     && contains core_c "sa_cx_stage");
+  (* shipping flags (perf baseline suggestion 5): the generated
+     header comment carries the -O guidance unconditionally, pure
+     and core programs alike *)
+  check "emit_c shipping flags header note"
+    (contains pure_c "shipping -O2"
+     && contains pure_c "-O3"
+     && contains pure_c "development -O1"
+     && contains core_c "shipping -O2"
+     && contains core_c "development -O1");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
