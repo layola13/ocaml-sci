@@ -19933,7 +19933,13 @@ L_CAPEM_DONE:
     cnt = add cnt, c397
     !c397
     !v397
-    v398 = call @sa_std_tls_shaped_start_tls(sh, &HOST, 9, &PROF94, 29, &slot)
+    v3970 = call @sa_std_fd_as_raw(sh, &slot)
+    c3970 = call @chk(v3970, 0)
+    cnt = add cnt, c3970
+    !c3970
+    !v3970
+    rawfd0 = load slot+0 as i64
+    v398 = call @sa_std_tls_shaped_start_tls(rawfd0, &HOST, 9, &PROF94, 29, &slot)
     c398 = call @chk(v398, 0)
     cnt = add cnt, c398
     !c398
@@ -19975,6 +19981,7 @@ L_CAPEM_DONE:
     cnt = add cnt, c405
     !c405
     !v405
+    !rawfd0
     !sh
     v406 = call @sa_std_net_tcp_connect(&IP, 9, 18183, &slot)
     c406 = call @chk(v406, 0)
@@ -20272,7 +20279,7 @@ L_CAPEM_DONE:
     !c460
     !v460
     !srv
-    done = eq cnt, 460
+    done = eq cnt, 461
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -35600,16 +35607,16 @@ L_RDONE:
     !c219
     !v219
     v220 = call @sa_http_client_sse_turn_ex(&URL_FLAKYTURN, 32, &REQBODY, 4, &KEY, 7, 1, &slot, &slot2, &slot3, &slot4, &slot5, &slot6, &slot7, &slot8)
-    c220 = call @chk(v220, 0)
+    c220 = call @chk(v220, 2)
     cnt = add cnt, c220
     !c220
     !v220
-    v221 = call @sliceeq(&slot, &slot2, &EXP_AGAIN, 5)
+    v221 = call @sliceeq(&slot, &slot2, &EXP_EMPTY, 0)
     c221 = call @chk(v221, 1)
     cnt = add cnt, c221
     !c221
     !v221
-    v222 = call @sliceeq(&slot3, &slot4, &EXP_CALLS_EMPTY, 2)
+    v222 = call @sliceeq(&slot3, &slot4, &EXP_EMPTY, 0)
     c222 = call @chk(v222, 1)
     cnt = add cnt, c222
     !c222
@@ -37430,53 +37437,37 @@ L_FILLDONE:
     !c262
     !v262
     v263 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
-    c263 = call @chk(v263, 0)
+    c263 = call @chk(v263, 2)
     cnt = add cnt, c263
     !c263
     !v263
     v264 = load oslot+0 as u8
-    c264 = call @chk(v264, 8)
+    c264 = call @chk(v264, 0)
     cnt = add cnt, c264
     !c264
     !v264
     v265 = load lslot+0 as i64
-    c265 = call @chk(v265, 5)
+    c265 = call @chk(v265, 0)
     cnt = add cnt, c265
     !c265
     !v265
-    p266 = load pslot+0 as i64
-    q266 = add p266, 0
-    v266 = load q266+0 as u8
-    !q266
-    !p266
-    c266 = call @chk(v266, 3)
+    v266 = load pslot+0 as i64
+    c266 = call @chk(v266, 0)
     cnt = add cnt, c266
     !c266
     !v266
-    p267 = load pslot+0 as i64
-    q267 = add p267, 1
-    v267 = load q267+0 as u8
-    !q267
-    !p267
-    c267 = call @chk(v267, 232)
+    v267 = load pslot+0 as i64
+    c267 = call @chk(v267, 0)
     cnt = add cnt, c267
     !c267
     !v267
-    p268 = load pslot+0 as i64
-    q268 = add p268, 2
-    v268 = load q268+0 as u8
-    !q268
-    !p268
-    c268 = call @chk(v268, 98)
+    v268 = load pslot+0 as i64
+    c268 = call @chk(v268, 0)
     cnt = add cnt, c268
     !c268
     !v268
-    p269 = load pslot+0 as i64
-    q269 = add p269, 4
-    v269 = load q269+0 as u8
-    !q269
-    !p269
-    c269 = call @chk(v269, 101)
+    v269 = load pslot+0 as i64
+    c269 = call @chk(v269, 0)
     cnt = add cnt, c269
     !c269
     !v269
@@ -37503,12 +37494,12 @@ L_FILLDONE:
     !c273
     !v273
     v274 = call @sa_http_websocket_read_v2(ws, 4096, &oslot, &pslot, &lslot)
-    c274 = call @chk(v274, 0)
+    c274 = call @chk(v274, 2)
     cnt = add cnt, c274
     !c274
     !v274
     v275 = load oslot+0 as u8
-    c275 = call @chk(v275, 8)
+    c275 = call @chk(v275, 0)
     cnt = add cnt, c275
     !c275
     !v275

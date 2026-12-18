@@ -16731,10 +16731,7 @@ function __tls_shaped_connect(hostPtr, hostLen, port, profPtr,
   if (startFd !== null) {
     startFd = Math.trunc(startFd);
     if (startFd < 0) return -22;
-    if (__net_streams.has(startFd)) {
-      id = __net_streams.get(startFd);
-      __net_streams.delete(startFd);
-    } else if (__net_synth.has(startFd)) {
+    if (__net_synth.has(startFd)) {
       id = __net_synth.get(startFd);
       __net_synth.delete(startFd);
       __net_synth_by_id.delete(id);
@@ -19454,7 +19451,7 @@ function __http_sse_turn(ex, urlPtr, urlLen, bodyPtr, bodyLen,
                              keyPtr, keyLen);
   let resp;
   try {
-    resp = __http_do(req);
+    resp = __http_do_once(req);
   } catch (e) { return 2; }
   if (resp.status !== 200) return 2;
   let text = "";
@@ -19994,6 +19991,11 @@ function __http_ws_read(h, maxLen, outOp, outPtr, outLen, v2) {
       || Math.trunc(outLen) === 0)
     return v2 ? 5 : 2;
   maxLen = Math.trunc(maxLen);
+  if (v2) {
+    __store(Math.trunc(outOp), "u8", 0);
+    __store(Math.trunc(outPtr), "ptr", 0);
+    __store(Math.trunc(outLen), "u64", 0);
+  }
   const readExact = function (n) {
     while (entry.buf.length < n) {
       const chunk = __net_entry_read(entry.id, 8192);
@@ -20055,7 +20057,25 @@ function __http_ws_read(h, maxLen, outOp, outPtr, outLen, v2) {
         continue;
       }
       if (opcode === 10) continue;
-      if (opcode === 8) return deliver(opcode, payload);
+      if (opcode === 8) {
+        if (!v2) return deliver(opcode, payload);
+        let closeOk = true;
+        if (plen === 1) closeOk = false;
+        else if (plen >= 2) {
+          const code = (payload[0] << 8) | payload[1];
+          closeOk = ((code >= 1000 && code <= 1014 && code !== 1004
+                      && code !== 1005 && code !== 1006)
+                     || (code >= 3000 && code <= 4999));
+          if (closeOk && plen > 2) {
+            try {
+              new TextDecoder("utf-8", { fatal: true })
+                .decode(payload.subarray(2));
+            } catch (e) { closeOk = false; }
+          }
+        }
+        entry.closed = true;
+        return closeOk ? 2 : 5;
+      }
       if (opcode === 1 || opcode === 2) {
         if (fragOpcode !== 0) throw new Error("sa-js: ws frag");
         if (fin) return deliver(opcode, payload);
