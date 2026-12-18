@@ -7058,6 +7058,114 @@ export function makePureEnv(H) {
     sa_x509_subject: x509SubjectEntry(false),
     sa_x509_subject_cn: x509SubjectEntry(true),
   });
+  // ---- rsa jwk/spki pair (unit 84a) ----
+  // jwk_to_spki (n_b64,n_len,e_b64,e_len,out,cap,out_len):
+  // no-pad base64url ('=' invalid), decoded n/e nonempty,
+  // SPKI = SEQ(algId, BITSTRING(0||SEQ(INT n, INT e))) with
+  // der_int_content magnitude rules. spki_to_jwk
+  // (key_der,key_len,out,cap,out_len): rsa_parse_public
+  // (SPKI or bare PKCS#1), JSON kty/n/e base64url no-pad.
+  // Both: neg len / null ptr with len>0 / out_len null -> 1
+  // before any store; out_len stored on success path, then
+  // len > cap -> 9, out null -> 1; faults inside try -> 1.
+  const derTlv = (tag, content) => {
+    const len = content.length;
+    const hdr = len < 128 ? [tag, len]
+      : len < 256 ? [tag, 0x81, len]
+      : [tag, 0x82, len >> 8, len & 0xff];
+    return Buffer.concat([Buffer.from(hdr), content]);
+  };
+  const derIntContent = (mag) => {
+    let i = 0;
+    while (i + 1 < mag.length && mag[i] === 0) i++;
+    const body = mag.subarray(i);
+    return body.length > 0 && (body[0] & 0x80)
+      ? Buffer.concat([Buffer.from([0]), body]) : body;
+  };
+  const b64urlEnc = (buf) => buf.toString("base64url");
+  const b64urlDecStrict = (buf) => {
+    const n = buf.length;
+    if (n % 4 === 1) return null;
+    const val = (c) => c >= 65 && c <= 90 ? c - 65
+      : c >= 97 && c <= 122 ? c - 71
+      : c >= 48 && c <= 57 ? c + 4
+      : c === 45 ? 62 : c === 95 ? 63 : -1;
+    const out = [];
+    for (let i = 0; i < n;) {
+      const rem = n - i;
+      if (rem >= 4) {
+        const v = [0, 1, 2, 3].map((k) => val(buf[i + k]));
+        if (v.some((x) => x < 0)) return null;
+        out.push((v[0] << 2) | (v[1] >> 4),
+                 ((v[1] & 15) << 4) | (v[2] >> 2),
+                 ((v[2] & 3) << 6) | v[3]);
+        i += 4;
+      } else if (rem === 3) {
+        const v = [0, 1, 2].map((k) => val(buf[i + k]));
+        if (v.some((x) => x < 0)) return null;
+        out.push((v[0] << 2) | (v[1] >> 4),
+                 ((v[1] & 15) << 4) | (v[2] >> 2));
+        i = n;
+      } else if (rem === 2) {
+        const v = [0, 1].map((k) => val(buf[i + k]));
+        if (v.some((x) => x < 0)) return null;
+        out.push((v[0] << 2) | (v[1] >> 4));
+        i = n;
+      } else return null;
+    }
+    return Buffer.from(out);
+  };
+  const rsaWriteOut = (out, cap, outLen, data) => {
+    storeU64(outLen, BigInt(data.length));
+    if (data.length > suI63(cap)) return 9n;
+    if (BigInt(out) === 0n) return 1n;
+    writeMem(out, data);
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_rsa_jwk_to_spki(nB64, nLen, eB64, eLen, out, cap, outLen) {
+      const nl = suI63(nLen), el = suI63(eLen);
+      if (nl < 0 || el < 0 ||
+          (nl > 0 && BigInt(nB64) === 0n) ||
+          (el > 0 && BigInt(eB64) === 0n) ||
+          BigInt(outLen) === 0n) return 1n;
+      try {
+        const nS = nl === 0 ? Buffer.alloc(0)
+                            : memBytes(nB64, BigInt(nl));
+        const eS = el === 0 ? Buffer.alloc(0)
+                            : memBytes(eB64, BigInt(el));
+        if (nS.includes(61) || eS.includes(61)) return 1n;
+        const nRaw = b64urlDecStrict(nS);
+        const eRaw = b64urlDecStrict(eS);
+        if (nRaw === null || eRaw === null ||
+            nRaw.length === 0 || eRaw.length === 0) return 1n;
+        const pkcs1 = derTlv(0x30, Buffer.concat([
+          derTlv(0x02, derIntContent(nRaw)),
+          derTlv(0x02, derIntContent(eRaw))]));
+        const alg = derTlv(0x30, Buffer.concat([
+          derTlv(0x06, Buffer.from("2a864886f70d010101", "hex")),
+          derTlv(0x05, Buffer.alloc(0))]));
+        const spki = derTlv(0x30, Buffer.concat([
+          alg, derTlv(0x03,
+            Buffer.concat([Buffer.from([0]), pkcs1]))]));
+        return rsaWriteOut(out, cap, outLen, spki);
+      } catch { return 1n; }
+    },
+    sa_rsa_spki_to_jwk(key, klen, out, cap, outLen) {
+      const kl = suI63(klen);
+      if (kl < 0 || (kl > 0 && BigInt(key) === 0n) ||
+          BigInt(outLen) === 0n) return 1n;
+      try {
+        const parsed = rsaParsePublic(
+          kl === 0 ? Buffer.alloc(0) : memBytes(key, BigInt(kl)));
+        if (parsed === null) return 1n;
+        const json = Buffer.from(
+          `{"kty":"RSA","n":"${b64urlEnc(parsed[0])}",` +
+          `"e":"${b64urlEnc(parsed[1])}"}`, "utf8");
+        return rsaWriteOut(out, cap, outLen, json);
+      } catch { return 1n; }
+    },
+  });
   // ---- b64 decode pair (unit 79a; interp stops at first
   // non-alphabet char incl '=', partial group 2->1B 3->2B
   // 1->0B; null out writes nothing, count still returned;
