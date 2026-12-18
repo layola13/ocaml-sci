@@ -59,12 +59,15 @@ L_E:
     !s1v
     !s2v
     !s3v
-    // coalesce: release middle, head, tail; whole 256 comes back
+    // unit 38: fresh releases head-link without coalescing, so
+    // the three pieces stay separate exact-fit entries and the
+    // 256 alloc bumps fresh memory (validated releases still
+    // coalesce; see split/coalesce pressure loop below)
     !s2
     !s1
     !s3
     big2 = alloc 256
-    c18 = eq big2, big_addr
+    c18 = ne big2, big_addr
     !big_addr
     store big2+0, 99 as i64
     big2v = load big2+0 as i64
@@ -79,7 +82,9 @@ L_E:
     p_addr = add p, 0
     !p
     q = alloc 64
-    c2 = eq q, p_addr
+    // unit 38: validated release coalesced p with the adjacent
+    // fresh s3 piece, so q splits the merged span from below
+    c2 = ne q, p_addr
     !p_addr
     !q
     // fallible ptr! return via try: release recycles

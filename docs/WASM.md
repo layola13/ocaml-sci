@@ -322,10 +322,24 @@ segment 零间隙）；alloc slow path 删 dst=0 初始化，
 bump 条件改测 cur。语料抽样 124540→122229B
 （-1.9%）、中位 483→469B，examples -1.5%。普查仍
 1942/1942，test_wasm 71/71。详见 RESULT-WASM-UNIT37.md。
+单元 38 性能：审计扩 store-load 转发等计数（语料
+store_load_fwd 62）；64 位 store-load 转发 IR 重写
+alloc500k 0.935x（U64 load 不转发，普查 388/389 暴露
+unsigned prim 丢失）。分配器 churn：双 alloc/iter 合成
+9.48ms（fresh 回落 validated 地址序 coalesce 与 alloc
+split 每轮互拆）；fresh release 改永不 coalesce（空表
+inline、非空 $release_fresh 头插），validated release
+改全表扫描找物理邻居 coalesce 后头插（free-list 不再
+地址序），$alloc call site inline depth-2 exact pop、
+helper 内 exact-scan 4。双 alloc 9.48→2.66ms、helper
+路径单 alloc 2.90→1.40ms；单点 inline alloc500k
+1.097x 回归（布局敏感）与语料抽样体积 +2.7% 已披露。
+普查仍 1942/1942，test_wasm 74/74。详见
+RESULT-WASM-UNIT38.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 71 项
+./_build/default/test/test_wasm.exe          # 结构测试 74 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
