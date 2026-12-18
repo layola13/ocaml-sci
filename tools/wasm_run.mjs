@@ -265,6 +265,8 @@ const loadPure = () => {
   Object.assign(envTarget, makePureEnv({
     memBytes, memStr, hostAlloc, storeU32, storeU64,
     probeAlloc, probeEntry, probeDelete,
+    writeMem: (ptr, buf) =>
+      new Uint8Array(memory.buffer).set(buf, Number(ptr)),
   }));
 };
 let netLoaded = false;
@@ -291,7 +293,7 @@ const loadNet = () => {
 const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_std_(?!compress_|multipart_|process_))/;
 // Pure names (unit 29): http2 pure + quic/http3 missing-library
 // surface; http2 client_request stays net (real h2c connection).
-const PURE_NAME = /^sa_std_(quic_|http3_|http2_(?!client_request))/;
+const PURE_NAME = /^sa_std_(quic_|http3_|http2_(?!client_request)|ws_(accept_key|frame_|unmask|client_(supported|status_json|buffer_)))/;
 const env = new Proxy(envTarget, {
   get(target, name) {
     if (name in target) return target[name];

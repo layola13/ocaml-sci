@@ -1,0 +1,284 @@
+// ws pure surface: accept_key/frame build+parse/unmask +
+// client supported/status/buffer (unit 45)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_ws_accept_key(&key: ptr, key_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, data_len: u64, &out_fin: ptr, &out_opcode: ptr, &out_masked: ptr, &out_payload_offset: ptr, &out_payload_len: ptr, &out_frame_len: ptr, &out_mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, payload_len: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: u8, fin: u8, &payload: ptr, payload_len: u64, &mask: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: u8, fin: u8, &payload: ptr, payload_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_status_json(&out: ptr) -> i32
+@extern sa_std_ws_client_buffer_data(h: u64) -> ptr
+@extern sa_std_ws_client_buffer_len(h: u64) -> u64
+@extern sa_std_ws_client_buffer_free(h: u64) -> i32
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const NL = utf8:"\n"
+@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const HI = utf8:"Hi"
+@const ABC = utf8:"abc"
+
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    out = alloc 64
+    slot = alloc 8
+    st = call @sa_std_ws_accept_key(&KEY, 24, &out, 64, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !v
+    !c
+    call @sa_print_bytes(&out, 28)
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_std_ws_accept_key(&KEY, 24, &out, 27, &slot)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    mask = alloc 4
+    store mask+0, 1 as u8
+    store mask+1, 2 as u8
+    store mask+2, 3 as u8
+    store mask+3, 4 as u8
+    frame = alloc 64
+    st = call @sa_std_ws_frame_build(1, 1, &HI, 2, &mask, &frame, 64, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !v
+    !c
+    b = load frame+0 as u8
+    c = call @chk(b, 129)
+    cnt = add cnt, c
+    !b
+    !c
+    b = load frame+1 as u8
+    c = call @chk(b, 130)
+    cnt = add cnt, c
+    !b
+    !c
+    b = load frame+6 as u8
+    c = call @chk(b, 73)
+    cnt = add cnt, c
+    !b
+    !c
+    b = load frame+7 as u8
+    c = call @chk(b, 107)
+    cnt = add cnt, c
+    !b
+    !c
+    st = call @sa_std_ws_frame_build(1, 1, &HI, 2, &mask, &frame, 7, &slot)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !st
+    !c
+    fin = alloc 8
+    opc = alloc 8
+    msk = alloc 8
+    off = alloc 8
+    pln = alloc 8
+    fln = alloc 8
+    mout = alloc 8
+    st = call @sa_std_ws_frame_parse(&frame, 8, &fin, &opc, &msk, &off, &pln, &fln, &mout)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    b = load fin+0 as u8
+    c = call @chk(b, 1)
+    cnt = add cnt, c
+    !b
+    !c
+    b = load opc+0 as u8
+    c = call @chk(b, 1)
+    cnt = add cnt, c
+    !b
+    !c
+    b = load msk+0 as u8
+    c = call @chk(b, 1)
+    cnt = add cnt, c
+    !b
+    !c
+    v = load off+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load pln+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load fln+0 as u64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !v
+    !c
+    b = load mout+2 as u8
+    c = call @chk(b, 3)
+    cnt = add cnt, c
+    !b
+    !c
+    pay = alloc 8
+    store pay+0, 73 as u8
+    store pay+1, 107 as u8
+    st = call @sa_std_ws_unmask(&pay, 2, &mask)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    b = load pay+0 as u8
+    c = call @chk(b, 72)
+    cnt = add cnt, c
+    !b
+    !c
+    b = load pay+1 as u8
+    c = call @chk(b, 105)
+    cnt = add cnt, c
+    !b
+    !c
+    st = call @sa_std_ws_frame_build_unmasked(2, 0, &ABC, 3, &frame, 64, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !v
+    !c
+    b = load frame+0 as u8
+    c = call @chk(b, 2)
+    cnt = add cnt, c
+    !b
+    !c
+    st = call @sa_std_ws_frame_parse(&frame, 5, &fin, &opc, &msk, &off, &pln, &fln, &mout)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    b = load fin+0 as u8
+    c = call @chk(b, 0)
+    cnt = add cnt, c
+    !b
+    !c
+    b = load msk+0 as u8
+    c = call @chk(b, 0)
+    cnt = add cnt, c
+    !b
+    !c
+    v = load off+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !v
+    !c
+    b = load mout+0 as u8
+    c = call @chk(b, 0)
+    cnt = add cnt, c
+    !b
+    !c
+    st = call @sa_std_ws_frame_parse(&frame, 1, &fin, &opc, &msk, &off, &pln, &fln, &mout)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !st
+    !c
+    store frame+0, 129 as u8
+    store frame+1, 127 as u8
+    store frame+2, 128 as u8
+    st = call @sa_std_ws_frame_parse(&frame, 10, &fin, &opc, &msk, &off, &pln, &fln, &mout)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_ws_client_supported(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !v
+    !c
+    st = call @sa_std_ws_client_status_json(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    h = load slot+0 as u64
+    bl = call @sa_std_ws_client_buffer_len(h)
+    c = call @chk(bl, 79)
+    cnt = add cnt, c
+    !c
+    bp = call @sa_std_ws_client_buffer_data(h)
+    call @sa_print_bytes(&bp, bl)
+    call @sa_print_bytes(&NL, 1)
+    !bp
+    !bl
+    st = call @sa_std_ws_client_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !h
+    st = call @sa_std_ws_client_buffer_free(999999)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_ws_client_buffer_free(0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    ok = eq cnt, 39
+    !cnt
+    !out
+    !slot
+    !mask
+    !frame
+    !fin
+    !opc
+    !msk
+    !off
+    !pln
+    !fln
+    !mout
+    !pay
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

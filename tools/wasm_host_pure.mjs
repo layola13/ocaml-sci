@@ -5,6 +5,7 @@
 // net host. Loaded lazily on first call (unit 18 mechanism);
 // probe-buffer state is core-owned (H.probe*) so handles from
 // the net http2 client_request read back through buffer_* here.
+import { createHash } from "node:crypto";
 // interp settings-JSON -> packed SETTINGS payload (sci dialect);
 // null on any invalid entry. Order: customSettings, numeric keys,
 // maxHeader*, booleans (interp append order).
@@ -63,7 +64,7 @@ export const packSettings = (json) => {
 };
 export function makePureEnv(H) {
   const { memBytes, memStr, hostAlloc, storeU32, storeU64,
-          probeAlloc, probeEntry, probeDelete } = H;
+          probeAlloc, probeEntry, probeDelete, writeMem } = H;
   const env = {};
   // ---- http2 pure surface (unit 10b; interp sa_std_http2_*) ----
   // Probe buffers mirror interp probe_buffers: family-tagged byte
@@ -410,6 +411,146 @@ export function makePureEnv(H) {
     slot.proto = 3;
     return { proto: 3, op: 5, flags: 0, payload: data,
              rest: Buffer.alloc(0) };
+  };
+  
+  // ---- ws pure surface (unit 45a; interp sa_std_ws_*) ----
+  // accept_key/frame_parse/unmask/frame_build[_unmasked] mirror
+  // lib/interp.ml byte-for-byte incl. codes (9 too-small/short,
+  // 1 bad ptr) and out_len cleared before the cap check. A null
+  // mask ptr in frame_build yields an unmasked frame (interp
+  // decode_ptr None). client status/buffer ride probe fam
+  // "ws_client" so recv buffers (net host) read back here.
+  Object.assign(env, {
+    sa_std_ws_accept_key(kPtr, kLen, out, cap, outLen) {
+      try {
+        storeU64(outLen, 0n);
+        if (cap < 28n) return 9n;
+        if (out === 0n) return 1n;
+        const key = memBytes(kPtr, kLen);
+        const accept = createHash("sha1")
+          .update(key)
+          .update("258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+          .digest("base64");
+        writeMem(out, Buffer.from(accept, "latin1"));
+        storeU64(outLen, BigInt(accept.length));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_std_ws_frame_parse(dPtr, dLen, oFin, oOp, oMasked, oOff,
+                          oPlen, oFlen, oMask) {
+      try {
+        const data = memBytes(dPtr, dLen);
+        const n = data.length;
+        if (n < 2) return 9n;
+        const b0 = data[0], b1 = data[1];
+        const fin = (b0 & 0x80) !== 0;
+        const opcode = b0 & 0x0f;
+        const masked = (b1 & 0x80) !== 0;
+        const plen0 = b1 & 0x7f;
+        let plen, idx;
+        if (plen0 < 126) { plen = plen0; idx = 2; }
+        else if (plen0 === 126) {
+          if (n < 4) return 9n;
+          plen = (data[2] << 8) | data[3]; idx = 4;
+        } else {
+          if (n < 10) return 9n;
+          const raw = data.readBigUInt64BE(2);
+          if (raw > 100000000n) return 9n;
+          plen = Number(raw); idx = 10;
+        }
+        let mask;
+        if (masked) {
+          if (n < idx + 4) return 9n;
+          mask = data.subarray(idx, idx + 4);
+        } else mask = Buffer.alloc(4);
+        const pstart = masked ? idx + 4 : idx;
+        if (n < pstart + plen) return 9n;
+        writeMem(oFin, Buffer.from([fin ? 1 : 0]));
+        writeMem(oOp, Buffer.from([opcode]));
+        writeMem(oMasked, Buffer.from([masked ? 1 : 0]));
+        storeU64(oOff, BigInt(pstart));
+        storeU64(oPlen, BigInt(plen));
+        storeU64(oFlen, BigInt(pstart + plen));
+        writeMem(oMask, Buffer.from(mask));
+        return 0n;
+      } catch { return 9n; }
+    },
+    sa_std_ws_unmask(pPtr, pLen, mPtr) {
+      try {
+        const payload = Buffer.from(memBytes(pPtr, pLen));
+        const mask = memBytes(mPtr, 4);
+        for (let i = 0; i < payload.length; i++)
+          payload[i] ^= mask[i % 4];
+        if (payload.length) writeMem(pPtr, payload);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_std_ws_frame_build(op, fin, pPtr, pLen, mPtr, out, cap, outLen) {
+      return wsFrameBuild(op, fin, pPtr, pLen, mPtr, out, cap, outLen);
+    },
+    sa_std_ws_frame_build_unmasked(op, fin, pPtr, pLen, out, cap, outLen) {
+      return wsFrameBuild(op, fin, pPtr, pLen, 0n, out, cap, outLen);
+    },
+    sa_std_ws_client_supported(out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 1);
+      return 0n;
+    },
+    sa_std_ws_client_status_json(out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      storeU64(out, BigInt(probeAlloc("ws_client",
+        "{\"module\":\"ws_client\",\"backend\":\"pure-zig-rfc6455\",\"supported\":true,\"wss\":true}")));
+      return 0n;
+    },
+    sa_std_ws_client_buffer_data(h) {
+      const e = probeEntry("ws_client", h);
+      return e ? hostAlloc(e.buf) : 0n;
+    },
+    sa_std_ws_client_buffer_len(h) {
+      const e = probeEntry("ws_client", h);
+      return BigInt(e ? e.buf.length : 0);
+    },
+    sa_std_ws_client_buffer_free(h) {
+      if (h === 0n) return 0n;
+      if (!probeEntry("ws_client", h)) return -22n;
+      probeDelete(h);
+      return 0n;
+    },
+  });
+  const wsFrameBuild = (op, fin, pPtr, pLen, mPtr, out, cap, outLen) => {
+    try {
+      storeU64(outLen, 0n);
+      const payload = memBytes(pPtr, pLen);
+      const mask = mPtr === 0n ? null : memBytes(mPtr, 4);
+      const plen = payload.length;
+      const headerLen = 1 + (plen < 126 ? 1 : plen <= 0xffff ? 3 : 9)
+        + (mask ? 4 : 0);
+      const total = headerLen + plen;
+      if (BigInt(total) > cap) return 9n;
+      const buf = Buffer.alloc(total);
+      buf[0] = (fin !== 0n ? 0x80 : 0) | (Number(op) & 0x0f);
+      const mbit = mask ? 0x80 : 0;
+      let i = 1;
+      if (plen < 126) buf[i++] = mbit | plen;
+      else if (plen <= 0xffff) {
+        buf[i++] = mbit | 126;
+        buf[i++] = (plen >> 8) & 0xff;
+        buf[i++] = plen & 0xff;
+      } else {
+        buf[i++] = mbit | 127;
+        buf.writeBigUInt64BE(BigInt(plen), i);
+        i += 8;
+      }
+      if (mask) {
+        mask.copy(buf, i); i += 4;
+        for (let j = 0; j < plen; j++)
+          buf[i + j] = payload[j] ^ mask[j % 4];
+      } else payload.copy(buf, i);
+      writeMem(out, buf);
+      storeU64(outLen, BigInt(total));
+      return 0n;
+    } catch { return 1n; }
   };
   return env;
 }
