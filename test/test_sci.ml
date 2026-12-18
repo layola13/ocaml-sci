@@ -99520,6 +99520,15 @@ L_END:
      && contains stack_c "sa_reg_frame_tab"
      && contains core_c "sa_cx_out_copy"
      && contains core_c "sa_cx_stage");
+  (* shipping flags (perf baseline suggestion 5): the generated
+     header comment carries the -O guidance unconditionally, pure
+     and core programs alike *)
+  check "emit_c shipping flags header note"
+    (contains pure_c "shipping -O2"
+     && contains pure_c "-O3"
+     && contains pure_c "development -O1"
+     && contains core_c "shipping -O2"
+     && contains core_c "development -O1");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
