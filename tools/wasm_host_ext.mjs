@@ -1334,6 +1334,19 @@ export function makeExtEnv(H) {
               secret: secret.toString("base64") });
             return BigInt(r && r.status !== undefined ? r.status : 6);
           };
+          const krGet = (key, out, cap, outLen) => {
+            const r = krCall({ op: "get",
+                               key: key.toString("base64") });
+            const status = r && r.status !== undefined ? r.status : 6;
+            if (status !== 0) return BigInt(status);
+            const secret = Buffer.from(r.secret ?? "", "base64");
+            storeU64(outLen, BigInt(secret.length));
+            if (BigInt(secret.length) > BigInt.asUintN(64, cap))
+              return 9n;
+            if (out === 0n) return 1n;
+            new Uint8Array(memory.buffer).set(secret, Number(out));
+            return 0n;
+          };
           return {
             sa_keyring_available: krAvailable,
             sa_keyring_available_c: krAvailable,
@@ -1355,6 +1368,22 @@ export function makeExtEnv(H) {
             sa_keyring_set_c(col, colLen, key, keyLen, secret, secretLen) {
               return krSet(krBytes(col, colLen), krBytes(key, keyLen),
                            krBytes(secret, secretLen));
+            },
+            // interp order: out_len null -> 1, out_len zeroed
+            // (bad ptr crashes), key null/len 0 -> 1, lookup
+            // status passthrough (3 absent, 6 io, 8 missing
+            // library), out_len stored before cap -> 9 (cap
+            // unsigned), out null -> 1 after cap.
+            sa_keyring_get(key, keyLen, out, cap, outLen) {
+              if (outLen === 0n) return 1n;
+              storeU64(outLen, 0n);
+              if (key === 0n || keyLen === 0n) return 1n;
+              return krGet(krBytes(key, keyLen), out, cap, outLen);
+            },
+            sa_keyring_get_c(key, keyLen, out, cap, outLen) {
+              if (outLen === 0n) return 1n;
+              storeU64(outLen, 0n);
+              return krGet(krBytes(key, keyLen), out, cap, outLen);
             },
           };
         })(),
