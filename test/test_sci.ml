@@ -6594,6 +6594,137 @@ let test_asm_e2e () =
     check "asm atomic lock/xchg/mfence text"
       (asm_contains "lock xadd" && asm_contains "lock cmpxchg"
        && asm_contains "xchg" && mfence_count = 1);
+    (* tracked-type merge (merge A): emit_asm must mirror emit_c's
+       flow-sensitive may-analysis -- a register carrying different
+       tracked types on merging paths has no single correct
+       consumer form (printf xmm/GP class, zext mask width, generic
+       op signedness / shr mask width) and must fail loudly with
+       Emit_error, never pick the textually last definition.
+       Shapes from merge-unknown eval (asm silently wrong, C loud). *)
+    let asm_emit_fails src =
+      try
+        let m = Compile.load_source ~filename:"<asm-merge>" src in
+        ignore (Compile.verify m);
+        ignore (Emit_asm.emit_asm m);
+        false
+      with Emit_asm.Emit_error _ -> true
+    in
+    let printf_pre =
+      "@extern printf(&fmt: ptr, ...) -> i32\n\
+       @extern fflush(p: ptr) -> i32\n"
+    in
+    check "asm merge printf float/int fails loudly"
+      (asm_emit_fails
+         (printf_pre
+          ^ {|@const PFMT = utf8:"f=%f d=%d\n\0"
+@main() -> i32:
+L_E:
+    c = eq 1, 1
+    br c -> L_F, L_I
+L_F:
+    x = 1.5 as f64
+    jmp L_J
+L_I:
+    x = 7 as i64
+    jmp L_J
+L_J:
+    r = call @printf(&PFMT, x, 9)
+    f = call @fflush(0)
+    !r
+    !f
+    !x
+    !c
+    return 0
+|}));
+    check "asm merge printf int/float fails loudly"
+      (asm_emit_fails
+         (printf_pre
+          ^ {|@const PFMT = utf8:"d=%ld f=%f\n\0"
+@main() -> i32:
+L_E:
+    c = eq 1, 0
+    br c -> L_F, L_I
+L_I:
+    x = 7 as i64
+    jmp L_J
+L_F:
+    x = 1.5 as f64
+    jmp L_J
+L_J:
+    r = call @printf(&PFMT, x, 2.5)
+    f = call @fflush(0)
+    !r
+    !f
+    !x
+    !c
+    return 0
+|}));
+    check "asm merge printf loop back-edge fails loudly"
+      (asm_emit_fails
+         (printf_pre
+          ^ {|@const PFMT = utf8:"f=%f\n\0"
+@main() -> i32:
+L_E:
+    x = 1.5 as f64
+    i = 0 as i64
+    jmp L_L
+L_L:
+    r = call @printf(&PFMT, x)
+    x = 7 as i64
+    i = add i, 1
+    c = lt i, 1
+    br c -> L_L, L_D
+L_D:
+    f = call @fflush(0)
+    !r
+    !f
+    !x
+    !i
+    !c
+    return 0
+|}));
+    check "asm merge zext width conflict fails loudly"
+      (asm_emit_fails
+         {|@main() -> i32:
+L_E:
+    p = alloc 8
+    store p+0, 300 as i64
+    c = eq 1, 1
+    br c -> L_I, L_U
+L_I:
+    x = 300 as i64
+    jmp L_J
+L_U:
+    x = load p+0 as u8
+    jmp L_J
+L_J:
+    z = zext x
+    !z
+    !x
+    !c
+    !p
+    return 0
+|});
+    let merge_sign_src op =
+      "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+       \    store p+0, -7 as i64\n    c = eq 1, 1\n\
+       \    br c -> L_U, L_I\n\
+       L_U:\n    x = load p+0 as u64\n    jmp L_J\n\
+       L_I:\n    x = load p+0 as i64\n    jmp L_J\n\
+       L_J:\n    z = " ^ op ^ " x, 2\n    !z\n    !x\n    !c\n    !p\n\
+       \    return 0\n"
+    in
+    check "asm merge div sign conflict fails loudly"
+      (asm_emit_fails (merge_sign_src "div"));
+    check "asm merge shr width conflict fails loudly"
+      (asm_emit_fails
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+          \    store p+0, 300 as u64\n    c = eq 1, 1\n\
+          \    br c -> L_U, L_I\n\
+          L_U:\n    x = load p+0 as u8\n    jmp L_J\n\
+          L_I:\n    x = load p+0 as u16\n    jmp L_J\n\
+          L_J:\n    z = shr x, 1\n    !z\n    !x\n    !c\n    !p\n\
+          \    return 0\n");
     (* printf variadic (muse 65008 order 5): float extras must go
        to xmm0-7 with al = vector count, GP extras keep their own
        register sequence, overflow of both classes goes on the
@@ -6791,7 +6922,99 @@ L_E:
     !f
     return 0
 |},
-         "s=AAA\n") ]
+         "s=AAA\n");
+        (* merge same conversion class stays fine (int widths both
+           GP, float widths both xmm); expectations from emit_c
+           merge_printf_* run_cases *)
+        ("merge_printf_int_widths",
+         pre
+         ^ {|@const PFMT = utf8:"v=%ld\n\0"
+@g(c: i64) -> i64:
+L_E:
+    p = alloc 8
+    store p+0, -1 as i32
+    cond = ne c, 0
+    br cond -> L_A, L_B
+L_A:
+    !cond
+    x = load p+0 as i8
+    jmp L_M
+L_B:
+    !cond
+    x = load p+0 as u32
+    jmp L_M
+L_M:
+    r = call @printf(&PFMT, x)
+    !r
+    !x
+    !p
+    return 0
+@main() -> i32:
+L_E:
+    a = call @g(1)
+    b = call @g(0)
+    f = call @fflush(0)
+    !a
+    !b
+    !f
+    return 0
+|},
+         "v=-1\nv=4294967295\n");
+        ("merge_printf_float_widths",
+         pre
+         ^ {|@const PFMT = utf8:"v=%f\n\0"
+@g(c: i64) -> i64:
+L_E:
+    p = alloc 8
+    store p+0, 1065353216 as i32
+    cond = ne c, 0
+    br cond -> L_A, L_B
+L_A:
+    !cond
+    x = load p+0 as f32
+    jmp L_M
+L_B:
+    !cond
+    x = 2.5 as f64
+    jmp L_M
+L_M:
+    r = call @printf(&PFMT, x)
+    !r
+    !x
+    !p
+    return 0
+@main() -> i32:
+L_E:
+    a = call @g(1)
+    b = call @g(0)
+    f = call @fflush(0)
+    !a
+    !b
+    !f
+    return 0
+|},
+         "v=1.000000\nv=2.500000\n");
+        (* straight-line redefinition float -> int: each printf
+           uses the type in force at that point, not the textually
+           last definition *)
+        ("printf_redefine",
+         pre
+         ^ {|@const PF = utf8:"f=%f\n\0"
+@const PD = utf8:"d=%ld\n\0"
+@main() -> i32:
+L_E:
+    x = 1.5 as f64
+    r = call @printf(&PF, x)
+    x = 7 as i64
+    r2 = call @printf(&PD, x)
+    f = call @fflush(0)
+    !r
+    !r2
+    !f
+    !x
+    return 0
+|},
+         "f=1.500000\nd=7\n") ]
     in
     if Sys.command "command -v cc >/dev/null 2>&1" <> 0 then begin
       incr skipped;
@@ -7034,6 +7257,61 @@ L_E:
         ("zext_direct",
          prelude ^
          "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 255 as u8\n    b = load p+0 as i8\n    w = zext b as u64\n    ok = eq w, 255\n    !p\n    !b\n    !w\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        (* merge same zext width / same sign class stays fine;
+           straight-line redefinition masks per point in force.
+           Expectations from emit_c merge_*/zext_redefine run_cases *)
+        ("merge_zext_same_bits",
+         prelude ^
+         "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n    store p+0, 255 as u8\n    cond = ne c, 0\n    br cond -> L_A, L_B\nL_A:\n    !cond\n    x = load p+0 as i8\n    jmp L_M\nL_B:\n    !cond\n    x = load p+0 as u8\n    jmp L_M\nL_M:\n    w = zext x as u64\n    !x\n    !p\n    return w\n@main() -> i32:\nL_E:\n    a = call @f(1)\n    b = call @f(0)\n    ok1 = eq a, 255\n    ok2 = eq b, 255\n    s = add ok1, ok2\n    ok = eq s, 2\n    !a\n    !b\n    !ok1\n    !ok2\n    !s\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("merge_div_unsigned_widths",
+         prelude ^ {|@f(c: i64) -> i64:
+L_E:
+    p = alloc 8
+    store p+0, -7 as i64
+    cond = ne c, 0
+    br cond -> L_A, L_B
+L_A:
+    !cond
+    x = load p+0 as u64
+    jmp L_M
+L_B:
+    !cond
+    x = load p+0 as u32
+    jmp L_M
+L_M:
+    q = div x, 2
+    !x
+    !p
+    return q
+@main() -> i32:
+L_E:
+    a = call @f(1)
+    b = call @f(0)
+    ok1 = eq a, 9223372036854775804
+    ok2 = eq b, 2147483644
+    s = add ok1, ok2
+    ok = eq s, 2
+    !a
+    !b
+    !ok1
+    !ok2
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|},
+         0, "ok\n");
+        ("zext_redefine",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    p = alloc 8\n    store p+0, 511 as u64\n    x = load p+0 as i8\n    w1 = zext x as u64\n    x = load p+0 as u64\n    w2 = zext x as u64\n    ok1 = eq w1, 255\n    ok2 = eq w2, 511\n    s = add ok1, ok2\n    ok = eq s, 2\n    !p\n    !x\n    !w1\n    !w2\n    !ok1\n    !ok2\n    !s\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
          0, "ok\n");
         ("atomic_narrow_rmw",
          prelude ^ {|@main() -> i32:
