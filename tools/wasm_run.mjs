@@ -279,7 +279,7 @@ const loadNet = () => {
     allocFmt: (text) => fmtHandle(text),
     callEntry,
     sleepMs,
-    probeAlloc,
+    probeAlloc, probeEntry, probeDelete,
     packSettings: (json) => { loadPure(); return purePackSettings(json); },
     dataView: () => new DataView(memory.buffer),
     writeMem: (ptr, buf) =>

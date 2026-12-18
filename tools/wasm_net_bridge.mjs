@@ -40,7 +40,7 @@ function addConn(sock, paths = {}) {
               peerPath: paths.peerPath ?? null };
   conns.set(id, c);
   sock.on("data", (d) => { c.buf = Buffer.concat([c.buf, d]); wake(c); });
-  sock.on("end", () => { c.eof = true; wake(c); });
+  sock.on("end", () => { c.eof = true; c.graceful = true; wake(c); });
   sock.on("error", (e) => { c.err = e; c.eof = true; wake(c); });
   sock.on("close", () => { c.eof = true; wake(c); });
   return id;
@@ -271,6 +271,7 @@ async function handle(req) {
       const data = c.buf.subarray(0, n);
       if (req.op === "read") c.buf = c.buf.subarray(n);
       return { data: data.toString("base64"), eof: c.eof && c.buf.length === 0,
+               graceful: !!c.graceful,
                err: c.err ? c.err.code : null };
     }
     case "write": {
@@ -461,6 +462,112 @@ async function handle(req) {
         throw Object.assign(new Error(r.message || r.error),
                             { code: r.error });
       return { left, right };
+    }
+    case "tls_connect": case "tls_upgrade": case "tls_accept": {
+      // unit 42: real TLS via node tls (OpenSSL). Verification
+      // modes mirror interp: default chain+hostname, insecure =
+      // no verify, verifySelfSigned = self-signed leaf + hostname
+      // + validity (manual, rejectUnauthorized off), shaped ca
+      // replaces roots when useSystemRoots is false.
+      const ca = [...(req.useSystemRoots ? tls.rootCertificates : []),
+                  ...(req.caPems || [])];
+      const opts = { rejectUnauthorized: !req.insecure && !req.verifySelfSigned };
+      if (ca.length) opts.ca = ca;
+      if (req.alpn && req.alpn.length) opts.ALPNProtocols = req.alpn;
+      if (req.cert) opts.cert = req.cert;
+      if (req.key) opts.key = req.key;
+      if (req.minVersion) opts.minVersion = req.minVersion;
+      if (req.maxVersion) opts.maxVersion = req.maxVersion;
+      if (req.ciphers) opts.ciphers = req.ciphers;
+      if (req.sigalgs) opts.sigalgs = req.sigalgs;
+      if (req.groups) opts.ecdhCurve = req.groups;
+      let sock;
+      if (req.op === "tls_accept") {
+        const c = conns.get(req.id);
+        if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
+        if (c.buf.length > 0)
+          throw Object.assign(new Error("buffered plaintext before tls accept"),
+                              { code: "EIO" });
+        conns.delete(req.id);
+        const ctxOpts = { cert: req.cert, key: req.key };
+        if (req.alpn && req.alpn.length) ctxOpts.ALPNProtocols = req.alpn;
+        if (req.minVersion) ctxOpts.minVersion = req.minVersion;
+        if (req.maxVersion) ctxOpts.maxVersion = req.maxVersion;
+        if (req.requestCert) {
+          ctxOpts.requestCert = true;
+          ctxOpts.rejectUnauthorized = false;
+          if (ca.length) ctxOpts.ca = ca;
+        }
+        sock = new tls.TLSSocket(c.sock,
+          { isServer: true, secureContext: tls.createSecureContext(ctxOpts) });
+      } else {
+        if (req.servername) opts.servername = req.servername;
+        if (req.verifyHost && req.verifyHost !== req.servername)
+          opts.checkServerIdentity = (host, cert) =>
+            tls.checkServerIdentity(req.verifyHost, cert);
+        if (req.op === "tls_upgrade") {
+          const c = conns.get(req.id);
+          if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
+          if (c.buf.length > 0)
+            throw Object.assign(new Error("buffered plaintext before start_tls"),
+                                { code: "EIO" });
+          conns.delete(req.id);
+          opts.socket = c.sock;
+          sock = tls.connect(opts);
+        } else {
+          opts.host = req.host;
+          opts.port = req.port;
+          sock = tls.connect(opts);
+        }
+      }
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(() => { sock.destroy();
+          reject(Object.assign(new Error("tls handshake timeout"),
+                               { code: "ETIMEDOUT" })); }, req.timeoutMs);
+        sock.once("secureConnect", () => { clearTimeout(t); resolve(); });
+        sock.once("error", (e) => { clearTimeout(t); reject(e); });
+      });
+      if (req.verifySelfSigned) {
+        const cert = sock.getPeerCertificate();
+        const now = Date.now();
+        const selfSigned = cert && cert.subject && cert.issuer &&
+          JSON.stringify(cert.subject) === JSON.stringify(cert.issuer);
+        const valid = cert && now >= Date.parse(cert.valid_from) &&
+          now <= Date.parse(cert.valid_to);
+        const hostErr = cert
+          ? tls.checkServerIdentity(req.verifyHost || req.servername, cert)
+          : new Error("no peer cert");
+        if (!selfSigned || !valid || hostErr) {
+          sock.destroy();
+          throw Object.assign(new Error("self-signed verify failed"),
+                              { code: "TLS_VERIFY" });
+        }
+      }
+      const certs = [];
+      let pc = sock.getPeerCertificate(true);
+      const seen = new Set();
+      while (pc && pc.raw && !seen.has(pc.fingerprint256)) {
+        seen.add(pc.fingerprint256);
+        certs.push(pc.raw.toString("base64"));
+        pc = pc.issuerCertificate;
+      }
+      const cipher = sock.getCipher() || {};
+      const id = addConn(sock);
+      return { id, protocol: sock.getProtocol() || "",
+               cipher: cipher.name || "", alpn: sock.alpnProtocol || "",
+               certs, authorized: !!sock.authorized,
+               authError: sock.authorizationError
+                 ? (sock.authorizationError.code || String(sock.authorizationError))
+                 : null };
+    }
+    case "tls_close": {
+      const c = conns.get(req.id);
+      if (c) {
+        conns.delete(req.id);
+        try { c.sock.end(); } catch {}
+        setTimeout(() => { try { c.sock.destroy(); } catch {} }, 250).unref?.();
+      }
+      return {};
     }
     case "proc_spawn": {
       // unit 41: real child processes for sa_std_process family.

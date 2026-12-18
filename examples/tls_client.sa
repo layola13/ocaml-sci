@@ -1,0 +1,182 @@
+// tls client family vs examples/tls_echo_server.mjs on
+// 127.0.0.1:18443 (unit 42a). Self-signed localhost cert:
+// default verify fails -100, add_ca_memory / verify_self_signed
+// / insecure succeed.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_tls_client_supported(&out: ptr) -> i32
+@extern sa_std_tls_client_status_json(&out: ptr) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_config_new(&out: ptr) -> i32
+@extern sa_std_tls_client_config_free(h: u64) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, &name: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_file(h: u64, &path: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_memory(h: u64, &pem: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_set_insecure_no_verification(h: u64, v: u32) -> i32
+@extern sa_std_tls_client_config_set_verify_self_signed(h: u64, v: u32) -> i32
+@extern sa_std_tls_client_add_ca_file(&path: ptr, len: u64) -> i32
+@extern sa_std_tls_client_connect(&host: ptr, len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_tls_client_connect_config(&host: ptr, len: u64, port: u32, cfg: u64, &out: ptr) -> i32
+@extern sa_std_tls_client_start_tls(fd: i32, &host: ptr, len: u64, cfg: u64, &out: ptr) -> i32
+@extern sa_std_tls_client_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_tls_client_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_tls_client_close(h: u64) -> i32
+@extern sa_std_tls_client_peer_cert_json(h: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_connect(&host: ptr, len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, &out: ptr) -> i32
+@const HOST = utf8:"localhost"
+@const LOOP = utf8:"127.0.0.1"
+@const PING = utf8:"ping"
+@const REL = utf8:"relative.pem"
+@const NOPE = utf8:"/nonexistent/ca.pem"
+@const CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIB2TCCAX+gAwIBAgIUe6ur2joOr4qr7pRc0AWEGIXFEVAwCgYIKoZIzj0EAwIw\nMzELMAkGA1UEBhMCVVMxEDAOBgNVBAoMB3NhLXdhc20xEjAQBgNVBAMMCWxvY2Fs\naG9zdDAgFw0yNjEyMTgwNjE0MDlaGA8yMTI2MTEyNDA2MTQwOVowMzELMAkGA1UE\nBhMCVVMxEDAOBgNVBAoMB3NhLXdhc20xEjAQBgNVBAMMCWxvY2FsaG9zdDBZMBMG\nByqGSM49AgEGCCqGSM49AwEHA0IABE5PIF7f7bTG8nd32lTj/9gil/mReP66CoKx\nQGqQFqsnaxFF8EhKueDDMMV3+rKOJC9NmKRctbT9WYmIxKYgLYujbzBtMB0GA1Ud\nDgQWBBQc3IEuHGM/axxh23tw5jiRLoybgTAfBgNVHSMEGDAWgBQc3IEuHGM/axxh\n23tw5jiRLoybgTAaBgNVHREEEzARgglsb2NhbGhvc3SHBH8AAAEwDwYDVR0TAQH/\nBAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiAKHy2W8Esid120N9deN7tzPljcwvIa\nBTWjTTaejtBy+AIhAOD34GqVro9fJx+TnVLe0BiMnZVioB/ICGXffmp70n6R\n-----END CERTIFICATE-----\n"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    buf = alloc 64
+    nullp = 0 as ptr
+    neg22 = sub 0, 22
+    neg100 = sub 0, 100
+    neg5 = sub 0, 5
+    neg1 = sub 0, 1
+    r = call @sa_std_tls_client_supported(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_supported(&nullp)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_status_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bh = load slot+0 as u64
+    bl = call @sa_std_tls_client_buffer_len(bh)
+    c = sgt bl, 10
+    cnt = add cnt, c
+    bp = call @sa_std_tls_client_buffer_data(bh)
+    b0 = load bp+0 as u8
+    c = call @chk(b0, 123)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_buffer_free(bh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_buffer_free(bh)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_add_ca_file(&REL, 12)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_add_ca_file(&NOPE, 19)
+    c = call @chk(r, neg5)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_connect(&HOST, 9, 18443, &slot)
+    c = call @chk(r, neg100)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_config_new(&slot)
+    cfg = load slot+0 as u64
+    r = call @sa_std_tls_client_config_set_server_name(cfg, &HOST, 9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_config_add_ca_memory(cfg, &CERT, 700)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_connect_config(&HOST, 9, 18443, cfg, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    r = call @sa_std_tls_client_write(h, &PING, 4, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_read(h, &buf, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 112)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_peer_cert_json(h, &slot)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_close(h)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_read(h, &buf, 64, &slot)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_config_free(cfg)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_config_set_insecure_no_verification(cfg, 1)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_config_new(&slot)
+    cfg = load slot+0 as u64
+    r = call @sa_std_tls_client_config_set_verify_self_signed(cfg, 1)
+    r = call @sa_std_tls_client_connect_config(&HOST, 9, 18443, cfg, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    r = call @sa_std_tls_client_write(h, &PING, 4, &slot)
+    r = call @sa_std_tls_client_read(h, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_close(h)
+    r = call @sa_std_tls_client_config_free(cfg)
+    r = call @sa_std_tls_client_config_new(&slot)
+    cfg = load slot+0 as u64
+    r = call @sa_std_tls_client_config_set_insecure_no_verification(cfg, 1)
+    r = call @sa_std_net_tcp_connect(&LOOP, 9, 18443, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    sh = load slot+0 as u64
+    r = call @sa_std_fd_into_raw(sh, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    rawfd = load slot+0 as i32
+    r = call @sa_std_tls_client_start_tls(rawfd, &HOST, 9, cfg, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    r = call @sa_std_tls_client_write(h, &PING, 4, &slot)
+    r = call @sa_std_tls_client_read(h, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    r = call @sa_std_tls_client_close(h)
+    r = call @sa_std_tls_client_config_free(cfg)
+    done = eq cnt, 32
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

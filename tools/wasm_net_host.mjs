@@ -11,7 +11,7 @@
 // Blocking ops are capped (default 120 s, WASM_NET_TIMEOUT_MS) where
 // interp would block forever; on cap the bridge is torn down and
 // the op fails loud instead of hanging the host.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, X509Certificate } from "node:crypto";
 import { existsSync, readSync } from "node:fs";
 import { hostname, networkInterfaces } from "node:os";
 import { CHUNK, BLOCK_CAP_MS, rpc } from "./wasm_net_bridge.mjs";
@@ -27,7 +27,8 @@ export function makeNetEnv(H) {
   // H: { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
   //      allocHandle, callEntry, sleepMs }
   const { memBytes, memStr, hostAlloc, storeU64, storeU32, allocHandle,
-          callEntry, sleepMs, probeAlloc, packSettings, fsFiles, FS } = H;
+          callEntry, sleepMs, probeAlloc, probeEntry, probeDelete,
+          packSettings, fsFiles, FS } = H;
   const intern = (buf) => hostAlloc(Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8"));
   const storePtrLen = (ptrOut, lenOut, buf) => {
     storeU64(ptrOut, intern(buf));
@@ -3851,5 +3852,317 @@ export function makeNetEnv(H) {
     }
     return bad ? 2n : 0n;
   }
+
+  // ---- unit 42: sa_std_tls family (client/server/shaped) ----
+  // Semantics mirror interp tls dispatch: status 0 / -1 unsupported
+  // / -5 io / -22 invalid / -100 verify; out slots zeroed first
+  // where interp does; handles behind allocHandle; JSON documents
+  // behind family-tagged probe buffers. Real TLS is node tls in
+  // the bridge worker (OpenSSL: TLS 1.2+1.3, where interp client
+  // and server are 1.3-only -- disclosed in RESULT-WASM-UNIT42).
+  const tlsHash = createHash;
+  const TLS_VERIFY_CODES = new Set(["TLS_VERIFY",
+    "DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN",
+    "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT",
+    "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "CERT_HAS_EXPIRED",
+    "CERT_NOT_YET_VALID", "ERR_TLS_CERT_ALTNAME_INVALID",
+    "CERT_UNTRUSTED", "INVALID_CA", "CERT_REJECTED",
+    "CERT_REVOKED", "CERT_SIGNATURE_FAILURE", "CRL_SIGNATURE_FAILURE",
+    "UNABLE_TO_DECRYPT_CERT_SIGNATURE", "UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY",
+    "PATH_LENGTH_EXCEEDED", "HOSTNAME_MISMATCH"]);
+  const tlsErrCode = (code) => TLS_VERIFY_CODES.has(code) ? -100n : -5n;
+  const tlsReadFile = (path) => {
+    try { return FS().readFileSync(path, "utf8"); } catch { return null; }
+  };
+  const pemCertCount = (pem) =>
+    (pem.match(/-----BEGIN CERTIFICATE-----/g) || []).length;
+  // interp tls_pem_validate: at least one CERTIFICATE block with
+  // strict base64 body (whitespace ignored)
+  const pemValidate = (pem) => {
+    let found = false;
+    const re = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g;
+    let m;
+    while ((m = re.exec(pem)) !== null) {
+      const body = m[1].replace(/\s+/g, "");
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body) || body.length % 4 !== 0)
+        return false;
+      found = true;
+    }
+    return found;
+  };
+  const jsonEsc = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+    .replace(/[\x00-\x1f]/g, (c) =>
+      "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  const renderName = (name) => name.split("\n").filter(Boolean)
+    .map((line) => {
+      const i = line.indexOf("=");
+      return i < 0 ? line : line.slice(0, i) + " = " + line.slice(i + 1);
+    }).join(", ");
+  const peerChainJson = (dersB64) => {
+    const certs = dersB64.map((b64) => {
+      const der = Buffer.from(b64, "base64");
+      const fp = tlsHash("sha256").update(der).digest("hex")
+        .toUpperCase().match(/../g).join(":");
+      let c;
+      try { c = new X509Certificate(der); } catch {
+        return `{"subject":"","issuer":"","sha256_fingerprint":"${fp}",` +
+               `"fields_parsed":false}`;
+      }
+      const cn = (c.subject.split("\n")
+        .find((l) => l.startsWith("CN=")) || "CN=").slice(3);
+      const sanDns = [], sanIp = [];
+      for (const part of (c.subjectAltName || "").split(", ")) {
+        if (part.startsWith("DNS:")) sanDns.push(part.slice(4));
+        else if (part.startsWith("IP Address:")) sanIp.push(part.slice(11));
+      }
+      const q = (arr) => arr.map((s) => `"${jsonEsc(s)}"`).join(",");
+      return `{"subject":"${jsonEsc(renderName(c.subject))}",` +
+        `"issuer":"${jsonEsc(renderName(c.issuer))}",` +
+        `"sha256_fingerprint":"${fp}",` +
+        `"common_name":"${jsonEsc(cn)}",` +
+        `"san_dns":[${q(sanDns)}],"san_ip":[${q(sanIp)}],` +
+        `"not_before":${Math.floor(Date.parse(c.validFrom) / 1000)},` +
+        `"not_after":${Math.floor(Date.parse(c.validTo) / 1000)},` +
+        `"serial_hex":"${c.serialNumber}"}`;
+    });
+    return `{"certificates":[${certs.join(",")}]}`;
+  };
+  const negotiatedJson = (s, shaped) => shaped
+    ? `{"version":"${s.protocol || "TLSv1.3"}","cipher":"${s.cipher}",` +
+      `"alpn":"${jsonEsc(s.alpn || "")}","session_reused":false}`
+    : `{"version":"${s.protocol || "TLSv1.3"}","cipher":"${s.cipher}",` +
+      `"alpn":"${jsonEsc(s.alpn || "")}"}`;
+  const tlsBufferTrio = (fam) => ({
+    [`sa_std_tls_${fam}_buffer_data`]: (h) => {
+      const e = probeEntry("tls_" + fam, h);
+      return e ? hostAlloc(e.buf) : 0n;
+    },
+    [`sa_std_tls_${fam}_buffer_len`]: (h) => {
+      const e = probeEntry("tls_" + fam, h);
+      return BigInt(e ? e.buf.length : 0);
+    },
+    [`sa_std_tls_${fam}_buffer_free`]: (h) => {
+      if (h === 0n) return 0n;
+      return probeEntry("tls_" + fam, h) && probeDelete(h) ? 0n : -22n;
+    },
+  });
+  const tlsSupported = (out) => {
+    if (out === 0n) return -22n;
+    storeU32(out, 1);
+    return 0n;
+  };
+  const tlsStatusJson = (fam, text) => (out) => {
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    storeU64(out, BigInt(probeAlloc("tls_" + fam, text)));
+    return 0n;
+  };
+
+  // client config objects + global CA files (interp tls_cfgs /
+  // tls_global_ca_files)
+  const rawFds = new Map(); // into_raw handle -> stream entry
+  const tlsCfgs = new Map();
+  const tlsGlobalCaFiles = [];
+  const tlsConns = new Map(); // h -> {id, dead, protocol, cipher, alpn, certs, hello}
+  // interp tls_effective_cfg: returns {req} or {code}
+  const tlsClientReq = (host, cfg) => {
+    const serverName = cfg?.serverName ?? host;
+    const caFiles = cfg?.caFiles ?? [];
+    const caPem = cfg?.caPem ?? [];
+    const insecure = cfg?.insecure ?? false;
+    const verifySs = cfg?.verifySs ?? false;
+    if (verifySs && (insecure || caFiles.length || caPem.length))
+      return { code: -22n };
+    const caPems = [];
+    if (!insecure && !verifySs) {
+      for (const path of [...tlsGlobalCaFiles, ...caFiles]) {
+        const pem = tlsReadFile(path);
+        if (pem === null) return { code: -5n };
+        caPems.push(pem);
+      }
+      caPems.push(...caPem);
+    }
+    return { req: { servername: serverName, verifyHost: serverName,
+                    caPems, useSystemRoots: true,
+                    insecure, verifySelfSigned: verifySs } };
+  };
+  const tlsDial = (op, host, port, connId, cfgReq, out) => {
+    const r = rpc({ op, host, port, id: connId, ...cfgReq }, 15000);
+    if (r.error) return tlsErrCode(r.error);
+    const h = allocHandle();
+    tlsConns.set(h, { id: r.id, dead: false, protocol: r.protocol,
+                      cipher: r.cipher, alpn: r.alpn, certs: r.certs,
+                      hello: null });
+    storeU64(out, BigInt(h));
+    return 0n;
+  };
+  const tlsClientConnect = (kind) => (...a) => {
+    // connect: host,len,port,out; connect_config: host,len,port,cfg,out
+    // start_tls: fd,host,len,cfg,out
+    const out = kind === "connect" ? a[3] : a[4];
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    const hostIdx = kind === "start" ? 1 : 0;
+    const hostLen = Number(a[hostIdx + 1]);
+    if (hostLen <= 0 || a[hostIdx] === 0n) return -22n;
+    const host = memStr(a[hostIdx], a[hostIdx + 1]);
+    const cfgH = kind === "connect" ? 0 : Number(a[3]);
+    let cfg = null;
+    if (cfgH !== 0) {
+      cfg = tlsCfgs.get(cfgH);
+      if (!cfg) return -22n;
+    }
+    const eff = tlsClientReq(host, cfg);
+    if (eff.code !== undefined) return eff.code;
+    if (kind === "start") {
+      const raw = Number(a[0]);
+      if (raw < 0) return -22n;
+      const s = rawFds.get(raw) ?? streams.get(raw);
+      if (!s || s.id === undefined) return -22n;
+      rawFds.delete(raw);
+      streams.delete(raw);
+      return tlsDial("tls_upgrade", host, 0, s.id, eff.req, out);
+    }
+    const port = Number(a[2]);
+    if (port <= 0 || port > 65535) return -22n;
+    return tlsDial("tls_connect", host, port, undefined, eff.req, out);
+  };
+  const tlsReadWrite = (fam, isRead) => (h, buf, n, out) => {
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    const table = fam === "server" ? tlsServerSessions : tlsConns;
+    const s = table.get(Number(h));
+    if (!s) return -22n;
+    if (buf === 0n) return -22n;
+    if (fam !== "server" && s.dead) return 0n;
+    const len = Number(n);
+    if (len < 0) return -22n;
+    if (isRead) {
+      if (fam !== "server" && len === 0) return 0n;
+      if (fam === "server" && len === 0) return -5n;
+      const r = rpc({ op: "read", id: s.id, max: len }, 15000);
+      if (r.error) { s.dead = true; return -5n; }
+      const data = Buffer.from(r.data, "base64");
+      if (data.length === 0) {
+        if (r.timeout) { s.dead = true; return -5n; }
+        // client: close_notify -> 0 bytes + dead; abrupt -> -5.
+        // server: any EOF -> -5 (Tls_server.read).
+        s.dead = true;
+        return fam === "server" || !r.graceful ? -5n : 0n;
+      }
+      H.writeMem(buf, data);
+      storeU64(out, BigInt(data.length));
+      return 0n;
+    }
+    if (fam === "server" && len === 0) return -5n;
+    const data = len === 0 ? Buffer.alloc(0) : memBytes(buf, n);
+    for (let off = 0; off < data.length; off += CHUNK) {
+      const r = rpc({ op: "write", id: s.id,
+                      data: data.subarray(off, off + CHUNK)
+                        .toString("base64") }, 15000);
+      if (r.error) { s.dead = true; return -5n; }
+    }
+    storeU64(out, BigInt(data.length));
+    return 0n;
+  };
+  const tlsCloseConn = (table) => (h) => {
+    if (h === 0n) return 0n;
+    const s = table.get(Number(h));
+    if (!s) return -22n;
+    table.delete(Number(h));
+    rpc({ op: "tls_close", id: s.id }, 5000);
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_std_tls_client_supported: tlsSupported,
+    sa_std_tls_client_status_json: tlsStatusJson("client",
+      '{"module":"tls_client","backend":"std.crypto.tls",' +
+      '"supported":true,"protocolMachine":true}'),
+    ...tlsBufferTrio("client"),
+    sa_std_tls_client_config_new(out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const h = allocHandle();
+      tlsCfgs.set(h, { serverName: null, caFiles: [], caPem: [],
+                       insecure: false, verifySs: false });
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_std_tls_client_config_free(h) {
+      if (Number(h) !== 0) tlsCfgs.delete(Number(h));
+      return 0n;
+    },
+    sa_std_tls_client_config_set_server_name(h, ptr, len) {
+      const cfg = tlsCfgs.get(Number(h));
+      if (!cfg) return -22n;
+      if (Number(len) === 0) { cfg.serverName = null; return 0n; }
+      if (ptr === 0n || Number(len) < 0) return -22n;
+      cfg.serverName = memStr(ptr, len);
+      return 0n;
+    },
+    sa_std_tls_client_config_add_ca_file(h, ptr, len) {
+      const cfg = tlsCfgs.get(Number(h));
+      if (!cfg) return -22n;
+      if (Number(len) === 0 || ptr === 0n || Number(len) < 0) return -22n;
+      const path = memStr(ptr, len);
+      if (!path.startsWith("/")) return -22n;
+      cfg.caFiles.push(path);
+      return 0n;
+    },
+    sa_std_tls_client_config_add_ca_memory(h, ptr, len) {
+      const cfg = tlsCfgs.get(Number(h));
+      if (!cfg) return -22n;
+      if (Number(len) === 0 || ptr === 0n || Number(len) < 0) return -22n;
+      const pem = memStr(ptr, len);
+      if (!pemValidate(pem)) return -22n;
+      cfg.caPem.push(pem);
+      return 0n;
+    },
+    sa_std_tls_client_config_set_insecure_no_verification(h, v) {
+      const cfg = tlsCfgs.get(Number(h));
+      if (!cfg) return -22n;
+      cfg.insecure = v !== 0n;
+      return 0n;
+    },
+    sa_std_tls_client_config_set_verify_self_signed(h, v) {
+      const cfg = tlsCfgs.get(Number(h));
+      if (!cfg) return -22n;
+      cfg.verifySs = v !== 0n;
+      return 0n;
+    },
+    sa_std_tls_client_add_ca_file(ptr, len) {
+      if (ptr === 0n || Number(len) <= 0) return -22n;
+      const path = memStr(ptr, len);
+      if (!path.startsWith("/")) return -22n;
+      const pem = tlsReadFile(path);
+      if (pem === null || pemCertCount(pem) === 0) return -5n;
+      tlsGlobalCaFiles.push(path);
+      return 0n;
+    },
+    sa_std_tls_client_connect: tlsClientConnect("connect"),
+    sa_std_tls_client_connect_config: tlsClientConnect("config"),
+    sa_std_tls_client_start_tls: tlsClientConnect("start"),
+    sa_std_tls_client_read: tlsReadWrite("client", true),
+    sa_std_tls_client_write: tlsReadWrite("client", false),
+    sa_std_tls_client_close: tlsCloseConn(tlsConns),
+    // adjacent: interp start_tls/accept take a raw fd obtained via
+    // sa_std_fd_into_raw; wasm raw value is the stream handle
+    // itself, entry parked in rawFds until upgrade/accept/close
+    sa_std_fd_into_raw(h, out) {
+      if (out !== 0n) storeU32(out, 0xffffffff);
+      const s = streams.get(Number(h)) ?? listeners.get(Number(h));
+      if (!s) return 2n;
+      streams.delete(Number(h));
+      listeners.delete(Number(h));
+      rawFds.set(Number(h), s);
+      if (out !== 0n) storeU32(out, Number(h));
+      return 0n;
+    },
+    sa_std_tls_client_peer_cert_json(h, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      return h === 0n ? -22n : -1n;
+    },
+  });
   return env;
 }
