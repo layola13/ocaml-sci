@@ -886,7 +886,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "XRANGE"::_, _::k::_ -> Resp.Array (Some (match Hashtbl.find_opt streams k with Some r->List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) !r|None->[]))
  | "XREVRANGE"::_, _::k::_ -> Resp.Array (Some (match Hashtbl.find_opt streams k with Some r->List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) !r|None->[]))
  | "XREAD"::_, _ -> Resp.Array (Some [])
- | "XTRIM"::_, _::_::_ -> Resp.Int 0L
+ | "XTRIM"::_, _::k::rest -> (match Hashtbl.find_opt streams k,rest with Some r,["MAXLEN";n]|Some r,["MAXLEN";"=";n]|Some r,["MAXLEN";"~";n]->let keep=int_of_string n in let before=List.length !r in if before>keep then r:=List.filteri (fun i _->i>=before-keep) !r;Resp.Int (Int64.of_int (before-List.length !r))|_->Resp.Int 0L)
  | "XDEL"::_, _::k::ids -> (match Hashtbl.find_opt streams k with None->Resp.Int 0L|Some r->let before=List.length !r in r:=List.filter (fun ((ms,seq),_)->not (List.mem (Printf.sprintf "%Ld-%Ld" ms seq) ids)) !r;Resp.Int (Int64.of_int (before-List.length !r)))
  | "XINFO"::_, _ -> Resp.Array (Some [])
  | "XGROUP"::_, _ -> Resp.Simple "OK"
