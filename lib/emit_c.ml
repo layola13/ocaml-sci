@@ -1397,7 +1397,15 @@ let core_externs =
     "sa_std_tui_render";
     "sa_std_tui_flush";
     "sa_std_tui_feed";
-    "sa_std_tui_poll_event" ]
+    "sa_std_tui_poll_event";
+    (* fd/parse_float mirror: the 4 dispatch names outside the
+       ruled stub families found by the abort-vs-sentinel
+       evaluation (interp dispatch 1375, remaining stub 213 =
+       ruled 209 + these 4); fd_open/fd_read/fd_close are
+       interpreter constants 3/3/0 ignoring args, sa_parse_float
+       is trim + float_of_string with 0.0 on failure, helper in
+       the core2 block *)
+    "fd_open"; "fd_read"; "fd_close"; "sa_parse_float" ]
 
 (* B-class DER names whose core definition needs the sa_cx_der_*
    helper block *)
@@ -2588,7 +2596,7 @@ let core2_externs =
     "sa_time_get_hours"; "sa_time_get_minutes"; "sa_time_get_seconds";
     "sa_time_get_milliseconds"; "sa_time_get_day"; "sa_time_set_field";
     "sa_time_iso_from_unix_ms"; "sa_time_parse_iso";
-    "sa_time_format_utc" ]
+    "sa_time_format_utc"; "sa_parse_float" ]
 
 (* Externs provided by libc itself: no declaration or stub is emitted
    (a typed redeclaration would conflict with the libc prototype, and
@@ -4904,6 +4912,50 @@ static SA_UNUSED uint64_t sa_cx_esc_html(void *in, int64_t len,
   sa_cx_out_copy(out, tmp, (int64_t)m);
   free(tmp);
   return m;
+}
+static SA_UNUSED double sa_cx_parse_float(void *in,
+                                          uint64_t len_slot) {
+  /* Mirror lib/interp.ml sa_parse_float: len is Int64.to_int of
+     the slot (63-bit truncation, sign from bit 62), len <= 0 is
+     the empty string, a null/non-pointer base or an over-cap
+     length raises inside bytes_of_ptr; every failure is 0.0.
+     The value is float_of_string (String.trim s): trim the
+     OCaml trim set (space, tab, newline, carriage return, form
+     feed -- vertical tab is not trimmed, strtod itself skips
+     it leading and rejects it trailing), strip every
+     underscore, then strtod requiring full consumption, which
+     is exactly caml_float_of_string over the same libc strtod
+     (hex floats, inf/infinity/nan(payload), overflow to inf,
+     underflow to zero/denormal all match).  Embedded NUL stops
+     strtod short of the length and rejects.  The decimal point
+     is the C locale one; generated C never calls setlocale. */
+  uint64_t u = len_slot & 0x7fffffffffffffffULL;
+  int64_t len = u >= 0x4000000000000000ULL
+    ? -(int64_t)(0x8000000000000000ULL - u) : (int64_t)u;
+  if (len <= 0 || len > SA_CX_DATA_MAX || !in) return 0.0;
+  in = sa_cx_stage(in, len);
+  const unsigned char *s = (const unsigned char *)in;
+  int64_t a = 0, b = len;
+  while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\n' ||
+                   s[a] == '\r' || s[a] == '\f'))
+    a++;
+  while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' ||
+                   s[b - 1] == '\n' || s[b - 1] == '\r' ||
+                   s[b - 1] == '\f'))
+    b--;
+  if (a >= b) return 0.0;
+  char *buf = (char *)malloc((size_t)(b - a) + 1);
+  if (!buf) return 0.0;
+  int64_t m = 0;
+  for (int64_t i = a; i < b; i++)
+    if (s[i] != '_') buf[m++] = (char)s[i];
+  buf[m] = 0;
+  if (m == 0) { free(buf); return 0.0; }
+  char *end = 0;
+  double v = strtod(buf, &end);
+  int ok = end != buf && end == buf + m;
+  free(buf);
+  return ok ? v : 0.0;
 }
 static SA_UNUSED int32_t sa_cx_ws_frame_parse(void *data, int64_t dlen,
                                               void *fin, void *opcode,
@@ -38686,6 +38738,22 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
             ( [],
               Printf.sprintf "sa_cx_esc_html(%s, %s, %s)"
                 (ptr_p 0) (int_p 1) (ptr_p 2) )
+      (* fd/parse_float mirror: fd trio are interpreter
+         constants ignoring every argument (no need call), so
+         any declared arity mirrors; parse_float needs ptr+len *)
+      | "fd_open" | "fd_read" when n >= 0 ->
+          Some
+            ( List.init n (fun i -> Printf.sprintf "(void)%s;" (p i)),
+              "3" )
+      | "fd_close" when n >= 0 ->
+          Some
+            ( List.init n (fun i -> Printf.sprintf "(void)%s;" (p i)),
+              "0" )
+      | "sa_parse_float" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_parse_float(%s, %s)"
+                (ptr_p 0) (u64_p 1) )
       | "sa_std_ws_frame_parse" when n >= 9 ->
           Some
             ( [],
@@ -42998,7 +43066,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_net_sock_v6_format"; "sa_cx_base64url_encode";
            "sa_cx_b64url_val"; "sa_cx_base64url_decode"; "sa_cx_b64dec";
            "sa_cx_hexdec"; "sa_cx_mfind_u8"; "sa_cx_mfind_u32";
-           "sa_cx_esc_html";
+           "sa_cx_esc_html"; "sa_cx_parse_float";
            "sa_cx_ws_frame_parse"; "sa_cx_ws_unmask";
            "sa_cx_url_copy_out"; "sa_cx_url_parse_port";
            "sa_cx_url_parse"; "sa_cx_div_floor"; "sa_cx_mod_floor";
