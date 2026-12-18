@@ -256,7 +256,18 @@ i32.eqz、pure producer;drop 整删，peephole 改不动点
 509→503B，examples 总 30411→30221B，普查仍
 1942/1942。审计模式计数全归零；剩余为契约项
 （export/import 名缩短待裁、memory64 去 wrap）。
-详见 RESULT-WASM-UNIT31.md。
+详见 RESULT-WASM-UNIT31.md。单元 32 启动再优化：
+分段复测 node 空 83.3ms、hello 86.3ms（宿主 +3.0）、
+http2_misc 91.4、quic_misc 88.9；新定位 net 首 rpc 的
+worker 桥启动 93-120ms（空 worker 地板 70-93ms，isolate
+启动本身，缩源码无用）。桥逐字拆
+tools/wasm_net_bridge.mjs，core 按 Module.imports 含
+net 名（pure-only 不算）在 instantiate 前 startBridge，
+启动与 main 首 rpc 前执行重叠；net host parse 仍懒加载，
+worker unref 不挡退出，WASM_NET_EAGER=0 回懒启动。
+ABAB sleep60+listen 264.6→188.7ms、立即 listen
+203.6→187.4、std_net_tcp 233.9→217.4、hello 不变。
+普查仍 1942/1942。详见 RESULT-WASM-UNIT32.md。
 
 ```bash
 dune build -j 2
