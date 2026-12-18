@@ -470,6 +470,18 @@ node 无 DTLS 栈）：ECDHE P-256+AES-GCM、cookie
 评估同批收官（RESULT-MOONBIT-EVAL.md）：无代码
 借鉴，设计参照已标未来缺口落点。
 
+单元 51 完整度续：sa_mysql 族 30 名全清。conn
+（supported/connect/close/ping/info）+ query/result
++ prepare/stmt 入 net 宿主（NET_NAME 扩 sa_mysql_），
+wire v10 镜像 interp：native/caching_sha2 auth 与
+switch、-101/-102/-103/-104 码、失败 connect 仍
+注册句柄、text/binary 行解码（%.17g、u64 回绕）、
+multi-result drain、local-infile -1。假服务
+examples/mysql_fake_server.mjs 七模式，mysql_conn
+67 + mysql_query 74 + mysql_stmt 59 检查双路 ok。
+缺口 445→415，test_wasm 76/76。详见
+RESULT-WASM-UNIT51.md。
+
 ```bash
 dune build -j 2
 ./_build/default/test/test_wasm.exe          # 结构测试 76 项
