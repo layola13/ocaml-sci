@@ -10536,6 +10536,7 @@ static SA_UNUSED int32_t sa_cx_mp_part_body(uint64_t h, uint64_t idx,
                                             void *out_ptr, void *out_len) {
   sa_cx_mp_part *p = sa_cx_mp_part_at(h, idx);
   if (!p) return 3;
+  if (p->body) sa_reg_add((void *)p->body, p->body_len);
   sa_cx_slotptr(out_ptr, (void *)p->body);
   sa_cx_slot64(out_len, p->body_len);
   return 0;
@@ -11787,6 +11788,7 @@ static SA_UNUSED void *sa_cx_rx_group_ptr(uint64_t m, int64_t idx) {
     if (len) memcpy(e->gptr[idx], e->text + e->gs[idx], (size_t)len);
     e->gptr[idx][len] = 0;
   }
+  sa_reg_add(e->gptr[idx], (uint64_t)(e->ge[idx] - e->gs[idx]));
   return e->gptr[idx];
 }
 static SA_UNUSED uint64_t sa_cx_rx_group_len(uint64_t m, int64_t idx) {
@@ -12040,6 +12042,7 @@ static SA_UNUSED void *sa_cx_rx_split_ptr(uint64_t s, int64_t idx) {
     if (len) memcpy(e->pptr[idx], e->text + e->ps[idx], (size_t)len);
     e->pptr[idx][len] = 0;
   }
+  sa_reg_add(e->pptr[idx], (uint64_t)(e->pe[idx] - e->ps[idx]));
   return e->pptr[idx];
 }
 static SA_UNUSED uint64_t sa_cx_rx_split_len(uint64_t s, int64_t idx) {
@@ -13631,6 +13634,7 @@ static SA_UNUSED int32_t sa_cx_json_object_key_at(uint64_t h,
   sa_cx_jval *v = sa_cx_json_find_node(h);
   if (!v || v->jk != 7) return 2;
   if (idx < 0 || (uint64_t)idx >= v->jo_n) return 3;
+  if (v->jo_keys[idx]) sa_reg_add(v->jo_keys[idx], v->jo_key_lens[idx]);
   sa_cx_slotptr(out_ptr, v->jo_keys[idx]);
   sa_cx_slot64(out_len, v->jo_key_lens[idx]);
   return 0;
@@ -13675,6 +13679,7 @@ static SA_UNUSED int32_t sa_cx_json_object_get_string(
   sa_cx_jval *child = sa_cx_json_obj_child(h, key, klen, 1, &code);
   if (!child) return code;
   if (child->jk != 5 && child->jk != 4) return 1;
+  if (child->js) sa_reg_add(child->js, child->js_len);
   sa_cx_slotptr(out_ptr, child->js);
   sa_cx_slot64(out_len, child->js_len);
   return 0;
@@ -13936,6 +13941,7 @@ static SA_UNUSED int32_t sa_cx_json_array_push(int kind, uint64_t h,
 static SA_UNUSED void *sa_cx_json_string_ptr(uint64_t h) {
   sa_cx_jval *v = sa_cx_json_find_node(h);
   if (!v || (v->jk != 5 && v->jk != 4)) return 0;
+  if (v->js) sa_reg_add(v->js, v->js_len);
   return v->js;
 }
 static SA_UNUSED uint64_t sa_cx_json_string_len(uint64_t h) {
@@ -14605,6 +14611,7 @@ static SA_UNUSED void *sa_cx_json_stream_slice_ptr(uint64_t h) {
   sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(
       sa_cx_json_streams, sa_cx_json_streams_n, h);
   if (!e || !e->has_slice) return 0;
+  if (e->slice) sa_reg_add(e->slice, e->slice_len);
   return e->slice;
 }
 static SA_UNUSED uint64_t sa_cx_json_stream_slice_len(uint64_t h) {
@@ -14781,8 +14788,10 @@ static SA_UNUSED char *sa_cx_toml_dup(const char *s, uint64_t n) {
 static SA_UNUSED char *sa_cx_toml_intern(const char *s, uint64_t n) {
   for (uint64_t i = 0; i < sa_cx_toml_interns_n; i++)
     if (sa_cx_toml_interns[i].n == n &&
-        (n == 0 || memcmp(sa_cx_toml_interns[i].s, s, (size_t)n) == 0))
+        (n == 0 || memcmp(sa_cx_toml_interns[i].s, s, (size_t)n) == 0)) {
+      sa_reg_add(sa_cx_toml_interns[i].s, n);
       return sa_cx_toml_interns[i].s;
+    }
   sa_cx_toml_interns = realloc(
       sa_cx_toml_interns,
       (sa_cx_toml_interns_n + 1) * sizeof(sa_cx_toml_intern_ent));
@@ -14790,6 +14799,7 @@ static SA_UNUSED char *sa_cx_toml_intern(const char *s, uint64_t n) {
   sa_cx_toml_interns[sa_cx_toml_interns_n].s = copy;
   sa_cx_toml_interns[sa_cx_toml_interns_n].n = n;
   sa_cx_toml_interns_n++;
+  sa_reg_add(copy, n);
   return copy;
 }
 static SA_UNUSED void sa_cx_toml_out_str(void *out_ptr, void *out_len,
@@ -16602,8 +16612,10 @@ static uint64_t sa_cx_yaml_interns_n SA_UNUSED;
 static SA_UNUSED char *sa_cx_yaml_intern(const char *s, uint64_t n) {
   for (uint64_t i = 0; i < sa_cx_yaml_interns_n; i++)
     if (sa_cx_yaml_interns[i].n == n &&
-        (n == 0 || memcmp(sa_cx_yaml_interns[i].s, s, (size_t)n) == 0))
+        (n == 0 || memcmp(sa_cx_yaml_interns[i].s, s, (size_t)n) == 0)) {
+      sa_reg_add(sa_cx_yaml_interns[i].s, n);
       return sa_cx_yaml_interns[i].s;
+    }
   sa_cx_yaml_interns = realloc(
       sa_cx_yaml_interns,
       (sa_cx_yaml_interns_n + 1) * sizeof(sa_cx_yaml_intern_ent));
@@ -16611,6 +16623,7 @@ static SA_UNUSED char *sa_cx_yaml_intern(const char *s, uint64_t n) {
   sa_cx_yaml_interns[sa_cx_yaml_interns_n].s = copy;
   sa_cx_yaml_interns[sa_cx_yaml_interns_n].n = n;
   sa_cx_yaml_interns_n++;
+  sa_reg_add(copy, n);
   return copy;
 }
 static SA_UNUSED void sa_cx_yaml_out_str(void *out_ptr, void *out_len,
@@ -19707,8 +19720,10 @@ static SA_UNUSED char *sa_cx_ck_dup(const char *s, uint64_t n) {
 static SA_UNUSED char *sa_cx_ck_intern(const char *s, uint64_t n) {
   for (uint64_t i = 0; i < sa_cx_cookie_interns_n; i++)
     if (sa_cx_cookie_interns[i].n == n &&
-        (n == 0 || memcmp(sa_cx_cookie_interns[i].s, s, (size_t)n) == 0))
+        (n == 0 || memcmp(sa_cx_cookie_interns[i].s, s, (size_t)n) == 0)) {
+      sa_reg_add(sa_cx_cookie_interns[i].s, n);
       return sa_cx_cookie_interns[i].s;
+    }
   sa_cx_cookie_interns = realloc(
       sa_cx_cookie_interns,
       (size_t)(sa_cx_cookie_interns_n + 1) * sizeof(sa_cx_cookie_intern_ent));
@@ -19716,6 +19731,7 @@ static SA_UNUSED char *sa_cx_ck_intern(const char *s, uint64_t n) {
   sa_cx_cookie_interns[sa_cx_cookie_interns_n].s = copy;
   sa_cx_cookie_interns[sa_cx_cookie_interns_n].n = n;
   sa_cx_cookie_interns_n++;
+  sa_reg_add(copy, n);
   return copy;
 }
 static SA_UNUSED void sa_cx_ck_set_err(const char *s) {
