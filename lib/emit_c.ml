@@ -3637,6 +3637,49 @@ static SA_UNUSED int sa_cx_out_ok(const void *p, int64_t need) {
   avail = sa_reg_lookup((void *)p);
   return avail < 0 || need <= avail;
 }
+/* Same-block alias for in-place writers.  True
+   begin-inside-begin nesting on one block is unreachable
+   from the SA surface: no converted arm (sock parse x2,
+   base64url enc/dec, random) calls back into SA code or
+   another funnel arm between begin and end, the js
+   callback surface is poll-model, and the thread arms are
+   synchronous.  What a caller can do in one call is alias
+   the input with the destination or the out_len slot.
+   The interpreter snapshots the input (bytes_of_ptr)
+   before the out_len store and the out copy, so an
+   in-place writer must snapshot too when the ranges
+   overlap; otherwise an expanding encode overwrites
+   unread input in-bounds, and the out_len slot store
+   corrupts the input head.  Sequential reuse of one
+   block across calls needs no help: begin copies the
+   authoritative real prefix over the shadow prefix and
+   end syncs it back.  The same snapshot rule covers the
+   out_copy arms (audit 2026-12-18): most compute into a
+   temp before copying, so input==out is already safe, and
+   the slot-first arms (aes/hmac_hex/bcrypt/timing) mirror
+   the interpreter store order exactly; the diverging
+   shapes were direct-content copies with partial overlap
+   (der spki/seed), chunk copies re-reading their input
+   between chunks (pbkdf2 pw/salt, hkdf info), and the url
+   component copies whose sources point into the input
+   buffer a sibling destination can overwrite.  out_copy
+   itself snapshots an overlapping source; the chunk and
+   url arms snapshot their input on overlap. */
+static SA_UNUSED int sa_cx_overlap(const void *a, int64_t an,
+                                   const void *b, int64_t bn) {
+  uintptr_t x = (uintptr_t)a, y = (uintptr_t)b;
+  if (!a || !b || an <= 0 || bn <= 0) return 0;
+  if (x < y) return y - x < (uint64_t)an;
+  return x - y < (uint64_t)bn;
+}
+static SA_UNUSED void *sa_cx_alias_snapshot(const void *src,
+                                            int64_t len) {
+  void *p;
+  if (len <= 0) return 0;
+  p = malloc((size_t)len);
+  if (p) sa_raw_memcpy(p, src, (size_t)len);
+  return p;
+}
 /* Funnel-out shadow alignment: an exact-need destination in a
    registered block smaller than the write no longer returns
    the cut 2 sentinel; the in-bounds prefix lands in real
@@ -3654,13 +3697,25 @@ static SA_UNUSED void sa_cx_out_copy(void *out, const void *src,
   uint64_t blk_size;
   int64_t avail;
   if (!out || n <= 0) return;
+  /* direct-content source partially overlapping the
+     destination: the interpreter copies from a snapshot
+     string, so snapshot here too (stage first so a slack
+     source merges shadow bytes instead of over-reading);
+     malloc failure falls back to the bare copy (OOM only) */
+  void *snap = 0;
+  if (sa_cx_overlap(src, n, out, n)) {
+    snap = sa_cx_alias_snapshot(sa_cx_stage(src, n), n);
+    if (snap) src = snap;
+  }
   avail = sa_reg_lookup_ex(out, &blk, &blk_size);
   if (avail < 0) {
     sa_raw_memmove(out, src, (size_t)n);
+    free(snap);
     return;
   }
   sa_shadow_write(blk, blk_size, blk_size - (uint64_t)avail,
                   src, (uint64_t)n);
+  free(snap);
 }
 static SA_UNUSED void sa_cx_out_zero(void *out, int64_t n) {
   void *blk;
@@ -3716,38 +3771,6 @@ static SA_UNUSED void sa_cx_out_end(void *out, int64_t need,
   k = (uint64_t)avail < (uint64_t)need ? (uint64_t)avail
                                        : (uint64_t)need;
   if (k) sa_raw_memcpy(out, w, (size_t)k);
-}
-/* Same-block alias for in-place writers.  True
-   begin-inside-begin nesting on one block is unreachable
-   from the SA surface: no converted arm (sock parse x2,
-   base64url enc/dec, random) calls back into SA code or
-   another funnel arm between begin and end, the js
-   callback surface is poll-model, and the thread arms are
-   synchronous.  What a caller can do in one call is alias
-   the input with the destination or the out_len slot.
-   The interpreter snapshots the input (bytes_of_ptr)
-   before the out_len store and the out copy, so an
-   in-place writer must snapshot too when the ranges
-   overlap; otherwise an expanding encode overwrites
-   unread input in-bounds, and the out_len slot store
-   corrupts the input head.  Sequential reuse of one
-   block across calls needs no help: begin copies the
-   authoritative real prefix over the shadow prefix and
-   end syncs it back. */
-static SA_UNUSED int sa_cx_overlap(const void *a, int64_t an,
-                                   const void *b, int64_t bn) {
-  uintptr_t x = (uintptr_t)a, y = (uintptr_t)b;
-  if (!a || !b || an <= 0 || bn <= 0) return 0;
-  if (x < y) return y - x < (uint64_t)an;
-  return x - y < (uint64_t)bn;
-}
-static SA_UNUSED void *sa_cx_alias_snapshot(const void *src,
-                                            int64_t len) {
-  void *p;
-  if (len <= 0) return 0;
-  p = malloc((size_t)len);
-  if (p) sa_raw_memcpy(p, src, (size_t)len);
-  return p;
 }
 /* Fixed-size out slots: a registered block smaller than the
    slot width shadow-writes the overshoot (the interpreter
@@ -4984,13 +5007,38 @@ static SA_UNUSED int32_t sa_cx_url_parse(void *url, int64_t ulen,
                                          void *path_len, void *port_out) {
   if (ulen > SA_CX_DATA_MAX || (ulen > 0 && !url)) return 1;
   url = sa_cx_stage(url, ulen);
+  /* component sources point into the input buffer; a
+     sibling destination (component out or len/port slot)
+     aliasing the input would overwrite a not-yet-copied
+     component, where the interpreter extracted substrings
+     from its snapshot first.  Snapshot the whole input
+     when any destination overlaps it. */
+  void *url_snap = 0;
+  if (ulen > 0 &&
+      (sa_cx_overlap(url, ulen, scheme_out,
+                     scheme_cap > (uint64_t)ulen ? ulen
+                                                  : (int64_t)scheme_cap) ||
+       sa_cx_overlap(url, ulen, scheme_len, 8) ||
+       sa_cx_overlap(url, ulen, host_out,
+                     host_cap > (uint64_t)ulen ? ulen
+                                                : (int64_t)host_cap) ||
+       sa_cx_overlap(url, ulen, host_len, 8) ||
+       sa_cx_overlap(url, ulen, path_out,
+                     path_cap > (uint64_t)ulen ? ulen
+                                                : (int64_t)path_cap) ||
+       sa_cx_overlap(url, ulen, path_len, 8) ||
+       sa_cx_overlap(url, ulen, port_out, 4))) {
+    url_snap = sa_cx_alias_snapshot(url, ulen);
+    if (!url_snap) return 1;
+    url = url_snap;
+  }
   const unsigned char *s = (const unsigned char *)url;
   int64_t n = ulen <= 0 ? 0 : ulen;
   int64_t i = 0;
   while (i + 2 < n && !(s[i] == ':' && s[i + 1] == '/' && s[i + 2] == '/'))
     i++;
   int64_t spi = i < n && s[i] == ':' && i + 2 < n ? i : -1;
-  if (spi <= 0 || spi + 3 > n) return 1;
+  if (spi <= 0 || spi + 3 > n) { free(url_snap); return 1; }
   const unsigned char *scheme = s;
   int64_t scheme_n = spi;
   const unsigned char *rest0 = s + spi + 3;
@@ -5052,14 +5100,19 @@ static SA_UNUSED int32_t sa_cx_url_parse(void *url, int64_t ulen,
       host_n = rest2_n;
     }
   }
-  if (!valid || host_n == 0) return 1;
+  if (!valid || host_n == 0) { free(url_snap); return 1; }
   if (!sa_cx_url_copy_out(scheme, scheme_n, scheme_out, scheme_cap,
-                          scheme_len)) return 9;
-  if (!sa_cx_url_copy_out(host, host_n, host_out, host_cap, host_len))
+                          scheme_len)) { free(url_snap); return 9; }
+  if (!sa_cx_url_copy_out(host, host_n, host_out, host_cap, host_len)) {
+    free(url_snap);
     return 9;
-  if (!sa_cx_url_copy_out(path, path_n, path_out, path_cap, path_len))
+  }
+  if (!sa_cx_url_copy_out(path, path_n, path_out, path_cap, path_len)) {
+    free(url_snap);
     return 9;
+  }
   if (port_out) sa_cx_slot32(port_out, (uint32_t)port);
+  free(url_snap);
   return 0;
 }
 static SA_UNUSED int64_t sa_cx_div_floor(int64_t a, int64_t b) {
@@ -22367,6 +22420,20 @@ static SA_UNUSED int32_t sa_cx_cr_pbkdf2(void *pw, int64_t pwlen,
   salt = sa_cx_stage(salt, slen);
   if (pwlen < 0) pwlen = 0;
   if (slen < 0) slen = 0;
+  /* chunk copies re-read pw/salt between blocks; the
+     interpreter snapshots both upfront, so snapshot on
+     overlap with the destination range */
+  void *pw_snap = 0, *salt_snap = 0;
+  if (sa_cx_overlap(pw, pwlen, out, out_len)) {
+    pw_snap = sa_cx_alias_snapshot(pw, pwlen);
+    if (!pw_snap) return 1;
+    pw = pw_snap;
+  }
+  if (sa_cx_overlap(salt, slen, out, out_len)) {
+    salt_snap = sa_cx_alias_snapshot(salt, slen);
+    if (!salt_snap) { free(pw_snap); return 1; }
+    salt = salt_snap;
+  }
   while (done < out_len) {
     unsigned char *sbuf = (unsigned char *)malloc((size_t)(slen + 4));
     unsigned char u[32], t[32];
@@ -22389,6 +22456,8 @@ static SA_UNUSED int32_t sa_cx_cr_pbkdf2(void *pw, int64_t pwlen,
     done += take;
     block++;
   }
+  free(pw_snap);
+  free(salt_snap);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_cr_hkdf(void *salt, int64_t slen,
@@ -22418,6 +22487,15 @@ static SA_UNUSED int32_t sa_cx_cr_hkdf(void *salt, int64_t slen,
                   (const unsigned char *)ikm, ilen < 0 ? 0 : ilen, prk);
   }
   if (flen < 0) flen = 0;
+  /* salt/ikm are consumed into prk before the first chunk
+     copy; info is re-read per chunk, so snapshot it on
+     overlap with the destination range */
+  void *info_snap = 0;
+  if (sa_cx_overlap(info, flen, out, out_len)) {
+    info_snap = sa_cx_alias_snapshot(info, flen);
+    if (!info_snap) return 1;
+    info = info_snap;
+  }
   while (done < out_len) {
     unsigned char *buf =
       (unsigned char *)malloc((size_t)(prev_len + flen + 1));
@@ -22433,6 +22511,7 @@ static SA_UNUSED int32_t sa_cx_cr_hkdf(void *salt, int64_t slen,
     done += take;
     counter++;
   }
+  free(info_snap);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_cr_random(void *out, int64_t len) {
