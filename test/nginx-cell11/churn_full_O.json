@@ -1,0 +1,101 @@
+{
+ "n": 2000,
+ "fails": [
+  {
+   "i": 623,
+   "phase": "eof-before-head",
+   "err": "OSError('eof headlen=0')",
+   "t_s": 1.991
+  },
+  {
+   "i": 755,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 2.289
+  },
+  {
+   "i": 817,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 2.489
+  },
+  {
+   "i": 927,
+   "phase": "eof-before-head",
+   "err": "OSError('eof headlen=0')",
+   "t_s": 2.789
+  },
+  {
+   "i": 976,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 2.889
+  },
+  {
+   "i": 1200,
+   "phase": "before-head",
+   "err": "ConnectionResetError(104, 'Connection reset by peer')",
+   "t_s": 3.388
+  },
+  {
+   "i": 1280,
+   "phase": "eof-before-head",
+   "err": "OSError('eof headlen=0')",
+   "t_s": 3.588
+  }
+ ],
+ "samples": [
+  {
+   "i": 199,
+   "fds": 3,
+   "rss_kb": 2068
+  },
+  {
+   "i": 399,
+   "fds": 3,
+   "rss_kb": 2068
+  },
+  {
+   "i": 599,
+   "fds": 3,
+   "rss_kb": 2068
+  },
+  {
+   "i": 799,
+   "fds": 3,
+   "rss_kb": 2068
+  },
+  {
+   "i": 999,
+   "fds": 3,
+   "rss_kb": 2068
+  },
+  {
+   "i": 1199,
+   "fds": 3,
+   "rss_kb": 2068
+  },
+  {
+   "i": 1399,
+   "fds": 3,
+   "rss_kb": 2068
+  },
+  {
+   "i": 1599,
+   "fds": 3,
+   "rss_kb": 2068
+  },
+  {
+   "i": 1799,
+   "fds": 3,
+   "rss_kb": 2068
+  },
+  {
+   "i": 1999,
+   "fds": 3,
+   "rss_kb": 2068
+  }
+ ],
+ "elapsed_s": 5.42,
+ "pid": 15658
+}

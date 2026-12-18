@@ -1,0 +1,77 @@
+{
+ "n": 2000,
+ "fails": [
+  {
+   "i": 475,
+   "phase": "eof-before-head",
+   "err": "OSError('eof headlen=0')",
+   "t_s": 1.682
+  },
+  {
+   "i": 787,
+   "phase": "eof-before-head",
+   "err": "OSError('eof headlen=0')",
+   "t_s": 2.482
+  },
+  {
+   "i": 1370,
+   "phase": "eof-before-head",
+   "err": "OSError('eof headlen=0')",
+   "t_s": 3.885
+  }
+ ],
+ "samples": [
+  {
+   "i": 199,
+   "fds": 6,
+   "rss_kb": 11112
+  },
+  {
+   "i": 399,
+   "fds": 6,
+   "rss_kb": 11112
+  },
+  {
+   "i": 599,
+   "fds": 6,
+   "rss_kb": 11112
+  },
+  {
+   "i": 799,
+   "fds": 6,
+   "rss_kb": 11112
+  },
+  {
+   "i": 999,
+   "fds": 6,
+   "rss_kb": 11112
+  },
+  {
+   "i": 1199,
+   "fds": 6,
+   "rss_kb": 11112
+  },
+  {
+   "i": 1399,
+   "fds": 6,
+   "rss_kb": 11112
+  },
+  {
+   "i": 1599,
+   "fds": 6,
+   "rss_kb": 11112
+  },
+  {
+   "i": 1799,
+   "fds": 6,
+   "rss_kb": 11112
+  },
+  {
+   "i": 1999,
+   "fds": 6,
+   "rss_kb": 11112
+  }
+ ],
+ "elapsed_s": 5.23,
+ "pid": 15768
+}
