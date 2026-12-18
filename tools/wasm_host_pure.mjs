@@ -6227,5 +6227,53 @@ export function makePureEnv(H) {
       } catch { return 1n; }
     },
   });
+  
+  // ---- ed25519_public family (unit 65d; interp
+  // sa_ed25519_public_*) ----
+  // public_key: seed(32) -> pk(32), RFC 8032 clamp + scalar
+  // mult; node derives via PKCS8 wrap + SPKI export (byte-
+  // equal). public_key_from_spki mirrors interp der reader:
+  // SEQ(alg SEQ(OID 1.3.101.112, ...), BIT STRING 33B 00||pk),
+  // trailing children ignored. Null/negative -> 1.
+  Object.assign(env, {
+    sa_ed25519_public_key(seedPtr, out) {
+      if (BigInt(seedPtr) === 0n || BigInt(out) === 0n) return 1n;
+      try {
+        const seed = memBytes(seedPtr, 32n);
+        const der = Buffer.concat([
+          Buffer.from("302e020100300506032b657004220420", "hex"), seed]);
+        const spki = createPublicKey(createPrivateKey(
+          { key: der, format: "der", type: "pkcs8" }))
+          .export({ format: "der", type: "spki" });
+        writeMem(out, spki.subarray(spki.length - 32));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_ed25519_public_key_from_spki(derPtr, dlen, out) {
+      if (BigInt(out) === 0n) return 1n;
+      const n = suI63(dlen);
+      if (n < 0 || (n > 0 && BigInt(derPtr) === 0n)) return 1n;
+      try {
+        const der = n === 0 ? Buffer.alloc(0)
+                            : memBytes(derPtr, BigInt(n));
+        const outer = derRead(der, 0);
+        if (outer === null || outer.tag !== 0x30 ||
+            outer.next !== der.length) return 1n;
+        const kids = derChildren(outer);
+        if (kids === null || kids.length < 2) return 1n;
+        const algKids = derChildren(kids[0]);
+        if (algKids === null || algKids.length < 1) return 1n;
+        const oid = algKids[0];
+        if (oid.tag !== 0x06 ||
+            !oid.content.equals(Buffer.from("2b6570", "hex")))
+          return 1n;
+        const bits = kids[1];
+        if (bits.tag !== 0x03 || bits.content.length !== 33 ||
+            bits.content[0] !== 0) return 1n;
+        writeMem(out, bits.content.subarray(1, 33));
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
   return env;
 }
