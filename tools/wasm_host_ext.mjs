@@ -1231,6 +1231,48 @@ export function makeExtEnv(H) {
             sa_fs_remove_path: wrap(rmTree),
           };
         })(),
+        // unit 64a: sa_pty_winsize family. sa_pty_winsize mirrors
+        // interp dispatch: both outs validated before the handle
+        // (null -> 1), outs not zeroed; the host has no pty table
+        // yet (pty spawn family still missing), so every handle
+        // is absent -> 2, outs untouched. get/set are interp C
+        // stub names (pty_stubs.c), not dispatch arms: a direct
+        // call is unknown-extern in interp; the host mirrors the
+        // stub fd semantics instead (packed cols|rows<<16, 0, or
+        // -errno: EBADF 9 / ENOTTY 25). Node has no ioctl: std
+        // tty size comes from process stdio columns/rows, set on
+        // a std tty is a no-op success.
+        ...(() => {
+          const stdTty = (fd) => {
+            const s = fd === 0 ? process.stdin
+              : fd === 1 ? process.stdout
+              : fd === 2 ? process.stderr : null;
+            return s && s.isTTY ? s : null;
+          };
+          const fdErr = (fd) => {
+            if (fd < 0 || fd > 2147483647) return -9n;
+            try { FS().fstatSync(fd); } catch { return -9n; }
+            return stdTty(fd) ? 0n : -25n;
+          };
+          return {
+            sa_pty_winsize(h, colsOut, rowsOut) {
+              if (colsOut === 0n || rowsOut === 0n) return 1n;
+              return 2n;
+            },
+            sa_pty_winsize_get(fd) {
+              const n = Number(BigInt.asIntN(63, fd));
+              const e = fdErr(n);
+              if (e !== 0n) return e;
+              const s = stdTty(n);
+              const cols = (s.columns ?? 0) & 0xFFFF;
+              const rows = (s.rows ?? 0) & 0xFFFF;
+              return BigInt(cols | (rows << 16));
+            },
+            sa_pty_winsize_set(fd, cols, rows) {
+              return fdErr(Number(BigInt.asIntN(63, fd)));
+            },
+          };
+        })(),
         sa_std_fs_exists(ptr, len) {
           try { FS().accessSync(pathOf(ptr, len)); return 0n; }
           catch { return 3n; }

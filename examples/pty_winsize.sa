@@ -1,0 +1,78 @@
+// pty_winsize family (unit 64a): interp validates both outs
+// before the handle (null -> 1) and does not zero them; the
+// host has no pty table yet (spawn family missing), so every
+// handle is absent -> 2 with outs untouched, same as interp
+// without a spawned pty. get/set are C stub names, unknown
+// extern in interp, not exercised here.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_pty_winsize(h: u64, &cols: ptr, &rows: ptr) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 4660 as u16
+    store slot2+0, 4661 as u16
+
+    r = call @sa_pty_winsize(0, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = load slot+0 as u16
+    c = call @chk(r, 4660)
+    cnt = add cnt, c
+    r = load slot2+0 as u16
+    c = call @chk(r, 4661)
+    cnt = add cnt, c
+    r = call @sa_pty_winsize(0, &nullp, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pty_winsize(0, &slot, &nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pty_winsize(0, &nullp, &nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = load slot+0 as u16
+    c = call @chk(r, 4660)
+    cnt = add cnt, c
+    r = load slot2+0 as u16
+    c = call @chk(r, 4661)
+    cnt = add cnt, c
+    r = call @sa_pty_winsize(12345, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pty_winsize(neg1, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pty_winsize(100000, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = load slot+0 as u16
+    c = call @chk(r, 4660)
+    cnt = add cnt, c
+    r = load slot2+0 as u16
+    c = call @chk(r, 4661)
+    cnt = add cnt, c
+
+    done = eq cnt, 13
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
