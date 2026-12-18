@@ -854,7 +854,8 @@ HAVING agg op value 以 AND/OR 连接至多十一条件，聚合均
 GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
 可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
 逻辑同单元 26；十一侧聚合恒求值，任一 int SUM 溢出
-即使他侧已决定仍报错 1。第十二条件、括号、任一侧别名
+即使他侧已决定仍报错 1。第十二条件（当时，单元 64 起
+十二条件）、括号、任一侧别名
 引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
 prepare/query/exec 报错 1 且 out 槽清零；
 ASM 第十一条件区落 scratch 67112、conn10 在 67208、
@@ -908,6 +909,22 @@ prepare/query/exec 报错 1 且 out 槽清零；ASM 第十三
 条件区落 scratch 68792 起（flag/col/name/val/op/val2/
 in_vals/in_n/like tokens），conn12 在 69392，至 69400、
 69632 内余 232、无需扩 scratch，既有布局不动）、
+sqlite HAVING 十二条件（单元 64，interp 与 ASM 同语义：
+HAVING agg op value 以 AND/OR 连接至多十二条件，聚合均
+写全形、可为不同聚合/列，value 为字面量或 ? 参数按
+书写顺序绑定（WHERE 参数在前）；混合 AND/OR 按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，第十二条件为枢纽的
+判别形测试钉死、与左到右求值不同）；GROUP BY 后与
+纯聚合均支持，与 WHERE/ORDER BY/LIMIT 可组合。
+NULL/NaN 聚合或比较值使该条件为未知，三值逻辑同
+单元 26；十二侧聚合恒求值，任一 int SUM 溢出即使
+他侧已决定仍报错 1。第十三条件、括号、任一侧别名
+引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
+prepare/query/exec 报错 1 且 out 槽清零；
+ASM 第十二条件区落 scratch 69400、conn11 在 69496、
+having12_cells 落 69504（pseudo-item sel_n+11，至
+71040），parser scratch 69632 扩至 71680，既有布局
+不动）、
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
