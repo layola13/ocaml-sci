@@ -97196,6 +97196,231 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* out_begin same-block alias/nesting: base64url in==out and
+     out_len==data (interpreter snapshots input before the
+     out_len store and the out copy), decode in==out, small
+     overshoot in==out, sequential same-block reuse across
+     encode/sock-parse/encode, sock text==out (zero-first both
+     ends), out_len==out small; expectations verified against
+     the interpreter first (ok exit 0, 30 checks). *)
+  run_case "core_out_begin_alias" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const SRC = utf8:"hello world!"
+@const ENC = utf8:"aGVsbG8gd29ybGQh"
+@const ABC = utf8:"abc"
+@const SOCK = utf8:"1.2.3.4:80"
+@extern sa_base64url_encode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_base64url_decode(&data: ptr, data_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_net_socket_addr_v4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 64
+    memcpy buf, &SRC, 12
+    olen = alloc 8
+    r = call @sa_base64url_encode(&buf, 12, &buf, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 97)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+15 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load olen+0 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    !olen
+    data = alloc 64
+    memcpy data, &SRC, 12
+    out = alloc 64
+    r = call @sa_base64url_encode(&data, 12, &out, 64, &data)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load out+0 as u8
+    c = call @chk(bv, 97)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load out+15 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load data+0 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    !data
+    !out
+    data = alloc 64
+    memcpy data, &ENC, 16
+    out = alloc 64
+    r = call @sa_base64url_decode(&data, 16, &out, 64, &data)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load out+0 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load out+11 as u8
+    c = call @chk(bv, 33)
+    cnt = add cnt, c
+    !c
+    !bv
+    v = load data+0 as i64
+    c = call @chk(v, 12)
+    cnt = add cnt, c
+    !c
+    !v
+    !data
+    !out
+    buf = alloc 64
+    memcpy buf, &ENC, 16
+    olen = alloc 8
+    r = call @sa_base64url_decode(&buf, 16, &buf, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 104)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load buf+11 as u8
+    c = call @chk(bv, 33)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    !olen
+    small = alloc 8
+    memcpy small, &ABC, 3
+    olen = alloc 8
+    r = call @sa_base64url_encode(&small, 3, &small, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load small+3 as u8
+    c = call @chk(bv, 106)
+    cnt = add cnt, c
+    !c
+    !bv
+    !small
+    !olen
+    tiny = alloc 2
+    olen = alloc 8
+    r = call @sa_base64url_encode(&ABC, 3, &tiny, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load tiny+3 as u8
+    c = call @chk(bv, 106)
+    cnt = add cnt, c
+    !c
+    !bv
+    r = call @sa_net_socket_addr_v4_parse_ascii(&SOCK, 10, &tiny)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load tiny+0 as u8
+    c = call @chk(bv, 1)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load tiny+4 as u8
+    c = call @chk(bv, 80)
+    cnt = add cnt, c
+    !c
+    !bv
+    r = call @sa_base64url_encode(&ABC, 3, &tiny, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load tiny+3 as u8
+    c = call @chk(bv, 106)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load tiny+4 as u8
+    c = call @chk(bv, 80)
+    cnt = add cnt, c
+    !c
+    !bv
+    !tiny
+    !olen
+    buf = alloc 64
+    memcpy buf, &SOCK, 10
+    r = call @sa_net_socket_addr_v4_parse_ascii(&buf, 10, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+0 as u8
+    c = call @chk(bv, 0)
+    cnt = add cnt, c
+    !c
+    !bv
+    !buf
+    tiny = alloc 2
+    r = call @sa_base64url_encode(&ABC, 3, &tiny, 64, &tiny)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load tiny+3 as u8
+    c = call @chk(bv, 106)
+    cnt = add cnt, c
+    !c
+    !bv
+    bv = load tiny+7 as u8
+    c = call @chk(bv, 0)
+    cnt = add cnt, c
+    !c
+    !bv
+    !tiny
+    c = call @chk(cnt, 30)
+    br c -> L_OK, L_BAD
+L_OK:
+    !c
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !c
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   let shadow_c =
     emit_src
       (prelude
