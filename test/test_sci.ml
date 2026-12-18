@@ -98828,6 +98828,220 @@ L_E:
     call @sa_print_bytes(&OK_MSG, 3)
     return 0
 |}) 168 "";
+  run_case "core_mem_fastpath" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const K4 = utf8:"ABCD"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wrconst(&p: ptr) -> i64:
+L_E:
+    store p+0, 6365935209750747224 as i64
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 64
+    store p+0, 41 as i64
+    v = load p+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+8, 42 as i64
+    v = load p+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+8 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+16, 200 as u8
+    v = load p+16 as u8
+    c = call @chk(v, 200)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+20, 70000 as u32
+    v = load p+20 as u32
+    c = call @chk(v, 70000)
+    cnt = add cnt, c
+    !c
+    !v
+    q = ptr_add p, 32
+    store q+0, 43 as i64
+    v = load p+32 as i64
+    c = call @chk(v, 43)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+0 as i64
+    c = call @chk(v, 43)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+60, 72623859790382856 as i64
+    v = load p+60 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+64 as u32
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+128, 44 as i64
+    v = load p+128 as i64
+    c = call @chk(v, 44)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+64 as u32
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    a = alloc 16
+    b = alloc 16
+    store a+0, 1 as i64
+    store b+0, 2 as i64
+    v = load a+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load b+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    store a+0, 3 as i64
+    v = load b+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load a+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    cp = &K4
+    wr = call @wrconst(&K4)
+    !wr
+    v = load cp+0 as i64
+    c = call @chk(v, 6365935209750747224)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load cp+4 as u32
+    c = call @chk(v, 1482184792)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load cp+0 as u8
+    c = call @chk(v, 88)
+    cnt = add cnt, c
+    !c
+    !v
+    atomic_store p+0, 50 as i64 release
+    v = atomic_load p+0 as i64 acquire
+    c = call @chk(v, 50)
+    cnt = add cnt, c
+    !c
+    !v
+    v = atomic_rmw_add p+0, 1 as i64 acq_rel
+    c = call @chk(v, 50)
+    cnt = add cnt, c
+    !c
+    !v
+    old, okv = cmpxchg p+0, 51, 52 as i64 acq_rel acquire
+    c = call @chk(old, 51)
+    cnt = add cnt, c
+    !c
+    !old
+    c = call @chk(okv, 1)
+    cnt = add cnt, c
+    !c
+    !okv
+    v = atomic_load p+0 as i64 relaxed
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    atomic_store p+128, 60 as i64 release
+    v = atomic_load p+128 as i64 acquire
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    v = atomic_rmw_add p+128, 1 as i64 acq_rel
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    memset a, 65, 16
+    v = load a+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load a+15 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    memcpy b, a, 16
+    v = load b+8 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    d = ptr_add p, 56
+    memset d, 66, 16
+    v = load p+64 as u8
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+71 as u8
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as i64
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    !d
+    !cp
+    !b
+    !a
+    !q
+    !p
+    ok = eq cnt, 31
+    !cnt
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   let shadow_c =
     emit_src
       (prelude
@@ -98861,6 +99075,10 @@ L_E:
      && contains libc_malloc_c "sa_cx_libc_free"
      && not (contains libc_malloc_c "SA_CORE_LINK void *malloc")
      && not (contains libc_malloc_c "SA_WEAK void *malloc"));
+  check "emit_c mem fastpath memo inline"
+    (contains shadow_c "sa_cx_load_fast"
+     && contains shadow_c "sa_cx_store_fast"
+     && contains shadow_c "sa_reg_memo_const");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
