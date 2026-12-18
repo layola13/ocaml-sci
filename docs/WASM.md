@@ -502,3 +502,17 @@ for e in hello fib vtable loop_mem host_text try_release argv_fs release_provena
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
 done
 ```
+单元 53 完整度续：sa_yaml 族 31 名全清。解析+
+读面（parse/parse_at/count_documents/free/
+last_error/kind/get_*/array/table 读）+ 写面
+（new/set_*/array_push_*/remove/stringify/
+to_json）入 pure 宿主（PURE_NAME 扩 sa_yaml_），
+配置级 YAML 1.2 子集镜像 interp：block/flow、
+plain/单/双引号、literal/folded 块标量、多
+文档、锚点/别名深拷贝、merge key；tag/复杂
+键/tab 缩进/重复键硬错误带行列；负 path_len
+回 1、parse_at 负索引回 0 且 err 清、set 保序
+替换、stringify plain 安全判定与 float 平记法、
+to_json 非有限回 1。yaml 319 + yaml_write 107
+检查双路 ok。缺口 386→355，普查 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT53.md。
