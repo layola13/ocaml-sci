@@ -1,0 +1,14 @@
+// assert_eq failure shape (unit 65b): prints "before", then
+// unequal assert with code 109 -> stderr "PANIC: code=109
+// assert_eq", exit 128+(109&0x7f)=237. Compared dual-path
+// outside the program (stdout/stderr/exit code).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_assert_eq_i64(actual: i64, expected: i64, code: i32) -> void
+@const BEFORE = utf8:"before\n"
+@const AFTER = utf8:"after\n"
+@main() -> i32:
+L_ENTRY:
+    call @sa_print_bytes(&BEFORE, 7)
+    call @sa_assert_eq_i64(1, 2, 109)
+    call @sa_print_bytes(&AFTER, 6)
+    return 0

@@ -130,6 +130,21 @@ const envTarget = {
     // sentinel so stdout flushes before the process exit code is set
     sys_exit(code) { throw { __wasm_exit: Number(code) }; },
     sa_sys_exit(code) { throw { __wasm_exit: Number(code) }; },
+    // assert_eq family (unit 65b; interp Panic_exn(code,
+    // "assert_eq")): equal -> void; unequal -> stderr
+    // "PANIC: code=%d assert_eq" + exit 128+(code&0x7f),
+    // mirroring bin/main.ml Panic_exn handling. _at file/line/
+    // col args ignored, as in interp. code truncated to OCaml
+    // int (63-bit) for both print and exit computation.
+    sa_assert_eq_i64(actual, expected, code) {
+      if (BigInt(actual) === BigInt(expected)) return;
+      const c = BigInt.asIntN(63, BigInt(code));
+      FS().writeSync(2, `PANIC: code=${c} assert_eq\n`);
+      throw { __wasm_exit: 128 + Number(c & 0x7fn) };
+    },
+    sa_assert_eq_i64_at(actual, expected, code) {
+      return envTarget.sa_assert_eq_i64(actual, expected, code);
+    },
     sys_print(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
     sa_std_println(ptr, len) {
       process.stdout.write(memBytes(ptr, len));
