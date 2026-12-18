@@ -816,10 +816,11 @@ type my_result = {
    (no prefix = integer 0); unary + is identity;
    integer division truncates, % takes the dividend
    sign, division/modulo by zero is NULL, integer
-   overflow (+ - *, unary -) yields real.  Aggregate/
+   overflow (+ - *, unary -) yields real.     Aggregate/
    GROUP BY/HAVING with expression items, JOIN ON,
    INSERT VALUES and ORDER BY ordinal expressions
-   are SQLITE_ERROR, as are CASE, CAST and ||.
+   are SQLITE_ERROR, as are CAST and || (CASE is
+   unit 77).
    Unit 76 adds scalar functions as expression nodes:
    abs/coalesce/length/typeof/upper/lower/round
    (case-insensitive; abs/length/typeof/upper/lower
@@ -860,6 +861,72 @@ type my_result = {
    |x|*10^n >= 2^52 and Inf pass through
    unchanged), so last-ulp results may still
    differ from SQLite's wider scaling.
+   Unit 77 adds CASE expressions: CASE [base]
+   WHEN ... THEN val [WHEN ...] [ELSE val] END as an
+   expression node.  The simple form compares base to
+   each WHEN value with ordinary equality (NULL/NaN
+   never hits, int/real numerically, text/blob in
+   class); the searched form takes one condition per
+   WHEN: an expression's truthiness (numeric-prefix
+   conversion, non-zero is true, NULL/NaN false), a
+   comparison expr op expr, IS [NOT] NULL, IS [NOT]
+   expr, [NOT] BETWEEN expr AND expr, [NOT] IN (at
+   most 8 values, empty allowed, no subquery), or
+   [NOT] LIKE/GLOB value (ESCAPE 'c' for LIKE), the
+   WHERE condition set with expression sides (LIKE/
+   GLOB participation as WHERE: text/blob only).
+   No AND/OR/NOT compound WHEN condition and no
+   parenthesised condition (documented deviations;
+   nest CASE or use several WHENs).  Evaluation is
+   short-circuit: base once, WHENs in order, only
+   the taken THEN (or ELSE) evaluates; no ELSE gives
+   NULL and branch types are kept as-is.  ? binds in
+   written order including untaken branches.  Node
+   counting: the CASE node, each WHEN, each searched
+   condition, each IN item and each IN/LIKE/GLOB
+   value count one node plus subtrees, under the
+   32-node expression / 512-node pool bounds (so at
+   most 10 minimal simple WHENs or 7 minimal searched
+   WHENs); CASE nesting counts one depth level like
+   a function call.  A literal LIKE pattern with a
+   dangling escape or a literal GLOB pattern with a
+   bad class errors at parse; a ? pattern that is
+   dangling/bad makes the condition false instead
+   (documented deviation from WHERE/SQLite, so the
+   short-circuit has no error channel).  CASE/WHEN/
+   THEN/ELSE/END are reserved in expression position.
+   Unit 78 adds string functions substr (2-3 arguments),
+   instr (2), trim/ltrim/rtrim (1-2) and replace (3) as
+   expression nodes with the unit-76 composition surface.
+   Any nullish argument gives NULL.  Text views: text/blob
+   bytes as-is, numbers via the unit-76 text conversion.
+   substr keeps blob-ness (a blob source slices by bytes
+   and yields blob; any other source slices by Unicode
+   character units and yields text); instr returns the
+   1-based character index (byte index when both sides are
+   blob; empty needle is 1, absent is 0); trim/ltrim/rtrim
+   strip character units in the second argument's set
+   (default a single space; empty set strips nothing) and
+   always yield text; replace substitutes every
+   non-overlapping byte occurrence (empty pattern leaves
+   the source unchanged) and always yields text.  A
+   character unit starts at each byte that is not a UTF-8
+   continuation byte (the unit-76 length counting), so
+   invalid sequences slice by that rule, which may differ
+   from SQLite on invalid UTF-8.  substr start/length take
+   numeric conversion, saturate to int64 and truncate to
+   32 bits, as SQLite's sqlite3_value_int (so a huge start
+   wraps); start 0 or negative counts as in SQLite (the
+   taken interval is [i, i+len), or [i+len, i) for a
+   negative length, where i is start-1, n+start, or -1 for
+   start 0; a missing length is 1000000000, as
+   SQLite, so an extremely negative start yields
+   empty).  A result over the 31-byte cell bound (only
+   replace can grow) truncates to 31 bytes, possibly
+   splitting a character: documented deviation from
+   SQLite, which has no such bound.  NUL bytes are
+   ordinary bytes here, where SQLite's replace truncates
+   its text views at NUL: documented deviation.
    No persistence in this slice. *)
 type sqlite_cell =
   | Sq_null
@@ -916,7 +983,12 @@ type sqlite_colref = string option * string
    ? parameter, unary minus (unary plus is identity at
    parse), binary + - * / %.  Unit 76: scalar function
    call, id 0 abs, 1 coalesce, 2 length, 3 typeof,
-   4 upper, 5 lower, 6 round, with 1-8 arguments. *)
+   4 upper, 5 lower, 6 round, 7 substr, 8 instr,
+   9 trim, 10 ltrim, 11 rtrim, 12 replace, with
+   1-8 arguments.
+   Unit 77: CASE [base] WHEN ... THEN ... [ELSE ...]
+   END; a WHEN is a value (simple form) or one
+   condition (searched form), each with its THEN. *)
 type sqlite_expr =
   | Sq_expr_lit of sqlite_cell
   | Sq_expr_param of int
@@ -924,6 +996,27 @@ type sqlite_expr =
   | Sq_expr_neg of sqlite_expr
   | Sq_expr_bin of char * sqlite_expr * sqlite_expr
   | Sq_expr_func of int * sqlite_expr list
+  (* unit 79: CAST, affinity id 0 INTEGER, 1 TEXT,
+     2 BLOB, 3 REAL, 4 NUMERIC; || is Sq_expr_bin '|' *)
+  | Sq_expr_cast of int * sqlite_expr
+  | Sq_expr_case of sqlite_expr option
+                    * (sqlite_case_when * sqlite_expr) list
+                    * sqlite_expr option
+
+and sqlite_case_when =
+  | Sq_when_val of sqlite_expr
+  | Sq_when_pred of sqlite_pred
+
+and sqlite_pred =
+  | Sq_pred_truthy of sqlite_expr
+  | Sq_pred_cmp of sqlite_expr * sqlite_op * sqlite_expr
+  | Sq_pred_is of sqlite_expr * bool * sqlite_expr option
+  | Sq_pred_between of sqlite_expr * bool
+                       * sqlite_expr * sqlite_expr
+  | Sq_pred_in of sqlite_expr * bool * sqlite_value list
+  | Sq_pred_like of sqlite_expr * bool * sqlite_value
+                    * char option
+  | Sq_pred_glob of sqlite_expr * bool * sqlite_value
 
 type sqlite_cond =
   | Sq_cond_expr of sqlite_expr * sqlite_op * sqlite_expr
@@ -1068,6 +1161,33 @@ let rec sq_expr_cols = function
   | Sq_expr_bin (_, a, b) -> sq_expr_cols a @ sq_expr_cols b
   | Sq_expr_func (_, args) ->
       List.concat_map sq_expr_cols args
+  | Sq_expr_cast (_, e) -> sq_expr_cols e
+  | Sq_expr_case (base, whens, els) ->
+      (match base with
+       | Some e -> sq_expr_cols e
+       | None -> [])
+      @ List.concat_map
+          (fun (w, t) ->
+             (match w with
+              | Sq_when_val e -> sq_expr_cols e
+              | Sq_when_pred p -> sq_pred_cols p)
+             @ sq_expr_cols t)
+          whens
+      @ (match els with
+         | Some e -> sq_expr_cols e
+         | None -> [])
+
+and sq_pred_cols = function
+  | Sq_pred_truthy e -> sq_expr_cols e
+  | Sq_pred_cmp (a, _, b) -> sq_expr_cols a @ sq_expr_cols b
+  | Sq_pred_is (a, _, b) ->
+      sq_expr_cols a
+      @ (match b with Some e -> sq_expr_cols e | None -> [])
+  | Sq_pred_between (a, _, lo, hi) ->
+      sq_expr_cols a @ sq_expr_cols lo @ sq_expr_cols hi
+  | Sq_pred_in (a, _, _) -> sq_expr_cols a
+  | Sq_pred_like (a, _, _, _) -> sq_expr_cols a
+  | Sq_pred_glob (a, _, _) -> sq_expr_cols a
 
 let sq_cond_cols = function
   | Sq_cond_expr (a, _, b) -> sq_expr_cols a @ sq_expr_cols b
@@ -1253,9 +1373,25 @@ let sq_parse (sql : string) : sqlite_parsed =
              || sql.[!pos] = '%') then begin
         let op = sql.[!pos] in
         incr pos;
-        let r = expr_unary depth in
+        let r = expr_concat depth in
         expr_node ();
         loop (Sq_expr_bin (op, l, r))
+      end else l
+    in
+    loop (expr_concat depth)
+  (* Unit 79: || binds tighter than * / % (and so than
+     + -), looser than unary, left associative, as
+     SQLite; a single | is an error. *)
+  and expr_concat depth =
+    let rec loop l =
+      skip ();
+      if !pos < n && sql.[!pos] = '|' then begin
+        if !pos + 1 >= n || sql.[!pos + 1] <> '|' then
+          err ();
+        pos := !pos + 2;
+        let r = expr_unary depth in
+        expr_node ();
+        loop (Sq_expr_bin ('|', l, r))
       end else l
     in
     loop (expr_unary depth)
@@ -1297,14 +1433,19 @@ let sq_parse (sql : string) : sqlite_parsed =
     end else if is_ident_start c then begin
       let w = name () in
       let uw = sq_upper w in
-      if uw = "NULL" then begin expr_node (); Sq_expr_lit Sq_null end
+      if uw = "CASE" then expr_case depth
+      else if uw = "WHEN" || uw = "THEN" || uw = "ELSE"
+              || uw = "END" then err ()
+      else if uw = "NULL" then begin expr_node (); Sq_expr_lit Sq_null end
       else if uw = "TRUE" then begin
         expr_node (); Sq_expr_lit (Sq_int 1L)
       end else if uw = "FALSE" then begin
         expr_node (); Sq_expr_lit (Sq_int 0L)
       end else begin
         skip ();
-        if !pos < n && sql.[!pos] = '(' then begin
+        if uw = "CAST" && !pos < n && sql.[!pos] = '('
+        then expr_cast depth
+        else if !pos < n && sql.[!pos] = '(' then begin
           (* unit 76 scalar function call; an unknown
              name (the aggregate names included) is an
              error in expression position *)
@@ -1317,6 +1458,12 @@ let sq_parse (sql : string) : sqlite_parsed =
             | "UPPER" -> 4
             | "LOWER" -> 5
             | "ROUND" -> 6
+            | "SUBSTR" -> 7
+            | "INSTR" -> 8
+            | "TRIM" -> 9
+            | "LTRIM" -> 10
+            | "RTRIM" -> 11
+            | "REPLACE" -> 12
             | _ -> err ()
           in
           incr pos;
@@ -1336,6 +1483,10 @@ let sq_parse (sql : string) : sqlite_parsed =
           (match fid, List.length args with
            | (0 | 2 | 3 | 4 | 5), 1 -> ()
            | 6, (1 | 2) -> ()
+           | 7, (2 | 3) -> ()
+           | 8, 2 -> ()
+           | (9 | 10 | 11), (1 | 2) -> ()
+           | 12, 3 -> ()
            | 1, k when k >= 2 -> ()
            | _ -> err ());
           expr_node ();
@@ -1352,6 +1503,180 @@ let sq_parse (sql : string) : sqlite_parsed =
         end
       end
     end else err ()
+  (* Unit 77 CASE: the CASE node, each WHEN node, each
+     searched-condition node, each IN item and each
+     IN/LIKE/GLOB value count one node plus subtrees;
+     the interior is one depth level deeper, as a
+     function call.  Subexpressions use expr_add so the
+     enclosing expr () judges the whole CASE against
+     the 32-node bound. *)
+  and expr_case depth =
+    if depth + 1 > 16 then err ();
+    expr_node ();
+    let d = depth + 1 in
+    let base =
+      if accept_kw "WHEN" then None
+      else begin
+        let b = expr_add d in
+        expect_kw "WHEN";
+        Some b
+      end
+    in
+    let rec whens acc =
+      expr_node ();
+      let w =
+        match base with
+        | Some _ -> Sq_when_val (expr_add d)
+        | None -> Sq_when_pred (expr_pred d)
+      in
+      expect_kw "THEN";
+      let t = expr_add d in
+      let acc = (w, t) :: acc in
+      if accept_kw "WHEN" then whens acc else List.rev acc
+    in
+    let ws = whens [] in
+    let els =
+      if accept_kw "ELSE" then Some (expr_add d) else None
+    in
+    expect_kw "END";
+    Sq_expr_case (base, ws, els)
+  (* Unit 79 CAST(expr AS type): '(' already peeked.
+     Type name is up to four words (each <= 15 bytes,
+     as name ()) with an optional (n) or (n,m) length
+     (signed, at most ten digits each), or empty.
+     Affinity by SQLite substring rules over the joined
+     upper-case name; empty/unknown is NUMERIC. *)
+  and expr_cast depth =
+    if depth + 1 > 16 then err ();
+    expr_node ();
+    expect_char '(';
+    let e = expr_add (depth + 1) in
+    expect_kw "AS";
+    let rec words acc =
+      skip ();
+      if !pos < n && is_ident_start sql.[!pos] then begin
+        if List.length acc >= 4 then err ();
+        words (name () :: acc)
+      end else List.rev acc
+    in
+    let ws = words [] in
+    if accept_char '(' then begin
+      let num () =
+        skip ();
+        if !pos < n && (sql.[!pos] = '+' || sql.[!pos] = '-')
+        then incr pos;
+        let start = !pos in
+        while !pos < n && sql.[!pos] >= '0'
+              && sql.[!pos] <= '9' do incr pos done;
+        let len = !pos - start in
+        if len = 0 || len > 10 then err ()
+      in
+      num ();
+      if accept_char ',' then num ();
+      expect_char ')'
+    end;
+    expect_char ')';
+    let joined = sq_upper (String.concat "" ws) in
+    let contains sub =
+      let m = String.length joined
+      and k = String.length sub in
+      let rec go i =
+        i + k <= m
+        && (String.sub joined i k = sub || go (i + 1))
+      in
+      go 0
+    in
+    let aff =
+      if contains "INT" then 0
+      else if contains "CHAR" || contains "CLOB"
+              || contains "TEXT" then 1
+      else if contains "BLOB" then 2
+      else if contains "REAL" || contains "FLOA"
+              || contains "DOUB" then 3
+      else 4
+    in
+    Sq_expr_cast (aff, e)
+  and expr_pred depth =
+    expr_node ();
+    let lhs = expr_add depth in
+    if accept_kw "IS" then begin
+      let neg = accept_kw "NOT" in
+      if accept_kw "NULL" then Sq_pred_is (lhs, neg, None)
+      else Sq_pred_is (lhs, neg, Some (expr_add depth))
+    end else begin
+      let form =
+        if accept_kw "NOT" then begin
+          if accept_kw "BETWEEN" then Some (true, 0)
+          else if accept_kw "IN" then Some (true, 1)
+          else if accept_kw "LIKE" then Some (true, 2)
+          else begin expect_kw "GLOB"; Some (true, 3) end
+        end else if accept_kw "BETWEEN" then Some (false, 0)
+        else if accept_kw "IN" then Some (false, 1)
+        else if accept_kw "LIKE" then Some (false, 2)
+        else if accept_kw "GLOB" then Some (false, 3)
+        else None
+      in
+      match form with
+      | Some (neg, 0) ->
+          let lo = expr_add depth in
+          expect_kw "AND";
+          let hi = expr_add depth in
+          Sq_pred_between (lhs, neg, lo, hi)
+      | Some (neg, 1) ->
+          expect_char '(';
+          if accept_char ')' then Sq_pred_in (lhs, neg, [])
+          else begin
+            let rec go acc =
+              if List.length acc >= 8 then err ();
+              expr_node ();
+              let acc = value () :: acc in
+              if accept_char ',' then go acc
+              else begin expect_char ')'; List.rev acc end
+            in
+            Sq_pred_in (lhs, neg, go [])
+          end
+      | Some (neg, 2) ->
+          expr_node ();
+          let pat = value () in
+          let esc =
+            if accept_kw "ESCAPE" then begin
+              match value () with
+              | Sq_lit (Sq_text t) when String.length t = 1 ->
+                  Some t.[0]
+              | _ -> err ()
+            end else None
+          in
+          (match pat, esc with
+           | Sq_lit (Sq_text t), Some e
+           | Sq_lit (Sq_blob t), Some e ->
+               let rec dangling i =
+                 i < String.length t
+                 && if t.[i] = e then
+                      i + 1 >= String.length t
+                      || dangling (i + 2)
+                    else dangling (i + 1)
+               in
+               if dangling 0 then err ()
+           | _ -> ());
+          Sq_pred_like (lhs, neg, pat, esc)
+      | Some (neg, _) ->
+          expr_node ();
+          let pat = value () in
+          (match pat with
+           | Sq_lit (Sq_text t) | Sq_lit (Sq_blob t) ->
+               sq_glob_validate t
+           | _ -> ());
+          Sq_pred_glob (lhs, neg, pat)
+      | None ->
+          skip ();
+          if !pos < n
+             && (sql.[!pos] = '=' || sql.[!pos] = '!'
+                 || sql.[!pos] = '<' || sql.[!pos] = '>') then begin
+            let op = where_op () in
+            let rhs = expr_add depth in
+            Sq_pred_cmp (lhs, op, rhs)
+          end else Sq_pred_truthy lhs
+    end
   in
   let expr () =
     let start = !expr_pool in
@@ -2447,6 +2772,161 @@ let sq_pow10 =
      1e18; 1e19; 1e20; 1e21; 1e22; 1e23; 1e24; 1e25;
      1e26; 1e27; 1e28; 1e29; 1e30 |]
 
+(* Unit 78 string functions.  A character unit starts at
+   each byte that is not a UTF-8 continuation byte (the
+   length counting of unit 76); leading continuation
+   bytes form one unit with any following continuations. *)
+let sq_char_units (s : string) : string list =
+  let m = String.length s in
+  let rec go i j acc =
+    if j >= m then
+      List.rev (if i < m then String.sub s i (m - i) :: acc
+                else acc)
+    else if j > i && Char.code s.[j] land 0xC0 <> 0x80 then
+      go j (j + 1) (String.sub s i (j - i) :: acc)
+    else go i (j + 1) acc
+  in
+  go 0 0 []
+
+let sq_trunc31 (s : string) : string =
+  if String.length s > 31 then String.sub s 0 31 else s
+
+(* substr index/length: numeric conversion, saturating
+   to int64 (Inf included), then truncation to 32 bits,
+   as SQLite's sqlite3_value_int.  Caller has checked
+   the cell is not nullish. *)
+let sq_cell_int32 (c : sqlite_cell) : int64 =
+  let n64 =
+    match sq_cell_numeric c with
+    | Sq_num_null -> 0L
+    | Sq_num_int i -> i
+    | Sq_num_real r ->
+        if r >= 9223372036854775808.0 then Int64.max_int
+        else if r <= -9223372036854775808.0 then
+          Int64.min_int
+        else Int64.of_float r
+  in
+  Int64.of_int32 (Int64.to_int32 n64)
+
+(* Unit 79 CAST conversion.  Affinity ids as in
+   Sq_expr_cast.  Text/blob integer-prefix scan shared
+   by INTEGER (saturating) and NUMERIC (pure-integer
+   form): returns (negative, digit string, pure) where
+   pure means no fraction/exponent part follows. *)
+let sq_int_prefix (t : string) =
+  let m = String.length t in
+  let i = ref 0 in
+  while !i < m
+        && (t.[!i] = ' ' || t.[!i] = '\t'
+            || t.[!i] = '\n' || t.[!i] = '\r')
+  do incr i done;
+  let neg =
+    if !i < m && (t.[!i] = '-' || t.[!i] = '+') then begin
+      let ng = t.[!i] = '-' in incr i; ng
+    end else false
+  in
+  let start = !i in
+  while !i < m && t.[!i] >= '0' && t.[!i] <= '9' do
+    incr i
+  done;
+  let digits = String.sub t start (!i - start) in
+  let pure =
+    if !i < m && t.[!i] = '.' then false
+    else if !i < m && (t.[!i] = 'e' || t.[!i] = 'E')
+    then begin
+      let j = ref (!i + 1) in
+      if !j < m && (t.[!j] = '-' || t.[!j] = '+')
+      then incr j;
+      not (!j < m && t.[!j] >= '0' && t.[!j] <= '9')
+    end else true
+  in
+  (neg, digits, pure)
+
+(* Saturating value of an integer-prefix digit string;
+   None when it overflows int64 (for NUMERIC). *)
+let sq_digits_value neg digits saturate =
+  let rec strip i =
+    if i < String.length digits && digits.[i] = '0'
+    then strip (i + 1) else i
+  in
+  let d =
+    let i = strip 0 in
+    String.sub digits i (String.length digits - i)
+  in
+  let limit =
+    if neg then "9223372036854775808"
+    else "9223372036854775807"
+  in
+  if d = "" then Some 0L
+  else if String.length d > 19
+          || (String.length d = 19 && d > limit) then
+    if saturate then
+      Some (if neg then Int64.min_int else Int64.max_int)
+    else None
+  else if neg && d = limit then Some Int64.min_int
+  else
+    let v = Int64.of_string d in
+    Some (if neg then Int64.neg v else v)
+
+let sq_cast_eval aff c =
+  if sq_cell_is_null c then Sq_null
+  else
+    match aff with
+    | 1 -> Sq_text (sq_trunc31 (sq_cell_text c))
+    | 2 -> Sq_blob (sq_trunc31 (sq_cell_text c))
+    | 0 ->
+        (match c with
+         | Sq_int _ -> c
+         | Sq_real r ->
+             if r >= 9223372036854775808.0 then
+               Sq_int Int64.max_int
+             else if r <= -9223372036854775808.0 then
+               Sq_int Int64.min_int
+             else Sq_int (Int64.of_float r)
+         | Sq_text t | Sq_blob t ->
+             let (neg, digits, _) = sq_int_prefix t in
+             (match sq_digits_value neg digits true with
+              | Some v -> Sq_int v
+              | None -> Sq_int 0L)
+         | Sq_null -> Sq_null)
+    | 3 ->
+        (match c with
+         | Sq_real _ -> c
+         | Sq_int i -> Sq_real (Int64.to_float i)
+         | Sq_text t | Sq_blob t ->
+             (match sq_text_numeric t with
+              | Sq_num_real r -> Sq_real r
+              | Sq_num_int i ->
+                  if i = 0L then
+                    let (neg, _, _) = sq_int_prefix t in
+                    Sq_real (if neg then -0.0 else 0.0)
+                  else Sq_real (Int64.to_float i)
+              | Sq_num_null -> Sq_null)
+         | Sq_null -> Sq_null)
+    | _ ->
+        (match c with
+         | Sq_int _ | Sq_real _ -> c
+         | Sq_text t | Sq_blob t ->
+             let (neg, digits, pure) = sq_int_prefix t in
+             let pure_int =
+               if pure && digits <> "" then
+                 sq_digits_value neg digits false
+               else None
+             in
+             (match pure_int with
+              | Some v -> Sq_int v
+              | None ->
+                  (match sq_text_numeric t with
+                   | Sq_num_int i -> Sq_int i
+                   | Sq_num_real r ->
+                       if r = Float.floor r
+                          && abs_float r
+                             < 2251799813685248.0
+                       then Sq_int (Int64.of_float r)
+                       else Sq_real r
+                   | Sq_num_null -> Sq_null))
+         | Sq_null -> Sq_null)
+
 let rec sq_expr_eval binds cell_of = function
   | Sq_expr_lit c -> c
   | Sq_expr_param i ->
@@ -2461,11 +2941,111 @@ let rec sq_expr_eval binds cell_of = function
            if x = Int64.min_int then Sq_real (-. Int64.to_float x)
            else Sq_int (Int64.neg x)
        | Sq_num_real x -> Sq_real (-. x))
+  | Sq_expr_bin ('|', a, b) ->
+      (* unit 79 concat: nullish propagates, text views
+         joined, result text truncated to the 31B cell *)
+      let ca = sq_expr_eval binds cell_of a in
+      let cb = sq_expr_eval binds cell_of b in
+      if sq_cell_is_null ca || sq_cell_is_null cb
+      then Sq_null
+      else
+        Sq_text
+          (sq_trunc31 (sq_cell_text ca ^ sq_cell_text cb))
   | Sq_expr_bin (op, a, b) ->
       sq_arith op (sq_expr_eval binds cell_of a)
         (sq_expr_eval binds cell_of b)
+  | Sq_expr_cast (aff, e) ->
+      sq_cast_eval aff (sq_expr_eval binds cell_of e)
   | Sq_expr_func (fid, args) ->
       sq_func_eval fid args binds cell_of
+  | Sq_expr_case (base, whens, els) ->
+      (* unit 77: base once, WHENs in order, only the
+         taken THEN (or ELSE) evaluates *)
+      let base_cell =
+        Option.map (sq_expr_eval binds cell_of) base
+      in
+      let rec go = function
+        | [] ->
+            (match els with
+             | Some e -> sq_expr_eval binds cell_of e
+             | None -> Sq_null)
+        | (w, t) :: rest ->
+            let hit =
+              match w, base_cell with
+              | Sq_when_val e, Some b ->
+                  sq_cell_cmp b (sq_expr_eval binds cell_of e)
+                  = Some 0
+              | Sq_when_pred p, None ->
+                  sq_pred_eval binds cell_of p
+              | _ -> false
+            in
+            if hit then sq_expr_eval binds cell_of t
+            else go rest
+      in
+      go whens
+
+and sq_pred_eval binds cell_of = function
+  | Sq_pred_truthy e ->
+      (match sq_cell_numeric (sq_expr_eval binds cell_of e) with
+       | Sq_num_null -> false
+       | Sq_num_int x -> x <> 0L
+       | Sq_num_real x -> x <> 0.0)
+  | Sq_pred_cmp (a, op, b) ->
+      (match
+         sq_cell_cmp (sq_expr_eval binds cell_of a)
+           (sq_expr_eval binds cell_of b)
+       with
+       | None -> false
+       | Some cmp -> sq_op_matches op cmp)
+  | Sq_pred_is (a, neg, b) ->
+      let cell = sq_expr_eval binds cell_of a in
+      (match b with
+       | None -> sq_cell_is_null cell <> neg
+       | Some e ->
+           let other = sq_expr_eval binds cell_of e in
+           let equal =
+             match sq_cell_is_null cell,
+                   sq_cell_is_null other with
+             | true, true -> true
+             | true, false | false, true -> false
+             | false, false ->
+                 sq_cell_cmp cell other = Some 0
+           in
+           equal <> neg)
+  | Sq_pred_between (a, neg, lo, hi) ->
+      let cell = sq_expr_eval binds cell_of a in
+      let ge =
+        Option.map (fun c -> c >= 0)
+          (sq_cell_cmp cell (sq_expr_eval binds cell_of lo))
+      in
+      let le =
+        Option.map (fun c -> c <= 0)
+          (sq_cell_cmp cell (sq_expr_eval binds cell_of hi))
+      in
+      (match ge, le with
+       | Some false, _ | _, Some false -> neg
+       | Some true, Some true -> not neg
+       | _ -> false)
+  | Sq_pred_in (a, neg, vals) ->
+      sq_in_matches (sq_expr_eval binds cell_of a) neg
+        (List.map (sq_resolve binds) vals)
+  | Sq_pred_like (a, neg, pat, esc) ->
+      (match sq_expr_eval binds cell_of a,
+             sq_resolve binds pat with
+       | (Sq_text t | Sq_blob t), (Sq_text p | Sq_blob p) ->
+           (* a ? pattern with a dangling escape makes
+              the condition false (unit 77 deviation;
+              literal patterns error at parse) *)
+           (try sq_like_matches t p esc <> neg
+            with Sq_error _ -> false)
+       | _ -> false)
+  | Sq_pred_glob (a, neg, pat) ->
+      (match sq_expr_eval binds cell_of a,
+             sq_resolve binds pat with
+       | (Sq_text t | Sq_blob t), (Sq_text p | Sq_blob p) ->
+           (try sq_glob_matches t p <> neg
+            with Sq_error _ -> false)
+       | _ -> false)
 
 and sq_func_eval fid args binds cell_of =
   let eval e = sq_expr_eval binds cell_of e in
@@ -2593,6 +3173,126 @@ and sq_func_eval fid args binds cell_of =
             Sq_real (if x < 0.0 then -. y else y)
           end
         end
+      end
+  | (7 | 8 | 9 | 10 | 11 | 12), _ ->
+      (* unit 78: evaluate left to right; any nullish
+         argument gives NULL *)
+      let cells = List.map eval args in
+      if List.exists sq_cell_is_null cells then Sq_null
+      else begin
+        let text_of = sq_cell_text in
+        match fid, cells with
+        | 7, src :: start :: rest ->
+            let is_blob =
+              match src with Sq_blob _ -> true | _ -> false
+            in
+            let units =
+              if is_blob then
+                List.init (String.length (text_of src))
+                  (fun i -> String.make 1 (text_of src).[i])
+              else sq_char_units (text_of src)
+            in
+            let n = Int64.of_int (List.length units) in
+            let st = sq_cell_int32 start in
+            let i =
+              if st > 0L then Int64.sub st 1L
+              else if st < 0L then Int64.add n st
+              else -1L
+            in
+            let lo, hi =
+              match rest with
+              | [] -> (i, Int64.add i 1000000000L)
+              | [ len ] ->
+                  let l = sq_cell_int32 len in
+                  if l >= 0L then (i, Int64.add i l)
+                  else (Int64.add i l, i)
+              | _ -> (0L, 0L)
+            in
+            let lo = max lo 0L and hi = min hi n in
+            let out =
+              if hi <= lo then ""
+              else
+                String.concat ""
+                  (List.filteri
+                     (fun k _ ->
+                        Int64.of_int k >= lo
+                        && Int64.of_int k < hi)
+                     units)
+            in
+            if is_blob then Sq_blob (sq_trunc31 out)
+            else Sq_text (sq_trunc31 out)
+        | 8, [ hay; needle ] ->
+            let both_blob =
+              match hay, needle with
+              | Sq_blob _, Sq_blob _ -> true
+              | _ -> false
+            in
+            let units_of c =
+              if both_blob then
+                List.init (String.length (text_of c))
+                  (fun i -> String.make 1 (text_of c).[i])
+              else sq_char_units (text_of c)
+            in
+            let hu = units_of hay and nu = units_of needle in
+            let hn = List.length hu and nn = List.length nu in
+            let rec starts_at k j =
+              j >= nn
+              || (List.nth hu (k + j) = List.nth nu j
+                  && starts_at k (j + 1))
+            in
+            let rec search k =
+              if nn = 0 then 1
+              else if k + nn > hn then 0
+              else if starts_at k 0 then k + 1
+              else search (k + 1)
+            in
+            Sq_int (Int64.of_int (search 0))
+        | (9 | 10 | 11), src :: rest ->
+            let charset =
+              match rest with
+              | [] -> [ " " ]
+              | [ c ] -> sq_char_units (text_of c)
+              | _ -> []
+            in
+            let units = sq_char_units (text_of src) in
+            let rec strip_l = function
+              | u :: tl when List.mem u charset ->
+                  strip_l tl
+              | l -> l
+            in
+            let units =
+              if fid = 11 then units else strip_l units
+            in
+            let units =
+              if fid = 10 then units
+              else List.rev (strip_l (List.rev units))
+            in
+            Sq_text
+              (sq_trunc31 (String.concat "" units))
+        | 12, [ src; pat; repl ] ->
+            let s = text_of src
+            and p = text_of pat
+            and r = text_of repl in
+            if p = "" then Sq_text (sq_trunc31 s)
+            else begin
+              let m = String.length s
+              and k = String.length p in
+              let buf = Buffer.create 32 in
+              let rec go i =
+                if i >= m then ()
+                else if i + k <= m
+                        && String.sub s i k = p then begin
+                  Buffer.add_string buf r;
+                  go (i + k)
+                end else begin
+                  Buffer.add_char buf s.[i];
+                  go (i + 1)
+                end
+              in
+              go 0;
+              Sq_text (sq_trunc31 (Buffer.contents buf))
+            end
+        | _ -> Sq_null
       end
   | _ -> Sq_null
 

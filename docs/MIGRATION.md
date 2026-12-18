@@ -1323,9 +1323,10 @@ HAVING 仍只收单列/聚合形），JOIN ON 表达式、
 INSERT VALUES 表达式、ORDER BY 单独整数序数
 均报错 1。? 参数按书写序跨 SELECT 项、WHERE
 （含子查询）、ORDER BY、LIMIT/OFFSET 绑定，未
-绑定为 NULL 同既有。CASE、CAST、字符串拼接
+绑定为 NULL 同既有。CAST、字符串拼接
 ||、.5/5./指数/十六进制/blob literal 均界外
-报错 1（标量函数调用见单元 76）。路径面：exec/
+报错 1（标量函数调用见单元 76、CASE 见单元
+77）。路径面：exec/
 query_json/prepare+bind+step_json/sqlite3_prepare
 +step 同既有口径，坏形/未知列/歧义报错 1 且 out
 槽清零，prepare 只校验引用不求值。real 绝对值
@@ -1398,6 +1399,163 @@ ulp 仍可与 SQLite 更宽缩放差，明记偏离。
 ASM 函数节点 kind 4（arg roots[8] 于节点
 +16、nargs 于 +80、函数 id 于 +8），既有
 布局不动，
+sqlite CASE 表达式（单元 77，interp 与 ASM
+同语义，丑小鸭自定方向）：CASE [base] WHEN
+... THEN 值 [WHEN ...] [ELSE 值] END 为表达式
+节点，组合面同单元 75/76（SELECT 项无别名列名
+为原文子串、WHERE 比较两侧含子查询内层、
+ORDER BY 键、DISTINCT、JOIN 项/WHERE 限定与
+歧义同单元 68、UNION 两分支、INSERT..SELECT
+项列不带限定、UPDATE SET 按更新前行求值）；
+聚合/GROUP BY/HAVING 混用、聚合参数、IS/
+BETWEEN/IN/LIKE/GLOB 左侧、JOIN ON、INSERT
+VALUES、LIMIT 内 CASE 均报错 1 且 out 槽清零、
+不造行。简单形 base 只求值一次、与各 WHEN 值
+按既有等值比较（NULL/NaN 永不命中、int/real
+数值等值、text/blob 同类字节、异类不等）；
+搜索形每 WHEN 恰一个条件：表达式真值（数值
+前缀转换、非零为真、NULL/NaN 为假，同
+SQLite，如 '1x' 真、'x' 假）、比较 expr op
+expr（六算子）、IS [NOT] NULL、IS [NOT] 表达式、
+[NOT] BETWEEN 表达式 AND 表达式、[NOT] IN
+（至多 8 个 value、空表可、无子查询）、[NOT]
+LIKE/GLOB value（LIKE 可 ESCAPE 'c'）——即
+WHERE 条件同套而左右推广为表达式（LIKE/GLOB
+参与口径同 WHERE：仅 text/blob，数值左侧不
+命中，SQLite 会转换、明记既有偏离延续）。
+WHEN 内 AND/OR/NOT 复合条件与括号条件界外
+报错 1（SQLite 合法、明记偏离，改用多 WHEN
+或嵌套 CASE）。短路求值：WHEN 依序判定、只
+求值命中 THEN 或 ELSE，未走分支不求值（除零
+出 NULL 亦然）；无 ELSE 出 NULL，各分支异类
+原样返回不强制类型。? 按书写序绑定、未走
+分支参数仍占位计数、未绑定为 NULL。节点计
+数：CASE 节点、每 WHEN、每搜索条件、IN 每
+value、LIKE/GLOB pattern value 各计 1 加子树，
+仍受每表达式 32 节点、每语句节点池 512 约束
+（WHEN 无单独界，极小形简单形至多 10 个、
+搜索形至多 7 个，恰界可达）；CASE 嵌套计一
+层深度（同函数调用），与括号/一元/函数共用
+深度 16。字面 LIKE pattern 悬空 escape、字面
+GLOB pattern 坏字符类解析时报错 1；? pattern
+悬空/坏类使该条件为假（双侧一致、明记偏离
+WHERE/SQLite 的报错口径，因短路求值无错误
+通道）。CASE/WHEN/THEN/ELSE/END 在表达式
+位置为保留字（同名列不可用，明记偏离）。
+坏形（缺 END/THEN、WHEN 无条件、ELSE 后再
+WHEN、超界、未知列含未走分支、限定错误等）
+报错 1 槽清零；prepare 只校验形与引用，step
+同既有。ASM CASE/WHEN/pred/IN item 为节点
+kind 5/6/7/8 链式存于既有节点池（pred op
+复用 cond_apply 编码、20 为真值），既有布局
+不动，
+sqlite 字符串函数最小形（单元 78，interp 与 ASM
+同语义，丑小鸭自定方向）：substr（2–3 参）、
+instr（2 参）、trim/ltrim/rtrim（1–2 参）、
+replace（3 参）为表达式节点（函数名大小写不
+敏感、名与 '(' 间可空白，节点计数与深度同
+单元 76），组合面同单元 75/76：SELECT 项
+（无别名列名为原文子串）、WHERE 比较两侧
+（含子查询内层）、ORDER BY 键、DISTINCT、
+JOIN 项/WHERE（限定与歧义同单元 68）、UNION
+两分支、INSERT..SELECT 项（列不带限定）、
+UPDATE SET 值（按更新前行求值）、CASE 内
+嵌套；聚合/GROUP BY/HAVING 混用、聚合参数、
+IS/BETWEEN/IN/LIKE/GLOB 左侧、JOIN ON、
+INSERT VALUES、LIMIT 内字符串函数均报错 1
+且 out 槽清零、不造行。? 按书写序绑定、未
+绑定为 NULL；prepare 只校验形与引用，step
+同既有。任一参 nullish（NULL/NaN）出 NULL。
+文本视图：text/blob 字节原样，数值按单元
+76 数值 text 转换（real 15 位有效数字渲染，
+Inf 拼 'Inf'，末位可与 SQLite 差一位）。字符
+单位以非 UTF-8 续字节为起点（同单元 76
+length 计数，前导续字节自成一单位），无效
+UTF-8 按此规则切分、与 SQLite 可不同，明记
+偏离。substr：源为 blob 时按字节切、结果
+blob，其余按字符单位切、结果 text；起点与
+长度按数值前缀转换、饱和 int64 后截断 32
+位（同 SQLite sqlite3_value_int，如
+substr('abcdef',4294967297)='abcdef'、
+substr('abcdef',2147483648)=''，Inf 起点截
+为 -1）；起点 1 起、0 或负数同 SQLite，取
+区间 [i,i+len)、负长度取 [i+len,i)（i 为
+起点-1、负起点为 n+起点、起点 0 为 -1），
+缺省长度同 SQLite 取 1000000000（极端负起点
+因此出空串），越界部分丢弃。instr：
+两参皆 blob 时字节序、否则字符序（数值先
+文本视图），首个命中 1 起位置、空 needle
+为 1、无命中为 0，结果整数。trim/ltrim/
+rtrim：剥除两端/左端/右端属于第二参字符
+单位集合的单位（缺省仅空格、制表符不剥，
+空集合不剥，集合按字符单位比较如
+trim('©a©','é') 不变），结果恒 text（blob
+源亦然）。replace：非重叠字节替换全部
+命中、空查找串原样返回、结果恒 text；
+NUL 为普通字节（SQLite 的 replace 文本视图
+在 NUL 处截断，明记偏离）。结果长度界与格
+界衔接：text/blob 格至多 31B，超界结果
+（只有 replace 可增长）截断至 31B、可能
+切开字符（双侧一致、明记偏离，SQLite 无
+此界），嵌套时中间结果同样截断。坏形
+（参数个数错、substring 等未知函数、限定
+函数名）报错 1 槽清零。ASM 函数 id 7–12，
+求值于 .Lsq_strfunc（文本视图/字符单位偏移
+表/31B 截断），既有布局不动，
+sqlite 拼接 || 与 CAST 最小形（单元 79，interp 与 ASM
+同语义，丑小鸭自定方向）：|| 为二元表达式算子，
+优先级高于 * / %、低于一元（python sqlite3 实测：
+1+2||3=24、'a'||1+2=2、2*3||4=68、-1||2='-12'），
+左结合，链式 a||b||c 节点计数受每表达式 32 节点、
+深度 16、每语句节点池 512 约束。任一操作数
+NULL/NaN 出 NULL；两操作数取单元 78 文本视图
+（text/blob 字节原样、数值按单元 76 渲染，Inf 拼
+'Inf'，real 末位可与 SQLite 差一位），拼接结果恒
+text（blob||blob 亦 text，同 SQLite 实测），超 31B
+格界截断至 31B（双侧一致、明记偏离，嵌套中间
+结果同样截断）。CAST(expr AS type) 为表达式节点
+（名大小写不敏感、名与 '(' 间可空白，CAST 不跟
+'(' 时仍为普通列名（SQLite 中 select cast 需引号、
+明记偏离）；嵌套计一层深度、节点计数
+同函数）。类型名为至多 4 个词（每词至多 15B）、
+可跟 (n) 或 (n,m)（带符号整数、每数至多 10 位
+数字），可为空（CAST(x AS)）；亲和按 SQLite 子串
+规则对拼接后的类型名判定：含 INT 为 INTEGER，
+否则含 CHAR/CLOB/TEXT 为 TEXT，否则含 BLOB 为
+BLOB，否则含 REAL/FLOA/DOUB 为 REAL，否则
+（含空类型名与未知词如 FOO/BOOLEAN/DATETIME）
+为 NUMERIC（POINT 含 INT 故 INTEGER、CHARINT
+亦 INTEGER，均同实测）。转换：NULL/NaN 恒 NULL；
+TEXT/BLOB 取文本视图字节、结果恒 text/blob；
+INTEGER：整数原样、real 向零截断并饱和 int64
+（Inf 饱和）、text/blob 只解析整数前缀（跳前导
+空白、可选符号、数字，无数字为 0，如
+'123abc'=123、'12.9'=12、'1e3'=1）并饱和；
+REAL：整数转 real、real 原样、text/blob 解析实数
+前缀（无数字为 0.0、负号无数字为 -0.0，溢出
+Inf）；NUMERIC：整数/real 原样（123.0 仍 real），
+text/blob 纯整数前缀且不溢出出整数（任意
+int64），其余按实数前缀、结果为整数值且绝对值
+小于 2^51 时出整数（如 '123.0'=123、'1e2'=100、
+'1e16' 仍 real，同实测）、否则出 real，纯整数
+溢出出 real。组合面同单元 75/76/78：SELECT 项
+（无别名列名为原文子串）、WHERE 比较两侧（含
+子查询内层）、ORDER BY 键、DISTINCT、JOIN
+项/WHERE（限定与歧义同单元 68）、UNION 两
+分支、INSERT..SELECT 项（列不带限定）、UPDATE
+SET 值（按更新前行求值）、CASE/函数参数内嵌套；
+聚合/GROUP BY/HAVING 混用、聚合参数、IS/
+BETWEEN/IN/LIKE/GLOB 左侧、JOIN ON、INSERT
+VALUES、LIMIT 内 ||/CAST 均报错 1 且 out 槽清零、
+不造行。? 按书写序绑定、未绑定为 NULL；prepare
+只校验形与引用，step 同既有。坏形报错 1 槽清零：
+单竖线 |（SQLite 为位或、明记偏离）、|| 缺操作数、
+CAST 缺 AS/缺右括号/多参、类型名超 4 词或词超
+15B、长度括号坏形（非数字、超两数、词在长度后）、
+限定 CAST t.cast(...)。ASM || 为 bin 节点 op '|'、
+CAST 为节点 kind 9（+8 亲和 id、+16 子节点、
++24/+32 为 -1 复用既有 resolve 遍历），求值于
+.Lsq_concat/.Lsq_cast，既有布局不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
