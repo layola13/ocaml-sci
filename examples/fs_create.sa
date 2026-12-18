@@ -1,0 +1,118 @@
+// fs_create family (unit 68c): create_dir/create_dir_mode;
+// interp Unix.mkdir single level (0o777 or mode arg, umask
+// applies): existing -> 6, missing parent -> 3, file parent
+// -> 6, len<=0 empty path -> 3, null+len>0 -> 6. Tree
+// prebuilt externally: /tmp/wasm_fs_create_probe/{file.txt,sub/} rebuilt
+// before each backend run (umask 007 assumed for mode777).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_create_dir(path: ptr, len: u64) -> i32
+@extern sa_fs_create_dir_mode(path: ptr, len: u64, mode: i64) -> i32
+@extern sa_std_fs_exists(path: ptr, len: u64) -> i32
+@extern sa_fs_metadata(path: ptr, plen: u64) -> i64!
+@extern sa_fs_metadata_mode(h: u64) -> u64
+@extern sa_fs_metadata_is_directory(h: u64) -> u64
+@extern sa_fs_metadata_free(h: u64) -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const ROOT = utf8:"/tmp/wasm_fs_create_probe"
+@const NEW = utf8:"/tmp/wasm_fs_create_probe/newdir"
+@const FILE = utf8:"/tmp/wasm_fs_create_probe/file.txt"
+@const SUB = utf8:"/tmp/wasm_fs_create_probe/sub"
+@const INNER = utf8:"/tmp/wasm_fs_create_probe/sub/inner"
+@const MISSCHILD = utf8:"/tmp/wasm_fs_create_probe/missing/child"
+@const FILECHILD = utf8:"/tmp/wasm_fs_create_probe/file.txt/child"
+@const MODE700 = utf8:"/tmp/wasm_fs_create_probe/mode700"
+@const MODE0 = utf8:"/tmp/wasm_fs_create_probe/mode0"
+@const MODE777 = utf8:"/tmp/wasm_fs_create_probe/mode777"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    r = call @sa_fs_create_dir(&NEW, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&NEW, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_create_dir(&NEW, 32)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_create_dir(&FILE, 34)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_create_dir(&INNER, 35)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_create_dir(&MISSCHILD, 39)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_create_dir(&FILECHILD, 40)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_create_dir(&NEW, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_create_dir(&NEW, neg1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_create_dir(nullp, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_create_dir_mode(&MODE700, 33, 448)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&MODE700, 33)
+    h = ? md
+    mode = call @sa_fs_metadata_mode(h)
+    c = call @chk(mode, 448)
+    cnt = add cnt, c
+    isd = call @sa_fs_metadata_is_directory(h)
+    c = call @chk(isd, 1)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_create_dir_mode(&MODE0, 31, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&MODE0, 31)
+    h = ? md
+    mode = call @sa_fs_metadata_mode(h)
+    c = call @chk(mode, 0)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_create_dir_mode(&MODE777, 33, 511)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&MODE777, 33)
+    h = ? md
+    mode = call @sa_fs_metadata_mode(h)
+    c = call @chk(mode, 504)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_create_dir_mode(&MODE700, 33, 448)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    done = eq cnt, 21
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

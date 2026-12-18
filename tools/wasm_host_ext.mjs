@@ -1371,6 +1371,30 @@ export function makeExtEnv(H) {
             sa_fs_remove_path: wrap(rmTree),
           };
         })(),
+        // unit 68c: sa_fs_create family; interp Unix.mkdir
+        // (single level, mode 0o777 or arg, umask applies).
+        // Existing dir/file -> EEXIST 6, missing parent ->
+        // ENOENT 3, len <= 0 empty path -> 3, null ptr with
+        // len > 0 -> 6. Mode masked to 0o7777 as the kernel
+        // does (node rejects negative modes outright).
+        ...(() => {
+          const createDir = (ptr, len, mode) => {
+            try {
+              if (ptr === 0n && Number(BigInt.asIntN(63, BigInt(len))) > 0)
+                return 6n;
+              const p = Number(BigInt.asIntN(63, BigInt(len))) <= 0
+                ? "" : pathOf(ptr, len);
+              FS().mkdirSync(p, mode & 0o7777);
+              return 0n;
+            } catch (e) { return errCode(e); }
+          };
+          return {
+            sa_fs_create_dir: (ptr, len) => createDir(ptr, len, 0o777),
+            sa_fs_create_dir_mode: (ptr, len, mode) =>
+              createDir(ptr, len,
+                Number(BigInt.asIntN(63, BigInt(mode)))),
+          };
+        })(),
         // unit 64a: sa_pty_winsize family. sa_pty_winsize mirrors
         // interp dispatch: both outs validated before the handle
         // (null -> 1), outs not zeroed; the host has no pty table
