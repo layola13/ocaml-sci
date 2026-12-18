@@ -622,3 +622,27 @@ fs_watch 23 + std_fd 58 检查双路
 ok。缺口 240→228，普查 1942/1942，
 test_wasm 76/76。
 详见 RESULT-WASM-UNIT60.md。
+
+单元 61 完整度续：str_utf8 6 名 +
+string_index 5 名清。str_utf8 入
+pure 宿主：严格标量解码镜像
+interp utf8_scalar_at（未用
+TextDecoder，过长/代理/>U+10FFFF
+拒），lossy 宽镜像
+utf8_lossy_width（次字节违规仍耗
+满期望宽）；len<=0 读空（null
+亦然），invalid count 回 0、
+validate 回 1、char_at/range 回 3
+且 out 先清零、at_byte invalid
+回 1 越界回 3、lossy 越界回 1。
+string_index 入 pure 宿主：字节
+搜索镜像 str_index_of_impl（空
+needle 回 min(from,len)、负 from
+空 needle 回自身非空回 -1、fold
+仅 ASCII），rel/byte 相对 from 且
+from>hlen 先检，byte 取低 8 位，
+stat 恒 0。str_utf8 1257 +
+string_index 3095 检查双路 ok。
+缺口 228→217，普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT61.md。
