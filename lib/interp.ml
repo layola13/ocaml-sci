@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-74),
+(* Bounded in-memory sqlite engine (db segment units 5-75),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -746,7 +746,27 @@ type my_result = {
    and a table constraint before/among columns are
    SQLITE_ERROR at parse time (IF NOT EXISTS does not
    exempt bad shapes).
-   No persistence in this slice. *)
+   (semantics in interp.ml).  Unit 75 adds arithmetic
+   expression columns: SELECT items, WHERE comparison
+   sides, ORDER BY keys (or item aliases), UNION branch
+   items, INSERT .. SELECT items and UPDATE SET values
+   may be expressions over columns (qualified as in
+   unit 68), literals and ? parameters with binary
+   + - * / %, unary -/+, parentheses (unary binds
+   tightest, then * / %, then + -, left-associative;
+   at most 32 nodes per expression, nesting depth 16,
+   512 nodes per statement/branch).  An unaliased
+   expression item keys by its source text (<= 255
+   bytes).  NULL/NaN operands yield NULL; text/blob
+   operands take SQLite numeric-prefix conversion
+   (no prefix = integer 0); unary + is identity;
+   integer division truncates, % takes the dividend
+   sign, division/modulo by zero is NULL, integer
+   overflow (+ - *, unary -) yields real.  Aggregate/
+   GROUP BY/HAVING with expression items, JOIN ON,
+   INSERT VALUES and ORDER BY ordinal expressions
+   are SQLITE_ERROR, as are function calls, CASE,
+   CAST and ||.  No persistence in this slice. *)
 type sqlite_cell =
   | Sq_null
   | Sq_int of int64
@@ -798,7 +818,18 @@ type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
    and column name, both as written. *)
 type sqlite_colref = string option * string
 
+(* Arithmetic expression (unit 75): column, literal,
+   ? parameter, unary minus (unary plus is identity at
+   parse), binary + - * / %. *)
+type sqlite_expr =
+  | Sq_expr_lit of sqlite_cell
+  | Sq_expr_param of int
+  | Sq_expr_col of sqlite_colref
+  | Sq_expr_neg of sqlite_expr
+  | Sq_expr_bin of char * sqlite_expr * sqlite_expr
+
 type sqlite_cond =
+  | Sq_cond_expr of sqlite_expr * sqlite_op * sqlite_expr
   | Sq_cond_cmp of sqlite_colref * sqlite_op * sqlite_value
   | Sq_cond_null of sqlite_colref * bool
   | Sq_cond_is of sqlite_colref * bool * sqlite_value
@@ -834,7 +865,10 @@ and sqlite_where = sqlite_cond list * bool list * int
 (* ORDER BY: up to thirty-two (column, descending) keys in written
    order; [] is no ORDER BY.  LIMIT/OFFSET values are
    non-negative integer literals or ? parameters. *)
-type sqlite_order = (sqlite_colref * bool) list
+type sqlite_order_key =
+  | Sq_order_col of sqlite_colref
+  | Sq_order_expr of sqlite_expr
+type sqlite_order = (sqlite_order_key * bool) list
 type sqlite_limit = sqlite_value option
 
 (* SELECT item: plain column or aggregate, optional AS alias.
@@ -850,6 +884,9 @@ type sqlite_agg =
 type sqlite_item =
   | Sq_item_col of sqlite_colref * string option
   | Sq_item_agg of sqlite_agg * string option
+  (* unit 75: expression, source text (JSON key when
+     unaliased), alias *)
+  | Sq_item_expr of sqlite_expr * string * string option
 
 (* HAVING: 1 to 32 aggregate comparisons in written order
    with the connectors between them (bool true = OR;
@@ -870,7 +907,7 @@ type sqlite_parsed =
                  * bool list * (string list * int) list * int
   | Sq_insert of string * string list option * sqlite_value list list
   | Sq_insert_select of string * string list option * string
-                        * string list option * sqlite_where
+                        * sqlite_item list option * sqlite_where
   (* join: (second table, LEFT flag, ON left ref, ON right ref) *)
   | Sq_select of bool * string
                  * (string * bool * sqlite_colref
@@ -884,7 +921,7 @@ type sqlite_parsed =
      compound ORDER BY / LIMIT / OFFSET *)
   | Sq_union of bool * sqlite_parsed * sqlite_parsed
                 * sqlite_order * sqlite_limit * sqlite_limit
-  | Sq_update of string * (string * sqlite_value) list * sqlite_where
+  | Sq_update of string * (string * sqlite_expr) list * sqlite_where
   | Sq_delete of string * sqlite_where
   | Sq_drop of bool * string
   (* unit 72: 0 BEGIN, 1 COMMIT/END, 2 ROLLBACK *)
@@ -926,6 +963,23 @@ let sq_glob_validate pat =
       end else scan (j + 1)
   in
   scan 0
+
+let rec sq_expr_cols = function
+  | Sq_expr_lit _ | Sq_expr_param _ -> []
+  | Sq_expr_col r -> [ r ]
+  | Sq_expr_neg e -> sq_expr_cols e
+  | Sq_expr_bin (_, a, b) -> sq_expr_cols a @ sq_expr_cols b
+
+let sq_cond_cols = function
+  | Sq_cond_expr (a, _, b) -> sq_expr_cols a @ sq_expr_cols b
+  | Sq_cond_cmp (c, _, _) -> [ c ]
+  | Sq_cond_null (c, _) -> [ c ]
+  | Sq_cond_is (c, _, _) -> [ c ]
+  | Sq_cond_between (c, _, _, _) -> [ c ]
+  | Sq_cond_in (c, _, _) -> [ c ]
+  | Sq_cond_in_sub (c, _, _) -> [ c ]
+  | Sq_cond_like (c, _, _, _) -> [ c ]
+  | Sq_cond_glob (c, _, _) -> [ c ]
 
 let sq_parse (sql : string) : sqlite_parsed =
   let n = String.length sql in
@@ -1048,10 +1102,139 @@ let sq_parse (sql : string) : sqlite_parsed =
     | '>', _ -> incr pos; Sq_gt
     | _ -> err ()
   in
+  (* Unit 75 arithmetic expressions.  Node pool bound
+     512 per statement (reset for the UNION right
+     branch, as ASM resets its pool there), 32 nodes
+     per expression, parenthesis/unary nesting 16. *)
+  let expr_pool = ref 0 in
+  let expr_node () =
+    incr expr_pool;
+    if !expr_pool > 512 then err ()
+  in
+  let expr_number_check () =
+    (* at a digit: integer magnitude <= int64 max and
+       at most 15 fraction digits, so ASM (which wraps
+       on overflow) and interp agree; does not consume *)
+    let i = ref !pos in
+    let mag = ref 0L in
+    while !i < n && sql.[!i] >= '0' && sql.[!i] <= '9' do
+      let d = Int64.of_int (Char.code sql.[!i] - 48) in
+      if !mag > Int64.div (Int64.sub Int64.max_int d) 10L
+      then err ();
+      mag := Int64.add (Int64.mul !mag 10L) d;
+      incr i
+    done;
+    if !i + 1 < n && sql.[!i] = '.'
+       && sql.[!i + 1] >= '0' && sql.[!i + 1] <= '9' then begin
+      i := !i + 2;
+      let frac = ref 1 in
+      while !i < n && sql.[!i] >= '0' && sql.[!i] <= '9' do
+        incr frac; incr i
+      done;
+      if !frac > 15 then err ()
+    end
+  in
+  let rec expr_add depth =
+    let rec loop l =
+      skip ();
+      if !pos < n && (sql.[!pos] = '+' || sql.[!pos] = '-') then begin
+        let op = sql.[!pos] in
+        incr pos;
+        let r = expr_mul depth in
+        expr_node ();
+        loop (Sq_expr_bin (op, l, r))
+      end else l
+    in
+    loop (expr_mul depth)
+  and expr_mul depth =
+    let rec loop l =
+      skip ();
+      if !pos < n
+         && (sql.[!pos] = '*' || sql.[!pos] = '/'
+             || sql.[!pos] = '%') then begin
+        let op = sql.[!pos] in
+        incr pos;
+        let r = expr_unary depth in
+        expr_node ();
+        loop (Sq_expr_bin (op, l, r))
+      end else l
+    in
+    loop (expr_unary depth)
+  and expr_unary depth =
+    if depth > 16 then err ();
+    skip ();
+    if !pos < n && sql.[!pos] = '-' then begin
+      incr pos;
+      let e = expr_unary (depth + 1) in
+      expr_node ();
+      Sq_expr_neg e
+    end else if !pos < n && sql.[!pos] = '+' then begin
+      incr pos;
+      expr_unary (depth + 1)
+    end else expr_primary depth
+  and expr_primary depth =
+    skip ();
+    if !pos >= n then err ();
+    let c = sql.[!pos] in
+    if c = '(' then begin
+      incr pos;
+      let e = expr_add (depth + 1) in
+      expect_char ')';
+      e
+    end else if c = '?' then begin
+      incr pos; incr params; expr_node ();
+      Sq_expr_param !params
+    end else if c = '\'' then begin
+      expr_node ();
+      (match value () with
+       | Sq_lit cell -> Sq_expr_lit cell
+       | Sq_param _ -> err ())
+    end else if c >= '0' && c <= '9' then begin
+      expr_number_check ();
+      expr_node ();
+      (match value () with
+       | Sq_lit cell -> Sq_expr_lit cell
+       | Sq_param _ -> err ())
+    end else if is_ident_start c then begin
+      let w = name () in
+      let uw = sq_upper w in
+      if uw = "NULL" then begin expr_node (); Sq_expr_lit Sq_null end
+      else if uw = "TRUE" then begin
+        expr_node (); Sq_expr_lit (Sq_int 1L)
+      end else if uw = "FALSE" then begin
+        expr_node (); Sq_expr_lit (Sq_int 0L)
+      end else begin
+        let ref_ =
+          if accept_char '.' then (Some w, name ())
+          else (None, w)
+        in
+        (* function call: outside the slice *)
+        skip ();
+        if !pos < n && sql.[!pos] = '(' then err ();
+        expr_node ();
+        Sq_expr_col ref_
+      end
+    end else err ()
+  in
+  let expr () =
+    let start = !expr_pool in
+    let e = expr_add 0 in
+    if !expr_pool - start > 32 then err ();
+    e
+  in
   let rec opt_where_gen allow_sub =
     let cond () =
-      let col = colref () in
+      let lhs = expr () in
+      let col =
+        match lhs with
+        | Sq_expr_col r -> r
+        | _ -> (None, "")
+      in
+      let single_col =
+        match lhs with Sq_expr_col _ -> true | _ -> false
+      in
       if accept_kw "IS" then begin
+        if not single_col then err ();
         let neg = accept_kw "NOT" in
         if accept_kw "NULL" then Sq_cond_null (col, not neg)
         else Sq_cond_is (col, neg, value ())
@@ -1069,6 +1252,7 @@ let sq_parse (sql : string) : sqlite_parsed =
           else None
         in
         match form with
+        | Some _ when not single_col -> err ()
         | Some (neg, 0) ->
             let lo = value () in
             expect_kw "AND";
@@ -1095,20 +1279,11 @@ let sq_parse (sql : string) : sqlite_parsed =
               (* inner columns unqualified only *)
               List.iter
                 (fun c ->
-                   let cc =
-                     match c with
-                     | Sq_cond_cmp (cc, _, _) -> cc
-                     | Sq_cond_null (cc, _) -> cc
-                     | Sq_cond_is (cc, _, _) -> cc
-                     | Sq_cond_between (cc, _, _, _) -> cc
-                     | Sq_cond_in (cc, _, _) -> cc
-                     | Sq_cond_in_sub (cc, _, _) -> cc
-                     | Sq_cond_like (cc, _, _, _) -> cc
-                     | Sq_cond_glob (cc, _, _) -> cc
-                   in
-                   match cc with
-                   | (Some _, _) -> err ()
-                   | (None, _) -> ())
+                   List.iter
+                     (function
+                       | (Some _, _) -> err ()
+                       | (None, _) -> ())
+                     (sq_cond_cols c))
                 (let (cs, _, _) = swhere in cs);
               expect_char ')';
               Sq_cond_in_sub
@@ -1163,8 +1338,8 @@ let sq_parse (sql : string) : sqlite_parsed =
             Sq_cond_glob (col, neg, pat)
         | None ->
             let op = where_op () in
-            let v = value () in
-            Sq_cond_cmp (col, op, v)
+            let rhs = expr () in
+            Sq_cond_expr (lhs, op, rhs)
       end
     in
     (* Connector between conditions: Some true = OR,
@@ -1236,7 +1411,13 @@ let sq_parse (sql : string) : sqlite_parsed =
       if accept_kw "ORDER" then begin
         expect_kw "BY";
         let key () =
-          let col = colref () in
+          let e = expr () in
+          let col =
+            match e with
+            | Sq_expr_col r -> Sq_order_col r
+            | Sq_expr_lit (Sq_int _) -> err ()
+            | _ -> Sq_order_expr e
+          in
           let desc =
             if accept_kw "DESC" then true
             else begin ignore (accept_kw "ASC"); false end
@@ -1448,9 +1629,16 @@ let sq_parse (sql : string) : sqlite_parsed =
         let src_cols =
           if accept_char '*' then None
           else begin
+            let item () =
+              let e = expr () in
+              match e with
+              | Sq_expr_col (None, _ as r) -> Sq_item_col (r, None)
+              | Sq_expr_col (Some _, _) -> err ()
+              | _ -> Sq_item_expr (e, "", None)
+            in
             let rec go acc =
-              let c = name () in
-              let acc = c :: acc in
+              let it = item () in
+              let acc = it :: acc in
               if List.length acc > 8 then err ();
               if accept_char ',' then go acc else List.rev acc
             in
@@ -1504,20 +1692,59 @@ let sq_parse (sql : string) : sqlite_parsed =
       let select_core () =
         let distinct = accept_kw "DISTINCT" in
         let item () =
-          let w = name () in
+          (* aggregate call lookahead: COUNT/SUM/MIN/MAX/
+             AVG immediately followed by '(' *)
+          let save = !pos in
+          let is_agg =
+            skip ();
+            if !pos < n && is_ident_start sql.[!pos] then begin
+              let w = ident () in
+              let agg_name =
+                List.mem (sq_upper w)
+                  [ "COUNT"; "SUM"; "MIN"; "MAX"; "AVG" ]
+              in
+              skip ();
+              agg_name && !pos < n && sql.[!pos] = '('
+            end else false
+          in
+          pos := save;
           let base =
-            if accept_char '.' then
-              Sq_item_col ((Some w, name ()), None)
-            else if accept_char '(' then
+            if is_agg then begin
+              let w = name () in
+              expect_char '(';
               Sq_item_agg (agg_call w, None)
-            else Sq_item_col ((None, w), None)
+            end else begin
+              skip ();
+              let start = !pos in
+              let e = expr () in
+              (* source text, trailing space trimmed *)
+              let stop = ref !pos in
+              while !stop > start
+                    && (sql.[!stop - 1] = ' '
+                        || sql.[!stop - 1] = '\t'
+                        || sql.[!stop - 1] = '\n'
+                        || sql.[!stop - 1] = '\r')
+              do decr stop done;
+              let raw = String.sub sql start (!stop - start) in
+              match e with
+              | Sq_expr_col r -> Sq_item_col (r, None)
+              | _ -> Sq_item_expr (e, raw, None)
+            end
           in
           if accept_kw "AS" then begin
             let alias = name () in
             match base with
             | Sq_item_col (c, _) -> Sq_item_col (c, Some alias)
             | Sq_item_agg (a, _) -> Sq_item_agg (a, Some alias)
-          end else base
+            | Sq_item_expr (e, raw, _) ->
+                Sq_item_expr (e, raw, Some alias)
+          end else begin
+            (match base with
+             | Sq_item_expr (_, raw, None)
+               when String.length raw > 255 -> err ()
+             | _ -> ());
+            base
+          end
         in
         let cols =
           if accept_char '*' then None
@@ -1566,7 +1793,7 @@ let sq_parse (sql : string) : sqlite_parsed =
              List.iter
                (function
                  | Sq_item_agg _ -> err ()
-                 | Sq_item_col _ -> ())
+                 | Sq_item_col _ | Sq_item_expr _ -> ())
                items
          | None -> ());
         Sq_select (distinct, tname, None, cols, where, [],
@@ -1577,6 +1804,7 @@ let sq_parse (sql : string) : sqlite_parsed =
         let all = accept_kw "ALL" in
         let lb = plain_branch left in
         expect_kw "SELECT";
+        expr_pool := 0;
         let rb = plain_branch (select_core ()) in
         let (order, limit, offset) = opt_order_limit () in
         Sq_union (all, lb, rb, order, limit, offset)
@@ -1627,7 +1855,7 @@ let sq_parse (sql : string) : sqlite_parsed =
       let rec assigns acc =
         let col = name () in
         expect_char '=';
-        let v = value () in
+        let v = expr () in
         let acc = (col, v) :: acc in
         if accept_char ',' then assigns acc else List.rev acc
       in
@@ -1854,8 +2082,189 @@ let sq_in_matches cell neg vals =
   in
   go false vals
 
+(* Unit 75 arithmetic: numeric view of a cell.
+   NULL/NaN is nullish; text/blob take SQLite
+   numeric-prefix conversion (leading space, sign,
+   integer or real prefix with optional exponent;
+   no digits = integer 0; integer overflow = real). *)
+type sq_numeric = Sq_num_null | Sq_num_int of int64 | Sq_num_real of float
+
+let sq_text_numeric (t : string) : sq_numeric =
+  let m = String.length t in
+  let i = ref 0 in
+  while !i < m
+        && (t.[!i] = ' ' || t.[!i] = '\t'
+            || t.[!i] = '\n' || t.[!i] = '\r')
+  do incr i done;
+  let neg =
+    if !i < m && (t.[!i] = '-' || t.[!i] = '+') then begin
+      let ng = t.[!i] = '-' in incr i; ng
+    end else false
+  in
+  let start_digits = !i in
+  let mag = ref 0L in
+  let overflow = ref false in
+  let fmag = ref 0.0 in
+  while !i < m && t.[!i] >= '0' && t.[!i] <= '9' do
+    let d = Char.code t.[!i] - 48 in
+    if not !overflow then begin
+      if !mag > Int64.div (Int64.sub Int64.max_int (Int64.of_int d)) 10L
+      then overflow := true
+      else mag := Int64.add (Int64.mul !mag 10L) (Int64.of_int d)
+    end;
+    fmag := !fmag *. 10.0 +. float_of_int d;
+    incr i
+  done;
+  let int_digits = !i - start_digits in
+  let is_real = ref false in
+  let frac_digits = ref 0 in
+  if !i < m && t.[!i] = '.' then begin
+    let j = ref (!i + 1) in
+    while !j < m && t.[!j] >= '0' && t.[!j] <= '9' do incr j done;
+    if int_digits > 0 || !j > !i + 1 then begin
+      is_real := true;
+      let scale = ref 0.1 in
+      i := !i + 1;
+      while !i < m && t.[!i] >= '0' && t.[!i] <= '9' do
+        fmag := !fmag +. float_of_int (Char.code t.[!i] - 48) *. !scale;
+        scale := !scale /. 10.0;
+        incr frac_digits; incr i
+      done
+    end
+  end;
+  if int_digits = 0 && !frac_digits = 0 then Sq_num_int 0L
+  else begin
+    if !i < m && (t.[!i] = 'e' || t.[!i] = 'E') then begin
+      let j = ref (!i + 1) in
+      let eneg =
+        if !j < m && (t.[!j] = '-' || t.[!j] = '+') then begin
+          let ng = t.[!j] = '-' in incr j; ng
+        end else false
+      in
+      let estart = !j in
+      let e = ref 0 in
+      while !j < m && t.[!j] >= '0' && t.[!j] <= '9' do
+        if !e < 10000 then e := !e * 10 + (Char.code t.[!j] - 48);
+        incr j
+      done;
+      if !j > estart then begin
+        is_real := true;
+        for _ = 1 to !e do
+          fmag := if eneg then !fmag /. 10.0 else !fmag *. 10.0
+        done;
+        i := !j
+      end
+    end;
+    if !is_real || !overflow then
+      Sq_num_real (if neg then -. !fmag else !fmag)
+    else Sq_num_int (if neg then Int64.neg !mag else !mag)
+  end
+
+let sq_cell_numeric = function
+  | Sq_null -> Sq_num_null
+  | Sq_real x when x <> x -> Sq_num_null
+  | Sq_int x -> Sq_num_int x
+  | Sq_real x -> Sq_num_real x
+  | Sq_text t | Sq_blob t -> sq_text_numeric t
+
+let sq_num_float = function
+  | Sq_num_int x -> Int64.to_float x
+  | Sq_num_real x -> x
+  | Sq_num_null -> 0.0
+
+let sq_checked_mul x y =
+  if x = 0L || y = 0L then Some 0L
+  else if x > 0L then
+    if y > 0L then
+      if x <= Int64.div Int64.max_int y
+      then Some (Int64.mul x y) else None
+    else if y >= Int64.div Int64.min_int x
+    then Some (Int64.mul x y) else None
+  else if y > 0L then
+    if x >= Int64.div Int64.min_int y
+    then Some (Int64.mul x y) else None
+  else if x >= Int64.div Int64.max_int y
+  then Some (Int64.mul x y) else None
+
+let sq_arith op a b =
+  match sq_cell_numeric a, sq_cell_numeric b with
+  | Sq_num_null, _ | _, Sq_num_null -> Sq_null
+  | Sq_num_int x, Sq_num_int y ->
+      (match op with
+       | '+' ->
+           if (y > 0L && x > Int64.sub Int64.max_int y)
+              || (y < 0L && x < Int64.sub Int64.min_int y)
+           then Sq_real (Int64.to_float x +. Int64.to_float y)
+           else Sq_int (Int64.add x y)
+       | '-' ->
+           if (y < 0L && x > Int64.add Int64.max_int y)
+              || (y > 0L && x < Int64.add Int64.min_int y)
+           then Sq_real (Int64.to_float x -. Int64.to_float y)
+           else Sq_int (Int64.sub x y)
+       | '*' ->
+           (match sq_checked_mul x y with
+            | Some v -> Sq_int v
+            | None ->
+                Sq_real (Int64.to_float x *. Int64.to_float y))
+       | '/' ->
+           if y = 0L then Sq_null
+           else if x = Int64.min_int && y = -1L then
+             Sq_real (-. Int64.to_float x)
+           else Sq_int (Int64.div x y)
+       | _ (* % *) ->
+           if y = 0L then Sq_null
+           else if x = Int64.min_int && y = -1L then Sq_int 0L
+           else Sq_int (Int64.rem x y))
+  | na, nb ->
+      let x = sq_num_float na and y = sq_num_float nb in
+      (match op with
+       | '+' -> Sq_real (x +. y)
+       | '-' -> Sq_real (x -. y)
+       | '*' -> Sq_real (x *. y)
+       | '/' -> if y = 0.0 then Sq_null else Sq_real (x /. y)
+       | _ ->
+           (* SQLite %: operands truncate to int64
+              (saturating), integer remainder, real
+              result when either side is real *)
+           let to_i64 v =
+             if v >= 9223372036854775808.0 then Int64.max_int
+             else if v <= -9223372036854775808.0 then
+               Int64.min_int
+             else Int64.of_float v
+           in
+           let xi = to_i64 x and yi = to_i64 y in
+           if yi = 0L then Sq_null
+           else if xi = Int64.min_int && yi = -1L then
+             Sq_real 0.0
+           else Sq_real (Int64.to_float (Int64.rem xi yi)))
+
+let rec sq_expr_eval binds cell_of = function
+  | Sq_expr_lit c -> c
+  | Sq_expr_param i ->
+      (match Hashtbl.find_opt binds i with
+       | Some c -> c
+       | None -> Sq_null)
+  | Sq_expr_col r -> cell_of r
+  | Sq_expr_neg e ->
+      (match sq_cell_numeric (sq_expr_eval binds cell_of e) with
+       | Sq_num_null -> Sq_null
+       | Sq_num_int x ->
+           if x = Int64.min_int then Sq_real (-. Int64.to_float x)
+           else Sq_int (Int64.neg x)
+       | Sq_num_real x -> Sq_real (-. x))
+  | Sq_expr_bin (op, a, b) ->
+      sq_arith op (sq_expr_eval binds cell_of a)
+        (sq_expr_eval binds cell_of b)
+
 let rec sq_where_matches db cell_of binds (conds, conns, paren) =
   let one = function
+    | Sq_cond_expr (a, op, b) ->
+        (match
+           sq_cell_cmp (sq_expr_eval binds cell_of a)
+             (sq_expr_eval binds cell_of b)
+         with
+         | None -> false
+         | Some cmp -> sq_op_matches op cmp)
     | Sq_cond_cmp (col, op, v) ->
         (match sq_cell_cmp (cell_of col) (sq_resolve binds v) with
          | None -> false
@@ -1987,6 +2396,7 @@ let rec sq_where_matches db cell_of binds (conds, conns, paren) =
   | a :: rest, ks -> groups false a (rest, ks)
 
 let sq_cond_col = function
+  | Sq_cond_expr _ -> (None, "")
   | Sq_cond_cmp (c, _, _) -> c
   | Sq_cond_null (c, _) -> c
   | Sq_cond_is (c, _, _) -> c
@@ -2008,11 +2418,13 @@ let sq_validate_sub db sub =
       let (conds, _, _) = sub.sq_sub_where in
       List.iter
         (fun cond ->
-           match sq_cond_col cond with
-           | (Some _, _) -> raise (Sq_error 1)
-           | (None, c) ->
-               if sq_col_index st c = None then
-                 raise (Sq_error 1))
+           List.iter
+             (function
+               | (Some _, _) -> raise (Sq_error 1)
+               | (None, c) ->
+                   if sq_col_index st c = None then
+                     raise (Sq_error 1))
+             (sq_cond_cols cond))
         conds
 
 (* WHERE validation outside SELECT (UPDATE / DELETE /
@@ -2021,10 +2433,12 @@ let sq_validate_sub db sub =
 let sq_validate_where db t (conds, _, _) =
   List.iter
     (fun cond ->
-       (match sq_cond_col cond with
-        | (Some _, _) -> raise (Sq_error 1)
-        | (None, c) ->
-            if sq_col_index t c = None then raise (Sq_error 1));
+       List.iter
+         (function
+           | (Some _, _) -> raise (Sq_error 1)
+           | (None, c) ->
+               if sq_col_index t c = None then raise (Sq_error 1))
+         (sq_cond_cols cond);
        match cond with
        | Sq_cond_in_sub (_, _, sub) -> sq_validate_sub db sub
        | _ -> ())
@@ -2300,13 +2714,23 @@ let rec sq_validate db = function
            let src_arity =
              match src_cols with
              | None -> List.length st.sq_cols
-             | Some cs ->
+             | Some items ->
                  List.iter
-                   (fun c ->
-                      if sq_col_index st c = None then
-                        raise (Sq_error 1))
-                   cs;
-                 List.length cs
+                   (function
+                     | Sq_item_col ((None, c), _) ->
+                         if sq_col_index st c = None then
+                           raise (Sq_error 1)
+                     | Sq_item_expr (e, _, _) ->
+                         List.iter
+                           (function
+                             | (Some _, _) -> raise (Sq_error 1)
+                             | (None, c) ->
+                                 if sq_col_index st c = None then
+                                   raise (Sq_error 1))
+                           (sq_expr_cols e)
+                     | _ -> raise (Sq_error 1))
+                   items;
+                 List.length items
            in
            if arity <> src_arity then raise (Sq_error 1);
            sq_validate_where db st where
@@ -2319,11 +2743,24 @@ let rec sq_validate db = function
       begin
            let items = Option.value cols ~default:[] in
            let is_agg = function
-             | Sq_item_agg _ -> true | Sq_item_col _ -> false
+             | Sq_item_agg _ -> true
+             | Sq_item_col _ | Sq_item_expr _ -> false
            in
            let agg_query =
              group <> [] || List.exists is_agg items
            in
+           (* unit 75: expression items are plain-query
+              only (no aggregate/GROUP BY/HAVING mix) *)
+           if agg_query
+              && List.exists
+                   (function Sq_item_expr _ -> true | _ -> false)
+                   items
+           then raise (Sq_error 1);
+           if having <> None
+              && List.exists
+                   (function Sq_item_expr _ -> true | _ -> false)
+                   items
+           then raise (Sq_error 1);
            if cols = None && group <> [] then
              raise (Sq_error 1);
            if distinct && agg_query then raise (Sq_error 1);
@@ -2369,58 +2806,90 @@ let rec sq_validate db = function
                 | Sq_item_agg (Sq_count_star, _) -> ()
                 | Sq_item_agg
                     ((Sq_count c | Sq_sum c | Sq_min c
-                     | Sq_max c | Sq_avg c), _) -> check c)
+                     | Sq_max c | Sq_avg c), _) -> check c
+                | Sq_item_expr (e, _, _) ->
+                    List.iter
+                      (fun r -> ignore (sq_resolve_ref tables r))
+                      (sq_expr_cols e))
              items;
            List.iter
              (fun cond ->
-                ignore
-                  (sq_resolve_ref tables (sq_cond_col cond));
+                List.iter
+                  (fun r -> ignore (sq_resolve_ref tables r))
+                  (sq_cond_cols cond);
                 match cond with
                 | Sq_cond_in_sub (_, _, sub) ->
                     sq_validate_sub db sub
                 | _ -> ())
              (let (conds, _, _) = where in conds);
+           let item_alias = function
+             | Sq_item_col (_, a) -> a
+             | Sq_item_agg (_, a) -> a
+             | Sq_item_expr (_, _, a) -> a
+           in
            List.iter
-             (fun ((qual, c) as ref, _) ->
-                if agg_query then begin
-                  if qual <> None then raise (Sq_error 1);
-                  let alias_hit =
-                    List.exists
-                      (fun it ->
-                         let a =
-                           match it with
-                           | Sq_item_col (_, a) -> a
-                           | Sq_item_agg (_, a) -> a
-                         in
-                         match a with
-                         | Some a -> sq_upper a = sq_upper c
-                         | None -> false)
-                      items
-                  in
-                  let group_hit =
-                    List.exists
-                      (fun g -> sq_upper g = sq_upper c) group
-                  in
-                  if not (alias_hit || group_hit) then
-                    raise (Sq_error 1)
-                end else begin
-                  let oi = sq_resolve_ref tables ref in
-                  (* DISTINCT ORDER BY must name a result
-                     column (SQLite rule); * has them all *)
-                  if distinct then
-                    match cols with
-                    | None -> ()
-                    | Some _ ->
-                        let hit =
-                          List.exists
-                            (function
-                              | Sq_item_col (cc, _) ->
-                                  sq_resolve_ref tables cc = oi
-                              | Sq_item_agg _ -> false)
-                            items
-                        in
-                        if not hit then raise (Sq_error 1)
-                end)
+             (fun (key, _) ->
+                match key with
+                | Sq_order_expr e ->
+                    (* unit 75: expression key, plain only *)
+                    if agg_query then raise (Sq_error 1);
+                    List.iter
+                      (fun r -> ignore (sq_resolve_ref tables r))
+                      (sq_expr_cols e)
+                | Sq_order_col ((qual, c) as ref) ->
+                    if agg_query then begin
+                      if qual <> None then raise (Sq_error 1);
+                      let alias_hit =
+                        List.exists
+                          (fun it ->
+                             match item_alias it with
+                             | Some a -> sq_upper a = sq_upper c
+                             | None -> false)
+                          items
+                      in
+                      let group_hit =
+                        List.exists
+                          (fun g -> sq_upper g = sq_upper c) group
+                      in
+                      if not (alias_hit || group_hit) then
+                        raise (Sq_error 1)
+                    end else begin
+                      (* unit 75: an unqualified key naming
+                         an item alias sorts by that item
+                         (alias wins over a same-name
+                         column, as SQLite) *)
+                      let alias_hit =
+                        qual = None
+                        && List.exists
+                             (fun it ->
+                                match item_alias it with
+                                | Some a ->
+                                    sq_upper a = sq_upper c
+                                | None -> false)
+                             items
+                      in
+                      if not alias_hit then begin
+                        let oi = sq_resolve_ref tables ref in
+                        (* DISTINCT ORDER BY single column
+                           must name a result column;
+                           * has them all *)
+                        if distinct then
+                          match cols with
+                          | None -> ()
+                          | Some _ ->
+                              let hit =
+                                List.exists
+                                  (function
+                                    | Sq_item_col (cc, _) ->
+                                        sq_resolve_ref tables cc
+                                        = oi
+                                    | Sq_item_agg _
+                                    | Sq_item_expr _ -> false)
+                                  items
+                              in
+                              if not hit then raise (Sq_error 1)
+                      end
+                    end)
              order
       end
   | Sq_update (tname, sets, where) ->
@@ -2428,8 +2897,15 @@ let rec sq_validate db = function
        | None -> raise (Sq_error 1)
        | Some t ->
            List.iter
-             (fun (c, _) ->
-                if sq_col_index t c = None then raise (Sq_error 1))
+             (fun (c, e) ->
+                if sq_col_index t c = None then raise (Sq_error 1);
+                List.iter
+                  (function
+                    | (Some _, _) -> raise (Sq_error 1)
+                    | (None, cc) ->
+                        if sq_col_index t cc = None then
+                          raise (Sq_error 1))
+                  (sq_expr_cols e))
              sets;
            sq_validate_where db t where)
   | Sq_delete (tname, where) ->
@@ -2457,6 +2933,8 @@ let rec sq_validate db = function
                      | Sq_item_col (_, Some a) -> a
                      | Sq_item_col (ref, None) ->
                          sq_ref_name [ (tname, t, 0) ] ref
+                     | Sq_item_expr (_, _, Some a) -> a
+                     | Sq_item_expr (_, raw, None) -> raw
                      | Sq_item_agg _ -> raise (Sq_error 1))
                    items)
         | _ -> raise (Sq_error 1)
@@ -2465,12 +2943,15 @@ let rec sq_validate db = function
       if List.length names <> List.length (branch_names rb)
       then raise (Sq_error 1);
       List.iter
-        (fun ((qual, c), _) ->
-           if qual <> None then raise (Sq_error 1);
-           if not
-                (List.exists
-                   (fun nm -> sq_upper nm = sq_upper c) names)
-           then raise (Sq_error 1))
+        (fun (key, _) ->
+           match key with
+           | Sq_order_expr _ -> raise (Sq_error 1)
+           | Sq_order_col (qual, c) ->
+               if qual <> None then raise (Sq_error 1);
+               if not
+                    (List.exists
+                       (fun nm -> sq_upper nm = sq_upper c) names)
+               then raise (Sq_error 1))
         order
 
 (* Execute a non-SELECT statement; returns unit or raises Sq_error. *)
@@ -2621,24 +3102,29 @@ let sq_execute db binds = function
         | Some cs ->
             List.map (fun c -> Option.get (sq_col_index t c)) cs
       in
-      let src_idxs =
-        match src_cols with
-        | None -> List.mapi (fun i _ -> i) st.sq_cols
-        | Some cs ->
-            List.map (fun c -> Option.get (sq_col_index st c)) cs
-      in
       (* Snapshot the projected matching rows before
          appending: self-copy reads pre-statement rows
-         only, and a WHERE error inserts nothing. *)
+         only, and a WHERE error inserts nothing.
+         Unit 75: expression items evaluate per source
+         row. *)
       let copied =
         List.filter_map
           (fun row ->
-             if sq_where_matches db
-                  (fun (_, c) ->
-                     List.nth row
-                       (Option.get (sq_col_index st c)))
-                  binds where then
-               Some (List.map (fun i -> List.nth row i) src_idxs)
+             let cell_of (_, c) =
+               List.nth row (Option.get (sq_col_index st c))
+             in
+             if sq_where_matches db cell_of binds where then
+               Some
+                 (match src_cols with
+                  | None -> row
+                  | Some items ->
+                      List.map
+                        (function
+                          | Sq_item_col ((_, c), _) -> cell_of (None, c)
+                          | Sq_item_expr (e, _, _) ->
+                              sq_expr_eval binds cell_of e
+                          | Sq_item_agg _ -> raise (Sq_error 1))
+                        items)
              else None)
           st.sq_rows
       in
@@ -2662,26 +3148,33 @@ let sq_execute db binds = function
   | Sq_update (tname, sets, where) as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
-      (* WHERE is judged on the pre-update row; assignments then
-         apply in order (a repeated SET column keeps the last).
+      (* WHERE is judged on the pre-update row; unit 75
+         SET expressions also evaluate on the pre-update
+         row (assignments do not see each other's new
+         values, as SQLite), then apply in order (a
+         repeated SET column keeps the last).
          Unit 73: the new rows are computed whole and checked
          against UNIQUE indexes before assignment, so a
          conflict leaves the table unchanged. *)
       let new_rows =
         List.map
           (fun row ->
-             if sq_where_matches db
-                  (fun (_, c) ->
-                     List.nth row
-                       (Option.get (sq_col_index t c)))
-                  binds where then
+             let cell_of (_, c) =
+               List.nth row (Option.get (sq_col_index t c))
+             in
+             if sq_where_matches db cell_of binds where then
+               let vals =
+                 List.map
+                   (fun (col, e) -> (col, sq_expr_eval binds cell_of e))
+                   sets
+               in
                List.fold_left
                  (fun row (col, v) ->
                     let i = Option.get (sq_col_index t col) in
                     List.mapi
-                      (fun j c -> if j = i then sq_resolve binds v else c)
+                      (fun j c -> if j = i then v else c)
                       row)
-                 row sets
+                 row vals
              else row)
           t.sq_rows
       in
@@ -2767,7 +3260,8 @@ let rec sq_select db binds = function
       in
       let items = Option.value cols ~default:[] in
       let is_agg = function
-        | Sq_item_agg _ -> true | Sq_item_col _ -> false
+        | Sq_item_agg _ -> true
+        | Sq_item_col _ | Sq_item_expr _ -> false
       in
       let agg_query = group <> [] || List.exists is_agg items in
       (* Plain rows, or joined rows (t cells then u cells)
@@ -2830,6 +3324,8 @@ let rec sq_select db binds = function
         | Sq_item_agg (Sq_min c, None) -> "min(" ^ c ^ ")"
         | Sq_item_agg (Sq_max c, None) -> "max(" ^ c ^ ")"
         | Sq_item_agg (Sq_avg c, None) -> "avg(" ^ c ^ ")"
+        | Sq_item_expr (_, _, Some a) -> a
+        | Sq_item_expr (_, raw, None) -> raw
       in
       let names =
         match cols, u_opt with
@@ -2908,29 +3404,64 @@ let rec sq_select db binds = function
       (* result rows paired with their ORDER BY key cell *)
       let results =
         if not agg_query then begin
-          let idxs =
-            match cols with
-            | None ->
-                List.mapi (fun i _ -> i) names
-            | Some _ ->
-                List.map
-                  (function
-                    | Sq_item_col (ref, _) ->
-                        sq_resolve_ref tables ref
-                    | Sq_item_agg _ -> assert false)
-                  items
+          let cell_of row ref =
+            List.nth row (sq_resolve_ref tables ref)
           in
-          let order_idxs =
+          let item_cell row = function
+            | Sq_item_col (ref, _) -> cell_of row ref
+            | Sq_item_expr (e, _, _) ->
+                sq_expr_eval binds (cell_of row) e
+            | Sq_item_agg _ -> assert false
+          in
+          (* unit 75 order key source: alias item index,
+             expression, or plain column index *)
+          let order_src =
             List.map
-              (fun (ref, _) -> sq_resolve_ref tables ref)
+              (fun (key, _) ->
+                 match key with
+                 | Sq_order_expr e -> `Expr e
+                 | Sq_order_col ((qual, c) as ref) ->
+                     let alias_idx =
+                       if qual <> None then None
+                       else
+                         let rec find i = function
+                           | [] -> None
+                           | it :: rest ->
+                               let a =
+                                 match it with
+                                 | Sq_item_col (_, a) -> a
+                                 | Sq_item_agg (_, a) -> a
+                                 | Sq_item_expr (_, _, a) -> a
+                               in
+                               (match a with
+                                | Some a
+                                  when sq_upper a = sq_upper c ->
+                                    Some i
+                                | _ -> find (i + 1) rest)
+                         in
+                         find 0 items
+                     in
+                     (match alias_idx with
+                      | Some i -> `Item i
+                      | None -> `Col (sq_resolve_ref tables ref)))
               order
           in
           List.map
             (fun row ->
-               let keys =
-                 List.map (fun i -> List.nth row i) order_idxs
+               let out =
+                 match cols with
+                 | None -> row
+                 | Some _ -> List.map (item_cell row) items
                in
-               (keys, List.map (fun i -> List.nth row i) idxs))
+               let keys =
+                 List.map
+                   (function
+                     | `Item i -> List.nth out i
+                     | `Col i -> List.nth row i
+                     | `Expr e -> sq_expr_eval binds (cell_of row) e)
+                   order_src
+               in
+               (keys, out))
             filtered
         end else begin
           (* groups in first-appearance order; pure aggregate is
@@ -2999,7 +3530,12 @@ let rec sq_select db binds = function
              (-1 - pos) *)
           let order_items =
             List.map
-              (fun ((_, c), _) ->
+              (fun (key, _) ->
+                 let c =
+                   match key with
+                   | Sq_order_col (_, c) -> c
+                   | Sq_order_expr _ -> ""
+                 in
                  let rec find i = function
                    | [] -> None
                    | it :: rest ->
@@ -3007,6 +3543,7 @@ let rec sq_select db binds = function
                          match it with
                          | Sq_item_col (_, a) -> a
                          | Sq_item_agg (_, a) -> a
+                         | Sq_item_expr (_, _, a) -> a
                        in
                        (match a with
                         | Some a when sq_upper a = sq_upper c ->
@@ -3030,6 +3567,7 @@ let rec sq_select db binds = function
                let out =
                  List.map
                    (function
+                     | Sq_item_expr _ -> Sq_null
                      | Sq_item_col ((_, c), _) ->
                          let rec gfind i = function
                            | [] -> Sq_null
@@ -3158,7 +3696,12 @@ let rec sq_select db binds = function
       if List.length rows > 64 then raise (Sq_error 1);
       let key_idxs =
         List.map
-          (fun ((_, c), desc) ->
+          (fun (key, desc) ->
+             let c =
+               match key with
+               | Sq_order_col (_, c) -> c
+               | Sq_order_expr _ -> raise (Sq_error 1)
+             in
              let rec find i = function
                | [] -> raise (Sq_error 1)
                | nm :: rest ->
@@ -3213,7 +3756,17 @@ let rec sq_select db binds = function
 
 let sq_real_json f =
   if f <> f || f = infinity || f = neg_infinity then "null"
-  else begin
+  else if abs_float f >= 9223372036854775808.0 then begin
+    let sign = if f < 0.0 then "-" else "" in
+    let rec digits acc x =
+      if x < 1.0 then acc
+      else
+        let q = Float.floor (x /. 10.0) in
+        let d = max 0 (min 9 (int_of_float (x -. q *. 10.0))) in
+        digits (string_of_int d :: acc) q
+    in
+    sign ^ String.concat "" (digits [] (abs_float f)) ^ ".0"
+  end else begin
     let sign = if f < 0.0 then "-" else "" in
     let a = abs_float f in
     let ip = Int64.of_float a in

@@ -1269,6 +1269,71 @@ STRICT 亦然）。ASM 约束登记存各表槽尾部索引
 集数、8 集 stride 80 的列下标），随 db 槽整槽
 快照入事务、建/删表清零，既有符号偏移不动；
 解析 staging 于 scratch+1600000，
+sqlite 算术表达式列最小形（单元 75，interp 与 ASM
+同语义，丑小鸭自定方向）：表达式为列（可限定，
+JOIN 两表歧义口径同单元 68、plain SELECT 限定须
+指本表、UPDATE/DELETE/INSERT..SELECT 内限定报错
+同既有 WHERE 规矩）/字面量（既有 value 形：整数、
+digits.digits 实数、'text'、NULL、TRUE、FALSE）/
+? 参数，与二元 + - * / %、一元负/正、括号；
+优先级一元 > * / % > + -，二元左结合。每表达式
+至多 32 节点、括号/一元嵌套深度至多 16、每语句
+（UNION 两分支各自）表达式节点池至多 512，超界
+报错 1。整数 literal 幅值至多 int64 max、实数
+literal 小数位至多 15（故 -9223372036854775808
+literal 形报错 1、SQLite 合法，明记偏离；min 值
+经运算/绑定可达）。SELECT 项可为表达式（单列项
+仍为普通列、单 literal/参数项为表达式项），可选
+AS 别名（裸别名仍报错）；无别名结果列名为表达式
+原文子串（同 python sqlite3，如 a + 1、(a+1)*2），
+长至多 255B、超界报错 1（有别名不受此界）；
+一元正单列（+a）塌缩为普通列项、列名为 a
+（python sqlite3 为 +a，明记偏离，双侧一致）。
+语义：任一操作数 NULL/NaN 出 NULL；text/blob 按
+SQLite 数值前缀转换（跳前导空白、可选符号、整数
+或带小数点/指数的实数前缀，无数字前缀为整数 0，
+如 '3x'+1=4、'x'+1=1、'3.5'+1=4.5、blob 同字节
+口径）；一元正为恒等不转换（+'3' 仍 text，同
+SQLite），一元负先转换再取负。int op int 保持
+整数：除法向零截断、% 余数符号随被除数、除零/
+模零出 NULL（real 亦然）、+ - * 与一元负溢出转
+real（同 SQLite，如 max+1 出 real）；任一 real 则
+real 运算；% 同 SQLite：两操作数截断为 int64
+（饱和）后取整数余数，任一 real 时结果为 real
+（如 5.5%2=1.0、5%0.5 出 NULL）。
+组合面：WHERE 比较条件左右均可表达式（op 同
+既有六种，含子查询内层 WHERE、JOIN/UPDATE/
+DELETE/INSERT..SELECT 的 WHERE）；IS/BETWEEN/
+IN/LIKE/GLOB 左侧仍只收单列、其值侧仍只收
+value，表达式形报错 1；条件首括号仍为既有
+WHERE 分组括号，故 (a+1)>2 报错 1（SQLite 合法，
+明记偏离，写 a+1>2）。ORDER BY 键可为表达式或
+SELECT 项别名（别名优先于同名列，同 SQLite；
+限定键仍为列），DISTINCT 与表达式项/别名/
+表达式键均可（DISTINCT 单列键仍须结果列同既有）；
+UNION 两分支项与 WHERE 可表达式，列名取左分支
+（别名或表达式原文），复合 ORDER BY 仍只收左
+结果列名/别名、表达式与序数报错 1；INSERT..
+SELECT 项可表达式（无别名、列不带限定）；
+UPDATE SET col=表达式，表达式按更新前行求值
+（多赋值互不见新值，同 SQLite），约束/唯一性
+判定照旧整批原子。聚合/GROUP BY/HAVING 与
+表达式项混用报错 1（聚合参数、GROUP BY 键、
+HAVING 仍只收单列/聚合形），JOIN ON 表达式、
+INSERT VALUES 表达式、ORDER BY 单独整数序数
+均报错 1。? 参数按书写序跨 SELECT 项、WHERE
+（含子查询）、ORDER BY、LIMIT/OFFSET 绑定，未
+绑定为 NULL 同既有。函数调用（聚合五形除外）、
+CASE、CAST、字符串拼接 ||、.5/5./指数/十六进
+制/blob literal 均界外报错 1。路径面：exec/
+query_json/prepare+bind+step_json/sqlite3_prepare
++step 同既有口径，坏形/未知列/歧义报错 1 且 out
+槽清零，prepare 只校验引用不求值。real 绝对值
+不小于 2^63 的 JSON 定点形双侧同逐位除法提取
+（低位为该算法结果、非数学精确展开）。ASM
+表达式节点池于 scratch+1700000（512 节点
+stride 128），
+既有布局不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
