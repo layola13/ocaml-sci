@@ -1,0 +1,149 @@
+{
+ "plain_get": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "ims_future": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "ims_past": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "ims_invalid": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "inm_star": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "inm_nomatch": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "head_ims_future": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 0
+ },
+ "head_inm_star": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 0
+ },
+ "head_im_nomatch": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 0
+ },
+ "head_iums_past": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 0
+ },
+ "iums_past": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "iums_future": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "im_nomatch": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "inm_missing_file": {
+  "status": "HTTP/1.1 404 Not Found",
+  "headers": {
+   "content-length": "10"
+  },
+  "body_len": 10
+ },
+ "ims_missing_file": {
+  "status": "HTTP/1.1 404 Not Found",
+  "headers": {
+   "content-length": "10"
+  },
+  "body_len": 10
+ },
+ "im_missing_file": {
+  "status": "HTTP/1.1 404 Not Found",
+  "headers": {
+   "content-length": "10"
+  },
+  "body_len": 10
+ },
+ "inm_precedence": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "range_plain": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "ifrange_etag_nomatch": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "ifrange_date_past": {
+  "status": "HTTP/1.1 200 OK",
+  "headers": {
+   "content-length": "6"
+  },
+  "body_len": 6
+ },
+ "post_inm_star": {
+  "status": "HTTP/1.1 405 OK",
+  "headers": {
+   "content-length": "19"
+  },
+  "body_len": 19
+ }
+}
