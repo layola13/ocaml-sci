@@ -839,6 +839,19 @@
      local-infile -1, none touching [sa_std_last_error];
      IPv4-only dial in the net supervisor, without
      python3 connects failing -5),
+     the pg surface ([sa_pg_*] 28 names: PostgreSQL wire
+     v3 client, connect with cleartext/MD5/SCRAM-SHA-256
+     auth (ssl_mode nonzero 8, validation 1, unsupported
+     auth 8, server error 12, protocol/io 7, handles from
+     the shared [next_handle] counter allocated only on
+     success), close, server_version/txn_status/
+     last_sqlstate/last_error/detail, exec and prepare/
+     bind/execute with text-format parameters, result
+     rows/cols/col_name/col_type_oid/cell accessors and
+     rows_affected over the collected result, unknown 2,
+     no result or no error 3, copy-out cap 9, none
+     touching [sa_std_last_error]; IPv4-only dial in the
+     net supervisor, without python3 connects failing 7),
      the http client/request construction core
      ([sa_http_client_new]/[sa_http_client_new_with_profile]/
      [sa_http_client_new_with_proxy]/
@@ -22454,6 +22467,796 @@ function __my_result_value(h, row, col, outPtr, outLen, outNull) {
   return 0;
 }
 
+/* Pg surface (sa_pg_connect/close/server_version/
+   txn_status/last_sqlstate/last_error/last_error_detail/
+   exec/prepare/stmt_param_count/stmt_free/bind_null/
+   bind_text/bind_i64/bind_f64/bind_bool/execute/
+   result_rows/result_cols/col_name/col_type_oid/
+   cell_is_null/cell_len/cell_copy/cell_i64/cell_f64/
+   cell_bool/rows_affected), mirroring the interpreter's
+   PostgreSQL wire v3 client: conn/stmt handles from the
+   shared __next_handle counter (100000), allocated only
+   on success; connect null out 1 with the slot untouched,
+   the slot zeroed next, ssl_mode nonzero 8 before slice
+   validation, bad slices (negative length, null pointer
+   with positive length), an empty host/user/database, a
+   NUL in any of host/user/password/database and a port
+   outside 0..65535 all 1, port 0 meaning 5432 and
+   timeout 0 meaning 10000ms; startup protocol 196608 with
+   user/database/client_encoding UTF8/application_name
+   sa_std_pg, cleartext, MD5 and SCRAM-SHA-256 SASL auth
+   (one method only, server-final signature verified,
+   a scram error attribute 12, other auth codes and a
+   missing SCRAM-SHA-256 offer 8, an ErrorResponse 12),
+   protocol/io failure 7 with no handle stored; close
+   unknown 2, Terminate only when not dead, removing the
+   connection and its statements; server_version and the
+   copy-out family storing the full length in out_len
+   when non-null, 9 when it exceeds cap, 0 for empty
+   text, 1 for a null out with nonempty text; txn_status
+   unknown 2, null out 1, I/T/E/other storing 0/1/2/3;
+   last_sqlstate/last_error/detail unknown 2, no error
+   recorded 3, sqlstate five bytes without a NUL (a code
+   of other length reading 00000); exec unknown 2, dead
+   7, bad/empty/NUL sql 1, clearing error and result
+   first, simple query draining to ReadyForQuery with
+   RowDescription/DataRow/CommandComplete/EmptyQuery
+   collected, ErrorResponse 12, protocol violation 7
+   dead, io 6 dead; prepare null out 1, slot zeroed,
+   unknown 2, dead 7, bad/empty/NUL sql 1, Parse/Describe/
+   Sync with statement names sa_pg_N per connection,
+   ParameterDescription counted, ErrorResponse 12 with
+   no statement stored; stmt_param_count unknown 2, null
+   out 1; stmt_free unknown 2, Close/Sync drained when
+   the connection is alive, failures poisoning it;
+   binds unknown 2, index outside 1..params 1, a bad
+   text slice 1 leaving the bind unchanged, i64 decimal,
+   f64 %.17g, bool t/f; execute unknown conn/stmt 2, a
+   statement of another connection 1, dead 7, Bind with
+   text-format parameters (null -1), Describe portal,
+   Execute, Sync, drained like exec; result accessors
+   3 without a result, rows/cols null out 1, col_name/
+   col_type_oid out-of-range column 1 (a negative column
+   crashes the interpreter's List.nth_opt; here it is 1,
+   excluded from the differential), cell row/column out
+   of range 1, a NULL cell 3 for copy and the typed
+   getters, cell_len of NULL 0, typed getters trimming
+   then parsing as the interpreter does (OCaml integer
+   and float spellings, Infinity/-Infinity/NaN, bool
+   only t/f); rows_affected parsing the trailing digit
+   run of the command tag, 3 when there is none or it
+   is not space-separated; none of the family touches
+   sa_std_last_error.  Sockets live in the net supervisor
+   (IPv4-only dial, gethostbyname first address); without
+   python3 connects fail 7 where the interpreter would
+   succeed. */
+const __pg_conns = new Map();
+const __pg_stmts = new Map();
+function __pg_err(code) { const e = new Error("sa-js: pg " + code); e.pg = code; return e; }
+function __pg_read_exact(c, n) {
+  while (c.buf.length < n) {
+    const chunk = __net_entry_read(c.id, Math.max(8192, n - c.buf.length));
+    if (chunk === null || chunk.length === 0) throw __pg_err(6);
+    const grown = new Uint8Array(c.buf.length + chunk.length);
+    grown.set(c.buf, 0);
+    grown.set(chunk, c.buf.length);
+    c.buf = grown;
+  }
+  const out = c.buf.subarray(0, n);
+  c.buf = c.buf.subarray(n);
+  return out;
+}
+function __pg_u16(b, i) { return (b[i] << 8) | b[i + 1]; }
+function __pg_u32(b, i) {
+  return ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]);
+}
+function __pg_send(c, kind, body) {
+  const pkt = new Uint8Array((kind === null ? 0 : 1) + 4 + body.length);
+  let off = 0;
+  if (kind !== null) pkt[off++] = kind;
+  const len = body.length + 4;
+  pkt[off++] = (len >> 24) & 0xFF;
+  pkt[off++] = (len >> 16) & 0xFF;
+  pkt[off++] = (len >> 8) & 0xFF;
+  pkt[off++] = len & 0xFF;
+  pkt.set(body, off);
+  if (__net_entry_write_all(c.id, pkt) === null) throw __pg_err(6);
+}
+function __pg_read_msg(c) {
+  const head = __pg_read_exact(c, 5);
+  const len = __pg_u32(head, 1);
+  if (len < 4 || len > (1 << 30)) {
+    c.dead = true;
+    throw __pg_err(7);
+  }
+  return [head[0], __pg_read_exact(c, len - 4)];
+}
+function __pg_cstr(b, i) {
+  const j = b.indexOf(0, i);
+  if (j < 0) throw __pg_err(7);
+  return [b.subarray(i, j), j + 1];
+}
+function __pg_parse_error(body) {
+  let sev = "", code = "", msg = new Uint8Array(0),
+      det = new Uint8Array(0);
+  let i = 0;
+  try {
+    while (i < body.length && body[i] !== 0) {
+      const kind = body[i];
+      const r = __pg_cstr(body, i + 1);
+      i = r[1];
+      if (kind === 83) { if (sev === "") sev = __latin1(r[0]); }
+      else if (kind === 86) sev = __latin1(r[0]);
+      else if (kind === 67) code = __latin1(r[0]);
+      else if (kind === 77) msg = r[0];
+      else if (kind === 68) det = r[0];
+    }
+  } catch (e) { if (!e || e.pg !== 7) throw e; }
+  return { sev: sev, code: code, msg: msg, det: det };
+}
+function __pg_param_status(c, body) {
+  try {
+    const r = __pg_cstr(body, 0);
+    const v = __pg_cstr(body, r[1]);
+    if (__latin1(r[0]) === "server_version") c.version = v[0];
+  } catch (e) { if (!e || e.pg !== 7) throw e; }
+}
+function __pg_drain(c, collect) {
+  let sawError = false;
+  for (;;) {
+    const m = __pg_read_msg(c);
+    const kind = m[0], body = m[1];
+    if (kind === 90) {
+      if (body.length === 1) c.txn = body[0];
+      return sawError ? 12 : 0;
+    } else if (kind === 84) {
+      if (collect) {
+        if (body.length < 2) throw __pg_err(7);
+        const count = __pg_u16(body, 0);
+        let i = 2;
+        const fields = [];
+        for (let k = 0; k < count; k++) {
+          const r = __pg_cstr(body, i);
+          i = r[1];
+          if (i + 18 > body.length) throw __pg_err(7);
+          fields.push([r[0], __pg_u32(body, i + 6)]);
+          i += 18;
+        }
+        c.fields = fields;
+        c.rows = [];
+        c.tag = "";
+        c.hasResult = true;
+      }
+    } else if (kind === 68) {
+      if (collect) {
+        if (body.length < 2) throw __pg_err(7);
+        const count = __pg_u16(body, 0);
+        let i = 2;
+        const row = [];
+        for (let k = 0; k < count; k++) {
+          if (i + 4 > body.length) throw __pg_err(7);
+          const len = __pg_u32(body, i);
+          i += 4;
+          if (len === -1) row.push(null);
+          else if (len < 0 || i + len > body.length) throw __pg_err(7);
+          else { row.push(body.subarray(i, i + len)); i += len; }
+        }
+        c.rows.push(row);
+      }
+    } else if (kind === 67) {
+      if (collect) {
+        let tag = body;
+        if (tag.length > 0 && tag[tag.length - 1] === 0)
+          tag = tag.subarray(0, tag.length - 1);
+        c.tag = __latin1(tag);
+        c.hasResult = true;
+      }
+    } else if (kind === 69) {
+      c.err = __pg_parse_error(body);
+      sawError = true;
+    } else if (kind === 73) {
+      if (collect) {
+        c.fields = [];
+        c.rows = [];
+        c.tag = "";
+        c.hasResult = true;
+      }
+    } else if (kind === 110 || kind === 116 || kind === 49
+               || kind === 50 || kind === 115 || kind === 78
+               || kind === 65 || kind === 75) {
+    } else if (kind === 83) {
+      __pg_param_status(c, body);
+    } else {
+      c.dead = true;
+      throw __pg_err(7);
+    }
+  }
+}
+function __pg_copy_out(text, out, cap, outLen) {
+  out = Math.trunc(out);
+  cap = Math.trunc(cap);
+  outLen = Math.trunc(outLen);
+  if (outLen !== 0) __store(outLen, "u64", text.length);
+  if (text.length > cap) return 9;
+  if (text.length === 0) return 0;
+  if (out === 0) return 1;
+  __mem.set(text, out);
+  return 0;
+}
+function __pg_clear_result(c) {
+  c.err = null;
+  c.fields = [];
+  c.rows = [];
+  c.tag = "";
+  c.hasResult = false;
+}
+function __pg_authenticate(c, user, password) {
+  const crypto = __node_crypto();
+  let method = null;
+  let scramBare = "";
+  let scramNonce = "";
+  let expectedSig = null;
+  let verified = false;
+  function digest(algo, parts) {
+    if (!crypto) throw __pg_err(7);
+    const h = crypto.createHash(algo);
+    for (const p of parts) h.update(p);
+    return new Uint8Array(h.digest());
+  }
+  function hex(bytes) {
+    let s = "";
+    for (const b of bytes) s += b.toString(16).padStart(2, "0");
+    return s;
+  }
+  for (let n = 0; ; n++) {
+    if (n > 32) throw __pg_err(7);
+    const m = __pg_read_msg(c);
+    const kind = m[0], body = m[1];
+    if (kind === 82) {
+      if (body.length < 4) throw __pg_err(7);
+      const code = __pg_u32(body, 0);
+      if (code === 0) {
+        if (expectedSig !== null && !verified) throw __pg_err(7);
+        return 0;
+      } else if (code === 3) {
+        if (method !== null) throw __pg_err(7);
+        method = "clear";
+        const pkt = new Uint8Array(password.length + 1);
+        pkt.set(password, 0);
+        __pg_send(c, 112, pkt);
+      } else if (code === 5) {
+        if (method !== null) throw __pg_err(7);
+        if (body.length < 8) throw __pg_err(7);
+        method = "md5";
+        const salt = body.subarray(4, 8);
+        const inner = hex(digest("md5", [password, user]));
+        const resp = "md5" + hex(digest("md5",
+          [__encoder.encode(inner), salt]));
+        __pg_send(c, 112, __encoder.encode(resp + "\0"));
+      } else if (code === 10) {
+        if (method !== null) throw __pg_err(7);
+        const mechs = __latin1(body.subarray(4)).split("\0");
+        if (!mechs.includes("SCRAM-SHA-256")) return 8;
+        method = "sasl";
+        if (!crypto) throw __pg_err(7);
+        const nonce = __b64_encode(
+          new Uint8Array(crypto.randomBytes(18)));
+        scramNonce = nonce;
+        const esc = __latin1(user).replace(/=/g, "=3D")
+          .replace(/,/g, "=2C");
+        scramBare = "n=" + esc + ",r=" + nonce;
+        const first = "n,," + scramBare;
+        const head = __encoder.encode("SCRAM-SHA-256\0");
+        const fb = __encoder.encode(first);
+        const pkt = new Uint8Array(head.length + 4 + fb.length);
+        pkt.set(head, 0);
+        pkt[head.length] = (fb.length >> 24) & 0xFF;
+        pkt[head.length + 1] = (fb.length >> 16) & 0xFF;
+        pkt[head.length + 2] = (fb.length >> 8) & 0xFF;
+        pkt[head.length + 3] = fb.length & 0xFF;
+        pkt.set(fb, head.length + 4);
+        __pg_send(c, 112, pkt);
+      } else if (code === 11) {
+        if (method !== "sasl") throw __pg_err(7);
+        const serverFirst = __latin1(body.subarray(4));
+        let serverNonce = "", saltB64 = "", iterations = 0;
+        for (const part of serverFirst.split(",")) {
+          if (part.length < 2 || part[1] !== "=") throw __pg_err(7);
+          const v = part.substring(2);
+          if (part[0] === "r") serverNonce = v;
+          else if (part[0] === "s") saltB64 = v;
+          else if (part[0] === "i") {
+            if (!/^[+-]?[0-9][0-9_]*$/.test(v)) throw __pg_err(7);
+            iterations = parseInt(v.replace(/_/g, ""), 10);
+          } else if (part[0] === "e") throw __pg_err(12);
+          else throw __pg_err(7);
+        }
+        if (serverNonce === "" || saltB64 === "" || iterations === 0
+            || iterations > 1000000
+            || serverNonce.length < scramNonce.length
+            || serverNonce.substring(0, scramNonce.length) !== scramNonce)
+          throw __pg_err(7);
+        let salt;
+        try { salt = __b64_decode_strict(__encoder.encode(saltB64)); }
+        catch (e) { throw __pg_err(7); }
+        if (salt.length > 64) throw __pg_err(7);
+        if (!crypto) throw __pg_err(7);
+        const salted = new Uint8Array(crypto.pbkdf2Sync(
+          Buffer.from(password), Buffer.from(salt),
+          iterations, 32, "sha256"));
+        const clientKey = new Uint8Array(crypto.createHmac(
+          "sha256", salted).update("Client Key").digest());
+        const storedKey = digest("sha256", [clientKey]);
+        const withoutProof = "c=biws,r=" + serverNonce;
+        const authMsg = scramBare + "," + serverFirst + ","
+          + withoutProof;
+        const clientSig = new Uint8Array(crypto.createHmac(
+          "sha256", storedKey).update(authMsg).digest());
+        const proof = new Uint8Array(32);
+        for (let i = 0; i < 32; i++) proof[i] = clientKey[i] ^ clientSig[i];
+        const serverKey = new Uint8Array(crypto.createHmac(
+          "sha256", salted).update("Server Key").digest());
+        expectedSig = new Uint8Array(crypto.createHmac(
+          "sha256", serverKey).update(authMsg).digest());
+        __pg_send(c, 112, __encoder.encode(
+          withoutProof + ",p=" + __b64_encode(proof)));
+      } else if (code === 12) {
+        if (method !== "sasl") throw __pg_err(7);
+        const serverFinal = __latin1(body.subarray(4));
+        if (serverFinal.length < 2 || serverFinal[1] !== "="
+            || serverFinal.includes(","))
+          throw __pg_err(7);
+        if (serverFinal[0] === "v") {
+          let got;
+          try {
+            got = __b64_decode_strict(
+              __encoder.encode(serverFinal.substring(2)));
+          } catch (e) { throw __pg_err(7); }
+          let same = expectedSig !== null
+            && got.length === expectedSig.length;
+          if (same)
+            for (let i = 0; i < got.length; i++)
+              if (got[i] !== expectedSig[i]) same = false;
+          if (!same) throw __pg_err(7);
+          verified = true;
+        } else if (serverFinal[0] === "e") throw __pg_err(12);
+        else throw __pg_err(7);
+      } else return 8;
+    } else if (kind === 69) {
+      c.err = __pg_parse_error(body);
+      return 12;
+    } else if (kind === 83) {
+      __pg_param_status(c, body);
+    } else if (kind === 78) {
+    } else throw __pg_err(7);
+  }
+}
+function __pg_connect(hostPtr, hostLen, port, userPtr, userLen,
+                      pwPtr, pwLen, dbPtr, dbLen, timeoutMs,
+                      sslMode, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  port = Math.trunc(port);
+  if (Math.trunc(sslMode) !== 0) return 8;
+  const host = __my_slice(hostPtr, hostLen);
+  const user = __my_slice(userPtr, userLen);
+  const password = __my_slice(pwPtr, pwLen);
+  const database = __my_slice(dbPtr, dbLen);
+  if (host === null || user === null || password === null
+      || database === null)
+    return 1;
+  if (host.length === 0 || user.length === 0 || database.length === 0
+      || host.includes(0) || user.includes(0) || password.includes(0)
+      || database.includes(0) || port < 0 || port > 65535)
+    return 1;
+  const effPort = port === 0 ? 5432 : port;
+  const t = Math.trunc(timeoutMs);
+  const effTimeout = t === 0 ? 10000 : t;
+  const c = { id: null, dead: false, buf: new Uint8Array(0),
+              txn: 73, version: new Uint8Array(0), fields: [],
+              rows: [], tag: "", hasResult: false, err: null,
+              stmtCounter: 0 };
+  try {
+    const hostText = __latin1(host);
+    let ipText = null;
+    if (__parse_ipv4(hostText)) ipText = hostText;
+    else {
+      const addrs = __net_dns(1, host, effPort);
+      if (addrs !== null && addrs !== "")
+        ipText = addrs.split(" ")[0];
+    }
+    if (ipText === null) return 7;
+    const resp = __net_cmd("connect 4 "
+      + __pty_b64(__encoder.encode(ipText)) + " " + effPort + " 0");
+    if (!resp || !resp.startsWith("ok ")) return 7;
+    c.id = parseInt(resp.split(" ")[1], 10);
+    if (effTimeout < 0) {
+      __net_cmd("close " + c.id);
+      return 7;
+    }
+    __net_cmd("settimeout " + c.id + " " + (effTimeout / 1000));
+    const parts = [];
+    function kv(k, v) {
+      parts.push(__encoder.encode(k + "\0"));
+      parts.push(v);
+      parts.push(new Uint8Array([0]));
+    }
+    kv("user", user);
+    kv("database", database);
+    kv("client_encoding", __encoder.encode("UTF8"));
+    kv("application_name", __encoder.encode("sa_std_pg"));
+    parts.push(new Uint8Array([0]));
+    let total = 4;
+    for (const p of parts) total += p.length;
+    const body = new Uint8Array(total);
+    body[0] = 0; body[1] = 3; body[2] = 0; body[3] = 0;
+    let off = 4;
+    for (const p of parts) { body.set(p, off); off += p.length; }
+    __pg_send(c, null, body);
+    const authRc = __pg_authenticate(c, user, password);
+    if (authRc !== 0) {
+      __net_cmd("close " + c.id);
+      return authRc;
+    }
+    for (;;) {
+      const m = __pg_read_msg(c);
+      if (m[0] === 90) {
+        if (m[1].length === 1) c.txn = m[1][0];
+        break;
+      } else if (m[0] === 83) __pg_param_status(c, m[1]);
+      else if (m[0] === 69) {
+        c.err = __pg_parse_error(m[1]);
+        __net_cmd("close " + c.id);
+        return 12;
+      } else if (m[0] === 78 || m[0] === 75) {
+      } else throw __pg_err(7);
+    }
+    const h = __next_handle++;
+    __pg_conns.set(h, c);
+    __store(out, "u64", h);
+    return 0;
+  } catch (e) {
+    if (c.id !== null) __net_cmd("close " + c.id);
+    return 7;
+  }
+}
+function __pg_close(h) {
+  h = Math.trunc(h);
+  const c = __pg_conns.get(h);
+  if (!c) return 2;
+  __pg_conns.delete(h);
+  for (const k of Array.from(__pg_stmts.keys()))
+    if (__pg_stmts.get(k).conn === h) __pg_stmts.delete(k);
+  if (!c.dead && c.id !== null) {
+    try { __pg_send(c, 88, new Uint8Array(0)); } catch (e) {}
+  }
+  if (c.id !== null) __net_cmd("close " + c.id);
+  return 0;
+}
+function __pg_server_version(h, out, cap, outLen) {
+  const c = __pg_conns.get(Math.trunc(h));
+  if (!c) return 2;
+  return __pg_copy_out(c.version, out, cap, outLen);
+}
+function __pg_txn_status(h, out) {
+  const c = __pg_conns.get(Math.trunc(h));
+  if (!c) return 2;
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u32",
+    c.txn === 73 ? 0 : c.txn === 84 ? 1 : c.txn === 69 ? 2 : 3);
+  return 0;
+}
+function __pg_last_sqlstate(h, out) {
+  const c = __pg_conns.get(Math.trunc(h));
+  if (!c) return 2;
+  if (!c.err) return 3;
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  const s = c.err.code.length === 5 ? c.err.code : "00000";
+  __mem.set(__encoder.encode(s), out);
+  return 0;
+}
+function __pg_last_error(h, detail, out, cap, outLen) {
+  const c = __pg_conns.get(Math.trunc(h));
+  if (!c) return 2;
+  if (!c.err) return 3;
+  return __pg_copy_out(detail ? c.err.det : c.err.msg, out, cap, outLen);
+}
+function __pg_exec(h, sqlPtr, sqlLen) {
+  const c = __pg_conns.get(Math.trunc(h));
+  if (!c) return 2;
+  if (c.dead) return 7;
+  const sql = __my_slice(sqlPtr, sqlLen);
+  if (sql === null || sql.length === 0 || sql.includes(0)) return 1;
+  __pg_clear_result(c);
+  try {
+    const pkt = new Uint8Array(sql.length + 1);
+    pkt.set(sql, 0);
+    __pg_send(c, 81, pkt);
+    return __pg_drain(c, true);
+  } catch (e) {
+    c.dead = true;
+    return e && e.pg === 6 ? 6 : 7;
+  }
+}
+function __pg_prepare(h, sqlPtr, sqlLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  h = Math.trunc(h);
+  const c = __pg_conns.get(h);
+  if (!c) return 2;
+  if (c.dead) return 7;
+  const sql = __my_slice(sqlPtr, sqlLen);
+  if (sql === null || sql.length === 0 || sql.includes(0)) return 1;
+  c.err = null;
+  c.stmtCounter++;
+  const sname = "sa_pg_" + c.stmtCounter;
+  try {
+    const nameB = __encoder.encode(sname);
+    const p = new Uint8Array(nameB.length + 1 + sql.length + 3);
+    p.set(nameB, 0);
+    p.set(sql, nameB.length + 1);
+    __pg_send(c, 80, p);
+    const d = new Uint8Array(1 + nameB.length + 1);
+    d[0] = 83;
+    d.set(nameB, 1);
+    __pg_send(c, 68, d);
+    __pg_send(c, 83, new Uint8Array(0));
+    let params = 0;
+    let sawError = false;
+    for (;;) {
+      const m = __pg_read_msg(c);
+      const kind = m[0], body = m[1];
+      if (kind === 90) {
+        if (body.length === 1) c.txn = body[0];
+        break;
+      } else if (kind === 116) {
+        if (body.length < 2) throw __pg_err(7);
+        params = __pg_u16(body, 0);
+      } else if (kind === 69) {
+        c.err = __pg_parse_error(body);
+        sawError = true;
+      } else if (kind === 84 || kind === 110 || kind === 49
+                 || kind === 83 || kind === 78 || kind === 65
+                 || kind === 75) {
+        if (kind === 83) __pg_param_status(c, body);
+      } else {
+        c.dead = true;
+        throw __pg_err(7);
+      }
+    }
+    if (sawError) return 12;
+    const sid = __next_handle++;
+    const binds = [];
+    for (let i = 0; i < params; i++) binds.push(null);
+    __pg_stmts.set(sid, { conn: h, name: sname, binds: binds });
+    __store(out, "u64", sid);
+    return 0;
+  } catch (e) {
+    c.dead = true;
+    return 7;
+  }
+}
+function __pg_stmt_param_count(stmt, out) {
+  const st = __pg_stmts.get(Math.trunc(stmt));
+  if (!st) return 2;
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", st.binds.length);
+  return 0;
+}
+function __pg_stmt_free(stmt) {
+  stmt = Math.trunc(stmt);
+  const st = __pg_stmts.get(stmt);
+  if (!st) return 2;
+  __pg_stmts.delete(stmt);
+  const c = __pg_conns.get(st.conn);
+  if (c && !c.dead) {
+    try {
+      const nameB = __encoder.encode(st.name);
+      const pkt = new Uint8Array(1 + nameB.length + 1);
+      pkt[0] = 83;
+      pkt.set(nameB, 1);
+      __pg_send(c, 67, pkt);
+      __pg_send(c, 83, new Uint8Array(0));
+      __pg_drain(c, false);
+    } catch (e) { c.dead = true; }
+  }
+  return 0;
+}
+function __pg_bind(stmt, index, kind, v, ptr, len) {
+  const st = __pg_stmts.get(Math.trunc(stmt));
+  if (!st) return 2;
+  index = Math.trunc(index);
+  if (index < 1 || index > st.binds.length) return 1;
+  let value;
+  if (kind === 0) value = null;
+  else if (kind === 1) {
+    const s = __my_slice(ptr, len);
+    if (s === null) return 1;
+    value = s;
+  } else if (kind === 2)
+    value = __encoder.encode(String(Math.trunc(v)));
+  else if (kind === 3) value = __encoder.encode(__my_g17(v));
+  else value = __encoder.encode(Math.trunc(v) !== 0 ? "t" : "f");
+  st.binds[index - 1] = value;
+  return 0;
+}
+function __pg_execute(h, stmt) {
+  h = Math.trunc(h);
+  const c = __pg_conns.get(h);
+  if (!c) return 2;
+  const st = __pg_stmts.get(Math.trunc(stmt));
+  if (!st) return 2;
+  if (st.conn !== h) return 1;
+  if (c.dead) return 7;
+  __pg_clear_result(c);
+  try {
+    const nameB = __encoder.encode(st.name);
+    const parts = [new Uint8Array([0]), nameB, new Uint8Array([0])];
+    const hdr = new Uint8Array(4);
+    hdr[2] = (st.binds.length >> 8) & 0xFF;
+    hdr[3] = st.binds.length & 0xFF;
+    parts.push(hdr);
+    for (const b of st.binds) {
+      const lb = new Uint8Array(4);
+      const n = b === null ? -1 : b.length;
+      lb[0] = (n >> 24) & 0xFF;
+      lb[1] = (n >> 16) & 0xFF;
+      lb[2] = (n >> 8) & 0xFF;
+      lb[3] = n & 0xFF;
+      parts.push(lb);
+      if (b !== null) parts.push(b);
+    }
+    parts.push(new Uint8Array([0, 0]));
+    let total = 0;
+    for (const p of parts) total += p.length;
+    const body = new Uint8Array(total);
+    let off = 0;
+    for (const p of parts) { body.set(p, off); off += p.length; }
+    __pg_send(c, 66, body);
+    __pg_send(c, 68, new Uint8Array([80, 0]));
+    __pg_send(c, 69, new Uint8Array([0, 0, 0, 0, 0]));
+    __pg_send(c, 83, new Uint8Array(0));
+    return __pg_drain(c, true);
+  } catch (e) {
+    c.dead = true;
+    return e && e.pg === 6 ? 6 : 7;
+  }
+}
+function __pg_result_conn(h) {
+  const c = __pg_conns.get(Math.trunc(h));
+  return c && c.hasResult ? c : null;
+}
+function __pg_result_num(h, which, out) {
+  const c = __pg_result_conn(h);
+  if (!c) return 3;
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", which === 0 ? c.rows.length : c.fields.length);
+  return 0;
+}
+function __pg_col_name(h, col, out, cap, outLen) {
+  const c = __pg_result_conn(h);
+  if (!c) return 3;
+  col = Math.trunc(col);
+  if (col < 0 || col >= c.fields.length) return 1;
+  return __pg_copy_out(c.fields[col][0], out, cap, outLen);
+}
+function __pg_col_type_oid(h, col, out) {
+  const c = __pg_result_conn(h);
+  if (!c) return 3;
+  col = Math.trunc(col);
+  if (col < 0 || col >= c.fields.length) return 1;
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u32", c.fields[col][1]);
+  return 0;
+}
+function __pg_cell(c, row, col) {
+  if (row < 0 || col < 0 || row >= c.rows.length) return undefined;
+  const r = c.rows[row];
+  if (col >= r.length) return undefined;
+  return r[col];
+}
+function __pg_cell_is_null_len(h, row, col, isNull, out) {
+  const c = __pg_result_conn(h);
+  if (!c) return 3;
+  const cell = __pg_cell(c, Math.trunc(row), Math.trunc(col));
+  if (cell === undefined) return 1;
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  if (isNull) __store(out, "u32", cell === null ? 1 : 0);
+  else __store(out, "u64", cell === null ? 0 : cell.length);
+  return 0;
+}
+function __pg_cell_copy(h, row, col, out, cap, outLen) {
+  const c = __pg_result_conn(h);
+  if (!c) return 3;
+  const cell = __pg_cell(c, Math.trunc(row), Math.trunc(col));
+  if (cell === undefined) return 1;
+  if (cell === null) return 3;
+  return __pg_copy_out(cell, out, cap, outLen);
+}
+function __pg_parse_i64(s) {
+  const m = /^([+-]?)(0[xX][0-9a-fA-F][0-9a-fA-F_]*|0[oO][0-7][0-7_]*|0[bB][01][01_]*|[0-9][0-9_]*)$/
+    .exec(s);
+  if (!m) return null;
+  let digits = m[2].replace(/_/g, "");
+  let v;
+  try {
+    if (/^0[xX]/.test(digits)) v = BigInt("0x" + digits.substring(2));
+    else if (/^0[oO]/.test(digits)) v = BigInt("0o" + digits.substring(2));
+    else if (/^0[bB]/.test(digits)) v = BigInt("0b" + digits.substring(2));
+    else v = BigInt(digits);
+  } catch (e) { return null; }
+  if (m[1] === "-") v = -v;
+  if (v < -9223372036854775808n || v > 9223372036854775807n)
+    return null;
+  return v;
+}
+function __pg_parse_f64(s) {
+  if (s === "Infinity") return Infinity;
+  if (s === "-Infinity") return -Infinity;
+  if (s === "NaN") return NaN;
+  const low = s.toLowerCase();
+  if (low === "inf" || low === "infinity" || low === "+inf"
+      || low === "+infinity")
+    return Infinity;
+  if (low === "-inf" || low === "-infinity") return -Infinity;
+  if (low === "nan" || low === "+nan" || low === "-nan") return NaN;
+  if (/^[+-]?0[xX][0-9a-fA-F_.]+[pP][+-]?[0-9]+$/.test(s)) {
+    const v = parseFloat(s.replace(/_/g, ""));
+    return Number.isNaN(v) ? null : v;
+  }
+  if (!/^[+-]?([0-9][0-9_]*)?(\.[0-9_]*)?([eE][+-]?[0-9][0-9_]*)?$/
+        .test(s)
+      || !/[0-9]/.test(s))
+    return null;
+  const v = Number(s.replace(/_/g, ""));
+  return Number.isNaN(v) ? null : v;
+}
+function __pg_cell_typed(h, row, col, which, out) {
+  const c = __pg_result_conn(h);
+  if (!c) return 3;
+  const cell = __pg_cell(c, Math.trunc(row), Math.trunc(col));
+  if (cell === undefined) return 1;
+  if (cell === null) return 3;
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  const t = __latin1(cell).trim();
+  if (which === 0) {
+    const v = __pg_parse_i64(t);
+    if (v === null) return 1;
+    __dv.setBigInt64(out, v, true);
+    return 0;
+  } else if (which === 1) {
+    const v = __pg_parse_f64(t);
+    if (v === null) return 1;
+    __store(out, "f64", v);
+    return 0;
+  }
+  if (t === "t") { __store(out, "u32", 1); return 0; }
+  if (t === "f") { __store(out, "u32", 0); return 0; }
+  return 1;
+}
+function __pg_rows_affected(h, out) {
+  const c = __pg_result_conn(h);
+  if (!c) return 3;
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  const tag = c.tag.trim();
+  const n = tag.length;
+  let i = n;
+  while (i > 0 && tag[i - 1] >= "0" && tag[i - 1] <= "9") i--;
+  if (i === n || (i > 0 && tag[i - 1] !== " ")) return 3;
+  __store(out, "u64", Number(tag.substring(i)));
+  return 0;
+}
+
 /* Http server core (sa_http_server_new/start/accept,
    req_get_method/path/header/body, req_free,
    resp_new/resp_stream_new, resp_set_content_type,
@@ -26402,6 +27205,62 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__my_result_num(%s, 5)" (arg 0))
        | "sa_mysql_result_warnings" ->
            assign (Printf.sprintf "__my_result_num(%s, 6)" (arg 0))
+       | "sa_pg_connect" ->
+           assign (Printf.sprintf "__pg_connect(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6) (arg 7) (arg 8) (arg 9) (arg 10) (arg 11))
+       | "sa_pg_close" ->
+           assign (Printf.sprintf "__pg_close(%s)" (arg 0))
+       | "sa_pg_server_version" ->
+           assign (Printf.sprintf "__pg_server_version(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pg_txn_status" ->
+           assign (Printf.sprintf "__pg_txn_status(%s, %s)" (arg 0) (arg 1))
+       | "sa_pg_last_sqlstate" ->
+           assign (Printf.sprintf "__pg_last_sqlstate(%s, %s)" (arg 0) (arg 1))
+       | "sa_pg_last_error" ->
+           assign (Printf.sprintf "__pg_last_error(%s, false, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pg_last_error_detail" ->
+           assign (Printf.sprintf "__pg_last_error(%s, true, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pg_exec" ->
+           assign (Printf.sprintf "__pg_exec(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_pg_prepare" ->
+           assign (Printf.sprintf "__pg_prepare(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pg_stmt_param_count" ->
+           assign (Printf.sprintf "__pg_stmt_param_count(%s, %s)" (arg 0) (arg 1))
+       | "sa_pg_stmt_free" ->
+           assign (Printf.sprintf "__pg_stmt_free(%s)" (arg 0))
+       | "sa_pg_bind_null" ->
+           assign (Printf.sprintf "__pg_bind(%s, %s, 0, 0, 0, 0)" (arg 0) (arg 1))
+       | "sa_pg_bind_text" ->
+           assign (Printf.sprintf "__pg_bind(%s, %s, 1, 0, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pg_bind_i64" ->
+           assign (Printf.sprintf "__pg_bind(%s, %s, 2, %s, 0, 0)" (arg 0) (arg 1) (arg 2))
+       | "sa_pg_bind_f64" ->
+           assign (Printf.sprintf "__pg_bind(%s, %s, 3, %s, 0, 0)" (arg 0) (arg 1) (arg 2))
+       | "sa_pg_bind_bool" ->
+           assign (Printf.sprintf "__pg_bind(%s, %s, 4, %s, 0, 0)" (arg 0) (arg 1) (arg 2))
+       | "sa_pg_execute" ->
+           assign (Printf.sprintf "__pg_execute(%s, %s)" (arg 0) (arg 1))
+       | "sa_pg_result_rows" ->
+           assign (Printf.sprintf "__pg_result_num(%s, 0, %s)" (arg 0) (arg 1))
+       | "sa_pg_result_cols" ->
+           assign (Printf.sprintf "__pg_result_num(%s, 1, %s)" (arg 0) (arg 1))
+       | "sa_pg_col_name" ->
+           assign (Printf.sprintf "__pg_col_name(%s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_pg_col_type_oid" ->
+           assign (Printf.sprintf "__pg_col_type_oid(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_pg_cell_is_null" ->
+           assign (Printf.sprintf "__pg_cell_is_null_len(%s, %s, %s, true, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pg_cell_len" ->
+           assign (Printf.sprintf "__pg_cell_is_null_len(%s, %s, %s, false, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pg_cell_copy" ->
+           assign (Printf.sprintf "__pg_cell_copy(%s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_pg_cell_i64" ->
+           assign (Printf.sprintf "__pg_cell_typed(%s, %s, %s, 0, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pg_cell_f64" ->
+           assign (Printf.sprintf "__pg_cell_typed(%s, %s, %s, 1, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pg_cell_bool" ->
+           assign (Printf.sprintf "__pg_cell_typed(%s, %s, %s, 2, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_pg_rows_affected" ->
+           assign (Printf.sprintf "__pg_rows_affected(%s, %s)" (arg 0) (arg 1))
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"
