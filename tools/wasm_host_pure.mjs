@@ -6391,6 +6391,24 @@ export function makePureEnv(H) {
     sa_hmac_sha256: hmacRaw("sha256"),
     sa_hmac_sha256_hex: hmacHex("sha256", 64),
   });
+  // ---- digest family (unit 73a; interp sa_sha1/sa_sha256) ----
+  // (data,len,out) raw digest. out null -> 1 first, then
+  // len>0 && data null -> 1; len<=0 reads empty; bad ptr
+  // inside try -> 1. Node createHash byte-equal.
+  const digestRaw = (alg) => (data, len, out) => {
+    if (BigInt(out) === 0n) return 1n;
+    const dl = suI63(len);
+    if (dl > 0 && BigInt(data) === 0n) return 1n;
+    try {
+      const buf = dl <= 0 ? Buffer.alloc(0) : memBytes(data, BigInt(dl));
+      writeMem(out, createHash(alg).update(buf).digest());
+      return 0n;
+    } catch { return 1n; }
+  };
+  Object.assign(env, {
+    sa_sha1: digestRaw("sha1"),
+    sa_sha256: digestRaw("sha256"),
+  });
   // ---- rsa_pkcs1 family (unit 66c; interp sa_rsa_pkcs1_*) ----
   // verify (key,klen,hash_alg,digest,dlen,sig,slen,out_valid),
   // sign (key,klen,hash_alg,digest,dlen,out,cap,out_len).
