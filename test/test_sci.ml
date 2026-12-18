@@ -96647,6 +96647,119 @@ L_ERR:
     !cnt
     return 1
 |}) 0 "ok\n";
+  (* json empty-key A+ check order: get_bool/i64/f64 check
+     handle/kind before the key in the interpreter (bad handle
+     or non-object root returns 2 even with an empty or
+     unreadable key); C checked the key first and returned 3.
+     Object + empty/unreadable key keeps returning 3 where the
+     interpreter crashes (uncaught Not_found), registered
+     divergence, code value kept at 3 pending ruling.
+     get_string keeps key-first order (empty key returns 1
+     before handle check, same as interpreter).  Order subset
+     verified interpreter ok / C err manually before insert. *)
+  run_case "core_json_empty_key_order" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const DOC = utf8:"{\"\":true,\"n\":42,\"f\":1.5}"
+@const ARR = utf8:"[1,2]"
+@const KEY_N = utf8:"n"
+@extern sa_json_parse(&bytes: ptr, len: u64) -> u64
+@extern sa_json_object_get_string(node: u64, &key: ptr, key_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    root = call @sa_json_parse(&DOC, 24)
+    arr = call @sa_json_parse(&ARR, 5)
+    r = call @sa_json_object_get_bool(77, &KEY_N, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_bool(arr, &KEY_N, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_i64(77, &KEY_N, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_f64(arr, &KEY_N, 0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_bool(root, &KEY_N, 0, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_bool(77, &KEY_N, 1099511627776, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_bool(root, &KEY_N, 1099511627776, &slot)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_string(77, &KEY_N, 0, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_json_object_get_bool(root, &KEY_N, -1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load slot+0 as u8
+    c = call @chk(bv, 1)
+    cnt = add cnt, c
+    !c
+    !bv
+    r = call @sa_json_object_get_i64(root, &KEY_N, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    !root
+    !arr
+    !slot
+    !slot2
+    ok = eq cnt, 12
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   let shadow_c =
     emit_src
       (prelude
