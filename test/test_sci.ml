@@ -95187,6 +95187,169 @@ L_E:
   in
   check "emit_c alloc registry cut4c interior lookup"
     (contains cut4c_c "sa_reg_interior");
+  run_case "core_alloc_registry_fixed_out" (prelude ^ {|@const ABC = utf8:"abc"
+@const SEED = hex:\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60
+@const IP = utf8:"1.2.3.4"
+@const IP6 = utf8:"::1"
+@const ISO = utf8:"2025-01-01T00:00:00Z"
+@const KEY256 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const NONCE = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const PT = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const PW = utf8:"hello-cxu"
+@const SIGDER = hex:\x30\x26\x02\x21\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x01\x01
+@const ERR_MSG = utf8:"err\n"
+@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32
+@extern sa_ed25519_sign(&seed: ptr, &msg: ptr, msg_len: u64, &out_sig: ptr) -> i32
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_net_ipv6_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_bcrypt_hash(&pw: ptr, pw_len: u64, cost: u32, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ecdsa_signature_der_to_raw(&der: ptr, der_len: u64, &out_raw: ptr) -> i32
+@extern sa_crypto_timing_safe_equal(&a: ptr, alen: u64, &b: ptr, blen: u64, &out: ptr) -> i32
+@extern sa_time_parse_iso(&iso: ptr, len: u64, &out_ms: ptr) -> i32
+@extern sa_fmt_i64_into(v: i64, base: i64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    small = alloc 8
+    olen = alloc 8
+    r = call @sa_sha256(&ABC, 3, &small)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    big = alloc 64
+    r = call @sa_sha256(&ABC, 3, &big)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load big+0 as u8
+    c = call @chk(bv, 186)
+    cnt = add cnt, c
+    !c
+    !bv
+    !big
+    r = call @sa_ed25519_sign(&SEED, &ABC, 3, &small)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    tiny = alloc 2
+    r = call @sa_net_ipv4_parse_ascii(&IP, 7, &tiny)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_ipv6_parse_ascii(&IP6, 3, &small)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_aes_gcm_encrypt(&KEY256, 32, &NONCE, &ABC, 0, &PT, 16, &small, 64, &olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_bcrypt_hash(&PW, 9, 4, &small, 128, &olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_ecdsa_signature_der_to_raw(&SIGDER, 40, &small)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABC, 3, &tiny)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    !tiny
+    r = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABC, 3, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    slot4 = alloc 4
+    r = call @sa_time_parse_iso(&ISO, 20, &slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot4
+    slot8 = alloc 8
+    r = call @sa_time_parse_iso(&ISO, 20, &slot8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot8+0 as i64
+    c = call @chk(v, 1735689600000)
+    cnt = add cnt, c
+    !c
+    !v
+    !slot8
+    buf = alloc 64
+    olen4 = alloc 4
+    r = call @sa_fmt_i64_into(12345, 10, &buf, 64, &olen4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !olen4
+    r = call @sa_fmt_i64_into(12345, 10, &buf, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load olen+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    !buf
+    !olen
+    !small
+    ok = eq cnt, 20
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
