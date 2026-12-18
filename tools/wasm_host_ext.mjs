@@ -1059,6 +1059,17 @@ export function makeExtEnv(H) {
           try { seek(f.fd, Number(whence), Number(offset)); return 0n; }
           catch (e) { return e.code === "EINVAL" ? 1n : errCode(e); }
         },
+        // fs_watch family (unit 60a): interp/asm have no watcher
+        // backend -- create zeroes the out handle and every entry
+        // returns 8 (unsupported), out-params otherwise untouched.
+        // Mirror exactly; a real inotify surface would diverge
+        // from both other backends.
+        sa_fs_watch_create(out) { storeU64(out, 0n); return 8n; },
+        sa_fs_watch_add() { return 8n; },
+        sa_fs_watch_remove() { return 8n; },
+        sa_fs_watch_poll() { return 8n; },
+        sa_fs_watch_next() { return 8n; },
+        sa_fs_watch_close() { return 8n; },
         sa_std_fs_open_read(ptr, len, out) {
           storeU64(out, 0n);
           try {
