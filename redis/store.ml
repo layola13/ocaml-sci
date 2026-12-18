@@ -866,5 +866,6 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "UNSUBSCRIBE"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "unsubscribe");Resp.Bulk None;Resp.Int 0L])
  | "PSUBSCRIBE"::_, _::pat::_ -> Resp.Array (Some [Resp.Bulk (Some "psubscribe");Resp.Bulk (Some pat);Resp.Int 1L])
  | "PUNSUBSCRIBE"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "punsubscribe");Resp.Bulk None;Resp.Int 0L])
+ | "PUBSUB"::_, _ -> Resp.Array (Some [])
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
