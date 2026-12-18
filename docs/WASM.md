@@ -311,11 +311,21 @@ size 比较用立即数不预置 tmp。alloc500k ABAB 0.754x，
 其余合成例持平；fresh inline 每站约 +26B 已披露。
 validated release 校验合并定价反慢 1.07x 不实施。
 普查仍 1942/1942，test_wasm 70/70。
-详见 RESULT-WASM-UNIT36.md。
+详见 RESULT-WASM-UNIT36.md。单元 37 体积再优化：
+审计扩 fresh 站分布/magic 体/const0-set 可删性/data
+间隙。peephole 删 const 0; local.set/tee（非 param、
+无先行引用、不在 loop 内，locals 零初始化；287 站，
+含 alloc/release helper prev 初始化）；data 按 kind
+对齐打包（vtable/struct 保持 8，byte const 与 text
+align 1，aligned 排前、段表按地址排序，全模块单
+segment 零间隙）；alloc slow path 删 dst=0 初始化，
+bump 条件改测 cur。语料抽样 124540→122229B
+（-1.9%）、中位 483→469B，examples -1.5%。普查仍
+1942/1942，test_wasm 71/71。详见 RESULT-WASM-UNIT37.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 70 项
+./_build/default/test/test_wasm.exe          # 结构测试 71 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
