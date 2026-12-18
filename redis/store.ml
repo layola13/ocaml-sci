@@ -49,6 +49,18 @@ let geo_dist_m (lon1, lat1) (lon2, lat2) =
   let dlat = rad (lat2 -. lat1) and dlon = rad (lon2 -. lon1) in
   let a = sin (dlat /. 2.) ** 2. +. cos (rad lat1) *. cos (rad lat2) *. sin (dlon /. 2.) ** 2. in
   6372797.560856 *. 2. *. asin (sqrt a)
+(* Deep-copy the entry at [a] onto [b] (all types + expiry); caller checks
+   [a] exists and [a <> b]. Destination's old entry is discarded. *)
+let copy_entry a b =
+  remove_all b;
+  (match Hashtbl.find_opt tbl a with Some v -> Hashtbl.replace tbl b v | None -> ());
+  (match Hashtbl.find_opt hashes a with Some h -> Hashtbl.replace hashes b (Hashtbl.copy h) | None -> ());
+  (match Hashtbl.find_opt lists a with Some r -> Hashtbl.replace lists b (ref !r) | None -> ());
+  (match Hashtbl.find_opt sets a with Some h -> Hashtbl.replace sets b (Hashtbl.copy h) | None -> ());
+  (match Hashtbl.find_opt zsets a with Some h -> Hashtbl.replace zsets b (Hashtbl.copy h) | None -> ());
+  (match Hashtbl.find_opt hlls a with Some h -> Hashtbl.replace hlls b (Hashtbl.copy h) | None -> ());
+  (match Hashtbl.find_opt streams a with Some r -> Hashtbl.replace streams b (ref !r) | None -> ());
+  (match Hashtbl.find_opt expiry a with Some t -> Hashtbl.replace expiry b t | None -> ())
 let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match List.map String.uppercase_ascii args, args with
  | "PING"::_, _ -> Resp.Simple "PONG"
  | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
@@ -299,8 +311,29 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "GETSET"::_, _::k::v::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (let old=Hashtbl.find_opt tbl k in remove_all k; Hashtbl.replace tbl k v; Resp.Bulk old)
  | "GETRANGE"::_, _::k::s::e::_ -> (match Hashtbl.find_opt tbl k with None->if exists k then Resp.Error wrong else Resp.Bulk (Some "") | Some v->let n=String.length v in let norm i=if i<0 then n+i else i in let s=max 0 (norm (try int_of_string s with _->n)) and e=min (n-1) (norm (try int_of_string e with _-> -1)) in Resp.Bulk (Some (if s>e||s>=n then "" else String.sub v s (e-s+1))))
  | "SETRANGE"::_, _::k::off::v::_ -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (try Some (int_of_string off) with _->None) with Some off when off>=0->let old=match Hashtbl.find_opt tbl k with Some o->o|None->"" in let need=off+String.length v in let buf=Bytes.make (max (String.length old) need) '\000' in Bytes.blit_string old 0 buf 0 (String.length old); Bytes.blit_string v 0 buf off (String.length v); let nv=Bytes.to_string buf in Hashtbl.replace tbl k nv; Resp.Int (Int64.of_int (String.length nv)) | _->Resp.Error "ERR offset is out of range")
- | "RENAME"::_, _::a::b::_ -> (match Hashtbl.find_opt tbl a with Some v->Hashtbl.replace tbl b v;Hashtbl.remove tbl a;Resp.Simple "OK"|None->Resp.Error "ERR no such key")
- | "COPY"::_, _::a::b::_ -> (match Hashtbl.find_opt tbl a with Some v->Hashtbl.replace tbl b v;Resp.Int 1L|None->Resp.Int 0L)
+ | "RENAME"::_, _::a::b::rest ->
+   if rest<>[] then Resp.Error "ERR wrong number of arguments for 'rename' command"
+   else if a=b then Resp.Error "ERR source and destination objects are the same"
+   else if not (exists a) then Resp.Error "ERR no such key"
+   else (ignore (expired b); copy_entry a b; remove_all a; Resp.Simple "OK")
+ | "RENAMENX"::_, _::a::b::rest ->
+   if rest<>[] then Resp.Error "ERR wrong number of arguments for 'renamenx' command"
+   else if a=b then Resp.Error "ERR source and destination objects are the same"
+   else if not (exists a) then Resp.Error "ERR no such key"
+   else (ignore (expired b); if exists b then Resp.Int 0L else (copy_entry a b; remove_all a; Resp.Int 1L))
+ | "COPY"::_, _::a::b::rest ->
+   let replace = match List.map String.uppercase_ascii rest with [] -> Some false | ["REPLACE"] -> Some true | _ -> None in
+   (match replace with
+    | None -> Resp.Error "ERR syntax error"
+    | Some _ when a=b -> Resp.Error "ERR source and destination objects are the same"
+    | Some repl ->
+      ignore (expired b);
+      if not (exists a) then Resp.Int 0L
+      else if exists b && not repl then Resp.Int 0L
+      else (copy_entry a b; Resp.Int 1L))
+ | "RENAME"::_, _ -> Resp.Error "ERR wrong number of arguments for 'rename' command"
+ | "RENAMENX"::_, _ -> Resp.Error "ERR wrong number of arguments for 'renamenx' command"
+ | "COPY"::_, _ -> Resp.Error "ERR wrong number of arguments for 'copy' command"
  | (("ZRANK"|"ZREVRANK") as cmd)::_, _::k::m::_ -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Bulk None | Some h->if not (Hashtbl.mem h m) then Resp.Bulk None else let sorted=Hashtbl.fold (fun mm sc a->(sc,mm)::a) h [] |> List.sort (fun (a,x) (b,y)->if a<>b then compare a b else compare x y) in let rec find i=function []->None|(_,mm)::r->if mm=m then Some i else find (i+1) r in (match find 0 sorted with Some i->Resp.Int (Int64.of_int (if cmd="ZREVRANK" then List.length sorted-1-i else i))|None->Resp.Bulk None))
  | "ZCOUNT"::_, _::k::lo::hi::_ -> (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some h->let bound s=let excl=String.length s>0&&s.[0]='(' in let s=if excl then String.sub s 1 (String.length s-1) else s in let v=match String.lowercase_ascii s with "-inf"->neg_infinity|"+inf"|"inf"->infinity|_->(try float_of_string s with _->nan) in (v,excl) in let (lo,lo_excl)=bound lo and (hi,hi_excl)=bound hi in if classify_float lo=FP_nan||classify_float hi=FP_nan then Resp.Error "ERR min or max is not a float" else Resp.Int (Int64.of_int (Hashtbl.fold (fun _ sc a->if (if lo_excl then sc>lo else sc>=lo)&&(if hi_excl then sc<hi else sc<=hi) then a+1 else a) h 0)))
  | "INFO"::_, _ -> Resp.Bulk (Some "# Server\r\nredis_version:7.0.0-ocaml\r\n")
