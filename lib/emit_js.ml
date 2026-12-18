@@ -769,6 +769,28 @@
      start_tls upgrading a supervisor socket through
      its synthetic raw fd, without python3 connect
      reporting -5 and close sending no close_notify),
+     the DTLS server core ([sa_std_dtls_supported],
+     [server_ctx_create]/[server_ctx_free] files-only,
+     [server_accept]/[server_read]/[server_write]/
+     [server_close], [status_json] and the
+     [buffer_data]/[buffer_len]/[buffer_free] trio; no
+     client family): handles from the shared 1000000
+     counter isolated from the TLS server tables,
+     negative codes (-22 invalid, -5 io/handshake),
+     out slots zeroed before validation, a cert/key
+     mismatch deferred to accept which reports -5
+     before any IO, accept not consuming the udp
+     handle and close not closing it, read cap 0 /
+     write len 0 / dead / close_notify reads all -5,
+     partial-cap leftover, 8192-byte write records,
+     none touching [sa_std_last_error]; sessions in
+     the python3 net supervisor over libssl DTLS 1.2
+     via a memory-BIO shuttle (AES-128-GCM first,
+     P-256 only), no HelloVerifyRequest cookie
+     exchange, accept taking a udp handle or its
+     synthetic raw fd with other fds at -5, one record
+     per read, without python3/libssl creation and
+     accept reporting -5),
      the http client/request construction core
      ([sa_http_client_new]/[sa_http_client_new_with_profile]/
      [sa_http_client_new_with_proxy]/
@@ -14086,6 +14108,15 @@ const __NET_HELPER = [
   "    sig(lib.SSL_new,VP,[VP])",
   "    sig(lib.SSL_set_fd,ctypes.c_int,[VP,ctypes.c_int])",
   "    sig(lib.SSL_connect,ctypes.c_int,[VP])",
+  "    sig(lib.DTLS_server_method,VP,[])",
+  "    sig(lib.SSL_CTX_set_cipher_list,ctypes.c_int,[VP,ctypes.c_char_p])",
+  "    sig(lib.BIO_new,VP,[VP])",
+  "    sig(lib.BIO_s_mem,VP,[])",
+  "    sig(lib.BIO_read,ctypes.c_int,[VP,VP,ctypes.c_int])",
+  "    sig(lib.BIO_write,ctypes.c_int,[VP,VP,ctypes.c_int])",
+  "    sig(lib.BIO_ctrl,ctypes.c_long,[VP,ctypes.c_int,ctypes.c_long,VP])",
+  "    sig(lib.SSL_set_bio,None,[VP,VP,VP])",
+  "    sig(lib.SSL_accept,ctypes.c_int,[VP])",
   "    sig(lib.SSL_read,ctypes.c_int,[VP,VP,ctypes.c_int])",
   "    sig(lib.SSL_write,ctypes.c_int,[VP,VP,ctypes.c_int])",
   "    sig(lib.SSL_shutdown,ctypes.c_int,[VP])",
@@ -14519,13 +14550,130 @@ const __NET_HELPER = [
   "        return False",
   "    sock.sendall(bytes([21,3,3,0,2,2,code]))",
   "    return True",
+  "dtls_sess={}",
+  "class DtlsSess:",
+  "    def __init__(self,sock,ctx,sslobj,rbio,wbio):",
+  "        self.sock=sock;self.ctx=ctx;self.ssl=sslobj",
+  "        self.rbio=rbio;self.wbio=wbio",
+  "        self.peer=False;self.dead=False",
+  "    def drain(self):",
+  "        lib,cry,ctypes=shaped_lib()",
+  "        while True:",
+  "            buf=ctypes.create_string_buffer(65536)",
+  "            n=lib.BIO_read(self.wbio,buf,65536)",
+  "            if n<=0:",
+  "                break",
+  "            if self.peer:",
+  "                try:",
+  "                    self.sock.send(buf.raw[:n])",
+  "                except OSError:",
+  "                    pass",
+  "    def feed(self,timeout):",
+  "        lib,cry,ctypes=shaped_lib()",
+  "        r,_,_=select.select([self.sock],[],[],timeout)",
+  "        if not r:",
+  "            return False",
+  "        data,addr=self.sock.recvfrom(65536)",
+  "        if not self.peer:",
+  "            self.peer=True",
+  "            try:",
+  "                self.sock.connect(addr)",
+  "            except OSError:",
+  "                pass",
+  "        if data:",
+  "            lib.BIO_write(self.rbio,data,len(data))",
+  "        return True",
+  "    def free(self):",
+  "        lib,cry,ctypes=shaped_lib()",
+  "        lib.SSL_free(self.ssl)",
+  "        lib.SSL_CTX_free(self.ctx)",
+  "def dtls_accept(sock,certpem,keypem):",
+  "    lib,cry,ctypes=shaped_lib()",
+  "    ctx=lib.SSL_CTX_new(lib.DTLS_server_method())",
+  "    if not ctx:",
+  "        raise ShapedErr(-5)",
+  "    sess=None;paths=[]",
+  "    try:",
+  "        lib.SSL_CTX_ctrl(ctx,123,0xfefd,None)",
+  "        lib.SSL_CTX_ctrl(ctx,124,0xfefd,None)",
+  "        lib.SSL_CTX_set_cipher_list(ctx,",
+  "            b'ECDHE-RSA-AES128-GCM-SHA256:'",
+  "            b'ECDHE-ECDSA-AES128-GCM-SHA256:'",
+  "            b'ECDHE-RSA-AES256-GCM-SHA384:'",
+  "            b'ECDHE-ECDSA-AES256-GCM-SHA384')",
+  "        lib.SSL_CTX_ctrl(ctx,92,0,b'P-256')",
+  "        cpath=shaped_tmp(certpem,paths)",
+  "        kpath=shaped_tmp(keypem,paths)",
+  "        if not lib.SSL_CTX_use_certificate_chain_file(ctx,cpath.encode()):",
+  "            raise ShapedErr(-5)",
+  "        if not lib.SSL_CTX_use_PrivateKey_file(ctx,kpath.encode(),1):",
+  "            raise ShapedErr(-5)",
+  "        if not lib.SSL_CTX_check_private_key(ctx):",
+  "            raise ShapedErr(-5)",
+  "        sslobj=lib.SSL_new(ctx)",
+  "        if not sslobj:",
+  "            raise ShapedErr(-5)",
+  "        rbio=lib.BIO_new(lib.BIO_s_mem())",
+  "        wbio=lib.BIO_new(lib.BIO_s_mem())",
+  "        lib.BIO_ctrl(rbio,130,-1,None)",
+  "        lib.SSL_set_bio(sslobj,rbio,wbio)",
+  "        sess=DtlsSess(sock,ctx,sslobj,rbio,wbio)",
+  "        for _ in range(60):",
+  "            r=lib.SSL_accept(sslobj)",
+  "            sess.drain()",
+  "            if r==1:",
+  "                return sess",
+  "            if lib.SSL_get_error(sslobj,r) not in (2,3):",
+  "                raise ShapedErr(-5)",
+  "            if not sess.feed(2):",
+  "                lib.SSL_ctrl(sslobj,74,0,None)",
+  "                sess.drain()",
+  "        raise ShapedErr(-5)",
+  "    except BaseException:",
+  "        if sess is not None:",
+  "            sess.free()",
+  "        else:",
+  "            lib.SSL_CTX_free(ctx)",
+  "        raise",
+  "    finally:",
+  "        for path in paths:",
+  "            try:",
+  "                os.unlink(path)",
+  "            except OSError:",
+  "                pass",
+  "def dtls_read(sess,cap):",
+  "    lib,cry,ctypes=shaped_lib()",
+  "    while True:",
+  "        buf=ctypes.create_string_buffer(cap)",
+  "        n=lib.SSL_read(sess.ssl,buf,cap)",
+  "        sess.drain()",
+  "        if n>0:",
+  "            return buf.raw[:n]",
+  "        if lib.SSL_get_error(sess.ssl,n) not in (2,3):",
+  "            sess.dead=True",
+  "            raise ShapedErr(-5)",
+  "        if not sess.feed(30):",
+  "            lib.SSL_ctrl(sess.ssl,74,0,None)",
+  "            sess.drain()",
+  "def dtls_write(sess,data):",
+  "    lib,cry,ctypes=shaped_lib()",
+  "    off=0",
+  "    while off<len(data):",
+  "        chunk=data[off:off+8192]",
+  "        n=lib.SSL_write(sess.ssl,chunk,len(chunk))",
+  "        sess.drain()",
+  "        if n<=0:",
+  "            sess.dead=True",
+  "            raise ShapedErr(-5)",
+  "        off+=n",
+  "    return len(data)",
   "while True:",
   "    parts=readcmd()",
   "    if parts is None:",
   "        break",
   "    cmd=parts[0]",
   "    try:",
-  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown','poll','tlsstart','tlsshapedstart','tlsread','tlswrite','tlsaccept','tlsclose') and int(parts[1]) not in socks:",
+  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown','poll','tlsstart','tlsshapedstart','tlsread','tlswrite','tlsaccept','tlsclose','dtlsaccept','dtlsread','dtlswrite','dtlsclose') and int(parts[1]) not in socks:",
   "            raise OSError(9,'bad id')",
   "        if cmd=='listen' or cmd=='connect':",
   "            fam=socket.AF_INET6 if parts[1]=='6' else socket.AF_INET",
@@ -14839,6 +14987,48 @@ const __NET_HELPER = [
   "                    except Exception:",
   "                        pass",
   "                    send('tlserr -5')",
+  "        elif cmd=='dtlsaccept':",
+  "            sid=int(parts[1])",
+  "            try:",
+  "                old=dtls_sess.pop(sid,None)",
+  "                if old is not None:",
+  "                    old.free()",
+  "                dtls_sess[sid]=dtls_accept(socks[sid],",
+  "                    unb64(parts[2]),unb64(parts[3]))",
+  "                send('ok')",
+  "            except BaseException:",
+  "                send('tlserr -5')",
+  "        elif cmd=='dtlsread':",
+  "            sess=dtls_sess.get(int(parts[1]))",
+  "            if sess is None or sess.dead:",
+  "                send('tlserr -5')",
+  "            else:",
+  "                try:",
+  "                    data=dtls_read(sess,int(parts[2]))",
+  "                    send('ok %d %s'%(len(data),b64(data)))",
+  "                except BaseException:",
+  "                    send('tlserr -5')",
+  "        elif cmd=='dtlswrite':",
+  "            sess=dtls_sess.get(int(parts[1]))",
+  "            if sess is None or sess.dead:",
+  "                send('tlserr -5')",
+  "            else:",
+  "                try:",
+  "                    send('ok %d'%dtls_write(sess,unb64(parts[2])))",
+  "                except BaseException:",
+  "                    send('tlserr -5')",
+  "        elif cmd=='dtlsclose':",
+  "            sess=dtls_sess.pop(int(parts[1]),None)",
+  "            if sess is not None:",
+  "                try:",
+  "                    if not sess.dead:",
+  "                        lib,cry,ctypes=shaped_lib()",
+  "                        lib.SSL_shutdown(sess.ssl)",
+  "                        sess.drain()",
+  "                except Exception:",
+  "                    pass",
+  "                sess.free()",
+  "            send('ok')",
   "        elif cmd=='tlsclose':",
   "            s=socks.pop(int(parts[1]),None)",
   "            if s is not None:",
@@ -17424,6 +17614,202 @@ function __tlssrv_buffer_free(h) {
   if (h === 0) return 0;
   if (!__tlssrv_probe.has(h)) return -22;
   __tlssrv_probe.delete(h);
+  return 0;
+}
+/* DTLS server core (sa_std_dtls_supported,
+   server_ctx_create/server_ctx_free, server_accept/
+   server_read/server_write/server_close, status_json,
+   buffer_data/len/free; there is no client family),
+   mirroring the interpreter: handles from the shared
+   1000000 counter in tables isolated from the TLS
+   server family, negative codes (-22 invalid, -5 io/
+   handshake), out slots zeroed before validation with
+   a null out reporting -22, ctx_create files-only
+   with path lengths capped below 4096 and a cert/key
+   mismatch deferred to accept (which then reports -5
+   before any IO and does not consume the fd), accept
+   not consuming the udp handle and close not closing
+   it (caller keeps ownership, as in the interpreter),
+   read cap 0 / write len 0 / dead session / alert
+   including close_notify all -5, partial-cap reads
+   keeping the record leftover, writes chunked into
+   8192-byte records, probe buffers family-scoped,
+   none of the family touching sa_std_last_error.
+   Sessions live in the python3 net supervisor over
+   libssl DTLS 1.2 (memory-BIO shuttle onto the udp
+   socket, since BIO dgram recvmsg is blocked in some
+   sandboxes; AES-128-GCM first, P-256 only, like the
+   interpreter).  Disclosed divergences: no
+   HelloVerifyRequest cookie exchange (the ClientHello
+   is accepted directly, so a garbage first datagram
+   fails fast instead of after the interpreter's
+   cookie-phase timeouts); accept takes a std_net udp
+   handle or its synthetic raw fd, stream handles and
+   other raw fds report -5; a read returns at most one
+   record where the interpreter concatenates every
+   record in the datagram; the peer is fixed at accept
+   (later datagrams from another address are filtered
+   by the connected socket, the interpreter would
+   switch peer); without python3 or libssl context
+   creation and accept report -5 where the interpreter
+   would succeed. */
+const __dtls_ctxs = new Map();
+const __dtls_sessions = new Map();
+const __dtls_probe = new Map();
+function __dtls_supported(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u32", 1);
+  return 0;
+}
+function __dtls_ctx_create(certPtr, certLen, keyPtr, keyLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  certPtr = Math.trunc(certPtr);
+  keyPtr = Math.trunc(keyPtr);
+  certLen = Math.trunc(certLen);
+  keyLen = Math.trunc(keyLen);
+  if (certPtr === 0 || keyPtr === 0 || certLen < 0 || keyLen < 0
+      || certLen >= 4096 || keyLen >= 4096) return -22;
+  let certPath, keyPath;
+  try {
+    certPath = __bytes(certPtr, certLen);
+    keyPath = __bytes(keyPtr, keyLen);
+  } catch (e) { return -22; }
+  const fs = __node_fs();
+  if (!fs) return -5;
+  let certPem, keyPem;
+  try {
+    certPem = new Uint8Array(fs.readFileSync(__latin1(certPath)));
+    keyPem = new Uint8Array(fs.readFileSync(__latin1(keyPath)));
+  } catch (e) { return -5; }
+  const resp = __net_cmd("tlsctxcheck 1 "
+    + __pty_b64(certPem) + " " + __pty_b64(keyPem));
+  if (!resp) return -5;
+  if (resp.startsWith("tlserr "))
+    return parseInt(resp.split(" ")[1], 10);
+  const parts = resp.split(" ");
+  if (parts[0] !== "ok" || parts.length < 4) return -5;
+  const h = __fs_next++;
+  __dtls_ctxs.set(h, {
+    cert: __latin1(Buffer.from(parts[1], "base64")),
+    key: __latin1(Buffer.from(parts[2], "base64")),
+    broken: parts[3] === "1"
+  });
+  __store(out, "u64", h);
+  return 0;
+}
+function __dtls_ctx_free(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 0;
+  if (!__dtls_ctxs.has(h)) return -22;
+  __dtls_ctxs.delete(h);
+  return 0;
+}
+function __dtls_accept(ctxH, fd, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const ctx = __dtls_ctxs.get(Math.trunc(ctxH));
+  if (!ctx) return -22;
+  fd = Math.trunc(fd);
+  if (fd < 0) return -22;
+  if (ctx.broken) return -5;
+  let id;
+  if (__net_udps.has(fd)) id = __net_udps.get(fd);
+  else if (__net_synth.has(fd)) id = __net_synth.get(fd);
+  else return -5;
+  const resp = __net_cmd("dtlsaccept " + id + " "
+    + __pty_b64(Buffer.from(ctx.cert, "latin1")) + " "
+    + __pty_b64(Buffer.from(ctx.key, "latin1")));
+  if (!resp) return -5;
+  if (resp.startsWith("tlserr "))
+    return parseInt(resp.split(" ")[1], 10);
+  if (resp !== "ok") return -5;
+  const h = __fs_next++;
+  __dtls_sessions.set(h, { id: id, dead: false });
+  __store(out, "u64", h);
+  return 0;
+}
+function __dtls_read(h, buf, cap, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const sess = __dtls_sessions.get(Math.trunc(h));
+  if (!sess) return -22;
+  buf = Math.trunc(buf);
+  if (buf === 0) return -22;
+  cap = Math.trunc(cap);
+  if (cap < 0) return -22;
+  if (cap === 0 || sess.dead) return -5;
+  const resp = __net_cmd("dtlsread " + sess.id + " " + cap);
+  if (!resp || !resp.startsWith("ok ")) {
+    sess.dead = true;
+    return -5;
+  }
+  const data = Buffer.from(resp.split(" ")[2] || "", "base64");
+  try { __mem.set(data, buf); }
+  catch (e) { sess.dead = true; return -5; }
+  __store(out, "u64", data.length);
+  return 0;
+}
+function __dtls_write(h, buf, len, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const sess = __dtls_sessions.get(Math.trunc(h));
+  if (!sess) return -22;
+  buf = Math.trunc(buf);
+  if (buf === 0) return -22;
+  len = Math.trunc(len);
+  if (len < 0) return -22;
+  if (len === 0) return -5;
+  let data;
+  try { data = __bytes(buf, len); }
+  catch (e) { return -22; }
+  if (sess.dead) return -5;
+  const resp = __net_cmd("dtlswrite " + sess.id + " " + __pty_b64(data));
+  if (!resp || !resp.startsWith("ok ")) {
+    sess.dead = true;
+    return -5;
+  }
+  __store(out, "u64", parseInt(resp.split(" ")[1], 10));
+  return 0;
+}
+function __dtls_close(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 0;
+  const sess = __dtls_sessions.get(h);
+  if (!sess) return -22;
+  __dtls_sessions.delete(h);
+  __net_cmd("dtlsclose " + sess.id);
+  return 0;
+}
+function __dtls_status_json(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const h = __fs_next++;
+  __dtls_probe.set(h, __encoder.encode(
+    "{\"module\":\"dtls\",\"backend\":\"native-ocaml\","
+    + "\"supported\":true,\"protocolMachine\":true}"));
+  __store(out, "u64", h);
+  return 0;
+}
+function __dtls_buffer_data(h) {
+  const bytes = __dtls_probe.get(Math.trunc(h));
+  return bytes === undefined ? 0 : __intern(bytes);
+}
+function __dtls_buffer_len(h) {
+  const bytes = __dtls_probe.get(Math.trunc(h));
+  return bytes === undefined ? 0 : bytes.length;
+}
+function __dtls_buffer_free(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 0;
+  if (!__dtls_probe.has(h)) return -22;
+  __dtls_probe.delete(h);
   return 0;
 }
 /* Net tcp step3: the rest of sa_std_net_tcp_* (connect
@@ -23798,6 +24184,37 @@ let call_js ctx dst func args =
        | "sa_std_tls_shaped_buffer_free" ->
            assign
              (Printf.sprintf "__tls_shaped_buffer_free(%s)" (arg 0))
+       | "sa_std_dtls_supported" ->
+           assign (Printf.sprintf "__dtls_supported(%s)" (arg 0))
+       | "sa_std_dtls_server_ctx_create" ->
+           assign
+             (Printf.sprintf
+                "__dtls_ctx_create(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_dtls_server_ctx_free" ->
+           assign (Printf.sprintf "__dtls_ctx_free(%s)" (arg 0))
+       | "sa_std_dtls_server_accept" ->
+           assign
+             (Printf.sprintf "__dtls_accept(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_dtls_server_read" ->
+           assign
+             (Printf.sprintf "__dtls_read(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_dtls_server_write" ->
+           assign
+             (Printf.sprintf "__dtls_write(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_dtls_server_close" ->
+           assign (Printf.sprintf "__dtls_close(%s)" (arg 0))
+       | "sa_std_dtls_status_json" ->
+           assign (Printf.sprintf "__dtls_status_json(%s)" (arg 0))
+       | "sa_std_dtls_buffer_data" ->
+           assign (Printf.sprintf "__dtls_buffer_data(%s)" (arg 0))
+       | "sa_std_dtls_buffer_len" ->
+           assign (Printf.sprintf "__dtls_buffer_len(%s)" (arg 0))
+       | "sa_std_dtls_buffer_free" ->
+           assign (Printf.sprintf "__dtls_buffer_free(%s)" (arg 0))
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"

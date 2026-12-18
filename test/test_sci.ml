@@ -20285,6 +20285,812 @@ L_BAD:
     return 1
 |}
 
+(* dtls server core differential (see the registration
+   comment): 119 checks, exact; the DTLS 1.2 client is
+   a python3/libssl memory-BIO shuttle verifying the
+   generated CA, spawned from the program. *)
+let dtls1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const NL = utf8:"\n"
+@const IP = utf8:"127.0.0.1"
+@const CERTP = utf8:"/tmp/sa-js-dtls1-cert.pem"
+@const KEYP = utf8:"/tmp/sa-js-dtls1-key.pem"
+@const OTHERP = utf8:"/tmp/sa-js-dtls1-other.pem"
+@const OKEYP = utf8:"/tmp/sa-js-dtls1-okey.pem"
+@const JUNKP = utf8:"/tmp/sa-js-dtls1-junk.pem"
+@const MISSP = utf8:"/tmp/sa-js-dtls1-missing.pem"
+@const EMPTY = utf8:""
+@const JUNK = utf8:"not a pem at all"
+@const MSG = utf8:"hello-dtls"
+@const HELLO5 = utf8:"hello"
+@const TAIL5 = utf8:"-dtls"
+@const RESP = utf8:"echo:hello-dtls"
+@const BYE = utf8:"bye"
+@const STATUS = utf8:"{\"module\":\"dtls\",\"backend\":\"native-ocaml\",\"supported\":true,\"protocolMachine\":true}"
+@const OPENSSL = utf8:"openssl"
+@const REQ = utf8:"req"
+@const X509 = utf8:"-x509"
+@const NEWKEY = utf8:"-newkey"
+@const RSA = utf8:"rsa:2048"
+@const KEYOUT = utf8:"-keyout"
+@const OUT = utf8:"-out"
+@const DAYS = utf8:"-days"
+@const D2 = utf8:"2"
+@const NODES = utf8:"-nodes"
+@const SUBJ = utf8:"-subj"
+@const SUBJ_SRV = utf8:"/CN=localhost"
+@const SUBJ_OTH = utf8:"/CN=other"
+@const ADDEXT = utf8:"-addext"
+@const SAN_SRV = utf8:"subjectAltName=DNS:localhost,IP:127.0.0.1"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const CLIENT = utf8:"import ctypes,ctypes.util,socket,select,sys\nlib=ctypes.CDLL(ctypes.util.find_library('ssl') or 'libssl.so.3')\nVP=ctypes.c_void_p\ndef sig(f,r,a):\n    f.restype=r;f.argtypes=a\nsig(lib.DTLS_client_method,VP,[])\nsig(lib.SSL_CTX_new,VP,[VP])\nsig(lib.SSL_CTX_load_verify_locations,ctypes.c_int,[VP,ctypes.c_char_p,ctypes.c_char_p])\nsig(lib.SSL_CTX_set_verify,None,[VP,ctypes.c_int,VP])\nsig(lib.SSL_new,VP,[VP])\nsig(lib.BIO_new,VP,[VP])\nsig(lib.BIO_s_mem,VP,[])\nsig(lib.BIO_read,ctypes.c_int,[VP,VP,ctypes.c_int])\nsig(lib.BIO_write,ctypes.c_int,[VP,VP,ctypes.c_int])\nsig(lib.BIO_ctrl,ctypes.c_long,[VP,ctypes.c_int,ctypes.c_long,VP])\nsig(lib.SSL_set_bio,None,[VP,VP,VP])\nsig(lib.SSL_ctrl,ctypes.c_long,[VP,ctypes.c_int,ctypes.c_long,VP])\nsig(lib.SSL_connect,ctypes.c_int,[VP])\nsig(lib.SSL_read,ctypes.c_int,[VP,VP,ctypes.c_int])\nsig(lib.SSL_write,ctypes.c_int,[VP,VP,ctypes.c_int])\nsig(lib.SSL_shutdown,ctypes.c_int,[VP])\nsig(lib.SSL_get_error,ctypes.c_int,[VP,ctypes.c_int])\nsig(lib.SSL_get_verify_result,ctypes.c_long,[VP])\nctx=lib.SSL_CTX_new(lib.DTLS_client_method())\nif not lib.SSL_CTX_load_verify_locations(ctx,b'/tmp/sa-js-dtls1-cert.pem',None):\n    sys.exit(2)\nlib.SSL_CTX_set_verify(ctx,1,None)\nsock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\nsock.connect(('127.0.0.1',18291))\nsslobj=lib.SSL_new(ctx)\nrbio=lib.BIO_new(lib.BIO_s_mem());wbio=lib.BIO_new(lib.BIO_s_mem())\nlib.BIO_ctrl(rbio,130,-1,None)\nlib.SSL_set_bio(sslobj,rbio,wbio)\nlib.SSL_ctrl(sslobj,55,0,b'localhost')\ndef drain():\n    while True:\n        buf=ctypes.create_string_buffer(65536)\n        n=lib.BIO_read(wbio,buf,65536)\n        if n<=0:\n            break\n        sock.send(buf.raw[:n])\ndef feed(timeout=5):\n    r,_,_=select.select([sock],[],[],timeout)\n    if not r:\n        return False\n    data=sock.recv(65536)\n    if data:\n        lib.BIO_write(rbio,data,len(data))\n    return True\ndef pump(fn):\n    for _ in range(40):\n        r=fn()\n        drain()\n        if r>0:\n            return r\n        if lib.SSL_get_error(sslobj,r) not in (2,3):\n            return r\n        if not feed(2):\n            lib.SSL_ctrl(sslobj,74,0,None)\n            drain()\n    return -1\nif pump(lambda: lib.SSL_connect(sslobj))!=1:\n    sys.exit(3)\nif lib.SSL_get_verify_result(sslobj)!=0:\n    sys.exit(4)\ndef write_all(data):\n    return pump(lambda: lib.SSL_write(sslobj,data,len(data)))\ndef read_exact(n):\n    out=b''\n    while len(out)<n:\n        buf=ctypes.create_string_buffer(4096)\n        r=pump(lambda: lib.SSL_read(sslobj,buf,4096))\n        if r<=0:\n            return out\n        out+=buf.raw[:r]\n    return out\nif write_all(b'hello-dtls')!=10:\n    sys.exit(5)\nif read_exact(15)!=b'echo:hello-dtls':\n    sys.exit(6)\nif write_all(b'bye')!=3:\n    sys.exit(7)\nif read_exact(3)!=b'bye':\n    sys.exit(8)\nlib.SSL_shutdown(sslobj)\ndrain()\nsys.exit(0)"
+@extern sa_std_dtls_supported(&out: ptr) -> i32
+@extern sa_std_dtls_server_ctx_create(&cert: ptr, cert_len: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_std_dtls_server_ctx_free(ctx: u64) -> i32
+@extern sa_std_dtls_server_accept(ctx: u64, fd: i32, &out: ptr) -> i32
+@extern sa_std_dtls_server_read(sess: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_dtls_server_write(sess: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_dtls_server_close(sess: u64) -> i32
+@extern sa_std_dtls_status_json(&out: ptr) -> i32
+@extern sa_std_dtls_buffer_data(buffer: u64) -> ptr
+@extern sa_std_dtls_buffer_len(buffer: u64) -> u64
+@extern sa_std_dtls_buffer_free(buffer: u64) -> i32
+@extern sa_std_tls_server_buffer_len(buffer: u64) -> u64
+@extern sa_std_tls_server_ctx_free(ctx: u64) -> i32
+@extern sa_std_net_udp_bind(&host: ptr, host_len: u64, port: u32, &out_handle: ptr) -> i32
+@extern sa_std_close(handle: u64) -> i32
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    buf = alloc 512
+    np = 0 as ptr
+    argv = alloc 256
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_std_dtls_supported(&np)
+    c1 = call @chk(v1, -22)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 77 as i64
+    v2 = call @sa_std_dtls_supported(&slot)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as u32
+    c3 = call @chk(v3, 1)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_std_dtls_status_json(&np)
+    c4 = call @chk(v4, -22)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    store slot+0, 77 as i64
+    v5 = call @sa_std_dtls_status_json(&slot)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    bh = load slot+0 as i64
+    c6 = call @chk(bh, 1000000)
+    cnt = add cnt, c6
+    !c6
+    v7 = call @sa_std_dtls_buffer_len(bh)
+    c7 = call @chk(v7, 82)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    bp = call @sa_std_dtls_buffer_data(bh)
+    v8 = call @memcmp(&bp, &STATUS, 82)
+    c8 = call @chk(v8, 0)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    !bp
+    v9 = call @sa_std_tls_server_buffer_len(bh)
+    c9 = call @chk(v9, 0)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = call @sa_std_dtls_buffer_len(424242)
+    c10 = call @chk(v10, 0)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = call @sa_std_dtls_buffer_data(424242)
+    c11 = call @chk(v11, 0)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = call @sa_std_dtls_buffer_free(424242)
+    c12 = call @chk(v12, -22)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_std_dtls_buffer_free(0)
+    c13 = call @chk(v13, 0)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_std_dtls_buffer_free(bh)
+    c14 = call @chk(v14, 0)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_std_dtls_buffer_free(bh)
+    c15 = call @chk(v15, -22)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_std_dtls_buffer_len(bh)
+    c16 = call @chk(v16, 0)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_std_dtls_server_ctx_free(0)
+    c17 = call @chk(v17, 0)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_std_dtls_server_ctx_free(424242)
+    c18 = call @chk(v18, -22)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_std_dtls_server_ctx_free(-1)
+    c19 = call @chk(v19, -22)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    store slot+0, 77 as i64
+    v20 = call @sa_std_dtls_server_accept(424242, 3, &slot)
+    c20 = call @chk(v20, -22)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = load slot+0 as i64
+    c21 = call @chk(v21, 0)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = call @sa_std_dtls_server_accept(424242, 3, &np)
+    c22 = call @chk(v22, -22)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    store slot+0, 77 as i64
+    v23 = call @sa_std_dtls_server_read(424242, &buf, 64, &slot)
+    c23 = call @chk(v23, -22)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = load slot+0 as i64
+    c24 = call @chk(v24, 0)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    store slot+0, 77 as i64
+    v25 = call @sa_std_dtls_server_write(424242, &MSG, 10, &slot)
+    c25 = call @chk(v25, -22)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = load slot+0 as i64
+    c26 = call @chk(v26, 0)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = call @sa_std_dtls_server_read(424242, &buf, 64, &np)
+    c27 = call @chk(v27, -22)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_std_dtls_server_close(0)
+    c28 = call @chk(v28, 0)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    v29 = call @sa_std_dtls_server_close(424242)
+    c29 = call @chk(v29, -22)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    v30 = call @sa_std_dtls_server_close(-1)
+    c30 = call @chk(v30, -22)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    le1 = call @sa_std_last_error()
+    c31 = call @chk(le1, le0)
+    cnt = add cnt, c31
+    !c31
+    !le0
+    !le1
+    !bh
+    store argv+0, &OPENSSL as ptr
+    store argv+8, 7 as u64
+    store argv+16, &REQ as ptr
+    store argv+24, 3 as u64
+    store argv+32, &X509 as ptr
+    store argv+40, 5 as u64
+    store argv+48, &NEWKEY as ptr
+    store argv+56, 7 as u64
+    store argv+64, &RSA as ptr
+    store argv+72, 8 as u64
+    store argv+80, &KEYOUT as ptr
+    store argv+88, 7 as u64
+    store argv+96, &KEYP as ptr
+    store argv+104, 24 as u64
+    store argv+112, &OUT as ptr
+    store argv+120, 4 as u64
+    store argv+128, &CERTP as ptr
+    store argv+136, 25 as u64
+    store argv+144, &DAYS as ptr
+    store argv+152, 5 as u64
+    store argv+160, &D2 as ptr
+    store argv+168, 1 as u64
+    store argv+176, &NODES as ptr
+    store argv+184, 6 as u64
+    store argv+192, &SUBJ as ptr
+    store argv+200, 5 as u64
+    store argv+208, &SUBJ_SRV as ptr
+    store argv+216, 13 as u64
+    store argv+224, &ADDEXT as ptr
+    store argv+232, 7 as u64
+    store argv+240, &SAN_SRV as ptr
+    store argv+248, 41 as u64
+    v32 = call @sa_std_process_spawn(&argv, 16, &slot)
+    c32 = call @chk(v32, 0)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    ph = load slot+0 as i64
+    v33 = call @sa_std_process_wait(ph, &slot)
+    c33 = call @chk(v33, 0)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = load slot+0 as i64
+    c34 = call @chk(v34, 0)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    !ph
+    store argv+0, &OPENSSL as ptr
+    store argv+8, 7 as u64
+    store argv+16, &REQ as ptr
+    store argv+24, 3 as u64
+    store argv+32, &X509 as ptr
+    store argv+40, 5 as u64
+    store argv+48, &NEWKEY as ptr
+    store argv+56, 7 as u64
+    store argv+64, &RSA as ptr
+    store argv+72, 8 as u64
+    store argv+80, &KEYOUT as ptr
+    store argv+88, 7 as u64
+    store argv+96, &OKEYP as ptr
+    store argv+104, 25 as u64
+    store argv+112, &OUT as ptr
+    store argv+120, 4 as u64
+    store argv+128, &OTHERP as ptr
+    store argv+136, 26 as u64
+    store argv+144, &DAYS as ptr
+    store argv+152, 5 as u64
+    store argv+160, &D2 as ptr
+    store argv+168, 1 as u64
+    store argv+176, &NODES as ptr
+    store argv+184, 6 as u64
+    store argv+192, &SUBJ as ptr
+    store argv+200, 5 as u64
+    store argv+208, &SUBJ_OTH as ptr
+    store argv+216, 9 as u64
+    store argv+224, &ADDEXT as ptr
+    store argv+232, 7 as u64
+    store argv+240, &SAN_SRV as ptr
+    store argv+248, 41 as u64
+    v35 = call @sa_std_process_spawn(&argv, 16, &slot)
+    c35 = call @chk(v35, 0)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    ph = load slot+0 as i64
+    v36 = call @sa_std_process_wait(ph, &slot)
+    c36 = call @chk(v36, 0)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = load slot+0 as i64
+    c37 = call @chk(v37, 0)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    !ph
+    v38 = call @sa_fs_write_file(&JUNKP, 25, &JUNK, 16)
+    c38 = call @chk(v38, 0)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    store slot+0, 77 as i64
+    v39 = call @sa_std_dtls_server_ctx_create(&MISSP, 28, &KEYP, 24, &slot)
+    c39 = call @chk(v39, -5)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = load slot+0 as i64
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    store slot+0, 77 as i64
+    v41 = call @sa_std_dtls_server_ctx_create(&CERTP, 25, &MISSP, 28, &slot)
+    c41 = call @chk(v41, -5)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = load slot+0 as i64
+    c42 = call @chk(v42, 0)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    store slot+0, 77 as i64
+    v43 = call @sa_std_dtls_server_ctx_create(&JUNKP, 25, &KEYP, 24, &slot)
+    c43 = call @chk(v43, -5)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = load slot+0 as i64
+    c44 = call @chk(v44, 0)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    store slot+0, 77 as i64
+    v45 = call @sa_std_dtls_server_ctx_create(&CERTP, 25, &JUNKP, 25, &slot)
+    c45 = call @chk(v45, -5)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = load slot+0 as i64
+    c46 = call @chk(v46, 0)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    store slot+0, 77 as i64
+    v47 = call @sa_std_dtls_server_ctx_create(&np, 3, &KEYP, 24, &slot)
+    c47 = call @chk(v47, -22)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = load slot+0 as i64
+    c48 = call @chk(v48, 0)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    store slot+0, 77 as i64
+    v49 = call @sa_std_dtls_server_ctx_create(&CERTP, -1, &KEYP, 24, &slot)
+    c49 = call @chk(v49, -22)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = load slot+0 as i64
+    c50 = call @chk(v50, 0)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    store slot+0, 77 as i64
+    v51 = call @sa_std_dtls_server_ctx_create(&CERTP, 4096, &KEYP, 24, &slot)
+    c51 = call @chk(v51, -22)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = load slot+0 as i64
+    c52 = call @chk(v52, 0)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    store slot+0, 77 as i64
+    v53 = call @sa_std_dtls_server_ctx_create(&CERTP, 25, &KEYP, 4096, &slot)
+    c53 = call @chk(v53, -22)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = load slot+0 as i64
+    c54 = call @chk(v54, 0)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    store slot+0, 77 as i64
+    v55 = call @sa_std_dtls_server_ctx_create(&EMPTY, 0, &KEYP, 24, &slot)
+    c55 = call @chk(v55, -5)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = load slot+0 as i64
+    c56 = call @chk(v56, 0)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = call @sa_std_dtls_server_ctx_create(&CERTP, 25, &KEYP, 24, &np)
+    c57 = call @chk(v57, -22)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    v58 = call @sa_std_dtls_server_ctx_create(&OTHERP, 26, &KEYP, 24, &slot)
+    c58 = call @chk(v58, 0)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    ctxbroken = load slot+0 as i64
+    gb = sgt ctxbroken, 0
+    c59 = call @chk(gb, 1)
+    cnt = add cnt, c59
+    !c59
+    !gb
+    v60 = call @sa_std_dtls_server_ctx_create(&CERTP, 25, &KEYP, 24, &slot)
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    ctx = load slot+0 as i64
+    dctx = sub ctx, ctxbroken
+    c61 = call @chk(dctx, 1)
+    cnt = add cnt, c61
+    !c61
+    !dctx
+    v62 = call @sa_std_tls_server_ctx_free(ctx)
+    c62 = call @chk(v62, -22)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = call @sa_std_dtls_server_ctx_free(424242)
+    c63 = call @chk(v63, -22)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    v64 = call @sa_std_net_udp_bind(&IP, 9, 18291, &slot)
+    c64 = call @chk(v64, 0)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    udp = load slot+0 as i64
+    gu = sgt udp, 0
+    c65 = call @chk(gu, 1)
+    cnt = add cnt, c65
+    !c65
+    !gu
+    store slot+0, 77 as i64
+    v66 = call @sa_std_dtls_server_accept(ctxbroken, udp, &slot)
+    c66 = call @chk(v66, -5)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = load slot+0 as i64
+    c67 = call @chk(v67, 0)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    store slot+0, 77 as i64
+    v68 = call @sa_std_dtls_server_accept(ctx, -1, &slot)
+    c68 = call @chk(v68, -22)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = load slot+0 as i64
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    store slot+0, 77 as i64
+    v70 = call @sa_std_dtls_server_accept(ctx, 424242, &slot)
+    c70 = call @chk(v70, -5)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = load slot+0 as i64
+    c71 = call @chk(v71, 0)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = call @sa_std_dtls_server_accept(ctx, udp, &np)
+    c72 = call @chk(v72, -22)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CLIENT as ptr
+    store argv+40, 2807 as u64
+    v73 = call @sa_std_process_spawn(&argv, 3, &slot)
+    c73 = call @chk(v73, 0)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    client = load slot+0 as i64
+    v74 = call @sa_std_dtls_server_accept(ctx, udp, &slot)
+    c74 = call @chk(v74, 0)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    sess = load slot+0 as i64
+    dsess = sub sess, client
+    c75 = call @chk(dsess, 1)
+    cnt = add cnt, c75
+    !c75
+    !dsess
+    store slot+0, 77 as i64
+    v76 = call @sa_std_dtls_server_read(sess, &buf, 0, &slot)
+    c76 = call @chk(v76, -5)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    v77 = load slot+0 as i64
+    c77 = call @chk(v77, 0)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    store slot+0, 77 as i64
+    v78 = call @sa_std_dtls_server_write(sess, &MSG, 0, &slot)
+    c78 = call @chk(v78, -5)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = load slot+0 as i64
+    c79 = call @chk(v79, 0)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    store slot+0, 77 as i64
+    v80 = call @sa_std_dtls_server_read(sess, &np, 64, &slot)
+    c80 = call @chk(v80, -22)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = load slot+0 as i64
+    c81 = call @chk(v81, 0)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    store slot+0, 77 as i64
+    v82 = call @sa_std_dtls_server_write(sess, &np, 10, &slot)
+    c82 = call @chk(v82, -22)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    v83 = load slot+0 as i64
+    c83 = call @chk(v83, 0)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    store slot+0, 77 as i64
+    v84 = call @sa_std_dtls_server_read(sess, &buf, -1, &slot)
+    c84 = call @chk(v84, -22)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    v85 = load slot+0 as i64
+    c85 = call @chk(v85, 0)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    store slot+0, 77 as i64
+    v86 = call @sa_std_dtls_server_write(sess, &MSG, -1, &slot)
+    c86 = call @chk(v86, -22)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    v87 = load slot+0 as i64
+    c87 = call @chk(v87, 0)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = call @sa_std_dtls_server_read(sess, &buf, 5, &slot)
+    c88 = call @chk(v88, 0)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    v89 = load slot+0 as i64
+    c89 = call @chk(v89, 5)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    v90 = call @memcmp(&buf, &HELLO5, 5)
+    c90 = call @chk(v90, 0)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = call @sa_std_dtls_server_read(sess, &buf, 64, &slot)
+    c91 = call @chk(v91, 0)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    v92 = load slot+0 as i64
+    c92 = call @chk(v92, 5)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = call @memcmp(&buf, &TAIL5, 5)
+    c93 = call @chk(v93, 0)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    v94 = call @sa_std_dtls_server_write(sess, &RESP, 15, &slot)
+    c94 = call @chk(v94, 0)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    v95 = load slot+0 as i64
+    c95 = call @chk(v95, 15)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    v96 = call @sa_std_dtls_server_read(sess, &buf, 64, &slot)
+    c96 = call @chk(v96, 0)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    v97 = load slot+0 as i64
+    c97 = call @chk(v97, 3)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    v98 = call @memcmp(&buf, &BYE, 3)
+    c98 = call @chk(v98, 0)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = call @sa_std_dtls_server_write(sess, &BYE, 3, &slot)
+    c99 = call @chk(v99, 0)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    v100 = load slot+0 as i64
+    c100 = call @chk(v100, 3)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    store slot+0, 77 as i64
+    v101 = call @sa_std_dtls_server_read(sess, &buf, 64, &slot)
+    c101 = call @chk(v101, -5)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    v102 = load slot+0 as i64
+    c102 = call @chk(v102, 0)
+    cnt = add cnt, c102
+    !c102
+    !v102
+    store slot+0, 77 as i64
+    v103 = call @sa_std_dtls_server_read(sess, &buf, 64, &slot)
+    c103 = call @chk(v103, -5)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = load slot+0 as i64
+    c104 = call @chk(v104, 0)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    store slot+0, 77 as i64
+    v105 = call @sa_std_dtls_server_write(sess, &MSG, 10, &slot)
+    c105 = call @chk(v105, -5)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    v106 = load slot+0 as i64
+    c106 = call @chk(v106, 0)
+    cnt = add cnt, c106
+    !c106
+    !v106
+    v107 = call @sa_std_dtls_server_close(sess)
+    c107 = call @chk(v107, 0)
+    cnt = add cnt, c107
+    !c107
+    !v107
+    v108 = call @sa_std_dtls_server_close(sess)
+    c108 = call @chk(v108, -22)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    v109 = call @sa_std_dtls_server_close(0)
+    c109 = call @chk(v109, 0)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    v110 = call @sa_std_process_wait(client, &slot)
+    c110 = call @chk(v110, 0)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    v111 = load slot+0 as i64
+    c111 = call @chk(v111, 0)
+    cnt = add cnt, c111
+    !c111
+    !v111
+    v112 = call @sa_std_close(udp)
+    c112 = call @chk(v112, 0)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    v113 = call @sa_std_dtls_server_ctx_free(ctx)
+    c113 = call @chk(v113, 0)
+    cnt = add cnt, c113
+    !c113
+    !v113
+    v114 = call @sa_std_dtls_server_ctx_free(ctx)
+    c114 = call @chk(v114, -22)
+    cnt = add cnt, c114
+    !c114
+    !v114
+    v115 = call @sa_std_dtls_server_ctx_free(ctxbroken)
+    c115 = call @chk(v115, 0)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    v116 = call @sa_std_dtls_status_json(&slot)
+    c116 = call @chk(v116, 0)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    bh2 = load slot+0 as i64
+    dbh = sub bh2, sess
+    c117 = call @chk(dbh, 1)
+    cnt = add cnt, c117
+    !c117
+    !dbh
+    v118 = call @sa_std_dtls_buffer_len(bh2)
+    c118 = call @chk(v118, 82)
+    cnt = add cnt, c118
+    !c118
+    !v118
+    v119 = call @sa_std_dtls_buffer_free(bh2)
+    c119 = call @chk(v119, 0)
+    cnt = add cnt, c119
+    !c119
+    !v119
+    !ctx
+    !ctxbroken
+    !udp
+    !sess
+    !client
+    !bh2
+    !argv
+    !np
+    !slot
+    !buf
+    done = eq cnt, 119
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let udp_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const HOST4 = utf8:"127.0.0.1"
@@ -71393,6 +72199,25 @@ L_N:\n\
            feeding shaped trust, last_error untouched;
            exact except peer fingerprint/serial/dates *)
         ("tls3", tls3_src);
+        (* dtls server core over loopback (openssl certs
+           generated in-program, python3/libssl DTLS 1.2
+           client verifying the CA on 127.0.0.1:18291):
+           supported, status exact bytes with the first
+           handle at 1000000, probe trio family isolation
+           and double-free, unknown-handle matrix with
+           out-slot discipline, ctx_create file matrix
+           (missing/junk -5, null/negative/4096 -22,
+           empty path -5, mismatch creating and failing
+           accept -5 before IO without consuming the udp
+           handle, tls_server ctx_free cross-access -22),
+           accept fd -1 -22 and bogus fd -5, echo with
+           partial-cap leftover, cap 0/len 0/null/negative
+           io edges, close_notify read -5 then dead read/
+           write -5, close/double-close, udp handle still
+           closable after session close, consecutive
+           ctx/session/status handles, last_error
+           untouched; exact *)
+        ("dtls1", dtls1_src);
         (* tcp options/timeout/peek/vectored/clone/raw-fd/
            send-file (the remaining sa_std_net_tcp_* names):
            options are bookkeeping remembered per bare
