@@ -1,0 +1,182 @@
+[
+ {
+  "case": "ov_notwhole",
+  "range": "bytes=0-3000,2000-4000",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "touch1_whole",
+  "range": "bytes=0-3000,3000-4999",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "adjacent_whole2",
+  "range": "bytes=0-4998,4999-4999",
+  "code": 206,
+  "cr": null,
+  "ct": "multipart/byteranges; boundary=00000000000000000026",
+  "cl": "5207",
+  "parts": 2
+ },
+ {
+  "case": "ov_miss_last",
+  "range": "bytes=0-3000,2000-4998",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "ov_whole_shuffled",
+  "range": "bytes=2000-4999,0-3000",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "ov_whole_b",
+  "range": "bytes=0-100,50-4999",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "ov_whole_c",
+  "range": "bytes=1-4999,0-100",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "ov_chain3",
+  "range": "bytes=0-1000,500-2000,1500-4999",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "ov_gap1",
+  "range": "bytes=0-1000,1001-4999",
+  "code": 206,
+  "cr": null,
+  "ct": "multipart/byteranges; boundary=00000000000000000027",
+  "cl": "5207",
+  "parts": 2
+ },
+ {
+  "case": "ov_exact_touch",
+  "range": "bytes=0-1000,1000-4999",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "ov_small_notwhole",
+  "range": "bytes=0-99,50-149",
+  "code": 206,
+  "cr": null,
+  "ct": "multipart/byteranges; boundary=00000000000000000028",
+  "cl": "402",
+  "parts": 2
+ },
+ {
+  "case": "ov_whole_rev_order",
+  "range": "bytes=2500-4999,0-2600",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "dup_whole_halves",
+  "range": "bytes=0-2499,0-2499,2500-4999",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "whole_via_3_adjacent",
+  "range": "bytes=0-999,1000-2999,3000-4999",
+  "code": 206,
+  "cr": null,
+  "ct": "multipart/byteranges; boundary=00000000000000000029",
+  "cl": "5297",
+  "parts": 3
+ },
+ {
+  "case": "whole_via_3_ov",
+  "range": "bytes=0-1000,999-2999,3000-4999",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "start_not_zero_ov",
+  "range": "bytes=100-3000,2000-4999",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "end_not_last_ov",
+  "range": "bytes=0-3000,2000-4900",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "ov_whole_d",
+  "range": "bytes=0-4999,2500-4999",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "contained",
+  "range": "bytes=0-4999,100-200",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ },
+ {
+  "case": "contained2",
+  "range": "bytes=100-200,0-4999",
+  "code": 200,
+  "cr": null,
+  "ct": "text/plain",
+  "cl": "5000",
+  "parts": 0
+ }
+]
