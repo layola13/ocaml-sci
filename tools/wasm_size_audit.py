@@ -112,7 +112,10 @@ def decode_body(data, i, end, info, finfo=None):
         elif op in (0x3f, 0x40):  # memory.size/grow + 0x00
             i += 1
         elif op == 0x41:
-            _, i = sleb(data, i)
+            _st = i
+            operand, i = sleb(data, i)
+            info["i32const_n"] += 1
+            info["i32const_bytes"] += 1 + (i - _st)
         elif op == 0x42:
             start = i
             operand, i = sleb(data, i)
@@ -124,8 +127,14 @@ def decode_body(data, i, end, info, finfo=None):
                 info["i64const_big"] += 1
                 info["i64const_big_bytes"] += 1 + (i - start)
         elif op == 0x43:
+            info["f32const_n"] += 1
+            if data[i:i+4] == b"\x00\x00\x00\x00":
+                info["f32const_zero"] += 1
             i += 4
         elif op == 0x44:
+            info["f64const_n"] += 1
+            if data[i:i+8] == b"\x00" * 8:
+                info["f64const_zero"] += 1
             i += 8
         elif op == 0xd0:  # ref.null heaptype
             _, i = sleb(data, i)
@@ -231,6 +240,9 @@ def decode_body(data, i, end, info, finfo=None):
             (o1, _), (o2, v2), (o3, _) = prev[-3], prev[-2], prev[-1]
             if o1 == 0x42 and o2 == 0x7c and o3 == 0xa7:
                 info["pat_addconst_wrap_mem"] += 1
+        if finfo is not None:
+            finfo.setdefault("instrs", []).append(
+                (op, operand, i - instr_start))
         prev.append((op, operand))
         if len(prev) > 4:
             prev.pop(0)
@@ -265,7 +277,15 @@ def parse(data):
             "pat_identity": 0, "pat_const_const": 0,
             "pat_get_get": 0, "pat_get_call": 0,
             "body_hashes": [], "data_payloads": [],
-            "setonly_sets": 0, "body_sizes": []}
+            "setonly_sets": 0, "body_sizes": [],
+            "f32const_n": 0, "f32const_zero": 0,
+            "f64const_n": 0, "f64const_zero": 0,
+            "i32const_n": 0, "i32const_bytes": 0,
+            "pat_ext_wrap": 0, "pat_wrap_ext": 0,
+            "pat_const_const_binop": 0, "pat_const_unary": 0,
+            "pat_br0_end": 0, "pat_brif0_end": 0,
+            "pat_else_end": 0, "pat_return_end": 0,
+            "pat_empty_block": 0, "pat_empty_if": 0}
     while i < len(data):
         sid = data[i]
         i += 1
@@ -379,6 +399,34 @@ def parse(data):
                 finfo = {"gets": set(), "sets": set(), "tees": set(),
                          "set_ops": 0, "get_ops": 0, "set_counts": {}}
                 decode_body(data, k, body_start + body_size, info, finfo)
+                ins = finfo.get("instrs", [])
+                for x in range(len(ins)):
+                    o, v, _sz = ins[x]
+                    n1 = ins[x+1] if x+1 < len(ins) else (None, None, 0)
+                    n2 = ins[x+2] if x+2 < len(ins) else (None, None, 0)
+                    if o in (0xac, 0xad) and n1[0] == 0xa7:
+                        info["pat_ext_wrap"] += 1
+                    if o == 0xa7 and n1[0] in (0xac, 0xad):
+                        info["pat_wrap_ext"] += 1
+                    if o in (0x41, 0x42) and n1[0] == o and \
+                            n2[0] is not None and \
+                            (0x45 <= n2[0] <= 0xc4):
+                        info["pat_const_const_binop"] += 1
+                    if o in (0x41, 0x42) and n1[0] in \
+                            (0x45, 0x50, 0x67, 0x68, 0x69, 0x79, 0x7a, 0x7b):
+                        info["pat_const_unary"] += 1
+                    if o == 0x0c and v == 0 and n1[0] == 0x0b:
+                        info["pat_br0_end"] += 1
+                    if o == 0x0d and v == 0 and n1[0] == 0x0b:
+                        info["pat_brif0_end"] += 1
+                    if o == 0x05 and n1[0] == 0x0b:
+                        info["pat_else_end"] += 1
+                    if o == 0x0f and n1[0] == 0x0b and x == len(ins) - 2:
+                        info["pat_return_end"] += 1
+                    if o in (0x02, 0x03) and n1[0] == 0x0b:
+                        info["pat_empty_block"] += 1
+                    if o == 0x04 and n1[0] == 0x0b:
+                        info["pat_empty_if"] += 1
                 # unit 28a: declared non-param locals never referenced,
                 # and set-only locals (set could become drop)
                 n_params = 0
@@ -581,11 +629,16 @@ def report(label, items):
             ops[op] = ops.get(op, 0) + c
     print("  top opcodes: " + ", ".join(
         f"{op:02x}={c}" for op, c in
-        sorted(ops.items(), key=lambda kv: -kv[1])[:14]))
+        sorted(ops.items(), key=lambda kv: -kv[1])[:30]))
     # unit 31a aggregates
     for key in ("dead_bytes", "dead_instrs", "pat_pure_drop",
                 "pat_identity", "pat_const_const", "pat_get_get",
-                "pat_get_call"):
+                "pat_get_call", "f32const_n", "f32const_zero",
+                "f64const_n", "f64const_zero", "i32const_n",
+                "i32const_bytes", "pat_ext_wrap", "pat_wrap_ext",
+                "pat_const_const_binop", "pat_const_unary",
+                "pat_br0_end", "pat_brif0_end", "pat_else_end",
+                "pat_return_end", "pat_empty_block", "pat_empty_if"):
         agg(key)
     wrap = sum(r["opcodes"].get(0xa7, 0) for r in rows)
     extu = sum(r["opcodes"].get(0xad, 0) for r in rows)
