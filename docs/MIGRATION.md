@@ -367,9 +367,10 @@ ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
 稳定保插入序，同列多键合法（后键不生效）；与
 WHERE/GROUP BY 两列/HAVING 三条件/DISTINCT/LIMIT/
 OFFSET 可组合，聚合查询三键均须指别名或分组列，
-DISTINCT 三键均须指结果列。第四键、任一键未知列/
-序数/尾逗号均 prepare/query/exec 报错 1 且 out 槽
-清零，query_json/step_json 按三键字典序产行；
+DISTINCT 三键均须指结果列。当时第四键报错、单元 36
+起四键（见下）；任一键未知列/序数/尾逗号均
+prepare/query/exec 报错 1 且 out 槽清零，
+query_json/step_json 按三键字典序产行；
 ASM 第三键区落 scratch 9496（col/name/desc/item），
 既有布局不动）、
 sqlite 三列 GROUP BY（单元 33，interp 与 ASM 同语义：
@@ -416,6 +417,19 @@ GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
 prepare/query/exec 报错 1 且 out 槽清零；
 ASM 第四条件区落 scratch 50912、conn3 在 51008、
 having4_cells 落 51016（pseudo-item sel_n+3），
+既有布局不动）、
+sqlite 四键 ORDER BY（单元 36，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+[, col3 [ASC|DESC][, col4 [ASC|DESC]]]]，至多四键、
+各带方向，字典序比较，NULL/NaN 每键最小（ASC 首、
+DESC 尾）、同值稳定保插入序，同列多键合法（后键
+不生效）；与 WHERE/GROUP BY 三列/HAVING 四条件/
+DISTINCT/LIMIT/OFFSET 可组合，聚合查询四键均须指
+别名或分组列（含未选出的分组列），DISTINCT 四键
+均须指结果列。第五键、任一键未知列/序数/尾逗号
+均 prepare/query/exec 报错 1 且 out 槽清零，
+query_json/step_json 按四键字典序产行；
+ASM 第四键区落 scratch 52552（col/name/desc/item），
 既有布局不动）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
