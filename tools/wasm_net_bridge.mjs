@@ -338,6 +338,114 @@ function keyringCall(req) {
   keyringChain = keyringChain.then(run, run);
   return keyringChain;
 }
+// unit 85: pty backend. Node has no pty API, so a persistent
+// python3 helper owns real ptys (os.openpty + fork/setsid/
+// TIOCSCTTY/execvpe, mirroring interp pty_spawn; exec failure
+// surfaces as child exit 127). No python3 -> spawn status 6.
+const PTY_PY = \`
+import sys, json, base64, os, fcntl, termios, struct, select, signal, errno
+ptys = {}
+next_id = 1
+def b64d(s):
+    return base64.b64decode(s) if s is not None else b""
+for line in sys.stdin:
+    req = json.loads(line)
+    op = req["op"]
+    try:
+        if op == "spawn":
+            file = b64d(req["file"])
+            argv = [b64d(a) for a in req["argv"]]
+            master, slave = os.openpty()
+            try:
+                fcntl.ioctl(master, termios.TIOCSWINSZ,
+                            struct.pack("HHHH", req["rows"],
+                                        req["cols"], 0, 0))
+                pid = os.fork()
+                if pid == 0:
+                    try:
+                        os.close(master)
+                        os.setsid()
+                        os.dup2(slave, 0)
+                        os.dup2(slave, 1)
+                        os.dup2(slave, 2)
+                        if slave > 2:
+                            os.close(slave)
+                        try:
+                            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+                        except OSError:
+                            pass
+                        os.execvpe(file, argv, os.environ)
+                    except BaseException:
+                        pass
+                    os._exit(127)
+            except BaseException:
+                os.close(master)
+                os.close(slave)
+                raise
+            os.close(slave)
+            wid = next_id
+            next_id += 1
+            ptys[wid] = {"master": master, "pid": pid}
+            out = {"status": 0, "id": wid, "pid": pid}
+        elif op == "winsize":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                raw = fcntl.ioctl(p["master"], termios.TIOCGWINSZ,
+                                  struct.pack("HHHH", 0, 0, 0, 0))
+                rows, cols, _, _ = struct.unpack("HHHH", raw)
+                out = {"status": 0, "cols": cols, "rows": rows}
+        elif op == "close":
+            p = ptys.pop(req["id"], None)
+            if p is None:
+                out = {"status": 2}
+            else:
+                try:
+                    os.close(p["master"])
+                except OSError:
+                    pass
+                out = {"status": 0}
+        else:
+            out = {"status": 6}
+    except Exception as e:
+        out = {"status": 6, "message": str(e)}
+    sys.stdout.write(json.dumps(out) + chr(10))
+    sys.stdout.flush()
+\`;
+let ptyProc = null;
+let ptyBuf = "";
+let ptyWaiters = [];
+let ptyChain = Promise.resolve();
+function ptyCall(req) {
+  const run = () => new Promise((resolve) => {
+    if (!ptyProc) {
+      const { spawn } = require("node:child_process");
+      ptyProc = spawn("python3", ["-u", "-c", PTY_PY],
+                      { stdio: ["pipe", "pipe", "inherit"] });
+      ptyProc.stdout.on("data", (d) => {
+        ptyBuf += d.toString("utf8");
+        let idx;
+        while ((idx = ptyBuf.indexOf("\\n")) >= 0) {
+          const line = ptyBuf.slice(0, idx);
+          ptyBuf = ptyBuf.slice(idx + 1);
+          const w = ptyWaiters.shift();
+          if (w) w(JSON.parse(line));
+        }
+      });
+      ptyProc.on("error", (e) => {
+        const w = ptyWaiters.shift();
+        if (w) w({ status: 6, message: "python3 helper: " + e.message });
+        ptyProc = null;
+      });
+      ptyProc.on("exit", () => { ptyProc = null; });
+    }
+    ptyWaiters.push(resolve);
+    ptyProc.stdin.write(JSON.stringify(req) + "\\n");
+  });
+  ptyChain = ptyChain.then(run, run);
+  return ptyChain;
+}
 let sshEngine = null;
 let dtlsEngine = null;
 async function handle(req) {
@@ -877,6 +985,9 @@ async function handle(req) {
     }
     case "keyring": {
       return await keyringCall(req.sub);
+    }
+    case "pty": {
+      return await ptyCall(req.sub);
     }
     default:
       throw Object.assign(new Error("unknown op " + req.op), { code: "EINVAL" });

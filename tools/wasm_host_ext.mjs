@@ -2253,11 +2253,13 @@ export function makeExtEnv(H) {
             },
           };
         })(),
-        // unit 64a: sa_pty_winsize family. sa_pty_winsize mirrors
-        // interp dispatch: both outs validated before the handle
-        // (null -> 1), outs not zeroed; the host has no pty table
-        // yet (pty spawn family still missing), so every handle
-        // is absent -> 2, outs untouched. get/set are interp C
+        // unit 64a/85a: pty family. Handles start at 1 and are
+        // never reused (interp pty_next); the real pty lives in
+        // the bridge worker's python3 helper (unit 85, node has
+        // no pty API). sa_pty_winsize mirrors interp dispatch:
+        // both outs validated before the handle (null -> 1),
+        // outs not zeroed, absent handle -> 2 outs untouched.
+        // get/set are interp C
         // stub names (pty_stubs.c), not dispatch arms: a direct
         // call is unknown-extern in interp; the host mirrors the
         // stub fd semantics instead (packed cols|rows<<16, 0, or
@@ -2265,6 +2267,13 @@ export function makeExtEnv(H) {
         // tty size comes from process stdio columns/rows, set on
         // a std tty is a no-op success.
         ...(() => {
+          const ptys = new Map();  // h -> {wid, pid}
+          let ptyNext = 1;
+          const hid = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+          const ptyRpc = (sub) => {
+            try { return procRpc({ op: "pty", sub }); }
+            catch { return { status: 6 }; }
+          };
           const stdTty = (fd) => {
             const s = fd === 0 ? process.stdin
               : fd === 1 ? process.stdout
@@ -2277,9 +2286,66 @@ export function makeExtEnv(H) {
             return stdTty(fd) ? 0n : -25n;
           };
           return {
+            // unit 85a: spawn+pid. interp: out null -> 1 (out
+            // not touched), out zeroed, then file/argv null or
+            // len <= 0 -> 1; every argv entry validated before
+            // opening anything (null ptr / negative len -> 1,
+            // unreadable entry table -> 1); cols/rows masked
+            // u16; openpty/fork failure -> 6; exec failure is
+            // child exit 127 with spawn still 0. pid: out null
+            // -> 1, out i32 zeroed, absent -> 2, else child pid
+            // (value process-defined, shape-equal).
+            sa_pty_spawn(file, fileLen, argv, argvLen, cols, rows, out) {
+              if (out === 0n) return 1n;
+              storeU64(out, 0n);
+              const fl = BigInt.asIntN(63, BigInt(fileLen));
+              const al = BigInt.asIntN(63, BigInt(argvLen));
+              if (file === 0n || fl <= 0n || argv === 0n || al <= 0n)
+                return 1n;
+              const entries = [];
+              try {
+                for (let i = 0n; i < al; i++) {
+                  const sp = loadU64(argv + i * 16n);
+                  const sl = BigInt.asIntN(63,
+                    loadU64(argv + i * 16n + 8n));
+                  if (sp === 0n || sl < 0n) return 1n;
+                  entries.push([sp, sl]);
+                }
+              } catch { return 1n; }
+              let fileB, argvB;
+              try {
+                fileB = memBytes(file, fl);
+                argvB = entries.map(([sp, sl]) => memBytes(sp, sl));
+              } catch { return 6n; }
+              const r = ptyRpc({ op: "spawn",
+                file: fileB.toString("base64"),
+                argv: argvB.map((b) => b.toString("base64")),
+                cols: Number(BigInt(cols) & 0xFFFFn),
+                rows: Number(BigInt(rows) & 0xFFFFn) });
+              if (!r || r.status !== 0) return 6n;
+              const h = ptyNext++;
+              ptys.set(h, { wid: r.id, pid: r.pid });
+              storeU64(out, BigInt(h));
+              return 0n;
+            },
+            sa_pty_pid(h, out) {
+              if (out === 0n) return 1n;
+              storeU32(out, 0);
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              storeU32(out, p.pid);
+              return 0n;
+            },
             sa_pty_winsize(h, colsOut, rowsOut) {
               if (colsOut === 0n || rowsOut === 0n) return 1n;
-              return 2n;
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const r = ptyRpc({ op: "winsize", id: p.wid });
+              if (!r || r.status !== 0) return 6n;
+              const dv = new DataView(memory.buffer);
+              dv.setUint16(Number(colsOut), r.cols & 0xFFFF, true);
+              dv.setUint16(Number(rowsOut), r.rows & 0xFFFF, true);
+              return 0n;
             },
             sa_pty_winsize_get(fd) {
               const n = Number(BigInt.asIntN(63, fd));
@@ -2308,14 +2374,16 @@ export function makeExtEnv(H) {
             sa_pty_ioctl_ptr_int(fd, request, arg) {
               return fdErr(Number(BigInt.asIntN(63, fd)));
             },
-            // unit 72d: sa_pty_close (1-name pick, pty family).
-            // interp dispatch: absent handle -> 2, present ->
-            // remove + close master -> 0. Host has no pty
-            // table yet (spawn family missing, cf. winsize
-            // above), so every handle is absent -> 2, same as
-            // interp without a spawned pty.
+            // unit 72d/85a: sa_pty_close. interp dispatch:
+            // absent handle -> 2, present -> remove + close
+            // master -> 0 (close errors swallowed).
             sa_pty_close(h) {
-              return 2n;
+              const id = hid(h);
+              const p = ptys.get(id);
+              if (!p) return 2n;
+              ptys.delete(id);
+              ptyRpc({ op: "close", id: p.wid });
+              return 0n;
             },
           };
         })(),
