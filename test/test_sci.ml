@@ -6540,6 +6540,102 @@ let test_asm_e2e () =
         ("native_empty",
          "@main() -> i32:\nL_E:\n    $call void asm sideeffect \"\", \"\"()$\n    return 7\n",
          7, "");
+        (* _into family: bool four-arg layout + signed len/cap clamp
+           (muse 65008 order 1); expectation verified interp + C *)
+        ("fmt_into",
+         {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const NL = utf8:"\n"
+@const BAR = utf8:"|"
+@const HELLO = utf8:"hello"
+@extern sa_fmt_bool_into(v: i64, out: ptr, cap: i64, out_len: ptr) -> i32
+@extern sa_fmt_bytes_into(&msg: ptr, len: i64, out: ptr, cap: i64, out_len: ptr) -> i32
+@extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: i64, out_len: ptr) -> i32
+@extern sa_fmt_u64_into(v: u64, base: i64, out: ptr, cap: i64, out_len: ptr) -> i32
+@extern sa_fmt_f64_into(v: f64, prec: i64, out: ptr, cap: i64, out_len: ptr) -> i32
+@extern sa_fmt_f64_shortest_into(v: f64, out: ptr, cap: i64, out_len: ptr) -> i32
+@show(&buf: ptr, &lp: ptr) -> i32:
+L_E:
+    call @sa_print_bytes(&buf, 5)
+    call @sa_print_bytes(&BAR, 1)
+    n = load lp+0 as i64
+    d = add n, 48
+    store lp+0, d as u8
+    call @sa_print_bytes(&lp, 1)
+    call @sa_print_bytes(&NL, 1)
+    !n
+    !d
+    !buf
+    !lp
+    return 0
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    lp = alloc 8
+    memset buf, 88, 64
+    rc = call @sa_fmt_bool_into(1, &buf, 64, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_bool_into(0, &buf, -1, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_bytes_into(&HELLO, -1, &buf, 64, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_bytes_into(&HELLO, 5, &buf, -1, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_bytes_into(&HELLO, 5, &buf, 2, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_i64_into(42, 10, &buf, -1, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_i64_into(-7, 10, &buf, 64, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_u64_into(42, 10, &buf, -1, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_f64_into(1.5, 2, &buf, -1, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_f64_into(1.5, 2, &buf, 64, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_f64_shortest_into(1.5, &buf, -1, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    memset buf, 88, 64
+    rc = call @sa_fmt_f64_shortest_into(1.5, &buf, 64, &lp)
+    s = call @show(&buf, &lp)
+    !rc
+    !s
+    !buf
+    !lp
+    return 0
+|},
+         0, "trueX|4\nXXXXX|5\nXXXXX|0\nXXXXX|5\nheXXX|5\nXXXXX|2\n-7XXX|2\nXXXXX|2\nXXXXX|4\n1.50X|4\nXXXXX|3\n1.5XX|3\n");
         ("loop",
          prelude ^
          "@main() -> i32:\nL_E:\n    buf = alloc 4\n    store buf+0, 65 as u8\n    store buf+1, 66 as u8\n    call @sa_print_bytes(&buf, 2)\n    !buf\n    return 0\n",
