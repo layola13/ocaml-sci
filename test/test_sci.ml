@@ -96461,6 +96461,124 @@ L_ERR:
     !cnt
     return 1
 |}) 0 "ok\n";
+  (* narrow-declaration truncation: core/builtin extern integer
+     params and returns are full u64 slots in the interpreter
+     (declared narrow types ignored); C cast at the call site and
+     the narrow wrapper prototype truncated.  Arms: fmt base i32
+     2^32+16 decimal, buffer_len return i8 = 200, fmt_into cap i32
+     2^32+3 full copy, bcrypt cost u32 2^32+4 (interpreter masks
+     cost to u32, already aligned pin), sha256 len u16 65539
+     zero-grow digest.  Verified interpreter ok / C err manually
+     before insert. *)
+  run_case "core_narrow_decl_truncation" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@const EDEC = hex:\x65\xcc\x81
+@const PW = utf8:"hello"
+@extern sa_fmt_i64(v: i64, base: i32) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> i8
+@extern sa_fmt_bytes(&data: ptr, len: u64) -> u64
+@extern sa_fmt_i64_into(v: i64, base: i64, &out: ptr, cap: i32, &out_len: ptr) -> i32
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@extern sa_bcrypt_hash(&pw: ptr, pw_len: u64, cost: u32, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_sha256(&data: ptr, data_len: u16, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    h = call @sa_fmt_i64(255, 4294967312)
+    p = call @sa_fmt_buffer_data(h)
+    bv = load p+0 as u8
+    c = call @chk(bv, 50)
+    cnt = add cnt, c
+    !c
+    !bv
+    !p
+    v = call @sa_fmt_buffer_len(h)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    !h
+    big = alloc 200
+    memset big, 97, 200
+    h = call @sa_fmt_bytes(&big, 200)
+    v = call @sa_fmt_buffer_len(h)
+    c = call @chk(v, 200)
+    cnt = add cnt, c
+    !c
+    !v
+    !h
+    !big
+    buf = alloc 64
+    olen = alloc 8
+    r = call @sa_fmt_i64_into(12345, 10, &buf, 4294967299, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load buf+4 as u8
+    c = call @chk(bv, 53)
+    cnt = add cnt, c
+    !c
+    !bv
+    r = call @sa_bcrypt_hash(&PW, 5, 4294967300, &buf, 64, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    out = alloc 32
+    r = call @sa_sha256(&ABC, 65539, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load out+0 as u8
+    c = call @chk(bv, 254)
+    cnt = add cnt, c
+    !c
+    !bv
+    !out
+    !buf
+    !olen
+    ok = eq cnt, 8
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_narrow_decl_unicode_form_panic" (prelude ^ {|@const EDEC = hex:\x65\xcc\x81
+@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @sa_unicode_normalize(&EDEC, 3, 4294967296, &buf, 64)
+    !buf
+    return r
+|}) 250 "";
+  run_case "core_narrow_decl_builtin_len_panic" {|@const ABC = utf8:"abc"
+@extern sa_print_bytes(&msg: ptr, len: i32) -> void
+@main() -> i32:
+L_E:
+    call @sa_print_bytes(&ABC, 4294967299)
+    return 0
+|} 229 "";
   let shadow_c =
     emit_src
       (prelude
