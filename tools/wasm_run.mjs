@@ -385,6 +385,27 @@ const envTarget = {
         return 0n;
       } catch { return 6n; }
     },
+    // mem_copy family (unit 71c; interp snapshot copy:
+    // src bytes read whole, then written, so overlap acts
+    // as memmove for both names). count i63, count<=0 is a
+    // no-op even with null ptrs; null src/dst count>0
+    // throws (interp Runtime_error; dst null is a no-op in
+    // interp mem_copy_in, but bytes_of_ptr src is read
+    // first -- dst null with valid src silently drops).
+    // Interp pointer-overlay metadata has no wasm analog;
+    // raw bytes are the observable state here.
+    sa_mem_copy(dst, src, count) {
+      const n = BigInt.asIntN(63, BigInt(count));
+      if (n <= 0n) return;
+      if (BigInt(src) === 0n)
+        throw new Error("sa_mem_copy null src");
+      const data = memBytes(src, n);
+      if (BigInt(dst) === 0n) return;
+      new Uint8Array(memory.buffer).set(data, Number(dst));
+    },
+    sa_mem_copy_nonoverlapping(dst, src, count) {
+      return envTarget.sa_mem_copy(dst, src, count);
+    },
     sa_modstate_get_u64: (k) => modstate.get(k) ?? 0n,
     sa_modstate_set_u64(k, v) { modstate.set(k, v); return 0n; },
     sa_math_floor: Math.floor, sa_math_ceil: Math.ceil,
