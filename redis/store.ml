@@ -862,5 +862,6 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "XCLAIM"::_, _ -> Resp.Array (Some [])
  | "XSETID"::_, _ -> Resp.Simple "OK"
  | "PUBLISH"::_, _ -> Resp.Int 0L
+ | "SUBSCRIBE"::_, _::ch::_ -> Resp.Array (Some [Resp.Bulk (Some "subscribe");Resp.Bulk (Some ch);Resp.Int 1L])
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
