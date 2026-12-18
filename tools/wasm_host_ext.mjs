@@ -2106,6 +2106,54 @@ export function makeExtEnv(H) {
       // root crashes interp (its try re-raises Not_found past
       // the match), so the host throws likewise instead of
       // inventing a code; verified by a dual crash probe.
+      // unit 55a: shared typed conversions (object getters and
+      // sa_json_as_* use the same interp conv), node clone
+      // (set_node / array_push_node), compact stringify.
+      const convBool = (c, out) => {
+        if (c.k !== 1) return false;
+        storeU8(out, c.b ? 1 : 0);
+        return true;
+      };
+      const convI64 = (c, out) => {
+        let iv;
+        if (c.k === 2) iv = c.i;
+        else if (c.k === 3) {
+          if (!Number.isFinite(c.f) || Math.round(c.f) !== c.f)
+            return false;
+          // interp bound is jf > 9223372036854775807.0, whose
+          // literal rounds to 2^63, so 2^63 itself passes and
+          // Int64.of_float wraps it to the i64 minimum
+          if (c.f > 9223372036854775807 || c.f < -(2 ** 63))
+            return false;
+          iv = c.f === 2 ** 63 ? -(2n ** 63n) : BigInt(c.f);
+        } else if (c.k === 4) {
+          try { iv = BigInt(c.s.toString("latin1")); }
+          catch { return false; }
+          if (iv < -(2n ** 63n) || iv >= 2n ** 63n) return false;
+        } else return false;
+        storeU64(out, iv);
+        return true;
+      };
+      const convF64 = (c, out) => {
+        let f;
+        if (c.k === 2) f = Number(c.i);
+        else if (c.k === 3) {
+          if (!Number.isFinite(c.f)) return false;
+          f = c.f;
+        } else if (c.k === 4) {
+          f = Number(c.s.toString("latin1"));
+          if (!Number.isFinite(f)) return false;
+        } else return false;
+        storeF64(out, f);
+        return true;
+      };
+      const cloneNode = (v) => ({
+        ...v,
+        s: v.s === undefined ? undefined : Buffer.from(v.s),
+        a: v.a === undefined ? undefined : v.a.map(cloneNode),
+        o: v.o === undefined ? undefined
+          : v.o.map(([k, el]) => [Buffer.from(k), cloneNode(el)]),
+      });
       const objGetTyped = (clear, conv) => (nh, kptr, klen, out) => {
         if (out === 0n) return 1n;
         clear(out);
@@ -2247,60 +2295,15 @@ export function makeExtEnv(H) {
           } catch { return 1n; }
         },
         sa_json_object_get_bool: objGetTyped(
-          (out) => storeU8(out, 0),
-          (c, out) => {
-            if (c.k !== 1) return false;
-            storeU8(out, c.b ? 1 : 0);
-            return true;
-          }),
+          (out) => storeU8(out, 0), convBool),
         sa_json_object_get_i64: objGetTyped(
-          (out) => storeU64(out, 0n),
-          (c, out) => {
-            let iv;
-            if (c.k === 2) iv = c.i;
-            else if (c.k === 3) {
-              if (!Number.isFinite(c.f) || Math.round(c.f) !== c.f)
-                return false;
-              // interp bound is jf > 9223372036854775807.0, whose
-              // literal rounds to 2^63, so 2^63 itself passes and
-              // Int64.of_float wraps it to the i64 minimum
-              if (c.f > 9223372036854775807 || c.f < -(2 ** 63))
-                return false;
-              iv = c.f === 2 ** 63 ? -(2n ** 63n) : BigInt(c.f);
-            } else if (c.k === 4) {
-              try { iv = BigInt(c.s.toString("latin1")); }
-              catch { return false; }
-              if (iv < -(2n ** 63n) || iv >= 2n ** 63n) return false;
-            } else return false;
-            storeU64(out, iv);
-            return true;
-          }),
+          (out) => storeU64(out, 0n), convI64),
         sa_json_object_get_f64: objGetTyped(
-          (out) => storeF64(out, 0),
-          (c, out) => {
-            let f;
-            if (c.k === 2) f = Number(c.i);
-            else if (c.k === 3) {
-              if (!Number.isFinite(c.f)) return false;
-              f = c.f;
-            } else if (c.k === 4) {
-              f = Number(c.s.toString("latin1"));
-              if (!Number.isFinite(f)) return false;
-            } else return false;
-            storeF64(out, f);
-            return true;
-          }),
+          (out) => storeF64(out, 0), convF64),
         // unit 49b: object write surface (7 names). Empty key
         // is 1 before the handle check; set replaces in place
         // (order kept) or appends; set_node deep-clones.
         ...(() => {
-          const cloneNode = (v) => ({
-            ...v,
-            s: v.s === undefined ? undefined : Buffer.from(v.s),
-            a: v.a === undefined ? undefined : v.a.map(cloneNode),
-            o: v.o === undefined ? undefined
-              : v.o.map(([k, el]) => [Buffer.from(k), cloneNode(el)]),
-          });
           const setObj = (make) => (nh, kptr, klen, a, b) => {
             try {
               if (klen === 0n) return 1n;
@@ -2340,6 +2343,99 @@ export function makeExtEnv(H) {
             },
           };
         })(),
+        // unit 55a: node surface (15 names). kind bad handle
+        // is 4294967295; array_get aliases the child jval like
+        // object_get; as_* share the object-getter conv and
+        // clear widths; array_push_node deep-clones, bad child
+        // is 2, unreadable string bytes 1; string_ptr/len only
+        // kinds 5/4 (4 is never created by interp); value_count
+        // scalar is 1; stringify is compact prettyNode into a
+        // buffer handle, non-finite f64 is 1.
+        sa_json_kind(nh) {
+          const v = nodeOf(nh);
+          return v === undefined ? 4294967295n : BigInt(v.k);
+        },
+        sa_json_array_get(nh, idx, out) {
+          if (out === 0n) return 1n;
+          storeU64(out, 0n);
+          const root = nodeOf(nh);
+          if (root === undefined || root.k !== 6) return 2n;
+          if (idx < 0n || idx >= BigInt(root.a.length)) return 3n;
+          const h = allocHandle();
+          nodes.set(h, root.a[Number(idx)]);
+          storeU64(out, BigInt(h));
+          return 0n;
+        },
+        ...(() => {
+          const asTyped = (clear, conv) => (nh, out) => {
+            if (out === 0n) return 1n;
+            clear(out);
+            const root = nodeOf(nh);
+            if (root === undefined) return 2n;
+            return conv(root, out) ? 0n : 1n;
+          };
+          const push = (make) => (nh, a, b) => {
+            try {
+              const root = nodeOf(nh);
+              if (root === undefined || root.k !== 6) return 2n;
+              const child = make(a, b);
+              if (child === null) return 2n;  // push_node bad child
+              root.a.push(child);
+              return 0n;
+            } catch { return 1n; }
+          };
+          return {
+            sa_json_as_bool: asTyped((out) => storeU8(out, 0), convBool),
+            sa_json_as_i64: asTyped((out) => storeU64(out, 0n), convI64),
+            sa_json_as_f64: asTyped((out) => storeF64(out, 0), convF64),
+            sa_json_array_push_string: push((ptr, len) => {
+              if (len > 0n && ptr === 0n) throw new Error("null data");
+              return { k: 5, s: bytesOf(ptr, len) };
+            }),
+            sa_json_array_push_i64: push((v) => ({ k: 2, i: v })),
+            sa_json_array_push_f64: push((v) => ({ k: 3, f: v })),
+            sa_json_array_push_bool: push((v) =>
+              ({ k: 1, b: v !== 0n })),
+            sa_json_array_push_null: push(() => ({ k: 0 })),
+            sa_json_array_push_node: push((ch) => {
+              const cv = nodeOf(ch);
+              return cv === undefined ? null : cloneNode(cv);
+            }),
+          };
+        })(),
+        sa_json_string_ptr(nh) {
+          const v = nodeOf(nh);
+          return v !== undefined && (v.k === 5 || v.k === 4)
+            ? hostAlloc(v.s) : 0n;
+        },
+        sa_json_string_len(nh) {
+          const v = nodeOf(nh);
+          return v !== undefined && (v.k === 5 || v.k === 4)
+            ? BigInt(v.s.length) : 0n;
+        },
+        sa_json_value_count(nh, out) {
+          if (out === 0n) return 1n;
+          storeU64(out, 0n);
+          const v = nodeOf(nh);
+          if (v === undefined) return 2n;
+          if (v.k === 6) storeU64(out, BigInt(v.a.length));
+          else if (v.k === 7) storeU64(out, BigInt(v.o.length));
+          else return 1n;
+          return 0n;
+        },
+        sa_json_stringify(nh, out) {
+          if (out === 0n) return 1n;
+          storeU64(out, 0n);
+          const v = nodeOf(nh);
+          if (v === undefined) return 2n;
+          const text = prettyNode(
+            { ws: 0, escUnicode: false, nonportable: false }, v, 0);
+          if (text === null) return 1n;
+          const h = allocHandle();
+          buffers.set(h, text);
+          storeU64(out, BigInt(h));
+          return 0n;
+        },
         sa_json_buffer_data(h) {
           const b = buffers.get(Number(h));
           return b === undefined ? 0n : hostAlloc(b);
