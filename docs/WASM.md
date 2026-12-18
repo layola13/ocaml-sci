@@ -267,11 +267,22 @@ net 名（pure-only 不算）在 instantiate 前 startBridge，
 worker unref 不挡退出，WASM_NET_EAGER=0 回懒启动。
 ABAB sleep60+listen 264.6→188.7ms、立即 listen
 203.6→187.4、std_net_tcp 233.9→217.4、hello 不变。
-普查仍 1942/1942。详见 RESULT-WASM-UNIT32.md。
+普查仍 1942/1942。详见 RESULT-WASM-UNIT32.md。单元 33
+性能再优化：复测基线时发现 unit31 peephole 解码器把
+memory.fill(fc11) 读成双操作数，错位后死码过滤删函数体
+剩余部分（mem20/loop_mem rc=0 无输出，普查语料无 memset
+未暴露），已修 fc 子码元数与转发 memmove 误发
+table.init，加回归钉。分支条件取反（整数 cmp 取反
+opcode、br/br_null 省 eqz，float 因 NaN 保留）+ eqz 对
+消去；alloc dst=0 后移、release 删冗余 size 回写与独立
+零检查（范围检查蕴含）。ABAB 累计 fib28 0.964x、
+alloc500k 0.967x、loop/mem 持平；loop 旋转定价 1.003x
+不实施。普查仍 1942/1942，test_wasm 68/68。
+详见 RESULT-WASM-UNIT33.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 65 项
+./_build/default/test/test_wasm.exe          # 结构测试 68 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
