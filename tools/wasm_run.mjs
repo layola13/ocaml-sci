@@ -175,6 +175,23 @@ const envTarget = {
       delete process.env[key];
       return 0n;
     },
+    // env get/home (unit 74a; interp env_lookup over
+    // env_overrides + Unix.getenv; host process.env is the
+    // shared state set/remove above mutate, same observable
+    // lookup). get: empty/NUL/'=' key or absent -> 0, else
+    // fmt handle (empty value -> len-0 handle, not 0).
+    // home_dir: HOME absent -> 0, else handle verbatim
+    // (empty HOME -> len-0 handle). len<=0 reads empty key.
+    sa_env_get(ptr, len) {
+      const key = Number(len) <= 0 ? "" : memStr(ptr, len);
+      if (key === "" || key.includes("\0") || key.includes("=")) return 0n;
+      const v = process.env[key];
+      return v === undefined ? 0n : fmtHandle(v);
+    },
+    sa_env_home_dir() {
+      const v = process.env.HOME;
+      return v === undefined ? 0n : fmtHandle(v);
+    },
     // env_xdg family (unit 59b; interp env_xdg_home/env_xdg_dirs):
     // result is an fmt handle (fmt_buffer_data/len/free read it,
     // same table as interp fmt_buffers). Non-empty XDG var wins
