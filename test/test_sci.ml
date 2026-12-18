@@ -95750,6 +95750,24 @@ L_E:
     !n
     return 0
 |}) 235 "";
+  (* resweep5 (2026-12-18): corpus slack-store arms slack_ok /
+     growth_capped (alloc 16, store +2048/+8192) interpreter
+     zero-grow ok, C cut4b panic 101 exit 229, registered
+     safe-side divergence now visible in sweep as mismatch. *)
+  run_case "sweep_slack_store_panic_resweep5" (prelude ^ {|@main() -> i32:
+L_E:
+    buf = alloc 16
+    store buf+2048, 7 as u64
+    !buf
+    return 0
+|}) 229 "";
+  run_case "sweep_growth_store_panic_resweep5" (prelude ^ {|@main() -> i32:
+L_E:
+    buf = alloc 16
+    store buf+8192, 1 as u64
+    !buf
+    return 0
+|}) 229 "";
   let stack_c =
     emit_src
       (prelude
