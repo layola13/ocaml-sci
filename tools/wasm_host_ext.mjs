@@ -1638,6 +1638,284 @@ export function makeExtEnv(H) {
         sa_std_process_spawn_stream_command_ext_chroot(...a) { return commandExt("spawn_stream", "chroot", a); },
       };
     })(),
+    // ---- unit 44: sa_json_writer family + sa_json_buffer trio
+    // (adjacent: finish results are read back through them).
+    // Byte-exact mirror of interp jwriter (lib/interp.ml):
+    // separator/pending/count state machine, indent units for
+    // ws 0..6, escape table, escape_unicode UTF-8 validation,
+    // str_arr byte-array strings, nonportable nan/inf strings,
+    // plain-notation shortest f64. write_node/field_node land
+    // in 44b with the node registry; until then no node handle
+    // exists host-side, so they return 1 like interp's unknown
+    // node. Codes: 0 ok, 1 invalid/incomplete, 2 bad handle.
+    ...(() => {
+      const writers = new Map();  // handle -> writer state
+      const buffers = new Map();  // handle -> Buffer
+      const bytesOf = (ptr, len) => {
+        const n = Number(len);
+        if (n <= 0) return Buffer.alloc(0);
+        return memBytes(ptr, n); // throws out of bounds -> 1
+      };
+      const INDENT = ["", " ", "  ", "   ", "    ", "        ", "\t"];
+      const escapeJson = (data, escUnicode) => {
+        const out = [Buffer.from('"')];
+        const hexd = "0123456789abcdef";
+        const addU = (cp) => out.push(Buffer.from(
+          "\\u" + hexd[(cp >> 12) & 15] + hexd[(cp >> 8) & 15] +
+          hexd[(cp >> 4) & 15] + hexd[cp & 15]));
+        let i = 0;
+        const n = data.length;
+        while (i < n) {
+          const c = data[i];
+          if (c === 34) { out.push(Buffer.from('\\"')); i++; }
+          else if (c === 92) { out.push(Buffer.from("\\\\")); i++; }
+          else if (c === 10) { out.push(Buffer.from("\\n")); i++; }
+          else if (c === 13) { out.push(Buffer.from("\\r")); i++; }
+          else if (c === 9) { out.push(Buffer.from("\\t")); i++; }
+          else if (c === 8) { out.push(Buffer.from("\\b")); i++; }
+          else if (c === 12) { out.push(Buffer.from("\\f")); i++; }
+          else if (c < 32) { addU(c); i++; }
+          else if (escUnicode && c >= 128) {
+            const cont = (k) => (data[k] & 192) === 128;
+            if (c >= 240 && i + 3 < n) {
+              if (!(cont(i + 1) && cont(i + 2) && cont(i + 3))) return null;
+              const cp = ((c & 7) << 18) | ((data[i + 1] & 63) << 12) |
+                ((data[i + 2] & 63) << 6) | (data[i + 3] & 63);
+              if (cp > 65535) {
+                const v = cp - 65536;
+                addU(55296 | (v >> 10));
+                addU(56320 | (v & 1023));
+              } else addU(cp);
+              i += 4;
+            } else if (c >= 224 && i + 2 < n) {
+              if (!(cont(i + 1) && cont(i + 2))) return null;
+              addU(((c & 15) << 12) | ((data[i + 1] & 63) << 6) |
+                (data[i + 2] & 63));
+              i += 3;
+            } else if (c >= 192 && i + 1 < n) {
+              if (!cont(i + 1)) return null;
+              addU(((c & 31) << 6) | (data[i + 1] & 63));
+              i += 2;
+            } else return null;
+          } else { out.push(data.subarray(i, i + 1)); i++; }
+        }
+        out.push(Buffer.from('"'));
+        return Buffer.concat(out);
+      };
+      // interp json_f64_text: shortest round-trip digits (search
+      // 1..17 significant digits like OCaml %.*e), always plain
+      // notation, no trailing .0; non-finite -> null.
+      const f64Text = (v) => {
+        if (!Number.isFinite(v)) return null;
+        const neg = Object.is(v, -0) || v < 0;
+        const av = Math.abs(v);
+        let etxt = null;
+        for (let ndig = 1; ndig <= 17; ndig++) {
+          const txt = av.toExponential(ndig - 1);
+          if (Number(txt) === av) { etxt = txt; break; }
+        }
+        if (etxt === null) etxt = av.toExponential(16);
+        const [mant, expS] = etxt.split("e");
+        const exp10 = parseInt(expS, 10);
+        let digits = mant.replace(".", "");
+        while (digits.length > 1 && digits.endsWith("0"))
+          digits = digits.slice(0, -1);
+        const n = digits.length;
+        let body;
+        if (exp10 >= n - 1) body = digits + "0".repeat(exp10 - (n - 1));
+        else if (exp10 >= 0)
+          body = digits.slice(0, exp10 + 1) + "." + digits.slice(exp10 + 1);
+        else body = "0." + "0".repeat(-exp10 - 1) + digits;
+        return (neg ? "-" : "") + body;
+      };
+      const f64WriterText = (w, v) => {
+        const t = f64Text(v);
+        if (t !== null) return Buffer.from(t);
+        if (!w.nonportable) return null;
+        return escapeJson(Buffer.from(
+          Number.isNaN(v) ? "nan" : v > 0 ? "inf" : "-inf"), false);
+      };
+      const stringText = (w, data) => {
+        if (w.strArr)
+          return Buffer.from("[" + [...data].join(",") + "]");
+        return escapeJson(data, w.escUnicode);
+      };
+      const append = (w, t) => w.chunks.push(
+        Buffer.isBuffer(t) ? t : Buffer.from(t));
+      const sep = (w) => {
+        if (w.stack.length === 0) return true;
+        const top = w.stack[w.stack.length - 1];
+        if (top === 7 && w.pending) { w.pending = false; return false; }
+        if (w.counts[w.counts.length - 1] > 0) append(w, ",");
+        if (w.ws !== 0)
+          append(w, "\n" + INDENT[w.ws].repeat(w.stack.length));
+        return true;
+      };
+      const afterValue = (w, consumed) => {
+        w.started = true;
+        if (w.stack.length === 0) w.complete = true;
+        else if (consumed) w.counts[w.counts.length - 1]++;
+      };
+      const writeScalar = (w, text) => {
+        const consumed = sep(w);
+        append(w, text);
+        afterValue(w, consumed);
+      };
+      const objectField = (w, key) => {
+        if (w.stack[w.stack.length - 1] !== 7) return false;
+        if (w.counts[w.counts.length - 1] > 0) append(w, ",");
+        if (w.ws !== 0)
+          append(w, "\n" + INDENT[w.ws].repeat(w.stack.length));
+        const qt = stringText(w, key);
+        if (qt === null) return false;
+        append(w, qt);
+        append(w, w.ws !== 0 ? ": " : ":");
+        w.pending = true;
+        w.counts[w.counts.length - 1]++;
+        return true;
+      };
+      const writerOf = (h) => {
+        const w = writers.get(Number(h));
+        return w && w.result === 0 ? w : null;
+      };
+      const finishInternal = (w) => {
+        if (w.result !== 0) return w.result;
+        if (!w.started || !w.complete || w.stack.length !== 0) return 0;
+        const h = allocHandle();
+        buffers.set(h, Buffer.concat(w.chunks));
+        w.result = h;
+        return h;
+      };
+      const begin = (kind) => (h) => {
+        const w = writerOf(h);
+        if (!w) return 2n;
+        if (w.complete && w.stack.length === 0) return 1n;
+        const hasParent = w.stack.length !== 0;
+        const consumed = sep(w);
+        append(w, kind === 7 ? "{" : "[");
+        w.stack.push(kind);
+        w.counts.push(0);
+        w.started = true;
+        w.complete = false;
+        if (hasParent && consumed)
+          w.counts[w.counts.length - 2]++;
+        return 0n;
+      };
+      const end = (want) => (h) => {
+        const w = writerOf(h);
+        if (!w) return 2n;
+        if (w.stack[w.stack.length - 1] !== want) return 1n;
+        const count = w.counts[w.counts.length - 1];
+        w.stack.pop();
+        w.counts.pop();
+        if (w.ws !== 0 && count > 0)
+          append(w, "\n" + INDENT[w.ws].repeat(w.stack.length));
+        append(w, want === 7 ? "}" : "]");
+        if (w.stack.length === 0) w.complete = true;
+        return 0n;
+      };
+      const writeVal = (make) => (h, a, b) => {
+        const w = writerOf(h);
+        if (!w) return 2n;
+        if (w.complete && w.stack.length === 0) return 1n;
+        let text;
+        try { text = make(w, a, b); } catch { text = null; }
+        if (text === null) return 1n;
+        writeScalar(w, text);
+        return 0n;
+      };
+      const fieldVal = (make) => (h, kptr, klen, a, b) => {
+        const w = writerOf(h);
+        if (!w) return 2n;
+        if (w.complete && w.stack.length === 0) return 1n;
+        try {
+          const key = bytesOf(kptr, klen);
+          const text = make(w, a, b);
+          if (text === null) return 1n;
+          if (!objectField(w, key)) return 1n;
+          append(w, text);
+          w.pending = false;
+          w.started = true;
+          if (w.stack.length === 0) w.complete = true;
+          return 0n;
+        } catch { return 1n; }
+      };
+      return {
+        sa_json_writer_new(ws, _emitNull, strArr, esc, nonport, out) {
+          if (out === 0n) return 1n;
+          storeU64(out, 0n);
+          const wsn = Number(ws);
+          if (wsn < 0 || wsn > 6) return 1n;
+          const h = allocHandle();
+          writers.set(h, {
+            chunks: [], ws: wsn, escUnicode: esc !== 0n,
+            nonportable: nonport !== 0n, strArr: strArr !== 0n,
+            stack: [], counts: [], started: false, complete: false,
+            pending: false, result: 0,
+          });
+          storeU64(out, BigInt(h));
+          return 0n;
+        },
+        sa_json_writer_begin_object: begin(7),
+        sa_json_writer_begin_array: begin(6),
+        sa_json_writer_end_object: end(7),
+        sa_json_writer_end_array: end(6),
+        sa_json_writer_write_bool: writeVal((_w, v) =>
+          Buffer.from(v !== 0n ? "true" : "false")),
+        sa_json_writer_write_i64: writeVal((_w, v) =>
+          Buffer.from(v.toString())),
+        sa_json_writer_write_f64: writeVal((w, v) => f64WriterText(w, v)),
+        sa_json_writer_write_string: writeVal((w, ptr, len) =>
+          stringText(w, bytesOf(ptr, len))),
+        sa_json_writer_write_null: writeVal(() => Buffer.from("null")),
+        sa_json_writer_write_node: writeVal(() => null),
+        sa_json_writer_object_field(h, kptr, klen) {
+          const w = writerOf(h);
+          if (!w) return 2n;
+          if (w.complete && w.stack.length === 0) return 1n;
+          try {
+            return objectField(w, bytesOf(kptr, klen)) ? 0n : 1n;
+          } catch { return 1n; }
+        },
+        sa_json_writer_field_string: fieldVal((w, ptr, len) =>
+          stringText(w, bytesOf(ptr, len))),
+        sa_json_writer_field_bool: fieldVal((_w, v) =>
+          Buffer.from(v !== 0n ? "true" : "false")),
+        sa_json_writer_field_i64: fieldVal((_w, v) =>
+          Buffer.from(v.toString())),
+        sa_json_writer_field_f64: fieldVal((w, v) => f64WriterText(w, v)),
+        sa_json_writer_field_null: fieldVal(() => Buffer.from("null")),
+        sa_json_writer_field_node: fieldVal(() => null),
+        sa_json_writer_finish(h, out) {
+          if (out === 0n) return 1n;
+          storeU64(out, 0n);
+          const w = writers.get(Number(h));
+          if (!w) return 2n;
+          const bh = finishInternal(w);
+          if (bh === 0) return 1n;
+          storeU64(out, BigInt(bh));
+          return 0n;
+        },
+        sa_json_writer_finish_buffer(h) {
+          const w = writers.get(Number(h));
+          return w ? BigInt(finishInternal(w)) : 0n;
+        },
+        sa_json_writer_free(h) {
+          return writers.delete(Number(h)) ? 0n : 2n;
+        },
+        sa_json_buffer_data(h) {
+          const b = buffers.get(Number(h));
+          return b === undefined ? 0n : hostAlloc(b);
+        },
+        sa_json_buffer_len(h) {
+          const b = buffers.get(Number(h));
+          return BigInt(b === undefined ? 0 : b.length);
+        },
+        sa_json_buffer_free(h) {
+          return buffers.delete(Number(h)) ? 0n : 2n;
+        },
+      };
+    })(),
 
   };
 }

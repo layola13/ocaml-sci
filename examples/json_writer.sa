@@ -1,0 +1,500 @@
+// json writer family: pretty/compact/str_arr/esc_unicode/
+// nonportable f64 + error codes (unit 44)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, &out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, &key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, &key: ptr, key_len: u64, &data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, &key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, &key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, &key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, &key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, &data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_finish(w: u64, &out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_buffer_data(buffer: u64) -> ptr
+@extern sa_json_buffer_len(buffer: u64) -> u64
+@extern sa_json_buffer_free(buffer: u64) -> i32
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const NL = utf8:"\n"
+@const K_NAME = utf8:"name"
+@const K_N = utf8:"n"
+@const K_F = utf8:"f"
+@const K_ARR = utf8:"arr"
+@const K_OK = utf8:"ok"
+@const K_Z = utf8:"z"
+@const K_E = utf8:"kéy"
+@const V_BEAR = utf8:"bear"
+@const V_X = utf8:"x"
+@const V_ESC = utf8:"a\"b\\c\td"
+
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    slot = alloc 8
+    st = call @sa_json_writer_new(2, 0, 0, 0, 0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    w = load slot+0 as u64
+    st = call @sa_json_writer_begin_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_field_string(w, &K_NAME, 4, &V_BEAR, 4)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_field_i64(w, &K_N, 1, 42)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_field_f64(w, &K_F, 1, 1.5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_object_field(w, &K_ARR, 3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_begin_array(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_i64(w, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_string(w, &V_X, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_bool(w, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_null(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_end_array(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_field_bool(w, &K_OK, 2, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_field_null(w, &K_Z, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_end_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_finish(w, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    buf = load slot+0 as u64
+    bp = call @sa_json_buffer_data(buf)
+    bl = call @sa_json_buffer_len(buf)
+    call @sa_print_bytes(&bp, bl)
+    call @sa_print_bytes(&NL, 1)
+    !bp
+    !bl
+    st = call @sa_json_buffer_free(buf)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !buf
+    st = call @sa_json_writer_free(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !w
+    st = call @sa_json_writer_new(6, 0, 0, 1, 0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    w = load slot+0 as u64
+    st = call @sa_json_writer_begin_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 195 as u8
+    store slot+1, 169 as u8
+    store slot+2, 240 as u8
+    store slot+3, 159 as u8
+    store slot+4, 152 as u8
+    store slot+5, 128 as u8
+    store slot+6, 10 as u8
+    store slot+7, 1 as u8
+    st = call @sa_json_writer_field_string(w, &K_E, 4, &slot, 8)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_field_string(w, &K_Z, 1, &V_ESC, 7)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_end_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_finish(w, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    buf = load slot+0 as u64
+    bp = call @sa_json_buffer_data(buf)
+    bl = call @sa_json_buffer_len(buf)
+    call @sa_print_bytes(&bp, bl)
+    call @sa_print_bytes(&NL, 1)
+    !bp
+    !bl
+    st = call @sa_json_buffer_free(buf)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !buf
+    st = call @sa_json_writer_free(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !w
+    st = call @sa_json_writer_new(0, 0, 1, 0, 0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    w = load slot+0 as u64
+    st = call @sa_json_writer_begin_array(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_string(w, &V_BEAR, 4)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_end_array(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_finish(w, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    buf = load slot+0 as u64
+    bp = call @sa_json_buffer_data(buf)
+    bl = call @sa_json_buffer_len(buf)
+    call @sa_print_bytes(&bp, bl)
+    call @sa_print_bytes(&NL, 1)
+    !bp
+    !bl
+    st = call @sa_json_buffer_free(buf)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !buf
+    st = call @sa_json_writer_free(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !w
+    nanv = fdiv 0.0, 0.0
+    infv = fdiv 1.0, 0.0
+    ninfv = fneg infv
+    st = call @sa_json_writer_new(0, 0, 0, 0, 1, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    w = load slot+0 as u64
+    st = call @sa_json_writer_begin_array(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_f64(w, 100000000000000000000.0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_f64(w, 0.0000001)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_f64(w, -0.0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_f64(w, 2.0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_f64(w, nanv)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_f64(w, infv)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_f64(w, ninfv)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_end_array(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_finish(w, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    buf = load slot+0 as u64
+    bp = call @sa_json_buffer_data(buf)
+    bl = call @sa_json_buffer_len(buf)
+    call @sa_print_bytes(&bp, bl)
+    call @sa_print_bytes(&NL, 1)
+    !bp
+    !bl
+    st = call @sa_json_buffer_free(buf)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !buf
+    st = call @sa_json_writer_free(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !w
+    st = call @sa_json_writer_new(7, 0, 0, 0, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    slotv = load slot+0 as u64
+    st = slotv
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_begin_object(999999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_i64(999999, 1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_end_array(999999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_object_field(999999, &K_N, 1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_field_i64(999999, &K_N, 1, 1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_finish(999999, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_finish_buffer(999999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_free(999999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_buffer_len(999999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_buffer_free(999999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_new(0, 0, 0, 1, 0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    w = load slot+0 as u64
+    st = call @sa_json_writer_object_field(w, &K_N, 1)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_begin_array(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_field_i64(w, &K_N, 1, 1)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_end_object(w)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_finish(w, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_finish_buffer(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 255 as u8
+    st = call @sa_json_writer_write_string(w, &slot, 1)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_f64(w, infv)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_end_array(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_write_i64(w, 1)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_begin_object(w)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_json_writer_finish(w, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    buf = load slot+0 as u64
+    bp = call @sa_json_buffer_data(buf)
+    bl = call @sa_json_buffer_len(buf)
+    call @sa_print_bytes(&bp, bl)
+    call @sa_print_bytes(&NL, 1)
+    !bp
+    !bl
+    st = call @sa_json_buffer_free(buf)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !buf
+    st = call @sa_json_writer_free(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    !w
+    !nanv
+    !infv
+    !ninfv
+    ok = eq cnt, 73
+    !cnt
+    !slot
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
