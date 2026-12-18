@@ -99330,8 +99330,8 @@ L_END:
      && contains shadow_c "sa_cx_store_fast"
      && contains shadow_c "sa_reg_memo_const");
   check "emit_c alloc/free inline fast path"
-    (contains shadow_c "static SA_INLINE void *sa_reg_alloc"
-     && contains shadow_c "static SA_INLINE void sa_reg_free"
+    (contains shadow_c "SA_INLINE void *sa_reg_alloc"
+     && contains shadow_c "SA_INLINE void sa_reg_free"
      && contains shadow_c "if (!sa_reg_tab[j].ptr) sa_reg_n++;"
      && contains shadow_c "sa_shadow_live");
   (* prelude on-demand (perf baseline suggestion 2): the registry/

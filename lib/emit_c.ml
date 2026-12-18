@@ -3068,7 +3068,7 @@ static uint64_t sa_reg_cap SA_UNUSED;
 static uint64_t sa_reg_n SA_UNUSED;
 static int sa_reg_ready SA_UNUSED;
 static void sa_reg_init(void);
-static SA_UNUSED uint64_t sa_reg_hash(void *p) {
+static SA_INLINE uint64_t sa_reg_hash(void *p) {
   uint64_t x = (uint64_t)(uintptr_t)p >> 4;
   x *= 2654435761ULL;
   return x ^ (x >> 29);
@@ -3079,12 +3079,14 @@ static SA_UNUSED void sa_reg_grow(void) {
     (struct sa_reg_ent *)malloc((size_t)ncap * sizeof *nt);
   if (!nt) return;
   memset(nt, 0, (size_t)ncap * sizeof *nt);
+  sa_reg_n = 0;
   for (uint64_t i = 0; i < sa_reg_cap; i++) {
     void *p = sa_reg_tab[i].ptr;
     if (p && p != (void *)(uintptr_t)1) {
       uint64_t j = sa_reg_hash(p) & (ncap - 1);
       while (nt[j].ptr) j = (j + 1) & (ncap - 1);
       nt[j] = sa_reg_tab[i];
+      sa_reg_n++;
     }
   }
   /* old table intentionally leaked: grows are logarithmic
@@ -3157,7 +3159,7 @@ static uint64_t sa_reg_memo_size SA_UNUSED;
 /* whether the memo block is a byte @const (shadow-routed):
    the inline fast paths below must not bare-access it */
 static int sa_reg_memo_const SA_UNUSED;
-static SA_UNUSED void sa_reg_memo_invalidate(void *p,
+static SA_INLINE void sa_reg_memo_invalidate(void *p,
                                              uint64_t size) {
   uintptr_t a = (uintptr_t)p;
   uintptr_t b = (uintptr_t)sa_reg_memo_base;
@@ -3245,6 +3247,10 @@ struct sa_shadow_ent { void *base; char *buf; uint64_t cap; };
 static struct sa_shadow_ent *sa_shadow_tab SA_UNUSED;
 static uint64_t sa_shadow_cap SA_UNUSED;
 static uint64_t sa_shadow_n SA_UNUSED;
+/* live shadow entries (sa_shadow_n counts occupied slots
+   incl tombstones): the alloc/free fast path skips its
+   shadow probe entirely while this is zero */
+static uint64_t sa_shadow_live SA_UNUSED;
 static SA_UNUSED struct sa_shadow_ent *sa_shadow_find(void *base) {
   uint64_t j;
   if (!base || !sa_shadow_cap) return 0;
@@ -3298,6 +3304,7 @@ static SA_UNUSED struct sa_shadow_ent *sa_shadow_ensure(
     sa_shadow_tab[j].base = base;
     sa_shadow_tab[j].buf = 0;
     sa_shadow_tab[j].cap = 0;
+    sa_shadow_live++;
     e = &sa_shadow_tab[j];
   }
   if (e->cap < end) {
@@ -3322,6 +3329,7 @@ static SA_UNUSED struct sa_shadow_ent *sa_shadow_ensure(
 static SA_UNUSED void sa_shadow_drop(void *base) {
   struct sa_shadow_ent *e = sa_shadow_find(base);
   if (!e) return;
+  sa_shadow_live--;
   free(e->buf);
   e->buf = 0;
   e->cap = 0;
@@ -3414,7 +3422,7 @@ static SA_UNUSED void sa_shadow_memset(void *blk,
 }
 #define SA_REG_PAGE_SHIFT 12
 #define SA_REG_LARGE_MIN 65536ULL
-static SA_UNUSED uint64_t sa_reg_page_hash(uint64_t page) {
+static SA_INLINE uint64_t sa_reg_page_hash(uint64_t page) {
   uint64_t x = page * 2654435761ULL;
   return x ^ (x >> 29);
 }
@@ -3610,7 +3618,7 @@ static SA_UNUSED void sa_reg_add(void *p, uint64_t size) {
   while (sa_reg_tab[j].ptr && sa_reg_tab[j].ptr != p &&
          sa_reg_tab[j].ptr != (void *)(uintptr_t)1)
     j = (j + 1) & (sa_reg_cap - 1);
-  if (sa_reg_tab[j].ptr != p) sa_reg_n++;
+  if (!sa_reg_tab[j].ptr) sa_reg_n++;
   sa_reg_tab[j].ptr = p;
   sa_reg_tab[j].size = size;
 }
@@ -3681,12 +3689,132 @@ static SA_UNUSED int64_t sa_reg_lookup(void *p) {
   uint64_t blk_size;
   return sa_reg_lookup_ex(p, &blk, &blk_size);
 }
-static SA_UNUSED void *sa_reg_alloc(uint64_t size) {
-  void *p = calloc(1, (size_t)(size ? size : 1));
-  sa_reg_add(p, size);
+/* Alloc/free inline fast path (perf baseline suggestion 3:
+   allocfree 128 ns/iter gcc, registry helper call chain the
+   dominant cost after calloc/free themselves; the exact
+   table also grew without bound under churn because its
+   insert counter counted tombstone reuse -- sa_reg_n now
+   counts occupied slots like the page/shadow tables and
+   sa_reg_grow recounts live entries).  Small blocks with
+   table headroom register/unregister inline: exact insert
+   plus 1-2 page interval entries on alloc, exact tombstone
+   plus page removal on free, memo invalidation replicated
+   exactly.  Alloc also fills the memo (a fresh heap block
+   is non-const by construction), so the first access hits
+   the mem fast path instead of a checked lookup.  Every
+   other shape -- large block, table growth due, existing
+   (stale) registration, shadow entry present, unknown
+   pointer -- falls back to sa_reg_add/sa_reg_remove with
+   identical semantics.  Small allocs use malloc+memset
+   (calloc's zeroing is the same bytes; large allocs keep
+   calloc for mmap zero pages). */
+static SA_UNUSED SA_INLINE void *sa_reg_alloc(uint64_t size) {
+  void *p;
+  if (size <= 4096) {
+    p = malloc((size_t)(size ? size : 1));
+    if (p && size) memset(p, 0, (size_t)size);
+    if (p && sa_reg_cap && (sa_reg_n + 1) * 2 <= sa_reg_cap &&
+        sa_reg_pcap && (sa_reg_pn + 2) * 2 <= sa_reg_pcap) {
+      uint64_t j = sa_reg_hash(p) & (sa_reg_cap - 1);
+      while (sa_reg_tab[j].ptr && sa_reg_tab[j].ptr != p &&
+             sa_reg_tab[j].ptr != (void *)(uintptr_t)1)
+        j = (j + 1) & (sa_reg_cap - 1);
+      if (sa_reg_tab[j].ptr != p) {
+        uint64_t first, last, pg;
+        if (p == sa_reg_memo_base) sa_reg_memo_size = size;
+        else sa_reg_memo_invalidate(p, size);
+        first = (uint64_t)((uintptr_t)p >> SA_REG_PAGE_SHIFT);
+        last = (uint64_t)(((uintptr_t)p + size) >>
+                          SA_REG_PAGE_SHIFT);
+        for (pg = first; pg <= last; pg++) {
+          uint64_t k = sa_reg_page_hash(pg) & (sa_reg_pcap - 1);
+          uint64_t tomb = UINT64_MAX;
+          while (sa_reg_ptab[k].base) {
+            if (sa_reg_ptab[k].base == (void *)(uintptr_t)1) {
+              if (tomb == UINT64_MAX) tomb = k;
+            } else if (sa_reg_ptab[k].page == pg &&
+                       sa_reg_ptab[k].base == p) {
+              sa_reg_ptab[k].size = size;
+              goto sa_next_page;
+            }
+            k = (k + 1) & (sa_reg_pcap - 1);
+          }
+          if (tomb != UINT64_MAX) k = tomb;
+          else sa_reg_pn++;
+          sa_reg_ptab[k].page = pg;
+          sa_reg_ptab[k].base = p;
+          sa_reg_ptab[k].size = size;
+        sa_next_page:;
+        }
+        if (!sa_reg_tab[j].ptr) sa_reg_n++;
+        sa_reg_tab[j].ptr = p;
+        sa_reg_tab[j].size = size;
+        sa_reg_memo_base = p;
+        sa_reg_memo_size = size;
+        sa_reg_memo_const = 0;
+        return p;
+      }
+    }
+    sa_reg_add(p, size);
+  } else {
+    p = calloc(1, (size_t)size);
+    sa_reg_add(p, size);
+  }
+  if (p) {
+    sa_reg_memo_base = p;
+    sa_reg_memo_size = size;
+    sa_reg_memo_const = 0;
+  }
   return p;
 }
-static SA_UNUSED void sa_reg_free(void *p) {
+static SA_UNUSED SA_INLINE void sa_reg_free(void *p) {
+  if (p && sa_reg_cap && sa_reg_pcap) {
+    uint64_t j = sa_reg_hash(p) & (sa_reg_cap - 1);
+    while (sa_reg_tab[j].ptr && sa_reg_tab[j].ptr != p)
+      j = (j + 1) & (sa_reg_cap - 1);
+    if (sa_reg_tab[j].ptr == p && sa_reg_tab[j].size <= 4096) {
+      uint64_t size = sa_reg_tab[j].size;
+      int has_shadow = 0;
+      if (sa_shadow_live) {
+        uint64_t k = sa_reg_hash(p) & (sa_shadow_cap - 1);
+        while (sa_shadow_tab[k].base) {
+          if (sa_shadow_tab[k].base == p) {
+            has_shadow = 1;
+            break;
+          }
+          k = (k + 1) & (sa_shadow_cap - 1);
+        }
+      }
+      if (!has_shadow) {
+        uint64_t first, last, pg;
+        if (p == sa_reg_memo_base) {
+          sa_reg_memo_base = 0;
+          sa_reg_memo_size = 0;
+          sa_reg_memo_const = 0;
+        } else
+          sa_reg_memo_invalidate(p, size);
+        first = (uint64_t)((uintptr_t)p >> SA_REG_PAGE_SHIFT);
+        last = (uint64_t)(((uintptr_t)p + size) >>
+                          SA_REG_PAGE_SHIFT);
+        for (pg = first; pg <= last; pg++) {
+          uint64_t k = sa_reg_page_hash(pg) & (sa_reg_pcap - 1);
+          while (sa_reg_ptab[k].base) {
+            if (sa_reg_ptab[k].base == p &&
+                sa_reg_ptab[k].page == pg) {
+              sa_reg_ptab[k].base = (void *)(uintptr_t)1;
+              sa_reg_ptab[k].size = 0;
+              break;
+            }
+            k = (k + 1) & (sa_reg_pcap - 1);
+          }
+        }
+        sa_reg_tab[j].ptr = (void *)(uintptr_t)1;
+        sa_reg_tab[j].size = 0;
+        free(p);
+        return;
+      }
+    }
+  }
   sa_reg_remove(p);
   free(p);
 }
@@ -3717,6 +3845,9 @@ static SA_UNUSED void sa_reg_stack_check(uint64_t size) {
 static SA_UNUSED void *sa_reg_stack(void *p, uint64_t size) {
   if (size) memset(p, 0, (size_t)size);
   sa_reg_add(p, size);
+  sa_reg_memo_base = p;
+  sa_reg_memo_size = size;
+  sa_reg_memo_const = 0;
   if (sa_reg_frame_n == sa_reg_frame_cap) {
     uint64_t ncap = sa_reg_frame_cap ? sa_reg_frame_cap * 2 : 64;
     void **nt = (void **)malloc((size_t)ncap * sizeof(void *));
@@ -43404,7 +43535,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_reg_stack"; "sa_frame_mark";
       "sa_reg_exact"; "sa_reg_interior_ex"; "sa_reg_page_ent";
       "sa_reg_lookup_ex"; "sa_shadow_ent"; "sa_shadow_tab";
-      "sa_shadow_cap"; "sa_shadow_n"; "sa_shadow_find";
+      "sa_shadow_cap"; "sa_shadow_n"; "sa_shadow_live";
+      "sa_shadow_find";
       "sa_shadow_grow"; "sa_shadow_ensure"; "sa_shadow_drop";
       "sa_shadow_write"; "sa_shadow_read"; "sa_shadow_memset";
       "sa_const_ent"; "sa_const_tab"; "sa_const_cap";
