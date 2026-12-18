@@ -1033,3 +1033,71 @@ raw_pthread_join/yield_
 now、unicode_normalize、
 x509 public_key/spki/
 validity。
+单元 77 growvec 八合
+（new/len/push/data_ptr/
+extend_from_slice/
+capacity/is_empty/free，
+留 reserved）清。入
+ext：32 字节头 {data,
+len,cap,rsv} 落 wasm
+内存，预留页取整 4096
+下限，max=0 默认
+1048576。披露 interp
+bug 两处（请 bear 修，
+宿主镜像）：new 溢出
+阈值 63 位截断使
+elem_size=1 恒 panic
+1216；extend 阈值
+-1-add_len 使 add_len>0
+恒 panic 1216、拷贝
+路径不可达。push 宽
+1/2/4/余 u64、恰满
+panic 1215；free no-op
+泄漏（use-after-free
+披露）。growvec_new 22
++ push 17 + extend 8 +
+free 5 检查双路 ok，
+panic 四例双路 stderr/
+rc 逐字等。缺口 90→82，
+普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT77.md。
+剩余 82 名全 1 名族：
+b64dec/simd、base64url
+decode/encode、bcrypt
+hash/verify、crypto
+random_bytes/timing_safe_
+equal、deno atob/btoa/
+random_uuid、ed25519
+seed_from_pkcs8/sign/
+verify、env_split_paths_
+json、esc_html、fd
+close/read/write、fs
+chroot/fchown/lchown、
+growvec reserved、
+hexdec/simd、host_is_bun、
+idset 七名、if_nametoindex/
+ifaddrs_json、io close/
+flush/stderr/stdin/stdout、
+last_errno、mfind u32/u8、
+monotonic_ns、num
+add/mul/sub_checked、
+pem_decode、pty kill/pid/
+poll/pts_number/read/
+resize/spawn/try_wait/
+write、rsa generate_
+keypair/jwk_to_spki/
+oaep_sha256_decrypt/
+spki_to_jwk、std_read/
+url_parse、string
+code_point_at/concat/
+ends_with/repeat/replace/
+starts_with、task
+monitor/net_wait、test
+debug_i64/fallible_i32_
+value、thread as/into_
+pthread_t/current_id/
+raw_pthread_join/yield_
+now、unicode_normalize、
+x509 public_key/spki/
+validity。
