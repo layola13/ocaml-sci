@@ -1,0 +1,16 @@
+RSTRAND start 14:47:50
+server pid 21043 fds_before=6
+{"normal_n": 20, "normal_ok": 20, "max_ms": 3, "slow_outcomes": ["eof", "eof", "eof", "eof", "eof", "survived_drip"]}
+slowhead rc=0
+fds_after_probe_plus3s=8
+FIN-WAIT-2 0      0          127.0.0.1:48464    127.0.0.1:18093                                      
+CLOSE-WAIT 10     0          127.0.0.1:18093    127.0.0.1:48464 users:(("slanginx-Q",pid=21043,fd=8))
+ESTAB      0      0          127.0.0.1:18093    127.0.0.1:60398 users:(("slanginx-Q",pid=21043,fd=6))
+ESTAB      0      0          127.0.0.1:60398    127.0.0.1:18093 users:(("python3",pid=21097,fd=3))   
+fds_after_plus8s=8
+FIN-WAIT-2 0      0          127.0.0.1:48464    127.0.0.1:18093                                      
+CLOSE-WAIT 10     0          127.0.0.1:18093    127.0.0.1:48464 users:(("slanginx-Q",pid=21043,fd=8))
+ESTAB      0      0          127.0.0.1:60476    127.0.0.1:18093 users:(("python3",pid=21097,fd=3))   
+ESTAB      0      0          127.0.0.1:18093    127.0.0.1:60476 users:(("slanginx-Q",pid=21043,fd=6))
+bdd2a959d7a735bad2d4cdf61795801b  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/r_strand_slowhead.json
+RSTRAND DONE 14:48:10

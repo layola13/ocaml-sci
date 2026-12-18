@@ -1,0 +1,16 @@
+RBASE start 14:43:39
+ce87f6ba176431d3953846304e14fac7  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell12/slanginx-Q
+18d02f7f99722c062d11ea4d02cdcfac  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-gt-baseline9
+{"normal_n": 20, "normal_ok": 20, "max_ms": 58, "slow_outcomes": ["eof", "eof", "eof", "eof", "survived_drip", "survived_drip"]}
+ours slowhead rc=0
+{"head_complete_0.9s": {"outcome": "resp", "head": "HTTP/1.1 200 OK\r\ncontent-lengt", "secs": 0.91}, "head_complete_1.5s": {"outcome": "send_err32", "secs": 1.5}, "slow_body_3s": {"outcome": "send_err32", "at_byte": 1, "secs": 0.6}}
+ours extra rc=0
+{"normal_n": 20, "normal_ok": 20, "max_ms": 1, "slow_outcomes": ["eof", "eof", "eof", "eof", "eof", "eof"]}
+gt slowhead rc=0
+{"head_complete_0.9s": {"outcome": "send_err32", "secs": 0.6}, "head_complete_1.5s": {"outcome": "send_err32", "secs": 0.6}, "slow_body_3s": {"outcome": "send_err32", "at_byte": 1, "secs": 0.6}}
+gt extra rc=0
+c6f49ecb26e273582b6296f3a2833cde  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/r_base_gt_extra.json
+1e48f2457e3b8fe8d1a6b60fa5f079f6  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/r_base_gt_slowhead.json
+3c45dd1d182a678445fa05ff75ef1b32  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/r_base_ours_extra.json
+04ac63b999b8e7c6785bb412d84b8f5e  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell13/r_base_ours_slowhead.json
+RBASE DONE 14:44:09
