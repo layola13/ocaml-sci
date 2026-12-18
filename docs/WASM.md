@@ -529,3 +529,17 @@ examples/pg_fake_server.mjs 八模式，pg_conn 61
 + pg_query 120 + pg_stmt 64 检查双路 ok。
 缺口审计 355→326，普查 1942/1942，
 test_wasm 76/76。详见 RESULT-WASM-UNIT54.md。
+
+单元 55 完整度续：json 余部 25 名全清（json
+族清零）。node 面（kind/array_get 别名子/
+as_* 共 object getter conv/array_push×6 node
+深克隆/string_ptr/len/value_count/stringify
+紧凑入 buffer）+ scanner/stream 单 token 扫描
+（分隔符 ws/逗号/冒号任意跳、kind 表、slice
+解码串/数字原文、partial9/invalid1、字面量
+短于词长即 partial、高代理尾 invalid、数字
+到尾 partial pos 不进等 quirk 照镜像）入 ext
+宿主既有 json 区。json_node 157 + json_scan
+211 检查双路 ok。缺口 326→301，普查
+1942/1942，test_wasm 76/76。详见
+RESULT-WASM-UNIT55.md。
