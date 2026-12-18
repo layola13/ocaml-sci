@@ -673,10 +673,13 @@ let () =
      2-6B (default return-value tails); unit 33 release trim
      shrank each by a further 13B; unit 34 return/br-0 tail
      deletion shrank each by a further 1-2B and the sleb-2B
-     heap magic by 12B (4 sites x 3B) *)
+     heap magic by 12B (4 sites x 3B); unit 36 fresh-release
+     inline fast path adds ~26B per fresh site (owning/try q,
+     stack s+b, split big/s1/s2/big2, escaped q+slot) and the
+     alloc br_if fast path +1B inline *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 4 && String.length oc = 721);
+    (count_occurrences oc magic_const = 4 && String.length oc = 747);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
     (count_occurrences bc magic_const = 4 && String.length bc = 725);
@@ -690,17 +693,34 @@ let () =
   check "wasm table kept for call_indirect" (contains ic "table");
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 4 && String.length tc = 767 (* unit 30 if-br -3B, unit 31 dead tail -6B *));
+    (count_occurrences tc magic_const = 4 && String.length tc = 793 (* unit 30 if-br -3B, unit 31 dead tail -6B *));
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 4 && String.length sa = 708);
+    (count_occurrences sa magic_const = 4 && String.length sa = 760);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 4 && String.length sp = 738);
+    (count_occurrences sp magic_const = 4 && String.length sp = 839);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 4 && String.length ec = 742);
+    (count_occurrences ec magic_const = 4 && String.length ec = 792);
+  (* unit 36 fresh release: same-segment alloc + single release,
+     no alias/escape -- inline empty-list fast path, magic count
+     unchanged (alloc x3 + validated fallback x1), exact length
+     pins the fast-path body *)
+  let fresh_release =
+    {|
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    store buf+0, 7 as i64
+    !buf
+    return 0
+|}
+  in
+  check "wasm fresh release fast path"
+    (count_occurrences (emit fresh_release) magic_const = 4
+     && String.length (emit fresh_release) = 674);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"
@@ -870,7 +890,7 @@ L_ENTRY:
   in
   check "wasm borrow copy kept, release no-op"
     (count_occurrences (emit borrow_copy) magic_const = 4
-     && String.length (emit borrow_copy) = 649);
+     && String.length (emit borrow_copy) = 650);
   (* unit 27 stack forwarding: single-use producer emits into
      the consumer slot; byte-equal to the nested form is not
      expressible, so pin that the forwarded module is smaller

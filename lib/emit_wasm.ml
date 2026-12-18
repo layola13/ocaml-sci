@@ -384,6 +384,7 @@ type fctx = {
   status_index : (string, int) Hashtbl.t;
   fallible_regs : (string, bool) Hashtbl.t;
   owning_regs : (string, bool) Hashtbl.t;
+  fresh_regs : (string, bool) Hashtbl.t; (* unit 36 fresh release *)
   defined_regs : (string, bool) Hashtbl.t;
   n_segments : int;
   segment_of_label : (string, int) Hashtbl.t;
@@ -921,43 +922,52 @@ let emit_alloc_gen ctx b dst size size_slot =
   and blk = ctx.aux_local + 2 and rem = ctx.aux_local + 3
   and sz = ctx.aux_local + 5 in
   byte b 0x02; byte b 0x40; (* block done (unit 27 fast path) *)
-  (* tmp = align16(max(size,16)) *)
-  (match (size_slot, alloc_size_fold size) with
-   | None, Some folded ->
-       i64_const b folded;
-       set_local b ctx.tmp_local
-   | _ ->
-       (match size_slot with
-        | Some f -> f WI64
-        | None -> emit_value_as ctx b size WI64);
-       set_local b ctx.tmp_local;
-       get_local b ctx.tmp_local;
-       i64_const b 16L;
-       byte b 0x53 (* i64.lt_s *);
-       byte b 0x04; byte b 0x40;
-       i64_const b 16L; set_local b ctx.tmp_local;
-       byte b 0x0b;
-       get_local b ctx.tmp_local;
-       i64_const b 15L; byte b 0x7c;
-       i64_const b (-16L); byte b 0x83;
-       set_local b ctx.tmp_local);
+  (* tmp = align16(max(size,16)); unit 36: a folded size is not
+     stored to tmp until the fast path misses -- the exact-fit
+     compare uses the immediate *)
+  let folded =
+    match (size_slot, alloc_size_fold size) with
+    | None, Some folded -> Some folded
+    | _ ->
+        (match size_slot with
+         | Some f -> f WI64
+         | None -> emit_value_as ctx b size WI64);
+        set_local b ctx.tmp_local;
+        get_local b ctx.tmp_local;
+        i64_const b 16L;
+        byte b 0x53 (* i64.lt_s *);
+        byte b 0x04; byte b 0x40;
+        i64_const b 16L; set_local b ctx.tmp_local;
+        byte b 0x0b;
+        get_local b ctx.tmp_local;
+        i64_const b 15L; byte b 0x7c;
+        i64_const b (-16L); byte b 0x83;
+        set_local b ctx.tmp_local;
+        None
+  in
   (* unit 33: dst = 0 deferred until the fast path misses *)
   (* unit 27 fast path: exact-fit head block (the alloc/release
-     churn pattern) pops without the search loop / split checks *)
+     churn pattern) pops without the search loop / split checks;
+     unit 36: br_if to the slow block instead of nested ifs *)
+  byte b 0x02; byte b 0x40; (* block slow *)
   global_get b 1;
   byte b 0x22 (* local.tee *); uleb_int b cur;
-  byte b 0x50 (* i64.eqz *); byte b 0x45 (* i32.eqz *);
-  byte b 0x04; byte b 0x40; (* if freehead <> 0 *)
+  byte b 0x50 (* i64.eqz *);
+  byte b 0x0d; uleb_int b 0 (* br_if slow *);
   load_i64_at b cur 0;
-  get_local b ctx.tmp_local;
-  byte b 0x51 (* i64.eq *);
-  byte b 0x04; byte b 0x40; (* if exact fit *)
+  (match folded with
+   | Some folded -> i64_const b folded
+   | None -> get_local b ctx.tmp_local);
+  byte b 0x52 (* i64.ne *);
+  byte b 0x0d; uleb_int b 0 (* br_if slow *);
   load_i64_at b cur 8; global_set b 1;
   store_i64_at b cur 8 (fun () -> i64_const b heap_magic);
   get_local b cur; i64_const b 16L; byte b 0x7c; set_reg ctx b dst;
-  byte b 0x0c; uleb_int b 2 (* br done *);
-  byte b 0x0b; (* end if exact fit *)
-  byte b 0x0b; (* end if freehead *)
+  byte b 0x0c; uleb_int b 1 (* br done *);
+  byte b 0x0b; (* end block slow *)
+  (match folded with
+   | Some folded -> i64_const b folded; set_local b ctx.tmp_local
+   | None -> ());
   i64_const b 0L; set_reg ctx b dst;
   i64_const b 0L; set_local b prev;
   (* block search_done / loop search: first fit over the
@@ -1119,6 +1129,31 @@ let emit_release ctx b r =
   store_i64_at b prev 8 (fun () -> get_local b blk);
   byte b 0x0b;
   byte b 0x0b (* end block done *)
+
+(* unit 36 fresh release (see fresh_regs_of): empty free list
+   links the block straight as head with no validation -- the
+   alloc/release churn pattern; a non-empty list falls back to
+   the full validated release (helper or inline), unchanged *)
+let emit_release_fresh ctx b r =
+  let blk = ctx.aux_local + 2 in
+  global_get b 1;
+  byte b 0x50 (* i64.eqz *);
+  byte b 0x04; byte b 0x40; (* if free list empty *)
+  emit_reg_as ctx b r WI64; i64_const b 16L; byte b 0x7d;
+  byte b 0x22 (* local.tee *); uleb_int b blk;
+  byte b 0xa7 (* i32.wrap_i64 *);
+  i64_const b 0L;
+  (* size word already holds sz, only the link changes *)
+  byte b 0x37; uleb_int b 3; uleb_int b 8 (* i64.store offset 8 *);
+  get_local b blk; global_set b 1;
+  byte b 0x05; (* else: full validated release *)
+  (match ctx.release_helper with
+   | Some idx ->
+       emit_reg_as ctx b r WI64;
+       byte b 0x10 (* call $release *);
+       uleb_int b idx
+   | None -> emit_release ctx b r);
+  byte b 0x0b (* end if *)
 
 (* branch to segment [t] when the i32 pushed by [push_cond] is
    nonzero, else segment [e].  Unit 21 fallthrough when a side is
@@ -1333,6 +1368,8 @@ let emit_inst ctx b seg_idx is_last (inst : instruction) =
          range+magic+size validation in emit_release *)
       if is_float (prim_of_reg ctx r) || not (Hashtbl.mem ctx.owning_regs r)
       then ()
+      else if Hashtbl.mem ctx.fresh_regs r then
+        emit_release_fresh ctx b r
       else
         (match ctx.release_helper with
          | Some idx ->
@@ -1882,6 +1919,84 @@ let escaped_regs_of insts =
   done;
   escaped
 
+(* unit 36 fresh release: an owning register whose every
+   definition is a non-arena Alloc, with exactly one release
+   site, an Alloc of the register earlier in the same segment
+   (so each execution of the release is preceded, in that same
+   straight-line segment execution, by a fresh allocation into
+   the register), and no alias copy / call-arg / return /
+   store-value / transfer use (nobody else can hold or free the
+   block; owning already excludes escaped registers).  Such a
+   release may skip the range/magic/size validation when the
+   free list is empty and link the block straight as head --
+   the header is valid by construction and the block cannot
+   already be on an empty list.  A non-empty list falls back to
+   the full validated release, so double-release / coalesce
+   behaviour is exactly the pre-unit-36 path. *)
+let fresh_regs_of segments owning_regs =
+  let defs = Hashtbl.create 64 in
+  let releases = Hashtbl.create 16 in
+  let tainted = Hashtbl.create 16 in
+  let taint r = Hashtbl.replace tainted r true in
+  let taint_value = function Reg r -> taint r | _ -> () in
+  Array.iter
+    (List.iter (fun inst ->
+         List.iter
+           (fun dst ->
+              let prev =
+                match Hashtbl.find_opt defs dst with
+                | Some bs -> bs | None -> []
+              in
+              Hashtbl.replace defs dst (inst.body :: prev))
+           (def_dsts inst.body);
+         match inst.body with
+         | Release r ->
+             Hashtbl.replace releases r
+               ((match Hashtbl.find_opt releases r with
+                 | Some n -> n | None -> 0) + 1)
+         | Assign { dst; src = Reg r } -> taint dst; taint r
+         | Borrow { dst; src; _ } | Raw_cast { dst; src }
+         | Assume_safe { dst; src } | Assume_borrow { dst; src; _ }
+         | Try_op { dst; src } -> taint dst; taint src
+         | Call { args; _ } | Call_indirect { args; _ } ->
+             List.iter (fun arg -> taint_value arg.aval) args
+         | Return (Some v) -> taint_value v
+         | Store { value; _ } | Atomic_store { value; _ }
+         | Atomic_rmw { value; _ } -> taint_value value
+         | Cmpxchg { expected; new_value; _ } ->
+             taint_value expected; taint_value new_value
+         | Transfer { container; value_reg } ->
+             taint container; taint value_reg
+         | _ -> ()))
+    segments;
+  let fresh = Hashtbl.create 16 in
+  Array.iter
+    (fun seg ->
+       let allocs = ref [] in
+       List.iter
+         (fun inst ->
+            match inst.body with
+            | Alloc { dst; _ } -> allocs := dst :: !allocs
+            | Release r
+              when List.mem r !allocs
+                   && Hashtbl.mem owning_regs r
+                   && not (Hashtbl.mem tainted r)
+                   && (match Hashtbl.find_opt releases r with
+                       | Some 1 -> true | _ -> false)
+                   && (match Hashtbl.find_opt defs r with
+                       | Some ((_ :: _) as bs) ->
+                           List.for_all
+                             (function
+                               | Alloc { arena; _ } -> not arena
+                               | _ -> false)
+                             bs
+                       | _ -> false) ->
+                Hashtbl.replace fresh r true
+            | _ -> ())
+         seg)
+    segments;
+  fresh
+
 let returns_owning_of (sig_ : func_sig) insts owning =
   if sig_.return_ty = Void || is_float sig_.return_ty then false
   else
@@ -2218,53 +2333,7 @@ let audit_perf m lay segments uses owning_regs =
   let rel_fresh = ref 0 and call_def = ref 0 and call_leaf = ref 0 in
   let mul_c = ref 0 and div_c = ref 0 and ext_call = ref 0 in
   let tail_c = ref 0 in
-  (* unit 36 fresh release: owning, every def an Alloc, exactly
-     one release site, an Alloc of the reg earlier in the same
-     segment, no alias copy / call-arg / return / store-value use *)
-  let defs = Hashtbl.create 64 in
-  let releases = Hashtbl.create 16 in
-  let tainted = Hashtbl.create 16 in
-  let taint r = Hashtbl.replace tainted r true in
-  let taint_value = function Reg r -> taint r | _ -> () in
-  Array.iter
-    (List.iter (fun inst ->
-         List.iter
-           (fun dst ->
-              let prev =
-                match Hashtbl.find_opt defs dst with
-                | Some bs -> bs | None -> []
-              in
-              Hashtbl.replace defs dst (inst.body :: prev))
-           (def_dsts inst.body);
-         match inst.body with
-         | Release r ->
-             Hashtbl.replace releases r
-               ((match Hashtbl.find_opt releases r with
-                 | Some n -> n | None -> 0) + 1)
-         | Assign { dst; src = Reg r } -> taint dst; taint r
-         | Borrow { dst; src; _ } | Raw_cast { dst; src }
-         | Assume_safe { dst; src } | Assume_borrow { dst; src; _ }
-         | Try_op { dst; src } -> taint dst; taint src
-         | Call { args; _ } | Call_indirect { args; _ } ->
-             List.iter (fun arg -> taint_value arg.aval) args
-         | Return (Some v) -> taint_value v
-         | Store { value; _ } | Atomic_store { value; _ }
-         | Atomic_rmw { value; _ } -> taint_value value
-         | Transfer { container; value_reg } ->
-             taint container; taint value_reg
-         | _ -> ()))
-    segments;
-  let is_fresh alloced_before r =
-    alloced_before
-    && Hashtbl.mem owning_regs r
-    && not (Hashtbl.mem tainted r)
-    && (match Hashtbl.find_opt releases r with Some 1 -> true | _ -> false)
-    && (match Hashtbl.find_opt defs r with
-        | Some ((_ :: _) as bs) ->
-            List.for_all
-              (function Alloc { arena; _ } -> not arena | _ -> false) bs
-        | _ -> false)
-  in
+  let fresh = fresh_regs_of segments owning_regs in
   let leaf_small func =
     match Hashtbl.find_opt lay.sig_of func with
     | Some cs when cs.fkind <> External && not cs.return_fallible ->
@@ -2291,7 +2360,7 @@ let audit_perf m lay segments uses owning_regs =
               | Release r ->
                   incr rt;
                   if Hashtbl.mem owning_regs r then incr ro;
-                  if is_fresh (List.mem r allocs) r then incr rel_fresh
+                  if Hashtbl.mem fresh r then incr rel_fresh
               | Call { dst; func; _ } ->
                   incr call;
                   (match Hashtbl.find_opt lay.sig_of func with
@@ -3535,6 +3604,7 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   let owning_regs = owning_regs_of lay returns_owning sig_ insts in
   let escaped_regs = escaped_regs_of insts in
   Hashtbl.iter (fun r _ -> Hashtbl.remove owning_regs r) escaped_regs;
+  let fresh_regs = fresh_regs_of segments owning_regs in
   let defined_regs = Hashtbl.create 64 in
   List.iter (fun p -> Hashtbl.replace defined_regs p.pname true) sig_.params;
   List.iter
@@ -3564,16 +3634,19 @@ let emit_function m lay type_index_of returns_owning alloc_helper
     List.exists (fun inst -> match inst.body with Alloc _ -> true | _ -> false) insts
   in
   let has_inline_release =
-    release_helper = None
-    && List.exists
-         (fun inst ->
-            match inst.body with
-            | Release r ->
-                not (is_float (match Hashtbl.find_opt reg_prim r with
-                               | Some t -> t | None -> I64))
-                && Hashtbl.mem owning_regs r
-            | _ -> false)
-         insts
+    List.exists
+      (fun inst ->
+         match inst.body with
+         | Release r ->
+             not (is_float (match Hashtbl.find_opt reg_prim r with
+                            | Some t -> t | None -> I64))
+             && Hashtbl.mem owning_regs r
+             (* unit 36: a fresh release emits its inline fast
+                path (aux blk local) even when the validated
+                fallback is the shared helper *)
+             && (release_helper = None || Hashtbl.mem fresh_regs r)
+         | _ -> false)
+      insts
   in
   let has_cmpxchg_ok =
     List.exists
@@ -3590,7 +3663,8 @@ let emit_function m lay type_index_of returns_owning alloc_helper
   let aux_local = tmp32_local + (if need_tmp32 then 1 else 0) in
   let ctx =
     { m; lay; sig_; local_index; reg_prim; pc_local; tmp_local; tmp32_local;
-      aux_local; status_index; fallible_regs; owning_regs; defined_regs;
+      aux_local; status_index; fallible_regs; owning_regs; fresh_regs;
+      defined_regs;
       n_segments;
       segment_of_label; type_index_of; alloc_helper; release_helper;
       n_units = ref n_segments;
@@ -3811,7 +3885,8 @@ let helper_ctx m lay type_index_of sig_ local_index tmp_local tmp32_local
   { m; lay; sig_; local_index; reg_prim = Hashtbl.create 4;
     pc_local = 0; tmp_local; tmp32_local; aux_local;
     status_index = Hashtbl.create 4; fallible_regs = Hashtbl.create 4;
-    owning_regs = Hashtbl.create 4; defined_regs = Hashtbl.create 4;
+    owning_regs = Hashtbl.create 4; fresh_regs = Hashtbl.create 4;
+    defined_regs = Hashtbl.create 4;
     n_segments = 1; segment_of_label = Hashtbl.create 4;
     type_index_of; alloc_helper = None; release_helper = None;
     n_units = ref 1; unit_of_seg = ref [| 0 |]; cur_unit = ref 0;
