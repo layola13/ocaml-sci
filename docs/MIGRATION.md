@@ -197,13 +197,14 @@ prepare/query/exec 报错 1 且 out 槽清零）、
 sqlite WHERE IN（单元 18，interp 与 ASM 同语义：
 col [NOT] IN (v, ...) 至多 8 个值、空表亦可（IN ()
 永不命中、NOT IN () 恒命中），值字面量或 ? 参数按
-书写顺序绑定，不支持子查询；与第二条件 AND/OR
+书写顺序绑定（子查询见单元 70）；与第二条件 AND/OR
 组合（两侧均可、双 IN 亦可，8 值表在第一侧亦可），
 SELECT/UPDATE/DELETE 全支持。三值逻辑同等值 OR：
 有等值则 IN 命中、NOT IN 不命中；无等值而格或表内
 有 NULL/NaN 时 IN 与 NOT IN 均不命中（如 score
 NOT IN (20, NULL) 零行）；否则 NOT IN 命中（NULL 格
-仍不命中）。缺括号/闭括号、尾逗号、子查询、9 值、
+仍不命中）。缺括号/闭括号、尾逗号、嵌套子查询（单元 70 起单层
+子查询支持）、9 值、
 NOT 后非 BETWEEN/IN、未知列、第三条件均
 prepare/query/exec 报错 1 且 out 槽清零）、
 sqlite WHERE LIKE（单元 19，interp 与 ASM 同语义：
@@ -451,7 +452,8 @@ ASM 第四分组列区落 scratch 52592（col）/52600
 （name[16]），ORDER BY 分组键编码扩 -5，既有布局
 不动）、
 sqlite 六条件 WHERE（单元 38，interp 与 ASM 同语义：
-WHERE 至多六条件，条件形全套（比较、IS [NOT] 值/NULL、
+WHERE 至多六条件（当时第七条件报错，单元 42 起七条件），
+条件形全套（比较、IS [NOT] 值/NULL、
 [NOT] BETWEEN/IN/LIKE/GLOB），同连接符六 AND/六 OR 与
 混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
 （OR 的 AND 组，判别形测试钉死）；单层括号可组
@@ -475,7 +477,8 @@ HAVING agg op value 以 AND/OR 连接至多五条件，聚合均
 GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
 可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
 逻辑同单元 26；五侧聚合恒求值，任一 int SUM 溢出
-即使他侧已决定仍报错 1。第六条件、括号、任一侧别名
+即使他侧已决定仍报错 1。第六条件（当时，单元 43 起
+六条件）、括号、任一侧别名
 引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
 prepare/query/exec 报错 1 且 out 槽清零；
 ASM 第五条件区落 scratch 53232、conn4 在 53328、
@@ -490,8 +493,9 @@ DESC 尾）、同值稳定保插入序，同列多键合法（后键
 不生效）；与 WHERE/GROUP BY 四列/HAVING 五条件/
 DISTINCT/LIMIT/OFFSET 可组合，聚合查询五键均须指
 别名或分组列（含未选出的分组列），DISTINCT 五键
-均须指结果列。第六键、任一键未知列/序数/尾逗号
-均 prepare/query/exec 报错 1 且 out 槽清零，
+均须指结果列。第六键（当时，单元 44 起六键）、
+任一键未知列/序数/尾逗号均 prepare/query/exec
+报错 1 且 out 槽清零，
 query_json/step_json 按五键字典序产行；
 ASM 第五键区落 scratch 54872（col/name/desc/item），
 既有布局不动）、
@@ -503,13 +507,575 @@ GROUP BY col[, col2[, col3[, col4[, col5]]]] 至多五列，同列
 分组列，ORDER BY 五键指别名或任一分组列（含未选出
 的分组列），与 WHERE/HAVING 五条件/LIMIT 可组合，
 query_json/step_json 产分组真行、exec 真校验。
-第六分组列、任一位置未知分组列、非分组普通项、
+第六分组列（当时，单元 45 起六列）、任一位置未知
+分组列、非分组普通项、
 SELECT *、尾逗号、DISTINCT、ORDER BY 非分组列均
 prepare/query/exec 报错 1 且 out 槽清零；
 ASM 第五分组列区落 scratch 54912（col）/54920
 （name[16]），ORDER BY 分组键编码扩 -6，既有布局
 不动）、
-sys 文件内在函数与 sa_std_read。
+sqlite 七条件 WHERE（单元 42，interp 与 ASM 同语义：
+WHERE 至多七条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB），同连接符七 AND/七 OR 与
+混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
+（OR 的 AND 组，判别形测试钉死）；单层括号可组
+三至七条件中任意相邻两条件（七条件六种位置
+(a k b) k c k d k e k f k g、a k (b k c) k d k e k f k g、
+a k b k (c k d) k e k f k g、a k b k c k (d k e) k f k g、
+a k b k c k d k (e k f) k g、a k b k c k d k e k (f k g)），
+分组覆盖优先、余下条件与组作一个原子按同一优先级
+组合；? 参数按书写顺序绑定；SELECT（ORDER BY/LIMIT/
+GROUP BY/HAVING/DISTINCT 组合）、UPDATE、DELETE 全
+支持。第八条件（当时，单元 46 起八条件）、第二对括号、
+嵌套括号、括号内单条件/三条件、括号无外侧条件、
+未闭合括号、未知列（任一条件）均 prepare/query/exec
+报错 1 且 out 槽清零；ASM 第七条件区落 scratch 54944 起
+（flag/col/name/val/op/val2/in_vals/in_n/like tokens），
+conn6 在 55544，既有布局不动）、
+sqlite HAVING 六条件（单元 43，interp 与 ASM 同语义：
+HAVING agg op value 以 AND/OR 连接至多六条件，聚合均
+写全形、可为不同聚合/列，value 为字面量或 ? 参数按
+书写顺序绑定（WHERE 参数在前）；混合 AND/OR 按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，判别形测试钉死）；
+GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
+可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
+逻辑同单元 26；六侧聚合恒求值，任一 int SUM 溢出
+即使他侧已决定仍报错 1。第七条件（当时，单元 47 起
+七条件）、括号、任一侧别名
+引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
+prepare/query/exec 报错 1 且 out 槽清零；
+ASM 第六条件区落 scratch 55552、conn5 在 55648、
+having6_cells 落 55656（pseudo-item sel_n+5），
+既有布局不动）、
+sqlite 六键 ORDER BY（单元 44，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+[, col3 [ASC|DESC][, col4 [ASC|DESC]
+[, col5 [ASC|DESC][, col6 [ASC|DESC]]]]]]，至多六键、
+各带方向，字典序比较，NULL/NaN 每键最小（ASC 首、
+DESC 尾）、同值稳定保插入序，同列多键合法（后键
+不生效）；与 WHERE/GROUP BY 五列/HAVING 六条件/
+DISTINCT/LIMIT/OFFSET 可组合，聚合查询六键均须指
+别名或分组列（含未选出的分组列），DISTINCT 六键
+均须指结果列。第七键（当时，单元 48 起七键）、
+任一键未知列/序数/尾逗号、
+UPDATE/DELETE 带 ORDER BY 均 prepare/query/exec
+报错 1 且 out 槽清零，
+query_json/step_json 按六键字典序产行；
+ASM 第六键区落 scratch 57192（col/name/desc/item），
+既有布局不动）、
+sqlite 六列 GROUP BY（单元 45，interp 与 ASM 同语义：
+GROUP BY col[, col2[, col3[, col4[, col5[, col6]]]]]]
+至多六列，同列重复合法且重复键不拆组；两行须六键
+均分组等值才同组（NULL/NaN 每键位同值、int/real
+数值等值、text/blob 同类字节等值），分组按首次
+出现序；普通项只能是任一分组列，ORDER BY 六键指
+别名或任一分组列（含未选出的分组列），与 WHERE/
+HAVING 六条件/LIMIT 可组合，query_json/step_json
+产分组真行、exec 真校验。第七分组列（当时，
+单元 49 起七列）、任一位置
+未知分组列、非分组普通项、SELECT *、尾逗号、
+DISTINCT、ORDER BY 非分组列均 prepare/query/exec
+报错 1 且 out 槽清零；ASM 第六分组列区落 scratch
+57232（col）/57240（name[16]），ORDER BY 分组键
+编码扩 -7，既有布局不动）、
+sqlite 八条件 WHERE（单元 46，interp 与 ASM 同语义：
+WHERE 至多八条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB），同连接符八 AND/八 OR 与
+混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
+（OR 的 AND 组，判别形测试钉死）；单层括号可组
+三至八条件中任意相邻两条件（八条件七种位置
+(a k b) k c k d k e k f k g k h、a k (b k c) k d k e k f
+k g k h、a k b k (c k d) k e k f k g k h、a k b k c k
+(d k e) k f k g k h、a k b k c k d k (e k f) k g k h、
+a k b k c k d k e k (f k g) k h、a k b k c k d k e k f k
+(g k h)），分组覆盖优先、余下条件与组作一个原子按
+同一优先级组合；? 参数按书写顺序绑定；SELECT
+（ORDER BY/LIMIT/GROUP BY/HAVING/DISTINCT 组合）、
+UPDATE、DELETE 全支持。第九条件（当时，单元 50 起九条件）、
+第二对括号、嵌套括号、括号内单条件/三条件、括号无外侧条件、未闭合
+括号、未知列（任一条件）均 prepare/query/exec 报错 1
+且 out 槽清零；ASM 第八条件区落 scratch 57264 起
+（flag/col/name/val/op/val2/in_vals/in_n/like tokens），
+conn7 在 57864，既有布局不动）、
+sqlite HAVING 七条件（单元 47，interp 与 ASM 同语义：
+HAVING agg op value 以 AND/OR 连接至多七条件，聚合均
+写全形、可为不同聚合/列，value 为字面量或 ? 参数按
+书写顺序绑定（WHERE 参数在前）；混合 AND/OR 按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，判别形测试钉死）；
+GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
+可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
+逻辑同单元 26；七侧聚合恒求值，任一 int SUM 溢出
+即使他侧已决定仍报错 1。第八条件（当时，单元 51 起
+八条件）、括号、任一侧别名
+引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
+prepare/query/exec 报错 1 且 out 槽清零；
+ASM 第七条件区落 scratch 57872、conn6 在 57968、
+having7_cells 落 57976（pseudo-item sel_n+6），
+既有布局不动）、
+sqlite 七键 ORDER BY（单元 48，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+[, col3 [ASC|DESC][, col4 [ASC|DESC]
+[, col5 [ASC|DESC][, col6 [ASC|DESC]
+[, col7 [ASC|DESC]]]]]]]，至多七键、
+各带方向，字典序比较，NULL/NaN 每键最小（ASC 首、
+DESC 尾）、同值稳定保插入序，同列多键合法（后键
+不生效）；与 WHERE/GROUP BY 六列/HAVING 七条件/
+DISTINCT/LIMIT/OFFSET 可组合，聚合查询七键均须指
+别名或分组列（含未选出的分组列），DISTINCT 七键
+均须指结果列。第八键（当时，单元 52 起八键）、
+任一键未知列/序数/尾逗号、
+UPDATE/DELETE 带 ORDER BY 均 prepare/query/exec
+报错 1 且 out 槽清零，
+query_json/step_json 按七键字典序产行；
+ASM 第七键区落 scratch 59520（col/name/desc/item），
+既有布局不动）、
+sqlite 七列 GROUP BY（单元 49，interp 与 ASM 同语义：
+GROUP BY col[, col2[, col3[, col4[, col5[, col6[, col7]]]]]]
+至多七列，同列重复合法且重复键不拆组；两行须七键
+均分组等值才同组（NULL/NaN 每键位同值、int/real
+数值等值、text/blob 同类字节等值），分组按首次
+出现序；普通项只能是任一分组列，ORDER BY 七键指
+别名或任一分组列（含未选出的分组列），与 WHERE/
+HAVING 七条件/LIMIT 可组合，query_json/step_json
+产分组真行、exec 真校验。第八分组列（当时，单元 53 起八列）、任一位置
+未知分组列、非分组普通项、SELECT *、尾逗号、
+DISTINCT、ORDER BY 非分组列均 prepare/query/exec
+报错 1 且 out 槽清零；ASM 第七分组列区落 scratch
+59560（col）/59568（name[16]），ORDER BY 分组键
+编码扩 -8，既有布局不动）、
+sqlite 九条件 WHERE（单元 50，interp 与 ASM 同语义：
+WHERE 至多九条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB），同连接符九 AND/九 OR 与
+混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
+（OR 的 AND 组，判别形测试钉死）；单层括号可组
+三至九条件中任意相邻两条件（九条件八种位置
+(a k b) k c k d k e k f k g k h k i、a k (b k c) k d k e
+k f k g k h k i、a k b k (c k d) k e k f k g k h k i、
+a k b k c k (d k e) k f k g k h k i、a k b k c k d k
+(e k f) k g k h k i、a k b k c k d k e k (f k g) k h k i、
+a k b k c k d k e k f k (g k h) k i、a k b k c k d k e k
+f k g k (h k i)），分组覆盖优先、余下条件与组作一个
+原子按同一优先级组合；? 参数按书写顺序绑定；SELECT
+（ORDER BY/LIMIT/GROUP BY/HAVING/DISTINCT 组合）、
+UPDATE、DELETE 全支持。第十条件（当时，单元 54 起十条件）、第二对括号、嵌套
+括号、括号内单条件/三条件、括号无外侧条件、未闭合
+括号、未知列（任一条件）均 prepare/query/exec 报错 1
+且 out 槽清零；ASM 第九条件区落 scratch 59600 起
+（flag/col/name/val/op/val2/in_vals/in_n/like tokens），
+conn8 在 60200，既有布局不动）、
+sqlite HAVING 八条件（单元 51，interp 与 ASM 同语义：
+HAVING agg op value 以 AND/OR 连接至多八条件，聚合均
+写全形、可为不同聚合/列，value 为字面量或 ? 参数按
+书写顺序绑定（WHERE 参数在前）；混合 AND/OR 按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，判别形测试钉死）；
+GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
+可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
+逻辑同单元 26；八侧聚合恒求值，任一 int SUM 溢出
+即使他侧已决定仍报错 1。第九条件（当时，单元 55 起
+九条件）、括号、任一侧别名
+引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
+prepare/query/exec 报错 1 且 out 槽清零；
+ASM 第八条件区落 scratch 60208、conn7 在 60304、
+having8_cells 落 60312（pseudo-item sel_n+7），
+既有布局不动）、
+sqlite 八键 ORDER BY（单元 52，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+[, col3 [ASC|DESC][, col4 [ASC|DESC]
+[, col5 [ASC|DESC][, col6 [ASC|DESC]
+[, col7 [ASC|DESC][, col8 [ASC|DESC]]]]]]]]，至多八键、
+各带方向，字典序比较，NULL/NaN 每键最小（ASC 首、
+DESC 尾）、同值稳定保插入序，同列多键合法（后键
+不生效）；与 WHERE/GROUP BY 七列/HAVING 八条件/
+DISTINCT/LIMIT/OFFSET 可组合，聚合查询八键均须指
+别名或分组列（含未选出的分组列），DISTINCT 八键
+均须指结果列。第九键（当时，单元 56 起九键）、
+任一键未知列/序数/尾逗号、
+UPDATE/DELETE 带 ORDER BY 均 prepare/query/exec
+报错 1 且 out 槽清零，
+query_json/step_json 按八键字典序产行；
+ASM 第八键区落 scratch 61848（col/name/desc/item），
+既有布局不动）、
+sqlite 八列 GROUP BY（单元 53，interp 与 ASM 同语义：
+GROUP BY col[, col2[, col3[, col4[, col5[, col6[, col7[, col8]]]]]]]]
+至多八列（表列界八列、即全列），同列重复合法且
+重复键不拆组；两行须八键均分组等值才同组
+（NULL/NaN 每键位同值、int/real 数值等值、
+text/blob 同类字节等值），分组按首次出现序；
+普通项只能是任一分组列，ORDER BY 八键指别名或
+任一分组列（含未选出的分组列），与 WHERE/
+HAVING 八条件/LIMIT 可组合，query_json/step_json
+产分组真行、exec 真校验。第九分组列、任一位置
+未知分组列、非分组普通项、SELECT *、尾逗号、
+DISTINCT、ORDER BY 非分组列均 prepare/query/exec
+报错 1 且 out 槽清零；ASM 第八分组列区落 scratch
+61888（col）/61896（name[16]），ORDER BY 分组键
+编码扩 -9，既有布局不动）、
+sqlite 十条件 WHERE（单元 54，interp 与 ASM 同语义：
+WHERE 至多十条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB），同连接符十 AND/十 OR 与
+混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
+（OR 的 AND 组，判别形测试钉死）；单层括号可组
+三至十条件中任意相邻两条件（十条件九种位置
+(a k b) k c k d k e k f k g k h k i k j、a k (b k c) k d k e
+k f k g k h k i k j、a k b k (c k d) k e k f k g k h k i k j、
+a k b k c k (d k e) k f k g k h k i k j、a k b k c k d k
+(e k f) k g k h k i k j、a k b k c k d k e k (f k g) k h k i
+k j、a k b k c k d k e k f k (g k h) k i k j、a k b k c k d
+k e k f k g k (h k i) k j、a k b k c k d k e k f k g k h k
+(i k j)），分组覆盖优先、余下条件与组作一个
+原子按同一优先级组合；? 参数按书写顺序绑定；SELECT
+（ORDER BY/LIMIT/GROUP BY/HAVING/DISTINCT 组合）、
+UPDATE、DELETE 全支持。第十一条件（当时，单元 57 起
+十一条件）、第二对括号、嵌套
+括号、括号内单条件/三条件、括号无外侧条件、未闭合
+括号、未知列（任一条件）均 prepare/query/exec 报错 1
+且 out 槽清零；ASM 第十条件区落 scratch 61912 起
+（flag/col/name/val/op/val2/in_vals/in_n/like tokens），
+conn9 在 62512，既有布局不动）、
+sqlite HAVING 九条件（单元 55，interp 与 ASM 同语义：
+HAVING agg op value 以 AND/OR 连接至多九条件，聚合均
+写全形、可为不同聚合/列，value 为字面量或 ? 参数按
+书写顺序绑定（WHERE 参数在前）；混合 AND/OR 按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，判别形测试钉死）；
+GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
+可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
+逻辑同单元 26；九侧聚合恒求值，任一 int SUM 溢出
+即使他侧已决定仍报错 1。第十条件（当时，单元 58 起
+十条件）、括号、任一侧别名
+引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
+prepare/query/exec 报错 1 且 out 槽清零；
+ASM 第九条件区落 scratch 62520、conn8 在 62616、
+having9_cells 落 62624（pseudo-item sel_n+8），
+既有布局不动）、
+sqlite 九键 ORDER BY（单元 56，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+[, col3 [ASC|DESC][, col4 [ASC|DESC]
+[, col5 [ASC|DESC][, col6 [ASC|DESC]
+[, col7 [ASC|DESC][, col8 [ASC|DESC]
+[, col9 [ASC|DESC]]]]]]]]]，至多九键、
+各带方向，字典序比较，SQLite 类型序，NULL/NaN 每键
+最小（ASC 首、DESC 尾）、同值稳定保插入序，同列多键
+合法（后键不生效）；与 WHERE 十条件/GROUP BY 八列/
+HAVING 九条件/DISTINCT/LIMIT/OFFSET 可组合，聚合查询
+九键均须指别名或分组列（含未选出的分组列），
+DISTINCT 九键均须指结果列。第十键（当时，单元 59 起
+十键）、任一键未知列/
+序数/尾逗号、UPDATE/DELETE 带 ORDER BY 均
+prepare/query/exec 报错 1 且 out 槽清零，
+query_json/step_json 按九键字典序产行；
+ASM 第九键区落 scratch 64160（col/name/desc/item），
+既有布局不动）、
+sqlite 十一条件 WHERE（单元 57，interp 与 ASM 同语义：
+WHERE 至多十一条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB），同连接符十一 AND/十一 OR
+与混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
+（OR 的 AND 组，判别形测试钉死）；单层括号可组
+三至十一条件中任意相邻两条件（十一条件十种位置
+(a k b) k c k d k e k f k g k h k i k j k l、a k (b k c) k d
+k e k f k g k h k i k j k l、a k b k (c k d) k e k f k g k h
+k i k j k l、a k b k c k (d k e) k f k g k h k i k j k l、
+a k b k c k d k (e k f) k g k h k i k j k l、a k b k c k d
+k e k (f k g) k h k i k j k l、a k b k c k d k e k f k
+(g k h) k i k j k l、a k b k c k d k e k f k g k (h k i) k j
+k l、a k b k c k d k e k f k g k h k (i k j) k l、a k b k c
+k d k e k f k g k h k i k (j k l)），分组覆盖优先、余下
+条件与组作一个原子按同一优先级组合；? 参数按书写
+顺序绑定；SELECT（ORDER BY/LIMIT/GROUP BY/HAVING/
+DISTINCT 组合）、UPDATE、DELETE 全支持。第十二条件
+（当时，单元 60 起十二条件）、第二对括号、嵌套括号、
+括号内单条件/三条件、括号无外侧条件、未闭合括号、
+未知列（任一条件）均 prepare/query/exec 报错 1 且
+out 槽清零；ASM 第十一
+条件区落 scratch 64208 起（flag/col/name/val/op/val2/
+in_vals/in_n/like tokens），conn10 在 64808，既有布局
+不动）、
+sqlite HAVING 十条件（单元 58，interp 与 ASM 同语义：
+HAVING agg op value 以 AND/OR 连接至多十条件，聚合均
+写全形、可为不同聚合/列，value 为字面量或 ? 参数按
+书写顺序绑定（WHERE 参数在前）；混合 AND/OR 按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，判别形测试钉死）；
+GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
+可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
+逻辑同单元 26；十侧聚合恒求值，任一 int SUM 溢出
+即使他侧已决定仍报错 1。第十一条件（当时，单元 61 起
+十一条件）、括号、任一侧别名
+引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
+prepare/query/exec 报错 1 且 out 槽清零；
+ASM 第十条件区落 scratch 64816、conn9 在 64912、
+having10_cells 落 64920（pseudo-item sel_n+9），
+parser scratch 65536 扩至 69632，既有布局不动）、
+sqlite 十键 ORDER BY（单元 59，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+[, col3 [ASC|DESC][, col4 [ASC|DESC]
+[, col5 [ASC|DESC][, col6 [ASC|DESC]
+[, col7 [ASC|DESC][, col8 [ASC|DESC]
+[, col9 [ASC|DESC][, col10 [ASC|DESC]]]]]]]]]]，至多十键、
+各带方向，字典序比较，SQLite 类型序，NULL/NaN 每键
+最小（ASC 首、DESC 尾）、同值稳定保插入序，同列多键
+合法（后键不生效）；与 WHERE 十一条件/GROUP BY 八列/
+HAVING 十条件/DISTINCT/LIMIT/OFFSET 可组合，聚合查询
+十键均须指别名或分组列（含未选出的分组列），
+DISTINCT 十键均须指结果列。第十一键（当时，单元 62 起
+十一键）、任一键未知列/
+序数/尾逗号、UPDATE/DELETE 带 ORDER BY 均
+prepare/query/exec 报错 1 且 out 槽清零，
+query_json/step_json 按十键字典序产行；
+ASM 第十键区落 scratch 66464（col/name/desc/item，
+69632 内、无需扩 scratch），既有布局不动）、
+sqlite 十二条件 WHERE（单元 60，interp 与 ASM 同语义：
+WHERE 至多十二条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB），同连接符十二 AND/十二 OR
+与混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
+（OR 的 AND 组，判别形测试钉死）；单层括号可组
+三至十二条件中任意相邻两条件（十二条件十一种位置
+(a k b) k c k d k e k f k g k h k i k j k l k m、a k (b k c)
+k d k e k f k g k h k i k j k l k m、a k b k (c k d) k e
+k f k g k h k i k j k l k m、a k b k c k (d k e) k f k g
+k h k i k j k l k m、a k b k c k d k (e k f) k g k h k i
+k j k l k m、a k b k c k d k e k (f k g) k h k i k j k l
+k m、a k b k c k d k e k f k (g k h) k i k j k l k m、
+a k b k c k d k e k f k g k (h k i) k j k l k m、a k b k
+c k d k e k f k g k h k (i k j) k l k m、a k b k c k d k
+e k f k g k h k i k (j k l) k m、a k b k c k d k e k f k
+g k h k i k j k (l k m)），分组覆盖优先、余下条件与组
+作一个原子按同一优先级组合；? 参数按书写顺序绑定；
+SELECT（ORDER BY 十键/LIMIT/GROUP BY 八列/HAVING 十
+条件/DISTINCT 组合）、UPDATE、DELETE 全支持。第十三
+条件（当时，单元 63 起十三条件）、第二对括号、嵌套括号、括号内单条件/三条件、
+括号无外侧条件、未闭合括号、未知列（任一条件）均
+prepare/query/exec 报错 1 且 out 槽清零；ASM 第十二
+条件区落 scratch 66504 起（flag/col/name/val/op/val2/
+in_vals/in_n/like tokens），conn11 在 67104，69632 内、
+无需扩 scratch，既有布局不动）、
+sqlite HAVING 十一条件（单元 61，interp 与 ASM 同语义：
+HAVING agg op value 以 AND/OR 连接至多十一条件，聚合均
+写全形、可为不同聚合/列，value 为字面量或 ? 参数按
+书写顺序绑定（WHERE 参数在前）；混合 AND/OR 按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，判别形测试钉死）；
+GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
+可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
+逻辑同单元 26；十一侧聚合恒求值，任一 int SUM 溢出
+即使他侧已决定仍报错 1。第十二条件（当时，单元 64 起
+十二条件）、括号、任一侧别名
+引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
+prepare/query/exec 报错 1 且 out 槽清零；
+ASM 第十一条件区落 scratch 67112、conn10 在 67208、
+having11_cells 落 67216（pseudo-item sel_n+10），
+69632 内、无需扩 scratch，既有布局不动）、
+sqlite 十一键 ORDER BY（单元 62，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+[, col3 [ASC|DESC][, col4 [ASC|DESC]
+[, col5 [ASC|DESC][, col6 [ASC|DESC]
+[, col7 [ASC|DESC][, col8 [ASC|DESC]
+[, col9 [ASC|DESC][, col10 [ASC|DESC]
+[, col11 [ASC|DESC]]]]]]]]]]]，至多十一键、
+各带方向，字典序比较，SQLite 类型序，NULL/NaN 每键
+最小（ASC 首、DESC 尾）、同值稳定保插入序，同列多键
+合法（后键不生效）；与 WHERE 十二条件/GROUP BY 八列/
+HAVING 十一条件/DISTINCT/LIMIT/OFFSET 可组合，聚合查询
+十一键均须指别名或分组列（含未选出的分组列），
+DISTINCT 十一键均须指结果列。第十二键（当时，单元 66 起
+十二键）、任一键未知列/
+序数/尾逗号、UPDATE/DELETE 带 ORDER BY 均
+prepare/query/exec 报错 1 且 out 槽清零，
+query_json/step_json 按十一键字典序产行；
+ASM 第十一键区落 scratch 68752（col/name/desc/item，
+69632 内、无需扩 scratch），既有布局不动）、
+sqlite 十三条件 WHERE（单元 63，interp 与 ASM 同语义：
+WHERE 至多十三条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB，第十三条件同形），同连接符
+十三 AND/十三 OR 与混合 AND/OR 均支持，混合按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，第十三条件为枢纽的
+判别形测试钉死、与左到右求值不同）；单层括号可组
+三至十三条件中任意相邻两条件（十三条件十二种位置
+(a k b) k c k d k e k f k g k h k i k j k l k m k n、
+a k (b k c) k d k e k f k g k h k i k j k l k m k n、
+a k b k (c k d) k e k f k g k h k i k j k l k m k n、
+a k b k c k (d k e) k f k g k h k i k j k l k m k n、
+a k b k c k d k (e k f) k g k h k i k j k l k m k n、
+a k b k c k d k e k (f k g) k h k i k j k l k m k n、
+a k b k c k d k e k f k (g k h) k i k j k l k m k n、
+a k b k c k d k e k f k g k (h k i) k j k l k m k n、
+a k b k c k d k e k f k g k h k (i k j) k l k m k n、
+a k b k c k d k e k f k g k h k i k (j k l) k m k n、
+a k b k c k d k e k f k g k h k i k j k (l k m) k n、
+a k b k c k d k e k f k g k h k i k j k l k (m k n)），
+分组覆盖优先、余下条件与组作一个原子按同一优先级
+组合；? 参数按书写顺序绑定（含括号内，未绑定/NaN
+第十三条件三值逻辑同前）；SELECT（ORDER BY 十一键/
+LIMIT/OFFSET/GROUP BY 八列/HAVING 十一条件/DISTINCT
+组合）、UPDATE、DELETE 全支持。第十四条件
+（当时，单元 65 起十四条件）、第二对
+括号、嵌套括号、括号内单条件/三条件、括号无外侧
+条件、未闭合括号、未知列（任一条件）均
+prepare/query/exec 报错 1 且 out 槽清零；ASM 第十三
+条件区落 scratch 68792 起（flag/col/name/val/op/val2/
+in_vals/in_n/like tokens），conn12 在 69392，至 69400、
+69632 内余 232、无需扩 scratch，既有布局不动）、
+sqlite HAVING 十二条件（单元 64，interp 与 ASM 同语义：
+HAVING agg op value 以 AND/OR 连接至多十二条件，聚合均
+写全形、可为不同聚合/列，value 为字面量或 ? 参数按
+书写顺序绑定（WHERE 参数在前）；混合 AND/OR 按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，第十二条件为枢纽的
+判别形测试钉死、与左到右求值不同）；GROUP BY 后与
+纯聚合均支持，与 WHERE/ORDER BY/LIMIT 可组合。
+NULL/NaN 聚合或比较值使该条件为未知，三值逻辑同
+单元 26；十二侧聚合恒求值，任一 int SUM 溢出即使
+他侧已决定仍报错 1。第十三条件、括号、任一侧别名
+引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
+prepare/query/exec 报错 1 且 out 槽清零；
+ASM 第十二条件区落 scratch 69400、conn11 在 69496、
+having12_cells 落 69504（pseudo-item sel_n+11，至
+71040），parser scratch 69632 扩至 71680，既有布局
+不动）、
+sqlite 十四条件 WHERE（单元 65，interp 与 ASM 同语义：
+WHERE 至多十四条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB，第十四条件同形），同连接符
+十四 AND/十四 OR 与混合 AND/OR 均支持，混合按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，第十四条件为枢纽的
+判别形测试钉死、与左到右求值不同）；单层括号可组
+三至十四条件中任意相邻两条件（十四条件十三种位置
+(a k b) k c k d k e k f k g k h k i k j k l k m k n k o、
+a k (b k c) k d k e k f k g k h k i k j k l k m k n k o、
+a k b k (c k d) k e k f k g k h k i k j k l k m k n k o、
+a k b k c k (d k e) k f k g k h k i k j k l k m k n k o、
+a k b k c k d k (e k f) k g k h k i k j k l k m k n k o、
+a k b k c k d k e k (f k g) k h k i k j k l k m k n k o、
+a k b k c k d k e k f k (g k h) k i k j k l k m k n k o、
+a k b k c k d k e k f k g k (h k i) k j k l k m k n k o、
+a k b k c k d k e k f k g k h k (i k j) k l k m k n k o、
+a k b k c k d k e k f k g k h k i k (j k l) k m k n k o、
+a k b k c k d k e k f k g k h k i k j k (l k m) k n k o、
+a k b k c k d k e k f k g k h k i k j k l k (m k n) k o、
+a k b k c k d k e k f k g k h k i k j k l k m k (n k o)），
+分组覆盖优先、余下条件与组作一个原子按同一优先级
+组合；? 参数按书写顺序绑定（含括号内，未绑定/NaN
+第十四条件三值逻辑同前）；SELECT（ORDER BY 十一键/
+LIMIT/OFFSET/GROUP BY 八列/HAVING/DISTINCT
+组合；十四条件加 HAVING 十二条件最短形亦超 SQL
+255B 上限，组合测试取 HAVING 十条件）、UPDATE、
+DELETE 全支持。第十五条件、第二对
+括号、嵌套括号、括号内单条件/三条件、括号无外侧
+条件、未闭合括号、未知列（任一条件）均
+prepare/query/exec 报错 1 且 out 槽清零；ASM 第十四
+条件区落 scratch 71040 起（flag/col/name/val/op/val2/
+in_vals/in_n/like tokens），conn13 在 71640，至 71648、
+71680 内余 32、无需扩 scratch，既有布局不动）、
+sqlite 十二键 ORDER BY（单元 66，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+[, col3 [ASC|DESC][, col4 [ASC|DESC]
+[, col5 [ASC|DESC][, col6 [ASC|DESC]
+[, col7 [ASC|DESC][, col8 [ASC|DESC]
+[, col9 [ASC|DESC][, col10 [ASC|DESC]
+[, col11 [ASC|DESC][, col12 [ASC|DESC]]]]]]]]]]]]，至多十二键、
+各带方向，字典序比较，SQLite 类型序，NULL/NaN 每键
+最小（ASC 首、DESC 尾）、同值稳定保插入序，同列多键
+合法（后键不生效）；与 WHERE 十四条件/GROUP BY 八列/
+HAVING 十二条件/DISTINCT/LIMIT/OFFSET 可组合，聚合查询
+十二键均须指别名或分组列（含未选出的分组列），
+DISTINCT 十二键均须指结果列。第十三键、任一键未知列/
+序数/尾逗号、UPDATE/DELETE 带 ORDER BY 均
+prepare/query/exec 报错 1 且 out 槽清零，
+query_json/step_json 按十二键字典序产行；
+ASM 第十二键区落 scratch 71648（col/name/desc/item，
+至 71688，parser scratch 71680 扩至 73728，
+既有布局不动）、
+sqlite 四处列表统一界 32（单元 67，interp 与 ASM 同语义：
+停 WHERE/HAVING/ORDER BY/GROUP BY 上限逐个 +1，四处
+统一至多 32 条件/条件/键/列（GROUP BY 同列重复合法、
+distinct 列仍受表列界 8 约束，新列可首次出现在第 9 位
+之后并使普通项与 ORDER BY 该列合法），超界第 33 个
+元素、任一位置未知列、DISTINCT ORDER BY 非结果列、
+聚合 ORDER BY 非别名非分组列均报错 1 且 out 槽清零；
+混合 AND/OR 仍 AND 优先、WHERE 单层括号组相邻两条件
+口径不变（括号可组第 31-32 条件），参数绑定顺序不变。
+SQL 界 255B 抬至 511B（32 条件 HAVING 最短形约 407B，
+255B 下统一界不可达；512B 报错 1），stmt binds 区随之
+后移至 +544。ASM 既有展开槽与布局不动，溢出新区：
+WHERE 条件 15-32 于 scratch 73728（stride 608）+连接符
+84672 起、通用求值（括号约化后 OR-of-AND-groups）；
+ORDER BY 键 13-32 于 85632（stride 40）；HAVING 条件
+13-32 于 86432（stride 1640，含每组 cells，通用过滤）；
+GROUP BY 列 9-32 于 119232（stride 24，解析后按首次
+出现序去重压缩回既有八槽，下游机制不变）；parser
+scratch 73728 扩至 131072。旧测试把旧界+1 当坏形的
+126 个常量同步改到新界+1（WHERE 33 条件/HAVING 33
+条件/ORDER BY 33 键/GROUP BY 33 列，HAVING 坏形因
+511B 界改紧凑形），
+sqlite 两表内连接 JOIN 最小形（单元 68，interp 与 ASM
+同语义，丑小鸭自定方向）：SELECT [DISTINCT] *|项（至多
+8 项）FROM t [INNER] JOIN u ON q = q [WHERE 至多 32
+条件] [ORDER BY 至多 32 键] [LIMIT n [OFFSET m]]，q 为
+限定列 t.col/u.col、两边各属一表（顺序任意），按
+SQLite 等值连接（int/real 数值等值、text/blob 同类
+字节等值、NULL/NaN 永不命中）；行序 t 主序（t 插入序、
+每行内 u 插入序），WHERE 在连接后过滤，其后 DISTINCT
+整行去重/ORDER BY 稳定排序/LIMIT 窗口同单表；ON+WHERE
+命中行至多 128，超界执行时报错 1（prepare 只校验引用、
+LIMIT 不救界）。SELECT 项/WHERE/ORDER BY 列可限定
+（单表 SELECT 限定须指该表）或非限定（JOIN 中两表同名
+列非限定为歧义报错 1、仅一表有则解析到该表），限定
+表不存在/未知列报错 1；SELECT * 先展开 t 列再 u 列
+（至多 16 列，JSON 键为裸列名、同名键保留重复），显式
+项键同单表（别名或裸列名）；? 参数仍只在 WHERE/LIMIT
+按书写序绑定，ON 无参数。界外形一律报错 1 且 out 槽
+清零、不造行：聚合项/GROUP BY/HAVING 配 JOIN、自连接
+（全域无表别名）、三表、LEFT（单元 68 当时报错，单元
+69 起支持）/RIGHT/FULL/CROSS/逗号
+连接、ON 非等值/多条件/非限定/同表两侧/字面量或 ?
+侧、限定聚合/GROUP BY/HAVING 参数、聚合查询限定
+ORDER BY、UPDATE/DELETE/INSERT..SELECT 限定 WHERE 列。
+ASM 连接行物化于 parser scratch 131072 起（stride 768、
+至多 128 行，scratch 扩至 262144），限定名数组于
+scratch 120000 起，JSON 缓冲扩至 524288 并移至 scratch
+之后（其余符号偏移不变）、
+sqlite LEFT JOIN（单元 69，interp 与 ASM 同语义）：在
+单元 68 形上加 LEFT JOIN 与 LEFT OUTER JOIN 两形，t 行
+无任何 ON 等值命中时补一行、u 侧列全 NULL（补行在 t
+行序位置，有命中只出命中行），WHERE 连接后过滤（补行
+u 列 IS NULL 命中、u 列比较不命中，ON 命中但 WHERE 全
+筛掉不补行），DISTINCT/ORDER BY（NULL 最小，ASC 首、
+DESC 尾）/LIMIT 同单元 68 口径可组合；行数界仍 128 且
+补行计入（ON+WHERE 命中行，超界执行时报错 1、prepare
+只校验引用），ON 仍只等值限定列，聚合/GROUP BY/HAVING
+配 LEFT JOIN 仍报错；RIGHT/FULL/CROSS JOIN、三表、自
+连接、ON 多条件/非等值、裸 LEFT/LEFT OUTER（无 JOIN）、
+LEFT INNER、裸 OUTER 均报错 1 且 out 槽清零。ASM 左连
+接标志于 scratch 120008、补行 WHERE 求值经 scratch
+124096 零 NULL 单元、物化补行 u 区清零，既有布局不动，
+sqlite 子查询 IN 最小形（单元 70，interp 与 ASM
+同语义）：WHERE col [NOT] IN (SELECT col FROM u
+[WHERE ...])，单列、单表、无相关子查询，子查询条件
+作一个条件原子参与外层统一界 32 与 AND 优先、单层
+括号分组（可多个子查询条件、双子查询亦可），
+SELECT（聚合/GROUP BY/HAVING/DISTINCT/ORDER BY/
+LIMIT/JOIN 组合，外层列可限定）、UPDATE、DELETE、
+INSERT..SELECT 全支持。子查询 SELECT 只收单个非限定
+列：*、多列、聚合、DISTINCT、GROUP BY、HAVING、
+ORDER BY、LIMIT、JOIN、列/表别名、限定列（含相关
+引用 t.col 与内层 WHERE 限定列）、内层再嵌子查询
+IN 均报错 1 且 out 槽清零（逐形测试）。内层 WHERE
+与外层同套条件形（比较、IS/IS NOT、IS NULL、
+BETWEEN、IN 列表、LIKE、GLOB、AND/OR、单层括号）
+到统一界 32；外层与内层 ? 按书写序绑定，
+prepare/step/query/exec 全路径一致，未绑定为 NULL
+同既有。NULL 三值逻辑同 IN 列表：有等值命中决定，
+无等值而子查询结果含 NULL/NaN 或外层格 NULL/NaN
+时 IN 与 NOT IN 均不命中；空子查询结果 IN 永不
+命中、NOT IN 恒命中（含 NULL 格，同空 IN 列表
+口径）；类型比较同 IN 列表（int/real 数值等值、
+text/blob 同类字节等值、异类按类型序）。子查询
+结果至多 32 值（内表行界）。子查询按语句开始时
+快照求值：UPDATE/DELETE/INSERT..SELECT 改同表时
+结果不随改动漂移（测试钉死）。未知表/未知列
+（外层列、子查询列、内层 WHERE 列）prepare/query/
+exec 报错 1 且 out 槽清零。ASM 描述符于 scratch
+262160 起（每外层条件 stride 21504：表/列名、内层
+条件槽 stride 608 至多 32、结果格至多 32），
+parser scratch 262144 扩至 1048576，既有布局不动；
+op 18/19 在通用/JOIN WHERE 求值映射为 IN 列表
+op 10/11 over 物化结果格，
+sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
 ## Phase 3：SAB（暂缓，规格已确认）
