@@ -1,0 +1,85 @@
+DIFF e404
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '162'), ('connection', 'keep-alive')] ours=[('content-length', '162'), ('content-type', 'text/html'), ('connection', 'keep-alive')]
+DIFF e403dir
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '162'), ('connection', 'keep-alive')] ours=[('content-length', '162'), ('content-type', 'text/html'), ('connection', 'keep-alive')]
+DIFF e405post
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '166'), ('connection', 'keep-alive')] ours=[('content-length', '166'), ('content-type', 'text/html'), ('connection', 'keep-alive')]
+DIFF e405put
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '166'), ('connection', 'keep-alive')] ours=[('content-length', '166'), ('content-type', 'text/html'), ('connection', 'keep-alive')]
+DIFF e416
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '206'), ('connection', 'keep-alive'), ('content-range', 'bytes */6')] ours=[('content-length', '206'), ('content-type', 'text/html'), ('content-range', 'bytes */6'), ('connection', 'keep-alive')]
+DIFF e301dir
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '178'), ('location', '/sub/'), ('connection', 'keep-alive')] ours=[('content-length', '178'), ('content-type', 'text/html'), ('location', '/sub/'), ('connection', 'keep-alive')]
+DIFF e400hdr
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '6'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '6'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF e400host
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '166'), ('connection', 'close')] ours=[('content-type', 'text/html'), ('content-length', '166'), ('connection', 'close')]
+DIFF e505
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '196'), ('connection', 'close')] ours=[('content-type', 'text/html'), ('content-length', '196'), ('connection', 'close')]
+DIFF e414
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '186'), ('connection', 'close')] ours=[('content-type', 'text/html'), ('content-length', '186'), ('connection', 'close')]
+DIFF e501
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '166'), ('connection', 'keep-alive')] ours=[('content-length', '166'), ('content-type', 'text/html'), ('connection', 'keep-alive')]
+DIFF e411
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '166'), ('connection', 'keep-alive')] ours=[('content-length', '166'), ('content-type', 'text/html'), ('connection', 'keep-alive')]
+DIFF head404
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '162'), ('connection', 'keep-alive')] ours=[('content-length', '162'), ('content-type', 'text/html'), ('connection', 'keep-alive')]
+DIFF head403
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '162'), ('connection', 'keep-alive')] ours=[('content-length', '162'), ('content-type', 'text/html'), ('connection', 'keep-alive')]
+DIFF head301
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '178'), ('location', '/sub/'), ('connection', 'keep-alive')] ours=[('content-length', '178'), ('content-type', 'text/html'), ('location', '/sub/'), ('connection', 'keep-alive')]
+DIFF e431big
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '242'), ('connection', 'close')] ours=[('content-type', 'text/html'), ('content-length', '242'), ('connection', 'close')]
+DIFF ok200
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '6'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '6'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_md
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '14'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '14'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_json
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '16'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '16'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_css
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_js
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '14'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '14'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_png
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_gif
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'image/gif'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'image/gif'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_jpg
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'image/jpeg'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'image/jpeg'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_svg
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_xml
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_pdf
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_xyz
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_woff2
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '17'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '17'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_ico
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_mp4
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_zip
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_gz
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '14'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '14'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_wasm
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '16'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '16'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_avif
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '16'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '16'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_webp
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '16'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '16'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_txt
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_html
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '16'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '16'), ('content-type', 'text/html'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF mime_bin
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/plain'), ('content-length', '15'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>'), ('accept-ranges', 'bytes')] ours=[('content-length', '15'), ('content-type', 'text/plain'), ('accept-ranges', 'bytes'), ('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF c304inm
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>')] ours=[('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF c304ims
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive'), ('etag', '<norm>')] ours=[('etag', '<norm>'), ('last-modified', '<norm>'), ('connection', 'keep-alive')]
+DIFF c412
+    headers gt=[('server', 'nginx/1.24.0 (Ubuntu)'), ('date', '<norm>'), ('content-type', 'text/html'), ('content-length', '182'), ('connection', 'keep-alive')] ours=[('content-length', '182'), ('content-type', 'text/html'), ('connection', 'keep-alive')]
+total 42 diffs 42

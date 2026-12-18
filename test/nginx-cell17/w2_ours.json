@@ -1,0 +1,418 @@
+[
+ {
+  "name": "head416",
+  "status": "HTTP/1.1 416 Requested Range Not Satisfiable",
+  "headers": [
+   [
+    "content-length",
+    "206"
+   ],
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "content-range",
+    "bytes */6"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "",
+  "body_len": 0,
+  "body_md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "closed": false,
+  "timed": true,
+  "raw_tail": "ange Not Satisfiable\r\ncontent-length: 206\r\ncontent-type: text/html\r\ncontent-range: bytes */6\r\nconnection: keep-alive\r\n\r\n"
+ },
+ {
+  "name": "post404",
+  "status": "HTTP/1.1 404 Not Found",
+  "headers": [
+   [
+    "content-length",
+    "162"
+   ],
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 162,
+  "body_md5": "37d5c3a24983196361e6ce9b1a499464",
+  "closed": false,
+  "timed": false,
+  "raw_tail": "</head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "r416bad",
+  "status": "HTTP/1.1 416 Requested Range Not Satisfiable",
+  "headers": [
+   [
+    "content-length",
+    "206"
+   ],
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "content-range",
+    "bytes */6"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "<html>\r\n<head><title>416 Requested Range Not Satisfiable</title></head>\r\n<body>\r\n<center><h1>416 Requested Range Not Satisfiable</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 206,
+  "body_md5": "70b054e663386881d3c140fdfb1efbe3",
+  "closed": false,
+  "timed": false,
+  "raw_tail": "er><h1>416 Requested Range Not Satisfiable</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "head412",
+  "status": "HTTP/1.1 412 Precondition Failed",
+  "headers": [
+   [
+    "content-length",
+    "182"
+   ],
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "",
+  "body_len": 0,
+  "body_md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "closed": false,
+  "timed": true,
+  "raw_tail": "HTTP/1.1 412 Precondition Failed\r\ncontent-length: 182\r\ncontent-type: text/html\r\nconnection: keep-alive\r\n\r\n"
+ },
+ {
+  "name": "e400cl",
+  "status": "HTTP/1.1 400 Bad Request",
+  "headers": [
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "content-length",
+    "166"
+   ],
+   [
+    "connection",
+    "close"
+   ]
+  ],
+  "body": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 166,
+  "body_md5": "2160b178f671d30b868cde2211115f73",
+  "closed": false,
+  "timed": false,
+  "raw_tail": "head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "e301q",
+  "status": "HTTP/1.1 301 Moved Permanently",
+  "headers": [
+   [
+    "content-length",
+    "178"
+   ],
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "location",
+    "http://127.0.0.1:18093/sub/?x=1&y=2"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "<html>\r\n<head><title>301 Moved Permanently</title></head>\r\n<body>\r\n<center><h1>301 Moved Permanently</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 178,
+  "body_md5": "21a2558972e3d152413f5ad680067f34",
+  "closed": false,
+  "timed": false,
+  "raw_tail": "\n<body>\r\n<center><h1>301 Moved Permanently</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "r206",
+  "status": "HTTP/1.1 206 Partial Content",
+  "headers": [
+   [
+    "content-length",
+    "3"
+   ],
+   [
+    "content-type",
+    "text/plain"
+   ],
+   [
+    "accept-ranges",
+    "bytes"
+   ],
+   [
+    "etag",
+    "\"6b259845-6\""
+   ],
+   [
+    "last-modified",
+    "Fri, 18 Dec 2026 20:32:05 GMT"
+   ],
+   [
+    "content-range",
+    "bytes 1-3/6"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "ell",
+  "body_len": 3,
+  "body_md5": "3123059c1c816471780539f6b6b738dc",
+  "closed": false,
+  "timed": false,
+  "raw_tail": "g: \"6b259845-6\"\r\nlast-modified: Fri, 18 Dec 2026 20:32:05 GMT\r\ncontent-range: bytes 1-3/6\r\nconnection: keep-alive\r\n\r\nell"
+ },
+ {
+  "name": "head304",
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": [
+   [
+    "etag",
+    "\"6b259845-6\""
+   ],
+   [
+    "last-modified",
+    "Fri, 18 Dec 2026 20:32:05 GMT"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "",
+  "body_len": 0,
+  "body_md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "closed": false,
+  "timed": true,
+  "raw_tail": "HTTP/1.1 304 Not Modified\r\netag: \"6b259845-6\"\r\nlast-modified: Fri, 18 Dec 2026 20:32:05 GMT\r\nconnection: keep-alive\r\n\r\n"
+ },
+ {
+  "name": "get304star",
+  "status": "HTTP/1.1 304 Not Modified",
+  "headers": [
+   [
+    "etag",
+    "\"6b259845-6\""
+   ],
+   [
+    "last-modified",
+    "Fri, 18 Dec 2026 20:32:05 GMT"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "",
+  "body_len": 0,
+  "body_md5": "d41d8cd98f00b204e9800998ecf8427e",
+  "closed": false,
+  "timed": true,
+  "raw_tail": "HTTP/1.1 304 Not Modified\r\netag: \"6b259845-6\"\r\nlast-modified: Fri, 18 Dec 2026 20:32:05 GMT\r\nconnection: keep-alive\r\n\r\n"
+ },
+ {
+  "name": "e404ka",
+  "status": "HTTP/1.1 404 Not Found",
+  "headers": [
+   [
+    "content-length",
+    "162"
+   ],
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\nHTTP/1.1 200 OK\r\ncontent-length: 6\r\ncontent-type: text/plain\r\naccept-ranges: bytes\r\netag: \"6b259845-6\"\r\nlast-modified: Fri, 18 Dec 2026 20:32:05 GMT\r\nconnection: keep-alive\r\n\r\nhello\n",
+  "body_len": 344,
+  "body_md5": "d89e9ec7e93f265f88d926f19a5cd3ca",
+  "closed": false,
+  "timed": false,
+  "raw_tail": "accept-ranges: bytes\r\netag: \"6b259845-6\"\r\nlast-modified: Fri, 18 Dec 2026 20:32:05 GMT\r\nconnection: keep-alive\r\n\r\nhello\n"
+ },
+ {
+  "name": "e405ka",
+  "status": "HTTP/1.1 405 Not Allowed",
+  "headers": [
+   [
+    "content-length",
+    "166"
+   ],
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\nHTTP/1.1 200 OK\r\ncontent-length: 6\r\ncontent-type: text/plain\r\naccept-ranges: bytes\r\netag: \"6b259845-6\"\r\nlast-modified: Fri, 18 Dec 2026 20:32:05 GMT\r\nconnection: keep-alive\r\n\r\nhello\n",
+  "body_len": 348,
+  "body_md5": "3b878e964f447c8dbc4246f3a462c5de",
+  "closed": false,
+  "timed": false,
+  "raw_tail": "accept-ranges: bytes\r\netag: \"6b259845-6\"\r\nlast-modified: Fri, 18 Dec 2026 20:32:05 GMT\r\nconnection: keep-alive\r\n\r\nhello\n"
+ },
+ {
+  "name": "e403file",
+  "status": "HTTP/1.1 403 Forbidden",
+  "headers": [
+   [
+    "content-length",
+    "162"
+   ],
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "<html>\r\n<head><title>403 Forbidden</title></head>\r\n<body>\r\n<center><h1>403 Forbidden</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 162,
+  "body_md5": "1d1ed962f2c3b3101433906b6b71e395",
+  "closed": false,
+  "timed": false,
+  "raw_tail": "</head>\r\n<body>\r\n<center><h1>403 Forbidden</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "e301deep",
+  "status": "HTTP/1.1 301 Moved Permanently",
+  "headers": [
+   [
+    "content-length",
+    "178"
+   ],
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "location",
+    "http://127.0.0.1:18093/sub/deep/"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "<html>\r\n<head><title>301 Moved Permanently</title></head>\r\n<body>\r\n<center><h1>301 Moved Permanently</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 178,
+  "body_md5": "21a2558972e3d152413f5ad680067f34",
+  "closed": false,
+  "timed": false,
+  "raw_tail": "\n<body>\r\n<center><h1>301 Moved Permanently</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "del404",
+  "status": "HTTP/1.1 405 Not Allowed",
+  "headers": [
+   [
+    "content-length",
+    "166"
+   ],
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 166,
+  "body_md5": "d5ce8ba8dcf98117e9329c3419a8298a",
+  "closed": false,
+  "timed": false,
+  "raw_tail": "head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "opt405",
+  "status": "HTTP/1.1 405 Not Allowed",
+  "headers": [
+   [
+    "content-length",
+    "166"
+   ],
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "connection",
+    "keep-alive"
+   ]
+  ],
+  "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 166,
+  "body_md5": "d5ce8ba8dcf98117e9329c3419a8298a",
+  "closed": false,
+  "timed": false,
+  "raw_tail": "head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ },
+ {
+  "name": "e400te",
+  "status": "HTTP/1.1 400 Bad Request",
+  "headers": [
+   [
+    "content-type",
+    "text/html"
+   ],
+   [
+    "content-length",
+    "166"
+   ],
+   [
+    "connection",
+    "close"
+   ]
+  ],
+  "body": "<html>\r\n<head><title>400 Bad Request</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n",
+  "body_len": 166,
+  "body_md5": "2160b178f671d30b868cde2211115f73",
+  "closed": false,
+  "timed": false,
+  "raw_tail": "head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<hr><center>nginx/1.24.0 (Ubuntu)</center>\r\n</body>\r\n</html>\r\n"
+ }
+]

@@ -1,0 +1,219 @@
+{
+ "base": [
+  "HTTP/1.1 200 OK",
+  "\"6b252f5f-6\"",
+  "Fri, 18 Dec 2026 13:04:31 GMT"
+ ],
+ "inm_list_match": [
+  "HTTP/1.1 304 Not Modified",
+  [
+   "connection",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  0
+ ],
+ "inm_list_nomatch": [
+  "HTTP/1.1 200 OK",
+  [
+   "accept-ranges",
+   "connection",
+   "content-length",
+   "content-type",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  6
+ ],
+ "inm_spaces": [
+  "HTTP/1.1 304 Not Modified",
+  [
+   "connection",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  0
+ ],
+ "im_match": [
+  "HTTP/1.1 200 OK",
+  [
+   "accept-ranges",
+   "connection",
+   "content-length",
+   "content-type",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  6
+ ],
+ "im_star": [
+  "HTTP/1.1 200 OK",
+  [
+   "accept-ranges",
+   "connection",
+   "content-length",
+   "content-type",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  6
+ ],
+ "im_weak": [
+  "HTTP/1.1 412 Precondition Failed",
+  [
+   "connection",
+   "content-length",
+   "content-type",
+   "date",
+   "server"
+  ],
+  182
+ ],
+ "iums_future": [
+  "HTTP/1.1 200 OK",
+  [
+   "accept-ranges",
+   "connection",
+   "content-length",
+   "content-type",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  6
+ ],
+ "inm_nomatch_ims_future": [
+  "HTTP/1.1 200 OK",
+  [
+   "accept-ranges",
+   "connection",
+   "content-length",
+   "content-type",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  6
+ ],
+ "im_match_inm_match": [
+  "HTTP/1.1 304 Not Modified",
+  [
+   "connection",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  0
+ ],
+ "ims_range": [
+  "HTTP/1.1 206 Partial Content",
+  [
+   "connection",
+   "content-length",
+   "content-range",
+   "content-type",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  3
+ ],
+ "inm_range_nomatch": [
+  "HTTP/1.1 206 Partial Content",
+  [
+   "connection",
+   "content-length",
+   "content-range",
+   "content-type",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  3
+ ],
+ "ims_rfc850": [
+  "HTTP/1.1 200 OK",
+  [
+   "accept-ranges",
+   "connection",
+   "content-length",
+   "content-type",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  6
+ ],
+ "ims_asctime": [
+  "HTTP/1.1 200 OK",
+  [
+   "accept-ranges",
+   "connection",
+   "content-length",
+   "content-type",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  6
+ ],
+ "range_etag_present": [
+  "HTTP/1.1 206 Partial Content",
+  [
+   "connection",
+   "content-length",
+   "content-range",
+   "content-type",
+   "date",
+   "etag",
+   "last-modified",
+   "server"
+  ],
+  3
+ ],
+ "range416_etag": [
+  "HTTP/1.1 416 Requested Range Not Satisfiable",
+  [
+   "connection",
+   "content-length",
+   "content-range",
+   "content-type",
+   "date",
+   "server"
+  ],
+  206
+ ],
+ "post_inm": [
+  "HTTP/1.1 405 Not Allowed",
+  [
+   "connection",
+   "content-length",
+   "content-type",
+   "date",
+   "server"
+  ],
+  166
+ ],
+ "keepalive_304": [
+  "HTTP/1.1 304 Not Modified",
+  "HTTP/1.1 200 OK",
+  6
+ ]
+}
