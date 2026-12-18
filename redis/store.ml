@@ -660,6 +660,115 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
              else Resp.Int (-1L)))
      | _ -> Resp.Error "ERR The bit argument must be 1 or 0.")
  | "BITPOS"::_, _ -> Resp.Error "ERR wrong number of arguments for 'bitpos' command"
- | "BITFIELD"::_, _ -> Resp.Array (Some [])
+ | (("BITFIELD"|"BITFIELD_RO") as cmd)::_, _::k::rest ->
+   if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong
+   else
+     let parse_type t =
+       if String.length t < 2 then None
+       else
+         let signed = match t.[0] with 'i'|'I' -> Some true | 'u'|'U' -> Some false | _ -> None in
+         match signed, (try Some (int_of_string (String.sub t 1 (String.length t - 1))) with _ -> None) with
+         | Some signed, Some w when w >= 1 && (if signed then w <= 64 else w <= 63) -> Some (signed, w)
+         | _ -> None in
+     let parse_offset w o =
+       if String.length o > 0 && o.[0] = '#' then
+         (match (try Some (int_of_string (String.sub o 1 (String.length o - 1))) with _ -> None) with
+          | Some n when n >= 0 && n <= 536870912 / w -> Some (n * w)
+          | _ -> None)
+       else (match (try Some (int_of_string o) with _ -> None) with
+             | Some n when n >= 0 && n <= 536870912 -> Some n
+             | _ -> None) in
+     (* Parse and validate every subcommand before mutating anything. *)
+     let rec parse ops overflow = function
+       | [] -> Some (List.rev ops)
+       | x::t::o::r when String.uppercase_ascii x = "GET" ->
+         (match parse_type t with
+          | Some (signed, w) -> (match parse_offset w o with
+              | Some off -> parse ((`Get (signed, w, off))::ops) overflow r
+              | None -> None)
+          | None -> None)
+       | x::t::o::v::r when String.uppercase_ascii x = "SET" && cmd = "BITFIELD" ->
+         (match parse_type t, (try Some (Int64.of_string v) with _ -> None) with
+          | Some (signed, w), Some v -> (match parse_offset w o with
+              | Some off -> parse ((`Set (signed, w, off, v))::ops) overflow r
+              | None -> None)
+          | _ -> None)
+       | x::t::o::v::r when String.uppercase_ascii x = "INCRBY" && cmd = "BITFIELD" ->
+         (match parse_type t, (try Some (Int64.of_string v) with _ -> None) with
+          | Some (signed, w), Some v -> (match parse_offset w o with
+              | Some off -> parse ((`Incr (signed, w, off, v, overflow))::ops) overflow r
+              | None -> None)
+          | _ -> None)
+       | x::m::r when String.uppercase_ascii x = "OVERFLOW" && cmd = "BITFIELD" ->
+         (match String.uppercase_ascii m with
+          | "WRAP" -> parse ops `Wrap r
+          | "SAT" -> parse ops `Sat r
+          | "FAIL" -> parse ops `Fail r
+          | _ -> None)
+       | _ -> None in
+     (match parse [] `Wrap rest with
+      | None -> Resp.Error "ERR syntax error"
+      | Some ops ->
+        let old = match Hashtbl.find_opt tbl k with Some v -> v | None -> "" in
+        let buf = ref (Bytes.of_string old) in
+        let get_bit i =
+          let byte = i / 8 in
+          if byte >= Bytes.length !buf then 0
+          else (Char.code (Bytes.get !buf byte) lsr (7 - (i mod 8))) land 1 in
+        let read signed w off =
+          let acc = ref 0L in
+          for i = 0 to w - 1 do
+            acc := Int64.logor (Int64.shift_left !acc 1) (Int64.of_int (get_bit (off + i)))
+          done;
+          if signed && w < 64 && Int64.logand !acc (Int64.shift_left 1L (w - 1)) <> 0L
+          then Int64.sub !acc (Int64.shift_left 1L w)
+          else !acc in
+        let write w off v =
+          let need = (off + w + 7) / 8 in
+          if need > Bytes.length !buf then begin
+            let nb = Bytes.make need '\000' in
+            Bytes.blit !buf 0 nb 0 (Bytes.length !buf);
+            buf := nb
+          end;
+          for i = 0 to w - 1 do
+            let pos = off + i in
+            let byte = pos / 8 and bit = 7 - (pos mod 8) in
+            let b = Int64.to_int (Int64.logand (Int64.shift_right_logical v (w - 1 - i)) 1L) in
+            let cur = Char.code (Bytes.get !buf byte) in
+            Bytes.set !buf byte (Char.chr (if b = 1 then cur lor (1 lsl bit)
+                                           else cur land lnot (1 lsl bit)))
+          done in
+        let range signed w =
+          if signed then
+            if w = 64 then (Int64.min_int, Int64.max_int)
+            else (Int64.neg (Int64.shift_left 1L (w - 1)),
+                  Int64.sub (Int64.shift_left 1L (w - 1)) 1L)
+          else (0L, if w = 64 then Int64.max_int else Int64.sub (Int64.shift_left 1L w) 1L) in
+        let results = List.map (function
+          | `Get (signed, w, off) -> Resp.Int (read signed w off)
+          | `Set (signed, w, off, v) ->
+            let prev = read signed w off in write w off v; Resp.Int prev
+          | `Incr (signed, w, off, delta, overflow) ->
+            let cur = read signed w off in
+            let (lo, hi) = range signed w in
+            (* Overflow of the mathematical sum, checked without wrapping. *)
+            let over = (delta > 0L && cur > Int64.sub hi delta)
+                       || (delta < 0L && ((lo = 0L && delta = Int64.min_int)
+                                          || cur < Int64.sub lo delta)) in
+            (match overflow, over with
+             | `Fail, true -> Resp.Bulk None
+             | `Sat, true ->
+               let nv = if delta > 0L then hi else lo in
+               write w off nv; Resp.Int nv
+             | _ ->
+               (* WRAP (and in-range): Int64 addition then truncate to w
+                  bits on write; read back for the signed interpretation. *)
+               write w off (Int64.add cur delta);
+               Resp.Int (read signed w off))) ops in
+        if cmd = "BITFIELD" && Bytes.length !buf > 0 then
+          Hashtbl.replace tbl k (Bytes.to_string !buf);
+        Resp.Array (Some results))
+ | (("BITFIELD"|"BITFIELD_RO") as cmd)::_, _ ->
+   Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
