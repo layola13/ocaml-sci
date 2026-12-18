@@ -90,3 +90,14 @@ qv_counter_r2.log, qv_counter_r3.log, qv_churn1.json,
 qv_churn2.json, qv_slowhead.json, qv_slowhead_r2.json,
 qv_slowhead_r3.json, qv_repro_2111.log, Q-RECON-20261218.md,
 slanginx-Q.sa, fixture/ (www with big.txt/blob.bin/internal).
+
+## Sweep segment addendum (2026-12-18 22:36 CST, muse 64400/64402 ruling a: land Q+sweep first, drip escape separate)
+
+Head-deadline coverage closed in runtime (lib/emit_asm.ml only):
+- Parked-slot deadline sweep in both the accept body scanbody and the try_ready_v2 wrapper build loop: expired parked slots (carry_deadline set by requeue, 1s total head bound) are claim-closed via the -3 sentinel cmpxchg, bitmap bit cleared, fd closed, carry fields cleared, carry buf returned to bufcache. Keepalive parks (deadline 0) untouched. ABA guard: deadline re-read under claim ownership, slot restored if re-parked with a fresh deadline. Root cause of the silent 0/20 regression: the try path wrapper pbwait timeout returns would_block without entering accept_try, so parked silent slots were never deadline-checked; the P-era 20/20 was layout luck.
+- Total head deadline armed at head-parse start (allocbuf2, try path) and enforced on every recvloop pass, so a drip-feed head whose bytes keep recv fed still dies at the 1s bound (counter drip_feed closed-reset wall 1.0s, GT-equal class). Fresh/carryscan entries zero the stale frame deadline before arming; carrytake-carried deadlines preserved.
+- Wrapper sweep bufcache-lock pointer moved r11->r8 (syscall clobbers r11).
+- Defect found and fixed during this segment: allocbuf label fell through into the fresh-zero block (mov [rsp+336],0; jmp allocbuf self-loop) in binary 5589d79e, which served nothing; fixed with an explicit jump to the allocbuf body. Watch hold report sent 64471 superseded by this landing.
+
+Gates on binary ce87f6ba176431d3953846304e14fac7 (2026-12-18 22:29-22:35 CST, q_run/q_verify logs in this directory):
+- range probe differential 0/22 vs GT arm; acceptance 49/0; gtdiff rc=0 (10/0); test_sci 456 passed 0 failed; churn 0/4000 x2; slowhead rc=0; silent ours 20/20 = GT 20/20; stallrepro rc=0; counter classes GT-equal x3 runs (oversized closed-reset, drip closed-reset 1.0s, conn65 served, pipeline served-50).

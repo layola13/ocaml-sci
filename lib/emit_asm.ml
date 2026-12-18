@@ -29502,6 +29502,12 @@ e ".Lws2c_utf8_valid:";
       e ".Lh_acc_tokgo:";
       e "    mov qword ptr [rsp+1392], 1";
       e ".Lh_acc_scanbody:";
+      (* segment Q silent-deadline sweep: sample now once per
+         scan pass for the parked-slot expiry check in the
+         build loop below. Lh_now_ms clobbers rax/rcx/rdx/
+         r10 only; r15/r13/r14 are set after this point. *)
+      e "    call .Lh_now_ms";
+      e "    mov [rsp+1496], rax";
       (* W1 recovery segment B step B2 (muse 61685): one
          poll array scan per pass. The build claims
          carry-pending slots inline (pipelined bytes are
@@ -29550,6 +29556,103 @@ e ".Lws2c_utf8_valid:";
       e "    jle .Lh_acc_buildnext";
       e "    dec rax";
       e "    mov [rsp+296], rax";
+      (* segment Q: parked-slot head-deadline expiry sweep.
+         A requeued conn (fresh EAGAIN or partial head) parks
+         with carry_deadline = start+1s, but the build loop
+         only claims carry-pending or poll-ready slots, so a
+         silent conn (never readable) never reaches the
+         claim-probe deadline check and parks forever. Sweep
+         here: expired slots are claim-closed (cmpxchg -3
+         sentinel, same ownership protocol as claimb), the
+         fd closed, carry fields cleared and the carry buf
+         returned to the bufcache. Slots with deadline 0
+         (keepalive parks from req_free) are untouched. *)
+      e "    lea rdx, [rip + sa_hs_carry_deadline]";
+      e "    mov rdx, [rdx+rcx*8]";
+      e "    test rdx, rdx";
+      e "    jz .Lh_acc_buildnodeadline";
+      e "    cmp rdx, [rsp+1496]";
+      e "    ja .Lh_acc_buildnodeadline";
+      e "    lea rdx, [rip + sa_hs_recycled]";
+      e "    lea rdx, [rdx+rcx*8]";
+      e "    mov rax, [rsp+296]";
+      e "    inc rax";
+      e "    mov r10, -3";
+      e "    lock cmpxchg [rdx], r10";
+      e "    jne .Lh_acc_buildnext";
+      (* ABA guard: the slot may have been claimed, served
+         and re-parked (same fd+1) between the deadline
+         read and the cmpxchg; re-read the deadline under
+         claim ownership and restore the slot if it is no
+         longer expired *)
+      e "    mov rcx, r15";
+      e "    add rcx, r14";
+      e "    lea rdx, [rip + sa_hs_carry_deadline]";
+      e "    mov rdx, [rdx+rcx*8]";
+      e "    test rdx, rdx";
+      e "    jz .Lh_acc_exp_restore";
+      e "    cmp rdx, [rsp+1496]";
+      e "    ja .Lh_acc_exp_restore";
+      e "    jmp .Lh_acc_exp_go";
+      e ".Lh_acc_exp_restore:";
+      e "    mov rcx, r15";
+      e "    add rcx, r14";
+      e "    lea rdx, [rip + sa_hs_recycled]";
+      e "    lea rdx, [rdx+rcx*8]";
+      e "    mov rax, -3";
+      e "    mov r10, [rsp+296]";
+      e "    inc r10";
+      e "    lock cmpxchg [rdx], r10";
+      e "    jmp .Lh_acc_buildnext";
+      e ".Lh_acc_exp_go:";
+      e "    mov rcx, [rsp+240]";
+      e "    lea rdx, [rip + sa_hs_parked_bitmap]";
+      e "    lea rdx, [rdx+rcx*8]";
+      e "    mov rax, 1";
+      e "    mov rcx, r14";
+      e "    shl rax, cl";
+      e "    not rax";
+      e "    lock and [rdx], rax";
+      e "    mov rdi, [rsp+296]";
+      e "    mov eax, 3";
+      e "    syscall";
+      e "    mov rcx, r15";
+      e "    add rcx, r14";
+      e "    lea rax, [rip + sa_hs_carry_buf]";
+      e "    xor edx, edx";
+      e "    xchg rdx, [rax+rcx*8]";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    lea rax, [rip + sa_hs_carry_fd]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    lea rax, [rip + sa_hs_carry_deadline]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    lea rax, [rip + sa_hs_recycled]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    test rdx, rdx";
+      e "    jz .Lh_acc_buildnext";
+      e "    mov rax, rdx";
+      e "    lea r9, [rip + sa_hs_bufcache_lock]";
+      e ".Lh_acc_explock:";
+      e "    mov r10, rax";
+      e "    mov eax, 1";
+      e "    xchg rax, [r9]";
+      e "    test rax, rax";
+      e "    jz .Lh_acc_explocked";
+      e "    mov eax, 24";
+      e "    syscall";
+      e "    mov rax, r10";
+      e "    jmp .Lh_acc_explock";
+      e ".Lh_acc_explocked:";
+      e "    mov rax, r10";
+      e "    lea rcx, [rip + sa_hs_bufcache]";
+      e "    mov rdx, [rcx]";
+      e "    mov [rax], rdx";
+      e "    mov [rcx], rax";
+      e "    lea rcx, [rip + sa_hs_bufcache_lock]";
+      e "    mov qword ptr [rcx], 0";
+      e "    jmp .Lh_acc_buildnext";
+      e ".Lh_acc_buildnodeadline:";
       e "    lea rdx, [rip + sa_hs_carry_len]";
       e "    cmp qword ptr [rdx+rcx*8], 0";
       e "    jne .Lh_acc_claimb";
@@ -30138,7 +30241,7 @@ e ".Lws2c_utf8_valid:";
       e "    xor r14d, r14d";
       e ".Lh_acc_carryscan:";
       e "    cmp r14, 64";
-      e "    jae .Lh_acc_allocbuf";
+      e "    jae .Lh_acc_allocbuf_fresh";
       e "    mov rcx, r15";
       e "    add rcx, r14";
       e "    lea rax, [rip + sa_hs_carry_fd]";
@@ -30347,16 +30450,42 @@ e ".Lws2c_utf8_valid:";
       e "    mov eax, 54";
       e "    syscall";
       e ".Lh_acc_allocbuf:";
+      e "    jmp .Lh_acc_allocbuf_body";
+      (* segment Q: fresh accept and carryscan-fallback
+         entries carry no slot deadline; [rsp+336] is
+         stale from the previous accept call on this
+         frame and must be zeroed so allocbuf2 arms a
+         fresh total head deadline *)
+      e ".Lh_acc_allocbuf_fresh:";
+      e "    mov qword ptr [rsp+336], 0";
+      e "    jmp .Lh_acc_allocbuf";
+      e ".Lh_acc_allocbuf_fresh2:";
+      e "    mov qword ptr [rsp+336], 0";
+      e "    jmp .Lh_acc_allocbuf2";
       (* recycled claim: carrytake is done (no carry taken
          on this path), free the claimed slot for reuse *)
+      e ".Lh_acc_allocbuf_body:";
       e "    cmp qword ptr [rsp+248], 1";
-      e "    jne .Lh_acc_allocbuf2";
+      e "    jne .Lh_acc_allocbuf_fresh2";
       e "    mov rcx, r15";
       e "    add rcx, [rsp+1384]";
       e "    lea rax, [rip + sa_hs_recycled]";
       e "    mov qword ptr [rax+rcx*8], 0";
       e ".Lh_acc_allocbuf2:";
-      e "    mov qword ptr [rsp+336], 0";
+      (* segment Q: arm the total head deadline at head-
+         parse start on the try path (was: armed only at
+         first requeue, so a drip-feed head whose bytes
+         keep recv from ever timing out never armed it
+         and served past the 1s bound; GT closes). A
+         deadline carried in via carrytake is preserved. *)
+      e "    cmp qword ptr [rsp+848], 0";
+      e "    je .Lh_acc_dl_done";
+      e "    cmp qword ptr [rsp+336], 0";
+      e "    jne .Lh_acc_dl_done";
+      e "    call .Lh_now_ms";
+      e "    add rax, 1000";
+      e "    mov [rsp+336], rax";
+      e ".Lh_acc_dl_done:";
       e "    mov rax, [rsp+24]";
       e "    test rax, rax";
       e "    jnz .Lh_acc_gotbuf";
@@ -30397,6 +30526,17 @@ e ".Lws2c_utf8_valid:";
       e "    mov qword ptr [rsp+56], -1";
       e "    mov qword ptr [rsp+64], 0";
       e ".Lh_acc_recvloop:";
+      (* segment Q: enforce the armed total head deadline
+         on every recvloop pass (try path), so a drip
+         that keeps recv fed still dies at the bound *)
+      e "    cmp qword ptr [rsp+848], 0";
+      e "    je .Lh_acc_dl_skip";
+      e "    cmp qword ptr [rsp+336], 0";
+      e "    je .Lh_acc_dl_skip";
+      e "    call .Lh_now_ms";
+      e "    cmp rax, [rsp+336]";
+      e "    jae .Lh_acc_failclose";
+      e ".Lh_acc_dl_skip:";
       e "    mov rax, [rsp+32]";
       e "    cmp rax, 253952";
       e "    jae .Lh_acc_recvdone";
@@ -32090,6 +32230,7 @@ e ".Lws2c_utf8_valid:";
       e "    push r12";
       e "    push r13";
       e "    push r14";
+      e "    push r15";
       e "    sub rsp, 544";
       e "    mov rbx, rdi";
       e "    mov r12, rsi";
@@ -32113,6 +32254,13 @@ e ".Lws2c_utf8_valid:";
       e "    mov dword ptr [rsp], eax";
       e "    mov word ptr [rsp+4], 1";
       e "    mov word ptr [rsp+6], 0";
+      (* segment Q silent-deadline sweep: sample now for
+         the parked-slot expiry check in the build loop
+         below (r15; Lh_now_ms clobbers rax/rcx/rdx/r10
+         and r8/r9 only on the calibration path, all set
+         after this point) *)
+      e "    call .Lh_now_ms";
+      e "    mov r15, rax";
       e "    mov rcx, rbx";
       e "    dec rcx";
       e "    and ecx, 31";
@@ -32159,6 +32307,101 @@ e ".Lws2c_utf8_valid:";
       e "    test rax, rax";
       e "    jle .Lsv2_acc_buildnext";
       e "    dec rax";
+      (* segment Q: parked-slot head-deadline expiry sweep
+         (wrapper side). The try path returns would_block
+         on pbwait timeout without entering accept_try, so
+         the accept-body sweep alone never runs while only
+         silent conns are parked. Expired slots (requeue
+         deadline start+1s, now past) are claim-closed
+         here: cmpxchg -3 sentinel, bitmap bit cleared,
+         fd closed, carry fields cleared, carry buf
+         returned to the bufcache. Deadline 0 (keepalive
+         parks) is untouched. rcx = global slot index,
+         r8 = slot, rax = fd, r9 = server base. *)
+      e "    lea rdx, [rip + sa_hs_carry_deadline]";
+      e "    mov rdx, [rdx+rcx*8]";
+      e "    test rdx, rdx";
+      e "    jz .Lsv2_acc_nodeadline";
+      e "    cmp rdx, r15";
+      e "    ja .Lsv2_acc_nodeadline";
+      e "    lea rdx, [rip + sa_hs_recycled]";
+      e "    lea rdx, [rdx+rcx*8]";
+      e "    inc rax";
+      e "    mov r11, -3";
+      e "    lock cmpxchg [rdx], r11";
+      e "    jne .Lsv2_acc_buildnext";
+      (* ABA guard (see accept-body sweep): re-read the
+         deadline under claim ownership; restore the slot
+         if it was re-parked with a fresh deadline *)
+      e "    mov rcx, r9";
+      e "    add rcx, r8";
+      e "    lea rdx, [rip + sa_hs_carry_deadline]";
+      e "    mov rdx, [rdx+rcx*8]";
+      e "    test rdx, rdx";
+      e "    jz .Lsv2_acc_exp_restore";
+      e "    cmp rdx, r15";
+      e "    ja .Lsv2_acc_exp_restore";
+      e "    jmp .Lsv2_acc_exp_go";
+      e ".Lsv2_acc_exp_restore:";
+      e "    mov rcx, r9";
+      e "    add rcx, r8";
+      e "    lea rdx, [rip + sa_hs_recycled]";
+      e "    lea rdx, [rdx+rcx*8]";
+      e "    mov r11, rax";
+      e "    mov rax, -3";
+      e "    lock cmpxchg [rdx], r11";
+      e "    jmp .Lsv2_acc_buildnext";
+      e ".Lsv2_acc_exp_go:";
+      e "    dec rax";
+      e "    mov rcx, r9";
+      e "    shr rcx, 6";
+      e "    lea rdx, [rip + sa_hs_parked_bitmap]";
+      e "    lea rdx, [rdx+rcx*8]";
+      e "    mov rcx, r8";
+      e "    mov r11, 1";
+      e "    shl r11, cl";
+      e "    not r11";
+      e "    lock and [rdx], r11";
+      e "    mov rdi, rax";
+      e "    mov eax, 3";
+      e "    syscall";
+      e "    mov rcx, r9";
+      e "    add rcx, r8";
+      e "    lea rax, [rip + sa_hs_carry_buf]";
+      e "    xor edx, edx";
+      e "    xchg rdx, [rax+rcx*8]";
+      e "    lea rax, [rip + sa_hs_carry_len]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    lea rax, [rip + sa_hs_carry_fd]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    lea rax, [rip + sa_hs_carry_deadline]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    lea rax, [rip + sa_hs_recycled]";
+      e "    mov qword ptr [rax+rcx*8], 0";
+      e "    test rdx, rdx";
+      e "    jz .Lsv2_acc_buildnext";
+      e "    mov rax, rdx";
+      e "    lea r8, [rip + sa_hs_bufcache_lock]";
+      e ".Lsv2_acc_explock:";
+      e "    mov rdx, rax";
+      e "    mov eax, 1";
+      e "    xchg rax, [r8]";
+      e "    test rax, rax";
+      e "    jz .Lsv2_acc_explocked";
+      e "    mov eax, 24";
+      e "    syscall";
+      e "    mov rax, rdx";
+      e "    jmp .Lsv2_acc_explock";
+      e ".Lsv2_acc_explocked:";
+      e "    mov rax, rdx";
+      e "    lea rcx, [rip + sa_hs_bufcache]";
+      e "    mov rdx, [rcx]";
+      e "    mov [rax], rdx";
+      e "    mov [rcx], rax";
+      e "    lea rcx, [rip + sa_hs_bufcache_lock]";
+      e "    mov qword ptr [rcx], 0";
+      e "    jmp .Lsv2_acc_buildnext";
+      e ".Lsv2_acc_nodeadline:";
       e "    lea rdx, [rip + sa_hs_carry_len]";
       e "    cmp qword ptr [rdx+rcx*8], 0";
       e "    jne .Lsv2_acc_go";
@@ -32263,6 +32506,7 @@ e ".Lws2c_utf8_valid:";
       e "    mov eax, 5";
       e ".Lsv2_acc_out:";
       e "    add rsp, 544";
+      e "    pop r15";
       e "    pop r14";
       e "    pop r13";
       e "    pop r12";
