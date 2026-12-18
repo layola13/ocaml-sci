@@ -354,6 +354,22 @@ type tls_cfg = {
   mutable tc_verify_ss : bool;
 }
 
+type tls_conn = {
+  t_fd : Unix.file_descr;
+  mutable t_dead : bool;
+  mutable t_plain : string;
+  mutable t_seq_r : int64;
+  mutable t_seq_w : int64;
+  t_key_r : string;
+  t_iv_r : string;
+  t_key_w : string;
+  t_iv_w : string;
+  t_hello : string;
+  t_alpn : string;
+  t_suite : int;
+  t_certs_der : string list;
+}
+
 
 exception Pg_proto
 exception Pg_server
@@ -4167,6 +4183,12 @@ type interp = {
   json_buffers : (int, string ref) Hashtbl.t;
   json_writers : (int, jwriter) Hashtbl.t;
   tls_cfgs : (int, tls_cfg) Hashtbl.t;
+  tls_conns : (int, tls_conn) Hashtbl.t;
+  tls_server_ctxs : (int, Tls_server.ctx) Hashtbl.t;
+  tls_server_sessions : (int, Tls_server.session * Unix.file_descr) Hashtbl.t;
+  dtls_ctxs : (int, Tls_server.ctx) Hashtbl.t;
+  dtls_sessions : (int, Dtls.session) Hashtbl.t;
+  tls_global_ca_files : string list ref;
   pg_conns : (int, pg_conn) Hashtbl.t;
   pg_stmts : (int, pg_stmt) Hashtbl.t;
   sqlite_stmts : (int, sqlite_stmt) Hashtbl.t;
@@ -4317,6 +4339,12 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       json_buffers = Hashtbl.create 8;
       json_writers = Hashtbl.create 8;
       tls_cfgs = Hashtbl.create 8;
+      tls_conns = Hashtbl.create 8;
+      tls_server_ctxs = Hashtbl.create 8;
+      tls_server_sessions = Hashtbl.create 8;
+      dtls_ctxs = Hashtbl.create 8;
+      dtls_sessions = Hashtbl.create 8;
+      tls_global_ca_files = ref [];
       pg_conns = Hashtbl.create 4;
       pg_stmts = Hashtbl.create 4;
       sqlite_stmts = Hashtbl.create 4;
@@ -12911,29 +12939,12 @@ let tls_verify_chain ~anchors ~verify_ss ~host certs =
 
 (* ---- record layer + handshake ---- *)
 
-type tls_conn = {
-  t_fd : Unix.file_descr;
-  mutable t_dead : bool;
-  mutable t_plain : string;
-  mutable t_seq_r : int64;
-  mutable t_seq_w : int64;
-  t_key_r : string;
-  t_iv_r : string;
-  t_key_w : string;
-  t_iv_w : string;
-  t_hello : string;
-  t_alpn : string;
-  t_suite : int;
-  t_certs_der : string list;
-}
-
-let tls_conns : (int, tls_conn) Hashtbl.t = Hashtbl.create 8
-let tls_server_ctxs : (int, Tls_server.ctx) Hashtbl.t = Hashtbl.create 8
-let tls_server_sessions : (int, Tls_server.session * Unix.file_descr) Hashtbl.t =
-  Hashtbl.create 8
-let dtls_ctxs : (int, Tls_server.ctx) Hashtbl.t = Hashtbl.create 8
-let dtls_sessions : (int, Dtls.session) Hashtbl.t = Hashtbl.create 8
-let tls_global_ca_files : string list ref = ref []
+(* TLS/DTLS connection tables and the legacy global CA list live in
+   the per-run interp state, not process globals: handle counters
+   restart at 1000000 every run_module, so process-global tables
+   collide across runs in one host process, and a global CA path
+   whose temp file was deleted poisoned every later TLS connect
+   with -5 (tls/wss cluster). *)
 
 let tls_write_all fd s =
   let len = String.length s in
@@ -13817,7 +13828,7 @@ let tls_read_file path =
   with _ -> None
 
 (* build effective client cfg from optional config object *)
-let tls_effective_cfg host (cfg : tls_cfg option) : tls_client_cfg =
+let tls_effective_cfg it host (cfg : tls_cfg option) : tls_client_cfg =
   let server_name, ca_files, ca_pem, insecure, verify_ss =
     match cfg with
     | None -> (host, [], [], false, false)
@@ -13839,7 +13850,7 @@ let tls_effective_cfg host (cfg : tls_cfg option) : tls_client_cfg =
     if insecure || verify_ss then []
     else
       tls_load_system_anchors ()
-      @ List.concat_map file_anchors !tls_global_ca_files
+      @ List.concat_map file_anchors !(it.tls_global_ca_files)
       @ List.concat_map file_anchors ca_files
       @ List.concat_map anchors_of_pem ca_pem
   in
@@ -13860,7 +13871,7 @@ let tls_effective_cfg host (cfg : tls_cfg option) : tls_client_cfg =
 
 (* ---- tls_shaped profile ---- *)
 
-let tls_shaped_cfg host profile : tls_client_cfg =
+let tls_shaped_cfg it host profile : tls_client_cfg =
   (* H1: descriptor parse/preset/validate via Shaped_profile
      (sci sa_tls_shaped_profile.zig semantics); mapping layer below
      applies Effective to the native TLS1.3 client.  Known JA3
@@ -13996,7 +14007,7 @@ let tls_shaped_cfg host profile : tls_client_cfg =
               match tls_read_file path with
               | None -> tls_fail (-5)
               | Some pem -> anchors_of_pem pem)
-            !tls_global_ca_files
+            !(it.tls_global_ca_files)
   in
   let sni = match eff.e_sni with Some n -> n | None -> host in
   let verify_host =
@@ -14296,7 +14307,7 @@ let ws_connect_handle it ~v2 url headers unix_path =
               in
               let wt =
                 if tls then begin
-                  let cfg = tls_effective_cfg host None in
+                  let cfg = tls_effective_cfg it host None in
                   let conn =
                     try tls13_handshake fd cfg
                     with e -> (try Unix.close fd with _ -> ()); raise e
@@ -19156,7 +19167,7 @@ and call_builtin it name args =
                  | Some c -> Some c
                  | None -> tls_fail (-22)
              in
-             let cfg = tls_effective_cfg host cfg_opt in
+             let cfg = tls_effective_cfg it host cfg_opt in
              let fd =
                match name with
                | "sa_std_tls_client_start_tls" ->
@@ -19177,7 +19188,7 @@ and call_builtin it name args =
                 let conn = tls13_handshake fd cfg in
                 let h = !(it.fs_next) in
                 incr it.fs_next;
-                Hashtbl.replace tls_conns h conn;
+                Hashtbl.replace it.tls_conns h conn;
                 mem_store it (need out_idx) U64 (VInt (Int64.of_int h));
                 VInt 0L
               with e ->
@@ -19206,7 +19217,7 @@ and call_builtin it name args =
                if profile_len = 0 then ""
                else bytes_of_ptr it (need 3) profile_len
              in
-             let cfg = tls_shaped_cfg host profile in
+             let cfg = tls_shaped_cfg it host profile in
              let fd =
                if name = "sa_std_tls_shaped_start_tls" then begin
                  (* unified start_tls ABI (sci Fd(i32)): raw fd
@@ -19233,7 +19244,7 @@ and call_builtin it name args =
                 let conn = tls13_handshake fd cfg in
                 let h = !(it.fs_next) in
                 incr it.fs_next;
-                Hashtbl.replace tls_conns h conn;
+                Hashtbl.replace it.tls_conns h conn;
                 mem_store it (need 5) U64 (VInt (Int64.of_int h));
                 VInt 0L
               with e ->
@@ -19264,7 +19275,7 @@ and call_builtin it name args =
               | Ok ctx ->
                   let h = !(it.fs_next) in
                   incr it.fs_next;
-                  Hashtbl.replace dtls_ctxs h ctx;
+                  Hashtbl.replace it.dtls_ctxs h ctx;
                   mem_store it (need 4) U64 (VInt (Int64.of_int h));
                   VInt 0L)
            with _ -> VInt (-22L))
@@ -19273,8 +19284,8 @@ and call_builtin it name args =
       let h64 = to_int64 (need 0) in
       let h = if h64 < 0L then -1 else Int64.to_int h64 in
       if h64 = 0L then VInt 0L
-      else if Hashtbl.mem dtls_ctxs h then begin
-        Hashtbl.remove dtls_ctxs h;
+      else if Hashtbl.mem it.dtls_ctxs h then begin
+        Hashtbl.remove it.dtls_ctxs h;
         VInt 0L
       end else VInt (-22L)
   | "sa_std_dtls_server_accept" ->
@@ -19282,7 +19293,7 @@ and call_builtin it name args =
       else begin
         mem_store it (need 2) U64 (VInt 0L);
         let h = Int64.to_int (to_int64 (need 0)) in
-        (match Hashtbl.find_opt dtls_ctxs h with
+        (match Hashtbl.find_opt it.dtls_ctxs h with
          | None -> VInt (-22L)
          | Some ctx ->
              let fd_int = Int64.to_int (to_int64 (need 1)) in
@@ -19305,7 +19316,7 @@ and call_builtin it name args =
                 | Ok sess ->
                     let sh = !(it.fs_next) in
                     incr it.fs_next;
-                    Hashtbl.replace dtls_sessions sh sess;
+                    Hashtbl.replace it.dtls_sessions sh sess;
                     mem_store it (need 2) U64 (VInt (Int64.of_int sh));
                     VInt 0L))
       end
@@ -19314,7 +19325,7 @@ and call_builtin it name args =
       else begin
         mem_store it (need 3) U64 (VInt 0L);
         let h = Int64.to_int (to_int64 (need 0)) in
-        (match Hashtbl.find_opt dtls_sessions h with
+        (match Hashtbl.find_opt it.dtls_sessions h with
          | None -> VInt (-22L)
          | Some sess ->
              if to_int64 (need 1) = 0L then VInt (-22L)
@@ -19347,10 +19358,10 @@ and call_builtin it name args =
       let h = if h64 < 0L then -1 else Int64.to_int h64 in
       if h64 = 0L then VInt 0L
       else
-        (match Hashtbl.find_opt dtls_sessions h with
+        (match Hashtbl.find_opt it.dtls_sessions h with
          | None -> VInt (-22L)
          | Some sess ->
-             Hashtbl.remove dtls_sessions h;
+             Hashtbl.remove it.dtls_sessions h;
              VInt (Int64.of_int (Dtls.close sess)))
   | "sa_std_tls_server_ctx_create" | "sa_std_tls_server_ctx_create_memory" ->
       if to_int64 (need 4) = 0L then VInt (-22L)
@@ -19375,7 +19386,7 @@ and call_builtin it name args =
               | Ok ctx ->
                   let h = !(it.fs_next) in
                   incr it.fs_next;
-                  Hashtbl.replace tls_server_ctxs h ctx;
+                  Hashtbl.replace it.tls_server_ctxs h ctx;
                   mem_store it (need 4) U64 (VInt (Int64.of_int h));
                   VInt 0L)
            with _ -> VInt (-22L))
@@ -19385,7 +19396,7 @@ and call_builtin it name args =
       else begin
         mem_store it (need 2) U64 (VInt 0L);
         let h = Int64.to_int (to_int64 (need 0)) in
-        (match Hashtbl.find_opt tls_server_ctxs h with
+        (match Hashtbl.find_opt it.tls_server_ctxs h with
          | None -> VInt (-22L)
          | Some ctx ->
              let fd_int = Int64.to_int (to_int64 (need 1)) in
@@ -19405,7 +19416,7 @@ and call_builtin it name args =
                 | Ok sess ->
                     let sh = !(it.fs_next) in
                     incr it.fs_next;
-                    Hashtbl.replace tls_server_sessions sh (sess, fd);
+                    Hashtbl.replace it.tls_server_sessions sh (sess, fd);
                     mem_store it (need 2) U64 (VInt (Int64.of_int sh));
                     VInt 0L))
       end
@@ -19415,7 +19426,7 @@ and call_builtin it name args =
       else begin
         mem_store it (need 3) U64 (VInt 0L);
         let h = Int64.to_int (to_int64 (need 0)) in
-        (match Hashtbl.find_opt tls_conns h with
+        (match Hashtbl.find_opt it.tls_conns h with
          | None -> VInt (-22L)
          | Some conn ->
              if to_int64 (need 1) = 0L then VInt (-22L)
@@ -19459,7 +19470,7 @@ and call_builtin it name args =
       else begin
         mem_store it (need 3) U64 (VInt 0L);
         let h = Int64.to_int (to_int64 (need 0)) in
-        (match Hashtbl.find_opt tls_server_sessions h with
+        (match Hashtbl.find_opt it.tls_server_sessions h with
          | None -> VInt (-22L)
          | Some (sess, _fd) ->
              if to_int64 (need 1) = 0L then VInt (-22L)
@@ -19492,10 +19503,10 @@ and call_builtin it name args =
       let h = if h64 < 0L then -1 else Int64.to_int h64 in
       if h64 = 0L then VInt 0L
       else
-        (match Hashtbl.find_opt tls_conns h with
+        (match Hashtbl.find_opt it.tls_conns h with
          | None -> VInt (-22L)
          | Some conn ->
-             Hashtbl.remove tls_conns h;
+             Hashtbl.remove it.tls_conns h;
              (try
                 if not conn.t_dead then
                   tls_write_all conn.t_fd
@@ -19508,8 +19519,8 @@ and call_builtin it name args =
       let h64 = to_int64 (need 0) in
       let h = if h64 < 0L then -1 else Int64.to_int h64 in
       if h64 = 0L then VInt 0L
-      else if Hashtbl.mem tls_server_ctxs h then begin
-        Hashtbl.remove tls_server_ctxs h;
+      else if Hashtbl.mem it.tls_server_ctxs h then begin
+        Hashtbl.remove it.tls_server_ctxs h;
         VInt 0L
       end else VInt (-22L)
   | "sa_std_tls_server_close" ->
@@ -19517,10 +19528,10 @@ and call_builtin it name args =
       let h = if h64 < 0L then -1 else Int64.to_int h64 in
       if h64 = 0L then VInt 0L
       else
-        (match Hashtbl.find_opt tls_server_sessions h with
+        (match Hashtbl.find_opt it.tls_server_sessions h with
          | None -> VInt (-22L)
          | Some (sess, fd) ->
-             Hashtbl.remove tls_server_sessions h;
+             Hashtbl.remove it.tls_server_sessions h;
              ignore (Tls_server.close sess);
              (try Unix.close fd with _ -> ());
              VInt 0L)
@@ -19537,14 +19548,14 @@ and call_builtin it name args =
              | Some pem ->
                  if tls_pem_certs pem = [] then VInt (-5L)
                  else begin
-                   tls_global_ca_files := !tls_global_ca_files @ [ path ];
+                   it.tls_global_ca_files := !(it.tls_global_ca_files) @ [ path ];
                    VInt 0L
                  end
          with _ -> VInt (-22L))
   | "sa_std_tls_server_ctx_set_alpn" |
     "sa_std_tls_server_ctx_require_client_cert" ->
       let h = Int64.to_int (to_int64 (need 0)) in
-      (match Hashtbl.find_opt tls_server_ctxs h with
+      (match Hashtbl.find_opt it.tls_server_ctxs h with
        | None -> VInt (-22L)
        | Some ctx ->
            let len = Int64.to_int (to_int64 (need 2)) in
@@ -19580,7 +19591,7 @@ and call_builtin it name args =
               with _ -> VInt (-22L)))
   | "sa_std_tls_server_ctx_set_version_bounds" ->
       let h = Int64.to_int (to_int64 (need 0)) in
-      (match Hashtbl.find_opt tls_server_ctxs h with
+      (match Hashtbl.find_opt it.tls_server_ctxs h with
        | None -> VInt (-22L)
        | Some ctx ->
            let mn = Int64.to_int (to_int64 (need 1)) in
@@ -19597,7 +19608,7 @@ and call_builtin it name args =
       else begin
         mem_store it (need 1) U64 (VInt 0L);
         let h = Int64.to_int (to_int64 (need 0)) in
-        (match Hashtbl.find_opt tls_server_sessions h with
+        (match Hashtbl.find_opt it.tls_server_sessions h with
          | None -> VInt (-22L)
          | Some (sess, _fd) ->
              let text =
@@ -19618,7 +19629,7 @@ and call_builtin it name args =
       else begin
         mem_store it (need 1) U64 (VInt 0L);
         let h = Int64.to_int (to_int64 (need 0)) in
-        (match Hashtbl.find_opt tls_conns h with
+        (match Hashtbl.find_opt it.tls_conns h with
          | None -> VInt (-22L)
          | Some conn ->
              if name = "sa_std_tls_shaped_session_blob" then VInt (-1L)
@@ -19648,7 +19659,7 @@ and call_builtin it name args =
       else begin
         mem_store it (need 1) U32 (VInt 0L);
         let h = Int64.to_int (to_int64 (need 0)) in
-        (match Hashtbl.find_opt tls_server_sessions h with
+        (match Hashtbl.find_opt it.tls_server_sessions h with
          | None -> VInt (-22L)
          | Some (sess, _fd) ->
              mem_store it (need 1) U32
@@ -19660,7 +19671,7 @@ and call_builtin it name args =
       if to_int64 (need 3) = 0L then VInt (-22L)
       else begin
         let h = Int64.to_int (to_int64 (need 0)) in
-        (match Hashtbl.find_opt tls_conns h with
+        (match Hashtbl.find_opt it.tls_conns h with
          | None -> VInt (-22L)
          | Some conn ->
              if conn.t_hello = "" then VInt (-22L)
@@ -22838,7 +22849,7 @@ and call_builtin it name args =
       else begin
         let path = bytes_of_ptr it (need 0) plen in
         if Sys.file_exists path then begin
-          tls_global_ca_files := !tls_global_ca_files @ [ path ];
+          it.tls_global_ca_files := !(it.tls_global_ca_files) @ [ path ];
           VInt 0L
         end else VInt (-22L)
       end
@@ -33788,8 +33799,8 @@ and call_builtin it name args =
         else begin
           if ca_len > 0 then begin
             let ca_path = bytes_of_ptr it (need 1) ca_len in
-            if not (List.mem ca_path !tls_global_ca_files) then
-              tls_global_ca_files := !tls_global_ca_files @ [ ca_path ]
+            if not (List.mem ca_path !(it.tls_global_ca_files)) then
+              it.tls_global_ca_files := !(it.tls_global_ca_files) @ [ ca_path ]
           end;
           let h = !(it.next_handle) in
           incr it.next_handle;

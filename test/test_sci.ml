@@ -48776,7 +48776,7 @@ L_ENTRY:
     i = 0
     jmp L_MLOOP
 L_MLOOP:
-    c = ge i, n
+    c = sge i, n
     br c -> L_MOK, L_MBODY
 L_MBODY:
     !c
@@ -50686,7 +50686,7 @@ L_ENTRY:
     i = 0
     jmp L_MLOOP
 L_MLOOP:
-    c = ge i, n
+    c = sge i, n
     br c -> L_MOK, L_MBODY
 L_MBODY:
     !c
@@ -62088,6 +62088,9 @@ L_N:
     return 1
 |},
          0, "ok\n");
+        (* operand normalized to atomic width before min/max
+           (bear dual-route semantics): 4294967301 as i32/u32
+           is 5, so min(10, 5) = 5 *)
         ("atomic_narrow_minmax",
          prelude ^ {|@main() -> i32:
 L_E:
@@ -62113,9 +62116,9 @@ L_E:
     k1 = eq o1, -1
     k2 = eq v1, 5
     k3 = eq o2, 10
-    k4 = eq v2, 10
+    k4 = eq v2, 5
     k5 = eq o3, 10
-    k6 = eq v3, 10
+    k6 = eq v3, 5
     k7 = eq o4, -1
     k8 = eq v4, 5
     k9 = eq o5, 200
@@ -348954,8 +348957,8 @@ let test_stdlib_exits () =
        \    !en\n\
        \    t1 = call @sa_time_cpu_ns()\n\
        \    t2 = call @sa_time_cpu_ns()\n\
-       \    ge = ige t2, t1\n\
-       \    pos = ige t1, 0\n\
+       \    ge = sge t2, t1\n\
+       \    pos = sge t1, 0\n\
        \    both = and ge, pos\n\
        \    br both -> L_TY, L_TN\n\
        L_TY:\n\
