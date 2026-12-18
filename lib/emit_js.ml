@@ -745,6 +745,30 @@
      only for a non-null out slot, none touching
      [sa_std_last_error]; without python3 the creating
      calls fail),
+     the TLS client core ([sa_std_tls_client_supported],
+     the config family [config_new]/[config_free]/
+     [config_set_server_name]/[config_add_ca_file]/
+     [config_add_ca_memory]/
+     [config_set_insecure_no_verification]/
+     [config_set_verify_self_signed], [connect]/
+     [connect_config]/[start_tls], [read]/[write]/
+     [close], the global [add_ca_file],
+     [peer_cert_json], [status_json] and the
+     [buffer_data]/[buffer_len]/[buffer_free] trio):
+     handles from the shared 1000000 counter, negative
+     error codes (-22 invalid, -5 io, -100 verification,
+     -1 peer_cert_json on any nonzero handle), out slots
+     zeroed before validation with a null out reporting
+     -22, verify_self_signed conflicting with insecure
+     or any CA at connect time, IPv4-only dial,
+     read/write dead-flag semantics (dead transfers
+     succeed storing 0, close_notify EOF reads 0, a
+     bare FIN is -5), none touching [sa_std_last_error];
+     connections live in the python3 net supervisor
+     (ssl module, system trust plus config/global CA),
+     start_tls upgrading a supervisor socket through
+     its synthetic raw fd, without python3 connect
+     reporting -5 and close sending no close_notify),
      the http client/request construction core
      ([sa_http_client_new]/[sa_http_client_new_with_profile]/
      [sa_http_client_new_with_proxy]/
@@ -13950,7 +13974,7 @@ const __net_listeners = new Map();
 const __net_streams = new Map();
 const __net_udps = new Map();
 const __NET_HELPER = [
-  "import base64,errno,os,select,socket",
+  "import base64,errno,os,select,socket,ssl,tempfile",
   "def send(s):",
   "    data=(s+'\\n').encode()",
   "    while data:",
@@ -13984,13 +14008,63 @@ const __NET_HELPER = [
   "        return '4 %s 0'%b64(b'0.0.0.0')",
   "    fam=6 if len(sa)>2 else 4",
   "    return '%d %s %d'%(fam,b64(sa[0].encode()),sa[1])",
+  "def tls_ctx(mode,cafiles,capem):",
+  "    ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)",
+  "    if mode in (1,2):",
+  "        ctx.check_hostname=False",
+  "        ctx.verify_mode=ssl.CERT_NONE",
+  "    else:",
+  "        ctx.load_default_certs()",
+  "        for path in cafiles:",
+  "            try:",
+  "                ctx.load_verify_locations(cafile=path)",
+  "            except ssl.SSLError:",
+  "                pass",
+  "        if capem:",
+  "            try:",
+  "                ctx.load_verify_locations(cadata=capem.decode())",
+  "            except Exception:",
+  "                pass",
+  "    return ctx",
+  "def tls_verify_ss(ss,sni):",
+  "    der=ss.getpeercert(binary_form=True)",
+  "    if not der:",
+  "        return False",
+  "    pem=ssl.DER_cert_to_PEM_cert(der)",
+  "    fd,path=tempfile.mkstemp()",
+  "    try:",
+  "        os.write(fd,pem.encode()); os.close(fd)",
+  "        info=ssl._ssl._test_decode_cert(path)",
+  "    finally:",
+  "        try: os.unlink(path)",
+  "        except OSError: pass",
+  "    if info.get('subject')!=info.get('issuer'):",
+  "        return False",
+  "    names=[v for k,v in info.get('subjectAltName',())]",
+  "    if not names:",
+  "        names=[v for rdn in info.get('subject',()) for k,v in rdn if k=='commonName']",
+  "    return sni in names",
+  "def tls_wrap(sock,sni,mode,cafiles,capem):",
+  "    ctx=tls_ctx(mode,cafiles,capem)",
+  "    sock.settimeout(15)",
+  "    ss=ctx.wrap_socket(sock,server_hostname=sni if sni else None)",
+  "    if mode==2 and not tls_verify_ss(ss,sni):",
+  "        ss.close()",
+  "        raise ssl.SSLCertVerificationError('verify self-signed failed')",
+  "    return ss",
+  "def tls_args(parts,base):",
+  "    sni=unb64(parts[base]).decode()",
+  "    mode=int(parts[base+1])",
+  "    cafiles=unb64(parts[base+2]).decode().split(chr(10)) if parts[base+2]!='-' else []",
+  "    capem=unb64(parts[base+3])",
+  "    return sni,mode,cafiles,capem",
   "while True:",
   "    parts=readcmd()",
   "    if parts is None:",
   "        break",
   "    cmd=parts[0]",
   "    try:",
-  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown','poll') and int(parts[1]) not in socks:",
+  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown','poll','tlsstart','tlsread','tlswrite') and int(parts[1]) not in socks:",
   "            raise OSError(9,'bad id')",
   "        if cmd=='listen' or cmd=='connect':",
   "            fam=socket.AF_INET6 if parts[1]=='6' else socket.AF_INET",
@@ -14133,6 +14207,45 @@ const __NET_HELPER = [
   "        elif cmd=='xshutdown':",
   "            socks[int(parts[1])].shutdown(int(parts[2]))",
   "            send('ok')",
+  "        elif cmd=='tlsconnect':",
+  "            host=unb64(parts[1]).decode(); port=int(parts[2])",
+  "            sni,mode,cafiles,capem=tls_args(parts,3)",
+  "            sock=socket.socket(socket.AF_INET,socket.SOCK_STREAM)",
+  "            try:",
+  "                sock.settimeout(15)",
+  "                sock.connect((socket.gethostbyname(host),port))",
+  "                ss=tls_wrap(sock,sni,mode,cafiles,capem)",
+  "                send('ok %d'%alloc(ss))",
+  "            except ssl.SSLCertVerificationError:",
+  "                sock.close(); send('tlserr -100')",
+  "            except BaseException:",
+  "                sock.close(); send('tlserr -5')",
+  "        elif cmd=='tlsstart':",
+  "            sid=int(parts[1])",
+  "            sni,mode,cafiles,capem=tls_args(parts,2)",
+  "            sock=socks[sid]",
+  "            try:",
+  "                socks[sid]=tls_wrap(sock,sni,mode,cafiles,capem)",
+  "                send('ok')",
+  "            except ssl.SSLCertVerificationError:",
+  "                socks.pop(sid,None); sock.close(); send('tlserr -100')",
+  "            except BaseException:",
+  "                socks.pop(sid,None); sock.close(); send('tlserr -5')",
+  "        elif cmd=='tlsread':",
+  "            try:",
+  "                data=socks[int(parts[1])].recv(int(parts[2]))",
+  "                send('ok %d %s'%(len(data),b64(data)) if data else 'eof')",
+  "            except ssl.SSLZeroReturnError:",
+  "                send('eof')",
+  "            except BaseException:",
+  "                send('tlserr -5')",
+  "        elif cmd=='tlswrite':",
+  "            try:",
+  "                data=unb64(parts[2])",
+  "                socks[int(parts[1])].sendall(data)",
+  "                send('ok %d'%len(data))",
+  "            except BaseException:",
+  "                send('tlserr -5')",
   "        elif cmd=='poll':",
   "            interests=int(parts[2])",
   "            rlist,wlist,_x=select.select([socks[int(parts[1])]] if interests&1 else [],[socks[int(parts[1])]] if interests&2 else [],[],int(parts[3])/1000.0)",
@@ -14821,6 +14934,352 @@ function __legacy_udp_recv_from(sh, buf, cap, outAddr, peek) {
 }
 function __legacy_udp_member(sh) {
   return __net_udps.has(Math.trunc(sh)) ? 0 : 2;
+}
+/* TLS client core (sa_std_tls_client_supported,
+   config_new/free/set_server_name/add_ca_file/
+   add_ca_memory/set_insecure_no_verification/
+   set_verify_self_signed, connect/connect_config/
+   start_tls, read/write/close, add_ca_file,
+   peer_cert_json, status_json, buffer_data/len/free),
+   mirroring the interpreter: handles from the shared
+   1000000 counter, negative error codes (-22 invalid,
+   -5 io, -100 verification, -1 peer_cert_json on any
+   nonzero handle), out slots zeroed before validation
+   with a null out reporting -22 rather than throwing,
+   config setters unknown-handle -22 (config_free
+   always 0), add_ca_file on a config only requiring
+   an absolute path while the global form reads the
+   file and requires a certificate block, add_ca_memory
+   validating PEM block structure, verify_self_signed
+   conflicting with insecure or any CA at connect time
+   (-22), dial resolving IPv4 only (gethostbyname,
+   first address) with port 1..65535, server name
+   defaulting to the host, read/write checking the
+   handle then a null buffer then the dead flag (dead
+   reads/writes succeed storing 0, a close_notify EOF
+   reads 0 and a bare FIN is -5, both marking dead),
+   close of 0 succeeding and unknown -22, none of the
+   family touching sa_std_last_error.  Connections live
+   in the python3 net supervisor (ssl module, system
+   trust store plus config/global CA files and PEM,
+   15s timeouts); start_tls upgrades a supervisor
+   socket reached through its synthetic raw fd (the
+   interpreter takes a real fd there).  Without
+   python3 connect/start_tls report -5 where the
+   interpreter would succeed, and close does not send
+   a close_notify. */
+const __tls_cfgs = new Map();
+const __tls_conns = new Map();
+const __tls_probe = new Map();
+let __tls_global_ca = [];
+function __tls_pem_validate(pem) {
+  const text = __latin1(pem);
+  const begin = "-----BEGIN CERTIFICATE-----";
+  const end = "-----END CERTIFICATE-----";
+  const b64val = function (c) {
+    const k = c.charCodeAt(0);
+    if (k >= 65 && k <= 90) return k - 65;
+    if (k >= 97 && k <= 122) return k - 71;
+    if (k >= 48 && k <= 57) return k + 4;
+    if (c === "+") return 62;
+    if (c === "/") return 63;
+    return -1;
+  };
+  const validateBlock = function (body) {
+    const clean = body.replace(/[ \t\r\n]/g, "");
+    const cn = clean.length;
+    if (cn === 0) return false;
+    let pad = 0;
+    for (let i = 0; i < cn; i++) {
+      const c = clean[i];
+      if (c === "=") pad++;
+      else if (pad > 0 || b64val(c) < 0) return false;
+    }
+    if (pad > 2 || cn % 4 === 1) return false;
+    const meaningful = cn - pad;
+    const groups = Math.floor(meaningful / 4);
+    const rem = meaningful % 4;
+    const deg = rem === 0 ? groups * 3
+      : rem === 2 ? groups * 3 + 1
+      : rem === 3 ? groups * 3 + 2 : -1;
+    if (deg <= 0) return false;
+    const byteAt = function (idx) {
+      const vAt = function (k) { return k >= cn ? 0 : b64val(clean[k]); };
+      return (vAt(idx * 4) << 18) | (vAt(idx * 4 + 1) << 12)
+        | (vAt(idx * 4 + 2) << 6) | vAt(idx * 4 + 3);
+    };
+    const getByte = function (i) {
+      return (byteAt(Math.floor(i / 3)) >> (16 - 8 * (i % 3))) & 255;
+    };
+    if (getByte(0) !== 0x30) return false;
+    const lb = getByte(1);
+    if (lb < 128) return deg === 2 + lb;
+    const nb = lb & 127;
+    if (nb < 1 || nb > 4 || deg < 2 + nb) return false;
+    let v = 0;
+    for (let i = 0; i < nb; i++) v = (v << 8) | getByte(2 + i);
+    return deg === 2 + nb + v;
+  };
+  let start = 0;
+  let count = 0;
+  while (true) {
+    const b = text.indexOf(begin, start);
+    if (b < 0) return count > 0;
+    const contentStart = b + begin.length;
+    const e = text.indexOf(end, contentStart);
+    if (e < 0) return false;
+    if (!validateBlock(text.slice(contentStart, e))) return false;
+    count++;
+    start = e + end.length;
+  }
+}
+function __tls_supported(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u32", 1);
+  return 0;
+}
+function __tls_config_new(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const h = __fs_next++;
+  __tls_cfgs.set(h, { name: null, caFiles: [], caPem: [],
+                      insecure: false, verifySs: false });
+  __store(out, "u64", h);
+  return 0;
+}
+function __tls_config_free(h) {
+  h = Math.trunc(h);
+  if (h !== 0) __tls_cfgs.delete(h);
+  return 0;
+}
+function __tls_cfg_text(h, ptr, len, apply) {
+  const cfg = __tls_cfgs.get(Math.trunc(h));
+  if (!cfg) return -22;
+  ptr = Math.trunc(ptr);
+  len = Math.trunc(len);
+  return apply(cfg, ptr, len);
+}
+function __tls_config_set_server_name(h, ptr, len) {
+  return __tls_cfg_text(h, ptr, len, function (cfg, ptr, len) {
+    if (len === 0) { cfg.name = null; return 0; }
+    if (ptr === 0 || len < 0) return -22;
+    try { cfg.name = __latin1(__bytes(ptr, len)); }
+    catch (e) { return -22; }
+    return 0;
+  });
+}
+function __tls_config_add_ca_file(h, ptr, len) {
+  return __tls_cfg_text(h, ptr, len, function (cfg, ptr, len) {
+    if (len === 0 || ptr === 0 || len < 0) return -22;
+    let path;
+    try { path = __latin1(__bytes(ptr, len)); }
+    catch (e) { return -22; }
+    if (path.length === 0 || path[0] !== "/") return -22;
+    cfg.caFiles.push(path);
+    return 0;
+  });
+}
+function __tls_config_add_ca_memory(h, ptr, len) {
+  return __tls_cfg_text(h, ptr, len, function (cfg, ptr, len) {
+    if (len === 0 || ptr === 0 || len < 0) return -22;
+    let pem;
+    try { pem = __bytes(ptr, len); }
+    catch (e) { return -22; }
+    if (!__tls_pem_validate(pem)) return -22;
+    cfg.caPem.push(__latin1(pem));
+    return 0;
+  });
+}
+function __tls_config_set_flag(h, v, key) {
+  const cfg = __tls_cfgs.get(Math.trunc(h));
+  if (!cfg) return -22;
+  cfg[key] = Math.trunc(v) !== 0;
+  return 0;
+}
+function __tls_effective(host, cfgH) {
+  let cfg = null;
+  if (cfgH !== 0) {
+    cfg = __tls_cfgs.get(cfgH);
+    if (!cfg) return null;
+  }
+  const insecure = cfg ? cfg.insecure : false;
+  const verifySs = cfg ? cfg.verifySs : false;
+  const caFiles = cfg ? cfg.caFiles : [];
+  const caPem = cfg ? cfg.caPem : [];
+  if (verifySs && (insecure || caFiles.length > 0 || caPem.length > 0))
+    return null;
+  const mode = insecure ? 1 : verifySs ? 2 : 0;
+  return {
+    sni: cfg && cfg.name !== null ? cfg.name : host,
+    mode: mode,
+    caFiles: mode === 0 ? __tls_global_ca.concat(caFiles) : [],
+    caPem: mode === 0 ? caPem.join("\n") : ""
+  };
+}
+function __tls_wire_args(eff) {
+  return __pty_b64(__encoder.encode(eff.sni)) + " " + eff.mode + " "
+    + (eff.caFiles.length > 0
+        ? __pty_b64(__encoder.encode(eff.caFiles.join("\n"))) : "-")
+    + " " + (eff.caPem !== ""
+        ? __pty_b64(__encoder.encode(eff.caPem)) : "-");
+}
+function __tls_connect(hostPtr, hostLen, port, cfgH, out, startFd) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  hostPtr = Math.trunc(hostPtr);
+  hostLen = Math.trunc(hostLen);
+  if (hostLen <= 0 || hostPtr === 0) return -22;
+  let host;
+  try { host = __latin1(__bytes(hostPtr, hostLen)); }
+  catch (e) { return -5; }
+  cfgH = Math.trunc(cfgH);
+  const eff = __tls_effective(host, cfgH);
+  if (!eff) return -22;
+  let resp;
+  let startId = -1;
+  if (startFd !== null) {
+    startFd = Math.trunc(startFd);
+    if (startFd < 0) return -22;
+    const id = __net_synth.get(startFd);
+    if (id === undefined) return -22;
+    startId = id;
+    resp = __net_cmd("tlsstart " + id + " " + __tls_wire_args(eff));
+    if (!resp || resp !== "ok") {
+      __net_synth.delete(startFd);
+      __net_synth_by_id.delete(id);
+      if (resp && resp.startsWith("tlserr "))
+        return parseInt(resp.split(" ")[1], 10);
+      return -5;
+    }
+  } else {
+    port = Math.trunc(port);
+    if (port <= 0 || port > 65535) return -22;
+    resp = __net_cmd("tlsconnect "
+      + __pty_b64(__encoder.encode(host)) + " " + port + " "
+      + __tls_wire_args(eff));
+    if (!resp || !resp.startsWith("ok ")) {
+      if (resp && resp.startsWith("tlserr "))
+        return parseInt(resp.split(" ")[1], 10);
+      return -5;
+    }
+    startId = parseInt(resp.split(" ")[1], 10);
+  }
+  const h = __fs_next++;
+  __tls_conns.set(h, { id: startId, dead: false });
+  __store(out, "u64", h);
+  return 0;
+}
+function __tls_read(h, buf, cap, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const conn = __tls_conns.get(Math.trunc(h));
+  if (!conn) return -22;
+  buf = Math.trunc(buf);
+  if (buf === 0) return -22;
+  if (conn.dead) return 0;
+  cap = Math.trunc(cap);
+  if (cap < 0) return -22;
+  if (cap === 0) return 0;
+  const resp = __net_cmd("tlsread " + conn.id + " " + cap);
+  if (resp === "eof") { conn.dead = true; return 0; }
+  if (!resp || !resp.startsWith("ok ")) {
+    conn.dead = true;
+    if (resp && resp.startsWith("tlserr "))
+      return parseInt(resp.split(" ")[1], 10);
+    return -5;
+  }
+  const parts = resp.split(" ");
+  const data = Buffer.from(parts[2] || "", "base64");
+  try { __mem.set(data, buf); }
+  catch (e) { conn.dead = true; return -5; }
+  __store(out, "u64", data.length);
+  return 0;
+}
+function __tls_write(h, buf, len, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const conn = __tls_conns.get(Math.trunc(h));
+  if (!conn) return -22;
+  buf = Math.trunc(buf);
+  if (buf === 0) return -22;
+  if (conn.dead) return 0;
+  len = Math.trunc(len);
+  if (len < 0) return -22;
+  let data;
+  try { data = len === 0 ? new Uint8Array(0) : __bytes(buf, len); }
+  catch (e) { conn.dead = true; return -5; }
+  const resp = __net_cmd("tlswrite " + conn.id + " " + __pty_b64(data));
+  if (!resp || !resp.startsWith("ok ")) {
+    conn.dead = true;
+    if (resp && resp.startsWith("tlserr "))
+      return parseInt(resp.split(" ")[1], 10);
+    return -5;
+  }
+  __store(out, "u64", parseInt(resp.split(" ")[1], 10));
+  return 0;
+}
+function __tls_close(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 0;
+  const conn = __tls_conns.get(h);
+  if (!conn) return -22;
+  __tls_conns.delete(h);
+  __net_cmd("close " + conn.id);
+  return 0;
+}
+function __tls_add_ca_file(ptr, len) {
+  ptr = Math.trunc(ptr);
+  len = Math.trunc(len);
+  if (ptr === 0 || len <= 0) return -22;
+  let path;
+  try { path = __latin1(__bytes(ptr, len)); }
+  catch (e) { return -22; }
+  if (path.length === 0 || path[0] !== "/") return -22;
+  const fs = __node_fs();
+  if (!fs) return -5;
+  let pem;
+  try { pem = fs.readFileSync(path); }
+  catch (e) { return -5; }
+  if (!__tls_pem_validate(new Uint8Array(pem))) return -5;
+  __tls_global_ca.push(path);
+  return 0;
+}
+function __tls_peer_cert_json(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  return Math.trunc(h) === 0 ? -22 : -1;
+}
+function __tls_status_json(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const h = __fs_next++;
+  __tls_probe.set(h,
+    "{\"module\":\"tls_client\",\"backend\":\"std.crypto.tls\","
+    + "\"supported\":true,\"protocolMachine\":true}");
+  __store(out, "u64", h);
+  return 0;
+}
+function __tls_buffer_data(h) {
+  const text = __tls_probe.get(Math.trunc(h));
+  return text === undefined ? 0 : __intern(__encoder.encode(text));
+}
+function __tls_buffer_len(h) {
+  const text = __tls_probe.get(Math.trunc(h));
+  return text === undefined ? 0 : text.length;
+}
+function __tls_buffer_free(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 0;
+  if (!__tls_probe.has(h)) return -22;
+  __tls_probe.delete(h);
+  return 0;
 }
 /* Net tcp step3: the rest of sa_std_net_tcp_* (connect
    timeout forms, peek, vectored read/write, send_file,
@@ -21009,6 +21468,69 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__legacy_close_pair(__net_udps, %s)[0]"
                 (arg 0))
+       | "sa_std_tls_client_supported" ->
+           assign (Printf.sprintf "__tls_supported(%s)" (arg 0))
+       | "sa_std_tls_client_config_new" ->
+           assign (Printf.sprintf "__tls_config_new(%s)" (arg 0))
+       | "sa_std_tls_client_config_free" ->
+           assign (Printf.sprintf "__tls_config_free(%s)" (arg 0))
+       | "sa_std_tls_client_config_set_server_name" ->
+           assign
+             (Printf.sprintf "__tls_config_set_server_name(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_tls_client_config_add_ca_file" ->
+           assign
+             (Printf.sprintf "__tls_config_add_ca_file(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_tls_client_config_add_ca_memory" ->
+           assign
+             (Printf.sprintf "__tls_config_add_ca_memory(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_tls_client_config_set_insecure_no_verification" ->
+           assign
+             (Printf.sprintf "__tls_config_set_flag(%s, %s, \"insecure\")"
+                (arg 0) (arg 1))
+       | "sa_std_tls_client_config_set_verify_self_signed" ->
+           assign
+             (Printf.sprintf "__tls_config_set_flag(%s, %s, \"verifySs\")"
+                (arg 0) (arg 1))
+       | "sa_std_tls_client_connect" ->
+           assign
+             (Printf.sprintf "__tls_connect(%s, %s, %s, 0, %s, null)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_tls_client_connect_config" ->
+           assign
+             (Printf.sprintf "__tls_connect(%s, %s, %s, %s, %s, null)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_tls_client_start_tls" ->
+           assign
+             (Printf.sprintf "__tls_connect(%s, %s, 0, %s, %s, %s)"
+                (arg 1) (arg 2) (arg 3) (arg 4) (arg 0))
+       | "sa_std_tls_client_read" ->
+           assign
+             (Printf.sprintf "__tls_read(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_tls_client_write" ->
+           assign
+             (Printf.sprintf "__tls_write(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_tls_client_close" ->
+           assign (Printf.sprintf "__tls_close(%s)" (arg 0))
+       | "sa_std_tls_client_add_ca_file" ->
+           assign
+             (Printf.sprintf "__tls_add_ca_file(%s, %s)" (arg 0) (arg 1))
+       | "sa_std_tls_client_peer_cert_json" ->
+           assign
+             (Printf.sprintf "__tls_peer_cert_json(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_tls_client_status_json" ->
+           assign (Printf.sprintf "__tls_status_json(%s)" (arg 0))
+       | "sa_std_tls_client_buffer_data" ->
+           assign (Printf.sprintf "__tls_buffer_data(%s)" (arg 0))
+       | "sa_std_tls_client_buffer_len" ->
+           assign (Printf.sprintf "__tls_buffer_len(%s)" (arg 0))
+       | "sa_std_tls_client_buffer_free" ->
+           assign (Printf.sprintf "__tls_buffer_free(%s)" (arg 0))
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"
