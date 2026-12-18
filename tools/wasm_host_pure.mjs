@@ -8018,6 +8018,100 @@ export function makePureEnv(H) {
         return BigInt(c);
       } catch { return BigInt(cnt); }
     },
+    // unit 87c: url parse port of interp: first "://"
+    // splits scheme (nonempty), path from first '/' in
+    // the rest (default "/"), first '@' strips userinfo,
+    // bracket host with junk-after-']' ignored unless
+    // ':' port span, else last ':' port; port parse
+    // optional '+', underscores ignored, overflow
+    // invalid; default 443 https/wss else 80. copy_out
+    // scheme/host/path in order: len zeroed first, out
+    // present + cap >= 0 + too long -> 9 (len stays 0,
+    // later outs untouched), null out skips copy but
+    // still stores len; port u32 last. Bad url/host/
+    // port -> 1, faults -> 1.
+    sa_std_url_parse: (urlPtr, urlLen, sOut, sCap, sLen,
+                       hOut, hCap, hLen, pOut, pCap, pLen,
+                       portOut) => {
+      try {
+        const url = suBytes(urlPtr, urlLen).toString("latin1");
+        let spi = -1;
+        {
+          let i = 0;
+          while (i + 2 < url.length &&
+                 !(url[i] === ":" && url[i + 1] === "/" &&
+                   url[i + 2] === "/")) i++;
+          if (i < url.length && url[i] === ":" &&
+              i + 2 < url.length) spi = i;
+        }
+        if (!(spi > 0 && spi + 3 <= url.length)) return 1n;
+        const scheme = url.slice(0, spi);
+        const rest0 = url.slice(spi + 3);
+        const sl = rest0.indexOf("/");
+        const path = sl >= 0 ? rest0.slice(sl) : "/";
+        const rest1 = sl >= 0 ? rest0.slice(0, sl) : rest0;
+        const at = rest1.indexOf("@");
+        const rest2 = at >= 0 ? rest1.slice(at + 1) : rest1;
+        const dflt = scheme === "https" || scheme === "wss"
+          ? 443 : 80;
+        const parsePort = (s) => {
+          let i = s.length > 0 && s[0] === "+" ? 1 : 0;
+          let v = 0, digits = 0;
+          for (; i < s.length; i++) {
+            const ch = s[i];
+            if (ch === "_") continue;
+            if (ch < "0" || ch > "9") return null;
+            digits++;
+            v = v * 10 + (ch.charCodeAt(0) - 48);
+            if (v > 65535) return null;
+          }
+          return digits > 0 ? v : null;
+        };
+        let host, port, valid;
+        if (rest2.length > 0 && rest2[0] === "[") {
+          const ci = rest2.indexOf("]");
+          if (ci < 0) { host = ""; port = dflt; valid = false; }
+          else {
+            host = rest2.slice(1, ci);
+            const after = rest2.slice(ci + 1);
+            if (after === "") { port = dflt; valid = true; }
+            else if (after[0] === ":") {
+              const p = parsePort(after.slice(1));
+              if (p === null) { port = dflt; valid = false; }
+              else { port = p; valid = true; }
+            } else { port = dflt; valid = true; }
+          }
+        } else {
+          const ci = rest2.lastIndexOf(":");
+          if (ci >= 0) {
+            const p = parsePort(rest2.slice(ci + 1));
+            host = rest2.slice(0, ci);
+            if (p === null) { port = dflt; valid = false; }
+            else { port = p; valid = true; }
+          } else { host = rest2; port = dflt; valid = true; }
+        }
+        if (!valid || host === "") return 1n;
+        const copyOut = (src, out, cap, lenPtr) => {
+          const lenPresent = lenPtr !== undefined &&
+            BigInt(lenPtr) !== 0n;
+          if (lenPresent) storeU64(lenPtr, 0n);
+          if (out !== undefined && BigInt(out) !== 0n) {
+            const c = BigInt(cap);
+            if (c >= 0n && BigInt(src.length) > c) return false;
+            if (src.length > 0)
+              writeMem(out, Buffer.from(src, "latin1"));
+          }
+          if (lenPresent) storeU64(lenPtr, BigInt(src.length));
+          return true;
+        };
+        if (!copyOut(scheme, sOut, sCap, sLen)) return 9n;
+        if (!copyOut(host, hOut, hCap, hLen)) return 9n;
+        if (!copyOut(path, pOut, pCap, pLen)) return 9n;
+        if (portOut !== undefined && BigInt(portOut) !== 0n)
+          storeU32(portOut, port);
+        return 0n;
+      } catch { return 1n; }
+    },
   });
   return env;
 }

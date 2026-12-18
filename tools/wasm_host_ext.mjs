@@ -1607,6 +1607,24 @@ export function makeExtEnv(H) {
             return 0n;
           } catch { return 6n; }
         },
+        // unit 87c: std read mirror: out u64 zeroed first
+        // (null out crashes like interp mem_store), absent
+        // handle -> 2, cap <= 0 reads nothing -> 0, read
+        // errors fs_err_code; null buf reads and drops
+        // the data (interp mem_copy_in null is a no-op),
+        // status 0 with out = n, position advanced.
+        sa_std_read(h, buf, cap, outN) {
+          if (outN === 0n) throw new Error("store to non-pointer");
+          storeU64(outN, 0n);
+          const f = getFile(h); if (!f) return 2n;
+          try {
+            const c = Number(BigInt.asIntN(63, BigInt(cap)));
+            const n = readInto(f, buf === 0n && c > 0
+              ? hostMalloc(c) : buf, c);
+            storeU64(outN, BigInt(n));
+            return 0n;
+          } catch (e) { return errCode(e); }
+        },
         sa_std_fs_file_read_at(h, buf, cap, offset, outN) {
           const f = getFile(h); if (!f) return 2n;
           try {

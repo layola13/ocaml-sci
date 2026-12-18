@@ -1,0 +1,262 @@
+// std url parse (unit 87c): scheme/host/path/port
+// copy_out order, userinfo/bracket/port quirks
+// mirror interp; truncation 9, invalid 1.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_url_parse(url: ptr, ulen: i64, sout: ptr, scap: i64, slen: ptr, hout: ptr, hcap: i64, hlen: ptr, pout: ptr, pcap: i64, plen: ptr, port: ptr) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const U0 = utf8:"https://user@example.com:8443/a/b"
+@const U1 = utf8:"http://example.com"
+@const U2 = utf8:"wss://[::1]:9000/ws"
+@const U3 = utf8:"http://[::1]junk/p"
+@const U4 = utf8:"http://h:8_0/"
+@const U5 = utf8:"http://h:+443/"
+@const U6 = utf8:"http://h:99999/"
+@const U7 = utf8:"http://h:/"
+@const U8 = utf8:"://h/"
+@const U9 = utf8:"example.com/path"
+@const U10 = utf8:"http:///p"
+@const U11 = utf8:"ftp://h"
+@const U12 = utf8:"http://a@b@c/"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    nullp = 0 as ptr
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U0, 33, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    v = load hl+0 as u64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    v = load pl+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    v = load po+0 as u32
+    c = call @chk(v, 8443)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U1, 18, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    v = load hl+0 as u64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    v = load pl+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    v = load po+0 as u32
+    c = call @chk(v, 80)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U2, 19, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    v = load hl+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    v = load pl+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    v = load po+0 as u32
+    c = call @chk(v, 9000)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U3, 18, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    v = load hl+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    v = load pl+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    v = load po+0 as u32
+    c = call @chk(v, 80)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U4, 13, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    v = load hl+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    v = load pl+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    v = load po+0 as u32
+    c = call @chk(v, 80)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U5, 14, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    v = load hl+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    v = load pl+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    v = load po+0 as u32
+    c = call @chk(v, 443)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U6, 15, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U7, 10, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U8, 5, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U9, 16, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U10, 9, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U11, 7, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    v = load hl+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    v = load pl+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    v = load po+0 as u32
+    c = call @chk(v, 80)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U12, 13, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    v = load hl+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    v = load pl+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    v = load po+0 as u32
+    c = call @chk(v, 80)
+    cnt = add cnt, c
+    store sl+0, 777 as u64
+    r = call @sa_std_url_parse(&U1, 18, sb, 2, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_std_url_parse(&U1, 18, sb, 64, sl, hb, 2, hl, pb, 64, pl, po)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    v = load sl+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    v = load hl+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_std_url_parse(&U1, 18, nullp, 0, sl, nullp, 0, hl, nullp, 0, pl, po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load hl+0 as u64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    v = load po+0 as u32
+    c = call @chk(v, 80)
+    cnt = add cnt, c
+    r = call @sa_std_url_parse(nullp, 3, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_std_url_parse(&U1, 0, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_std_url_parse(&U0, 33, sb, 64, sl, hb, 64, hl, pb, 64, pl, po)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    b = load sb+0 as u8
+    c = call @chk(b, 104)
+    cnt = add cnt, c
+    b = load hb+0 as u8
+    c = call @chk(b, 101)
+    cnt = add cnt, c
+    b = load pb+0 as u8
+    c = call @chk(b, 47)
+    cnt = add cnt, c
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    done = eq cnt, 64
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
