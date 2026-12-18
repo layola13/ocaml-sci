@@ -51956,6 +51956,176 @@ L_E:
     !h
     return 0
 |}) 229 "";
+  (* data-arm over-read next cut: uncapped entry funnels
+     (DER/AES/Ed/ECDSA/RSA/url/net-address/ws/crypto_rest
+     hkdf/timing/pem/random/js test_debug/vectored iov/
+     chan_select) cap huge lengths (2^40) at the interpreter
+     1 GiB bound with each arm's catch sentinel, verified
+     against the interpreter (main.exe run) before encoding:
+     der/aes-alen/ed/ecdsa/rsa-slen/url/ws-unmask/hkdf/
+     timing/pem 1, ipv4 parse 0, ws_frame 9, random 6,
+     test_debug 0, writev_pairs base_len 6, chan_select
+     count timeout code 1073741824 (interpreter zero-grows
+     entries and loops; C caps count, registered).  Panic
+     arms (bcrypt/unicode/parse_iso/hash_update/btoa/atob/
+     ee/io_write, interp panic 101) pinned by
+     core_data_huge_panic2. *)
+  run_case "core_data_huge_len2" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const S = utf8:"abc"
+@const URL = utf8:"http://example.com/p"
+@const IP = utf8:"1.2.3.4"
+@const FRAME = hex:\x81\x02hi
+@extern sa_ecdsa_p256_public_key_from_spki(&der: ptr, der_len: u64, &out_xy: ptr) -> i32
+@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ed25519_sign(seed: ptr, msg: ptr, msg_len: u64, out_sig: ptr) -> i32
+@extern sa_ecdsa_p256_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32
+@extern sa_rsa_pkcs1_verify(&key: ptr, key_len: u64, hash_alg: u32, &digest: ptr, digest_len: u64, &sig: ptr, sig_len: u64, &out_valid: ptr) -> i32
+@extern sa_std_url_parse(&url: ptr, ulen: u64, &scheme: ptr, scheme_cap: u64, &scheme_len: ptr, &host: ptr, host_cap: u64, &host_len: ptr, &path: ptr, path_cap: u64, &path_len: ptr, &port: ptr) -> i32
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, dlen: u64, &fin: ptr, &opcode: ptr, &masked: ptr, &pstart: ptr, &plen: ptr, &consumed: ptr, &mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, plen: u64, &mask: ptr) -> i32
+@extern sa_hkdf_sha256(&salt: ptr, salt_len: u64, &ikm: ptr, ikm_len: u64, &info: ptr, info_len: u64, &out: ptr, out_len: u64) -> i32
+@extern sa_crypto_timing_safe_equal(&a: ptr, alen: u64, &b: ptr, blen: u64, &out: ptr) -> i32
+@extern sa_pem_decode(&pem: ptr, pem_len: u64, &label: ptr, label_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_crypto_random_bytes(&out: ptr, len: u64) -> i32
+@extern sa_test_debug_i64(&name: ptr, name_len: u64, v: i64) -> i64
+@extern sa_io_writev_pairs(h: u64, base: ptr, base_len: u64, pairs: ptr, count: u64) -> i32
+@extern sa_chan_select(cases: ptr, ops: ptr, slots: ptr, count: i64, has_default: i64, timeout_ns: i64, &out_index: ptr, &out_closed: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 512
+    olen = alloc 8
+    algo = alloc 8
+    huge = 1099511627776
+    r = call @sa_ecdsa_p256_public_key_from_spki(&S, huge, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_aes_gcm_encrypt(&slot, 16, &slot, &S, huge, &S, 3, &slot, 64, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_ed25519_sign(&slot, &S, huge, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_ecdsa_p256_verify(&slot, &S, huge, &slot, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_rsa_pkcs1_verify(&S, 3, 0, &slot, 32, &slot, huge, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_url_parse(&URL, huge, &slot, 64, &olen, &slot, 64, &olen, &slot, 64, &olen, &algo)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_ipv4_parse_ascii(&IP, huge, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_ws_frame_parse(&FRAME, huge, &slot, &slot, &slot, &olen, &olen, &olen, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_ws_unmask(&slot, huge, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_hkdf_sha256(&S, 3, &S, huge, &S, 3, &slot, 32)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_crypto_timing_safe_equal(&S, huge, &S, huge, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_pem_decode(&S, huge, &S, 3, &slot, 512, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_crypto_random_bytes(&slot, huge)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_test_debug_i64(&S, huge, 42)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_io_writev_pairs(2, &S, huge, &slot, 1)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_chan_select(&slot, &slot, &slot, huge, 1, 0, &olen, &algo)
+    c = call @chk(r, 1073741824)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_net_ipv4_parse_ascii(&IP, 7, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_ws_unmask(&slot, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !huge
+    !slot
+    !olen
+    !algo
+    ok = eq cnt, 18
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_data_huge_panic2" (prelude ^ {|@const S = utf8:"abc"
+@extern sa_bcrypt_hash(pw: ptr, pw_len: u64, cost: u32, out: ptr, cap: u64, out_len: ptr) -> i32
+@main() -> i32:
+L_E:
+    slot = alloc 128
+    olen = alloc 8
+    r = call @sa_bcrypt_hash(&S, 1099511627776, 4, &slot, 128, &olen)
+    !r
+    !slot
+    !olen
+    return 0
+|}) 229 "";
   (* F-class whole-family inventory pins (2026-12-18): interpreter
      values hand-verified via sa run (cookie parse "a=b" -> handle
      100000 next_handle; sha256 "abc" -> r=0 digest ba7816bf...;
