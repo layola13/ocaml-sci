@@ -1002,12 +1002,15 @@ export function makeExtEnv(H) {
           const f = getFile(h);
           if (!f) return 2n;
           fsFiles.delete(Number(h));
+          // unit 60b: std_fd dup aliases share the entry
+          f.refs = (f.refs ?? 1) - 1;
+          if (f.refs > 0) return 0n;
           if (f.proc) {
             if (f.proc.which === "in")
               procRpc({ op: "proc_stdin_close", id: f.proc.wid });
             return 0n;
           }
-          try { FS().closeSync(f.fd); } catch {}
+          if (!f.bare) try { FS().closeSync(f.fd); } catch {}
           return 0n;
         },
         sa_fs_file_read(h, buf, cap) {

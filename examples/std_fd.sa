@@ -1,0 +1,239 @@
+// std_fd family (unit 60b): dup/as_raw/into_raw/from_raw/
+// dup_raw/close_raw/is_terminal over a real file handle.
+// Raw numbers differ per backend (interp OS fd, wasm handle),
+// so checks assert status/out-shape/roundtrip only.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_fs_open_write(&path: ptr, len: u64, trunc: u64, &out: ptr) -> u64
+@extern sa_std_fs_file_write(h: u64, &data: ptr, len: u64, &out: ptr) -> u64
+@extern sa_std_fs_file_seek(h: u64, whence: u64, offset: i64, &out: ptr) -> u64
+@extern sa_std_fs_file_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> u64
+@extern sa_std_fs_remove(&path: ptr, len: u64) -> u64
+@extern sa_fs_file_close(h: u64) -> u64
+@extern sa_std_fd_dup(h: u64, &out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, &out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, &out: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i32, &out: ptr) -> i32
+@extern sa_std_fd_dup_raw(fd: i32, &out: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i32) -> i32
+@extern sa_std_fd_is_terminal(h: u64, &out: ptr) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PATH = utf8:"/tmp/wasm_std_fd_probe.txt"
+@const DATA = utf8:"hello-fd"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    slot = alloc 8
+    buf = alloc 16
+    st = call @sa_std_fs_open_write(&PATH, 26, 1, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    c1 = ne h, 0
+    cnt = add cnt, c1
+    st = call @sa_std_fs_file_write(h, &DATA, 8, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_is_terminal(h, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_is_terminal(999999, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    store slot+0, 0 as u64
+    r = call @sa_std_fd_as_raw(h, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    raw = load slot+0 as u64
+    c1 = ne raw, 0
+    cnt = add cnt, c1
+    store slot+0, 0 as u64
+    r = call @sa_std_fd_as_raw(999999, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_dup(h, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h2 = load slot+0 as u64
+    c1 = ne h2, 0
+    cnt = add cnt, c1
+    c1 = ne h2, h
+    cnt = add cnt, c1
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_dup(999999, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    st = call @sa_fs_file_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    st = call @sa_std_fs_file_seek(h2, 0, 0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    st = call @sa_std_fs_file_read(h2, &buf, 16, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 104)
+    cnt = add cnt, c
+    store slot+0, 0 as u64
+    r = call @sa_std_fd_into_raw(h2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    raw2 = load slot+0 as u64
+    c1 = ne raw2, 0
+    cnt = add cnt, c1
+    store slot+0, 0 as u64
+    r = call @sa_std_fd_as_raw(h2, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_std_fd_is_terminal(h2, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_dup(h2, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_from_raw(raw2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h3 = load slot+0 as u64
+    c1 = ne h3, 0
+    cnt = add cnt, c1
+    st = call @sa_std_fs_file_seek(h3, 0, 0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    st = call @sa_std_fs_file_read(h3, &buf, 16, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    store slot+0, 0 as u64
+    r = call @sa_std_fd_into_raw(h3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    raw3 = load slot+0 as u64
+    c1 = ne raw3, 0
+    cnt = add cnt, c1
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_dup_raw(raw3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h4 = load slot+0 as u64
+    c1 = ne h4, 0
+    cnt = add cnt, c1
+    st = call @sa_std_fs_file_seek(h4, 0, 0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    st = call @sa_std_fs_file_read(h4, &buf, 16, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    r = call @sa_std_fd_close_raw(raw3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_from_raw(raw3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h5 = load slot+0 as u64
+    c1 = ne h5, 0
+    cnt = add cnt, c1
+    st = call @sa_fs_file_close(h5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_from_raw(neg1, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_dup_raw(neg1, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_dup_raw(999999, &slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_dup_raw(1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h6 = load slot+0 as u64
+    c1 = ne h6, 0
+    cnt = add cnt, c1
+    store slot+0, 77 as u64
+    r = call @sa_std_fd_is_terminal(h6, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c1 = eq v, 0
+    c2 = eq v, 1
+    c1 = or c1, c2
+    cnt = add cnt, c1
+    st = call @sa_fs_file_close(h6)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fd_close_raw(neg1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_std_fd_close_raw(999999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    st = call @sa_fs_file_close(h4)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    st = call @sa_std_fs_remove(&PATH, 26)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    done = eq cnt, 58
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

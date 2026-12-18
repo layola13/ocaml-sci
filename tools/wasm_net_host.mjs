@@ -15,6 +15,7 @@ import { createHash, createHmac, pbkdf2Sync, randomBytes, X509Certificate } from
 import { existsSync, readSync } from "node:fs";
 import { hostname, networkInterfaces } from "node:os";
 import { createSecureContext } from "node:tls";
+import { isatty } from "node:tty";
 import { CHUNK, BLOCK_CAP_MS, rpc } from "./wasm_net_bridge.mjs";
 
 
@@ -4096,6 +4097,7 @@ export function makeNetEnv(H) {
   // client config objects + global CA files (interp tls_cfgs /
   // tls_global_ca_files)
   const rawFds = new Map(); // into_raw handle -> stream entry
+  const rawFiles = new Map(); // into_raw handle -> fs file entry
   const tlsCfgs = new Map();
   const tlsGlobalCaFiles = [];
   const tlsConns = new Map(); // h -> {id, dead, protocol, cipher, alpn, certs, hello}
@@ -4282,17 +4284,146 @@ export function makeNetEnv(H) {
     sa_std_tls_client_read: tlsReadWrite("client", true),
     sa_std_tls_client_write: tlsReadWrite("client", false),
     sa_std_tls_client_close: tlsCloseConn(tlsConns),
-    // adjacent: interp start_tls/accept take a raw fd obtained via
-    // sa_std_fd_into_raw; wasm raw value is the stream handle
-    // itself, entry parked in rawFds until upgrade/accept/close
+    // std_fd family (unit 60b): interp raw value is the OS fd;
+    // wasm raw value is the handle itself, entry parked in
+    // rawFds/rawFiles until from_raw/close_raw/upgrade. Bare OS
+    // fds (never wrapped) still wrap/validate against the real
+    // fd table. proc pidfd/proc handles live in the ext host
+    // and are not visible here (unknown handle, disclosed).
     sa_std_fd_into_raw(h, out) {
       if (out !== 0n) storeU32(out, 0xffffffff);
-      const s = streams.get(Number(h)) ?? listeners.get(Number(h));
-      if (!s) return 2n;
-      streams.delete(Number(h));
-      listeners.delete(Number(h));
-      rawFds.set(Number(h), s);
-      if (out !== 0n) storeU32(out, Number(h));
+      const n = Number(h);
+      const s = streams.get(n) ?? listeners.get(n) ?? udps.get(n);
+      if (s) {
+        streams.delete(n); listeners.delete(n); udps.delete(n);
+        rawFds.set(n, s);
+        if (out !== 0n) storeU32(out, n);
+        return 0n;
+      }
+      const f = fsFiles?.get(n);
+      if (!f) return 2n;
+      fsFiles.delete(n);
+      rawFiles.set(n, f);
+      if (out !== 0n) storeU32(out, n);
+      return 0n;
+    },
+    sa_std_fd_as_raw(h, out) {
+      if (out !== 0n) storeU32(out, 0xffffffff);
+      const n = Number(h);
+      if (!streams.has(n) && !listeners.has(n) && !udps.has(n) &&
+          !fsFiles?.has(n))
+        return 2n;
+      if (out !== 0n) storeU32(out, n);
+      return 0n;
+    },
+    sa_std_fd_from_raw(fdnum, out) {
+      storeU64(out, 0n);
+      const n = Number(fdnum);
+      if (n < 0) return 2n;
+      const s = rawFds.get(n);
+      if (s) {
+        rawFds.delete(n);
+        streams.set(n, s);
+        storeU64(out, BigInt(n));
+        return 0n;
+      }
+      const f = rawFiles.get(n);
+      if (f) {
+        rawFiles.delete(n);
+        fsFiles.set(n, f);
+        storeU64(out, BigInt(n));
+        return 0n;
+      }
+      // interp wraps the OS fd unconditionally, no validation;
+      // bare: wasm raw numbers are handles, closing the entry
+      // must not closeSync a coincidental real fd (disclosed)
+      const h = allocHandle();
+      fsFiles.set(h, { fd: n, path: "", pos: 0, bare: true });
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_std_fd_dup(h, out) {
+      storeU64(out, 0n);
+      const n = Number(h);
+      const s = streams.get(n) ?? listeners.get(n) ?? udps.get(n);
+      const table = streams.has(n) ? streams
+        : listeners.has(n) ? listeners : udps;
+      if (s) {
+        s.refs = (s.refs ?? 1) + 1;
+        const nh = allocHandle();
+        table.set(nh, s);
+        storeU64(out, BigInt(nh));
+        return 0n;
+      }
+      const f = fsFiles?.get(n);
+      if (!f) return 2n;
+      f.refs = (f.refs ?? 1) + 1;
+      const nh = allocHandle();
+      fsFiles.set(nh, f);
+      storeU64(out, BigInt(nh));
+      return 0n;
+    },
+    sa_std_fd_dup_raw(fdnum, out) {
+      storeU64(out, 0n);
+      const n = Number(fdnum);
+      if (n < 0) return 2n;
+      const s = rawFds.get(n);
+      if (s) {
+        s.refs = (s.refs ?? 1) + 1;
+        const nh = allocHandle();
+        streams.set(nh, s);
+        storeU64(out, BigInt(nh));
+        return 0n;
+      }
+      const rf = rawFiles.get(n);
+      if (rf) {
+        rf.refs = (rf.refs ?? 1) + 1;
+        const nh = allocHandle();
+        fsFiles.set(nh, rf);
+        storeU64(out, BigInt(nh));
+        return 0n;
+      }
+      // bare OS fd: interp Unix.dup, failure -> 6
+      try { FS().fstatSync(n); } catch { return 6n; }
+      let entry = null;
+      for (const f of fsFiles.values())
+        if (f.fd === n && !f.proc && !f.bare) { entry = f; break; }
+      if (!entry) entry = { fd: n, path: "", pos: 0 };
+      entry.refs = (entry.refs ?? 1) + 1;
+      const nh = allocHandle();
+      fsFiles.set(nh, entry);
+      storeU64(out, BigInt(nh));
+      return 0n;
+    },
+    sa_std_fd_close_raw(fdnum) {
+      const n = Number(fdnum);
+      if (n < 0) return 1n;
+      const s = rawFds.get(n);
+      if (s) { rawFds.delete(n); closeEntry(s); return 0n; }
+      const f = rawFiles.get(n);
+      if (f) {
+        rawFiles.delete(n);
+        f.refs = (f.refs ?? 1) - 1;
+        if (f.refs <= 0 && f.fd !== undefined)
+          try { FS().closeSync(f.fd); } catch {}
+        return 0n;
+      }
+      // interp Unix.close ignoring errors; wasm only closes a
+      // tracked real fd (bare untracked fds stay open, disclosed)
+      for (const e of fsFiles.values())
+        if (e.fd === n && !e.proc && !e.bare) {
+          try { FS().closeSync(n); } catch {}
+          break;
+        }
+      return 0n;
+    },
+    sa_std_fd_is_terminal(h, out) {
+      const f = fsFiles?.get(Number(h));
+      if (!f) return 2n; // out untouched, as interp
+      let tty = false;
+      if (f.fd !== undefined)
+        try { tty = isatty(f.fd); } catch { tty = false; }
+      storeU64(out, tty ? 1n : 0n);
       return 0n;
     },
     sa_std_tls_client_peer_cert_json(h, out) {
