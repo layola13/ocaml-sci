@@ -247,11 +247,20 @@ if{br} 折 br_if（语料 353 处，perf 持平、体积 -6~-9B/模块）；
 递归转发，no-op release 可被 trap producer 跳过，后段 gap
 只跳 no-op release 防提前释放）；release 堆顶回退定价为负
 （alloc500k 1.142x）已回退。ABAB fib28 0.952x、其余持平，
-普查仍 1942/1942。详见 RESULT-WASM-UNIT30.md。
+普查仍 1942/1942。详见 RESULT-WASM-UNIT30.md。单元 31
+体积再优化：函数体后处理加 terminator 后死码消除
+（显式 return 后默认返回值尾巴整删，语料 -1115B）、
+恒等 const-op 整删（x+0 等）、extend;i64.eqz 折
+i32.eqz、pure producer;drop 整删，peephole 改不动点
+迭代。语料抽样总 128820→127392B（-1.1%）、中位
+509→503B，examples 总 30411→30221B，普查仍
+1942/1942。审计模式计数全归零；剩余为契约项
+（export/import 名缩短待裁、memory64 去 wrap）。
+详见 RESULT-WASM-UNIT31.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 63 项
+./_build/default/test/test_wasm.exe          # 结构测试 65 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
