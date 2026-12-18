@@ -45260,38 +45260,99 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     let fa = Printf.sprintf "sa_f64(%s)" ea in
     let fb = Printf.sprintf "sa_f64(%s)" eb in
     let bits = match target_ty with Some t -> prim_type_bits t | None -> 64 in
+    (* generic div/rem/shr/lt/gt follow the lhs tracked signedness
+       like the interpreter (unsigned lhs -> unsigned form, logical
+       shr masked to the lhs width); sdiv/udiv/slt/ult etc. stay
+       explicit.  At a branch merge the lhs may carry several
+       tracked types; one form is correct on every path only when
+       they agree on sign class (and, for a logical shift, on mask
+       width), otherwise fail loudly. *)
+    let lhs_unsigned op_name =
+      let cls t =
+        match t with U8 | U16 | U32 | U64 -> U64 | _ -> I64
+      in
+      match dedup_types (List.map cls lhs_tys) with
+      | [ U64 ] -> true
+      | [ I64 ] -> false
+      | _ ->
+          emit_error
+            (Printf.sprintf
+               "emit_c: %s lhs tracked types conflict at branch merge (%s); no single signedness is correct on every path"
+               op_name
+               (String.concat "/" (List.map prim_type_name lhs_tys)))
+    in
+    let logical_shr op_name =
+      match dedup_types (List.map prim_type_bits lhs_tys) with
+      | [ src_bits ] ->
+          let masked =
+            if src_bits >= 64 then ea
+            else if src_bits <= 0 then "0ULL"
+            else
+              Printf.sprintf "(%s & ((1ULL << %d) - 1ULL))" ea src_bits
+          in
+          Printf.sprintf "(%s >> (%s & 63))" masked eb
+      | _ ->
+          emit_error
+            (Printf.sprintf
+               "emit_c: %s lhs tracked types conflict at branch merge (%s); no single mask width is correct on every path"
+               op_name
+               (String.concat "/" (List.map prim_type_name lhs_tys)))
+    in
+    (* signed INT64_MIN / -1 wraps like the interpreter (srem = 0);
+       the bare C form is UB and miscompiles at -O1 *)
+    let signed_div =
+      Printf.sprintf
+        "(%s == 0 ? (sa_panic(100), 0ULL) : (%s == -1 && %s == (-9223372036854775807LL - 1) ? (uint64_t)%s : (uint64_t)(%s / %s)))"
+        sb sb sa sa sa sb
+    in
+    let unsigned_div =
+      Printf.sprintf "(%s == 0 ? (sa_panic(100), 0ULL) : (%s / %s))"
+        eb ea eb
+    in
+    let signed_rem =
+      Printf.sprintf
+        "(%s == 0 ? (sa_panic(100), 0ULL) : (%s == -1 && %s == (-9223372036854775807LL - 1) ? 0ULL : (uint64_t)(%s %% %s)))"
+        sb sb sa sa sb
+    in
+    let unsigned_rem =
+      Printf.sprintf "(%s == 0 ? (sa_panic(100), 0ULL) : (%s %% %s))"
+        eb ea eb
+    in
     let e =
       match op with
       | Op_add -> Printf.sprintf "(%s + %s)" ea eb
       | Op_sub -> Printf.sprintf "(%s - %s)" ea eb
       | Op_mul -> Printf.sprintf "(%s * %s)" ea eb
-      | Op_sdiv | Op_div ->
-          Printf.sprintf
-            "(%s == 0 ? (sa_panic(100), 0ULL) : (uint64_t)(%s / %s))"
-            sb sa sb
-      | Op_udiv ->
-          Printf.sprintf "(%s == 0 ? (sa_panic(100), 0ULL) : (%s / %s))"
-            eb ea eb
-      | Op_srem | Op_rem ->
-          Printf.sprintf
-            "(%s == 0 ? (sa_panic(100), 0ULL) : (uint64_t)(%s %% %s))"
-            sb sa sb
-      | Op_urem ->
-          Printf.sprintf "(%s == 0 ? (sa_panic(100), 0ULL) : (%s %% %s))"
-            eb ea eb
+      | Op_sdiv -> signed_div
+      | Op_div -> if lhs_unsigned "div" then unsigned_div else signed_div
+      | Op_udiv -> unsigned_div
+      | Op_srem -> signed_rem
+      | Op_rem -> if lhs_unsigned "rem" then unsigned_rem else signed_rem
+      | Op_urem -> unsigned_rem
       | Op_neg -> Printf.sprintf "(0ULL - %s)" ea
       | Op_and -> Printf.sprintf "(%s & %s)" ea eb
       | Op_or -> Printf.sprintf "(%s | %s)" ea eb
       | Op_xor -> Printf.sprintf "(%s ^ %s)" ea eb
       | Op_shl -> Printf.sprintf "(%s << (%s & 63))" ea eb
-      | Op_lshr | Op_shr -> Printf.sprintf "(%s >> (%s & 63))" ea eb
+      | Op_lshr -> logical_shr "lshr"
+      | Op_shr ->
+          if lhs_unsigned "shr" then logical_shr "shr"
+          else Printf.sprintf "((uint64_t)(%s >> (%s & 63)))" sa eb
       | Op_ashr -> Printf.sprintf "((uint64_t)(%s >> (%s & 63)))" sa eb
       | Op_not -> Printf.sprintf "(~%s)" ea
       | Op_eq -> Printf.sprintf "(%s == %s ? 1ULL : 0ULL)" ea eb
       | Op_ne -> Printf.sprintf "(%s != %s ? 1ULL : 0ULL)" ea eb
-      | Op_slt | Op_lt -> Printf.sprintf "(%s < %s ? 1ULL : 0ULL)" sa sb
+      | Op_slt -> Printf.sprintf "(%s < %s ? 1ULL : 0ULL)" sa sb
+      | Op_lt ->
+          if lhs_unsigned "lt" then
+            Printf.sprintf "(%s < %s ? 1ULL : 0ULL)" ea eb
+          else Printf.sprintf "(%s < %s ? 1ULL : 0ULL)" sa sb
       | Op_sle -> Printf.sprintf "(%s <= %s ? 1ULL : 0ULL)" sa sb
-      | Op_sgt | Op_gt -> Printf.sprintf "(%s > %s ? 1ULL : 0ULL)" sa sb
+      | Op_sgt -> Printf.sprintf "(%s > %s ? 1ULL : 0ULL)" sa sb
+      | Op_gt ->
+          if lhs_unsigned "gt" then
+            Printf.sprintf "(%s > %s ? 1ULL : 0ULL)" ea eb
+          else Printf.sprintf "(%s > %s ? 1ULL : 0ULL)" sa sb
       | Op_sge -> Printf.sprintf "(%s >= %s ? 1ULL : 0ULL)" sa sb
       | Op_ult -> Printf.sprintf "(%s < %s ? 1ULL : 0ULL)" ea eb
       | Op_ule -> Printf.sprintf "(%s <= %s ? 1ULL : 0ULL)" ea eb
