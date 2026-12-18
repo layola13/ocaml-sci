@@ -15,6 +15,11 @@ const require = createRequire(import.meta.url);
 let zlib = null, osMod = null;
 const Z = () => (zlib ??= require("node:zlib"));
 const OS = () => (osMod ??= require("node:os"));
+let fsMod = null;
+const FS = () => (fsMod ??= require("node:fs"));
+// unit 39: fs file handle registry, core-owned so the ext fs
+// family and the net host send_file share handles
+const fsFiles = new Map(); // handle -> {fd, path}
 
 const path = process.argv[2];
 let entry = "main";
@@ -96,6 +101,11 @@ const fmtHandle = (text) => {
   handles.set(h, text);
   return BigInt(h);
 };
+// interp finish_std / std_last_error_state (unit 57: core-owned so
+// ext time family and net sa_std_* share one state, as in interp)
+let stdLastError = 0n;
+const finishStd = (code) => { stdLastError = BigInt(code); return BigInt(code); };
+const getStdLastError = () => stdLastError;
 let noteAllocSize = null; // ext realloc bookkeeping, set on ext load
 const hostMalloc = (n) => {
   const len = Math.max(0, Number(n));
@@ -104,8 +114,38 @@ const hostMalloc = (n) => {
   return p;
 };
 const modstate = new Map();
+const tlCells = new Map(); // unit 71d thread_local cells
+const envXdgHome = (key, subdir) => {
+  const v = process.env[key];
+  if (v) return fmtHandle(v);
+  const home0 = process.env.HOME;
+  if (home0 === undefined) return 0n;
+  const home = home0 === "" ? "/" : home0;
+  return fmtHandle(home.endsWith("/") ? home + subdir
+                                      : home + "/" + subdir);
+};
+const envXdgDirs = (key, dflt) => fmtHandle(process.env[key] || dflt);
 const envTarget = {
     sa_print_bytes(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
+    // unit 39: sys_exit mirrors interp Exit_exn(code); unwind via a
+    // sentinel so stdout flushes before the process exit code is set
+    sys_exit(code) { throw { __wasm_exit: Number(code) }; },
+    sa_sys_exit(code) { throw { __wasm_exit: Number(code) }; },
+    // assert_eq family (unit 65b; interp Panic_exn(code,
+    // "assert_eq")): equal -> void; unequal -> stderr
+    // "PANIC: code=%d assert_eq" + exit 128+(code&0x7f),
+    // mirroring bin/main.ml Panic_exn handling. _at file/line/
+    // col args ignored, as in interp. code truncated to OCaml
+    // int (63-bit) for both print and exit computation.
+    sa_assert_eq_i64(actual, expected, code) {
+      if (BigInt(actual) === BigInt(expected)) return;
+      const c = BigInt.asIntN(63, BigInt(code));
+      FS().writeSync(2, `PANIC: code=${c} assert_eq\n`);
+      throw { __wasm_exit: 128 + Number(c & 0x7fn) };
+    },
+    sa_assert_eq_i64_at(actual, expected, code) {
+      return envTarget.sa_assert_eq_i64(actual, expected, code);
+    },
     sys_print(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
     sa_std_println(ptr, len) {
       process.stdout.write(memBytes(ptr, len));
@@ -134,6 +174,258 @@ const envTarget = {
       if (key === "" || key.includes("\0") || key.includes("=")) return 1n;
       delete process.env[key];
       return 0n;
+    },
+    // env_xdg family (unit 59b; interp env_xdg_home/env_xdg_dirs):
+    // result is an fmt handle (fmt_buffer_data/len/free read it,
+    // same table as interp fmt_buffers). Non-empty XDG var wins
+    // verbatim; home dirs fall back to $HOME + subdir (HOME unset
+    // returns 0, HOME="" joins as "/"+subdir, trailing slash on
+    // HOME not doubled); dirs fall back to the interp defaults.
+    // Env state is process.env, shared with set/remove above
+    // (interp env_overrides; same observable lookup). Values are
+    // JS strings: non-UTF-8 env bytes do not round-trip.
+    sa_env_xdg_data_home_dir: () => envXdgHome("XDG_DATA_HOME", ".local/share"),
+    sa_env_xdg_config_home_dir: () => envXdgHome("XDG_CONFIG_HOME", ".config"),
+    sa_env_xdg_state_home_dir: () => envXdgHome("XDG_STATE_HOME", ".local/state"),
+    sa_env_xdg_cache_home_dir: () => envXdgHome("XDG_CACHE_HOME", ".cache"),
+    sa_env_xdg_data_dirs: () =>
+      envXdgDirs("XDG_DATA_DIRS", "/usr/local/share/:/usr/share/"),
+    sa_env_xdg_config_dirs: () => envXdgDirs("XDG_CONFIG_DIRS", "/etc/xdg"),
+    // env_current family (unit 68a; interp Unix.getcwd /
+    // readlink /proc/self/exe, failure -> empty handle, never
+    // 0). Handles share the fmt table. current_exe names the
+    // host process image (node here, the interp binary under
+    // interp): same shape, different path by construction.
+    sa_env_current_dir() {
+      let s = "";
+      try { s = process.cwd(); } catch { s = ""; }
+      return fmtHandle(s);
+    },
+    sa_env_current_exe() {
+      let s = "";
+      try { s = FS().readlinkSync("/proc/self/exe"); } catch { s = ""; }
+      return fmtHandle(s);
+    },
+    // env_buffer trio (unit 63a; interp fmt_buffers table, same
+    // Map as fmt_buffer_*/env_xdg handles): data intern ptr or
+    // 0 when absent, len 0 when absent, free always 0 (absent,
+    // 0 and negative handles included; interp Hashtbl.remove).
+    // Returned ptr is a fresh hostAlloc (interp intern cache;
+    // contents/length equal).
+    sa_env_buffer_data(h) {
+      const v = handles.get(Number(h));
+      return v === undefined ? 0n
+        : hostAlloc(Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8"));
+    },
+    sa_env_buffer_len(h) {
+      const v = handles.get(Number(h));
+      return BigInt(v === undefined ? 0
+        : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
+    },
+    sa_env_buffer_free(h) { handles.delete(Number(h)); return 0n; },
+    // io_buffer trio (unit 63b; interp fmt_buffers table, same
+    // Map and codes as env_buffer above)
+    sa_io_buffer_data(h) {
+      const v = handles.get(Number(h));
+      return v === undefined ? 0n
+        : hostAlloc(Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8"));
+    },
+    sa_io_buffer_len(h) {
+      const v = handles.get(Number(h));
+      return BigInt(v === undefined ? 0
+        : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
+    },
+    sa_io_buffer_free(h) { handles.delete(Number(h)); return 0n; },
+    // io_read family (unit 63c; interp Unix.read on stdin,
+    // handle 1 only, other handles return 2 with outs
+    // untouched). read: one read up to cap, error/EOF gives
+    // n=0, n stored to optional out, always 0 for h=1.
+    // read_exact: loops to len, EOF/error before len returns
+    // 6 and copies nothing. read_line: byte-wise to '\n'
+    // inclusive, EOF, or maxb bytes; result is an fmt handle
+    // (raw bytes) stored to out. Negative cap/len throws
+    // (interp Bytes/Buffer.create Invalid_argument, crash
+    // mirror). Blocking stdin reads have no cap, as interp.
+    sa_io_read(h, ptr, cap, out) {
+      if (h !== 1n) return 2n;
+      const buf = Buffer.alloc(Number(cap));
+      let n = 0;
+      try { n = FS().readSync(0, buf, 0, buf.length, null); }
+      catch { n = 0; }
+      if (n > 0) new Uint8Array(memory.buffer).set(buf.subarray(0, n), Number(ptr));
+      if (out !== undefined) storeU64(out, BigInt(n));
+      return 0n;
+    },
+    sa_io_read_exact(h, ptr, len) {
+      if (h !== 1n) return 2n;
+      const total = Number(len);
+      const buf = Buffer.alloc(total);
+      let got = 0;
+      while (got < total) {
+        let n = 0;
+        try { n = FS().readSync(0, buf, got, total - got, null); }
+        catch { n = 0; }
+        if (n <= 0) return 6n;
+        got += n;
+      }
+      if (total > 0)
+        new Uint8Array(memory.buffer).set(buf, Number(ptr));
+      return 0n;
+    },
+    sa_io_read_line(h, maxb, out) {
+      if (h !== 1n) return 2n;
+      const chunks = [];
+      let len = 0;
+      const one = Buffer.alloc(1);
+      while (len < Number(maxb)) {
+        let n = 0;
+        try { n = FS().readSync(0, one, 0, 1, null); }
+        catch { n = 0; }
+        if (n <= 0) break;
+        chunks.push(one[0]);
+        len++;
+        if (one[0] === 10) break;
+      }
+      storeU64(out, fmtHandle(Buffer.from(chunks)));
+      return 0n;
+    },
+    // io_write family (unit 71a; interp stdout_cb/stderr_cb,
+    // handle 1 also writes stdout via Unix.write with errors
+    // swallowed). Data is read before the handle check
+    // (len<=0 reads empty, null ptr ok; bad ptr len>0 throws,
+    // crash mirror bounded by wasm memory). Handle outside
+    // 1..3 returns 2 with out untouched and nothing written.
+    // write stores len (signed, i63) to optional out; both
+    // return 0 on a valid handle regardless of sink errors.
+    sa_io_write(h, ptr, len, out) {
+      const blen = BigInt.asIntN(63, BigInt(len));
+      if (blen > 0n && BigInt(ptr) === 0n)
+        throw new Error("sa_io_write null buf");
+      const data = blen <= 0n ? Buffer.alloc(0)
+        : memBytes(ptr, blen);
+      const hh = BigInt.asIntN(63, BigInt(h));
+      if (hh < 1n || hh > 3n) return 2n;
+      try {
+        if (hh === 3n) process.stderr.write(data);
+        else process.stdout.write(data);
+      } catch { /* interp h=1 swallows write errors */ }
+      if (out !== undefined) storeU64(out, blen);
+      return 0n;
+    },
+    sa_io_write_all(h, ptr, len) {
+      const blen = BigInt.asIntN(63, BigInt(len));
+      if (blen > 0n && BigInt(ptr) === 0n)
+        throw new Error("sa_io_write null buf");
+      const data = blen <= 0n ? Buffer.alloc(0)
+        : memBytes(ptr, blen);
+      const hh = BigInt.asIntN(63, BigInt(h));
+      if (hh < 1n || hh > 3n) return 2n;
+      try {
+        if (hh === 3n) process.stderr.write(data);
+        else process.stdout.write(data);
+      } catch { /* as sa_io_write */ }
+      return 0n;
+    },
+    // io_writev family (unit 71b; interp segment walk).
+    // writev_all(h, base, count, stride): h outside 1..3 or
+    // stride<16 returns 2 before any read; each segment is
+    // {ptr, len} at base+i*stride (len i63, len<=0 empty),
+    // written in order to stdout (h=2) / stderr (h=3);
+    // h=1 segments are read then dropped (interp has no
+    // h=1 arm). Bad segment ptr/len throws (crash mirror).
+    // writev_pairs(h, base, base_len, pairs, count): h
+    // outside 1..3 returns 6; base read first, then each
+    // {lo, hi} u64 pair clamped lo=max(0,lo),
+    // hi=min(base_len,hi), lo<hi slice written (h=1
+    // dropped); any read fault returns 6, earlier slices
+    // already written stay written.
+    sa_io_writev_all(h, base, count, stride) {
+      const hh = BigInt.asIntN(63, BigInt(h));
+      const st = BigInt.asIntN(63, BigInt(stride));
+      if (hh < 1n || hh > 3n || st < 16n) return 2n;
+      const n = BigInt.asIntN(63, BigInt(count));
+      if (n > 0n && BigInt(base) === 0n)
+        throw new Error("sa_io_writev_all null base");
+      for (let i = 0n; i < n; i++) {
+        const off = Number(BigInt(base) + i * st);
+        const len2 = BigInt.asIntN(63, loadU64(off + 8));
+        const pv = loadU64(off);
+        if (len2 > 0n && pv === 0n)
+          throw new Error("sa_io_writev_all null segment");
+        const data = len2 <= 0n ? Buffer.alloc(0)
+          : memBytes(pv, len2);
+        if (hh === 2n) process.stdout.write(data);
+        else if (hh === 3n) process.stderr.write(data);
+      }
+      return 0n;
+    },
+    sa_io_writev_pairs(h, base, baseLen, pairs, count) {
+      const hh = BigInt.asIntN(63, BigInt(h));
+      if (hh < 1n || hh > 3n) return 6n;
+      try {
+        const blen = BigInt.asIntN(63, BigInt(baseLen));
+        if (blen > 0n && BigInt(base) === 0n)
+          throw new Error("sa_io_writev_pairs null base");
+        const data = blen <= 0n ? Buffer.alloc(0)
+          : memBytes(base, blen);
+        const n = BigInt.asIntN(63, BigInt(count));
+        if (n > 0n && BigInt(pairs) === 0n)
+          throw new Error("sa_io_writev_pairs null pairs");
+        for (let i = 0n; i < n; i++) {
+          const off = Number(BigInt(pairs) + i * 16n);
+          let lo = BigInt.asIntN(63, loadU64(off));
+          let hi = BigInt.asIntN(63, loadU64(off + 8));
+          if (lo < 0n) lo = 0n;
+          if (hi > blen) hi = blen;
+          if (lo < hi) {
+            const slice = data.subarray(Number(lo), Number(hi));
+            if (hh === 2n) process.stdout.write(slice);
+            else if (hh === 3n) process.stderr.write(slice);
+          }
+        }
+        return 0n;
+      } catch { return 6n; }
+    },
+    // mem_copy family (unit 71c; interp snapshot copy:
+    // src bytes read whole, then written, so overlap acts
+    // as memmove for both names). count i63, count<=0 is a
+    // no-op even with null ptrs; null src/dst count>0
+    // throws (interp Runtime_error; dst null is a no-op in
+    // interp mem_copy_in, but bytes_of_ptr src is read
+    // first -- dst null with valid src silently drops).
+    // Interp pointer-overlay metadata has no wasm analog;
+    // raw bytes are the observable state here.
+    sa_mem_copy(dst, src, count) {
+      const n = BigInt.asIntN(63, BigInt(count));
+      if (n <= 0n) return;
+      if (BigInt(src) === 0n)
+        throw new Error("sa_mem_copy null src");
+      const data = memBytes(src, n);
+      if (BigInt(dst) === 0n) return;
+      new Uint8Array(memory.buffer).set(data, Number(dst));
+    },
+    sa_mem_copy_nonoverlapping(dst, src, count) {
+      return envTarget.sa_mem_copy(dst, src, count);
+    },
+    // thread_local family (unit 71d; interp tl_cells).
+    // supported(out): out null -> -22, else store u32 1
+    // and return 0. slot(key): per-key 8-byte zero cell,
+    // same key returns the same ptr, distinct keys
+    // distinct ptrs; contents persist across calls.
+    // Cells are hostAlloc'd (leaked, as interp blocks).
+    sa_thread_local_supported(out) {
+      if (BigInt(out) === 0n) return -22n;
+      storeU32(out, 1);
+      return 0n;
+    },
+    sa_thread_local_slot(key) {
+      const k = BigInt(key);
+      let p = tlCells.get(k);
+      if (p === undefined) {
+        p = hostAlloc(Buffer.alloc(8));
+        tlCells.set(k, p);
+      }
+      return p;
     },
     sa_modstate_get_u64: (k) => modstate.get(k) ?? 0n,
     sa_modstate_set_u64(k, v) { modstate.set(k, v); return 0n; },
@@ -220,8 +512,12 @@ const loadExt = () => {
   const H = {
     memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64, loadU32,
     writeOut, callEntry, sleepMs, fmtHandle, hostMalloc, handles,
-    allocHandle: () => nextHandle++, env, Z, OS,
+    finishStd,
+    allocHandle: () => nextHandle++, env, Z, OS, FS, fsFiles,
     getMemory: () => memory,
+    // unit 41: process family rides the bridge worker (real
+    // children); lazy require keeps bridge parse off ext load
+    procRpc: (req) => require("./wasm_net_bridge.mjs").rpc(req),
   };
   Object.assign(envTarget, makeExtEnv(H));
   noteAllocSize = H.noteAllocSize;
@@ -253,6 +549,8 @@ const loadPure = () => {
   Object.assign(envTarget, makePureEnv({
     memBytes, memStr, hostAlloc, storeU32, storeU64,
     probeAlloc, probeEntry, probeDelete,
+    writeMem: (ptr, buf) =>
+      new Uint8Array(memory.buffer).set(buf, Number(ptr)),
   }));
 };
 let netLoaded = false;
@@ -265,20 +563,22 @@ const loadNet = () => {
     loadU64,
     allocHandle: () => nextHandle++,
     allocFmt: (text) => fmtHandle(text),
+    finishStd, getStdLastError,
     callEntry,
     sleepMs,
-    probeAlloc,
+    probeAlloc, probeEntry, probeDelete,
     packSettings: (json) => { loadPure(); return purePackSettings(json); },
     dataView: () => new DataView(memory.buffer),
     writeMem: (ptr, buf) =>
       new Uint8Array(memory.buffer).set(buf, Number(ptr)),
     stdoutWrite: (text) => process.stdout.write(text),
+    fsFiles, FS,
   }));
 };
-const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_std_(?!compress_|multipart_))/;
+const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_mysql_|sa_pg_|sa_std_(?!compress_|multipart_|process_))/;
 // Pure names (unit 29): http2 pure + quic/http3 missing-library
 // surface; http2 client_request stays net (real h2c connection).
-const PURE_NAME = /^sa_std_(quic_|http3_|http2_(?!client_request))/;
+const PURE_NAME = /^(sa_x509_subject|sa_rsa_pkcs1_|sa_hmac_sha256|sa_hmac_sha1|sa_aes_gcm_|sa_ecdsa_p256_|sa_ecdsa_signature_|sa_ed25519_public_|sa_string_index_|sa_string_last_|sa_str_trim_|sa_str_utf8_|sa_bytes_buffer_|sa_ts_|sa_cookie_|sa_toml_|sa_yaml_|sa_regex_|sa_std_(quic_|http3_|http2_(?!client_request)|ws_(accept_key|frame_|unmask|client_(supported|status_json|buffer_))|tui_))/;
 const env = new Proxy(envTarget, {
   get(target, name) {
     if (name in target) return target[name];
@@ -303,7 +603,8 @@ const mod = new WebAssembly.Module(bytes);
 // WASM_NET_EAGER=0 restores lazy start (A/B measurement).
 if (process.env.WASM_NET_EAGER !== "0" &&
     WebAssembly.Module.imports(mod).some((i) =>
-      NET_NAME.test(i.name) && !PURE_NAME.test(i.name) &&
+      (NET_NAME.test(i.name) || i.name.startsWith("sa_std_process_")) &&
+      !PURE_NAME.test(i.name) &&
       // unit 35: core names matching the net pattern (today only
       // sa_std_println) never rpc; spawning for them cost a
       // host_text-class program ~15ms of worker boot + exit delay
@@ -318,6 +619,16 @@ if (typeof fn !== "function") {
   console.error(`no exported function ${entry}`);
   process.exit(2);
 }
-let rc = fn();
-if (Array.isArray(rc)) rc = rc[0] !== 0n && rc[0] !== 0 ? rc[0] : rc[1];
-process.exit(typeof rc === "bigint" ? Number(rc) : (rc ?? 0));
+let rc;
+try {
+  rc = fn();
+} catch (e) {
+  if (e && typeof e === "object" && "__wasm_exit" in e) {
+    process.exitCode = e.__wasm_exit;
+    rc = undefined;
+  } else throw e;
+}
+if (rc !== undefined) {
+  if (Array.isArray(rc)) rc = rc[0] !== 0n && rc[0] !== 0 ? rc[0] : rc[1];
+  process.exitCode = typeof rc === "bigint" ? Number(rc) : (rc ?? 0);
+}

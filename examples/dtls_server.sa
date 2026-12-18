@@ -1,0 +1,174 @@
+// dtls server family loopback (unit 50): ctx from cert/key
+// files, spawned openssl s_client -dtls1_2 echoes ping.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_dtls_supported(&out: ptr) -> i32
+@extern sa_std_dtls_status_json(&out: ptr) -> i32
+@extern sa_std_dtls_buffer_data(h: u64) -> ptr
+@extern sa_std_dtls_buffer_len(h: u64) -> u64
+@extern sa_std_dtls_buffer_free(h: u64) -> i32
+@extern sa_std_dtls_server_ctx_create(&cert: ptr, clen: u64, &key: ptr, klen: u64, &out: ptr) -> i32
+@extern sa_std_dtls_server_ctx_free(h: u64) -> i32
+@extern sa_std_dtls_server_accept(ctx: u64, fd: i32, &out: ptr) -> i32
+@extern sa_std_dtls_server_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_dtls_server_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_dtls_server_close(h: u64) -> i32
+@extern sa_std_net_udp_bind(&host: ptr, len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_process_spawn(&argv: ptr, alen: u64, &out: ptr) -> u64
+@extern sa_std_process_wait(h: u64, &out: ptr) -> u64
+@extern sa_std_process_close(h: u64) -> u64
+@const LOOP = utf8:"127.0.0.1"
+@const NOPE = utf8:"/nonexistent/cert.pem"
+@const CERTP = utf8:"/tmp/dtls50-cert.pem"
+@const KEYP = utf8:"/tmp/dtls50-key.pem"
+@const NODE = utf8:"/usr/bin/node"
+@const CLIENT = utf8:"examples/dtls_client.mjs"
+@const WRITE = utf8:"write"
+@const CMODE = utf8:"client"
+@const PORT = utf8:"18445"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    buf = alloc 64
+    argv = alloc 64
+    nullp = 0 as ptr
+    neg22 = sub 0, 22
+    neg5 = sub 0, 5
+    r = call @sa_std_dtls_supported(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_supported(&nullp)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_status_json(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bh = load slot+0 as u64
+    bl = call @sa_std_dtls_buffer_len(bh)
+    c = call @chk(bl, 82)
+    cnt = add cnt, c
+    bp = call @sa_std_dtls_buffer_data(bh)
+    b0 = load bp+0 as u8
+    c = call @chk(b0, 123)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_buffer_free(bh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_buffer_free(bh)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    bl = call @sa_std_dtls_buffer_len(999999)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_server_ctx_create(&NOPE, 21, &NOPE, 21, &slot)
+    c = call @chk(r, neg5)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_server_ctx_create(&nullp, 0, &NOPE, 21, &slot)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    store argv+0, &NODE as u64
+    store argv+8, 13 as u64
+    store argv+16, &CLIENT as u64
+    store argv+24, 24 as u64
+    store argv+32, &WRITE as u64
+    store argv+40, 5 as u64
+    r = call @sa_std_process_spawn(&argv, 3, &slot)
+    proc = load slot+0 as u64
+    r = call @sa_std_process_wait(proc, &slot)
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_std_process_close(proc)
+    r = call @sa_std_dtls_server_ctx_create(&CERTP, 20, &KEYP, 19, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    ctx = load slot+0 as u64
+    r = call @sa_std_net_udp_bind(&LOOP, 9, 18445, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    udp = load slot+0 as u64
+    store argv+32, &CMODE as u64
+    store argv+40, 6 as u64
+    store argv+48, &PORT as u64
+    store argv+56, 5 as u64
+    r = call @sa_std_process_spawn(&argv, 4, &slot)
+    proc = load slot+0 as u64
+    r = call @sa_std_dtls_server_accept(ctx, udp, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    sess = load slot+0 as u64
+    r = call @sa_std_dtls_server_read(sess, &buf, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 112)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_server_write(sess, &buf, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_server_write(sess, &buf, 0, &slot)
+    c = call @chk(r, neg5)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_server_read(sess, &buf, 0, &slot)
+    c = call @chk(r, neg5)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_server_close(sess)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_server_close(sess)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_server_close(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_process_wait(proc, &slot)
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_std_process_close(proc)
+    r = call @sa_std_dtls_server_accept(999999, udp, &slot)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_server_ctx_free(ctx)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_server_ctx_free(ctx)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_dtls_server_ctx_free(0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    c = call @chk(cnt, 31)
+    br c -> L_OK, L_ERR
+L_OK:
+    !c
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !c
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

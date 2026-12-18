@@ -1,0 +1,1835 @@
+// regex family: replace/buffer/split layer (unit 56b);
+// $ expansion and split pieces mirror interp
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_regex_compile(&pat: ptr, len: u64, cflags: u64) -> u64
+@extern sa_regex_free(rh: u64) -> i32
+@extern sa_regex_replace(rh: u64, &text: ptr, len: u64, &repl: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(rh: u64, &text: ptr, len: u64, &repl: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(bh: u64) -> u64
+@extern sa_regex_buffer_len(bh: u64) -> u64
+@extern sa_regex_buffer_free(bh: u64) -> i32
+@extern sa_regex_split(rh: u64, &text: ptr, len: u64, limit: u64) -> u64
+@extern sa_regex_split_count(lh: u64) -> u64
+@extern sa_regex_split_ptr(lh: u64, idx: u64) -> u64
+@extern sa_regex_split_len(lh: u64, idx: u64) -> u64
+@extern sa_regex_split_free(lh: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const K0 = utf8:"[0-9]+"
+@const K1 = utf8:"a12b345"
+@const K2 = utf8:"#"
+@const K3 = utf8:"a#b345"
+@const K4 = utf8:"a#b#"
+@const K5 = utf8:"z+"
+@const K6 = utf8:"abc"
+@const K7 = utf8:"(a+)(b+)"
+@const K8 = utf8:"xaabbY"
+@const K9 = utf8:"$2$1"
+@const K10 = utf8:"xbbaaY"
+@const K11 = utf8:"[$&]"
+@const K12 = utf8:"x[aabb]Y"
+@const K13 = utf8:"b"
+@const K14 = utf8:"abcbd"
+@const K15 = utf8:"<$`|$'>"
+@const K16 = utf8:"a<a|cbd>cbd"
+@const K17 = utf8:"a"
+@const K18 = utf8:"aaa"
+@const K19 = utf8:"$$"
+@const K20 = utf8:"$aa"
+@const K21 = utf8:"$$$"
+@const K22 = utf8:"(a)"
+@const K23 = utf8:"$1$1"
+@const K24 = utf8:"aa"
+@const K25 = utf8:"$2"
+@const K26 = utf8:"$0"
+@const K27 = utf8:"$x"
+@const K28 = utf8:"end$"
+@const K29 = utf8:"(a)(b)?"
+@const K30 = utf8:"[$2]"
+@const K31 = utf8:"[]"
+@const K32 = utf8:"(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)"
+@const K33 = utf8:"abcdefghij"
+@const K34 = utf8:"$10"
+@const K35 = utf8:"j"
+@const K36 = utf8:"$11"
+@const K37 = utf8:"a1"
+@const K38 = utf8:"$1x"
+@const K39 = utf8:"ax"
+@const K40 = utf8:"a0"
+@const K41 = utf8:"a*"
+@const K42 = utf8:"baab"
+@const K43 = utf8:"-"
+@const K44 = utf8:"-b--b-"
+@const K45 = utf8:"x*"
+@const K46 = utf8:"ab"
+@const K47 = utf8:"-a-b-"
+@const K48 = utf8:"^"
+@const K49 = utf8:">"
+@const K50 = utf8:">ab"
+@const K51 = utf8:"$"
+@const K52 = utf8:"<"
+@const K53 = utf8:"ab<"
+@const K54 = utf8:"banana"
+@const K55 = utf8:"o"
+@const K56 = utf8:"bonana"
+@const K57 = utf8:"\\(a\\)\\(b\\)"
+@const K58 = utf8:"ba"
+@const K59 = utf8:"ABC"
+@const K60 = utf8:"xabcY"
+@const K61 = utf8:"z"
+@const K62 = utf8:"xzY"
+@const K63 = utf8:","
+@const K64 = utf8:"a,b,c"
+@const K65 = utf8:"c"
+@const K66 = utf8:",a,,b,"
+@const K67 = utf8:""
+@const K68 = utf8:"a12b345c"
+@const K69 = utf8:"([0-9]+)"
+@const K70 = utf8:"a12b3c"
+@const K71 = utf8:"12"
+@const K72 = utf8:"3"
+@const K73 = utf8:"(,)|(;)"
+@const K74 = utf8:"a,b;c"
+@const K75 = utf8:";"
+@const K76 = utf8:"a,b,c,d"
+@const K77 = utf8:"d"
+@const K78 = utf8:"([0-9])"
+@const K79 = utf8:"a1b2c"
+@const K80 = utf8:"1"
+@const K81 = utf8:"a,b"
+
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+
+@chknz(v: i64) -> i64:
+L_E:
+    ok = eq v, 0
+    !v
+    br ok -> L_N, L_Y
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    nullp = 0 as ptr
+    buf = alloc 16
+    rh1 = call @sa_regex_compile(&K0, 6, 1)
+    c2 = call @chknz(rh1)
+    cnt = add cnt, c2
+    !c2
+    bh3 = call @sa_regex_replace(rh1, &K1, 7, &K2, 1)
+    c4 = call @chknz(bh3)
+    cnt = add cnt, c4
+    !c4
+    v5 = call @sa_regex_buffer_len(bh3)
+    c6 = call @chk(v5, 6)
+    cnt = add cnt, c6
+    !c6
+    !v5
+    p7 = call @sa_regex_buffer_data(bh3)
+    c8 = call @chknz(p7)
+    cnt = add cnt, c8
+    !c8
+    c9 = call @str_eq(p7, 6, &K3, 6)
+    cnt = add cnt, c9
+    !c9
+    !p7
+    rh10 = call @sa_regex_compile(&K0, 6, 1)
+    c11 = call @chknz(rh10)
+    cnt = add cnt, c11
+    !c11
+    bh12 = call @sa_regex_replace_all(rh10, &K1, 7, &K2, 1)
+    c13 = call @chknz(bh12)
+    cnt = add cnt, c13
+    !c13
+    v14 = call @sa_regex_buffer_len(bh12)
+    c15 = call @chk(v14, 4)
+    cnt = add cnt, c15
+    !c15
+    !v14
+    p16 = call @sa_regex_buffer_data(bh12)
+    c17 = call @chknz(p16)
+    cnt = add cnt, c17
+    !c17
+    c18 = call @str_eq(p16, 4, &K4, 4)
+    cnt = add cnt, c18
+    !c18
+    !p16
+    rh19 = call @sa_regex_compile(&K5, 2, 1)
+    c20 = call @chknz(rh19)
+    cnt = add cnt, c20
+    !c20
+    bh21 = call @sa_regex_replace(rh19, &K6, 3, &K2, 1)
+    c22 = call @chknz(bh21)
+    cnt = add cnt, c22
+    !c22
+    v23 = call @sa_regex_buffer_len(bh21)
+    c24 = call @chk(v23, 3)
+    cnt = add cnt, c24
+    !c24
+    !v23
+    p25 = call @sa_regex_buffer_data(bh21)
+    c26 = call @chknz(p25)
+    cnt = add cnt, c26
+    !c26
+    c27 = call @str_eq(p25, 3, &K6, 3)
+    cnt = add cnt, c27
+    !c27
+    !p25
+    rh28 = call @sa_regex_compile(&K5, 2, 1)
+    c29 = call @chknz(rh28)
+    cnt = add cnt, c29
+    !c29
+    bh30 = call @sa_regex_replace_all(rh28, &K6, 3, &K2, 1)
+    c31 = call @chknz(bh30)
+    cnt = add cnt, c31
+    !c31
+    v32 = call @sa_regex_buffer_len(bh30)
+    c33 = call @chk(v32, 3)
+    cnt = add cnt, c33
+    !c33
+    !v32
+    p34 = call @sa_regex_buffer_data(bh30)
+    c35 = call @chknz(p34)
+    cnt = add cnt, c35
+    !c35
+    c36 = call @str_eq(p34, 3, &K6, 3)
+    cnt = add cnt, c36
+    !c36
+    !p34
+    rh37 = call @sa_regex_compile(&K7, 8, 1)
+    c38 = call @chknz(rh37)
+    cnt = add cnt, c38
+    !c38
+    bh39 = call @sa_regex_replace(rh37, &K8, 6, &K9, 4)
+    c40 = call @chknz(bh39)
+    cnt = add cnt, c40
+    !c40
+    v41 = call @sa_regex_buffer_len(bh39)
+    c42 = call @chk(v41, 6)
+    cnt = add cnt, c42
+    !c42
+    !v41
+    p43 = call @sa_regex_buffer_data(bh39)
+    c44 = call @chknz(p43)
+    cnt = add cnt, c44
+    !c44
+    c45 = call @str_eq(p43, 6, &K10, 6)
+    cnt = add cnt, c45
+    !c45
+    !p43
+    rh46 = call @sa_regex_compile(&K7, 8, 1)
+    c47 = call @chknz(rh46)
+    cnt = add cnt, c47
+    !c47
+    bh48 = call @sa_regex_replace(rh46, &K8, 6, &K11, 4)
+    c49 = call @chknz(bh48)
+    cnt = add cnt, c49
+    !c49
+    v50 = call @sa_regex_buffer_len(bh48)
+    c51 = call @chk(v50, 8)
+    cnt = add cnt, c51
+    !c51
+    !v50
+    p52 = call @sa_regex_buffer_data(bh48)
+    c53 = call @chknz(p52)
+    cnt = add cnt, c53
+    !c53
+    c54 = call @str_eq(p52, 8, &K12, 8)
+    cnt = add cnt, c54
+    !c54
+    !p52
+    rh55 = call @sa_regex_compile(&K13, 1, 1)
+    c56 = call @chknz(rh55)
+    cnt = add cnt, c56
+    !c56
+    bh57 = call @sa_regex_replace(rh55, &K14, 5, &K15, 7)
+    c58 = call @chknz(bh57)
+    cnt = add cnt, c58
+    !c58
+    v59 = call @sa_regex_buffer_len(bh57)
+    c60 = call @chk(v59, 11)
+    cnt = add cnt, c60
+    !c60
+    !v59
+    p61 = call @sa_regex_buffer_data(bh57)
+    c62 = call @chknz(p61)
+    cnt = add cnt, c62
+    !c62
+    c63 = call @str_eq(p61, 11, &K16, 11)
+    cnt = add cnt, c63
+    !c63
+    !p61
+    rh64 = call @sa_regex_compile(&K17, 1, 1)
+    c65 = call @chknz(rh64)
+    cnt = add cnt, c65
+    !c65
+    bh66 = call @sa_regex_replace(rh64, &K18, 3, &K19, 2)
+    c67 = call @chknz(bh66)
+    cnt = add cnt, c67
+    !c67
+    v68 = call @sa_regex_buffer_len(bh66)
+    c69 = call @chk(v68, 3)
+    cnt = add cnt, c69
+    !c69
+    !v68
+    p70 = call @sa_regex_buffer_data(bh66)
+    c71 = call @chknz(p70)
+    cnt = add cnt, c71
+    !c71
+    c72 = call @str_eq(p70, 3, &K20, 3)
+    cnt = add cnt, c72
+    !c72
+    !p70
+    rh73 = call @sa_regex_compile(&K17, 1, 1)
+    c74 = call @chknz(rh73)
+    cnt = add cnt, c74
+    !c74
+    bh75 = call @sa_regex_replace_all(rh73, &K18, 3, &K19, 2)
+    c76 = call @chknz(bh75)
+    cnt = add cnt, c76
+    !c76
+    v77 = call @sa_regex_buffer_len(bh75)
+    c78 = call @chk(v77, 3)
+    cnt = add cnt, c78
+    !c78
+    !v77
+    p79 = call @sa_regex_buffer_data(bh75)
+    c80 = call @chknz(p79)
+    cnt = add cnt, c80
+    !c80
+    c81 = call @str_eq(p79, 3, &K21, 3)
+    cnt = add cnt, c81
+    !c81
+    !p79
+    rh82 = call @sa_regex_compile(&K22, 3, 1)
+    c83 = call @chknz(rh82)
+    cnt = add cnt, c83
+    !c83
+    bh84 = call @sa_regex_replace(rh82, &K17, 1, &K23, 4)
+    c85 = call @chknz(bh84)
+    cnt = add cnt, c85
+    !c85
+    v86 = call @sa_regex_buffer_len(bh84)
+    c87 = call @chk(v86, 2)
+    cnt = add cnt, c87
+    !c87
+    !v86
+    p88 = call @sa_regex_buffer_data(bh84)
+    c89 = call @chknz(p88)
+    cnt = add cnt, c89
+    !c89
+    c90 = call @str_eq(p88, 2, &K24, 2)
+    cnt = add cnt, c90
+    !c90
+    !p88
+    rh91 = call @sa_regex_compile(&K22, 3, 1)
+    c92 = call @chknz(rh91)
+    cnt = add cnt, c92
+    !c92
+    bh93 = call @sa_regex_replace(rh91, &K17, 1, &K25, 2)
+    c94 = call @chknz(bh93)
+    cnt = add cnt, c94
+    !c94
+    v95 = call @sa_regex_buffer_len(bh93)
+    c96 = call @chk(v95, 2)
+    cnt = add cnt, c96
+    !c96
+    !v95
+    p97 = call @sa_regex_buffer_data(bh93)
+    c98 = call @chknz(p97)
+    cnt = add cnt, c98
+    !c98
+    c99 = call @str_eq(p97, 2, &K25, 2)
+    cnt = add cnt, c99
+    !c99
+    !p97
+    rh100 = call @sa_regex_compile(&K22, 3, 1)
+    c101 = call @chknz(rh100)
+    cnt = add cnt, c101
+    !c101
+    bh102 = call @sa_regex_replace(rh100, &K17, 1, &K26, 2)
+    c103 = call @chknz(bh102)
+    cnt = add cnt, c103
+    !c103
+    v104 = call @sa_regex_buffer_len(bh102)
+    c105 = call @chk(v104, 2)
+    cnt = add cnt, c105
+    !c105
+    !v104
+    p106 = call @sa_regex_buffer_data(bh102)
+    c107 = call @chknz(p106)
+    cnt = add cnt, c107
+    !c107
+    c108 = call @str_eq(p106, 2, &K26, 2)
+    cnt = add cnt, c108
+    !c108
+    !p106
+    rh109 = call @sa_regex_compile(&K22, 3, 1)
+    c110 = call @chknz(rh109)
+    cnt = add cnt, c110
+    !c110
+    bh111 = call @sa_regex_replace(rh109, &K17, 1, &K27, 2)
+    c112 = call @chknz(bh111)
+    cnt = add cnt, c112
+    !c112
+    v113 = call @sa_regex_buffer_len(bh111)
+    c114 = call @chk(v113, 2)
+    cnt = add cnt, c114
+    !c114
+    !v113
+    p115 = call @sa_regex_buffer_data(bh111)
+    c116 = call @chknz(p115)
+    cnt = add cnt, c116
+    !c116
+    c117 = call @str_eq(p115, 2, &K27, 2)
+    cnt = add cnt, c117
+    !c117
+    !p115
+    rh118 = call @sa_regex_compile(&K22, 3, 1)
+    c119 = call @chknz(rh118)
+    cnt = add cnt, c119
+    !c119
+    bh120 = call @sa_regex_replace(rh118, &K17, 1, &K28, 4)
+    c121 = call @chknz(bh120)
+    cnt = add cnt, c121
+    !c121
+    v122 = call @sa_regex_buffer_len(bh120)
+    c123 = call @chk(v122, 4)
+    cnt = add cnt, c123
+    !c123
+    !v122
+    p124 = call @sa_regex_buffer_data(bh120)
+    c125 = call @chknz(p124)
+    cnt = add cnt, c125
+    !c125
+    c126 = call @str_eq(p124, 4, &K28, 4)
+    cnt = add cnt, c126
+    !c126
+    !p124
+    rh127 = call @sa_regex_compile(&K29, 7, 1)
+    c128 = call @chknz(rh127)
+    cnt = add cnt, c128
+    !c128
+    bh129 = call @sa_regex_replace(rh127, &K17, 1, &K30, 4)
+    c130 = call @chknz(bh129)
+    cnt = add cnt, c130
+    !c130
+    v131 = call @sa_regex_buffer_len(bh129)
+    c132 = call @chk(v131, 2)
+    cnt = add cnt, c132
+    !c132
+    !v131
+    p133 = call @sa_regex_buffer_data(bh129)
+    c134 = call @chknz(p133)
+    cnt = add cnt, c134
+    !c134
+    c135 = call @str_eq(p133, 2, &K31, 2)
+    cnt = add cnt, c135
+    !c135
+    !p133
+    rh136 = call @sa_regex_compile(&K32, 30, 1)
+    c137 = call @chknz(rh136)
+    cnt = add cnt, c137
+    !c137
+    bh138 = call @sa_regex_replace(rh136, &K33, 10, &K34, 3)
+    c139 = call @chknz(bh138)
+    cnt = add cnt, c139
+    !c139
+    v140 = call @sa_regex_buffer_len(bh138)
+    c141 = call @chk(v140, 1)
+    cnt = add cnt, c141
+    !c141
+    !v140
+    p142 = call @sa_regex_buffer_data(bh138)
+    c143 = call @chknz(p142)
+    cnt = add cnt, c143
+    !c143
+    c144 = call @str_eq(p142, 1, &K35, 1)
+    cnt = add cnt, c144
+    !c144
+    !p142
+    rh145 = call @sa_regex_compile(&K32, 30, 1)
+    c146 = call @chknz(rh145)
+    cnt = add cnt, c146
+    !c146
+    bh147 = call @sa_regex_replace(rh145, &K33, 10, &K36, 3)
+    c148 = call @chknz(bh147)
+    cnt = add cnt, c148
+    !c148
+    v149 = call @sa_regex_buffer_len(bh147)
+    c150 = call @chk(v149, 2)
+    cnt = add cnt, c150
+    !c150
+    !v149
+    p151 = call @sa_regex_buffer_data(bh147)
+    c152 = call @chknz(p151)
+    cnt = add cnt, c152
+    !c152
+    c153 = call @str_eq(p151, 2, &K37, 2)
+    cnt = add cnt, c153
+    !c153
+    !p151
+    rh154 = call @sa_regex_compile(&K32, 30, 1)
+    c155 = call @chknz(rh154)
+    cnt = add cnt, c155
+    !c155
+    bh156 = call @sa_regex_replace(rh154, &K33, 10, &K38, 3)
+    c157 = call @chknz(bh156)
+    cnt = add cnt, c157
+    !c157
+    v158 = call @sa_regex_buffer_len(bh156)
+    c159 = call @chk(v158, 2)
+    cnt = add cnt, c159
+    !c159
+    !v158
+    p160 = call @sa_regex_buffer_data(bh156)
+    c161 = call @chknz(p160)
+    cnt = add cnt, c161
+    !c161
+    c162 = call @str_eq(p160, 2, &K39, 2)
+    cnt = add cnt, c162
+    !c162
+    !p160
+    rh163 = call @sa_regex_compile(&K22, 3, 1)
+    c164 = call @chknz(rh163)
+    cnt = add cnt, c164
+    !c164
+    bh165 = call @sa_regex_replace(rh163, &K17, 1, &K34, 3)
+    c166 = call @chknz(bh165)
+    cnt = add cnt, c166
+    !c166
+    v167 = call @sa_regex_buffer_len(bh165)
+    c168 = call @chk(v167, 2)
+    cnt = add cnt, c168
+    !c168
+    !v167
+    p169 = call @sa_regex_buffer_data(bh165)
+    c170 = call @chknz(p169)
+    cnt = add cnt, c170
+    !c170
+    c171 = call @str_eq(p169, 2, &K40, 2)
+    cnt = add cnt, c171
+    !c171
+    !p169
+    rh172 = call @sa_regex_compile(&K41, 2, 1)
+    c173 = call @chknz(rh172)
+    cnt = add cnt, c173
+    !c173
+    bh174 = call @sa_regex_replace_all(rh172, &K42, 4, &K43, 1)
+    c175 = call @chknz(bh174)
+    cnt = add cnt, c175
+    !c175
+    v176 = call @sa_regex_buffer_len(bh174)
+    c177 = call @chk(v176, 6)
+    cnt = add cnt, c177
+    !c177
+    !v176
+    p178 = call @sa_regex_buffer_data(bh174)
+    c179 = call @chknz(p178)
+    cnt = add cnt, c179
+    !c179
+    c180 = call @str_eq(p178, 6, &K44, 6)
+    cnt = add cnt, c180
+    !c180
+    !p178
+    rh181 = call @sa_regex_compile(&K45, 2, 1)
+    c182 = call @chknz(rh181)
+    cnt = add cnt, c182
+    !c182
+    bh183 = call @sa_regex_replace_all(rh181, &K46, 2, &K43, 1)
+    c184 = call @chknz(bh183)
+    cnt = add cnt, c184
+    !c184
+    v185 = call @sa_regex_buffer_len(bh183)
+    c186 = call @chk(v185, 5)
+    cnt = add cnt, c186
+    !c186
+    !v185
+    p187 = call @sa_regex_buffer_data(bh183)
+    c188 = call @chknz(p187)
+    cnt = add cnt, c188
+    !c188
+    c189 = call @str_eq(p187, 5, &K47, 5)
+    cnt = add cnt, c189
+    !c189
+    !p187
+    rh190 = call @sa_regex_compile(&K48, 1, 1)
+    c191 = call @chknz(rh190)
+    cnt = add cnt, c191
+    !c191
+    bh192 = call @sa_regex_replace(rh190, &K46, 2, &K49, 1)
+    c193 = call @chknz(bh192)
+    cnt = add cnt, c193
+    !c193
+    v194 = call @sa_regex_buffer_len(bh192)
+    c195 = call @chk(v194, 3)
+    cnt = add cnt, c195
+    !c195
+    !v194
+    p196 = call @sa_regex_buffer_data(bh192)
+    c197 = call @chknz(p196)
+    cnt = add cnt, c197
+    !c197
+    c198 = call @str_eq(p196, 3, &K50, 3)
+    cnt = add cnt, c198
+    !c198
+    !p196
+    rh199 = call @sa_regex_compile(&K51, 1, 1)
+    c200 = call @chknz(rh199)
+    cnt = add cnt, c200
+    !c200
+    bh201 = call @sa_regex_replace(rh199, &K46, 2, &K52, 1)
+    c202 = call @chknz(bh201)
+    cnt = add cnt, c202
+    !c202
+    v203 = call @sa_regex_buffer_len(bh201)
+    c204 = call @chk(v203, 3)
+    cnt = add cnt, c204
+    !c204
+    !v203
+    p205 = call @sa_regex_buffer_data(bh201)
+    c206 = call @chknz(p205)
+    cnt = add cnt, c206
+    !c206
+    c207 = call @str_eq(p205, 3, &K53, 3)
+    cnt = add cnt, c207
+    !c207
+    !p205
+    rh208 = call @sa_regex_compile(&K17, 1, 0)
+    c209 = call @chknz(rh208)
+    cnt = add cnt, c209
+    !c209
+    bh210 = call @sa_regex_replace(rh208, &K54, 6, &K55, 1)
+    c211 = call @chknz(bh210)
+    cnt = add cnt, c211
+    !c211
+    v212 = call @sa_regex_buffer_len(bh210)
+    c213 = call @chk(v212, 6)
+    cnt = add cnt, c213
+    !c213
+    !v212
+    p214 = call @sa_regex_buffer_data(bh210)
+    c215 = call @chknz(p214)
+    cnt = add cnt, c215
+    !c215
+    c216 = call @str_eq(p214, 6, &K56, 6)
+    cnt = add cnt, c216
+    !c216
+    !p214
+    rh217 = call @sa_regex_compile(&K57, 10, 0)
+    c218 = call @chknz(rh217)
+    cnt = add cnt, c218
+    !c218
+    bh219 = call @sa_regex_replace(rh217, &K46, 2, &K9, 4)
+    c220 = call @chknz(bh219)
+    cnt = add cnt, c220
+    !c220
+    v221 = call @sa_regex_buffer_len(bh219)
+    c222 = call @chk(v221, 2)
+    cnt = add cnt, c222
+    !c222
+    !v221
+    p223 = call @sa_regex_buffer_data(bh219)
+    c224 = call @chknz(p223)
+    cnt = add cnt, c224
+    !c224
+    c225 = call @str_eq(p223, 2, &K58, 2)
+    cnt = add cnt, c225
+    !c225
+    !p223
+    rh226 = call @sa_regex_compile(&K59, 3, 3)
+    c227 = call @chknz(rh226)
+    cnt = add cnt, c227
+    !c227
+    bh228 = call @sa_regex_replace(rh226, &K60, 5, &K61, 1)
+    c229 = call @chknz(bh228)
+    cnt = add cnt, c229
+    !c229
+    v230 = call @sa_regex_buffer_len(bh228)
+    c231 = call @chk(v230, 3)
+    cnt = add cnt, c231
+    !c231
+    !v230
+    p232 = call @sa_regex_buffer_data(bh228)
+    c233 = call @chknz(p232)
+    cnt = add cnt, c233
+    !c233
+    c234 = call @str_eq(p232, 3, &K62, 3)
+    cnt = add cnt, c234
+    !c234
+    !p232
+    store buf+0, 120 as u8
+    store buf+1, 0 as u8
+    store buf+2, 121 as u8
+    rh235 = call @sa_regex_compile(&K13, 1, 1)
+    c236 = call @chknz(rh235)
+    cnt = add cnt, c236
+    !c236
+    bh237 = call @sa_regex_replace(rh235, &K6, 3, &buf, 3)
+    c238 = call @chknz(bh237)
+    cnt = add cnt, c238
+    !c238
+    v239 = call @sa_regex_buffer_len(bh237)
+    c240 = call @chk(v239, 5)
+    cnt = add cnt, c240
+    !c240
+    !v239
+    v241 = call @sa_regex_replace(rh235, &buf, 3, &K6, 3)
+    c242 = call @chk(v241, 0)
+    cnt = add cnt, c242
+    !c242
+    !v241
+    v243 = call @sa_regex_replace_all(rh235, &buf, 3, &K6, 3)
+    c244 = call @chk(v243, 0)
+    cnt = add cnt, c244
+    !c244
+    !v243
+    v245 = call @sa_regex_split(rh235, &buf, 3, 0)
+    c246 = call @chk(v245, 0)
+    cnt = add cnt, c246
+    !c246
+    !v245
+    v247 = call @sa_regex_replace(999999, &nullp, 0, &nullp, 0)
+    c248 = call @chk(v247, 0)
+    cnt = add cnt, c248
+    !c248
+    !v247
+    v249 = call @sa_regex_replace_all(999999, &nullp, 0, &nullp, 0)
+    c250 = call @chk(v249, 0)
+    cnt = add cnt, c250
+    !c250
+    !v249
+    v251 = call @sa_regex_buffer_data(999999)
+    c252 = call @chk(v251, 0)
+    cnt = add cnt, c252
+    !c252
+    !v251
+    v253 = call @sa_regex_buffer_len(999999)
+    c254 = call @chk(v253, 0)
+    cnt = add cnt, c254
+    !c254
+    !v253
+    v255 = call @sa_regex_buffer_free(999999)
+    c256 = call @chk(v255, 2)
+    cnt = add cnt, c256
+    !c256
+    !v255
+    v257 = call @sa_regex_split(999999, &nullp, 0, 0)
+    c258 = call @chk(v257, 0)
+    cnt = add cnt, c258
+    !c258
+    !v257
+    v259 = call @sa_regex_split_count(999999)
+    c260 = call @chk(v259, 0)
+    cnt = add cnt, c260
+    !c260
+    !v259
+    v261 = call @sa_regex_split_ptr(999999, 0)
+    c262 = call @chk(v261, 0)
+    cnt = add cnt, c262
+    !c262
+    !v261
+    v263 = call @sa_regex_split_len(999999, 0)
+    c264 = call @chk(v263, 0)
+    cnt = add cnt, c264
+    !c264
+    !v263
+    v265 = call @sa_regex_split_free(999999)
+    c266 = call @chk(v265, 2)
+    cnt = add cnt, c266
+    !c266
+    !v265
+    rh267 = call @sa_regex_compile(&K17, 1, 1)
+    c268 = call @chknz(rh267)
+    cnt = add cnt, c268
+    !c268
+    v269 = call @sa_regex_replace(rh267, &nullp, 3, &K6, 3)
+    c270 = call @chk(v269, 0)
+    cnt = add cnt, c270
+    !c270
+    !v269
+    v271 = call @sa_regex_replace(rh267, &K6, 3, &nullp, 3)
+    c272 = call @chk(v271, 0)
+    cnt = add cnt, c272
+    !c272
+    !v271
+    v273 = call @sa_regex_split(rh267, &nullp, 3, 0)
+    c274 = call @chk(v273, 0)
+    cnt = add cnt, c274
+    !c274
+    !v273
+    bh275 = call @sa_regex_replace(rh267, &nullp, 0, &nullp, 0)
+    c276 = call @chknz(bh275)
+    cnt = add cnt, c276
+    !c276
+    v277 = call @sa_regex_buffer_len(bh275)
+    c278 = call @chk(v277, 0)
+    cnt = add cnt, c278
+    !c278
+    !v277
+    p279 = call @sa_regex_buffer_data(bh275)
+    c280 = call @chknz(p279)
+    cnt = add cnt, c280
+    !c280
+    !p279
+    v281 = call @sa_regex_buffer_free(bh275)
+    c282 = call @chk(v281, 0)
+    cnt = add cnt, c282
+    !c282
+    !v281
+    v283 = call @sa_regex_buffer_free(bh275)
+    c284 = call @chk(v283, 2)
+    cnt = add cnt, c284
+    !c284
+    !v283
+    v285 = call @sa_regex_buffer_len(bh275)
+    c286 = call @chk(v285, 0)
+    cnt = add cnt, c286
+    !c286
+    !v285
+    v287 = call @sa_regex_buffer_data(bh275)
+    c288 = call @chk(v287, 0)
+    cnt = add cnt, c288
+    !c288
+    !v287
+    rh289 = call @sa_regex_compile(&K63, 1, 1)
+    c290 = call @chknz(rh289)
+    cnt = add cnt, c290
+    !c290
+    lh291 = call @sa_regex_split(rh289, &K64, 5, 0)
+    c292 = call @chknz(lh291)
+    cnt = add cnt, c292
+    !c292
+    v293 = call @sa_regex_split_count(lh291)
+    c294 = call @chk(v293, 3)
+    cnt = add cnt, c294
+    !c294
+    !v293
+    v295 = call @sa_regex_split_len(lh291, 0)
+    c296 = call @chk(v295, 1)
+    cnt = add cnt, c296
+    !c296
+    !v295
+    p297 = call @sa_regex_split_ptr(lh291, 0)
+    c298 = call @chknz(p297)
+    cnt = add cnt, c298
+    !c298
+    c299 = call @str_eq(p297, 1, &K17, 1)
+    cnt = add cnt, c299
+    !c299
+    !p297
+    v300 = call @sa_regex_split_len(lh291, 1)
+    c301 = call @chk(v300, 1)
+    cnt = add cnt, c301
+    !c301
+    !v300
+    p302 = call @sa_regex_split_ptr(lh291, 1)
+    c303 = call @chknz(p302)
+    cnt = add cnt, c303
+    !c303
+    c304 = call @str_eq(p302, 1, &K13, 1)
+    cnt = add cnt, c304
+    !c304
+    !p302
+    v305 = call @sa_regex_split_len(lh291, 2)
+    c306 = call @chk(v305, 1)
+    cnt = add cnt, c306
+    !c306
+    !v305
+    p307 = call @sa_regex_split_ptr(lh291, 2)
+    c308 = call @chknz(p307)
+    cnt = add cnt, c308
+    !c308
+    c309 = call @str_eq(p307, 1, &K65, 1)
+    cnt = add cnt, c309
+    !c309
+    !p307
+    rh310 = call @sa_regex_compile(&K63, 1, 1)
+    c311 = call @chknz(rh310)
+    cnt = add cnt, c311
+    !c311
+    lh312 = call @sa_regex_split(rh310, &K66, 6, 0)
+    c313 = call @chknz(lh312)
+    cnt = add cnt, c313
+    !c313
+    v314 = call @sa_regex_split_count(lh312)
+    c315 = call @chk(v314, 5)
+    cnt = add cnt, c315
+    !c315
+    !v314
+    v316 = call @sa_regex_split_len(lh312, 0)
+    c317 = call @chk(v316, 0)
+    cnt = add cnt, c317
+    !c317
+    !v316
+    p318 = call @sa_regex_split_ptr(lh312, 0)
+    c319 = call @chknz(p318)
+    cnt = add cnt, c319
+    !c319
+    c320 = call @str_eq(p318, 0, &K67, 0)
+    cnt = add cnt, c320
+    !c320
+    !p318
+    v321 = call @sa_regex_split_len(lh312, 1)
+    c322 = call @chk(v321, 1)
+    cnt = add cnt, c322
+    !c322
+    !v321
+    p323 = call @sa_regex_split_ptr(lh312, 1)
+    c324 = call @chknz(p323)
+    cnt = add cnt, c324
+    !c324
+    c325 = call @str_eq(p323, 1, &K17, 1)
+    cnt = add cnt, c325
+    !c325
+    !p323
+    v326 = call @sa_regex_split_len(lh312, 2)
+    c327 = call @chk(v326, 0)
+    cnt = add cnt, c327
+    !c327
+    !v326
+    p328 = call @sa_regex_split_ptr(lh312, 2)
+    c329 = call @chknz(p328)
+    cnt = add cnt, c329
+    !c329
+    c330 = call @str_eq(p328, 0, &K67, 0)
+    cnt = add cnt, c330
+    !c330
+    !p328
+    v331 = call @sa_regex_split_len(lh312, 3)
+    c332 = call @chk(v331, 1)
+    cnt = add cnt, c332
+    !c332
+    !v331
+    p333 = call @sa_regex_split_ptr(lh312, 3)
+    c334 = call @chknz(p333)
+    cnt = add cnt, c334
+    !c334
+    c335 = call @str_eq(p333, 1, &K13, 1)
+    cnt = add cnt, c335
+    !c335
+    !p333
+    v336 = call @sa_regex_split_len(lh312, 4)
+    c337 = call @chk(v336, 0)
+    cnt = add cnt, c337
+    !c337
+    !v336
+    p338 = call @sa_regex_split_ptr(lh312, 4)
+    c339 = call @chknz(p338)
+    cnt = add cnt, c339
+    !c339
+    c340 = call @str_eq(p338, 0, &K67, 0)
+    cnt = add cnt, c340
+    !c340
+    !p338
+    rh341 = call @sa_regex_compile(&K0, 6, 1)
+    c342 = call @chknz(rh341)
+    cnt = add cnt, c342
+    !c342
+    lh343 = call @sa_regex_split(rh341, &K68, 8, 0)
+    c344 = call @chknz(lh343)
+    cnt = add cnt, c344
+    !c344
+    v345 = call @sa_regex_split_count(lh343)
+    c346 = call @chk(v345, 3)
+    cnt = add cnt, c346
+    !c346
+    !v345
+    v347 = call @sa_regex_split_len(lh343, 0)
+    c348 = call @chk(v347, 1)
+    cnt = add cnt, c348
+    !c348
+    !v347
+    p349 = call @sa_regex_split_ptr(lh343, 0)
+    c350 = call @chknz(p349)
+    cnt = add cnt, c350
+    !c350
+    c351 = call @str_eq(p349, 1, &K17, 1)
+    cnt = add cnt, c351
+    !c351
+    !p349
+    v352 = call @sa_regex_split_len(lh343, 1)
+    c353 = call @chk(v352, 1)
+    cnt = add cnt, c353
+    !c353
+    !v352
+    p354 = call @sa_regex_split_ptr(lh343, 1)
+    c355 = call @chknz(p354)
+    cnt = add cnt, c355
+    !c355
+    c356 = call @str_eq(p354, 1, &K13, 1)
+    cnt = add cnt, c356
+    !c356
+    !p354
+    v357 = call @sa_regex_split_len(lh343, 2)
+    c358 = call @chk(v357, 1)
+    cnt = add cnt, c358
+    !c358
+    !v357
+    p359 = call @sa_regex_split_ptr(lh343, 2)
+    c360 = call @chknz(p359)
+    cnt = add cnt, c360
+    !c360
+    c361 = call @str_eq(p359, 1, &K65, 1)
+    cnt = add cnt, c361
+    !c361
+    !p359
+    rh362 = call @sa_regex_compile(&K61, 1, 1)
+    c363 = call @chknz(rh362)
+    cnt = add cnt, c363
+    !c363
+    lh364 = call @sa_regex_split(rh362, &K6, 3, 0)
+    c365 = call @chknz(lh364)
+    cnt = add cnt, c365
+    !c365
+    v366 = call @sa_regex_split_count(lh364)
+    c367 = call @chk(v366, 1)
+    cnt = add cnt, c367
+    !c367
+    !v366
+    v368 = call @sa_regex_split_len(lh364, 0)
+    c369 = call @chk(v368, 3)
+    cnt = add cnt, c369
+    !c369
+    !v368
+    p370 = call @sa_regex_split_ptr(lh364, 0)
+    c371 = call @chknz(p370)
+    cnt = add cnt, c371
+    !c371
+    c372 = call @str_eq(p370, 3, &K6, 3)
+    cnt = add cnt, c372
+    !c372
+    !p370
+    rh373 = call @sa_regex_compile(&K63, 1, 1)
+    c374 = call @chknz(rh373)
+    cnt = add cnt, c374
+    !c374
+    lh375 = call @sa_regex_split(rh373, &K67, 0, 0)
+    c376 = call @chknz(lh375)
+    cnt = add cnt, c376
+    !c376
+    v377 = call @sa_regex_split_count(lh375)
+    c378 = call @chk(v377, 1)
+    cnt = add cnt, c378
+    !c378
+    !v377
+    v379 = call @sa_regex_split_len(lh375, 0)
+    c380 = call @chk(v379, 0)
+    cnt = add cnt, c380
+    !c380
+    !v379
+    p381 = call @sa_regex_split_ptr(lh375, 0)
+    c382 = call @chknz(p381)
+    cnt = add cnt, c382
+    !c382
+    c383 = call @str_eq(p381, 0, &K67, 0)
+    cnt = add cnt, c383
+    !c383
+    !p381
+    rh384 = call @sa_regex_compile(&K41, 2, 1)
+    c385 = call @chknz(rh384)
+    cnt = add cnt, c385
+    !c385
+    lh386 = call @sa_regex_split(rh384, &K67, 0, 0)
+    c387 = call @chknz(lh386)
+    cnt = add cnt, c387
+    !c387
+    v388 = call @sa_regex_split_count(lh386)
+    c389 = call @chk(v388, 0)
+    cnt = add cnt, c389
+    !c389
+    !v388
+    rh390 = call @sa_regex_compile(&K17, 1, 1)
+    c391 = call @chknz(rh390)
+    cnt = add cnt, c391
+    !c391
+    lh392 = call @sa_regex_split(rh390, &K18, 3, 0)
+    c393 = call @chknz(lh392)
+    cnt = add cnt, c393
+    !c393
+    v394 = call @sa_regex_split_count(lh392)
+    c395 = call @chk(v394, 4)
+    cnt = add cnt, c395
+    !c395
+    !v394
+    v396 = call @sa_regex_split_len(lh392, 0)
+    c397 = call @chk(v396, 0)
+    cnt = add cnt, c397
+    !c397
+    !v396
+    p398 = call @sa_regex_split_ptr(lh392, 0)
+    c399 = call @chknz(p398)
+    cnt = add cnt, c399
+    !c399
+    c400 = call @str_eq(p398, 0, &K67, 0)
+    cnt = add cnt, c400
+    !c400
+    !p398
+    v401 = call @sa_regex_split_len(lh392, 1)
+    c402 = call @chk(v401, 0)
+    cnt = add cnt, c402
+    !c402
+    !v401
+    p403 = call @sa_regex_split_ptr(lh392, 1)
+    c404 = call @chknz(p403)
+    cnt = add cnt, c404
+    !c404
+    c405 = call @str_eq(p403, 0, &K67, 0)
+    cnt = add cnt, c405
+    !c405
+    !p403
+    v406 = call @sa_regex_split_len(lh392, 2)
+    c407 = call @chk(v406, 0)
+    cnt = add cnt, c407
+    !c407
+    !v406
+    p408 = call @sa_regex_split_ptr(lh392, 2)
+    c409 = call @chknz(p408)
+    cnt = add cnt, c409
+    !c409
+    c410 = call @str_eq(p408, 0, &K67, 0)
+    cnt = add cnt, c410
+    !c410
+    !p408
+    v411 = call @sa_regex_split_len(lh392, 3)
+    c412 = call @chk(v411, 0)
+    cnt = add cnt, c412
+    !c412
+    !v411
+    p413 = call @sa_regex_split_ptr(lh392, 3)
+    c414 = call @chknz(p413)
+    cnt = add cnt, c414
+    !c414
+    c415 = call @str_eq(p413, 0, &K67, 0)
+    cnt = add cnt, c415
+    !c415
+    !p413
+    rh416 = call @sa_regex_compile(&K69, 8, 1)
+    c417 = call @chknz(rh416)
+    cnt = add cnt, c417
+    !c417
+    lh418 = call @sa_regex_split(rh416, &K70, 6, 0)
+    c419 = call @chknz(lh418)
+    cnt = add cnt, c419
+    !c419
+    v420 = call @sa_regex_split_count(lh418)
+    c421 = call @chk(v420, 5)
+    cnt = add cnt, c421
+    !c421
+    !v420
+    v422 = call @sa_regex_split_len(lh418, 0)
+    c423 = call @chk(v422, 1)
+    cnt = add cnt, c423
+    !c423
+    !v422
+    p424 = call @sa_regex_split_ptr(lh418, 0)
+    c425 = call @chknz(p424)
+    cnt = add cnt, c425
+    !c425
+    c426 = call @str_eq(p424, 1, &K17, 1)
+    cnt = add cnt, c426
+    !c426
+    !p424
+    v427 = call @sa_regex_split_len(lh418, 1)
+    c428 = call @chk(v427, 2)
+    cnt = add cnt, c428
+    !c428
+    !v427
+    p429 = call @sa_regex_split_ptr(lh418, 1)
+    c430 = call @chknz(p429)
+    cnt = add cnt, c430
+    !c430
+    c431 = call @str_eq(p429, 2, &K71, 2)
+    cnt = add cnt, c431
+    !c431
+    !p429
+    v432 = call @sa_regex_split_len(lh418, 2)
+    c433 = call @chk(v432, 1)
+    cnt = add cnt, c433
+    !c433
+    !v432
+    p434 = call @sa_regex_split_ptr(lh418, 2)
+    c435 = call @chknz(p434)
+    cnt = add cnt, c435
+    !c435
+    c436 = call @str_eq(p434, 1, &K13, 1)
+    cnt = add cnt, c436
+    !c436
+    !p434
+    v437 = call @sa_regex_split_len(lh418, 3)
+    c438 = call @chk(v437, 1)
+    cnt = add cnt, c438
+    !c438
+    !v437
+    p439 = call @sa_regex_split_ptr(lh418, 3)
+    c440 = call @chknz(p439)
+    cnt = add cnt, c440
+    !c440
+    c441 = call @str_eq(p439, 1, &K72, 1)
+    cnt = add cnt, c441
+    !c441
+    !p439
+    v442 = call @sa_regex_split_len(lh418, 4)
+    c443 = call @chk(v442, 1)
+    cnt = add cnt, c443
+    !c443
+    !v442
+    p444 = call @sa_regex_split_ptr(lh418, 4)
+    c445 = call @chknz(p444)
+    cnt = add cnt, c445
+    !c445
+    c446 = call @str_eq(p444, 1, &K65, 1)
+    cnt = add cnt, c446
+    !c446
+    !p444
+    rh447 = call @sa_regex_compile(&K73, 7, 1)
+    c448 = call @chknz(rh447)
+    cnt = add cnt, c448
+    !c448
+    lh449 = call @sa_regex_split(rh447, &K74, 5, 0)
+    c450 = call @chknz(lh449)
+    cnt = add cnt, c450
+    !c450
+    v451 = call @sa_regex_split_count(lh449)
+    c452 = call @chk(v451, 7)
+    cnt = add cnt, c452
+    !c452
+    !v451
+    v453 = call @sa_regex_split_len(lh449, 0)
+    c454 = call @chk(v453, 1)
+    cnt = add cnt, c454
+    !c454
+    !v453
+    p455 = call @sa_regex_split_ptr(lh449, 0)
+    c456 = call @chknz(p455)
+    cnt = add cnt, c456
+    !c456
+    c457 = call @str_eq(p455, 1, &K17, 1)
+    cnt = add cnt, c457
+    !c457
+    !p455
+    v458 = call @sa_regex_split_len(lh449, 1)
+    c459 = call @chk(v458, 1)
+    cnt = add cnt, c459
+    !c459
+    !v458
+    p460 = call @sa_regex_split_ptr(lh449, 1)
+    c461 = call @chknz(p460)
+    cnt = add cnt, c461
+    !c461
+    c462 = call @str_eq(p460, 1, &K63, 1)
+    cnt = add cnt, c462
+    !c462
+    !p460
+    v463 = call @sa_regex_split_ptr(lh449, 2)
+    c464 = call @chk(v463, 0)
+    cnt = add cnt, c464
+    !c464
+    !v463
+    v465 = call @sa_regex_split_len(lh449, 2)
+    c466 = call @chk(v465, 0)
+    cnt = add cnt, c466
+    !c466
+    !v465
+    v467 = call @sa_regex_split_len(lh449, 3)
+    c468 = call @chk(v467, 1)
+    cnt = add cnt, c468
+    !c468
+    !v467
+    p469 = call @sa_regex_split_ptr(lh449, 3)
+    c470 = call @chknz(p469)
+    cnt = add cnt, c470
+    !c470
+    c471 = call @str_eq(p469, 1, &K13, 1)
+    cnt = add cnt, c471
+    !c471
+    !p469
+    v472 = call @sa_regex_split_ptr(lh449, 4)
+    c473 = call @chk(v472, 0)
+    cnt = add cnt, c473
+    !c473
+    !v472
+    v474 = call @sa_regex_split_len(lh449, 4)
+    c475 = call @chk(v474, 0)
+    cnt = add cnt, c475
+    !c475
+    !v474
+    v476 = call @sa_regex_split_len(lh449, 5)
+    c477 = call @chk(v476, 1)
+    cnt = add cnt, c477
+    !c477
+    !v476
+    p478 = call @sa_regex_split_ptr(lh449, 5)
+    c479 = call @chknz(p478)
+    cnt = add cnt, c479
+    !c479
+    c480 = call @str_eq(p478, 1, &K75, 1)
+    cnt = add cnt, c480
+    !c480
+    !p478
+    v481 = call @sa_regex_split_len(lh449, 6)
+    c482 = call @chk(v481, 1)
+    cnt = add cnt, c482
+    !c482
+    !v481
+    p483 = call @sa_regex_split_ptr(lh449, 6)
+    c484 = call @chknz(p483)
+    cnt = add cnt, c484
+    !c484
+    c485 = call @str_eq(p483, 1, &K65, 1)
+    cnt = add cnt, c485
+    !c485
+    !p483
+    rh486 = call @sa_regex_compile(&K45, 2, 1)
+    c487 = call @chknz(rh486)
+    cnt = add cnt, c487
+    !c487
+    lh488 = call @sa_regex_split(rh486, &K46, 2, 0)
+    c489 = call @chknz(lh488)
+    cnt = add cnt, c489
+    !c489
+    v490 = call @sa_regex_split_count(lh488)
+    c491 = call @chk(v490, 3)
+    cnt = add cnt, c491
+    !c491
+    !v490
+    v492 = call @sa_regex_split_len(lh488, 0)
+    c493 = call @chk(v492, 1)
+    cnt = add cnt, c493
+    !c493
+    !v492
+    p494 = call @sa_regex_split_ptr(lh488, 0)
+    c495 = call @chknz(p494)
+    cnt = add cnt, c495
+    !c495
+    c496 = call @str_eq(p494, 1, &K17, 1)
+    cnt = add cnt, c496
+    !c496
+    !p494
+    v497 = call @sa_regex_split_len(lh488, 1)
+    c498 = call @chk(v497, 1)
+    cnt = add cnt, c498
+    !c498
+    !v497
+    p499 = call @sa_regex_split_ptr(lh488, 1)
+    c500 = call @chknz(p499)
+    cnt = add cnt, c500
+    !c500
+    c501 = call @str_eq(p499, 1, &K13, 1)
+    cnt = add cnt, c501
+    !c501
+    !p499
+    v502 = call @sa_regex_split_len(lh488, 2)
+    c503 = call @chk(v502, 0)
+    cnt = add cnt, c503
+    !c503
+    !v502
+    p504 = call @sa_regex_split_ptr(lh488, 2)
+    c505 = call @chknz(p504)
+    cnt = add cnt, c505
+    !c505
+    c506 = call @str_eq(p504, 0, &K67, 0)
+    cnt = add cnt, c506
+    !c506
+    !p504
+    rh507 = call @sa_regex_compile(&K41, 2, 1)
+    c508 = call @chknz(rh507)
+    cnt = add cnt, c508
+    !c508
+    lh509 = call @sa_regex_split(rh507, &K42, 4, 0)
+    c510 = call @chknz(lh509)
+    cnt = add cnt, c510
+    !c510
+    v511 = call @sa_regex_split_count(lh509)
+    c512 = call @chk(v511, 3)
+    cnt = add cnt, c512
+    !c512
+    !v511
+    v513 = call @sa_regex_split_len(lh509, 0)
+    c514 = call @chk(v513, 1)
+    cnt = add cnt, c514
+    !c514
+    !v513
+    p515 = call @sa_regex_split_ptr(lh509, 0)
+    c516 = call @chknz(p515)
+    cnt = add cnt, c516
+    !c516
+    c517 = call @str_eq(p515, 1, &K13, 1)
+    cnt = add cnt, c517
+    !c517
+    !p515
+    v518 = call @sa_regex_split_len(lh509, 1)
+    c519 = call @chk(v518, 1)
+    cnt = add cnt, c519
+    !c519
+    !v518
+    p520 = call @sa_regex_split_ptr(lh509, 1)
+    c521 = call @chknz(p520)
+    cnt = add cnt, c521
+    !c521
+    c522 = call @str_eq(p520, 1, &K13, 1)
+    cnt = add cnt, c522
+    !c522
+    !p520
+    v523 = call @sa_regex_split_len(lh509, 2)
+    c524 = call @chk(v523, 0)
+    cnt = add cnt, c524
+    !c524
+    !v523
+    p525 = call @sa_regex_split_ptr(lh509, 2)
+    c526 = call @chknz(p525)
+    cnt = add cnt, c526
+    !c526
+    c527 = call @str_eq(p525, 0, &K67, 0)
+    cnt = add cnt, c527
+    !c527
+    !p525
+    rh528 = call @sa_regex_compile(&K63, 1, 1)
+    c529 = call @chknz(rh528)
+    cnt = add cnt, c529
+    !c529
+    lh530 = call @sa_regex_split(rh528, &K76, 7, 2)
+    c531 = call @chknz(lh530)
+    cnt = add cnt, c531
+    !c531
+    v532 = call @sa_regex_split_count(lh530)
+    c533 = call @chk(v532, 2)
+    cnt = add cnt, c533
+    !c533
+    !v532
+    v534 = call @sa_regex_split_len(lh530, 0)
+    c535 = call @chk(v534, 1)
+    cnt = add cnt, c535
+    !c535
+    !v534
+    p536 = call @sa_regex_split_ptr(lh530, 0)
+    c537 = call @chknz(p536)
+    cnt = add cnt, c537
+    !c537
+    c538 = call @str_eq(p536, 1, &K17, 1)
+    cnt = add cnt, c538
+    !c538
+    !p536
+    v539 = call @sa_regex_split_len(lh530, 1)
+    c540 = call @chk(v539, 1)
+    cnt = add cnt, c540
+    !c540
+    !v539
+    p541 = call @sa_regex_split_ptr(lh530, 1)
+    c542 = call @chknz(p541)
+    cnt = add cnt, c542
+    !c542
+    c543 = call @str_eq(p541, 1, &K13, 1)
+    cnt = add cnt, c543
+    !c543
+    !p541
+    rh544 = call @sa_regex_compile(&K63, 1, 1)
+    c545 = call @chknz(rh544)
+    cnt = add cnt, c545
+    !c545
+    lh546 = call @sa_regex_split(rh544, &K76, 7, 1)
+    c547 = call @chknz(lh546)
+    cnt = add cnt, c547
+    !c547
+    v548 = call @sa_regex_split_count(lh546)
+    c549 = call @chk(v548, 1)
+    cnt = add cnt, c549
+    !c549
+    !v548
+    v550 = call @sa_regex_split_len(lh546, 0)
+    c551 = call @chk(v550, 1)
+    cnt = add cnt, c551
+    !c551
+    !v550
+    p552 = call @sa_regex_split_ptr(lh546, 0)
+    c553 = call @chknz(p552)
+    cnt = add cnt, c553
+    !c553
+    c554 = call @str_eq(p552, 1, &K17, 1)
+    cnt = add cnt, c554
+    !c554
+    !p552
+    rh555 = call @sa_regex_compile(&K63, 1, 1)
+    c556 = call @chknz(rh555)
+    cnt = add cnt, c556
+    !c556
+    lh557 = call @sa_regex_split(rh555, &K76, 7, 99)
+    c558 = call @chknz(lh557)
+    cnt = add cnt, c558
+    !c558
+    v559 = call @sa_regex_split_count(lh557)
+    c560 = call @chk(v559, 4)
+    cnt = add cnt, c560
+    !c560
+    !v559
+    v561 = call @sa_regex_split_len(lh557, 0)
+    c562 = call @chk(v561, 1)
+    cnt = add cnt, c562
+    !c562
+    !v561
+    p563 = call @sa_regex_split_ptr(lh557, 0)
+    c564 = call @chknz(p563)
+    cnt = add cnt, c564
+    !c564
+    c565 = call @str_eq(p563, 1, &K17, 1)
+    cnt = add cnt, c565
+    !c565
+    !p563
+    v566 = call @sa_regex_split_len(lh557, 1)
+    c567 = call @chk(v566, 1)
+    cnt = add cnt, c567
+    !c567
+    !v566
+    p568 = call @sa_regex_split_ptr(lh557, 1)
+    c569 = call @chknz(p568)
+    cnt = add cnt, c569
+    !c569
+    c570 = call @str_eq(p568, 1, &K13, 1)
+    cnt = add cnt, c570
+    !c570
+    !p568
+    v571 = call @sa_regex_split_len(lh557, 2)
+    c572 = call @chk(v571, 1)
+    cnt = add cnt, c572
+    !c572
+    !v571
+    p573 = call @sa_regex_split_ptr(lh557, 2)
+    c574 = call @chknz(p573)
+    cnt = add cnt, c574
+    !c574
+    c575 = call @str_eq(p573, 1, &K65, 1)
+    cnt = add cnt, c575
+    !c575
+    !p573
+    v576 = call @sa_regex_split_len(lh557, 3)
+    c577 = call @chk(v576, 1)
+    cnt = add cnt, c577
+    !c577
+    !v576
+    p578 = call @sa_regex_split_ptr(lh557, 3)
+    c579 = call @chknz(p578)
+    cnt = add cnt, c579
+    !c579
+    c580 = call @str_eq(p578, 1, &K77, 1)
+    cnt = add cnt, c580
+    !c580
+    !p578
+    rh581 = call @sa_regex_compile(&K78, 7, 1)
+    c582 = call @chknz(rh581)
+    cnt = add cnt, c582
+    !c582
+    lh583 = call @sa_regex_split(rh581, &K79, 5, 3)
+    c584 = call @chknz(lh583)
+    cnt = add cnt, c584
+    !c584
+    v585 = call @sa_regex_split_count(lh583)
+    c586 = call @chk(v585, 3)
+    cnt = add cnt, c586
+    !c586
+    !v585
+    v587 = call @sa_regex_split_len(lh583, 0)
+    c588 = call @chk(v587, 1)
+    cnt = add cnt, c588
+    !c588
+    !v587
+    p589 = call @sa_regex_split_ptr(lh583, 0)
+    c590 = call @chknz(p589)
+    cnt = add cnt, c590
+    !c590
+    c591 = call @str_eq(p589, 1, &K17, 1)
+    cnt = add cnt, c591
+    !c591
+    !p589
+    v592 = call @sa_regex_split_len(lh583, 1)
+    c593 = call @chk(v592, 1)
+    cnt = add cnt, c593
+    !c593
+    !v592
+    p594 = call @sa_regex_split_ptr(lh583, 1)
+    c595 = call @chknz(p594)
+    cnt = add cnt, c595
+    !c595
+    c596 = call @str_eq(p594, 1, &K80, 1)
+    cnt = add cnt, c596
+    !c596
+    !p594
+    v597 = call @sa_regex_split_len(lh583, 2)
+    c598 = call @chk(v597, 1)
+    cnt = add cnt, c598
+    !c598
+    !v597
+    p599 = call @sa_regex_split_ptr(lh583, 2)
+    c600 = call @chknz(p599)
+    cnt = add cnt, c600
+    !c600
+    c601 = call @str_eq(p599, 1, &K13, 1)
+    cnt = add cnt, c601
+    !c601
+    !p599
+    rh602 = call @sa_regex_compile(&K63, 1, 1)
+    c603 = call @chknz(rh602)
+    cnt = add cnt, c603
+    !c603
+    lh604 = call @sa_regex_split(rh602, &K81, 3, -1)
+    c605 = call @chknz(lh604)
+    cnt = add cnt, c605
+    !c605
+    v606 = call @sa_regex_split_count(lh604)
+    c607 = call @chk(v606, 1)
+    cnt = add cnt, c607
+    !c607
+    !v606
+    v608 = call @sa_regex_split_len(lh604, 0)
+    c609 = call @chk(v608, 1)
+    cnt = add cnt, c609
+    !c609
+    !v608
+    p610 = call @sa_regex_split_ptr(lh604, 0)
+    c611 = call @chknz(p610)
+    cnt = add cnt, c611
+    !c611
+    c612 = call @str_eq(p610, 1, &K17, 1)
+    cnt = add cnt, c612
+    !c612
+    !p610
+    rh613 = call @sa_regex_compile(&K63, 1, 1)
+    c614 = call @chknz(rh613)
+    cnt = add cnt, c614
+    !c614
+    lh615 = call @sa_regex_split(rh613, &K81, 3, 0)
+    c616 = call @chknz(lh615)
+    cnt = add cnt, c616
+    !c616
+    v617 = call @sa_regex_split_count(lh615)
+    c618 = call @chk(v617, 2)
+    cnt = add cnt, c618
+    !c618
+    !v617
+    v619 = call @sa_regex_split_len(lh615, 0)
+    c620 = call @chk(v619, 1)
+    cnt = add cnt, c620
+    !c620
+    !v619
+    p621 = call @sa_regex_split_ptr(lh615, 0)
+    c622 = call @chknz(p621)
+    cnt = add cnt, c622
+    !c622
+    c623 = call @str_eq(p621, 1, &K17, 1)
+    cnt = add cnt, c623
+    !c623
+    !p621
+    v624 = call @sa_regex_split_len(lh615, 1)
+    c625 = call @chk(v624, 1)
+    cnt = add cnt, c625
+    !c625
+    !v624
+    p626 = call @sa_regex_split_ptr(lh615, 1)
+    c627 = call @chknz(p626)
+    cnt = add cnt, c627
+    !c627
+    c628 = call @str_eq(p626, 1, &K13, 1)
+    cnt = add cnt, c628
+    !c628
+    !p626
+    v629 = call @sa_regex_split_ptr(lh615, 2)
+    c630 = call @chk(v629, 0)
+    cnt = add cnt, c630
+    !c630
+    !v629
+    v631 = call @sa_regex_split_len(lh615, 2)
+    c632 = call @chk(v631, 0)
+    cnt = add cnt, c632
+    !c632
+    !v631
+    v633 = call @sa_regex_split_ptr(lh615, -1)
+    c634 = call @chk(v633, 0)
+    cnt = add cnt, c634
+    !c634
+    !v633
+    v635 = call @sa_regex_split_free(lh615)
+    c636 = call @chk(v635, 0)
+    cnt = add cnt, c636
+    !c636
+    !v635
+    v637 = call @sa_regex_split_free(lh615)
+    c638 = call @chk(v637, 2)
+    cnt = add cnt, c638
+    !c638
+    !v637
+    v639 = call @sa_regex_split_count(lh615)
+    c640 = call @chk(v639, 0)
+    cnt = add cnt, c640
+    !c640
+    !v639
+    !lh615
+    !rh613
+    !lh604
+    !rh602
+    !lh583
+    !rh581
+    !lh557
+    !rh555
+    !lh546
+    !rh544
+    !lh530
+    !rh528
+    !lh509
+    !rh507
+    !lh488
+    !rh486
+    !lh449
+    !rh447
+    !lh418
+    !rh416
+    !lh392
+    !rh390
+    !lh386
+    !rh384
+    !lh375
+    !rh373
+    !lh364
+    !rh362
+    !lh343
+    !rh341
+    !lh312
+    !rh310
+    !lh291
+    !rh289
+    !bh275
+    !rh267
+    !bh237
+    !rh235
+    !bh228
+    !rh226
+    !bh219
+    !rh217
+    !bh210
+    !rh208
+    !bh201
+    !rh199
+    !bh192
+    !rh190
+    !bh183
+    !rh181
+    !bh174
+    !rh172
+    !bh165
+    !rh163
+    !bh156
+    !rh154
+    !bh147
+    !rh145
+    !bh138
+    !rh136
+    !bh129
+    !rh127
+    !bh120
+    !rh118
+    !bh111
+    !rh109
+    !bh102
+    !rh100
+    !bh93
+    !rh91
+    !bh84
+    !rh82
+    !bh75
+    !rh73
+    !bh66
+    !rh64
+    !bh57
+    !rh55
+    !bh48
+    !rh46
+    !bh39
+    !rh37
+    !bh30
+    !rh28
+    !bh21
+    !rh19
+    !bh12
+    !rh10
+    !bh3
+    !rh1
+    !buf
+    !nullp
+    ok = eq cnt, 356
+    !cnt
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

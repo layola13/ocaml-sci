@@ -1,0 +1,195 @@
+// io_read family (unit 63c): read/read_exact/read_line on
+// stdin handle 1 only (other handles return 2, outs
+// untouched). Stdin fixture: "ab\ncdef\ngh" (10 bytes, no
+// trailing newline), fed identically to both routes.
+// read_exact EOF returns 6 copying nothing; read_line
+// includes the newline, stops at maxb, EOF ends the line;
+// line handle reads via io_buffer_* (same fmt table).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_io_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_io_read_exact(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_io_read_line(h: u64, maxb: u64, &out: ptr) -> i32
+@extern sa_io_buffer_data(h: u64) -> ptr
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    slot = alloc 8
+    buf = alloc 16
+
+    store slot+0, 77 as u64
+    r = call @sa_io_read(2, &buf, 4, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = load slot+0 as u64
+    c = call @chk(r, 77)
+    cnt = add cnt, c
+    r = call @sa_io_read_exact(3, &buf, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_io_read_line(0, 10, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = load slot+0 as u64
+    c = call @chk(r, 77)
+    cnt = add cnt, c
+    r = call @sa_io_read_line(neg1, 10, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = load slot+0 as u64
+    c = call @chk(r, 77)
+    cnt = add cnt, c
+    r = call @sa_io_read(1, &buf, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load slot+0 as u64
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = load buf+0 as u8
+    c = call @chk(r, 97)
+    cnt = add cnt, c
+    r = load buf+1 as u8
+    c = call @chk(r, 98)
+    cnt = add cnt, c
+    r = call @sa_io_read_line(1, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_io_buffer_len(h)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    bp = call @sa_io_buffer_data(h)
+    r = load bp+0 as u8
+    c = call @chk(r, 10)
+    cnt = add cnt, c
+    r = call @sa_io_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_read_exact(1, &buf, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load buf+0 as u8
+    c = call @chk(r, 99)
+    cnt = add cnt, c
+    r = load buf+1 as u8
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    r = load buf+2 as u8
+    c = call @chk(r, 101)
+    cnt = add cnt, c
+    r = load buf+3 as u8
+    c = call @chk(r, 102)
+    cnt = add cnt, c
+    r = call @sa_io_read_line(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    r = call @sa_io_buffer_len(h)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    bp = call @sa_io_buffer_data(h)
+    r = load bp+0 as u8
+    c = call @chk(r, 10)
+    cnt = add cnt, c
+    r = call @sa_io_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_read_line(1, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    r = call @sa_io_buffer_len(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    bp = call @sa_io_buffer_data(h)
+    r = load bp+0 as u8
+    c = call @chk(r, 103)
+    cnt = add cnt, c
+    r = load bp+1 as u8
+    c = call @chk(r, 104)
+    cnt = add cnt, c
+    r = call @sa_io_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_read_exact(1, &buf, 4)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = load buf+0 as u8
+    c = call @chk(r, 99)
+    cnt = add cnt, c
+    r = load buf+1 as u8
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    r = load buf+2 as u8
+    c = call @chk(r, 101)
+    cnt = add cnt, c
+    r = load buf+3 as u8
+    c = call @chk(r, 102)
+    cnt = add cnt, c
+    r = call @sa_io_read(1, &buf, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load slot+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_read_exact(1, &buf, 1)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_io_read_line(1, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    c = sgt h, 0
+    cnt = add cnt, c
+    r = call @sa_io_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bp = call @sa_io_buffer_data(h)
+    c = sgt bp, 0
+    cnt = add cnt, c
+    r = call @sa_io_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_read_line(1, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    r = call @sa_io_buffer_len(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_read(1, &buf, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load slot+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_io_read_exact(1, &buf, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 49
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

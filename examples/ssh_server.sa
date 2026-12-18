@@ -1,0 +1,235 @@
+// ssh server family vs examples/ssh_echo_client.mjs (unit 43c).
+// Password session (deny wrong, accept hunter2) + keyfile
+// session (query state 0, signed state 1), exec channel echo.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_ssh_server_listen(&addr: ptr, alen: u64, port: u32, &hk: ptr, hklen: u64, &out: ptr) -> i32
+@extern sa_std_ssh_server_bind_close(h: u64) -> i32
+@extern sa_std_ssh_server_accept(h: u64, &out: ptr) -> i32
+@extern sa_std_ssh_server_auth_next(h: u64, &out_kind: ptr, &out_user: ptr, &out_secret: ptr, &out_state: ptr) -> i32
+@extern sa_std_ssh_server_auth_accept(h: u64) -> i32
+@extern sa_std_ssh_server_auth_deny(h: u64) -> i32
+@extern sa_std_ssh_server_channel_accept(h: u64, &out: ptr) -> i32
+@extern sa_std_ssh_server_channel_exec(h: u64, &out_kind: ptr, &out_cmd: ptr) -> i32
+@extern sa_std_ssh_channel_write(h: u64, stream: u32, &data: ptr, dlen: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(h: u64, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(h: u64, code: i32) -> i32
+@extern sa_std_ssh_channel_close(h: u64) -> i32
+@extern sa_std_ssh_server_session_close(h: u64) -> i32
+@extern sa_std_process_spawn(&argv: ptr, alen: u64, &out: ptr) -> u64
+@extern sa_std_process_wait(h: u64, &out: ptr) -> u64
+@extern sa_std_process_close(h: u64) -> u64
+@const LOOP = utf8:"127.0.0.1"
+@const BADADDR = utf8:"999.1.1.1"
+@const HOSTKEY = utf8:"/tmp/sa-ssh43/hostkey"
+@const NOKEY = utf8:"/tmp/sa-ssh43/nope"
+@const SRVOUT = utf8:"srv-out"
+@const SRVOUT2 = utf8:"srv-out2"
+@const SRVERR = utf8:"srv-err"
+@const NODE = utf8:"/usr/bin/node"
+@const CLIENT = utf8:"examples/ssh_echo_client.mjs"
+@const SETUP = utf8:"setup"
+@const RUN = utf8:"run"
+@const RUNKEY = utf8:"runkey"
+@const PORT = utf8:"18446"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    slot4 = alloc 8
+    buf = alloc 128
+    argv = alloc 64
+    nullp = 0 as ptr
+    store argv+0, &NODE as u64
+    store argv+8, 13 as u64
+    store argv+16, &CLIENT as u64
+    store argv+24, 28 as u64
+    store argv+32, &SETUP as u64
+    store argv+40, 5 as u64
+    r = call @sa_std_process_spawn(&argv, 3, &slot)
+    proc = load slot+0 as u64
+    r = call @sa_std_process_wait(proc, &slot)
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_std_process_close(proc)
+    r = call @sa_std_ssh_server_listen(&LOOP, 9, 18446, &NOKEY, 18, &slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_listen(&BADADDR, 9, 18446, &HOSTKEY, 21, &slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_listen(&LOOP, 9, 18446, &HOSTKEY, 21, &nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_listen(&LOOP, 9, 18446, &HOSTKEY, 21, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bind = load slot+0 as u64
+    r = call @sa_std_ssh_server_accept(999999, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    store argv+32, &RUN as u64
+    store argv+40, 3 as u64
+    store argv+48, &PORT as u64
+    store argv+56, 5 as u64
+    r = call @sa_std_process_spawn(&argv, 4, &slot)
+    proc = load slot+0 as u64
+    r = call @sa_std_ssh_server_accept(bind, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    sess = load slot+0 as u64
+    r = call @sa_std_ssh_server_auth_accept(sess)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_auth_next(sess, &slot, &slot2, &slot3, &slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    bh = load slot3+0 as u64
+    bl = call @sa_std_ssh_buffer_len(bh)
+    c = call @chk(bl, 5)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_auth_deny(sess)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_auth_next(sess, &slot, &slot2, &slot3, &slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bh = load slot3+0 as u64
+    bl = call @sa_std_ssh_buffer_len(bh)
+    c = call @chk(bl, 7)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_auth_accept(sess)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_channel_accept(sess, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    chan = load slot+0 as u64
+    r = call @sa_std_ssh_server_channel_exec(sess, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    bh = load slot2+0 as u64
+    bl = call @sa_std_ssh_buffer_len(bh)
+    c = call @chk(bl, 7)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_channel_read(chan, 0, &buf, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 112)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_channel_write(chan, 0, &SRVOUT, 7, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_channel_write(chan, 1, &SRVERR, 7, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_channel_send_exit(chan, 7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_channel_close(chan)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_channel_close(chan)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_session_close(sess)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_process_wait(proc, &slot)
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_std_process_close(proc)
+    store argv+32, &RUNKEY as u64
+    store argv+40, 6 as u64
+    r = call @sa_std_process_spawn(&argv, 4, &slot)
+    proc = load slot+0 as u64
+    r = call @sa_std_ssh_server_accept(bind, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    sess = load slot+0 as u64
+    r = call @sa_std_ssh_server_auth_next(sess, &slot, &slot2, &slot3, &slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    v = load slot4+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_auth_accept(sess)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_auth_next(sess, &slot, &slot2, &slot3, &slot4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot4+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_auth_accept(sess)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_channel_accept(sess, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    chan = load slot+0 as u64
+    r = call @sa_std_ssh_server_channel_exec(sess, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_channel_write(chan, 0, &SRVOUT2, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_channel_send_exit(chan, 0)
+    r = call @sa_std_ssh_channel_close(chan)
+    r = call @sa_std_ssh_server_session_close(sess)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_process_wait(proc, &slot)
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_std_process_close(proc)
+    r = call @sa_std_ssh_server_bind_close(bind)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_ssh_server_bind_close(bind)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    done = eq cnt, 45
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

@@ -1,0 +1,97 @@
+// thread_local family (unit 71d): supported stores u32 1
+// (null out -> -22); slot(key) per-key 8-byte zero cell,
+// same key same ptr, contents persist.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_thread_local_supported(out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    neg22 = sub 0, 22
+    slot = alloc 8
+    nullp = 0 as ptr
+    store slot+0, 77 as u64
+    store slot+4, 171 as u8
+    r = call @sa_thread_local_supported(slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = load slot+0 as u32
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = load slot+4 as u8
+    c = call @chk(r, 171)
+    cnt = add cnt, c
+    r = call @sa_thread_local_supported(nullp)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    p1 = call @sa_thread_local_slot(1)
+    c = ne p1, nullp
+    cnt = add cnt, c
+    r = load p1+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store p1+0, 12345 as u64
+    p1b = call @sa_thread_local_slot(1)
+    c = eq p1, p1b
+    cnt = add cnt, c
+    r = load p1b+0 as u64
+    c = call @chk(r, 12345)
+    cnt = add cnt, c
+    p2 = call @sa_thread_local_slot(2)
+    c = ne p1, p2
+    cnt = add cnt, c
+    r = load p2+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store p2+0, 999 as u64
+    r = load p1+0 as u64
+    c = call @chk(r, 12345)
+    cnt = add cnt, c
+    r = load p2+0 as u64
+    c = call @chk(r, 999)
+    cnt = add cnt, c
+    p0 = call @sa_thread_local_slot(0)
+    c = ne p0, p1
+    cnt = add cnt, c
+    c = ne p0, p2
+    cnt = add cnt, c
+    r = load p0+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    pn = call @sa_thread_local_slot(neg1)
+    c = ne pn, p1
+    cnt = add cnt, c
+    r = load pn+0 as u64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store pn+7, 65 as u8
+    pnb = call @sa_thread_local_slot(neg1)
+    c = eq pn, pnb
+    cnt = add cnt, c
+    r = load pnb+7 as u8
+    c = call @chk(r, 65)
+    cnt = add cnt, c
+    r = load p1+0 as u64
+    c = call @chk(r, 12345)
+    cnt = add cnt, c
+    done = eq cnt, 20
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

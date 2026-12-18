@@ -1,0 +1,828 @@
+// yaml write layer: new/set/push/remove/stringify/to_json
+// (unit 53b); codes/order mirror interp
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_yaml_parse(&bytes: ptr, len: u64) -> u64
+@extern sa_yaml_free(doc: u64) -> i32
+@extern sa_yaml_last_error(&out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_yaml_kind(doc: u64, &path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_yaml_get_string(doc: u64, &path: ptr, path_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_yaml_get_i64(doc: u64, &path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_yaml_table_len(doc: u64, &path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_yaml_array_get_string(doc: u64, &path: ptr, path_len: u64, index: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_yaml_table_key_at(doc: u64, &path: ptr, path_len: u64, index: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_set_string(doc: u64, &path: ptr, path_len: u64, &val: ptr, val_len: u64) -> i32
+@extern sa_yaml_set_i64(doc: u64, &path: ptr, path_len: u64, val: i64) -> i32
+@extern sa_yaml_set_f64(doc: u64, &path: ptr, path_len: u64, val: f64) -> i32
+@extern sa_yaml_set_bool(doc: u64, &path: ptr, path_len: u64, val: u32) -> i32
+@extern sa_yaml_set_null(doc: u64, &path: ptr, path_len: u64) -> i32
+@extern sa_yaml_set_table(doc: u64, &path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_string(doc: u64, &path: ptr, path_len: u64, &val: ptr, val_len: u64) -> i32
+@extern sa_yaml_array_push_i64(doc: u64, &path: ptr, path_len: u64, val: i64) -> i32
+@extern sa_yaml_array_push_f64(doc: u64, &path: ptr, path_len: u64, val: f64) -> i32
+@extern sa_yaml_array_push_bool(doc: u64, &path: ptr, path_len: u64, val: u32) -> i32
+@extern sa_yaml_array_push_null(doc: u64, &path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_table(doc: u64, &path: ptr, path_len: u64) -> i32
+@extern sa_yaml_remove(doc: u64, &path: ptr, path_len: u64) -> i32
+@extern sa_yaml_stringify(doc: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_yaml_to_json(doc: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+
+@const K0 = utf8:"{}\n"
+@const K1 = utf8:"{}"
+@const K2 = utf8:"name"
+@const K3 = utf8:"bear"
+@const K4 = utf8:"n"
+@const K5 = utf8:"f"
+@const K6 = utf8:"ok"
+@const K7 = utf8:"nothing"
+@const K8 = utf8:"server.host"
+@const K9 = utf8:"localhost"
+@const K10 = utf8:"server.port"
+@const K11 = utf8:"tags"
+@const K12 = utf8:"tags"
+@const K13 = utf8:"alpha"
+@const K14 = utf8:"tags"
+@const K15 = utf8:"beta"
+@const K16 = utf8:"nums"
+@const K17 = utf8:"nums"
+@const K18 = utf8:"mix"
+@const K19 = utf8:"mix"
+@const K20 = utf8:"mix"
+@const K21 = utf8:"items"
+@const K22 = utf8:"items.0.k"
+@const K23 = utf8:"v"
+@const K24 = utf8:"empty_table"
+@const K25 = utf8:"quoted"
+@const K26 = utf8:"true"
+@const K27 = utf8:"numstr"
+@const K28 = utf8:"123"
+@const K29 = utf8:"colon"
+@const K30 = utf8:"a: b"
+@const K31 = utf8:"hash"
+@const K32 = utf8:"a #b"
+@const K33 = utf8:"emptystr"
+@const K34 = utf8:""
+@const K35 = utf8:"nl"
+@const K36 = utf8:"x\ny"
+@const K37 = utf8:"dash"
+@const K38 = utf8:"- x"
+@const K39 = utf8:"tilde"
+@const K40 = utf8:"~"
+@const K41 = utf8:"name: bear\nn: -42\nf: 1.5\nok: true\nnothing: null\nserver:\n  host: localhost\n  port: 8080\ntags:\n  - alpha\n  - beta\nnums:\n  - 1\n  - 2\nmix:\n  - 2.0\n  - false\n  - null\nitems:\n  -\n    k: v\nempty_table: {}\nquoted: \"true\"\nnumstr: \"123\"\ncolon: \"a: b\"\nhash: \"a #b\"\nemptystr: \"\"\nnl: \"x\\ny\"\ndash: \"- x\"\ntilde: \"~\"\n"
+@const K42 = utf8:"{\"name\":\"bear\",\"n\":-42,\"f\":1.5,\"ok\":true,\"nothing\":null,\"server\":{\"host\":\"localhost\",\"port\":8080},\"tags\":[\"alpha\",\"beta\"],\"nums\":[1,2],\"mix\":[2.0,false,null],\"items\":[{\"k\":\"v\"}],\"empty_table\":{},\"quoted\":\"true\",\"numstr\":\"123\",\"colon\":\"a: b\",\"hash\":\"a #b\",\"emptystr\":\"\",\"nl\":\"x\\ny\",\"dash\":\"- x\",\"tilde\":\"~\"}"
+@const K43 = utf8:"name: bear\nn: -42\nf: 1.5\nok: true\nnothing: null\nserver:\n  host: localhost\n  port: 8080\ntags:\n  - alpha\n  - beta\nnums:\n  - 1\n  - 2\nmix:\n  - 2.0\n  - false\n  - null\nitems:\n  -\n    k: v\nempty_table: {}\nquoted: \"true\"\nnumstr: \"123\"\ncolon: \"a: b\"\nhash: \"a #b\"\nemptystr: \"\"\nnl: \"x\\ny\"\ndash: \"- x\"\ntilde: \"~\"\n"
+@const K44 = utf8:"n"
+@const K45 = utf8:"n"
+@const K46 = utf8:""
+@const K47 = utf8:"n"
+@const K48 = utf8:"tags.0"
+@const K49 = utf8:"gamma"
+@const K50 = utf8:"tags.0"
+@const K51 = utf8:"alpha"
+@const K52 = utf8:"tags.5"
+@const K53 = utf8:"x"
+@const K54 = utf8:"name.sub"
+@const K55 = utf8:"x"
+@const K56 = utf8:""
+@const K57 = utf8:"x"
+@const K58 = utf8:"tags"
+@const K59 = utf8:"x"
+@const K60 = utf8:"tags"
+@const K61 = utf8:"name"
+@const K62 = utf8:"x"
+@const K63 = utf8:"server"
+@const K64 = utf8:"server"
+@const K65 = utf8:"server"
+@const K66 = utf8:"nums"
+@const K67 = utf8:"nums"
+@const K68 = utf8:"arr"
+@const K69 = utf8:"a"
+@const K70 = utf8:"arr"
+@const K71 = utf8:"b"
+@const K72 = utf8:"arr"
+@const K73 = utf8:"c"
+@const K74 = utf8:"arr.1"
+@const K75 = utf8:"arr"
+@const K76 = utf8:"c"
+@const K77 = utf8:"arr.9"
+@const K78 = utf8:"nope"
+@const K79 = utf8:"name.sub"
+@const K80 = utf8:""
+@const K81 = utf8:"arr.x"
+@const K82 = utf8:"x"
+@const K83 = utf8:"y"
+@const K84 = utf8:"a: .inf\nb: [1, 2.50, x]\nc:\n  d: true\n"
+@const K85 = utf8:"a: .inf\nb:\n  - 1\n  - 2.5\n  - x\nc:\n  d: true\n"
+@const K86 = utf8:"yaml: non-finite number cannot be represented in JSON"
+@const K87 = utf8:"- a\n- - 1\n  - 2\n- {}\n"
+@const K88 = utf8:"- a\n-\n  - 1\n  - 2\n- {}\n"
+@const K89 = utf8:"[\"a\",[1,2],{}]"
+@const K90 = utf8:"hello"
+@const K91 = utf8:"hello\n"
+@const K92 = utf8:"\"hello\""
+@const K93 = utf8:"a"
+@const K94 = utf8:"b"
+@const K95 = utf8:"c"
+@const K96 = utf8:"a: 100.0\nb: 0.1\nc: -0.0\n"
+@const K97 = utf8:"{\"a\":100.0,\"b\":0.1,\"c\":-0.0}"
+
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+
+@chknz(v: i64) -> i64:
+L_E:
+    ok = eq v, 0
+    !v
+    br ok -> L_N, L_Y
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+
+@near(v: f64, want: f64) -> i64:
+L_E:
+    d = fsub v, want
+    a = fcmp_lt d, 0.000001
+    b = fcmp_gt d, -0.000001
+    ok = and a, b
+    !v
+    !want
+    !d
+    !a
+    !b
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    slot = alloc 8
+    slot2 = alloc 8
+    nullp = 0 as ptr
+
+    doc = call @sa_yaml_new()
+    v = doc
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_last_error(&slot, &slot2)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_stringify(doc, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K0, 3)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_to_json(doc, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K1, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_set_string(doc, &K2, 4, &K3, 4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_i64(doc, &K4, 1, -42)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_f64(doc, &K5, 1, 1.5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_bool(doc, &K6, 2, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_null(doc, &K7, 7)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K8, 11, &K9, 9)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_i64(doc, &K10, 11, 8080)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_string(doc, &K12, 4, &K13, 5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_string(doc, &K14, 4, &K15, 4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_i64(doc, &K16, 4, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_i64(doc, &K17, 4, 2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_f64(doc, &K18, 3, 2.0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_bool(doc, &K19, 3, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_null(doc, &K20, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_table(doc, &K21, 5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K22, 9, &K23, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_table(doc, &K24, 11)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K25, 6, &K26, 4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K27, 6, &K28, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K29, 5, &K30, 4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K31, 4, &K32, 4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K33, 8, &K34, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K35, 2, &K36, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K37, 4, &K38, 3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K39, 5, &K40, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_stringify(doc, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K41, 301)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_to_json(doc, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K42, 306)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    p = load slot+0 as ptr
+    !p
+    v = call @sa_yaml_stringify(doc, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    doc2 = call @sa_yaml_parse(&p, n)
+    !p
+    !n
+    v = doc2
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_stringify(doc2, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K43, 301)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_free(doc2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_i64(doc, &K44, 1, 7)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_get_i64(doc, &K45, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_table_key_at(doc, &K46, 0, 1, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K47, 1)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_set_string(doc, &K48, 6, &K49, 5)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_get_string(doc, &K50, 6, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K51, 5)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_set_string(doc, &K52, 6, &K53, 1)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K54, 8, &K55, 1)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K56, 0, &K57, 1)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K58, 4, &K59, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_kind(doc, &K60, 4, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i32
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_string(doc, &K61, 4, &K62, 1)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_i64(doc, &K63, 6, 1)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_table(doc, &K64, 6)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_table_len(doc, &K65, 6, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_remove(doc, &K66, 4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_kind(doc, &K67, 4, &slot)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_string(doc, &K68, 3, &K69, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_string(doc, &K70, 3, &K71, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_push_string(doc, &K72, 3, &K73, 1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_remove(doc, &K74, 5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_array_get_string(doc, &K75, 3, 1, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K76, 1)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_remove(doc, &K77, 5)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_remove(doc, &K78, 4)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_remove(doc, &K79, 8)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_remove(doc, &K80, 0)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_remove(doc, &K81, 5)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(999999, &K82, 1, &K83, 1)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K82, -1, &K83, 1)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_string(doc, &K82, 1, &nullp, 3)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_stringify(999999, &slot, &slot2)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_stringify(doc, &nullp, &slot2)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_to_json(doc, &slot, &nullp)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_free(doc)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    doc = call @sa_yaml_parse(&K84, 37)
+    v = doc
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_stringify(doc, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K85, 44)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_to_json(doc, &slot, &slot2)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_last_error(&slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K86, 53)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_free(doc)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    doc = call @sa_yaml_parse(&K87, 21)
+    v = doc
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_stringify(doc, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K88, 23)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_to_json(doc, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K89, 14)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_free(doc)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    doc = call @sa_yaml_parse(&K90, 5)
+    v = doc
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_stringify(doc, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K91, 6)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_to_json(doc, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K92, 7)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_free(doc)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    doc = call @sa_yaml_new()
+    v = doc
+    c = call @chknz(v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_f64(doc, &K93, 1, 100.0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_f64(doc, &K94, 1, 0.1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_set_f64(doc, &K95, 1, -0.0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_stringify(doc, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K96, 24)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_to_json(doc, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    n = load slot2+0 as i64
+    c = call @str_eq(p, n, &K97, 28)
+    cnt = add cnt, c
+    !c
+    !p
+    !n
+    v = call @sa_yaml_free(doc)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    ok = eq cnt, 107
+    !cnt
+    !slot
+    !slot2
+    !nullp
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+

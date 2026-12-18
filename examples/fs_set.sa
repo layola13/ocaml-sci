@@ -1,0 +1,219 @@
+// fs_set family (unit 69b): set_permissions/set_times_ms;
+// interp Unix.chmod/Unix.utimes following symlinks.
+// Fixture prebuilt externally:
+// /tmp/wasm_fs_set_probe/{file.txt,link->file.txt,sub/}
+// rebuilt before each backend run.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_set_permissions(path: ptr, len: u64, mode: i64) -> i32
+@extern sa_fs_set_times_ms(path: ptr, len: u64, accessed: i64, modified: i64) -> i32
+@extern sa_fs_metadata(path: ptr, plen: u64) -> i64!
+@extern sa_fs_metadata_mode(h: u64) -> u64
+@extern sa_fs_metadata_accessed_ms(h: u64) -> i64
+@extern sa_fs_metadata_modified_ms(h: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> u64
+@extern sa_fs_metadata_free(h: u64) -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const FILE = utf8:"/tmp/wasm_fs_set_probe/file.txt"
+@const LINK = utf8:"/tmp/wasm_fs_set_probe/link"
+@const SUB = utf8:"/tmp/wasm_fs_set_probe/sub"
+@const MISSING = utf8:"/tmp/wasm_fs_set_probe/missing.txt"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    rc = call @sa_fs_set_permissions(&FILE, 31, 384)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 31)
+    h = ? md
+    !md
+    mv = call @sa_fs_metadata_mode(h)
+    c = call @chk(mv, 384)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_permissions(&FILE, 31, 493)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 31)
+    h = ? md
+    !md
+    mv = call @sa_fs_metadata_mode(h)
+    c = call @chk(mv, 493)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_permissions(&FILE, 31, 33188)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 31)
+    h = ? md
+    !md
+    mv = call @sa_fs_metadata_mode(h)
+    c = call @chk(mv, 420)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_permissions(&FILE, 31, neg1)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 31)
+    h = ? md
+    !md
+    mv = call @sa_fs_metadata_mode(h)
+    c = call @chk(mv, 4095)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_permissions(&FILE, 31, 420)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_permissions(&MISSING, 34, 420)
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_permissions(&FILE, 0, 420)
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_permissions(&FILE, neg1, 420)
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_permissions(nullp, 5, 420)
+    c = call @chk(rc, 6)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_permissions(&LINK, 27, 416)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 31)
+    h = ? md
+    !md
+    mv = call @sa_fs_metadata_mode(h)
+    c = call @chk(mv, 416)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_permissions(&SUB, 26, 488)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&SUB, 26)
+    h = ? md
+    !md
+    mv = call @sa_fs_metadata_mode(h)
+    c = call @chk(mv, 488)
+    cnt = add cnt, c
+    idv = call @sa_fs_metadata_is_directory(h)
+    c = call @chk(idv, 1)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_times_ms(&FILE, 31, 1700000000000, 1600000000000)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 31)
+    h = ? md
+    !md
+    av = call @sa_fs_metadata_accessed_ms(h)
+    c = call @chk(av, 1700000000000)
+    cnt = add cnt, c
+    mv = call @sa_fs_metadata_modified_ms(h)
+    c = call @chk(mv, 1600000000000)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_times_ms(&FILE, 31, 1700000000125, 1600000000875)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 31)
+    h = ? md
+    !md
+    av = call @sa_fs_metadata_accessed_ms(h)
+    c = call @chk(av, 1700000000125)
+    cnt = add cnt, c
+    mv = call @sa_fs_metadata_modified_ms(h)
+    c = call @chk(mv, 1600000000875)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    neg1000 = sub 0, 1000
+    neg2000 = sub 0, 2000
+    rc = call @sa_fs_set_times_ms(&FILE, 31, neg1000, neg2000)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 31)
+    h = ? md
+    !md
+    av = call @sa_fs_metadata_accessed_ms(h)
+    c = call @chk(av, neg1000)
+    cnt = add cnt, c
+    mv = call @sa_fs_metadata_modified_ms(h)
+    c = call @chk(mv, neg2000)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_times_ms(&FILE, 31, 0, 0)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 31)
+    h = ? md
+    !md
+    av = call @sa_fs_metadata_accessed_ms(h)
+    c = sgt av, 1700000000000
+    cnt = add cnt, c
+    mv = call @sa_fs_metadata_modified_ms(h)
+    c = sgt mv, 1700000000000
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_times_ms(&MISSING, 34, 0, 0)
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_times_ms(&FILE, 0, 0, 0)
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_times_ms(nullp, 5, 0, 0)
+    c = call @chk(rc, 6)
+    cnt = add cnt, c
+    rc = call @sa_fs_set_times_ms(&LINK, 27, 1500000000000, 1400000000000)
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&FILE, 31)
+    h = ? md
+    !md
+    av = call @sa_fs_metadata_accessed_ms(h)
+    c = call @chk(av, 1500000000000)
+    cnt = add cnt, c
+    mv = call @sa_fs_metadata_modified_ms(h)
+    c = call @chk(mv, 1400000000000)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    done = eq cnt, 47
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

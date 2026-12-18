@@ -11,9 +11,11 @@
 // Blocking ops are capped (default 120 s, WASM_NET_TIMEOUT_MS) where
 // interp would block forever; on cap the bridge is torn down and
 // the op fails loud instead of hanging the host.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, pbkdf2Sync, randomBytes, X509Certificate } from "node:crypto";
 import { existsSync, readSync } from "node:fs";
 import { hostname, networkInterfaces } from "node:os";
+import { createSecureContext } from "node:tls";
+import { isatty } from "node:tty";
 import { CHUNK, BLOCK_CAP_MS, rpc } from "./wasm_net_bridge.mjs";
 
 
@@ -26,8 +28,9 @@ const fsErrCode = (code) =>
 export function makeNetEnv(H) {
   // H: { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
   //      allocHandle, callEntry, sleepMs }
-  const { memBytes, memStr, hostAlloc, storeU64, storeU32, allocHandle,
-          callEntry, sleepMs, probeAlloc, packSettings } = H;
+  const { memBytes, memStr, hostAlloc, storeU64, storeU32, loadU64,
+          allocHandle, callEntry, sleepMs, probeAlloc, probeEntry,
+          probeDelete, packSettings, fsFiles, FS } = H;
   const intern = (buf) => hostAlloc(Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8"));
   const storePtrLen = (ptrOut, lenOut, buf) => {
     storeU64(ptrOut, intern(buf));
@@ -334,7 +337,7 @@ export function makeNetEnv(H) {
       } else throw new Error("bad opcode");
     }
   };
-  const wsConnect = (url, headers, unixPath) => {
+  const wsConnect = (url, headers, unixPath, tlsReq = null) => {
     const se = url.indexOf("://");
     if (se < 0) throw new Error("bad ws url");
     const scheme = url.slice(0, se);
@@ -354,7 +357,8 @@ export function makeNetEnv(H) {
     if (host === "") throw new Error("empty host");
     const c = unixPath
       ? rpc({ op: "connect", path: unixPath })
-      : rpc({ op: "connect", host, port, tls: tlsScheme, servername: host });
+      : rpc({ op: "connect", host, port, tls: tlsScheme, servername: host,
+              ...(tlsScheme && tlsReq ? tlsReq : {}) });
     if (c.error) throw new Error(c.message);
     const id = c.id;
     try {
@@ -384,6 +388,18 @@ export function makeNetEnv(H) {
       closeConn(id);
       throw e;
     }
+  };
+  const wsClientSend = (h, opcode, ptr, len) => {
+    const ws = wsH.get(Number(h));
+    if (!ws || ws.server) return -22n;
+    const n = Number(len);
+    if (n < 0 || (n > 0 && ptr === 0n)) return -22n;
+    if (opcode === 9 && n > 125) return -22n;
+    try {
+      wsWriteFrame(ws.id, opcode,
+                   n === 0 ? Buffer.alloc(0) : memBytes(ptr, len), true);
+      return 0n;
+    } catch { return -5n; }
   };
   const wsDeliver = (op, data, outOp, outPtr, outLen) => {
     const dv = H.dataView();
@@ -897,6 +913,124 @@ export function makeNetEnv(H) {
     sa_http_websocket_free_v2(h) {
       const ws = wsH.get(Number(h));
       if (!ws) return 5n;
+      wsH.delete(Number(h));
+      closeConn(ws.id);
+      return 0n;
+    },
+
+    // ---- std ws client (unit 45b; interp sa_std_ws_client_*) ----
+    // Codes mirror interp: -22 invalid/bad handle, -5 I/O. recv
+    // delivers opcode + probe buffer (fam ws_client, read back via
+    // the pure buffer_* surface); ping auto-pongs, close frame
+    // returns opcode 8 with an empty buffer, handle stays open.
+    sa_std_ws_client_connect(urlPtr, urlLen, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      if (Number(urlLen) <= 0 || urlPtr === 0n) return -22n;
+      const url = memStr(urlPtr, urlLen);
+      if (!url.startsWith("ws://") && !url.startsWith("wss://"))
+        return -22n;
+      let tlsReq = null;
+      if (url.startsWith("wss://")) {
+        const caPems = [];
+        for (const path of tlsGlobalCaFiles) {
+          const pem = tlsReadFile(path);
+          if (pem === null) return -5n;
+          caPems.push(pem);
+        }
+        tlsReq = { verifyTls: true, caPems };
+      }
+      try {
+        storeU64(out, BigInt(wsConnect(url, [], null, tlsReq)));
+        return 0n;
+      } catch { return -5n; }
+    },
+    sa_std_ws_client_add_ca_file(ptr, len) {
+      if (Number(len) <= 0 || ptr === 0n) return -22n;
+      const path = memStr(ptr, len);
+      if (!existsSync(path)) return -22n;
+      tlsGlobalCaFiles.push(path);
+      return 0n;
+    },
+    sa_std_ws_client_send_text(h, ptr, len) {
+      return wsClientSend(h, 1, ptr, len);
+    },
+    sa_std_ws_client_send_binary(h, ptr, len) {
+      return wsClientSend(h, 2, ptr, len);
+    },
+    sa_std_ws_client_ping(h, ptr, len) {
+      return wsClientSend(h, 9, ptr, len);
+    },
+    sa_std_ws_client_recv(h, outOp, outBuf) {
+      if (outOp === 0n || outBuf === 0n) return -22n;
+      storeU32(outOp, 0);
+      storeU64(outBuf, 0n);
+      const ws = wsH.get(Number(h));
+      if (!ws || ws.server) return -22n;
+      try {
+        let fragOpcode = 0;
+        let frag = Buffer.alloc(0);
+        while (true) {
+          const hdr = readExact(ws.id, 2);
+          const b0 = hdr[0], b1 = hdr[1];
+          if (b0 & 0x70) throw new Error("rsv bits");
+          if (b1 & 0x80) throw new Error("masked server frame");
+          const fin = !!(b0 & 0x80);
+          const opcode = b0 & 0x0f;
+          let plen = b1 & 0x7f;
+          if (plen === 126) plen = readExact(ws.id, 2).readUInt16BE(0);
+          else if (plen === 127) {
+            const raw = readExact(ws.id, 8).readBigUInt64BE(0);
+            if (raw > 16777216n) throw new Error("too large");
+            plen = Number(raw);
+          }
+          if (opcode >= 8 && (!fin || plen > 125))
+            throw new Error("control frame");
+          const payload = plen === 0 ? Buffer.alloc(0)
+            : Buffer.from(readExact(ws.id, plen));
+          if (opcode === 9) {
+            wsWriteFrame(ws.id, 10, payload, true);
+            continue;
+          }
+          if (opcode === 10) continue;
+          if (opcode === 8) {
+            storeU32(outOp, 8);
+            storeU64(outBuf,
+              BigInt(probeAlloc("ws_client", Buffer.alloc(0))));
+            return 0n;
+          }
+          if (opcode === 1 || opcode === 2) {
+            if (fragOpcode !== 0) throw new Error("fragment interleave");
+            if (fin) {
+              storeU32(outOp, opcode);
+              storeU64(outBuf, BigInt(probeAlloc("ws_client", payload)));
+              return 0n;
+            }
+            fragOpcode = opcode; frag = payload;
+          } else if (opcode === 0) {
+            if (fragOpcode === 0) throw new Error("stray continuation");
+            frag = Buffer.concat([frag, payload]);
+            if (fin) {
+              storeU32(outOp, fragOpcode);
+              storeU64(outBuf, BigInt(probeAlloc("ws_client", frag)));
+              return 0n;
+            }
+          } else throw new Error("bad opcode");
+        }
+      } catch { return -5n; }
+    },
+    sa_std_ws_client_close(h, code, rPtr, rLen) {
+      const ws = wsH.get(Number(h));
+      if (!ws || ws.server) return -22n;
+      try {
+        const reason = Number(rLen) <= 0 ? Buffer.alloc(0)
+          : memBytes(rPtr, rLen);
+        const payload = Buffer.alloc(2 + reason.length);
+        payload.writeUInt16BE(Number(code) & 0xffff, 0);
+        reason.copy(payload, 2);
+        if (payload.length <= 125)
+          wsWriteFrame(ws.id, 8, payload, true);
+      } catch { /* interp swallows send errors, still closes */ }
       wsH.delete(Number(h));
       closeConn(ws.id);
       return 0n;
@@ -1985,8 +2119,8 @@ export function makeNetEnv(H) {
   const optStore = new Map();     // handle -> Map(key -> BigInt)
   const sockoptBytes = new Map(); // "h:level:opt" -> Buffer
   const addrLists = new Map();    // h -> {addrs:[addrObj], idx}
-  let stdLastError = 0n;
-  const finishStd = (code) => { stdLastError = BigInt(code); return BigInt(code); };
+  // unit 57: std_last_error state is core-owned (shared with ext)
+  const finishStd = H.finishStd;
   const optSet = (h, key, v) => {
     let m = optStore.get(Number(h));
     if (!m) { m = new Map(); optStore.set(Number(h), m); }
@@ -2060,7 +2194,7 @@ export function makeNetEnv(H) {
     } catch { return 6n; }
   };
   Object.assign(env, {
-    sa_std_last_error: () => stdLastError,
+    sa_std_last_error: () => H.getStdLastError(),
     sa_std_net_error_code_from_status: (s) => BigInt(errFromStatus(Number(s))),
     sa_std_net_error_code_from_posix_errno: (e) => BigInt(errFromPosix(Number(e))),
     sa_std_net_error_code_from_wsa_error: (e) => BigInt(errFromWsa(Number(e))),
@@ -2466,6 +2600,199 @@ export function makeNetEnv(H) {
       return 0n;
     },
   });
+  // ---- term_epoll family (unit 62c; interp sa_term_epoll_*) ----
+  // Deliberately not in NET_NAME: fs/std-only epoll programs
+  // avoid the eager bridge spawn; first call reaches here via
+  // the env proxy fallback load.
+  // Registry keyed by target handle value; wait is select(2)
+  // over resolved fds (events bit1 read, bit4 write, other bits
+  // stored but never ready). Target resolution mirrors interp
+  // term_fd_of_handle: 1/2/3 std, fs files, net streams /
+  // listeners / udps (raw-fd entries have no real socket in the
+  // host and stay unresolved, as in poll_wait; proc pipe handles
+  // likewise). Ready order is insertion order (interp Hashtbl
+  // fold order is unspecified). Negative timeout blocks in
+  // interp; host caps at BLOCK_CAP_MS. A registered fd closed
+  // before wait makes interp select fail -> 0 ready, status 0;
+  // mirrored. Local fd readiness: regular file/dir/char device
+  // always ready both ways (select semantics); stdout/stderr
+  // write-ready; stdin read-ready only for regular/char device
+  // or buffered pipe data (approximation, disclosed).
+  const epolls = new Map(); // h -> Map(targetBigInt -> {ev,data,kind,id,fd})
+  const epollResolve = (target) => {
+    const h = Number(BigInt.asIntN(63, target));
+    // interp handles start at 100000, so 1/2/3 never collide
+    // with fs/net handles there; host handles start at 1, so
+    // table lookup precedes the std fallback (observable-equal).
+    const f = fsFiles.get(h);
+    if (f && !f.proc && f.fd !== undefined)
+      return { kind: "fs", fd: f.fd, handle: h };
+    const s = streams.get(h);
+    if (s && s.rawFd === undefined && s.kind !== "unix-dgram")
+      return { kind: "conn", id: s.id, handle: h };
+    const l = listeners.get(h);
+    if (l && l.rawFd === undefined)
+      return { kind: "server", id: l.id, handle: h };
+    const u = udps.get(h);
+    if (u && u.rawFd === undefined && u.kind !== "unix-dgram")
+      return { kind: "udp", id: u.id, handle: h };
+    if (u && u.kind === "unix-dgram")
+      return { kind: "udgram", id: u.id, handle: h };
+    if (h === 1 || h === 2 || h === 3)
+      return { kind: "std", fd: h - 1 };
+    return null;
+  };
+  const epollLocalReady = (ent) => {
+    // returns got mask (1/4) or -1 when the fd is gone
+    try {
+      const st = FS().fstatSync(ent.fd);
+      let got = 0;
+      if (ent.kind === "std" && ent.fd !== 0) {
+        if (ent.ev & 4) got |= 4;
+        return got;
+      }
+      if (ent.kind === "std" && ent.fd === 0 && st.isFIFO()) {
+        if ((ent.ev & 1) && (process.stdin.readableLength > 0 ||
+                             process.stdin.readableEnded)) got |= 1;
+        return got;
+      }
+      if (st.isFile() || st.isDirectory() || st.isCharacterDevice()) {
+        if (ent.ev & 1) got |= 1;
+        if (ent.ev & 4) got |= 4;
+        return got;
+      }
+      if (st.isFIFO()) {
+        if (ent.ev & 4) got |= 4;
+        return got;
+      }
+      return got;
+    } catch { return -1; }
+  };
+  Object.assign(env, {
+    sa_term_epoll_create(flags, out) {
+      if (BigInt(out) === 0n) return 1n;
+      storeU64(out, 0n);
+      const fl = Number(BigInt.asIntN(63, BigInt(flags)));
+      if ((fl & ~524288) !== 0) return 1n;
+      const h = allocHandle();
+      epolls.set(h, new Map());
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_term_epoll_ctl(ep, op, target, events, data) {
+      const o = Number(BigInt.asIntN(63, BigInt(op)));
+      const ev = Number(BigInt.asIntN(63, BigInt(events)));
+      if (o < 1 || o > 3) return 1n;
+      if (o !== 2 && ev === 0) return 1n;
+      const tbl = epolls.get(Number(BigInt.asIntN(63, BigInt(ep))));
+      if (!tbl) return 2n;
+      const res = epollResolve(BigInt(target));
+      if (!res) return 2n;
+      const key = BigInt(target);
+      if (o === 1) {
+        if (tbl.has(key)) return 11n;
+        tbl.set(key, { ...res, ev, data: BigInt(data) });
+        return 0n;
+      }
+      if (!tbl.has(key)) return 3n;
+      if (o === 3) tbl.set(key, { ...res, ev, data: BigInt(data) });
+      else tbl.delete(key);
+      return 0n;
+    },
+    sa_term_epoll_wait(ep, eventsBuf, maxEvents, timeoutMs, outCount) {
+      if (BigInt(eventsBuf) === 0n || BigInt(outCount) === 0n)
+        return 1n;
+      storeU64(outCount, 0n);
+      const max = Number(BigInt.asIntN(63, BigInt(maxEvents)));
+      if (max <= 0) return 1n;
+      const tbl = epolls.get(Number(BigInt.asIntN(63, BigInt(ep))));
+      if (!tbl) return 2n;
+      const tms = Number(BigInt.asIntN(63, BigInt(timeoutMs)));
+      const wait = tms < 0 ? BLOCK_CAP_MS
+                            : Math.min(tms, BLOCK_CAP_MS);
+      const deadline = Date.now() + wait;
+      const entries = [...tbl.values()];
+      let ready = [];
+      for (;;) {
+        ready = [];
+        let gone = false;
+        const netItems = [];
+        const netIdx = [];
+        entries.forEach((ent, i) => {
+          if (ent.kind === "std" || ent.kind === "fs") {
+            if (ent.kind === "fs" && !fsFiles.has(ent.handle))
+              gone = true;
+            const got = gone ? 0 : epollLocalReady(ent);
+            if (got < 0) gone = true;
+            else if (got !== 0) ready.push([i, got]);
+          } else if (ent.kind === "udgram") {
+            netIdx.push(i);
+            netItems.push({ kind: "udgram", id: ent.id,
+                            interests: (ent.ev & 1 ? 1 : 0) |
+                                       (ent.ev & 4 ? 2 : 0) });
+          } else {
+            netIdx.push(i);
+            netItems.push({ kind: ent.kind, id: ent.id,
+                            interests: (ent.ev & 1 ? 1 : 0) |
+                                       (ent.ev & 4 ? 2 : 0) });
+          }
+        });
+        if (gone) { ready = []; break; }
+        if (netItems.length) {
+          const remain = Math.max(0, deadline - Date.now());
+          const tcp = netItems.filter((it) => it.kind !== "udgram");
+          const dg = netItems.filter((it) => it.kind === "udgram");
+          const evs = netItems.map(() => 0);
+          let bad = false;
+          if (tcp.length) {
+            const r = rpc({ op: "poll_multi", items: tcp },
+                          ready.length ? 0 : remain);
+            if (r.error) bad = true;
+            else {
+              let j = 0;
+              netItems.forEach((it, k) => {
+                if (it.kind !== "udgram") evs[k] = r.events[j++];
+              });
+            }
+          }
+          if (!bad && dg.length) {
+            const r = rpc({ op: "udgram_poll", items: dg },
+                          tcp.length || ready.length ? 0 : remain);
+            if (r.error) bad = true;
+            else {
+              let j = 0;
+              netItems.forEach((it, k) => {
+                if (it.kind === "udgram") evs[k] = r.events[j++];
+              });
+            }
+          }
+          if (bad) { ready = []; break; }
+          evs.forEach((mask, k) => {
+            const got = (mask & 1 ? 1 : 0) | (mask & 2 ? 4 : 0);
+            if (got !== 0) ready.push([netIdx[k], got]);
+          });
+          ready.sort((a, b) => a[0] - b[0]);
+        }
+        if (ready.length || Date.now() >= deadline) break;
+        if (!netItems.length)
+          sleepMs(Math.min(10, Math.max(0, deadline - Date.now())));
+      }
+      const out = ready.slice(0, max);
+      out.forEach(([i, got], k) => {
+        const base = Number(eventsBuf) + 16 * k;
+        H.dataView().setUint32(base, got, true);
+        H.dataView().setUint32(base + 4, 0, true);
+        H.dataView().setBigUint64(base + 8,
+          BigInt.asUintN(64, entries[i].data), true);
+      });
+      storeU64(outCount, BigInt(out.length));
+      return 0n;
+    },
+    sa_term_epoll_close(ep) {
+      return epolls.delete(Number(BigInt.asIntN(63, BigInt(ep))))
+        ? 0n : 2n;
+    },
+  });
   // ---- 9c: tcp opts / clone / raw_fd / send_file ----
   // Opt setters/getters mirror interp: stored per handle, no handle
   // validation, always status 0 (except nonblocking / take_error /
@@ -2596,15 +2923,38 @@ export function makeNetEnv(H) {
       storeOut(outHandle, h);
       return 0n;
     },
-    // interp needs an fs file handle; the wasm host has no fs file
-    // handle surface, so this validates in interp order and
-    // returns 2 (documented divergence, never a fake send).
+    // unit 39: real send_file over the shared fs handle registry;
+    // interp order: outSent null -> 1, zero outs, bad stream/file
+    // -> 2, else stream count bytes from offset (file position
+    // restored), sent/nextOffset written on every finish.
     sa_std_net_tcp_stream_send_file(stream, file, offset, count,
                                     outSent, outNextOffset) {
       if (outSent === 0n) return 1n;
       storeU64(outSent, 0n);
       if (outNextOffset !== 0n) storeU64(outNextOffset, BigInt(offset));
-      return 2n;
+      const s = streams.get(Number(stream));
+      const f = fsFiles?.get(Number(file));
+      if (!s || s.rawFd !== undefined || !f) return 2n;
+      let sent = 0n;
+      const finish = (code) => {
+        storeU64(outSent, sent);
+        if (outNextOffset !== 0n)
+          storeU64(outNextOffset, BigInt(offset) + sent);
+        return code;
+      };
+      try {
+        while (sent < BigInt(count)) {
+          const want = Number(BigInt(count) - sent > 8192n
+            ? 8192n : BigInt(count) - sent);
+          const buf = Buffer.alloc(want);
+          const n = FS().readSync(f.fd, buf, 0, want,
+                                  Number(BigInt(offset) + sent));
+          if (n === 0) break;
+          streamWriteAll(s.id, buf.subarray(0, n));
+          sent += BigInt(n);
+        }
+        return finish(0n);
+      } catch { return finish(6n); }
     },
   });
   // ---- 9d: udp + sockopt passthrough + raw_socket ----
@@ -3828,5 +4178,2879 @@ export function makeNetEnv(H) {
     }
     return bad ? 2n : 0n;
   }
+
+  // ---- unit 42: sa_std_tls family (client/server/shaped) ----
+  // Semantics mirror interp tls dispatch: status 0 / -1 unsupported
+  // / -5 io / -22 invalid / -100 verify; out slots zeroed first
+  // where interp does; handles behind allocHandle; JSON documents
+  // behind family-tagged probe buffers. Real TLS is node tls in
+  // the bridge worker (OpenSSL: TLS 1.2+1.3, where interp client
+  // and server are 1.3-only -- disclosed in RESULT-WASM-UNIT42).
+  const tlsHash = createHash;
+  const TLS_VERIFY_CODES = new Set(["TLS_VERIFY",
+    "DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN",
+    "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT",
+    "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "CERT_HAS_EXPIRED",
+    "CERT_NOT_YET_VALID", "ERR_TLS_CERT_ALTNAME_INVALID",
+    "CERT_UNTRUSTED", "INVALID_CA", "CERT_REJECTED",
+    "CERT_REVOKED", "CERT_SIGNATURE_FAILURE", "CRL_SIGNATURE_FAILURE",
+    "UNABLE_TO_DECRYPT_CERT_SIGNATURE", "UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY",
+    "PATH_LENGTH_EXCEEDED", "HOSTNAME_MISMATCH"]);
+  const tlsErrCode = (code) => TLS_VERIFY_CODES.has(code) ? -100n : -5n;
+  const tlsReadFile = (path) => {
+    try { return FS().readFileSync(path, "utf8"); } catch { return null; }
+  };
+  const pemCertCount = (pem) =>
+    (pem.match(/-----BEGIN CERTIFICATE-----/g) || []).length;
+  // interp tls_pem_validate: at least one CERTIFICATE block with
+  // strict base64 body (whitespace ignored)
+  const pemValidate = (pem) => {
+    let found = false;
+    const re = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g;
+    let m;
+    while ((m = re.exec(pem)) !== null) {
+      const body = m[1].replace(/\s+/g, "");
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body) || body.length % 4 !== 0)
+        return false;
+      found = true;
+    }
+    return found;
+  };
+  const jsonEsc = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+    .replace(/[\x00-\x1f]/g, (c) =>
+      "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  const renderName = (name) => name.split("\n").filter(Boolean)
+    .map((line) => {
+      const i = line.indexOf("=");
+      return i < 0 ? line : line.slice(0, i) + " = " + line.slice(i + 1);
+    }).join(", ");
+  const peerChainJson = (dersB64) => {
+    const certs = dersB64.map((b64) => {
+      const der = Buffer.from(b64, "base64");
+      const fp = tlsHash("sha256").update(der).digest("hex")
+        .toUpperCase().match(/../g).join(":");
+      let c;
+      try { c = new X509Certificate(der); } catch {
+        return `{"subject":"","issuer":"","sha256_fingerprint":"${fp}",` +
+               `"fields_parsed":false}`;
+      }
+      const cn = (c.subject.split("\n")
+        .find((l) => l.startsWith("CN=")) || "CN=").slice(3);
+      const sanDns = [], sanIp = [];
+      for (const part of (c.subjectAltName || "").split(", ")) {
+        if (part.startsWith("DNS:")) sanDns.push(part.slice(4));
+        else if (part.startsWith("IP Address:")) sanIp.push(part.slice(11));
+      }
+      const q = (arr) => arr.map((s) => `"${jsonEsc(s)}"`).join(",");
+      return `{"subject":"${jsonEsc(renderName(c.subject))}",` +
+        `"issuer":"${jsonEsc(renderName(c.issuer))}",` +
+        `"sha256_fingerprint":"${fp}",` +
+        `"common_name":"${jsonEsc(cn)}",` +
+        `"san_dns":[${q(sanDns)}],"san_ip":[${q(sanIp)}],` +
+        `"not_before":${Math.floor(Date.parse(c.validFrom) / 1000)},` +
+        `"not_after":${Math.floor(Date.parse(c.validTo) / 1000)},` +
+        `"serial_hex":"${c.serialNumber}"}`;
+    });
+    return `{"certificates":[${certs.join(",")}]}`;
+  };
+  const negotiatedJson = (s, shaped) => shaped
+    ? `{"version":"${s.protocol || "TLSv1.3"}","cipher":"${s.cipher}",` +
+      `"alpn":"${jsonEsc(s.alpn || "")}","session_reused":false}`
+    : `{"version":"${s.protocol || "TLSv1.3"}","cipher":"${s.cipher}",` +
+      `"alpn":"${jsonEsc(s.alpn || "")}"}`;
+  // unit 58: buffer trio registered under literal names (was
+  // dynamically keyed since unit 42, invisible to the gap audit);
+  // semantics mirror interp probe_buffers dispatch: family must
+  // match, absent/negative handle data 0 / len 0 / free -22,
+  // free(0) is 0.
+  const tlsBufferData = (fam) => (h) => {
+    const e = probeEntry("tls_" + fam, h);
+    return e ? hostAlloc(e.buf) : 0n;
+  };
+  const tlsBufferLen = (fam) => (h) => {
+    const e = probeEntry("tls_" + fam, h);
+    return BigInt(e ? e.buf.length : 0);
+  };
+  const tlsBufferFree = (fam) => (h) => {
+    if (h === 0n) return 0n;
+    return probeEntry("tls_" + fam, h) && probeDelete(h) ? 0n : -22n;
+  };
+  const tlsSupported = (out) => {
+    if (out === 0n) return -22n;
+    storeU32(out, 1);
+    return 0n;
+  };
+  const tlsStatusJson = (fam, text) => (out) => {
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    storeU64(out, BigInt(probeAlloc("tls_" + fam, text)));
+    return 0n;
+  };
+
+  // client config objects + global CA files (interp tls_cfgs /
+  // tls_global_ca_files)
+  const rawFds = new Map(); // into_raw handle -> stream entry
+  const rawFiles = new Map(); // into_raw handle -> fs file entry
+  const tlsCfgs = new Map();
+  const tlsGlobalCaFiles = [];
+  const tlsConns = new Map(); // h -> {id, dead, protocol, cipher, alpn, certs, hello}
+  // interp tls_effective_cfg: returns {req} or {code}
+  const tlsClientReq = (host, cfg) => {
+    const serverName = cfg?.serverName ?? host;
+    const caFiles = cfg?.caFiles ?? [];
+    const caPem = cfg?.caPem ?? [];
+    const insecure = cfg?.insecure ?? false;
+    const verifySs = cfg?.verifySs ?? false;
+    if (verifySs && (insecure || caFiles.length || caPem.length))
+      return { code: -22n };
+    const caPems = [];
+    if (!insecure && !verifySs) {
+      for (const path of [...tlsGlobalCaFiles, ...caFiles]) {
+        const pem = tlsReadFile(path);
+        if (pem === null) return { code: -5n };
+        caPems.push(pem);
+      }
+      caPems.push(...caPem);
+    }
+    return { req: { servername: serverName, verifyHost: serverName,
+                    caPems, useSystemRoots: true,
+                    insecure, verifySelfSigned: verifySs } };
+  };
+  const tlsDial = (op, host, port, connId, cfgReq, out) => {
+    const r = rpc({ op, host, port, id: connId, ...cfgReq }, 15000);
+    if (r.error) return tlsErrCode(r.error);
+    const h = allocHandle();
+    tlsConns.set(h, { id: r.id, dead: false, protocol: r.protocol,
+                      cipher: r.cipher, alpn: r.alpn, certs: r.certs,
+                      hello: null });
+    storeU64(out, BigInt(h));
+    return 0n;
+  };
+  const tlsClientConnect = (kind) => (...a) => {
+    // connect: host,len,port,out; connect_config: host,len,port,cfg,out
+    // start_tls: fd,host,len,cfg,out
+    const out = kind === "connect" ? a[3] : a[4];
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    const hostIdx = kind === "start" ? 1 : 0;
+    const hostLen = Number(a[hostIdx + 1]);
+    if (hostLen <= 0 || a[hostIdx] === 0n) return -22n;
+    const host = memStr(a[hostIdx], a[hostIdx + 1]);
+    const cfgH = kind === "connect" ? 0 : Number(a[3]);
+    let cfg = null;
+    if (cfgH !== 0) {
+      cfg = tlsCfgs.get(cfgH);
+      if (!cfg) return -22n;
+    }
+    const eff = tlsClientReq(host, cfg);
+    if (eff.code !== undefined) return eff.code;
+    if (kind === "start") {
+      const raw = Number(a[0]);
+      if (raw < 0) return -22n;
+      const s = rawFds.get(raw) ?? streams.get(raw);
+      if (!s || s.id === undefined) return -22n;
+      rawFds.delete(raw);
+      streams.delete(raw);
+      return tlsDial("tls_upgrade", host, 0, s.id, eff.req, out);
+    }
+    const port = Number(a[2]);
+    if (port <= 0 || port > 65535) return -22n;
+    return tlsDial("tls_connect", host, port, undefined, eff.req, out);
+  };
+  const tlsReadWrite = (fam, isRead) => (h, buf, n, out) => {
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    const table = fam === "server" ? tlsServerSessions : tlsConns;
+    const s = table.get(Number(h));
+    if (!s) return -22n;
+    if (buf === 0n) return -22n;
+    if (fam !== "server" && s.dead) return 0n;
+    const len = Number(n);
+    if (len < 0) return -22n;
+    if (isRead) {
+      if (fam !== "server" && len === 0) return 0n;
+      if (fam === "server" && len === 0) return -5n;
+      const r = rpc({ op: "read", id: s.id, max: len }, 15000);
+      if (r.error) { s.dead = true; return -5n; }
+      const data = Buffer.from(r.data, "base64");
+      if (data.length === 0) {
+        if (r.timeout) { s.dead = true; return -5n; }
+        // client: close_notify -> 0 bytes + dead; abrupt -> -5.
+        // server: any EOF -> -5 (Tls_server.read).
+        s.dead = true;
+        return fam === "server" || !r.graceful ? -5n : 0n;
+      }
+      H.writeMem(buf, data);
+      storeU64(out, BigInt(data.length));
+      return 0n;
+    }
+    if (fam === "server" && len === 0) return -5n;
+    const data = len === 0 ? Buffer.alloc(0) : memBytes(buf, n);
+    for (let off = 0; off < data.length; off += CHUNK) {
+      const r = rpc({ op: "write", id: s.id,
+                      data: data.subarray(off, off + CHUNK)
+                        .toString("base64") }, 15000);
+      if (r.error) { s.dead = true; return -5n; }
+    }
+    storeU64(out, BigInt(data.length));
+    return 0n;
+  };
+  const tlsCloseConn = (table) => (h) => {
+    if (h === 0n) return 0n;
+    const s = table.get(Number(h));
+    if (!s) return -22n;
+    table.delete(Number(h));
+    rpc({ op: "tls_close", id: s.id }, 5000);
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_std_tls_client_supported: tlsSupported,
+    sa_std_tls_client_status_json: tlsStatusJson("client",
+      '{"module":"tls_client","backend":"std.crypto.tls",' +
+      '"supported":true,"protocolMachine":true}'),
+    sa_std_tls_client_buffer_data: tlsBufferData("client"),
+    sa_std_tls_client_buffer_len: tlsBufferLen("client"),
+    sa_std_tls_client_buffer_free: tlsBufferFree("client"),
+    sa_std_tls_client_config_new(out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const h = allocHandle();
+      tlsCfgs.set(h, { serverName: null, caFiles: [], caPem: [],
+                       insecure: false, verifySs: false });
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_std_tls_client_config_free(h) {
+      if (Number(h) !== 0) tlsCfgs.delete(Number(h));
+      return 0n;
+    },
+    sa_std_tls_client_config_set_server_name(h, ptr, len) {
+      const cfg = tlsCfgs.get(Number(h));
+      if (!cfg) return -22n;
+      if (Number(len) === 0) { cfg.serverName = null; return 0n; }
+      if (ptr === 0n || Number(len) < 0) return -22n;
+      cfg.serverName = memStr(ptr, len);
+      return 0n;
+    },
+    sa_std_tls_client_config_add_ca_file(h, ptr, len) {
+      const cfg = tlsCfgs.get(Number(h));
+      if (!cfg) return -22n;
+      if (Number(len) === 0 || ptr === 0n || Number(len) < 0) return -22n;
+      const path = memStr(ptr, len);
+      if (!path.startsWith("/")) return -22n;
+      cfg.caFiles.push(path);
+      return 0n;
+    },
+    sa_std_tls_client_config_add_ca_memory(h, ptr, len) {
+      const cfg = tlsCfgs.get(Number(h));
+      if (!cfg) return -22n;
+      if (Number(len) === 0 || ptr === 0n || Number(len) < 0) return -22n;
+      const pem = memStr(ptr, len);
+      if (!pemValidate(pem)) return -22n;
+      cfg.caPem.push(pem);
+      return 0n;
+    },
+    sa_std_tls_client_config_set_insecure_no_verification(h, v) {
+      const cfg = tlsCfgs.get(Number(h));
+      if (!cfg) return -22n;
+      cfg.insecure = v !== 0n;
+      return 0n;
+    },
+    sa_std_tls_client_config_set_verify_self_signed(h, v) {
+      const cfg = tlsCfgs.get(Number(h));
+      if (!cfg) return -22n;
+      cfg.verifySs = v !== 0n;
+      return 0n;
+    },
+    sa_std_tls_client_add_ca_file(ptr, len) {
+      if (ptr === 0n || Number(len) <= 0) return -22n;
+      const path = memStr(ptr, len);
+      if (!path.startsWith("/")) return -22n;
+      const pem = tlsReadFile(path);
+      if (pem === null || pemCertCount(pem) === 0) return -5n;
+      tlsGlobalCaFiles.push(path);
+      return 0n;
+    },
+    sa_std_tls_client_connect: tlsClientConnect("connect"),
+    sa_std_tls_client_connect_config: tlsClientConnect("config"),
+    sa_std_tls_client_start_tls: tlsClientConnect("start"),
+    sa_std_tls_client_read: tlsReadWrite("client", true),
+    sa_std_tls_client_write: tlsReadWrite("client", false),
+    sa_std_tls_client_close: tlsCloseConn(tlsConns),
+    // std_fd family (unit 60b): interp raw value is the OS fd;
+    // wasm raw value is the handle itself, entry parked in
+    // rawFds/rawFiles until from_raw/close_raw/upgrade. Bare OS
+    // fds (never wrapped) still wrap/validate against the real
+    // fd table. proc pidfd/proc handles live in the ext host
+    // and are not visible here (unknown handle, disclosed).
+    sa_std_fd_into_raw(h, out) {
+      if (out !== 0n) storeU32(out, 0xffffffff);
+      const n = Number(h);
+      const s = streams.get(n) ?? listeners.get(n) ?? udps.get(n);
+      if (s) {
+        streams.delete(n); listeners.delete(n); udps.delete(n);
+        rawFds.set(n, s);
+        if (out !== 0n) storeU32(out, n);
+        return 0n;
+      }
+      const f = fsFiles?.get(n);
+      if (!f) return 2n;
+      fsFiles.delete(n);
+      rawFiles.set(n, f);
+      if (out !== 0n) storeU32(out, n);
+      return 0n;
+    },
+    sa_std_fd_as_raw(h, out) {
+      if (out !== 0n) storeU32(out, 0xffffffff);
+      const n = Number(h);
+      if (!streams.has(n) && !listeners.has(n) && !udps.has(n) &&
+          !fsFiles?.has(n))
+        return 2n;
+      if (out !== 0n) storeU32(out, n);
+      return 0n;
+    },
+    sa_std_fd_from_raw(fdnum, out) {
+      storeU64(out, 0n);
+      const n = Number(fdnum);
+      if (n < 0) return 2n;
+      const s = rawFds.get(n);
+      if (s) {
+        rawFds.delete(n);
+        streams.set(n, s);
+        storeU64(out, BigInt(n));
+        return 0n;
+      }
+      const f = rawFiles.get(n);
+      if (f) {
+        rawFiles.delete(n);
+        fsFiles.set(n, f);
+        storeU64(out, BigInt(n));
+        return 0n;
+      }
+      // interp wraps the OS fd unconditionally, no validation;
+      // bare: wasm raw numbers are handles, closing the entry
+      // must not closeSync a coincidental real fd (disclosed)
+      const h = allocHandle();
+      fsFiles.set(h, { fd: n, path: "", pos: 0, bare: true });
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_std_fd_dup(h, out) {
+      storeU64(out, 0n);
+      const n = Number(h);
+      const s = streams.get(n) ?? listeners.get(n) ?? udps.get(n);
+      const table = streams.has(n) ? streams
+        : listeners.has(n) ? listeners : udps;
+      if (s) {
+        s.refs = (s.refs ?? 1) + 1;
+        const nh = allocHandle();
+        table.set(nh, s);
+        storeU64(out, BigInt(nh));
+        return 0n;
+      }
+      const f = fsFiles?.get(n);
+      if (!f) return 2n;
+      f.refs = (f.refs ?? 1) + 1;
+      const nh = allocHandle();
+      fsFiles.set(nh, f);
+      storeU64(out, BigInt(nh));
+      return 0n;
+    },
+    sa_std_fd_dup_raw(fdnum, out) {
+      storeU64(out, 0n);
+      const n = Number(fdnum);
+      if (n < 0) return 2n;
+      const s = rawFds.get(n);
+      if (s) {
+        s.refs = (s.refs ?? 1) + 1;
+        const nh = allocHandle();
+        streams.set(nh, s);
+        storeU64(out, BigInt(nh));
+        return 0n;
+      }
+      const rf = rawFiles.get(n);
+      if (rf) {
+        rf.refs = (rf.refs ?? 1) + 1;
+        const nh = allocHandle();
+        fsFiles.set(nh, rf);
+        storeU64(out, BigInt(nh));
+        return 0n;
+      }
+      // bare OS fd: interp Unix.dup, failure -> 6
+      try { FS().fstatSync(n); } catch { return 6n; }
+      let entry = null;
+      for (const f of fsFiles.values())
+        if (f.fd === n && !f.proc && !f.bare) { entry = f; break; }
+      if (!entry) entry = { fd: n, path: "", pos: 0 };
+      entry.refs = (entry.refs ?? 1) + 1;
+      const nh = allocHandle();
+      fsFiles.set(nh, entry);
+      storeU64(out, BigInt(nh));
+      return 0n;
+    },
+    sa_std_fd_close_raw(fdnum) {
+      const n = Number(fdnum);
+      if (n < 0) return 1n;
+      const s = rawFds.get(n);
+      if (s) { rawFds.delete(n); closeEntry(s); return 0n; }
+      const f = rawFiles.get(n);
+      if (f) {
+        rawFiles.delete(n);
+        f.refs = (f.refs ?? 1) - 1;
+        if (f.refs <= 0 && f.fd !== undefined)
+          try { FS().closeSync(f.fd); } catch {}
+        return 0n;
+      }
+      // interp Unix.close ignoring errors; wasm only closes a
+      // tracked real fd (bare untracked fds stay open, disclosed)
+      for (const e of fsFiles.values())
+        if (e.fd === n && !e.proc && !e.bare) {
+          try { FS().closeSync(n); } catch {}
+          break;
+        }
+      return 0n;
+    },
+    sa_std_fd_is_terminal(h, out) {
+      const f = fsFiles?.get(Number(h));
+      if (!f) return 2n; // out untouched, as interp
+      let tty = false;
+      if (f.fd !== undefined)
+        try { tty = isatty(f.fd); } catch { tty = false; }
+      storeU64(out, tty ? 1n : 0n);
+      return 0n;
+    },
+    sa_std_tls_client_peer_cert_json(h, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      return h === 0n ? -22n : -1n;
+    },
+  });
+
+  // server ctx/session tables
+  const tlsServerCtxs = new Map();
+  const tlsServerSessions = new Map();
+  const pemBlocks = (pem, label) => {
+    const re = new RegExp(
+      `-----BEGIN ${label}-----([\\s\\S]*?)-----END ${label}-----`, "g");
+    const out = [];
+    let m;
+    while ((m = re.exec(pem)) !== null) {
+      const body = m[1].replace(/\s+/g, "");
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body) || body.length % 4 !== 0)
+        return null;
+      out.push(`-----BEGIN ${label}-----\n${m[1].trim()}\n` +
+               `-----END ${label}-----\n`);
+    }
+    return out;
+  };
+  const keyBlock = (pem) => {
+    for (const label of ["PRIVATE KEY", "RSA PRIVATE KEY",
+                         "EC PRIVATE KEY"]) {
+      const blocks = pemBlocks(pem, label);
+      if (blocks === null) return null;
+      if (blocks.length) return blocks[0];
+    }
+    return "";
+  };
+  const tlsCtxCreate = (memory, table = tlsServerCtxs) =>
+    (aPtr, aLen, bPtr, bLen, out) => {
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    const l0 = Number(aLen), l1 = Number(bLen);
+    if (aPtr === 0n || bPtr === 0n || l0 < 0 || l1 < 0) return -22n;
+    const a = memStr(aPtr, aLen), b = memStr(bPtr, bLen);
+    let certPem, keyPem;
+    if (memory) {
+      certPem = a; keyPem = b;
+    } else {
+      if (l0 >= 4096 || l1 >= 4096) return -22n;
+      certPem = tlsReadFile(a);
+      keyPem = tlsReadFile(b);
+      if (certPem === null || keyPem === null) return -5n;
+    }
+    const pemErr = memory ? -22n : -5n;
+    const certs = pemBlocks(certPem, "CERTIFICATE");
+    if (certs === null || certs.length === 0) return pemErr;
+    const key = keyBlock(keyPem);
+    if (key === null || key === "") return pemErr;
+    // files: first cert only, key match deferred to accept;
+    // memory: full chain, key checked now (node secure context)
+    const cert = memory ? certs.join("") : certs[0];
+    if (memory) {
+      try {
+        createSecureContext({ cert, key });
+      } catch { return -5n; }
+    } else {
+      // still reject unparseable DER/key material at create
+      try { new X509Certificate(certs[0]); } catch { return -5n; }
+    }
+    const h = allocHandle();
+    table.set(h, { cert, key, alpn: [], requireCert: false,
+                           caPem: null, minV: 0, maxV: 0 });
+    storeU64(out, BigInt(h));
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_std_tls_server_supported: tlsSupported,
+    sa_std_tls_server_status_json: tlsStatusJson("server",
+      '{"module":"tls_server","backend":"native-ocaml",' +
+      '"supported":true,"protocolMachine":true}'),
+    sa_std_tls_server_buffer_data: tlsBufferData("server"),
+    sa_std_tls_server_buffer_len: tlsBufferLen("server"),
+    sa_std_tls_server_buffer_free: tlsBufferFree("server"),
+    sa_std_tls_server_ctx_create: tlsCtxCreate(false),
+    sa_std_tls_server_ctx_create_memory: tlsCtxCreate(true),
+    sa_std_tls_server_ctx_free(h) {
+      if (h === 0n) return 0n;
+      return tlsServerCtxs.delete(Number(h)) ? 0n : -22n;
+    },
+    sa_std_tls_server_ctx_set_alpn(h, ptr, len) {
+      const ctx = tlsServerCtxs.get(Number(h));
+      if (!ctx) return -22n;
+      if (Number(len) < 0 || ptr === 0n) return -22n;
+      const csv = Number(len) === 0 ? "" : memStr(ptr, len);
+      if (csv === "") { ctx.alpn = []; return 0n; }
+      const pieces = csv.split(",").map((p) => p.replace(/^[ \t]+|[ \t]+$/g, ""));
+      if (pieces.some((p) => p === "" || Buffer.byteLength(p) > 255))
+        return -22n;
+      ctx.alpn = pieces;
+      return 0n;
+    },
+    sa_std_tls_server_ctx_require_client_cert(h, ptr, len) {
+      const ctx = tlsServerCtxs.get(Number(h));
+      if (!ctx) return -22n;
+      const n = Number(len);
+      if (n < 0) return -22n;
+      let pem;
+      if (n === 0) {
+        pem = ["/etc/ssl/certs/ca-certificates.crt",
+               "/etc/pki/tls/certs/ca-bundle.crt",
+               "/etc/ssl/cert.pem", "/etc/pki/tls/cert.pem"]
+          .map(tlsReadFile).find((p) => p !== null) ?? null;
+        if (pem === null) return -5n;
+      } else {
+        if (ptr === 0n || n >= 4096) return -22n;
+        pem = tlsReadFile(memStr(ptr, len));
+        if (pem === null) return -5n;
+      }
+      const blocks = pemBlocks(pem, "CERTIFICATE");
+      if (blocks === null || blocks.length === 0) return -5n;
+      const anchors = blocks.filter((b) => {
+        try { new X509Certificate(b); return true; } catch { return false; }
+      });
+      if (anchors.length === 0) return -5n;
+      ctx.caPem = pem;
+      ctx.requireCert = true;
+      return 0n;
+    },
+    sa_std_tls_server_ctx_set_version_bounds(h, mn, mx) {
+      const ctx = tlsServerCtxs.get(Number(h));
+      if (!ctx) return -22n;
+      const valid = (v) => v === 0 || v === 2 || v === 3;
+      if (!valid(Number(mn))) return -22n;
+      ctx.minV = Number(mn);
+      if (!valid(Number(mx))) return -22n;
+      ctx.maxV = Number(mx);
+      return 0n;
+    },
+    sa_std_tls_server_accept(h, fd, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const ctx = tlsServerCtxs.get(Number(h));
+      if (!ctx) return -22n;
+      const fdInt = Number(fd);
+      if (fdInt < 0) return -22n;
+      // interp bounds excluding TLS 1.3 fail -1 at accept
+      if (ctx.maxV === 2) return -1n;
+      const s = streams.get(fdInt) ?? rawFds.get(fdInt);
+      if (!s || s.id === undefined) return -5n;
+      streams.delete(fdInt);
+      rawFds.delete(fdInt);
+      const r = rpc({ op: "tls_accept", id: s.id, cert: ctx.cert,
+                      key: ctx.key, alpn: ctx.alpn,
+                      requestCert: ctx.requireCert,
+                      caPems: ctx.caPem ? [ctx.caPem] : [],
+                      useSystemRoots: false,
+                      minVersion: ctx.minV === 3 ? "TLSv1.3" : undefined,
+                      maxVersion: ctx.maxV === 3 ? "TLSv1.3" : undefined },
+                    15000);
+      if (r.error) return tlsErrCode(r.error);
+      const sh = allocHandle();
+      tlsServerSessions.set(sh, { id: r.id, dead: false,
+        protocol: r.protocol, cipher: r.cipher, alpn: r.alpn,
+        certs: ctx.requireCert ? r.certs : [], verifyResult: 0 });
+      storeU64(out, BigInt(sh));
+      return 0n;
+    },
+    sa_std_tls_server_read: tlsReadWrite("server", true),
+    sa_std_tls_server_write: tlsReadWrite("server", false),
+    sa_std_tls_server_close: tlsCloseConn(tlsServerSessions),
+    sa_std_tls_server_negotiated_json(h, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const s = tlsServerSessions.get(Number(h));
+      if (!s) return -22n;
+      storeU64(out, BigInt(probeAlloc("tls_server",
+                                      negotiatedJson(s, false))));
+      return 0n;
+    },
+    sa_std_tls_server_peer_cert_chain_json(h, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const s = tlsServerSessions.get(Number(h));
+      if (!s) return -22n;
+      storeU64(out, BigInt(probeAlloc("tls_server",
+                                      peerChainJson(s.certs))));
+      return 0n;
+    },
+    sa_std_tls_server_session_verify_result(h, out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 0);
+      const s = tlsServerSessions.get(Number(h));
+      if (!s) return -22n;
+      storeU32(out, s.verifyResult);
+      return 0n;
+    },
+  });
+
+  // ---- unit 50: sa_std_dtls family (server only) ----
+  // Semantics mirror interp dtls dispatch + lib/dtls.ml session:
+  // status 0 / -5 io+handshake / -22 invalid; out slots zeroed
+  // first where interp does; ctx from cert/key files (first cert,
+  // key match deferred to accept); status JSON behind family
+  // "dtls" probe buffers. Real DTLS 1.2 (ECDHE P-256 + AES-GCM,
+  // HelloVerifyRequest cookie) is a JS engine in the bridge
+  // worker (tools/wasm_dtls_bridge.cjs), node has no DTLS stack.
+  const dtlsCtxs = new Map();
+  const dtlsSessions = new Map();
+  Object.assign(env, {
+    sa_std_dtls_supported: tlsSupported,
+    sa_std_dtls_status_json(out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      storeU64(out, BigInt(probeAlloc("dtls",
+        '{"module":"dtls","backend":"native-ocaml",' +
+        '"supported":true,"protocolMachine":true}')));
+      return 0n;
+    },
+    sa_std_dtls_buffer_data(h) {
+      const e = probeEntry("dtls", h);
+      return e ? hostAlloc(e.buf) : 0n;
+    },
+    sa_std_dtls_buffer_len(h) {
+      const e = probeEntry("dtls", h);
+      return BigInt(e ? e.buf.length : 0);
+    },
+    sa_std_dtls_buffer_free(h) {
+      if (h === 0n) return 0n;
+      return probeEntry("dtls", h) && probeDelete(h) ? 0n : -22n;
+    },
+    sa_std_dtls_server_ctx_create: tlsCtxCreate(false, dtlsCtxs),
+    sa_std_dtls_server_ctx_free(h) {
+      if (h === 0n) return 0n;
+      return dtlsCtxs.delete(Number(h)) ? 0n : -22n;
+    },
+    sa_std_dtls_server_accept(h, fd, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const ctx = dtlsCtxs.get(Number(h));
+      if (!ctx) return -22n;
+      const fdInt = Number(fd);
+      if (fdInt < 0) return -22n;
+      // interp resolves net_udps handle, else net_streams, else
+      // raw fd; only a udp handle can handshake here (a stream or
+      // unknown raw fd fails recvfrom in interp -> -5)
+      const u = udps.get(fdInt);
+      if (!u) return -5n;
+      const r = rpc({ op: "dtls_accept", udpId: u.id,
+                      cert: ctx.cert, key: ctx.key }, 125000);
+      if (r.error) return -5n;
+      const sh = allocHandle();
+      dtlsSessions.set(sh, { id: r.id });
+      storeU64(out, BigInt(sh));
+      return 0n;
+    },
+    sa_std_dtls_server_read(h, buf, n, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const s = dtlsSessions.get(Number(h));
+      if (!s) return -22n;
+      if (buf === 0n) return -22n;
+      const len = Number(n);
+      if (len < 0) return -22n;
+      if (len === 0) return -5n;
+      const r = rpc({ op: "dtls_read", id: s.id, cap: len });
+      if (r.error) return -5n;
+      const data = Buffer.from(r.data, "base64");
+      H.writeMem(buf, data);
+      storeU64(out, BigInt(data.length));
+      return 0n;
+    },
+    sa_std_dtls_server_write(h, buf, n, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const s = dtlsSessions.get(Number(h));
+      if (!s) return -22n;
+      if (buf === 0n) return -22n;
+      const len = Number(n);
+      if (len < 0) return -22n;
+      if (len === 0) return -5n;
+      const data = memBytes(buf, n);
+      const r = rpc({ op: "dtls_write", id: s.id,
+                      data: data.toString("base64") }, 15000);
+      if (r.error) return -5n;
+      storeU64(out, BigInt(r.n));
+      return 0n;
+    },
+    sa_std_dtls_server_close(h) {
+      if (h === 0n) return 0n;
+      const s = dtlsSessions.get(Number(h));
+      if (!s) return -22n;
+      dtlsSessions.delete(Number(h));
+      rpc({ op: "dtls_close", id: s.id }, 5000);
+      return 0n;
+    },
+  });
+
+  // shaped profile: descriptor resolve mirrors shaped_profile.ml
+  // + interp tls_shaped_cfg validation order and error codes
+  const TLS13_SUITES =
+    "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256";
+  const BROWSER_SIGALGS =
+    "ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:" +
+    "ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:" +
+    "rsa_pss_rsae_sha512:rsa_pkcs1_sha512";
+  const shapedPreset = (name) => {
+    const base = { alpn: [], ciphersuites: null, ciphers: null,
+      groups: null, sigalgs: null, minVersion: null, maxVersion: null,
+      caFile: null, caPem: null, sni: null, verifyHost: null,
+      certFile: null, keyFile: null, insecure: false, session: null,
+      bun: false };
+    switch (name) {
+      case "chrome": return { ...base, alpn: ["h2", "http/1.1"],
+        ciphersuites: TLS13_SUITES,
+        ciphers: "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:" +
+          "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:" +
+          "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:" +
+          "ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA:" +
+          "AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA",
+        groups: "X25519:P-256:P-384", sigalgs: BROWSER_SIGALGS };
+      case "firefox": return { ...base, alpn: ["h2", "http/1.1"],
+        ciphersuites: TLS13_SUITES,
+        ciphers: "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:" +
+          "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:" +
+          "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:" +
+          "ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA:" +
+          "ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA",
+        groups: "X25519:P-256:P-384:P-521:ffdhe2048:ffdhe3072",
+        sigalgs: BROWSER_SIGALGS };
+      case "safari": return { ...base, alpn: ["h2", "http/1.1"],
+        ciphersuites: TLS13_SUITES,
+        ciphers: "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-GCM-SHA256:" +
+          "ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256:" +
+          "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:" +
+          "ECDHE-RSA-AES256-SHA:ECDHE-RSA-AES128-SHA:" +
+          "ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA:" +
+          "AES256-GCM-SHA384:AES128-GCM-SHA256:AES256-SHA:AES128-SHA",
+        groups: "X25519:P-256:P-384:P-521", sigalgs: BROWSER_SIGALGS };
+      case "go": return { ...base, ciphersuites: TLS13_SUITES,
+        ciphers: "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:" +
+          "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:" +
+          "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:" +
+          "ECDHE-RSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA256:" +
+          "ECDHE-RSA-AES128-SHA:ECDHE-ECDSA-AES128-SHA:" +
+          "ECDHE-RSA-AES256-SHA:ECDHE-ECDSA-AES256-SHA",
+        groups: "X25519:P-256:P-384:P-521",
+        sigalgs: "ecdsa_secp256r1_sha256:ecdsa_secp384r1_sha384:" +
+          "ecdsa_secp521r1_sha512:rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:" +
+          "rsa_pss_rsae_sha512:rsa_pkcs1_sha256:rsa_pkcs1_sha384:" +
+          "rsa_pkcs1_sha512" };
+      case "bun": return { ...base, alpn: ["http/1.1"],
+        ciphersuites: TLS13_SUITES,
+        ciphers: "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:" +
+          "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:" +
+          "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:" +
+          "ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA:" +
+          "ECDHE-ECDSA-AES128-SHA:ECDHE-ECDSA-AES256-SHA:" +
+          "AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA",
+        groups: "X25519MLKEM768:X25519:P-256:P-384",
+        sigalgs: "ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:" +
+          "rsa_pkcs1_sha256:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:" +
+          "rsa_pkcs1_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha512:ed25519:" +
+          "ecdsa_secp521r1_sha512:rsa_pkcs1_sha1",
+        bun: true };
+      case "default": return base;
+      default: return null;
+    }
+  };
+  const SHAPED_KEYS = ["preset", "alpn", "ciphersuites", "ciphers",
+    "groups", "sigalgs", "min_version", "max_version", "ca_file",
+    "ca_pem", "sni", "verify_host", "cert_file", "key_file",
+    "insecure_skip_verify", "session", "grease"];
+  // returns {eff} or {code}
+  const shapedResolve = (doc) => {
+    if (doc === "") return { eff: shapedPreset("default") };
+    let p;
+    try { p = JSON.parse(doc); } catch { return { code: -22n }; }
+    if (typeof p !== "object" || p === null || Array.isArray(p))
+      return { code: -22n };
+    for (const k of Object.keys(p))
+      if (!SHAPED_KEYS.includes(k)) return { code: -22n };
+    const strOpt = (k) => {
+      const v = p[k];
+      if (v === undefined || v === null) return null;
+      return typeof v === "string" ? v : undefined;
+    };
+    const prof = {};
+    for (const k of ["preset", "ciphersuites", "ciphers", "groups",
+                     "sigalgs", "min_version", "max_version", "ca_file",
+                     "ca_pem", "sni", "verify_host", "cert_file",
+                     "key_file", "session"]) {
+      prof[k] = strOpt(k);
+      if (prof[k] === undefined) return { code: -22n };
+    }
+    if (p.alpn !== undefined && p.alpn !== null &&
+        (!Array.isArray(p.alpn) ||
+         p.alpn.some((x) => typeof x !== "string")))
+      return { code: -22n };
+    for (const k of ["insecure_skip_verify", "grease"])
+      if (p[k] !== undefined && typeof p[k] !== "boolean")
+        return { code: -22n };
+    if (p.grease) return { code: -1n };
+    const eff = prof.preset === null ? shapedPreset("default")
+                                     : shapedPreset(prof.preset);
+    if (!eff) return { code: -22n };
+    if (p.alpn != null) eff.alpn = p.alpn;
+    if (prof.ciphersuites !== null) eff.ciphersuites = prof.ciphersuites;
+    if (prof.ciphers !== null) eff.ciphers = prof.ciphers;
+    if (prof.groups !== null) eff.groups = prof.groups;
+    if (prof.sigalgs !== null) eff.sigalgs = prof.sigalgs;
+    const versionOk = (v) => v === null ||
+      ["1.0", "1.1", "1.2", "1.3"].includes(v);
+    if (!versionOk(prof.min_version) || !versionOk(prof.max_version))
+      return { code: -22n };
+    if (prof.min_version !== null) eff.minVersion = prof.min_version;
+    if (prof.max_version !== null) eff.maxVersion = prof.max_version;
+    if (prof.ca_file !== null) eff.caFile = prof.ca_file;
+    if (prof.ca_pem !== null) eff.caPem = prof.ca_pem;
+    if (eff.caFile !== null && eff.caPem !== null) return { code: -22n };
+    if (prof.sni === "" || prof.verify_host === "") return { code: -22n };
+    if (prof.sni !== null) eff.sni = prof.sni;
+    if (prof.verify_host !== null) eff.verifyHost = prof.verify_host;
+    if (prof.cert_file !== null) eff.certFile = prof.cert_file;
+    if (prof.key_file !== null) eff.keyFile = prof.key_file;
+    if ((eff.certFile === null) !== (eff.keyFile === null))
+      return { code: -22n };
+    eff.insecure = p.insecure_skip_verify ?? false;
+    if (prof.session !== null) {
+      const kept = prof.session.replace(/[ \t\r\n]/g, "");
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(kept) || kept.length % 4 !== 0 ||
+          Buffer.from(kept, "base64").length === 0)
+        return { code: -22n };
+      eff.session = kept;
+    }
+    return { eff };
+  };
+  const GROUP_IDS = { X25519MLKEM768: 0x11ec, x25519: 0x1d, X25519: 0x1d,
+    secp256r1: 0x17, "P-256": 0x17, prime256v1: 0x17, secp384r1: 0x18,
+    "P-384": 0x18, secp521r1: 0x19, "P-521": 0x19, x448: 0x1e,
+    ffdhe2048: 0x100, ffdhe3072: 0x101, ffdhe4096: 0x102,
+    ffdhe6144: 0x103, ffdhe8192: 0x104 };
+  const SIGALG_IDS = { ecdsa_secp256r1_sha256: 0x403,
+    ecdsa_secp384r1_sha384: 0x503, ecdsa_secp521r1_sha512: 0x603,
+    rsa_pss_rsae_sha256: 0x804, rsa_pss_rsae_sha384: 0x805,
+    rsa_pss_rsae_sha512: 0x806, ed25519: 0x807, ed448: 0x808,
+    rsa_pss_pss_sha256: 0x809, rsa_pss_pss_sha384: 0x80a,
+    rsa_pss_pss_sha512: 0x80b, rsa_pkcs1_sha256: 0x401,
+    rsa_pkcs1_sha384: 0x501, rsa_pkcs1_sha512: 0x601,
+    ecdsa_sha1: 0x203, rsa_pkcs1_sha1: 0x201 };
+  const SUITE_IDS = { TLS_AES_128_GCM_SHA256: 0x1301,
+    TLS_AES_256_GCM_SHA384: 0x1302, TLS_CHACHA20_POLY1305_SHA256: 0x1303 };
+  // interp tls_shaped_cfg: returns {req, hello} or {code}
+  const shapedReq = (host, eff) => {
+    let cert, key;
+    if (eff.certFile !== null) {
+      cert = tlsReadFile(eff.certFile);
+      key = tlsReadFile(eff.keyFile);
+      if (cert === null || key === null) return { code: -5n };
+      try { createSecureContext({ cert, key }); }
+      catch { return { code: -5n }; }
+    }
+    if (eff.session) return { code: -1n };
+    const vconst = (v) => v === null ? null
+      : { "1.0": 0x301, "1.1": 0x302, "1.2": 0x303, "1.3": 0x304 }[v];
+    const minV = vconst(eff.minVersion), maxV = vconst(eff.maxVersion);
+    if (minV !== null && maxV !== null && minV > maxV)
+      return { code: -22n };
+    if (maxV !== null && maxV < 0x304) return { code: -1n };
+    const alpnTotal = eff.alpn.reduce((a, p) => a + 1 + Buffer.byteLength(p), 0);
+    if (eff.alpn.some((p) => p === "" || Buffer.byteLength(p) > 255) ||
+        alpnTotal > 512)
+      return { code: -22n };
+    const colon = (v) => v === null ? null
+      : v.split(":").filter((x) => x !== "");
+    const mapNames = (names, table) => {
+      if (names === null) return null;
+      if (names.length === 0) return undefined;
+      const out = names.map((n) => table[n]);
+      return out.some((x) => x === undefined) ? undefined : out;
+    };
+    const suites = mapNames(colon(eff.ciphersuites), SUITE_IDS);
+    if (suites === undefined) return { code: -22n };
+    if (colon(eff.ciphers)?.length === 0) return { code: -22n };
+    const groups = mapNames(colon(eff.groups), GROUP_IDS);
+    if (groups === undefined) return { code: -22n };
+    const sigalgs = mapNames(colon(eff.sigalgs), SIGALG_IDS);
+    if (sigalgs === undefined) return { code: -22n };
+    let caPems = [], useSystemRoots = true;
+    if (eff.caFile !== null) {
+      const pem = tlsReadFile(eff.caFile);
+      if (pem === null || pemCertCount(pem) === 0) return { code: -5n };
+      caPems = [pem];
+      useSystemRoots = false;
+    } else if (eff.caPem !== null) {
+      if (pemCertCount(eff.caPem) === 0) return { code: -22n };
+      caPems = [eff.caPem];
+      useSystemRoots = false;
+    } else {
+      for (const path of tlsGlobalCaFiles) {
+        const pem = tlsReadFile(path);
+        if (pem === null) return { code: -5n };
+        caPems.push(pem);
+      }
+    }
+    const sni = eff.sni ?? host;
+    const verifyHost = eff.verifyHost ?? sni;
+    const helloCiphers = eff.bun && eff.ciphersuites === TLS13_SUITES
+      ? [0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9,
+         0xcca8, 0xc009, 0xc013, 0xc00a, 0xc014, 0x9c, 0x9d, 0x2f, 0x35]
+      : (suites ?? [0x1301, 0x1302, 0x1303]);
+    const helloGroups = groups ?? [0x1d];
+    const curves = helloGroups.includes(0x1d) ? helloGroups
+                                               : [...helloGroups, 0x1d];
+    const isIp = /^[0-9.]+$/.test(sni) || sni.includes(":");
+    const hasSni = sni !== "" && !isIp;
+    const extensions = eff.bun
+      ? [...(hasSni ? [0] : []), 23, 65281, 10, 11, 35,
+         ...(eff.alpn.length ? [16] : []), 5, 13, 18, 51, 45, 43]
+      : [...(hasSni ? [0] : []), ...(eff.alpn.length ? [16] : []),
+         43, 10, 13, 51, 45];
+    const hello = { ciphers: helloCiphers, extensions, curves,
+      pointFormats: eff.bun ? [0] : [],
+      supportedVersions: eff.bun ? [0x304, 0x303] : [0x304],
+      sigalgs: sigalgs ?? [0x403, 0x503, 0x804, 0x401, 0x807, 0x808],
+      hasSni,
+      alpnFirst: eff.alpn[0]?.[0] ?? "\0",
+      alpnLast: eff.alpn.length
+        ? eff.alpn[eff.alpn.length - 1].slice(-1) : "\0" };
+    const nodeGroups = (colon(eff.groups) ?? [])
+      .filter((g) => ["X25519", "x25519", "P-256", "P-384", "P-521",
+                      "secp256r1", "secp384r1", "secp521r1",
+                      "prime256v1", "x448"].includes(g));
+    const req = { servername: sni, verifyHost, caPems, useSystemRoots,
+      insecure: eff.insecure, alpn: eff.alpn, cert, key,
+      minVersion: eff.minVersion ? "TLSv" + eff.minVersion : undefined,
+      maxVersion: eff.maxVersion ? "TLSv" + eff.maxVersion : undefined,
+      ciphers: eff.ciphers ?? undefined,
+      ciphersuites: eff.ciphersuites ?? undefined,
+      sigalgs: eff.sigalgs ?? undefined,
+      groups: nodeGroups.length ? nodeGroups.join(":") : undefined };
+    return { req, hello };
+  };
+  const ja3String = (info) => [771, info.ciphers.join("-"),
+    info.extensions.join("-"), info.curves.join("-"),
+    info.pointFormats.join("-")].join(",");
+  const ja4 = (info) => {
+    const ver = Math.max(0x303, ...info.supportedVersions);
+    const verCode = { 0x304: "13", 0x303: "12", 0x302: "11",
+                      0x301: "10" }[ver] ?? "00";
+    const hash12 = (s) => createHash("sha256").update(s)
+      .digest("hex").slice(0, 12);
+    const hex4 = (v) => v.toString(16).padStart(4, "0");
+    const cipherPart = info.ciphers.length === 0 ? "000000000000"
+      : hash12([...info.ciphers].sort((a, b) => a - b).map(hex4).join(","));
+    const exts = info.extensions.filter((e) => e !== 0 && e !== 16);
+    let extPart = "000000000000";
+    if (exts.length || info.sigalgs.length) {
+      let input = [...exts].sort((a, b) => a - b).map(hex4).join(",");
+      if (info.sigalgs.length)
+        input += "_" + info.sigalgs.map(hex4).join(",");
+      extPart = hash12(input);
+    }
+    const cc = Math.min(info.ciphers.length, 99);
+    const ec = Math.min(info.extensions.length, 99);
+    const a = info.alpnFirst !== "\0" ? info.alpnFirst : "0";
+    const l = info.alpnLast !== "\0" ? info.alpnLast : "0";
+    return `t${verCode}${info.hasSni ? "d" : "i"}` +
+      `${String(cc).padStart(2, "0")}${String(ec).padStart(2, "0")}` +
+      `${a}${l}_${cipherPart}_${extPart}`;
+  };
+  const tlsShapedConnect = (kind) => (...a) => {
+    // connect: host,len,port,profile,plen,out
+    // start_tls: fd,host,len,profile,plen,out
+    const out = a[5];
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    const hostIdx = kind === "start" ? 1 : 0;
+    const hostLen = Number(a[hostIdx + 1]);
+    const profileLen = Number(a[4]);
+    if (a[hostIdx] === 0n || hostLen <= 0 || profileLen < 0 ||
+        (a[3] === 0n && profileLen > 0))
+      return -22n;
+    const host = memStr(a[hostIdx], a[hostIdx + 1]);
+    const profile = profileLen === 0 ? "" : memStr(a[3], a[4]);
+    const resolved = shapedResolve(profile);
+    if (resolved.code !== undefined) return resolved.code;
+    const shaped = shapedReq(host, resolved.eff);
+    if (shaped.code !== undefined) return shaped.code;
+    let code;
+    if (kind === "start") {
+      const raw = Number(a[0]);
+      if (raw < 0) return -22n;
+      const s = rawFds.get(raw) ?? streams.get(raw);
+      if (!s || s.id === undefined) return -22n;
+      rawFds.delete(raw);
+      streams.delete(raw);
+      code = tlsDial("tls_upgrade", host, 0, s.id, shaped.req, out);
+    } else {
+      const port = Number(a[2]);
+      if (port <= 0 || port > 65535) return -22n;
+      code = tlsDial("tls_connect", host, port, undefined, shaped.req, out);
+    }
+    if (code === 0n) {
+      const h = Number(loadU64(out));
+      const conn = tlsConns.get(h);
+      if (conn) conn.hello = shaped.hello;
+    }
+    return code;
+  };
+  const tlsShapedJson = (kind) => (h, out) => {
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    const s = tlsConns.get(Number(h));
+    if (!s) return -22n;
+    if (kind === "session") return -1n;
+    const text = kind === "negotiated" ? negotiatedJson(s, true)
+                                       : peerChainJson(s.certs);
+    storeU64(out, BigInt(probeAlloc("tls_shaped", text)));
+    return 0n;
+  };
+  const tlsShapedHello = (kind) => (h, buf, cap, outLen) => {
+    if (outLen === 0n) return -22n;
+    const s = tlsConns.get(Number(h));
+    if (!s || !s.hello) return -22n;
+    const text = kind === "ja3"
+      ? createHash("md5").update(ja3String(s.hello)).digest("hex")
+      : kind === "ja3_string" ? ja3String(s.hello) : ja4(s.hello);
+    const capN = Number(cap);
+    if (capN < 0) return -22n;
+    if (capN > 0 && buf === 0n) return -22n;
+    storeU64(outLen, BigInt(Buffer.byteLength(text)));
+    if (capN === 0) return 0n;
+    const bytes = Buffer.from(text, "utf8");
+    H.writeMem(buf, bytes.subarray(0, capN));
+    return capN < bytes.length ? 9n : 0n;
+  };
+  Object.assign(env, {
+    sa_std_tls_shaped_supported: tlsSupported,
+    sa_std_tls_shaped_buffer_data: tlsBufferData("shaped"),
+    sa_std_tls_shaped_buffer_len: tlsBufferLen("shaped"),
+    sa_std_tls_shaped_buffer_free: tlsBufferFree("shaped"),
+    sa_std_tls_shaped_connect: tlsShapedConnect("connect"),
+    sa_std_tls_shaped_start_tls: tlsShapedConnect("start"),
+    sa_std_tls_shaped_read: tlsReadWrite("client", true),
+    sa_std_tls_shaped_write: tlsReadWrite("client", false),
+    sa_std_tls_shaped_close: tlsCloseConn(tlsConns),
+    sa_std_tls_shaped_negotiated_json: tlsShapedJson("negotiated"),
+    sa_std_tls_shaped_peer_cert_chain_json: tlsShapedJson("peer"),
+    sa_std_tls_shaped_session_blob: tlsShapedJson("session"),
+    sa_std_tls_shaped_hello_ja3: tlsShapedHello("ja3"),
+    sa_std_tls_shaped_hello_ja3_string: tlsShapedHello("ja3_string"),
+    sa_std_tls_shaped_hello_ja4: tlsShapedHello("ja4"),
+  });
+
+  // ---- unit 51: sa_mysql family (wire protocol v10 client) ----
+  // Semantics mirror interp mysql dispatch: status 0 ok, -1
+  // unsupported (local infile), -5 io, -22 invalid, -101 server
+  // ERR (errno/sqlstate/message recorded on the conn), -102
+  // protocol/dead, -103 caching_sha2 full auth, -104 unsupported
+  // auth plugin; out handle slots zeroed first where interp does,
+  // and a failed connect still registers the (dead) conn handle
+  // so errno/version/connection_id stay readable. Real TCP rides
+  // the bridge worker stream ops; interp's 10s socket timeouts
+  // become a 10s cap per bridge read.
+  const myConns = new Map();    // h -> conn
+  const myStmts = new Map();    // h -> stmt (51c)
+  const myResults = new Map();  // h -> result (51b)
+  const MY_PROTO = { my: "proto" };
+  const MY_SERVER = { my: "server" };
+  const MY_UNSUPPORTED = { my: "unsupported" };
+  const MY_IO = { my: "io" };
+  const myInt = (v) => Number(BigInt.asIntN(63, v));
+  const mySlice = (ptr, len) => {
+    const n = myInt(len);
+    if (n < 0 || (n > 0 && ptr === 0n)) return null;
+    return memBytes(ptr, n);
+  };
+  const myOutStr = (buf, ptrOut, lenOut) => {
+    if (ptrOut === 0n || lenOut === 0n) return -22n;
+    storePtrLen(ptrOut, lenOut, buf);
+    return 0n;
+  };
+  const myReadExact = (c, n) => {
+    const r = readerOf(c.id);
+    while (r.buf.length < n) {
+      let more;
+      try { more = readMore(c.id, 10000); } catch { throw MY_IO; }
+      if (!more) throw MY_IO;
+    }
+    const out = r.buf.subarray(0, n);
+    r.buf = r.buf.subarray(n);
+    return out;
+  };
+  const myWritePacket = (c, payload) => {
+    let rest = payload;
+    for (;;) {
+      const chunk = Math.min(rest.length, 0xffffff);
+      const hdr = Buffer.alloc(4);
+      hdr.writeUIntLE(chunk, 0, 3);
+      hdr[3] = c.seq;
+      c.seq = (c.seq + 1) & 0xff;
+      try {
+        streamWriteAll(c.id, hdr);
+        if (chunk > 0) streamWriteAll(c.id, rest.subarray(0, chunk));
+      } catch { throw MY_IO; }
+      rest = rest.subarray(chunk);
+      if (chunk !== 0xffffff) break;
+    }
+  };
+  const myReadPacket = (c) => {
+    const parts = [];
+    for (;;) {
+      const hdr = myReadExact(c, 4);
+      const len = hdr.readUIntLE(0, 3);
+      if (hdr[3] !== c.seq) { c.dead = true; throw MY_PROTO; }
+      c.seq = (c.seq + 1) & 0xff;
+      parts.push(myReadExact(c, len));
+      if (len !== 0xffffff) break;
+    }
+    return Buffer.concat(parts);
+  };
+  const myRecordError = (c, p) => {
+    if (p.length < 3) {
+      c.errno = 0; c.sqlstate = "HY000"; c.errmsg = Buffer.alloc(0);
+      return;
+    }
+    c.errno = p[1] | (p[2] << 8);
+    if (p.length >= 9 && p[3] === 0x23) {
+      const st = p.subarray(4, 9).toString("latin1");
+      const valid = st !== "00000" && /^[0-9A-Z]{5}$/.test(st);
+      c.sqlstate = valid ? st : "HY000";
+      c.errmsg = p.subarray(9);
+    } else {
+      c.sqlstate = "HY000";
+      c.errmsg = p.length > 3 && p[3] === 0x23
+        ? Buffer.alloc(0) : p.subarray(3);
+    }
+  };
+  const myClearError = (c) => {
+    c.errno = 0; c.sqlstate = "00000"; c.errmsg = Buffer.alloc(0);
+  };
+  const myAuthToken = (plugin, password, salt) => {
+    if (password.length === 0) return Buffer.alloc(0);
+    const digest = (algo, parts) => {
+      const h = createHash(algo);
+      for (const part of parts) h.update(part);
+      return h.digest();
+    };
+    if (plugin === "mysql_native_password") {
+      const s1 = digest("sha1", [password]);
+      const s2 = digest("sha1", [s1]);
+      const mask = digest("sha1", [salt, s2]);
+      return Buffer.from(s1.map((x, i) => x ^ mask[i]));
+    }
+    const s1 = digest("sha256", [password]);
+    const s2 = digest("sha256", [s1]);
+    const mask = digest("sha256", [s2, salt]);
+    return Buffer.from(s1.map((x, i) => x ^ mask[i]));
+  };
+  Object.assign(env, {
+    sa_mysql_supported(out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 1);
+      return 0n;
+    },
+    sa_mysql_connect(hptr, hlen, portV, uptr, ulen, pptr, plen,
+                     dptr, dlen, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const port = myInt(portV);
+      const host = mySlice(hptr, hlen), user = mySlice(uptr, ulen);
+      const password = mySlice(pptr, plen), database = mySlice(dptr, dlen);
+      if (!host || !user || !password || !database ||
+          host.length === 0 || user.length === 0 ||
+          host.includes(0) || user.includes(0) || database.includes(0) ||
+          port <= 0 || port > 65535)
+        return -22n;
+      const c = { id: null, dead: true, seq: 0, version: Buffer.alloc(0),
+                  connId: 0, status: 0, errno: 0, sqlstate: "00000",
+                  errmsg: Buffer.alloc(0) };
+      const h = allocHandle();
+      myConns.set(h, c);
+      storeU64(out, BigInt(h));
+      try {
+        const r = rpc({ op: "connect",
+                        host: host.toString("utf8"), port }, 10000);
+        if (r.error) throw MY_IO;
+        c.id = r.id;
+        c.dead = false;
+        c.seq = 0;
+        const hs = myReadPacket(c);
+        if (hs.length > 0 && hs[0] === 0xff) {
+          myRecordError(c, hs);
+          c.dead = true;
+          return -101n;
+        }
+        // parse HandshakeV10 (interp order/bounds)
+        let pos = 1;
+        const verEnd = hs.indexOf(0, pos);
+        if (verEnd < 0) throw MY_PROTO;
+        c.version = hs.subarray(pos, verEnd);
+        pos = verEnd + 1;
+        if (pos + 31 > hs.length) throw MY_PROTO;
+        c.connId = hs.readUInt32LE(pos);
+        pos += 4;
+        const salt1 = hs.subarray(pos, pos + 8);
+        pos += 9;
+        const capLo = hs.readUInt16LE(pos);
+        pos += 2 + 1 + 2;
+        const capHi = hs.readUInt16LE(pos);
+        pos += 2;
+        const caps = capLo | (capHi << 16);
+        const authDataLen = hs[pos];
+        pos += 1 + 10;
+        const part2Len = (caps & 0x8000) !== 0
+          ? Math.max(13, authDataLen > 8 ? authDataLen - 8 : 0) : 0;
+        if (pos + part2Len > hs.length) throw MY_PROTO;
+        const copy2 = Math.min(part2Len, 12);
+        const eff2 = copy2 > 0 && hs[pos + copy2 - 1] === 0
+          ? copy2 - 1 : copy2;
+        let salt = Buffer.concat([salt1, hs.subarray(pos, pos + eff2)]);
+        pos += part2Len;
+        let plugin = "mysql_native_password";
+        if ((caps & 0x80000) !== 0 && pos < hs.length) {
+          const e = hs.indexOf(0, pos);
+          plugin = hs.subarray(pos, e < 0 ? hs.length : e)
+            .toString("latin1");
+        }
+        if (plugin !== "mysql_native_password" &&
+            plugin !== "caching_sha2_password") {
+          c.dead = true;
+          return -104n;
+        }
+        const baseCaps =
+          (0x1 | 0x4 | 0x200 | 0x2000 | 0x8000 | 0x80000) & caps;
+        const outCaps = baseCaps | 0x200 | 0x8000 | 0x80000 |
+          (database.length > 0 ? 0x8 : 0);
+        const token = myAuthToken(plugin, password, salt);
+        const head = Buffer.alloc(32);
+        head.writeUInt32LE(outCaps >>> 0, 0);
+        head[8] = 45;
+        myWritePacket(c, Buffer.concat([
+          head, user, Buffer.from([0, token.length]), token,
+          ...(database.length > 0
+              ? [database, Buffer.from([0])] : []),
+          Buffer.from(plugin + "\0", "latin1"),
+        ]));
+        let switched = false, fastDone = false, msgs = 0;
+        for (;;) {
+          if (++msgs > 8) throw MY_PROTO;
+          const resp = myReadPacket(c);
+          if (resp.length === 0) throw MY_PROTO;
+          if (resp[0] === 0x00) return 0n;
+          if (resp[0] === 0xff) {
+            myRecordError(c, resp);
+            return -101n;
+          }
+          if (resp[0] === 0xfe) {
+            if (switched) throw MY_PROTO;
+            switched = true;
+            const nameEnd = resp.indexOf(0, 1);
+            if (nameEnd < 0) throw MY_PROTO;
+            const name = resp.subarray(1, nameEnd).toString("latin1");
+            if (name !== "mysql_native_password" &&
+                name !== "caching_sha2_password") {
+              c.dead = true;
+              return -104n;
+            }
+            plugin = name;
+            let ns = resp.subarray(nameEnd + 1);
+            if (ns.length > 0 && ns[ns.length - 1] === 0)
+              ns = ns.subarray(0, ns.length - 1);
+            if (ns.length > 20) throw MY_PROTO;
+            salt = ns;
+            myWritePacket(c, myAuthToken(plugin, password, salt));
+            continue;
+          }
+          if (resp[0] === 0x01) {
+            if (plugin !== "caching_sha2_password" || resp.length < 2)
+              throw MY_PROTO;
+            if (resp[1] === 0x03) {
+              if (fastDone) throw MY_PROTO;
+              fastDone = true;
+              continue;
+            }
+            if (resp[1] === 0x04) {
+              c.dead = true;
+              return -103n;
+            }
+            throw MY_PROTO;
+          }
+          throw MY_PROTO;
+        }
+      } catch (e) {
+        c.dead = true;
+        return e === MY_PROTO ? -102n : -5n;
+      }
+    },
+    sa_mysql_close(h) {
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      if (!c.dead && c.id !== null) {
+        c.seq = 0;
+        try { myWritePacket(c, Buffer.from([0x01])); } catch {}
+      }
+      if (c.id !== null) closeConn(c.id);
+      myConns.delete(Number(h));
+      for (const [k, st] of myStmts)
+        if (st.conn === Number(h)) myStmts.delete(k);
+      for (const [k, r] of myResults)
+        if (r.conn === Number(h)) myResults.delete(k);
+      return 0n;
+    },
+    sa_mysql_ping(h) {
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      if (c.dead) return -102n;
+      myClearError(c);
+      try {
+        c.seq = 0;
+        myWritePacket(c, Buffer.from([0x0e]));
+        const pkt = myReadPacket(c);
+        if (pkt.length > 0 && pkt[0] === 0xff) {
+          myRecordError(c, pkt);
+          return -101n;
+        }
+        if (pkt.length === 0 || pkt[0] !== 0x00) {
+          c.dead = true;
+          return -102n;
+        }
+        return 0n;
+      } catch (e) {
+        c.dead = true;
+        return e === MY_PROTO ? -102n : -5n;
+      }
+    },
+    sa_mysql_errno(h) {
+      const c = myConns.get(Number(h));
+      return BigInt(c ? c.errno : 0);
+    },
+    sa_mysql_sqlstate(h, ptrOut, lenOut) {
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      return myOutStr(Buffer.from(c.sqlstate, "latin1"), ptrOut, lenOut);
+    },
+    sa_mysql_error_message(h, ptrOut, lenOut) {
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      return myOutStr(c.errmsg, ptrOut, lenOut);
+    },
+    sa_mysql_server_version(h, ptrOut, lenOut) {
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      return myOutStr(c.version, ptrOut, lenOut);
+    },
+    sa_mysql_connection_id(h) {
+      const c = myConns.get(Number(h));
+      return BigInt(c ? c.connId : 0);
+    },
+  });
+
+  // unit 51b: query + result set (text rows; binary rows in 51c
+  // execute share myReadResult/myDecodeBinary)
+  const myLenenc = (s, pos) => {
+    if (pos >= s.length) throw MY_PROTO;
+    const b = s[pos];
+    if (b < 0xfb) return [BigInt(b), pos + 1, false];
+    if (b === 0xfb) return [0n, pos + 1, true];
+    if (b === 0xfc) {
+      if (pos + 3 > s.length) throw MY_PROTO;
+      return [BigInt(s.readUInt16LE(pos + 1)), pos + 3, false];
+    }
+    if (b === 0xfd) {
+      if (pos + 4 > s.length) throw MY_PROTO;
+      return [BigInt(s.readUIntLE(pos + 1, 3)), pos + 4, false];
+    }
+    if (pos + 9 > s.length) throw MY_PROTO;
+    return [s.readBigUInt64LE(pos + 1), pos + 9, false];
+  };
+  const myLenencBytes = (s, pos) => {
+    const [n, np, isNull] = myLenenc(s, pos);
+    if (isNull) throw MY_PROTO;
+    const len = myInt(n);
+    if (len < 0 || np + len > s.length) throw MY_PROTO;
+    return [s.subarray(np, np + len), np + len];
+  };
+  const myPutLenenc = (v) => {
+    // v: BigInt (bind byte length in 51c)
+    if (v < 251n) return Buffer.from([Number(v)]);
+    if (v < 65536n) {
+      const b = Buffer.alloc(3);
+      b[0] = 0xfc; b.writeUInt16LE(Number(v), 1);
+      return b;
+    }
+    if (v < 16777216n) {
+      const b = Buffer.alloc(4);
+      b[0] = 0xfd; b.writeUIntLE(Number(v), 1, 3);
+      return b;
+    }
+    const b = Buffer.alloc(9);
+    b[0] = 0xfe; b.writeBigUInt64LE(BigInt.asUintN(64, v), 1);
+    return b;
+  };
+  const myIsEof = (p) => p.length >= 1 && p[0] === 0xfe && p.length < 9;
+  const myParseOk = (p) => {
+    if (p.length === 0 || p[0] !== 0x00) throw MY_PROTO;
+    const [affected, pos1] = myLenenc(p, 1);
+    const [insertId, pos] = myLenenc(p, pos1);
+    const [status, warnings] = p.length - pos >= 4
+      ? [p.readUInt16LE(pos), p.readUInt16LE(pos + 2)] : [0, 0];
+    return [affected, insertId, status, warnings];
+  };
+  const myParseColumn = (p) => {
+    let pos = 0;
+    const skip = () => { pos = myLenencBytes(p, pos)[1]; };
+    skip(); skip(); skip(); skip();
+    const [name, np] = myLenencBytes(p, pos);
+    pos = np;
+    skip();
+    pos = myLenenc(p, pos)[1];
+    if (pos + 12 > p.length) throw MY_PROTO;
+    return [name, p[pos + 6], p.readUInt16LE(pos + 7)];
+  };
+  // OCaml Printf "%.17g"
+  const myFmtG17 = (f) => {
+    if (Number.isNaN(f)) return "nan";
+    if (!Number.isFinite(f)) return f > 0 ? "inf" : "-inf";
+    if (f === 0) return Object.is(f, -0) ? "-0" : "0";
+    const sign = f < 0 ? "-" : "";
+    const [mant, expS] = Math.abs(f).toExponential(16).split("e");
+    const exp = Number(expS);
+    let digits = mant.replace(".", "").replace(/0+$/, "");
+    if (digits === "") digits = "0";
+    if (exp < -4 || exp >= 17) {
+      const frac = digits.length > 1 ? "." + digits.slice(1) : "";
+      const es = (exp < 0 ? "-" : "+") +
+        String(Math.abs(exp)).padStart(2, "0");
+      return `${sign}${digits[0]}${frac}e${es}`;
+    }
+    if (exp >= digits.length - 1)
+      return sign + digits + "0".repeat(exp - digits.length + 1);
+    if (exp >= 0)
+      return `${sign}${digits.slice(0, exp + 1)}.${digits.slice(exp + 1)}`;
+    return `${sign}0.${"0".repeat(-exp - 1)}${digits}`;
+  };
+  const myDecodeBinary = (col, p, pos) => {
+    const [, typeCode, flags] = col;
+    const unsigned = (flags & 0x20) !== 0;
+    const take = (n) => {
+      if (pos + n > p.length) throw MY_PROTO;
+      return p.subarray(pos, pos + n);
+    };
+    const le = (n) => {
+      const s = take(n);
+      let v = 0n;
+      for (let i = n - 1; i >= 0; i--) v = (v << 8n) | BigInt(s[i]);
+      return v;
+    };
+    const fmtInt = (bits) => {
+      let v = le(bits / 8);
+      if (!unsigned) v = BigInt.asIntN(bits, v);
+      // interp Int64.to_string: unsigned 64 wraps signed
+      return [BigInt.asIntN(64, v).toString(), pos + bits / 8];
+    };
+    const fracTrim = (micros) => {
+      if (micros === 0) return "";
+      let s = "." + String(micros).padStart(6, "0");
+      while (s.length > 1 && s.endsWith("0")) s = s.slice(0, -1);
+      return s;
+    };
+    const pad = (n, w) => String(n).padStart(w, "0");
+    switch (typeCode) {
+      case 1: return fmtInt(8);
+      case 2: return fmtInt(16);
+      case 13: return [le(2).toString(), pos + 2];
+      case 3: case 9: return fmtInt(32);
+      case 8: return fmtInt(64);
+      case 4: {
+        const v = le(4);
+        const buf = Buffer.alloc(4);
+        buf.writeUInt32LE(Number(v));
+        return [myFmtG17(buf.readFloatLE(0)), pos + 4];
+      }
+      case 5: {
+        const buf = Buffer.alloc(8);
+        buf.writeBigUInt64LE(le(8));
+        return [myFmtG17(buf.readDoubleLE(0)), pos + 8];
+      }
+      case 10: {
+        if (pos >= p.length) throw MY_PROTO;
+        const n = p[pos], b = take(1 + n);
+        if (n === 0) return ["0000-00-00", pos + 1];
+        if (n < 4) throw MY_PROTO;
+        return [`${pad(b.readUInt16LE(1), 4)}-${pad(b[3], 2)}-${pad(b[4], 2)}`,
+                pos + 1 + n];
+      }
+      case 12: case 7: {
+        if (pos >= p.length) throw MY_PROTO;
+        const n = p[pos], b = take(1 + n);
+        if (n === 0) return ["0000-00-00 00:00:00", pos + 1];
+        if (n < 4) throw MY_PROTO;
+        const year = b.readUInt16LE(1);
+        if (n < 7)
+          return [`${pad(year, 4)}-${pad(b[3], 2)}-${pad(b[4], 2)} 00:00:00`,
+                  pos + 1 + n];
+        const micros = n >= 11 ? b.readUInt32LE(8) : 0;
+        return [`${pad(year, 4)}-${pad(b[3], 2)}-${pad(b[4], 2)} ` +
+                `${pad(b[5], 2)}:${pad(b[6], 2)}:${pad(b[7], 2)}` +
+                fracTrim(micros), pos + 1 + n];
+      }
+      case 11: {
+        if (pos >= p.length) throw MY_PROTO;
+        const n = p[pos], b = take(1 + n);
+        if (n === 0) return ["00:00:00", pos + 1];
+        if (n < 8) throw MY_PROTO;
+        const days = b.readUInt32LE(2);
+        const hours = days * 24 + b[6];
+        const micros = n >= 12 ? b.readUInt32LE(9) : 0;
+        return [`${b[1] !== 0 ? "-" : ""}${hours}:${pad(b[7], 2)}:` +
+                `${pad(b[8], 2)}${fracTrim(micros)}`, pos + 1 + n];
+      }
+      default: {
+        const [v, np] = myLenencBytes(p, pos);
+        return [v, np];
+      }
+    }
+  };
+  const myReadResult = (c, first, binaryRows) => {
+    if (first.length === 0) throw MY_PROTO;
+    if (first[0] === 0xff) {
+      myRecordError(c, first);
+      throw MY_SERVER;
+    }
+    const r = { conn: 0, cols: [], rows: [], cursor: 0, hasSet: false,
+                affected: 0n, insert: 0n, warnings: 0, status: 0 };
+    if (first[0] === 0x00) {
+      const [affected, insertId, status, warnings] = myParseOk(first);
+      r.affected = affected;
+      r.insert = insertId;
+      r.status = status;
+      r.warnings = warnings;
+      c.status = status;
+      return r;
+    }
+    if (first[0] === 0xfb) {
+      c.dead = true;
+      throw MY_UNSUPPORTED;
+    }
+    const [colCountV, , isNull] = myLenenc(first, 0);
+    if (isNull) throw MY_PROTO;
+    const colCount = myInt(colCountV);
+    if (colCount < 0 || colCount > 4096) throw MY_PROTO;
+    r.hasSet = true;
+    for (let i = 0; i < colCount; i++) {
+      const pkt = myReadPacket(c);
+      if (pkt.length > 0 && pkt[0] === 0xff) {
+        myRecordError(c, pkt);
+        throw MY_SERVER;
+      }
+      r.cols.push(myParseColumn(pkt));
+    }
+    {
+      const pkt = myReadPacket(c);
+      if (pkt.length > 0 && pkt[0] === 0xff) {
+        myRecordError(c, pkt);
+        throw MY_SERVER;
+      }
+      if (!myIsEof(pkt)) throw MY_PROTO;
+    }
+    for (;;) {
+      const pkt = myReadPacket(c);
+      if (pkt.length === 0) throw MY_PROTO;
+      if (pkt[0] === 0xff) {
+        myRecordError(c, pkt);
+        throw MY_SERVER;
+      }
+      if (myIsEof(pkt)) {
+        if (pkt.length >= 5) {
+          r.warnings = pkt.readUInt16LE(1);
+          r.status = pkt.readUInt16LE(3);
+          c.status = r.status;
+        }
+        break;
+      }
+      let row;
+      if (binaryRows) {
+        if (pkt[0] !== 0x00) throw MY_PROTO;
+        const bitmapLen = Math.floor((colCount + 7 + 2) / 8);
+        if (pkt.length < 1 + bitmapLen) throw MY_PROTO;
+        let pos = 1 + bitmapLen;
+        row = r.cols.map((col, i) => {
+          const bitpos = i + 2;
+          const isNull =
+            ((pkt[1 + Math.floor(bitpos / 8)] >> (bitpos % 8)) & 1) === 1;
+          if (isNull) return null;
+          const [v, np] = myDecodeBinary(col, pkt, pos);
+          pos = np;
+          return Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8");
+        });
+      } else {
+        let pos = 0;
+        row = Array.from({ length: colCount }, () => {
+          const [n, np, isNull] = myLenenc(pkt, pos);
+          pos = np;
+          if (isNull) return null;
+          const len = myInt(n);
+          if (len < 0 || pos + len > pkt.length) throw MY_PROTO;
+          const v = pkt.subarray(pos, pos + len);
+          pos += len;
+          return v;
+        });
+      }
+      r.rows.push(row);
+    }
+    return r;
+  };
+  const myRunCommand = (c, connHandle, payload, binaryRows) => {
+    myClearError(c);
+    c.seq = 0;
+    myWritePacket(c, payload);
+    const first = myReadPacket(c);
+    const r = myReadResult(c, first, binaryRows);
+    r.conn = connHandle;
+    while ((r.status & 0x0008) !== 0) {
+      const extraFirst = myReadPacket(c);
+      const extra = myReadResult(c, extraFirst, binaryRows);
+      r.status = extra.status;
+    }
+    const h = allocHandle();
+    myResults.set(h, r);
+    return h;
+  };
+  const myCmdError = (c, e) => {
+    if (e === MY_SERVER) return -101n;
+    if (e === MY_UNSUPPORTED) return -1n;
+    c.dead = true;
+    return e === MY_PROTO ? -102n : -5n;
+  };
+  Object.assign(env, {
+    sa_mysql_query(h, sptr, slen, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      if (c.dead) return -102n;
+      const sql = mySlice(sptr, slen);
+      if (!sql || sql.length === 0 || sql.includes(0)) return -22n;
+      try {
+        const rh = myRunCommand(c, Number(h),
+          Buffer.concat([Buffer.from([0x03]), sql]), false);
+        storeU64(out, BigInt(rh));
+        return 0n;
+      } catch (e) { return myCmdError(c, e); }
+    },
+    sa_mysql_result_free(h) {
+      if (!myResults.has(Number(h))) return -22n;
+      myResults.delete(Number(h));
+      return 0n;
+    },
+    sa_mysql_result_has_result_set(h) {
+      const r = myResults.get(Number(h));
+      return r && r.hasSet ? 1n : 0n;
+    },
+    sa_mysql_result_column_count(h) {
+      const r = myResults.get(Number(h));
+      return BigInt(r ? r.cols.length : 0);
+    },
+    sa_mysql_result_column_name(h, idx, ptrOut, lenOut) {
+      const r = myResults.get(Number(h));
+      if (!r) return -22n;
+      const col = r.cols[myInt(idx)];
+      if (!col) return -22n;
+      return myOutStr(col[0], ptrOut, lenOut);
+    },
+    sa_mysql_result_column_type(h, idx) {
+      const r = myResults.get(Number(h));
+      if (!r) return 0xffffffffn;
+      const col = r.cols[myInt(idx)];
+      return col ? BigInt(col[1]) : 0xffffffffn;
+    },
+    sa_mysql_result_row_count(h) {
+      const r = myResults.get(Number(h));
+      return BigInt(r ? r.rows.length : 0);
+    },
+    sa_mysql_result_next(h, out) {
+      const r = myResults.get(Number(h));
+      if (!r) return -22n;
+      if (out === 0n) return -22n;
+      if (r.cursor >= r.rows.length) return 0n;
+      storeU64(out, BigInt(r.cursor));
+      r.cursor += 1;
+      return 1n;
+    },
+    sa_mysql_result_value(h, rowV, colV, ptrOut, lenOut, nullOut) {
+      const r = myResults.get(Number(h));
+      if (!r) return -22n;
+      if (ptrOut === 0n || lenOut === 0n || nullOut === 0n) return -22n;
+      const row = r.rows[myInt(rowV)];
+      if (!row) return -22n;
+      const v = row[myInt(colV)];
+      if (v === undefined) return -22n;
+      if (v === null) {
+        storePtrLen(ptrOut, lenOut, Buffer.alloc(0));
+        storeU32(nullOut, 1);
+      } else {
+        storePtrLen(ptrOut, lenOut, v);
+        storeU32(nullOut, 0);
+      }
+      return 0n;
+    },
+    sa_mysql_affected_rows(h) {
+      const r = myResults.get(Number(h));
+      return r ? BigInt.asIntN(64, r.affected) : 0n;
+    },
+    sa_mysql_last_insert_id(h) {
+      const r = myResults.get(Number(h));
+      return r ? BigInt.asIntN(64, r.insert) : 0n;
+    },
+    sa_mysql_result_warnings(h) {
+      const r = myResults.get(Number(h));
+      return BigInt(r ? r.warnings : 0);
+    },
+  });
+
+  // unit 51c: prepare + stmt binds/execute/close (binary rows)
+  const myBind = (kind) => (h, idx, v, vlen) => {
+    const st = myStmts.get(Number(h));
+    if (!st) return -22n;
+    const i = myInt(idx);
+    if (i < 0 || i >= st.binds.length) return -22n;
+    let binding;
+    if (kind === "null") binding = { kind };
+    else if (kind === "bytes") {
+      const s = mySlice(v, vlen);
+      if (!s) return -22n;
+      binding = { kind, v: s };
+    } else binding = { kind, v };
+    st.binds[i] = binding;
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_mysql_prepare(h, sptr, slen, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const c = myConns.get(Number(h));
+      if (!c) return -22n;
+      if (c.dead) return -102n;
+      const sql = mySlice(sptr, slen);
+      if (!sql || sql.length === 0) return -22n;
+      try {
+        myClearError(c);
+        c.seq = 0;
+        myWritePacket(c, Buffer.concat([Buffer.from([0x16]), sql]));
+        const first = myReadPacket(c);
+        if (first.length === 0) throw MY_PROTO;
+        if (first[0] === 0xff) {
+          myRecordError(c, first);
+          throw MY_SERVER;
+        }
+        if (first[0] !== 0x00 || first.length < 12) throw MY_PROTO;
+        const stmtId = first.readUInt32LE(1);
+        const numColumns = first.readUInt16LE(5);
+        const numParams = first.readUInt16LE(7);
+        const drainDefs = (n) => {
+          for (let i = 0; i < n; i++) {
+            const pkt = myReadPacket(c);
+            if (pkt.length > 0 && pkt[0] === 0xff) {
+              myRecordError(c, pkt);
+              throw MY_SERVER;
+            }
+          }
+          if (n > 0) {
+            const pkt = myReadPacket(c);
+            if (!myIsEof(pkt)) throw MY_PROTO;
+          }
+        };
+        drainDefs(numParams);
+        drainDefs(numColumns);
+        const sh = allocHandle();
+        myStmts.set(sh, { conn: Number(h), stmtId,
+                          binds: Array.from({ length: numParams },
+                                            () => ({ kind: "null" })) });
+        storeU64(out, BigInt(sh));
+        return 0n;
+      } catch (e) {
+        if (e === MY_SERVER) return -101n;
+        c.dead = true;
+        return e === MY_PROTO ? -102n : -5n;
+      }
+    },
+    sa_mysql_stmt_bind_null: myBind("null"),
+    sa_mysql_stmt_bind_i64: myBind("i64"),
+    sa_mysql_stmt_bind_u64: myBind("u64"),
+    sa_mysql_stmt_bind_f64: myBind("f64"),
+    sa_mysql_stmt_bind_bytes: myBind("bytes"),
+    sa_mysql_stmt_param_count(h) {
+      const st = myStmts.get(Number(h));
+      return BigInt(st ? st.binds.length : 0);
+    },
+    sa_mysql_stmt_execute(h, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const st = myStmts.get(Number(h));
+      if (!st) return -22n;
+      const c = myConns.get(st.conn);
+      if (!c) return -22n;
+      if (c.dead) return -102n;
+      const n = st.binds.length;
+      const head = Buffer.alloc(1 + 4 + 1 + 4);
+      head[0] = 0x17;
+      head.writeUInt32LE(st.stmtId, 1);
+      head[5] = 0;
+      head.writeUInt32LE(1, 6);
+      const bitmap = Buffer.alloc(Math.floor((n + 7) / 8));
+      st.binds.forEach((b, i) => {
+        if (b.kind === "null")
+          bitmap[Math.floor(i / 8)] |= 1 << (i % 8);
+      });
+      const types = [];
+      const values = [];
+      for (const b of st.binds) {
+        const [t, unsigned] =
+          b.kind === "null" ? [6, 0]
+          : b.kind === "i64" ? [8, 0]
+          : b.kind === "u64" ? [8, 0x80]
+          : b.kind === "f64" ? [5, 0] : [253, 0];
+        types.push(Buffer.from([t, unsigned]));
+        if (b.kind === "i64" || b.kind === "u64") {
+          const buf = Buffer.alloc(8);
+          buf.writeBigUInt64LE(BigInt.asUintN(64, b.v));
+          values.push(buf);
+        } else if (b.kind === "f64") {
+          const buf = Buffer.alloc(8);
+          buf.writeDoubleLE(b.v);
+          values.push(buf);
+        } else if (b.kind === "bytes") {
+          values.push(myPutLenenc(BigInt(b.v.length)), b.v);
+        }
+      }
+      try {
+        const rh = myRunCommand(c, st.conn, Buffer.concat([
+          head, bitmap, Buffer.from([0x01]), ...types, ...values,
+        ]), true);
+        storeU64(out, BigInt(rh));
+        return 0n;
+      } catch (e) { return myCmdError(c, e); }
+    },
+    sa_mysql_stmt_close(h) {
+      const st = myStmts.get(Number(h));
+      if (!st) return -22n;
+      const c = myConns.get(st.conn);
+      if (c && !c.dead) {
+        c.seq = 0;
+        const payload = Buffer.alloc(5);
+        payload[0] = 0x19;
+        payload.writeUInt32LE(st.stmtId, 1);
+        try { myWritePacket(c, payload); } catch {}
+      }
+      myStmts.delete(Number(h));
+      return 0n;
+    },
+  });
+
+  // ---- unit 43: sa_std_ssh family (client/sftp/server) ----
+  // Semantics mirror interp ssh dispatch: status 0 ok, 1 invalid,
+  // 2 bad handle, 3 not found, 4 access denied, 6 io, 7 net,
+  // 8 unsupported, 9 truncated; out slots cleared first where
+  // interp does; buffers behind family-tagged probe buffers
+  // ("ssh"). Real SSH is tools/wasm_ssh_bridge.cjs in the bridge
+  // worker (curve25519-sha256 + ssh-ed25519 + aes-gcm, same
+  // algorithm set as interp ssh_transport).
+  const sshClients = new Map();  // h -> worker id
+  const sshBinds = new Map();
+  const sshServerSessions = new Map();
+  const sshChannels = new Map();
+  const sshStrArg = (ptr, len, cap) => {
+    if (ptr === 0n || len < 0n || len > BigInt(cap)) return null;
+    return memBytes(ptr, len);
+  };
+  const sshPullAll = (pullId) => {
+    const parts = [];
+    let offset = 0;
+    for (;;) {
+      const r = rpc({ op: "ssh_pull", id: pullId, offset });
+      if (r.error || r.status !== 0) break;
+      const chunk = Buffer.from(r.data, "base64");
+      parts.push(chunk);
+      offset += chunk.length;
+      if (offset >= r.total || chunk.length === 0) break;
+    }
+    rpc({ op: "ssh_pull_free", id: pullId });
+    return Buffer.concat(parts);
+  };
+  const sshRegisterBuffer = (buf) => BigInt(probeAlloc("ssh", buf));
+  Object.assign(env, {
+    sa_std_ssh_supported(out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 3);
+      return 0n;
+    },
+    sa_std_ssh_buffer_data(h) {
+      const e = probeEntry("ssh", h);
+      return e ? hostAlloc(e.buf) : 0n;
+    },
+    sa_std_ssh_buffer_len(h) {
+      const e = probeEntry("ssh", h);
+      return BigInt(e ? e.buf.length : 0);
+    },
+    sa_std_ssh_buffer_free(h) {
+      return probeEntry("ssh", h) && probeDelete(h) ? 0n : 2n;
+    },
+    sa_std_ssh_client_connect(hostPtr, hostLen, port, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (hostPtr === 0n || hostLen < 0n || hostLen > 65536n
+          || port < 1n || port > 65535n) return 1n;
+      const r = rpc({ op: "ssh_connect",
+        host: memStr(hostPtr, hostLen), port: Number(port) });
+      if (r.error) return 7n;
+      if (r.status !== 0) return BigInt(r.status);
+      const h = allocHandle();
+      sshClients.set(h, r.id);
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_std_ssh_hostkey_fingerprint(h, out, cap, outLen) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      if (outLen === 0n) return 1n;
+      const r = rpc({ op: "ssh_fingerprint", id });
+      if (r.error || r.status !== 0) return 6n;
+      const fp = Buffer.from(r.fp, "utf8");
+      storeU64(outLen, BigInt(fp.length));
+      if (cap < 0n || cap < BigInt(fp.length)) return 9n;
+      if (out === 0n) return 1n;
+      H.writeMem(out, fp);
+      return 0n;
+    },
+    sa_std_ssh_auth_password(h, userPtr, userLen, passPtr, passLen) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      const user = sshStrArg(userPtr, userLen, 65536);
+      const password = sshStrArg(passPtr, passLen, 65536);
+      if (user === null || password === null) return 1n;
+      const r = rpc({ op: "ssh_auth_password", id,
+        user: user.toString("base64"),
+        password: password.toString("base64") });
+      return r.error ? 4n : BigInt(r.status);
+    },
+    sa_std_ssh_auth_keyfile(h, userPtr, userLen, pubPtr, pubLen,
+                            privPtr, privLen, passPtr, passLen) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      const user = sshStrArg(userPtr, userLen, 65536);
+      const privPath = sshStrArg(privPtr, privLen, 65536);
+      if (user === null || privPath === null) return 1n;
+      const passphrase = sshStrArg(passPtr, passLen, 65536);
+      const r = rpc({ op: "ssh_auth_keyfile", id,
+        user: user.toString("base64"),
+        privPath: privPath.toString("utf8"),
+        passphrase: passphrase === null ? "" : passphrase.toString("utf8") });
+      return r.error ? 4n : BigInt(r.status);
+    },
+    sa_std_ssh_exec(h, cmdPtr, cmdLen, outStdout, outStderr, outExit) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      if (cmdPtr === 0n) return 1n;
+      if (outStdout === 0n || outStderr === 0n || outExit === 0n) return 1n;
+      storeU64(outStdout, 0n);
+      storeU64(outStderr, 0n);
+      storeU32(outExit, -1);
+      const command = sshStrArg(cmdPtr, cmdLen, 1024 * 1024);
+      if (command === null) return 1n;
+      const r = rpc({ op: "ssh_exec", id,
+        command: command.toString("base64") });
+      if (r.error || r.status !== 0) return 6n;
+      storeU64(outStdout, sshRegisterBuffer(sshPullAll(r.outPull)));
+      storeU64(outStderr, sshRegisterBuffer(sshPullAll(r.errPull)));
+      storeU32(outExit, r.exit);
+      return 0n;
+    },
+    sa_std_ssh_sftp_read(h, pathPtr, pathLen, out) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const path = sshStrArg(pathPtr, pathLen, 65536);
+      if (path === null) return 1n;
+      const r = rpc({ op: "ssh_sftp_read", id,
+        path: path.toString("base64") });
+      if (r.error || r.status !== 0) return 6n;
+      storeU64(out, sshRegisterBuffer(sshPullAll(r.pull)));
+      return 0n;
+    },
+    sa_std_ssh_sftp_write(h, pathPtr, pathLen, dataPtr, dataLen) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      const path = sshStrArg(pathPtr, pathLen, 65536);
+      const data = sshStrArg(dataPtr, dataLen, 64 * 1024 * 1024);
+      if (path === null || data === null) return 1n;
+      const begin = rpc({ op: "ssh_sftp_write_begin", id,
+        path: path.toString("base64") });
+      if (begin.error || begin.status !== 0) return 6n;
+      let status = 0;
+      for (let off = 0; off < data.length; off += CHUNK) {
+        const r = rpc({ op: "ssh_sftp_write_chunk", id: begin.id,
+          data: data.subarray(off, off + CHUNK).toString("base64") });
+        if (r.error || r.status !== 0) { status = 6; break; }
+      }
+      rpc({ op: "ssh_sftp_write_end", id: begin.id });
+      return BigInt(status);
+    },
+    sa_std_ssh_sftp_stat(h, pathPtr, pathLen, outSize, outIsDir) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      if (pathPtr === 0n || outSize === 0n || outIsDir === 0n) return 1n;
+      const path = sshStrArg(pathPtr, pathLen, 65536);
+      if (path === null) return 1n;
+      const r = rpc({ op: "ssh_sftp_stat", id,
+        path: path.toString("base64") });
+      if (r.error || r.status !== 0) return 3n;
+      storeU64(outSize, BigInt(r.size));
+      storeU32(outIsDir, r.isDir ? 1 : 0);
+      return 0n;
+    },
+    sa_std_ssh_session_close(h) {
+      const id = sshClients.get(Number(h));
+      if (id === undefined) return 2n;
+      sshClients.delete(Number(h));
+      rpc({ op: "ssh_close", id });
+      return 0n;
+    },
+    sa_std_ssh_server_listen(addrPtr, addrLen, port,
+                             hkPtr, hkLen, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (hkPtr === 0n || addrLen < 0n || addrLen > 65536n
+          || hkLen < 0n || hkLen > 65536n
+          || port < 0n || port > 65535n
+          || (addrLen > 0n && addrPtr === 0n)) return 1n;
+      const addr = addrLen === 0n ? "" : memStr(addrPtr, addrLen);
+      const r = rpc({ op: "ssh_listen", addr, port: Number(port),
+        hostkeyPath: memStr(hkPtr, hkLen) });
+      if (r.error || r.status !== 0) return 6n;
+      const h = allocHandle();
+      sshBinds.set(h, r.id);
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_std_ssh_server_bind_close(h) {
+      const id = sshBinds.get(Number(h));
+      if (id === undefined) return 2n;
+      sshBinds.delete(Number(h));
+      rpc({ op: "ssh_bind_close", id });
+      return 0n;
+    },
+    sa_std_ssh_server_accept(h, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const id = sshBinds.get(Number(h));
+      if (id === undefined) return 2n;
+      const r = rpc({ op: "ssh_accept", id });
+      if (r.error || r.status !== 0) return 7n;
+      const sh = allocHandle();
+      sshServerSessions.set(sh, r.id);
+      storeU64(out, BigInt(sh));
+      return 0n;
+    },
+    sa_std_ssh_server_auth_next(h, outKind, outUser, outSecret, outState) {
+      const id = sshServerSessions.get(Number(h));
+      if (id === undefined) return 2n;
+      if (outKind === 0n || outUser === 0n || outSecret === 0n
+          || outState === 0n) return 1n;
+      const r = rpc({ op: "ssh_auth_next", id });
+      if (r.error) return 6n;
+      if (r.status !== 0) return BigInt(r.status);
+      storeU32(outKind, r.kind);
+      storeU64(outUser,
+        sshRegisterBuffer(Buffer.from(r.user, "base64")));
+      storeU64(outSecret,
+        sshRegisterBuffer(Buffer.from(r.secret, "base64")));
+      storeU32(outState, r.state);
+      return 0n;
+    },
+    sa_std_ssh_server_auth_accept(h) {
+      const id = sshServerSessions.get(Number(h));
+      if (id === undefined) return 2n;
+      const r = rpc({ op: "ssh_auth_accept", id });
+      return r.error ? 6n : BigInt(r.status);
+    },
+    sa_std_ssh_server_auth_deny(h) {
+      const id = sshServerSessions.get(Number(h));
+      if (id === undefined) return 2n;
+      const r = rpc({ op: "ssh_auth_deny", id });
+      return r.error ? 6n : BigInt(r.status);
+    },
+    sa_std_ssh_server_channel_accept(h, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const id = sshServerSessions.get(Number(h));
+      if (id === undefined) return 2n;
+      const r = rpc({ op: "ssh_channel_accept", id });
+      if (r.error || r.status !== 0) return 6n;
+      const ch = allocHandle();
+      sshChannels.set(ch, r.id);
+      storeU64(out, BigInt(ch));
+      return 0n;
+    },
+    sa_std_ssh_server_channel_exec(h, outKind, outCommand) {
+      const id = sshServerSessions.get(Number(h));
+      if (id === undefined) return 2n;
+      if (outKind === 0n || outCommand === 0n) return 1n;
+      storeU64(outCommand, 0n);
+      const r = rpc({ op: "ssh_channel_exec", id });
+      if (r.error) return 6n;
+      if (r.status !== 0) return BigInt(r.status);
+      storeU32(outKind, r.kind);
+      if (r.kind === 1)
+        storeU64(outCommand,
+          sshRegisterBuffer(Buffer.from(r.command, "base64")));
+      return 0n;
+    },
+    sa_std_ssh_channel_write(h, stream, dataPtr, dataLen, outWritten) {
+      const id = sshChannels.get(Number(h));
+      if (id === undefined) return 2n;
+      if (dataPtr === 0n || outWritten === 0n) return 1n;
+      if (dataLen < 0n || dataLen > BigInt(64 * 1024 * 1024)) return 1n;
+      const data = memBytes(dataPtr, dataLen);
+      let written = 0;
+      for (let off = 0; off < data.length; off += CHUNK) {
+        const chunk = data.subarray(off, off + CHUNK);
+        const r = rpc({ op: "ssh_channel_write", id,
+          stream: Number(stream), data: chunk.toString("base64") });
+        if (r.error || r.status !== 0) return 6n;
+        written += r.n;
+      }
+      storeU64(outWritten, BigInt(written));
+      return 0n;
+    },
+    sa_std_ssh_channel_read(h, stream, out, cap, outRead) {
+      const id = sshChannels.get(Number(h));
+      if (id === undefined) return 2n;
+      if (out === 0n || outRead === 0n) return 1n;
+      if (cap < 0n || cap > BigInt(64 * 1024 * 1024)) return 1n;
+      const r = rpc({ op: "ssh_channel_read", id, cap: Number(cap) });
+      if (r.error || r.status !== 0) return 6n;
+      const data = Buffer.from(r.data, "base64");
+      if (data.length > 0) H.writeMem(out, data);
+      storeU64(outRead, BigInt(data.length));
+      return 0n;
+    },
+    sa_std_ssh_channel_send_exit(h, code) {
+      const id = sshChannels.get(Number(h));
+      if (id === undefined) return 2n;
+      const r = rpc({ op: "ssh_channel_send_exit", id, code: Number(code) });
+      return r.error ? 6n : BigInt(r.status);
+    },
+    sa_std_ssh_channel_close(h) {
+      const id = sshChannels.get(Number(h));
+      if (id === undefined) return 2n;
+      sshChannels.delete(Number(h));
+      rpc({ op: "ssh_channel_close", id });
+      return 0n;
+    },
+    sa_std_ssh_server_session_close(h) {
+      const id = sshServerSessions.get(Number(h));
+      if (id === undefined) return 2n;
+      sshServerSessions.delete(Number(h));
+      rpc({ op: "ssh_server_close", id });
+      return 0n;
+    },
+  });
+  // ---- unit 54: sa_pg family (PostgreSQL wire v3 client) ----
+  // Semantics mirror interp pg dispatch: status 0 ok, 1 invalid,
+  // 2 unknown handle, 3 no result/no error/null cell, 6 io (exec/
+  // execute), 7 protocol/dead (connect/prepare io too), 8
+  // unsupported (ssl_mode!=0, auth method), 9 copy-out cap,
+  // 12 server ErrorResponse (recorded on the conn). Failed
+  // connect registers no handle (out stays 0). Real TCP rides
+  // the bridge worker stream ops; interp SO_RCVTIMEO/SNDTIMEO
+  // (timeout_ms, 0 -> 10000) becomes a per-read cap, and the
+  // connect rpc is capped the same (interp connect blocks).
+  const pgConns = new Map();   // h -> conn
+  const pgStmts = new Map();   // h -> stmt (54b)
+  const PG_PROTO = { pg: "proto" };
+  const PG_SERVER = { pg: "server" };
+  const PG_IO = { pg: "io" };
+  const pgInt = (v) => Number(BigInt.asIntN(63, v));
+  const pgSlice = (ptr, len) => {
+    const n = pgInt(len);
+    if (n < 0 || (n > 0 && ptr === 0n)) return null;
+    return memBytes(ptr, n);
+  };
+  const pgCopyOut = (text, out, cap, lenPtr) => {
+    if (lenPtr !== 0n) storeU64(lenPtr, BigInt(text.length));
+    if (text.length > pgInt(cap)) return 9n;
+    if (text.length === 0) return 0n;
+    if (out === 0n) return 1n;
+    H.writeMem(out, text);
+    return 0n;
+  };
+  const pgReadExact = (c, n) => {
+    const r = readerOf(c.id);
+    while (r.buf.length < n) {
+      let more;
+      try { more = readMore(c.id, c.timeoutMs); } catch { throw PG_IO; }
+      if (!more) throw PG_IO;
+    }
+    const out = r.buf.subarray(0, n);
+    r.buf = r.buf.subarray(n);
+    return out;
+  };
+  const pgSend = (c, kind, body) => {
+    const head = Buffer.alloc(kind ? 5 : 4);
+    let off = 0;
+    if (kind) head[off++] = kind.charCodeAt(0);
+    head.writeUInt32BE(body.length + 4, off);
+    try {
+      streamWriteAll(c.id, head);
+      if (body.length) streamWriteAll(c.id, body);
+    } catch { throw PG_IO; }
+  };
+  const pgReadMsg = (c) => {
+    const head = pgReadExact(c, 5);
+    const len = head.readInt32BE(1);
+    if (len < 4 || len > (1 << 30)) { c.dead = true; throw PG_PROTO; }
+    return [String.fromCharCode(head[0]), pgReadExact(c, len - 4)];
+  };
+  const pgCstrAt = (s, i) => {
+    const j = s.indexOf(0, i);
+    if (j < 0) throw PG_PROTO;
+    return [s.subarray(i, j), j + 1];
+  };
+  const pgParseError = (body) => {
+    let sev = Buffer.alloc(0), code = Buffer.alloc(0),
+        msg = Buffer.alloc(0), det = Buffer.alloc(0);
+    let i = 0;
+    try {
+      while (i < body.length && body[i] !== 0) {
+        const kind = String.fromCharCode(body[i]);
+        const [v, ni] = pgCstrAt(body, i + 1);
+        i = ni;
+        if (kind === "S") { if (sev.length === 0) sev = v; }
+        else if (kind === "V") sev = v;
+        else if (kind === "C") code = v;
+        else if (kind === "M") msg = v;
+        else if (kind === "D") det = v;
+      }
+    } catch (e) { if (e !== PG_PROTO) throw e; }
+    return { sev, code, msg, det };
+  };
+  const pgParamStatus = (c, body) => {
+    try {
+      const [name, i] = pgCstrAt(body, 0);
+      const [value] = pgCstrAt(body, i);
+      if (name.toString("latin1") === "server_version")
+        c.version = value;
+    } catch (e) { if (e !== PG_PROTO) throw e; }
+  };
+  // Drain until ReadyForQuery; 0, or 12 on ErrorResponse.
+  const pgDrain = (c, collect) => {
+    let sawError = false;
+    for (;;) {
+      const [kind, body] = pgReadMsg(c);
+      switch (kind) {
+        case "Z":
+          if (body.length === 1) c.txn = String.fromCharCode(body[0]);
+          return sawError ? 12 : 0;
+        case "T":
+          if (collect) {
+            if (body.length < 2) throw PG_PROTO;
+            const count = body.readUInt16BE(0);
+            let i = 2;
+            const fields = [];
+            for (let k = 0; k < count; k++) {
+              const [name, ni] = pgCstrAt(body, i);
+              i = ni;
+              if (i + 18 > body.length) throw PG_PROTO;
+              fields.push([name, body.readInt32BE(i + 6)]);
+              i += 18;
+            }
+            c.fields = fields; c.rows = []; c.tag = Buffer.alloc(0);
+            c.hasResult = true;
+          }
+          break;
+        case "D":
+          if (collect) {
+            if (body.length < 2) throw PG_PROTO;
+            const count = body.readUInt16BE(0);
+            let i = 2;
+            const row = [];
+            for (let k = 0; k < count; k++) {
+              if (i + 4 > body.length) throw PG_PROTO;
+              const len = body.readInt32BE(i);
+              i += 4;
+              if (len === -1) row.push(null);
+              else if (len < 0 || i + len > body.length)
+                throw PG_PROTO;
+              else { row.push(body.subarray(i, i + len)); i += len; }
+            }
+            c.rows.push(row);
+          }
+          break;
+        case "C":
+          if (collect) {
+            c.tag = body.length > 0 && body[body.length - 1] === 0
+              ? body.subarray(0, body.length - 1) : body;
+            c.hasResult = true;
+          }
+          break;
+        case "E":
+          c.err = pgParseError(body); sawError = true; break;
+        case "I":
+          if (collect) {
+            c.fields = []; c.rows = []; c.tag = Buffer.alloc(0);
+            c.hasResult = true;
+          }
+          break;
+        case "n": case "t": case "1": case "2": case "s":
+        case "N": case "A": case "K":
+          break;
+        case "S": pgParamStatus(c, body); break;
+        default: c.dead = true; throw PG_PROTO;
+      }
+    }
+  };
+  const pgConnOf = (h) => pgConns.get(Number(h));
+  const pgResultConn = (h) => {
+    const c = pgConnOf(h);
+    return c && c.hasResult ? c : undefined;
+  };
+  const pgCell = (c, row, col) => {
+    if (row < 0 || col < 0) return undefined;
+    const r = c.rows[row];
+    return r ? r[col] : undefined;
+  };
+  const pgSaslEscape = (s) =>
+    Buffer.from(s.toString("latin1").replaceAll("=", "=3D")
+      .replaceAll(",", "=2C"), "latin1");
+  // Authenticate after startup: 0 ok, 8 unsupported, 12 server
+  // error; throws PG_PROTO/PG_IO/PG_SERVER (scram e= attr).
+  const pgAuthenticate = (c, user, password) => {
+    let method = null, scramBare = null, scramNonce = "",
+        expectedSig = null, verified = false;
+    const sha256 = (parts) => {
+      const h = createHash("sha256");
+      for (const p of parts) h.update(p);
+      return h.digest();
+    };
+    const hmac = (key, data) =>
+      createHmac("sha256", key).update(data).digest();
+    for (let n = 0; ; n++) {
+      if (n > 32) throw PG_PROTO;
+      const [kind, body] = pgReadMsg(c);
+      if (kind === "E") { c.err = pgParseError(body); return 12; }
+      if (kind === "S") { pgParamStatus(c, body); continue; }
+      if (kind === "N") continue;
+      if (kind !== "R") throw PG_PROTO;
+      if (body.length < 4) throw PG_PROTO;
+      const code = body.readInt32BE(0);
+      if (code === 0) {
+        if (expectedSig !== null && !verified) throw PG_PROTO;
+        return 0;
+      }
+      if (code === 3) {
+        if (method !== null) throw PG_PROTO;
+        method = "clear";
+        pgSend(c, "p", Buffer.concat([password, Buffer.from([0])]));
+      } else if (code === 5) {
+        if (method !== null) throw PG_PROTO;
+        if (body.length < 8) throw PG_PROTO;
+        method = "md5";
+        const salt = body.subarray(4, 8);
+        const hex = (parts) => {
+          const h = createHash("md5");
+          for (const p of parts) h.update(p);
+          return h.digest("hex");
+        };
+        const inner = hex([password, user]);
+        const resp = "md5" + hex([Buffer.from(inner, "latin1"), salt]);
+        pgSend(c, "p", Buffer.from(resp + "\0", "latin1"));
+      } else if (code === 10) {
+        if (method !== null) throw PG_PROTO;
+        const mechs = body.subarray(4).toString("latin1")
+          .split("\0");
+        if (!mechs.includes("SCRAM-SHA-256")) return 8;
+        method = "sasl";
+        scramNonce = randomBytes(18).toString("base64");
+        scramBare = Buffer.concat([
+          Buffer.from("n=", "latin1"), pgSaslEscape(user),
+          Buffer.from(",r=" + scramNonce, "latin1")]);
+        const first = Buffer.concat([
+          Buffer.from("n,,", "latin1"), scramBare]);
+        const lenBuf = Buffer.alloc(4);
+        lenBuf.writeUInt32BE(first.length, 0);
+        pgSend(c, "p", Buffer.concat([
+          Buffer.from("SCRAM-SHA-256\0", "latin1"), lenBuf, first]));
+      } else if (code === 11) {
+        if (method !== "sasl") throw PG_PROTO;
+        const serverFirst = body.subarray(4);
+        let serverNonce = "", saltB64 = "", iterations = 0;
+        for (const part of serverFirst.toString("latin1").split(",")) {
+          if (part.length < 2 || part[1] !== "=") throw PG_PROTO;
+          const v = part.slice(2);
+          if (part[0] === "r") serverNonce = v;
+          else if (part[0] === "s") saltB64 = v;
+          else if (part[0] === "i") {
+            if (!/^[+-]?[0-9][0-9_]*$/.test(v)) throw PG_PROTO;
+            iterations = Number(v.replaceAll("_", ""));
+          }
+          else if (part[0] === "e") throw PG_SERVER;
+          else throw PG_PROTO;
+        }
+        if (serverNonce === "" || saltB64 === "" ||
+            iterations === 0 || iterations > 1000000 ||
+            serverNonce.length < scramNonce.length ||
+            serverNonce.slice(0, scramNonce.length) !== scramNonce)
+          throw PG_PROTO;
+        if (!/^[A-Za-z0-9+/]*={0,2}$/.test(saltB64) ||
+            saltB64.length % 4 !== 0) throw PG_PROTO;
+        const salt = Buffer.from(saltB64, "base64");
+        if (salt.length > 64) throw PG_PROTO;
+        const salted = pbkdf2Sync(password, salt, iterations, 32,
+                                   "sha256");
+        const clientKey = hmac(salted, "Client Key");
+        const storedKey = sha256([clientKey]);
+        const withoutProof = "c=biws,r=" + serverNonce;
+        const authMsg = Buffer.concat([
+          scramBare, Buffer.from(",", "latin1"), serverFirst,
+          Buffer.from("," + withoutProof, "latin1")]);
+        const clientSig = hmac(storedKey, authMsg);
+        const proof = Buffer.from(
+          clientKey.map((x, i) => x ^ clientSig[i]));
+        const serverKey = hmac(salted, "Server Key");
+        expectedSig = hmac(serverKey, authMsg);
+        pgSend(c, "p", Buffer.from(
+          withoutProof + ",p=" + proof.toString("base64"), "latin1"));
+      } else if (code === 12) {
+        if (method !== "sasl") throw PG_PROTO;
+        const serverFinal = body.subarray(4).toString("latin1");
+        if (serverFinal.length < 2 || serverFinal[1] !== "=" ||
+            serverFinal.includes(",")) throw PG_PROTO;
+        if (serverFinal[0] === "v") {
+          const b64 = serverFinal.slice(2);
+          if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64) ||
+              b64.length % 4 !== 0) throw PG_PROTO;
+          const got = Buffer.from(b64, "base64");
+          if (expectedSig === null || !got.equals(expectedSig))
+            throw PG_PROTO;
+          verified = true;
+        } else if (serverFinal[0] === "e") throw PG_SERVER;
+        else throw PG_PROTO;
+      } else return 8;
+    }
+  };
+  Object.assign(env, {
+    sa_pg_connect(hptr, hlen, portV, uptr, ulen, pptr, plen,
+                  dptr, dlen, timeoutV, sslModeV, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const port = pgInt(portV);
+      if (pgInt(sslModeV) !== 0) return 8n;
+      const host = pgSlice(hptr, hlen), user = pgSlice(uptr, ulen);
+      const password = pgSlice(pptr, plen),
+            database = pgSlice(dptr, dlen);
+      if (!host || !user || !password || !database ||
+          host.length === 0 || user.length === 0 ||
+          database.length === 0 ||
+          host.includes(0) || user.includes(0) ||
+          password.includes(0) || database.includes(0) ||
+          port < 0 || port > 65535)
+        return 1n;
+      const effPort = port === 0 ? 5432 : port;
+      const t = pgInt(timeoutV);
+      const timeoutMs = t === 0 ? 10000 : t;
+      const c = { id: null, dead: false, txn: "I",
+                  version: Buffer.alloc(0), fields: [], rows: [],
+                  tag: Buffer.alloc(0), hasResult: false, err: null,
+                  stmtCounter: 0, timeoutMs };
+      try {
+        const r = rpc({ op: "connect",
+                        host: host.toString("utf8"), port: effPort },
+                      Math.max(1, timeoutMs));
+        if (r.error) throw PG_IO;
+        c.id = r.id;
+        const proto = Buffer.alloc(4);
+        proto.writeUInt32BE(196608, 0);
+        const kv = (k, v) => Buffer.concat([
+          Buffer.from(k + "\0", "latin1"), v, Buffer.from([0])]);
+        pgSend(c, null, Buffer.concat([
+          proto, kv("user", user), kv("database", database),
+          kv("client_encoding", Buffer.from("UTF8", "latin1")),
+          kv("application_name", Buffer.from("sa_std_pg", "latin1")),
+          Buffer.from([0])]));
+        let authRc;
+        try { authRc = pgAuthenticate(c, user, password); }
+        catch (e) {
+          if (e === PG_SERVER) authRc = 12; else throw e;
+        }
+        if (authRc !== 0) { closeConn(c.id); return BigInt(authRc); }
+        for (;;) {
+          const [kind, body] = pgReadMsg(c);
+          if (kind === "Z") {
+            if (body.length === 1)
+              c.txn = String.fromCharCode(body[0]);
+            break;
+          }
+          if (kind === "S") { pgParamStatus(c, body); continue; }
+          if (kind === "E") {
+            c.err = pgParseError(body);
+            closeConn(c.id);
+            return 12n;
+          }
+          if (kind === "N" || kind === "K") continue;
+          throw PG_PROTO;
+        }
+        const h = allocHandle();
+        pgConns.set(h, c);
+        storeU64(out, BigInt(h));
+        return 0n;
+      } catch (e) {
+        if (c.id !== null) closeConn(c.id);
+        return 7n;
+      }
+    },
+    sa_pg_close(h) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      pgConns.delete(Number(h));
+      for (const [k, st] of pgStmts)
+        if (st.conn === Number(h)) pgStmts.delete(k);
+      if (!c.dead) { try { pgSend(c, "X", Buffer.alloc(0)); } catch {} }
+      if (c.id !== null) closeConn(c.id);
+      return 0n;
+    },
+    sa_pg_server_version(h, out, cap, lenPtr) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      return pgCopyOut(c.version, out, cap, lenPtr);
+    },
+    sa_pg_txn_status(h, out) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      if (out === 0n) return 1n;
+      storeU32(out, c.txn === "I" ? 0 : c.txn === "T" ? 1
+                    : c.txn === "E" ? 2 : 3);
+      return 0n;
+    },
+    sa_pg_last_sqlstate(h, out) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      if (!c.err) return 3n;
+      if (out === 0n) return 1n;
+      H.writeMem(out, c.err.code.length === 5 ? c.err.code
+                      : Buffer.from("00000", "latin1"));
+      return 0n;
+    },
+    sa_pg_last_error(h, out, cap, lenPtr) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      if (!c.err) return 3n;
+      return pgCopyOut(c.err.msg, out, cap, lenPtr);
+    },
+    sa_pg_last_error_detail(h, out, cap, lenPtr) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      if (!c.err) return 3n;
+      return pgCopyOut(c.err.det, out, cap, lenPtr);
+    },
+    sa_pg_exec(h, sptr, slen) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      if (c.dead) return 7n;
+      const sql = pgSlice(sptr, slen);
+      if (!sql || sql.length === 0 || sql.includes(0)) return 1n;
+      c.err = null; c.fields = []; c.rows = [];
+      c.tag = Buffer.alloc(0); c.hasResult = false;
+      try {
+        pgSend(c, "Q", Buffer.concat([sql, Buffer.from([0])]));
+        return BigInt(pgDrain(c, true));
+      } catch (e) {
+        c.dead = true;
+        return e === PG_PROTO ? 7n : 6n;
+      }
+    },
+    sa_pg_result_rows(h, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      if (out === 0n) return 1n;
+      storeU64(out, BigInt(c.rows.length));
+      return 0n;
+    },
+    sa_pg_result_cols(h, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      if (out === 0n) return 1n;
+      storeU64(out, BigInt(c.fields.length));
+      return 0n;
+    },
+    sa_pg_col_name(h, colV, out, cap, lenPtr) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      // interp List.nth_opt raises on negative col (crash mirror)
+      if (pgInt(colV) < 0) throw new Error("List.nth");
+      const f = c.fields[pgInt(colV)];
+      if (!f) return 1n;
+      return pgCopyOut(f[0], out, cap, lenPtr);
+    },
+    sa_pg_col_type_oid(h, colV, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      if (pgInt(colV) < 0) throw new Error("List.nth");
+      const f = c.fields[pgInt(colV)];
+      if (!f) return 1n;
+      if (out === 0n) return 1n;
+      storeU32(out, f[1]);
+      return 0n;
+    },
+    sa_pg_cell_is_null(h, rowV, colV, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      const cell = pgCell(c, pgInt(rowV), pgInt(colV));
+      if (cell === undefined) return 1n;
+      if (out === 0n) return 1n;
+      storeU32(out, cell === null ? 1 : 0);
+      return 0n;
+    },
+    sa_pg_cell_len(h, rowV, colV, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      const cell = pgCell(c, pgInt(rowV), pgInt(colV));
+      if (cell === undefined) return 1n;
+      if (out === 0n) return 1n;
+      storeU64(out, BigInt(cell === null ? 0 : cell.length));
+      return 0n;
+    },
+    sa_pg_cell_copy(h, rowV, colV, out, cap, lenPtr) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      const cell = pgCell(c, pgInt(rowV), pgInt(colV));
+      if (cell === undefined) return 1n;
+      if (cell === null) return 3n;
+      return pgCopyOut(cell, out, cap, lenPtr);
+    },
+    sa_pg_cell_i64(h, rowV, colV, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      const cell = pgCell(c, pgInt(rowV), pgInt(colV));
+      if (cell === undefined) return 1n;
+      if (cell === null) return 3n;
+      if (out === 0n) return 1n;
+      const t = cell.toString("latin1").trim();
+      // OCaml Int64.of_string_opt: sign, 0x/0o/0b, underscores
+      const m = /^([+-]?)(0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|[0-9][0-9_]*)$/
+        .exec(t);
+      if (!m) return 1n;
+      let v;
+      try { v = BigInt(m[2].replaceAll("_", "")); } catch { return 1n; }
+      if (m[1] === "-") v = -v;
+      if (v > 9223372036854775807n || v < -9223372036854775808n)
+        return 1n;
+      storeU64(out, v);
+      return 0n;
+    },
+    sa_pg_cell_f64(h, rowV, colV, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      const cell = pgCell(c, pgInt(rowV), pgInt(colV));
+      if (cell === undefined) return 1n;
+      if (cell === null) return 3n;
+      if (out === 0n) return 1n;
+      const t = cell.toString("latin1").trim();
+      let v;
+      if (t === "Infinity") v = Infinity;
+      else if (t === "-Infinity") v = -Infinity;
+      else if (t === "NaN") v = NaN;
+      else if (/^[+-]?([0-9][0-9_]*(\.[0-9_]*)?|\.[0-9][0-9_]*)([eE][+-]?[0-9][0-9_]*)?$/
+               .test(t))
+        v = Number(t.replaceAll("_", ""));
+      else if (/^[+-]?(inf(inity)?|nan)$/i.test(t))
+        v = /nan/i.test(t) ? NaN : (t.startsWith("-") ? -Infinity : Infinity);
+      else return 1n;
+      H.dataView().setFloat64(Number(out), v, true);
+      return 0n;
+    },
+    sa_pg_cell_bool(h, rowV, colV, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      const cell = pgCell(c, pgInt(rowV), pgInt(colV));
+      if (cell === undefined) return 1n;
+      if (cell === null) return 3n;
+      if (out === 0n) return 1n;
+      const t = cell.toString("latin1").trim();
+      if (t === "t") { storeU32(out, 1); return 0n; }
+      if (t === "f") { storeU32(out, 0); return 0n; }
+      return 1n;
+    },
+    sa_pg_rows_affected(h, out) {
+      const c = pgResultConn(h);
+      if (!c) return 3n;
+      if (out === 0n) return 1n;
+      const tag = c.tag.toString("latin1").trim();
+      const m = /(?:^| )([0-9]+)$/.exec(tag);
+      if (!m) return 3n;
+      storeU64(out, BigInt(m[1]));
+      return 0n;
+    },
+  });
+  // unit 54b: prepare + stmt binds/execute/free
+  const pgBind = (kind) => (h, idxV, v, vlen) => {
+    const st = pgStmts.get(Number(h));
+    if (!st) return 2n;
+    const index = pgInt(idxV);
+    if (index < 1 || index > st.binds.length) return 1n;
+    let value;
+    if (kind === "null") value = null;
+    else if (kind === "text") {
+      const s = pgSlice(v, vlen);
+      if (!s) return 1n;
+      value = s;
+    } else if (kind === "i64") value = Buffer.from(v.toString(), "latin1");
+    else if (kind === "f64")
+      value = Buffer.from(myFmtG17(v), "latin1");
+    else value = Buffer.from(v !== 0n ? "t" : "f", "latin1");
+    st.binds[index - 1] = value;
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_pg_prepare(h, sptr, slen, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      if (c.dead) return 7n;
+      const sql = pgSlice(sptr, slen);
+      if (!sql || sql.length === 0 || sql.includes(0)) return 1n;
+      c.err = null;
+      c.stmtCounter += 1;
+      const sname = Buffer.from("sa_pg_" + c.stmtCounter, "latin1");
+      try {
+        pgSend(c, "P", Buffer.concat([
+          sname, Buffer.from([0]), sql, Buffer.from([0, 0, 0])]));
+        pgSend(c, "D", Buffer.concat([
+          Buffer.from("S", "latin1"), sname, Buffer.from([0])]));
+        pgSend(c, "S", Buffer.alloc(0));
+        let params = 0, sawError = false;
+        for (;;) {
+          const [kind, body] = pgReadMsg(c);
+          if (kind === "Z") {
+            if (body.length === 1)
+              c.txn = String.fromCharCode(body[0]);
+            break;
+          }
+          if (kind === "t") {
+            if (body.length < 2) throw PG_PROTO;
+            params = body.readUInt16BE(0);
+          } else if (kind === "E") {
+            c.err = pgParseError(body); sawError = true;
+          } else if (kind === "T" || kind === "n" || kind === "1" ||
+                     kind === "S" || kind === "N" || kind === "A" ||
+                     kind === "K") {
+            if (kind === "S") pgParamStatus(c, body);
+          } else { c.dead = true; throw PG_PROTO; }
+        }
+        if (sawError) return 12n;
+        const sid = allocHandle();
+        pgStmts.set(sid, { conn: Number(h), name: sname,
+                           binds: Array.from({ length: params },
+                                             () => null) });
+        storeU64(out, BigInt(sid));
+        return 0n;
+      } catch (e) {
+        c.dead = true;
+        return 7n;
+      }
+    },
+    sa_pg_stmt_param_count(h, out) {
+      const st = pgStmts.get(Number(h));
+      if (!st) return 2n;
+      if (out === 0n) return 1n;
+      storeU64(out, BigInt(st.binds.length));
+      return 0n;
+    },
+    sa_pg_stmt_free(h) {
+      const st = pgStmts.get(Number(h));
+      if (!st) return 2n;
+      pgStmts.delete(Number(h));
+      const c = pgConns.get(st.conn);
+      if (c && !c.dead) {
+        try {
+          pgSend(c, "C", Buffer.concat([
+            Buffer.from("S", "latin1"), st.name, Buffer.from([0])]));
+          pgSend(c, "S", Buffer.alloc(0));
+          pgDrain(c, false);
+        } catch { c.dead = true; }
+      }
+      return 0n;
+    },
+    sa_pg_bind_null: pgBind("null"),
+    sa_pg_bind_text: pgBind("text"),
+    sa_pg_bind_i64: pgBind("i64"),
+    sa_pg_bind_f64: pgBind("f64"),
+    sa_pg_bind_bool: pgBind("bool"),
+    sa_pg_execute(h, stmtH) {
+      const c = pgConnOf(h);
+      if (!c) return 2n;
+      const st = pgStmts.get(Number(stmtH));
+      if (!st) return 2n;
+      if (st.conn !== Number(h)) return 1n;
+      if (c.dead) return 7n;
+      c.err = null; c.fields = []; c.rows = [];
+      c.tag = Buffer.alloc(0); c.hasResult = false;
+      try {
+        const parts = [Buffer.from([0]), st.name, Buffer.from([0])];
+        const u16b = (v) => {
+          const b = Buffer.alloc(2); b.writeUInt16BE(v); return b;
+        };
+        const u32b = (v) => {
+          const b = Buffer.alloc(4); b.writeUInt32BE(v >>> 0); return b;
+        };
+        parts.push(u16b(0), u16b(st.binds.length));
+        for (const b of st.binds) {
+          if (b === null) parts.push(u32b(0xffffffff));
+          else parts.push(u32b(b.length), b);
+        }
+        parts.push(u16b(0));
+        pgSend(c, "B", Buffer.concat(parts));
+        pgSend(c, "D", Buffer.from("P\0", "latin1"));
+        pgSend(c, "E", Buffer.concat([Buffer.from([0]), u32b(0)]));
+        pgSend(c, "S", Buffer.alloc(0));
+        return BigInt(pgDrain(c, true));
+      } catch (e) {
+        c.dead = true;
+        return e === PG_PROTO ? 7n : 6n;
+      }
+    },
+  });
   return env;
 }

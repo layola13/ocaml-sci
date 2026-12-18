@@ -1,0 +1,326 @@
+// tui session/cell/render surface (unit 46a)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_tui_supported(&out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out_written: ptr) -> i32
+@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const NL = utf8:"\n"
+@const TXT = utf8:"Hi\nYo"
+@const BIG = utf8:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    out = alloc 8192
+    slot = alloc 8
+    slot2 = alloc 8
+    nullp = 0 as ptr
+    st = call @sa_std_tui_supported(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !v
+    !c
+    st = call @sa_std_tui_supported(&nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_create(0, 5, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    st = call @sa_std_tui_create(513, 5, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_create(10, 257, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_create(10, 3, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_create(10, 3, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    h = load slot+0 as u64
+    st = call @sa_std_tui_size(h, &slot, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !v
+    !c
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !v
+    !c
+    st = call @sa_std_tui_size(999, &slot, &slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_size(h, &nullp, &slot2)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_set_cell(999, 0, 0, 65, 4294967295, 4294967295, 0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_set_cell(h, 10, 0, 65, 4294967295, 4294967295, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_set_cell(h, 0, 3, 65, 4294967295, 4294967295, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_set_cell(h, 0, 0, 55296, 4294967295, 4294967295, 0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_set_cell(h, 0, 0, 1114112, 4294967295, 4294967295, 0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_set_cell(h, 0, 0, 65, 16711680, 4294967295, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_set_cell(h, 1, 0, 0, 4294967295, 4294967295, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_write_text(h, 2, 0, &TXT, 5, 4294967295, 255, 0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !v
+    !c
+    st = call @sa_std_tui_write_text(h, 10, 0, &TXT, 5, 4294967295, 255, 0, &slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    st = call @sa_std_tui_write_text(h, 0, 0, &TXT, 1048577, 4294967295, 255, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_write_text(h, 0, 0, &nullp, 5, 4294967295, 255, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_write_text(999, 0, 0, &TXT, 5, 4294967295, 255, 0, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_render(h, &out, 10, &slot)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !st
+    !c
+    rlen = load slot+0 as u64
+    st = call @sa_std_tui_render(h, &out, 8192, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, rlen)
+    cnt = add cnt, c
+    !v
+    !c
+    !rlen
+    rlen = load slot+0 as u64
+    call @sa_print_bytes(&out, rlen)
+    call @sa_print_bytes(&NL, 1)
+    !rlen
+    st = call @sa_std_tui_render(h, &out, 8192, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    !c
+    st = call @sa_std_tui_invalidate(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_invalidate(999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_render(h, &out, 8192, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    rlen = load slot+0 as u64
+    call @sa_print_bytes(&out, rlen)
+    call @sa_print_bytes(&NL, 1)
+    !rlen
+    st = call @sa_std_tui_clear(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_clear(999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_render(h, &out, 8192, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    rlen = load slot+0 as u64
+    call @sa_print_bytes(&out, rlen)
+    call @sa_print_bytes(&NL, 1)
+    !rlen
+    st = call @sa_std_tui_resize(h, 0, 3)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_resize(999, 5, 2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_resize(h, 5, 2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_size(h, &slot, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !v
+    !c
+    st = call @sa_std_tui_feed(h, &TXT, 5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_feed(h, &TXT, 1048577)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_feed(h, &nullp, 5)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_feed(999, &TXT, 5)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_feed(h, &BIG, 4096)
+    c = call @chk(st, 5)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_destroy(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_std_tui_destroy(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    !h
+    ok = eq cnt, 51
+    !cnt
+    !out
+    !slot
+    !slot2
+    !nullp
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

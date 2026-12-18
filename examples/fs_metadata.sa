@@ -1,0 +1,154 @@
+// fs metadata family: fallible handle + accessors + json (unit 40)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_write_file(&path: ptr, plen: u64, &data: ptr, dlen: u64) -> i64
+@extern sa_fs_metadata(&path: ptr, plen: u64) -> i64!
+@extern sa_fs_metadata_json(&path: ptr, plen: u64) -> i64!
+@extern sa_fs_metadata_is_file(h: u64) -> u64
+@extern sa_fs_metadata_is_directory(h: u64) -> u64
+@extern sa_fs_metadata_len(h: u64) -> u64
+@extern sa_fs_metadata_st_size(h: u64) -> u64
+@extern sa_fs_metadata_mode(h: u64) -> u64
+@extern sa_fs_metadata_ino(h: u64) -> u64
+@extern sa_fs_metadata_nlink(h: u64) -> u64
+@extern sa_fs_metadata_rdev(h: u64) -> u64
+@extern sa_fs_metadata_blksize(h: u64) -> u64
+@extern sa_fs_metadata_modified_ms(h: u64) -> u64
+@extern sa_fs_metadata_st_mtime(h: u64) -> u64
+@extern sa_fs_metadata_st_mtime_nsec(h: u64) -> u64
+@extern sa_fs_metadata_free(h: u64) -> u64
+@extern sa_fmt_buffer_len(h: u64) -> u64
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PATH = utf8:"/tmp/wasm_fs_meta_probe.txt"
+@const MISSING = utf8:"/tmp/wasm_no_such_meta_zzz.txt"
+@const DATA = utf8:"meta-body!"
+
+@main() -> i32:
+L_ENTRY:
+    wr = call @sa_fs_write_file(&PATH, 27, &DATA, 10)
+    md = call @sa_fs_metadata(&PATH, 27)
+    h = ? md
+    isf = call @sa_fs_metadata_is_file(h)
+    isd = call @sa_fs_metadata_is_directory(h)
+    flen = call @sa_fs_metadata_len(h)
+    fsz = call @sa_fs_metadata_st_size(h)
+    mode = call @sa_fs_metadata_mode(h)
+    ino = call @sa_fs_metadata_ino(h)
+    nlink = call @sa_fs_metadata_nlink(h)
+    rdev = call @sa_fs_metadata_rdev(h)
+    blk = call @sa_fs_metadata_blksize(h)
+    mms = call @sa_fs_metadata_modified_ms(h)
+    msec = call @sa_fs_metadata_st_mtime(h)
+    mnsec = call @sa_fs_metadata_st_mtime_nsec(h)
+    bad = call @sa_fs_metadata_len(999999)
+    js = call @sa_fs_metadata_json(&PATH, 27)
+    jh = ? js
+    jlen = call @sa_fmt_buffer_len(jh)
+    miss = call @sa_fs_metadata(&MISSING, 31)
+    mst = load miss+0 as i64
+    fr = call @sa_fs_metadata_free(h)
+    gone = call @sa_fs_metadata_is_file(h)
+    c1 = eq wr, 0
+    c2 = eq isf, 1
+    c3 = eq isd, 0
+    c4 = eq flen, 10
+    c5 = eq fsz, 10
+    c6 = ne mode, 0
+    c7 = ne ino, 0
+    c8 = sge nlink, 1
+    c9 = eq rdev, 0
+    c10 = ne blk, 0
+    c11 = sgt mms, 0
+    c12 = sgt msec, 0
+    c13 = slt mnsec, 1000000000
+    c14 = eq bad, 0
+    c15 = sgt jlen, 50
+    c16 = eq mst, 3
+    c17 = eq fr, 0
+    c18 = eq gone, 0
+    a1 = and c1, c2
+    a2 = and c3, c4
+    a3 = and c5, c6
+    a4 = and c7, c8
+    a5 = and c9, c10
+    a6 = and c11, c12
+    a7 = and c13, c14
+    a8 = and c15, c16
+    a9 = and c17, c18
+    b1 = and a1, a2
+    b2 = and a3, a4
+    b3 = and a5, a6
+    b4 = and a7, a8
+    b5 = and b1, b2
+    b6 = and b3, b4
+    b7 = and b5, b6
+    ok = and b7, a9
+    !wr
+    !md
+    !h
+    !isf
+    !isd
+    !flen
+    !fsz
+    !mode
+    !ino
+    !nlink
+    !rdev
+    !blk
+    !mms
+    !msec
+    !mnsec
+    !bad
+    !js
+    !jh
+    !jlen
+    !miss
+    !mst
+    !fr
+    !gone
+    !c1
+    !c2
+    !c3
+    !c4
+    !c5
+    !c6
+    !c7
+    !c8
+    !c9
+    !c10
+    !c11
+    !c12
+    !c13
+    !c14
+    !c15
+    !c16
+    !c17
+    !c18
+    !a1
+    !a2
+    !a3
+    !a4
+    !a5
+    !a6
+    !a7
+    !a8
+    !a9
+    !b1
+    !b2
+    !b3
+    !b4
+    !b5
+    !b6
+    !b7
+    br ok -> L_OK, L_ERR
+
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

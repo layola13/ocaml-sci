@@ -632,11 +632,8 @@ let () =
   check "wasm fib larger than hello" (String.length f > String.length h);
   let mm = emit mem_ops in
   check "wasm alloc/load/store magic" (has_magic mm);
-  (try
-     ignore (emit sys_exit_src);
-     check "wasm sys_exit rejected loudly" false
-   with Emit_wasm.Emit_error msg ->
-     check "wasm sys_exit rejected loudly" (contains msg "UnsupportedSysExit"));
+  check "wasm sys_exit imports host exit"
+    (contains (emit sys_exit_src) "sys_exit");
   let th = emit text_host in
   check "wasm text literal interned" (contains th "text-lit");
   check "wasm host externs imported"
@@ -679,13 +676,17 @@ let () =
      alloc br_if fast path +1B inline; unit 37 const-0 set
      deletion shrank each by a further 8B (helper dst/prev
      zero-init initializers); unit 37 alloc dst=0 removal
-     (bump tests cur) shrank each by a further 4B *)
+     (bump tests cur) shrank each by a further 4B; unit 38
+     inline depth-2 exact pop at $alloc call sites (+2 magic
+     stores per site), $alloc helper exact-scan, fresh
+     releases head-link via $release_fresh (no coalescing),
+     validated release whole-list scan: magic/lengths grew *)
   let oc = emit owning_call in
   check "wasm ^ptr call return release recycles"
-    (count_occurrences oc magic_const = 4 && String.length oc = 735);
+    (count_occurrences oc magic_const = 8 && String.length oc = 1060);
   let bc = emit borrowed_call in
   check "wasm &ptr borrowed return release is no-op"
-    (count_occurrences bc magic_const = 4 && String.length bc = 713);
+    (count_occurrences bc magic_const = 8 && String.length bc = 1021);
   let ic = emit indirect_call in
   check "wasm call_indirect return release recycles"
     (count_occurrences ic magic_const = 4);
@@ -696,21 +697,21 @@ let () =
   check "wasm table kept for call_indirect" (contains ic "table");
   let tc = emit try_call in
   check "wasm ptr! try result release recycles"
-    (count_occurrences tc magic_const = 4 && String.length tc = 777 (* unit 30 if-br -3B, unit 31 dead tail -6B *));
+    (count_occurrences tc magic_const = 8 && String.length tc = 1111);
   let sa = emit stack_arena in
   check "wasm stack release recycles, arena release is no-op"
-    (count_occurrences sa magic_const = 4 && String.length sa = 748);
+    (count_occurrences sa magic_const = 9 && String.length sa = 890);
   let sp = emit split_pressure in
   check "wasm split/coalesce emit deterministic" (emit split_pressure = sp);
   check "wasm split/coalesce magic sites"
-    (count_occurrences sp magic_const = 4 && String.length sp = 827);
+    (count_occurrences sp magic_const = 11 && String.length sp = 1075);
   let ec = emit escaped_call in
   check "wasm escaped call return release is no-op"
-    (count_occurrences ec magic_const = 4 && String.length ec = 780);
-  (* unit 36 fresh release: same-segment alloc + single release,
-     no alias/escape -- inline empty-list fast path, magic count
-     unchanged (alloc x3 + validated fallback x1), exact length
-     pins the fast-path body *)
+    (count_occurrences ec magic_const = 9 && String.length ec = 927);
+  (* unit 36 fresh release, unit 38: same-segment alloc + single
+     release, no alias/escape -- inline empty-list link plus
+     $release_fresh head-link helper, no validated fallback
+     body (magic = alloc x3), exact length pins the body *)
   let fresh_release =
     {|
 @main() -> i32:
@@ -722,8 +723,8 @@ L_E:
 |}
   in
   check "wasm fresh release fast path"
-    (count_occurrences (emit fresh_release) magic_const = 4
-     && String.length (emit fresh_release) = 666);
+    (count_occurrences (emit fresh_release) magic_const = 3
+     && String.length (emit fresh_release) = 433);
   let sn = emit std_net_host in
   check "wasm std net host externs imported"
     (contains sn "sa_std_net_error_code_name"
@@ -750,7 +751,7 @@ L_E:
        (contains msg "non-empty inline asm"));
   let dd = emit dce_dead in
   check "wasm DCE dead function body stubbed"
-    (has_magic dd && count_occurrences dd magic_const = 4 (* live alloc x3 + release x1; dead alloc would add 4 more *));
+    (has_magic dd && count_occurrences dd magic_const = 3 (* live alloc x3, fresh release head-link; dead alloc would add more *));
   check "wasm DCE emit deterministic" (emit dce_dead = dd);
   (* unit 28: dead defined functions are dropped outright, so the
      module is byte-equal to the same source without @dead *)
@@ -776,7 +777,7 @@ L_ENTRY:
   check "wasm import trim emit deterministic" (emit import_trim = it);
   let he = emit helper_extract in
   check "wasm alloc/release helpers shared"
-    (has_magic he && count_occurrences he magic_const = 4
+    (has_magic he && count_occurrences he magic_const = 11
      && String.length he < 1200);
   check "wasm helper emit deterministic" (emit helper_extract = he);
   let ts = emit trunc_short in
@@ -893,7 +894,7 @@ L_ENTRY:
   in
   check "wasm borrow copy kept, release no-op"
     (count_occurrences (emit borrow_copy) magic_const = 4
-     && String.length (emit borrow_copy) = 642);
+     && String.length (emit borrow_copy) = 675);
   (* unit 27 stack forwarding: single-use producer emits into
      the consumer slot; byte-equal to the nested form is not
      expressible, so pin that the forwarded module is smaller
@@ -1173,5 +1174,102 @@ L_ENTRY:
     r = call @f()
     return 0
 |});
+  (* unit 38: 64-bit store then load of the same (base, offset)
+     in one segment forwards the stored value -- byte-equal to
+     the assign form; a narrow store must not forward (the load
+     sign-extends the truncated byte) *)
+  check "wasm store-load forwarded byte-equal"
+    (emit {|
+@f() -> i64:
+L_ENTRY:
+    buf = alloc 64
+    store buf+0, 41 as i64
+    v = load buf+0 as i64
+    !buf
+    return v
+@main() -> i32:
+L_ENTRY:
+    r = call @f()
+    return 0
+|} = emit {|
+@f() -> i64:
+L_ENTRY:
+    buf = alloc 64
+    store buf+0, 41 as i64
+    v = 41
+    !buf
+    return v
+@main() -> i32:
+L_ENTRY:
+    r = call @f()
+    return 0
+|});
+  check "wasm narrow store-load not forwarded"
+    (contains
+       (emit {|
+@f() -> i64:
+L_ENTRY:
+    buf = alloc 64
+    store buf+0, 511 as i8
+    v = load buf+0 as i8
+    !buf
+    return v
+@main() -> i32:
+L_ENTRY:
+    r = call @f()
+    return 0
+|})
+       "\x30");
+  (* unit 38 census 388: U64 load must not forward (assign would
+     lose the unsigned prim, rem would lower signed) *)
+  check "wasm u64 store-load not forwarded"
+    (contains
+       (emit {|
+@main() -> i32:
+L_ENTRY:
+    max = 18446744073709551615 as u64
+    buf = alloc 8
+    store buf+0, max as u64
+    ld = load buf+0 as u64
+    !buf
+    r = rem ld, 2
+    ok = eq r, 1
+    br ok -> L_OK, L_ERR
+L_OK:
+    return 0
+L_ERR:
+    return 1
+|})
+       "\x82");
+  check "wasm ctsel emits select"
+    (contains
+       (emit {|
+@main() -> i32:
+L_ENTRY:
+    x = ctsel 1, 10, 20
+    y = ctsel_mask 0, 10, 20
+    s = add x, y
+    ok = eq s, 30
+    br ok -> L_OK, L_ERR
+L_OK:
+    return 0
+L_ERR:
+    return 1
+|})
+       "\x50\x1b");
+  check "wasm rdtsc imports clock"
+    (contains
+       (emit {|
+@main() -> i32:
+L_ENTRY:
+    t = rdtsc
+    ok = ugt t, 0
+    br ok -> L_OK, L_ERR
+L_OK:
+    return 0
+L_ERR:
+    return 1
+|})
+       "sa_time_unix_ns");
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

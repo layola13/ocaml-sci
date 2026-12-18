@@ -1,0 +1,315 @@
+// ts query + incremental surface, missing-library (unit 48b)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_ts_query_new(&lang: ptr, llen: u64, &src: ptr, slen: u64, &out: ptr, &err_off: ptr, &err_kind: ptr) -> i32
+@extern sa_ts_query_free(h: u64) -> i32
+@extern sa_ts_query_pattern_count(h: u64, &out: ptr) -> i32
+@extern sa_ts_query_capture_count(h: u64, &out: ptr) -> i32
+@extern sa_ts_query_capture_name(h: u64, index: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ts_query_cursor_new(&out: ptr) -> i32
+@extern sa_ts_query_cursor_free(h: u64) -> i32
+@extern sa_ts_query_exec(cursor: u64, query: u64, node: u64) -> i32
+@extern sa_ts_query_next_match(h: u64, &has: ptr, &pattern: ptr, &captures: ptr) -> i32
+@extern sa_ts_query_match_capture(h: u64, index: u64, &out: ptr, &capture: ptr) -> i32
+@extern sa_ts_tree_edit(h: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, i: u64, j: u64) -> i32
+@extern sa_ts_parse_incremental(parser: u64, old: u64, &src: ptr, len: u64, &out: ptr) -> i32
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const CNAME = utf8:"c"
+@const UPPER = utf8:"C"
+@const QSRC = utf8:"(identifier) @x"
+@const SRC = utf8:"int x;"
+
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    buf = alloc 64
+    nullp = 0 as ptr
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    st = call @sa_ts_query_new(&CNAME, 1, &QSRC, 15, &nullp, &slot2, &slot3)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    st = call @sa_ts_query_new(&UPPER, 1, &QSRC, 15, &slot, &slot2, &slot3)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    st = call @sa_ts_query_new(&CNAME, 1, &nullp, 15, &slot, &nullp, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    st = call @sa_ts_query_new(&CNAME, 1, &QSRC, 15, &slot, &slot2, &slot3)
+    c = call @chk(st, 8)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_query_free(9)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_query_pattern_count(9, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_query_pattern_count(9, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_query_capture_count(9, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_query_capture_count(9, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot2+0, 77 as u64
+    st = call @sa_ts_query_capture_name(9, 0, &buf, 64, &slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_query_cursor_new(&nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_query_cursor_new(&slot)
+    c = call @chk(st, 8)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_query_cursor_free(9)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_query_exec(9, 8, 7)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_query_next_match(9, &nullp, &slot2, &slot3)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_query_next_match(9, &slot, &nullp, &slot3)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_query_next_match(9, &slot, &slot2, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    store slot3+0, 77 as u64
+    st = call @sa_ts_query_next_match(9, &slot, &slot2, &slot3)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_query_match_capture(9, 0, &nullp, &slot2)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_query_match_capture(9, 0, &slot, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    st = call @sa_ts_query_match_capture(9, 0, &slot, &slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_tree_edit(9, 0, 1, 2, 0, 0, 0, 1, 0, 2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_parse_incremental(9, 0, &SRC, 6, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_parse_incremental(9, 8, &SRC, 6, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_parse_incremental(9, 8, &nullp, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    st = call @sa_ts_parse_incremental(9, 8, &SRC, 6, &slot)
+    c = call @chk(st, 8)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    ok = eq cnt, 47
+    !cnt
+    !slot
+    !slot2
+    !slot3
+    !buf
+    !nullp
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

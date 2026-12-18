@@ -1,0 +1,108 @@
+// keyring set (unit 67b): validation order mirrors interp
+// (key/secret null or key_len 0 -> 1 before the libsecret
+// probe, absent -> 8, null collection nonzero len -> 5,
+// col_len 0 is "default", negative lens read empty).
+// Expectations branch on available so the fake libsecret
+// fixture and an absent library both dual-check.
+@extern sa_keyring_available() -> u32
+@extern sa_keyring_set(&col: ptr, col_len: u64, &key: ptr, key_len: u64, &secret: ptr, secret_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const COL = utf8:"session"
+@const BADCOL = utf8:"badcol"
+@const KEY = utf8:"k1"
+@const KEY2 = utf8:"k2"
+@const KEY3 = utf8:"k3"
+@const BOOM = utf8:"boom"
+@const PW = utf8:"secret"
+@const PW2 = utf8:"pw"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@want(avail: i64, a: i64, b: i64) -> i64:
+L_ENTRY:
+    x = mul avail, a
+    t = sub 1, avail
+    y = mul t, b
+    r = add x, y
+    return r
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    avail = call @sa_keyring_available()
+    m1 = sub avail, 1
+    p = mul avail, m1
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&COL, 7, &KEY, 2, &PW, 6)
+    w = call @want(avail, 0, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&COL, 0, &KEY2, 2, &PW2, 2)
+    w = call @want(avail, 0, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&BADCOL, 6, &KEY, 2, &PW, 6)
+    w = call @want(avail, 6, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&COL, 7, &BOOM, 4, &PW, 6)
+    w = call @want(avail, 6, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&COL, 7, &KEY, 0, &PW, 6)
+    w = call @want(avail, 1, 1)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&COL, 7, &nullp, 2, &PW, 6)
+    w = call @want(avail, 1, 1)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&COL, 7, &KEY, 2, &nullp, 6)
+    w = call @want(avail, 1, 1)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&nullp, 3, &KEY, 2, &PW, 6)
+    w = call @want(avail, 5, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&nullp, 0, &KEY2, 2, &PW2, 2)
+    w = call @want(avail, 0, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&COL, 7, &KEY3, 2, &PW, 0)
+    w = call @want(avail, 0, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&COL, 7, &KEY, neg1, &PW, 6)
+    w = call @want(avail, 0, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&COL, neg1, &KEY2, 2, &PW2, 2)
+    w = call @want(avail, 0, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&COL, 7, &KEY3, 2, &PW, neg1)
+    w = call @want(avail, 0, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    ok = eq cnt, 14
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

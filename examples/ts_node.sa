@@ -1,0 +1,465 @@
+// ts core parse/node surface, missing-library semantics (unit 48a)
+// interp dlopens libtree-sitter; absent here, so available=0,
+// parser/parse paths return 8 after sci-order validation and
+// every handle op returns 2 (empty registries).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_ts_available() -> i32
+@extern sa_ts_parser_new(&out: ptr) -> i32
+@extern sa_ts_parser_free(h: u64) -> i32
+@extern sa_ts_parser_set_language(h: u64, &name: ptr, len: u64) -> i32
+@extern sa_ts_parse(h: u64, &src: ptr, len: u64, &out: ptr) -> i32
+@extern sa_ts_tree_free(h: u64) -> i32
+@extern sa_ts_tree_root(h: u64, &out: ptr) -> i32
+@extern sa_ts_tree_sexp(h: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ts_node_free(h: u64) -> i32
+@extern sa_ts_node_type(h: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ts_node_text(h: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ts_node_byte_range(h: u64, &a: ptr, &b: ptr) -> i32
+@extern sa_ts_node_child_count(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_named_child_count(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_child(h: u64, index: u64, named: u64, &out: ptr) -> i32
+@extern sa_ts_node_child_by_field(h: u64, &field: ptr, len: u64, &out: ptr) -> i32
+@extern sa_ts_node_parent(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_is_named(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_is_missing(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_has_error(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_start_point(h: u64, &a: ptr, &b: ptr) -> i32
+@extern sa_ts_node_end_point(h: u64, &a: ptr, &b: ptr) -> i32
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const CNAME = utf8:"c"
+@const UPPER = utf8:"C"
+@const SRC = utf8:"int x;"
+@const FIELD = utf8:"name"
+
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 64
+    nullp = 0 as ptr
+    st = call @sa_ts_available()
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_parser_new(&nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_parser_new(&slot)
+    c = call @chk(st, 8)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_parser_set_language(9, &CNAME, 1)
+    c = call @chk(st, 8)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_parser_set_language(9, &UPPER, 1)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_parser_set_language(9, &CNAME, 0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_parser_set_language(9, &CNAME, 65)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_parser_set_language(9, &nullp, 1)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_parse(9, &SRC, 6, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_parse(9, &nullp, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    st = call @sa_ts_parse(9, &SRC, 4294967296, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    st = call @sa_ts_parse(9, &SRC, 6, &slot)
+    c = call @chk(st, 8)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_tree_root(9, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_tree_root(9, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot2+0, 77 as u64
+    st = call @sa_ts_tree_sexp(9, &buf, 64, &slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_node_child_count(9, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_node_child_count(9, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_node_named_child_count(9, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_node_named_child_count(9, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_node_is_named(9, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_node_is_named(9, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_node_is_missing(9, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_node_is_missing(9, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_node_has_error(9, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_node_has_error(9, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_node_byte_range(9, &nullp, &slot2)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_node_byte_range(9, &slot, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    st = call @sa_ts_node_byte_range(9, &slot, &slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_node_start_point(9, &nullp, &slot2)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_node_start_point(9, &slot, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    st = call @sa_ts_node_start_point(9, &slot, &slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_node_end_point(9, &nullp, &slot2)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_node_end_point(9, &slot, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    store slot2+0, 77 as u64
+    st = call @sa_ts_node_end_point(9, &slot, &slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_node_child(9, 0, 0, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_node_child(9, 0, 1, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_node_child_by_field(9, &FIELD, 4, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_node_child_by_field(9, &FIELD, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    st = call @sa_ts_node_child_by_field(9, &FIELD, 65, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    st = call @sa_ts_node_child_by_field(9, &nullp, 4, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    st = call @sa_ts_node_child_by_field(9, &FIELD, 4, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_node_parent(9, &nullp)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !st
+    !c
+    store slot+0, 77 as u64
+    st = call @sa_ts_node_parent(9, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot2+0, 77 as u64
+    st = call @sa_ts_node_type(9, &buf, 64, &slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot2+0, 77 as u64
+    st = call @sa_ts_node_text(9, &buf, 64, &slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_ts_parser_free(9)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_tree_free(9)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_node_free(9)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    st = call @sa_ts_node_free(0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !st
+    !c
+    ok = eq cnt, 74
+    !cnt
+    !slot
+    !slot2
+    !buf
+    !nullp
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

@@ -82,8 +82,10 @@ memset（memory.copy/fill）。
 ## 响亮报错（未覆盖，不静默误编译）
 
 - 非空模板 native 逃逸（空模板为 no-op，与 interp/asm 一致）、
-  va_*、rdtsc、v128/ctsel op；
-- `@sys_exit` 调用（与 sci build-wasm 一致，报 UnsupportedSysExit）。
+  va_*、v128 op（interp 同样响亮拒，已对齐）。
+- 单元 39 补齐：ctsel/ctsel_mask（select 降级）、rdtsc
+  （合成 sa_time_unix_ns 导入，墙钟微秒对齐 interp）、
+  `@sys_exit`（宿主 env.sys_exit 哨兵展开设退出码）。
 
 ## 验证
 
@@ -322,12 +324,561 @@ segment 零间隙）；alloc slow path 删 dst=0 初始化，
 bump 条件改测 cur。语料抽样 124540→122229B
 （-1.9%）、中位 483→469B，examples -1.5%。普查仍
 1942/1942，test_wasm 71/71。详见 RESULT-WASM-UNIT37.md。
+单元 38 性能：审计扩 store-load 转发等计数（语料
+store_load_fwd 62）；64 位 store-load 转发 IR 重写
+alloc500k 0.935x（U64 load 不转发，普查 388/389 暴露
+unsigned prim 丢失）。分配器 churn：双 alloc/iter 合成
+9.48ms（fresh 回落 validated 地址序 coalesce 与 alloc
+split 每轮互拆）；fresh release 改永不 coalesce（空表
+inline、非空 $release_fresh 头插），validated release
+改全表扫描找物理邻居 coalesce 后头插（free-list 不再
+地址序），$alloc call site inline depth-2 exact pop、
+helper 内 exact-scan 4。双 alloc 9.48→2.66ms、helper
+路径单 alloc 2.90→1.40ms；单点 inline alloc500k
+1.097x 回归（布局敏感）与语料抽样体积 +2.7% 已披露。
+普查仍 1942/1942，test_wasm 74/74。详见
+RESULT-WASM-UNIT38.md。
+单元 39 完整度：缺口审计工具 tools/wasm_gap_audit.py
+（interp extern 名 1347，宿主提供 521，缺 826 字面名差集
+上界）；补 ctsel/ctsel_mask、rdtsc、sys_exit 与 fs 文件面
+（sa_std_fs_* 27 + sa_fs_file_* 12，core 持有 fsFiles 注册表，
+net send_file 改真发送），缺口 826→787。余大族
+sa_std_tls 53 / sa_std_process 50 / sa_fs_metadata 40 /
+sa_std_ssh 26 等逐单元推进。普查仍 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT39.md。
+单元 40 完整度续：sa_fs_metadata 族 40 名（fallible
+handle/json + 访问器，mode=perm 位、rdev 恒 0、坏句柄回 0，
+与 sa_std_fs_metadata 共用 metas 表）与 sa_fs_dir 族 14 名
++ fallible read_dir entries/json（bulk 记录布局镜像 interp，
+共用 entries 表），缺口 787→731。普查仍 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT40.md。
+单元 41 完整度续：sa_std_process 族 50 名全清（+相邻
+sa_std_pidfd 6 名），真子进程在 bridge worker（node
+spawn，exec errno 镜像 interp xerr 语义，raw=waitpid
+编码，错误码镜像 fs_err_code）；stream/bidi stdio 以
+fs 文件句柄暴露，exec_capture 双流 fmt 句柄，
+command_ext 15 变体 cwd/arg0/pgid/setsid/uid/gid 真
+生效、groups/chroot 响亮 EPERM 不伪造。interp bidi
+stdin 本身坏（写恒 6），wasm 按意图语义实现并披露。
+缺口 731→675。普查仍 1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT41.md。
+
+单元 42 完整度续：sa_std_tls 族 53 名全清（+相邻
+sa_std_fd_into_raw），真 TLS 在 bridge worker（node
+tls/OpenSSL），状态码镜像 interp（-1/-5/-22/-100）。
+client config/connect/start_tls 三验证模式（系统根+
+附加 CA、insecure、verify_self_signed 手工校验）；
+server ctx/accept/mTLS/negotiated/peer-chain JSON
+（TLSSocket 服务端 wrap 不握手，accept 走内部 tls
+server 代理管道；bridge 连接默认 pause 保原始流）；
+shaped profile 解析+preset、JA3/JA4 按 interp hello
+形状合成。缺口 675→630。普查仍 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT42.md。
+单元 43 完整度续：sa_std_ssh 族 26 名全清，真 SSH
+引擎自研 tools/wasm_ssh_bridge.cjs（bridge worker，
+curve25519-sha256、ssh-ed25519 host key、
+aes-gcm、bcrypt_pbkdf 自研解加密 keyfile），
+状态码/校验顺序镜像 interp。client/sftp/server
+三例双路 ok（38/16/45 检查），系统 OpenSSH
+client/sftp 对 peer 互通。interp sftp_stat 发
+opcode 16 期望 104，43d 曾按 DM 63085 改 17/105，
+DM 63125 纠正计数（17 是 RENAME）后回滚 16/104。
+缺口 630→604。普查仍 1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT43.md。
+
+单元 44 完整度续：sa_json_writer 族 21 名全清
+（+相邻 json_buffer 三件、json_parse/free），
+ext 宿主字节级镜像 interp jwriter：sep/pending/
+count 状态机、ws 0..6 缩进、esc_unicode UTF-8
+校验、str_arr、nonportable nan/inf、f64 最短
+往返纯十进制；parse 镜像 json_parse_document
+（深度帽 128、dup 键原位替换、i64 溢出落 f64），
+write_node/field_node pretty 真写。example 95
+检查双路字节等。缺口 604→578。普查仍
+1942/1942，test_wasm 76/76。详见
+RESULT-WASM-UNIT44.md。
+
+单元 45 完整度续：sa_std_ws 族 17 名全清。
+纯面 accept_key/frame_parse/unmask/frame_build
+[_unmasked]/supported/status/buffer 入 pure 宿主
+（PURE_NAME 路由，只用纯面不起 bridge），字节级
+镜像 interp（cap/短帧回 9、null mask 出 unmasked
+帧）；client connect/add_ca/send/ping/recv/close
+入 net 宿主复用 wsConnect/wsH，码 -22/-5 镜像
+interp，recv probe buffer（fam ws_client）+
+ping 自动 pong + close 帧 op8，wss 经 bridge
+verifyTls 校验（系统根+全局 CA）。ws_frame 39
+检查、ws_client 29 检查（对 ws_echo_server）
+双路字节等。缺口 578→561。普查仍 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT45.md。
+
+单元 46 完整度续：sa_std_tui 族 15 名全清。
+会话/单元格/diff 渲染/feed + enter/leave/flush/
+poll_event 全入 pure 宿主（PURE_NAME 路由扩 tui_），
+字节级镜像 interp lib/tui.ml（render ESC[y;xH +
+SGR 真彩、cap 不足回 9 不提交、written 含拒 cp、
+feed 帽 4096 回 5、enter 非 tty 回 8、poll 解析
+CSI/SS3/Alt/SGR 鼠标、超时 kind0/EOF kind4）。
+tui 51 检查、tui_event 180 检查双路字节等。
+缺口 561→546。普查仍 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT46.md。
+
+单元 47 完整度续：sa_cookie_jar 族 14 名 + 相邻
+cookie 值层 29 名全清。值层 parse/new/访问器/
+setter/match/header pairs/last_error 与 jar
+store/header/policy/at/evict/save/load/墙钟钩子
+全入 pure 宿主（PURE_NAME 路由扩 sa_cookie_），
+字节级镜像 interp RFC 6265（cookie-date 解析、
+Max-Age 饱和、outcome 0-4、path 长序+seq、
+Netscape 文件严格原子 load、错误文案）。
+cookie 149 检查、cookie_jar 98 检查双路 ok，
+save 文件字节等。缺口 546→503。普查仍
+1942/1942，test_wasm 76/76。详见
+RESULT-WASM-UNIT47.md。
+
+单元 48 完整度续：sa_ts_node 族 14 名 + 相邻 ts
+全族共 34 名全清。本机无 libtree-sitter、node 无
+dlopen/FFI，宿主实现 interp 缺库语义（available=0，
+创建/parse 路径 sci 序校验+清槽后回 8，句柄面全
+回 2，out_len/err 槽不动序镜像），入 pure 宿主
+（PURE_NAME 路由扩 sa_ts_）。ts_node 74 检查、
+ts_query 47 检查双路 ok。缺口 503→469。普查仍
+1942/1942，test_wasm 76/76。真库在场时两路分叉，
+已披露。详见 RESULT-WASM-UNIT48.md。
+
+单元 49 完整度续：sa_json_object 族 13 名全清，
+入 ext 宿主 unit44 节点注册表。读面 get（子句柄
+别名共享）/key_at/get_string/typed getter 与写面
+set 族（替换保序、set_node 深克隆）/remove，码
+0/1/2/3、校验序、out 清零宽度、负 key_len 空键、
+f64 2^63 落 i64 最小均镜像 interp；typed getter
+空键 interp 抛 Not_found 崩溃，宿主同抛镜像
+（探针双路中止点等）。json_object 130 检查双路
+字节等。缺口 469→456。普查仍 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT49.md。
+
+单元 50 完整度续：sa_std_dtls 族 11 名全清。
+supported/status_json/buffer/ctx 入 net 宿主；
+accept/read/write/close 由 bridge worker 自研
+DTLS 1.2 server 引擎（tools/wasm_dtls_bridge.cjs，
+node 无 DTLS 栈）：ECDHE P-256+AES-GCM、cookie
+交换、Finished 校验、重放 seq 检查、close_notify
+不关 fd，语义镜像 lib/dtls.ml。dtls_server 31
+检查双路 ok（openssl s_client -dtls1_2 echo）。
+缺口 456→445。普查仍 1942/1942，test_wasm
+76/76。详见 RESULT-WASM-UNIT50.md。MoonBit core
+评估同批收官（RESULT-MOONBIT-EVAL.md）：无代码
+借鉴，设计参照已标未来缺口落点。
+
+单元 51 完整度续：sa_mysql 族 30 名全清。conn
+（supported/connect/close/ping/info）+ query/result
++ prepare/stmt 入 net 宿主（NET_NAME 扩 sa_mysql_），
+wire v10 镜像 interp：native/caching_sha2 auth 与
+switch、-101/-102/-103/-104 码、失败 connect 仍
+注册句柄、text/binary 行解码（%.17g、u64 回绕）、
+multi-result drain、local-infile -1。假服务
+examples/mysql_fake_server.mjs 七模式，mysql_conn
+67 + mysql_query 74 + mysql_stmt 59 检查双路 ok。
+缺口 445→415，test_wasm 76/76。详见
+RESULT-WASM-UNIT51.md。
+
+单元 52 完整度续：sa_toml 族 29 名全清。解析+
+读面（parse/new/free/last_error/kind/get_*/
+array/table 读）+ 写面（set_*/array_push_*/
+remove/stringify）入 pure 宿主（PURE_NAME 扩
+sa_toml_），TOML v1.0 文档模型镜像 interp：严格
+标量校验、重复键/表重定义硬错误带行列、inline
+不可扩展、空格 datetime 未校验拼接、set 保序
+替换、push aot 规则、stringify 标量/表/aot
+序与 float 平记法。toml 249 + toml_write 93
+检查双路 ok。缺口 415→386，普查 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT52.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 71 项
+./_build/default/test/test_wasm.exe          # 结构测试 76 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
 done
 ```
+单元 53 完整度续：sa_yaml 族 31 名全清。解析+
+读面（parse/parse_at/count_documents/free/
+last_error/kind/get_*/array/table 读）+ 写面
+（new/set_*/array_push_*/remove/stringify/
+to_json）入 pure 宿主（PURE_NAME 扩 sa_yaml_），
+配置级 YAML 1.2 子集镜像 interp：block/flow、
+plain/单/双引号、literal/folded 块标量、多
+文档、锚点/别名深拷贝、merge key；tag/复杂
+键/tab 缩进/重复键硬错误带行列；负 path_len
+回 1、parse_at 负索引回 0 且 err 清、set 保序
+替换、stringify plain 安全判定与 float 平记法、
+to_json 非有限回 1。yaml 319 + yaml_write 107
+检查双路 ok。缺口 386→355，普查 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT53.md。
+
+单元 54 完整度续：sa_pg 族 28 名全清。conn/
+auth/exec/result + prepare/bind/execute 入 net
+宿主（NET_NAME 扩 sa_pg_），wire v3 镜像
+interp：startup kv、clear/md5/SCRAM-SHA-256、
+badmech/gss 回 8、auth 错误回 12 不注册句柄、
+exec drain 接受集与毒化、copy-out cap 9、
+rows_affected tag 尾数、bind 1 基与 %.17g、
+stmt_free CloseComplete 毒化 quirk。假服务
+examples/pg_fake_server.mjs 八模式，pg_conn 61
++ pg_query 120 + pg_stmt 64 检查双路 ok。
+缺口审计 355→326，普查 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT54.md。
+
+单元 55 完整度续：json 余部 25 名全清（json
+族清零）。node 面（kind/array_get 别名子/
+as_* 共 object getter conv/array_push×6 node
+深克隆/string_ptr/len/value_count/stringify
+紧凑入 buffer）+ scanner/stream 单 token 扫描
+（分隔符 ws/逗号/冒号任意跳、kind 表、slice
+解码串/数字原文、partial9/invalid1、字面量
+短于词长即 partial、高代理尾 invalid、数字
+到尾 partial pos 不进等 quirk 照镜像）入 ext
+宿主既有 json 区。json_node 157 + json_scan
+211 检查双路 ok。缺口 326→301，普查
+1942/1942，test_wasm 76/76。详见
+RESULT-WASM-UNIT55.md。
+
+单元 56 完整度续：sa_regex 族 22 名全清。
+interp 自研回溯引擎整段移植 pure 宿主
+（PURE_NAME 扩 sa_regex_，未用 JS RegExp）：
+BRE/ERE/icase/newline cflags、类/POSIX/
+锚点/反向引用/词界/区间≤255、2M 步上限，
+exec 显式回溯栈（步数计数同 interp）。
+quirk 照镜像：POSIX 类名首字母被跳
+（[[:digit:]] 失败、[[:ddigit:]] 可用）、
+\d literal、叠量词 nullable 步数上限无
+匹配、pattern NUL 截断/text NUL 拒。replace
+$ 展开（$& $` $' $$ $1-$99 两位优先）、
+split 保留捕获组/limit 截断丢尾。regex 740
++ regex_replace 356 检查双路 ok。缺口
+301→279，普查 1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT56.md。
+
+单元 57 完整度续：sa_time 族 17 名全清。
+全 UTC civil 算术入 ext 宿主（句柄与 fmt
+共表，如 interp fmt_buffers；BigInt+i64
+回绕，未用 JS Date 本地化）：get_* 8 名
+（month 0 基）、set_field 归一（未知 field
+不变）、iso（负年 -001）、parse_iso（区
+直跟/空格分隔/分数 1-3 位/out 先清零）、
+format_utc fmt0-3（p4 pad-before-sign
+quirk：年 -1 → "00-1"）、utc_now（填充
+字节不动）、buffer×3（缺席 free 回 2）、
+cpu_ns（进程 CPU）。finish_std 状态改
+core 共享。time 227 + time_format 61 检查
+双路 ok。缺口 279→262，普查 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT57.md。
+
+单元 58 完整度续：sa_std_tls 余部 9 名清。
+client/server/shaped × buffer_data/len/
+free（probe buffer 三面）单元 42 已实现
+但动态拼名注册，缺口审计字面差不可见；
+本单元改字面名注册，行为不变。语义镜像
+interp probe_buffers：族须匹配，缺席/负
+句柄 data 0/len 0/free -22，free(0) 回
+0，跨族不消费。tls_buffer 54 检查双路
+ok（status_json 活缓冲/跨族/双 free/
+零负未知句柄），tls_shaped 对 echo
+server 双路 ok。缺口 262→253，普查
+1942/1942，test_wasm 76/76。详见
+RESULT-WASM-UNIT58.md。
+
+单元 59 完整度续：bytes_buffer 7 名 +
+env_xdg 6 名清（两族此前无注册，非
+动态拼名误计）。bytes_buffer 入 pure
+宿主：缺席句柄 mutator/free 回 2、
+len/data 回 0，空缓冲 data 回 0，
+append len<=0 空操作（null ptr 亦
+0）、null ptr+len>0 回 1，append_byte
+取低 8 位。env_xdg 入 core env 区
+（与 set/remove 同 process.env），
+结果为 fmt 句柄：非空 XDG 原样，
+空/未设回退 $HOME+子目录（HOME
+未设回 0、HOME="" 拼 "/"+子目录、
+尾斜杠不双拼），dirs 回退 interp
+默认。bytes_buffer 68 + env_xdg 153
+检查双路 ok。缺口 253→240，普查
+1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT59.md。
+
+单元 60 完整度续：fs_watch 6 名 +
+std_fd 6 名清。fs_watch 入 ext
+宿主：interp/asm 无 watcher 后端，
+create 清零 out 句柄、全入口回 8、
+其余 out 参不动，照镜像。std_fd
+入 net 宿主 into_raw 旁，into_raw
+扩 fs/udp 句柄；wasm raw 值=句柄
+本身（interp OS fd），裸 fd 对真
+fd 表校验/包裹，dup 别名共享
+entry+refcount，is_terminal 只认
+fs 句柄（未知回 2 且 out 不动）。
+fs_watch 23 + std_fd 58 检查双路
+ok。缺口 240→228，普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT60.md。
+
+单元 61 完整度续：str_utf8 6 名 +
+string_index 5 名清。str_utf8 入
+pure 宿主：严格标量解码镜像
+interp utf8_scalar_at（未用
+TextDecoder，过长/代理/>U+10FFFF
+拒），lossy 宽镜像
+utf8_lossy_width（次字节违规仍耗
+满期望宽）；len<=0 读空（null
+亦然），invalid count 回 0、
+validate 回 1、char_at/range 回 3
+且 out 先清零、at_byte invalid
+回 1 越界回 3、lossy 越界回 1。
+string_index 入 pure 宿主：字节
+搜索镜像 str_index_of_impl（空
+needle 回 min(from,len)、负 from
+空 needle 回自身非空回 -1、fold
+仅 ASCII），rel/byte 相对 from 且
+from>hlen 先检，byte 取低 8 位，
+stat 恒 0。str_utf8 1257 +
+string_index 3095 检查双路 ok。
+缺口 228→217，普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT61.md。
+
+单元 62 完整度续：ecdsa_p256 4 名 +
+fs_remove 4 名 + term_epoll 4 名清。
+ecdsa 入 pure 宿主：RFC6979 确定性
+签名 BigInt EC 复刻（无 low-s），
+off-curve pk verify 回 1、r/s 零或
+>=n valid 0，SPKI DER 镜像 interp
+der reader 与压缩点解压。fs_remove
+入 ext 宿主：手工 rm_tree 镜像
+lstat 递归（链接只删链接、dir_all
+对文件 unlink），len<=0 空路径回 3。
+term_epoll 入 net 宿主（不进
+NET_NAME 免 eager spawn）：select
+语义 bit1 读 bit4 写、add 重复 11、
+mod/del 缺席 3、坏 ep/target 2、
+注册 fd 关闭 wait 回 0 就绪，负
+timeout 封顶 BLOCK_CAP_MS，句柄
+撞号 resolve 先查表后 std。
+ecdsa_p256 234 + fs_remove 24 +
+term_epoll 57 检查双路 ok。
+缺口 217→205，普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT62.md。
+
+单元 63 完整度续：env_buffer 3 名 +
+io_buffer 3 名 + io_read 3 名清。
+env/io buffer 入 core 宿主，与
+fmt_buffer/env_xdg 同 handles 表
+（interp fmt_buffers）：缺席 data/
+len 回 0、free 恒 0、空句柄 data
+非空、跨族同表。io_read 入 core：
+stdin handle 1 专属，他句柄回 2
+out 不动；read 单读错误/EOF n=0，
+read_exact 不足回 6 不拷贝，
+read_line 逐字节含换行、maxb
+截断、句柄入 fmt 表；负 cap/len
+抛错镜像 interp。env_buffer 32 +
+io_buffer 29 + io_read 49 检查双路
+ok。缺口 205→196，普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT63.md。
+
+单元 64 完整度续：pty_winsize 3 名 +
+string_from 3 名清。pty_winsize 入
+ext 宿主：双 out 先验 null→1 不置
+零，宿主暂无 pty 表全句柄缺席→2；
+get/set 为 interp C stub 名（直呼
+unknown extern），宿主按 stub fd
+语义 packed/-EBADF/-ENOTTY。
+string_from 入 ext fmt 表：
+char_code 低字节 raw、code_point
+越界/代理→U+FFFD、from_bytes
+len<=0 空句柄 null+len>0→0。
+pty_winsize 13 + string_from 56
+检查双路 ok。缺口 196→190，普查
+1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT64.md。
+
+单元 65 完整度续：2 名小族四合并
+aes_gcm 2 + assert_eq 2 +
+ecdsa_signature 2 + ed25519_public
+2 清。aes_gcm 入 pure（node
+AES-128/256-GCM，tag 尾随，检查
+序镜像 interp，tag 不符→4）；
+assert_eq 入 core（不等镜像
+Panic_exn 全形：stderr PANIC +
+退出 128+(code&0x7f)，_at 位置参
+忽略）；ecdsa_signature 入 pure
+（DER↔raw，镜像 ecdsa_der_int
+严格形）；ed25519_public 入 pure
+（seed→pk node PKCS8/SPKI 派生，
+from_spki 镜像 der reader）。
+aes_gcm 112 + assert_eq 7+失败形 +
+ecdsa_signature 500 +
+ed25519_public 209 检查双路 ok。
+缺口 190→182，普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT65.md。
+
+单元 66 完整度续：crypto 四合
+hmac_sha1 2 + hmac_sha256 2 +
+rsa_pkcs1 2 + x509_subject 2 清。
+hmac 入 pure（node createHmac，
+raw/hex，len<=0 读空，hex 先存
+out_len 后 cap→9）；rsa_pkcs1 入
+pure（hash_alg 0/1/2 DigestInfo，
+SPKI/PKCS#1 公钥、PKCS#8/PKCS#1
+私钥自动识别，k>512 或过小→1，
+slen!=k/s>=n→0 valid 0，BigInt
+modexp）；x509_subject 入 pure
+（subject 全 TLV、CN 值内容，
+无 CN→3，CN tag 限
+UTF8/Printable/IA5/Teletex）。
+hmac_sha1 221 + hmac_sha256 341 +
+rsa_pkcs1 328 + x509_subject 185
+检查双路 ok。缺口 182→174，
+普查 1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT66.md。
+
+单元 67 完整度续：keyring 四合
+available 2 + set 2 + get 2 +
+remove 2 清（每族含 interp C
+stub *_c 名，宿主 SA 形投影，
+同 unit64a 先例）。后端骑
+bridge worker 常驻 python3
+ctypes helper dlopen libsecret-1
+（SA_KEYRING_LIB 覆盖、schema
+org.sa.std.Keyring 同 interp；
+python3 缺失时缺库语义
+available=0/8）。检查序镜像
+interp：set key/secret null 或
+key_len 0→1 探库前、缺库→8、
+null collection 非零长→5、
+col_len 0 为 default、负长读
+空；get out_len 先清零、状态
+透传 3/6/8、out_len 存后
+cap→9（无符号）、out null→1；
+remove key null/len 0→1、状态
+透传 0/3/6/8。available 2 +
+set 14 + get 34 + remove 11
+检查假 libsecret/缺库双环境
+双路 ok。缺口 174→166，普查
+1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT67.md。
+
+单元 68 完整度续：env_current
+四合 current_dir/current_exe 2
++ fmt_f64_into/shortest_into 2
++ create_dir/create_dir_mode 2
++ make_dir/make_dir_mode 2 清。
+current_dir/exe 失败回空句柄
+（exe 指宿主映像，形同值异）；
+fmt 精确 half-even 镜像 Printf
+"%.*f"（abs prec、-nan）与
+f64_shortest_text，句柄形同切
+（原 toFixed/String 分叉已修）；
+create 单级 mkdir 已存→6、
+缺父→3；make mkdir_p 逐级
+EEXIST 吞、文件前缀下一级
+ENOTDIR→6、空路径回 0。
+env_current 10 + fmt_f64 133 +
+fs_create 21 + fs_make 23 检查
+双路 ok。缺口 166→158，普查
+1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT68.md。
+
+单元 69 完整度续：fs_read 四合
+read_file_base64/view 2 +
+set_permissions/times_ms 2 +
+idmap_set/set_u64 2 +
+idmap_get/get_u64 2 清，另
+idmap 同族 new/free/has/len/
+remove/clear 6 名一并清（全族
+此前无注册）。fs_read 上限
+maxb 截断读（截断成功、
+maxb<0 open 后回 6）；fs_set
+chmod/utimes 跟随 symlink，
+times 双 0 设当前时间（interp
+NULL 语义）、负时间 Date 形；
+idmap handle 0→1/缺席→3、
+get 截断→9 存全长、get_u64
+非 8 字节→1。fs_read 80 +
+fs_set 47 + idmap_set 24 +
+idmap_get 80 检查双路 ok。
+缺口 158→144，普查
+1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT69.md。
+
+单元 70 完整度续：str_trim 四合
+ascii_start_index/end_len 2 +
+last_index_of/last_byte 2 +
+pad_start/pad_end 2 +
+to_lower/to_upper_ascii 2 清。
+str_trim/string_last 入 pure，
+string_pad/string_to 回 fmt
+句柄入 ext（string_from 先例）。
+ws 恰 space+\t\n\r\v\f，
+end_len 为去尾后长度；
+last 空针回 min(from,len)
+（负 from 回自身），last_byte
+from 为 end-exclusive 界；
+pad target<=len/plen==0/plen<0
+回 s，fill 平铺截断；
+to 仅 ASCII 折叠。str_trim 238 +
+string_last 498 + string_pad 358 +
+string_to 242 检查双路 ok。
+缺口 144→136，普查
+1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT70.md。
+
+单元 71 完整度续：io 四合
+write/write_all 2 +
+writev_all/pairs 2 +
+mem_copy/nonoverlapping 2 +
+thread_local supported/slot 2 清。
+四族全入 core（io_read 旁）。
+io_write h 1/2 stdout、3 stderr，
+h 外回 2 out 不动，数据先读；
+writev_all 段表 stride>=16、
+h=1 读后丢弃，pairs 钳位切片
+故障回 6 已写保留；mem_copy
+快照拷贝重叠 memmove 形、
+dst null 静默丢弃；thread_local
+supported null 回 -22 存 u32 1、
+slot 每 key 8 字节零 cell 持久。
+io_write 25 + io_writev 22 +
+mem_copy 18 + thread_local 20
+检查双路 ok。缺口 136→128，
+普查 1942/1942，test_wasm 76/76。
+详见 RESULT-WASM-UNIT71.md。
+
+
+单元 72 完整度续：pty 四合
+pty_ioctl int/ptr_int 2 +
+term_raw enter/leave 2 +
+term_winsize 1 + pty_close 1
+（1 名族自选）清。全入 ext。
+ioctl 为 interp C stub 名
+（直呼 unknown extern），
+宿主 fd 投影：坏 fd -9、
+std tty 0、非 tty -25；
+term_raw out 先验先置零、
+std 句柄非 tty 回 8、缺席
+回 2、tty 注册 session；
+term_winsize out 先验先置零、
+tty 时 LINES/COLUMNS 环境
+rows/cols u16、非 tty 回 8；
+pty_close 无 pty 表全回 2。
+pty_ioctl 8 wasm +
+term_raw 17 + term_winsize 12
++ pty_close 6 检查双路 ok
+（ioctl interp 路 unknown
+extern）。缺口 128→122，
+普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT72.md。

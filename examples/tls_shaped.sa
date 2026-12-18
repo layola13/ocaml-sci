@@ -1,0 +1,152 @@
+// tls shaped family vs examples/tls_echo_server.mjs:18443
+// (unit 42c): chrome preset insecure echo, negotiated/peer
+// json, session_blob -1, ja3/ja3_string/ja4 lengths, profile
+// validation codes, start_tls.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_tls_shaped_supported(&out: ptr) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_connect(&host: ptr, len: u64, port: u32, &profile: ptr, plen: u64, &out: ptr) -> i32
+@extern sa_std_tls_shaped_start_tls(fd: i32, &host: ptr, len: u64, &profile: ptr, plen: u64, &out: ptr) -> i32
+@extern sa_std_tls_shaped_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_tls_shaped_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_tls_shaped_close(h: u64) -> i32
+@extern sa_std_tls_shaped_negotiated_json(h: u64, &out: ptr) -> i32
+@extern sa_std_tls_shaped_peer_cert_chain_json(h: u64, &out: ptr) -> i32
+@extern sa_std_tls_shaped_session_blob(h: u64, &out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3_string(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja4(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_net_tcp_connect(&host: ptr, len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, &out: ptr) -> i32
+@const HOST = utf8:"localhost"
+@const LOOP = utf8:"127.0.0.1"
+@const PING = utf8:"ping"
+@const CHROME = utf8:"{\"preset\":\"chrome\",\"insecure_skip_verify\":true}"
+@const BADKEY = utf8:"{\"nope\":1}"
+@const GREASE = utf8:"{\"grease\":true}"
+@const SESSION = utf8:"{\"session\":\"AAEC\",\"insecure_skip_verify\":true}"
+@const BADPRESET = utf8:"{\"preset\":\"netscape\"}"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    buf = alloc 256
+    neg22 = sub 0, 22
+    neg1 = sub 0, 1
+    r = call @sa_std_tls_shaped_supported(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_connect(&HOST, 9, 18443, &BADKEY, 10, &slot)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_connect(&HOST, 9, 18443, &GREASE, 15, &slot)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_connect(&HOST, 9, 18443, &SESSION, 46, &slot)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_connect(&HOST, 9, 18443, &BADPRESET, 21, &slot)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_connect(&HOST, 9, 18443, &CHROME, 47, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    r = call @sa_std_tls_shaped_write(h, &PING, 4, &slot)
+    r = call @sa_std_tls_shaped_read(h, &buf, 64, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_negotiated_json(h, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    bh = load slot+0 as u64
+    bl = call @sa_std_tls_shaped_buffer_len(bh)
+    c = sgt bl, 40
+    cnt = add cnt, c
+    bp = call @sa_std_tls_shaped_buffer_data(bh)
+    b0 = load bp+0 as u8
+    c = call @chk(b0, 123)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_buffer_free(bh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_peer_cert_chain_json(h, &slot)
+    bh = load slot+0 as u64
+    bl = call @sa_std_tls_shaped_buffer_len(bh)
+    c = sgt bl, 200
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_buffer_free(bh)
+    r = call @sa_std_tls_shaped_session_blob(h, &slot)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_hello_ja3(h, &buf, 256, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_hello_ja3_string(h, &buf, 256, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 48)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 55)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_hello_ja4(h, &buf, 256, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 36)
+    cnt = add cnt, c
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 116)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_hello_ja3(h, &buf, 4, &slot)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_net_tcp_connect(&LOOP, 9, 18443, &slot)
+    sh = load slot+0 as u64
+    r = call @sa_std_fd_into_raw(sh, &slot)
+    rawfd = load slot+0 as i32
+    r = call @sa_std_tls_shaped_start_tls(rawfd, &HOST, 9, &CHROME, 47, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    r = call @sa_std_tls_shaped_write(h, &PING, 4, &slot)
+    r = call @sa_std_tls_shaped_read(h, &buf, 64, &slot)
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    r = call @sa_std_tls_shaped_close(h)
+    done = eq cnt, 26
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

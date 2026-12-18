@@ -1,0 +1,315 @@
+// mysql query/result family vs mysql_fake_server.mjs (unit 51b):
+// text resultset, OK affected/insert, ERR, empty, multi-result
+// drain, local-infile unsupported.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_mysql_connect(&host: ptr, hlen: u64, port: u32, &user: ptr, ulen: u64, &pass: ptr, plen: u64, &db: ptr, dlen: u64, &out: ptr) -> i32
+@extern sa_mysql_close(h: u64) -> i32
+@extern sa_mysql_ping(h: u64) -> i32
+@extern sa_mysql_errno(h: u64) -> i32
+@extern sa_mysql_query(h: u64, &sql: ptr, slen: u64, &out: ptr) -> i32
+@extern sa_mysql_result_free(h: u64) -> i32
+@extern sa_mysql_result_has_result_set(h: u64) -> i32
+@extern sa_mysql_result_column_count(h: u64) -> u64
+@extern sa_mysql_result_column_name(h: u64, idx: u64, &out: ptr, &out_len: ptr) -> i32
+@extern sa_mysql_result_column_type(h: u64, idx: u64) -> u32
+@extern sa_mysql_result_row_count(h: u64) -> u64
+@extern sa_mysql_result_next(h: u64, &out: ptr) -> i32
+@extern sa_mysql_result_value(h: u64, row: u64, col: u64, &out: ptr, &out_len: ptr, &is_null: ptr) -> i32
+@extern sa_mysql_affected_rows(h: u64) -> u64
+@extern sa_mysql_last_insert_id(h: u64) -> u64
+@extern sa_mysql_result_warnings(h: u64) -> u32
+@extern sa_std_process_spawn(&argv: ptr, alen: u64, &out: ptr) -> u64
+@extern sa_std_process_wait(h: u64, &out: ptr) -> u64
+@extern sa_std_process_close(h: u64) -> u64
+@extern sa_time_sleep_ms(ms: i64) -> i64
+@const LOOP = utf8:"127.0.0.1"
+@const ALICE = utf8:"alice"
+@const SECRET = utf8:"secret"
+@const APP = utf8:"app"
+@const NODE = utf8:"/usr/bin/node"
+@const SERVER = utf8:"examples/mysql_fake_server.mjs"
+@const NATIVE = utf8:"native"
+@const P18458 = utf8:"18458"
+@const QSELECT = utf8:"SELECT id, name, score FROM t"
+@const QINSERT = utf8:"INSERT INTO t VALUES (1)"
+@const QBAD = utf8:"BAD SYNTAX"
+@const QEMPTY = utf8:"EMPTY SET"
+@const QMULTI = utf8:"MULTI RESULT"
+@const QLOCAL = utf8:"LOCAL INFILE"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    argv = alloc 64
+    nullp = 0 as ptr
+    neg1 = sub 0, 1
+    neg22 = sub 0, 22
+    neg101 = sub 0, 101
+    neg102 = sub 0, 102
+    store argv+0, &NODE as u64
+    store argv+8, 13 as u64
+    store argv+16, &SERVER as u64
+    store argv+24, 30 as u64
+    store argv+32, &P18458 as u64
+    store argv+40, 5 as u64
+    store argv+48, &NATIVE as u64
+    store argv+56, 6 as u64
+    r = call @sa_std_process_spawn(&argv, 4, &slot)
+    proc = load slot+0 as u64
+    r = call @sa_time_sleep_ms(400)
+    r = call @sa_mysql_connect(&LOOP, 9, 18458, &ALICE, 5, &SECRET, 6, &APP, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    conn = load slot+0 as u64
+    r = call @sa_mysql_query(conn, &QSELECT, 0, &slot)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_mysql_query(999999, &QSELECT, 29, &slot)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_mysql_query(conn, &QSELECT, 29, &nullp)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_mysql_query(conn, &QSELECT, 29, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    res = load slot+0 as u64
+    r = call @sa_mysql_result_has_result_set(res)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_column_count(res)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_row_count(res)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_warnings(res)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_mysql_affected_rows(res)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_column_name(res, 1, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot2+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    vp = load slot+0 as u64
+    b0 = load vp+0 as u8
+    c = call @chk(b0, 110)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_column_name(res, 3, &slot, &slot2)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_column_type(res, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_column_type(res, 1)
+    c = call @chk(r, 253)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_column_type(res, 2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_column_type(res, 3)
+    c = call @chk(r, 4294967295)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_next(res, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_value(res, 0, 0, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot2+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    v = load slot3+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    vp = load slot+0 as u64
+    b0 = load vp+0 as u8
+    c = call @chk(b0, 49)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_value(res, 0, 1, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot2+0 as u64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_next(res, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_value(res, 1, 1, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot2+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    v = load slot3+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_value(res, 2, 0, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot2+0 as u64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_value(res, 2, 2, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot2+0 as u64
+    c = call @chk(v, 19)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_value(res, 3, 0, &slot, &slot2, &slot3)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_value(res, 0, 3, &slot, &slot2, &slot3)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_value(res, 0, 0, &nullp, &slot2, &slot3)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_next(res, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_next(res, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_free(res)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_free(res)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_has_result_set(999999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_column_count(999999)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_column_type(999999, 0)
+    c = call @chk(r, 4294967295)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_next(999999, &slot)
+    c = call @chk(r, neg22)
+    cnt = add cnt, c
+    r = call @sa_mysql_query(conn, &QINSERT, 24, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    res = load slot+0 as u64
+    r = call @sa_mysql_result_has_result_set(res)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_affected_rows(res)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_mysql_last_insert_id(res)
+    c = call @chk(r, 99)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_warnings(res)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_next(res, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_free(res)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_mysql_query(conn, &QBAD, 10, &slot)
+    c = call @chk(r, neg101)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_errno(conn)
+    c = call @chk(r, 1064)
+    cnt = add cnt, c
+    r = call @sa_mysql_ping(conn)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_errno(conn)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_query(conn, &QEMPTY, 9, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    res = load slot+0 as u64
+    r = call @sa_mysql_result_has_result_set(res)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_row_count(res)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_next(res, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_free(res)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_query(conn, &QMULTI, 12, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    res = load slot+0 as u64
+    r = call @sa_mysql_result_row_count(res)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_value(res, 0, 0, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot2+0 as u64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    r = call @sa_mysql_affected_rows(res)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_result_free(res)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_ping(conn)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_mysql_query(conn, &QLOCAL, 12, &slot)
+    c = call @chk(r, neg1)
+    cnt = add cnt, c
+    r = call @sa_mysql_ping(conn)
+    c = call @chk(r, neg102)
+    cnt = add cnt, c
+    r = call @sa_mysql_close(conn)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_process_wait(proc, &slot)
+    v = load slot+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_std_process_close(proc)
+    c = call @chk(cnt, 74)
+    br c -> L_OK, L_ERR
+L_OK:
+    !c
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !c
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

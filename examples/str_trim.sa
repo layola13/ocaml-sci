@@ -1,0 +1,1467 @@
+// str_trim family (unit 70a): ascii_start_index/end_len;
+// ws = space \t \n \r \v \f only; len<=0 empty -> 0;
+// null ptr len>0 -> 0 both (interp catch-all).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_str_trim_ascii_start_index(p: ptr, len: u64) -> i64
+@extern sa_str_trim_ascii_end_len(p: ptr, len: u64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@case0(buf: ptr, nullp: ptr, neg1: i64, neg5: i64) -> i64:
+L_ENTRY:
+    cnt = 0 as i64
+    store buf+0, 0 as u8
+    v1 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c1 = call @chk(v1, 0)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    v2 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c3 = call @chk(v3, 0)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c4 = call @chk(v4, 0)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    store buf+0, 120 as u8
+    v5 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c6 = call @chk(v6, 0)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c7 = call @chk(v7, 0)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    v8 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c8 = call @chk(v8, 1)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    v9 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c9 = call @chk(v9, 0)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c10 = call @chk(v10, 0)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    store buf+0, 32 as u8
+    store buf+1, 120 as u8
+    v11 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c11 = call @chk(v11, 0)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c12 = call @chk(v12, 0)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c13 = call @chk(v13, 1)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c14 = call @chk(v14, 0)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c15 = call @chk(v15, 1)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c16 = call @chk(v16, 2)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c17 = call @chk(v17, 0)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c18 = call @chk(v18, 0)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    store buf+0, 120 as u8
+    store buf+1, 32 as u8
+    v19 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c19 = call @chk(v19, 0)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c20 = call @chk(v20, 0)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c21 = call @chk(v21, 0)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c22 = call @chk(v22, 1)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c24 = call @chk(v24, 1)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    v25 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c25 = call @chk(v25, 0)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c26 = call @chk(v26, 0)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    store buf+0, 32 as u8
+    store buf+1, 32 as u8
+    store buf+2, 104 as u8
+    store buf+3, 101 as u8
+    store buf+4, 108 as u8
+    store buf+5, 108 as u8
+    store buf+6, 111 as u8
+    store buf+7, 32 as u8
+    store buf+8, 32 as u8
+    v27 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c27 = call @chk(v27, 0)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c28 = call @chk(v28, 0)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    v29 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c29 = call @chk(v29, 1)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    v30 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c30 = call @chk(v30, 0)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c31 = call @chk(v31, 2)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c32 = call @chk(v32, 0)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    v33 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c33 = call @chk(v33, 2)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c34 = call @chk(v34, 3)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = call @sa_str_trim_ascii_start_index(buf, 4)
+    c35 = call @chk(v35, 2)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    v36 = call @sa_str_trim_ascii_end_len(buf, 4)
+    c36 = call @chk(v36, 4)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = call @sa_str_trim_ascii_start_index(buf, 9)
+    c37 = call @chk(v37, 2)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    v38 = call @sa_str_trim_ascii_end_len(buf, 9)
+    c38 = call @chk(v38, 7)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    v39 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c39 = call @chk(v39, 0)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    store buf+0, 9 as u8
+    store buf+1, 10 as u8
+    store buf+2, 13 as u8
+    store buf+3, 11 as u8
+    store buf+4, 12 as u8
+    store buf+5, 32 as u8
+    store buf+6, 120 as u8
+    store buf+7, 32 as u8
+    store buf+8, 12 as u8
+    store buf+9, 11 as u8
+    store buf+10, 13 as u8
+    store buf+11, 10 as u8
+    store buf+12, 9 as u8
+    v41 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c41 = call @chk(v41, 0)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c42 = call @chk(v42, 0)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    v43 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c43 = call @chk(v43, 1)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c44 = call @chk(v44, 0)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    v45 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c45 = call @chk(v45, 2)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c46 = call @chk(v46, 0)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    v47 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c47 = call @chk(v47, 3)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c48 = call @chk(v48, 0)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = call @sa_str_trim_ascii_start_index(buf, 6)
+    c49 = call @chk(v49, 6)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = call @sa_str_trim_ascii_end_len(buf, 6)
+    c50 = call @chk(v50, 0)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = call @sa_str_trim_ascii_start_index(buf, 13)
+    c51 = call @chk(v51, 6)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = call @sa_str_trim_ascii_end_len(buf, 13)
+    c52 = call @chk(v52, 7)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c53 = call @chk(v53, 0)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c54 = call @chk(v54, 0)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    store buf+0, 32 as u8
+    store buf+1, 32 as u8
+    store buf+2, 32 as u8
+    v55 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c55 = call @chk(v55, 0)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c56 = call @chk(v56, 0)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c57 = call @chk(v57, 1)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    v58 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c58 = call @chk(v58, 0)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    v59 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c59 = call @chk(v59, 2)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    v61 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c61 = call @chk(v61, 3)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    v62 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c62 = call @chk(v62, 0)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c63 = call @chk(v63, 0)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    v64 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c64 = call @chk(v64, 0)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    store buf+0, 9 as u8
+    store buf+1, 9 as u8
+    store buf+2, 9 as u8
+    v65 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c65 = call @chk(v65, 0)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c66 = call @chk(v66, 0)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c67 = call @chk(v67, 1)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    v68 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c68 = call @chk(v68, 0)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c69 = call @chk(v69, 2)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    v70 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c70 = call @chk(v70, 0)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c71 = call @chk(v71, 3)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c72 = call @chk(v72, 0)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    v73 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c73 = call @chk(v73, 0)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    v74 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c74 = call @chk(v74, 0)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    store buf+0, 97 as u8
+    store buf+1, 32 as u8
+    store buf+2, 98 as u8
+    store buf+3, 32 as u8
+    store buf+4, 99 as u8
+    v75 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c75 = call @chk(v75, 0)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    v76 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c76 = call @chk(v76, 0)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    v77 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c77 = call @chk(v77, 0)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    v78 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c78 = call @chk(v78, 1)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c79 = call @chk(v79, 0)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    v80 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c80 = call @chk(v80, 1)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c81 = call @chk(v81, 0)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    v82 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c82 = call @chk(v82, 3)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    v83 = call @sa_str_trim_ascii_start_index(buf, 5)
+    c83 = call @chk(v83, 0)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    v84 = call @sa_str_trim_ascii_end_len(buf, 5)
+    c84 = call @chk(v84, 5)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    v85 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c85 = call @chk(v85, 0)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    v86 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c86 = call @chk(v86, 0)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    store buf+0, 32 as u8
+    store buf+1, 120 as u8
+    store buf+2, 32 as u8
+    store buf+3, 121 as u8
+    store buf+4, 32 as u8
+    v87 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c87 = call @chk(v87, 0)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c88 = call @chk(v88, 0)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    v89 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c89 = call @chk(v89, 1)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    v90 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c90 = call @chk(v90, 0)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c91 = call @chk(v91, 1)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    v92 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c92 = call @chk(v92, 2)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c93 = call @chk(v93, 1)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    v94 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c94 = call @chk(v94, 2)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    v95 = call @sa_str_trim_ascii_start_index(buf, 5)
+    c95 = call @chk(v95, 1)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    v96 = call @sa_str_trim_ascii_end_len(buf, 5)
+    c96 = call @chk(v96, 4)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    v97 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c97 = call @chk(v97, 0)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    v98 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c98 = call @chk(v98, 0)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    store buf+0, 0 as u8
+    store buf+1, 32 as u8
+    store buf+2, 120 as u8
+    store buf+3, 32 as u8
+    store buf+4, 0 as u8
+    v99 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c99 = call @chk(v99, 0)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    v100 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c100 = call @chk(v100, 0)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    v101 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c101 = call @chk(v101, 0)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    v102 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c102 = call @chk(v102, 1)
+    cnt = add cnt, c102
+    !c102
+    !v102
+    v103 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c103 = call @chk(v103, 0)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c104 = call @chk(v104, 1)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    v105 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c105 = call @chk(v105, 0)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    v106 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c106 = call @chk(v106, 3)
+    cnt = add cnt, c106
+    !c106
+    !v106
+    v107 = call @sa_str_trim_ascii_start_index(buf, 5)
+    c107 = call @chk(v107, 0)
+    cnt = add cnt, c107
+    !c107
+    !v107
+    v108 = call @sa_str_trim_ascii_end_len(buf, 5)
+    c108 = call @chk(v108, 5)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    v109 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c109 = call @chk(v109, 0)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    v110 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c110 = call @chk(v110, 0)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    store buf+0, 160 as u8
+    store buf+1, 120 as u8
+    store buf+2, 160 as u8
+    v111 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c111 = call @chk(v111, 0)
+    cnt = add cnt, c111
+    !c111
+    !v111
+    v112 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c112 = call @chk(v112, 0)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    v113 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c113 = call @chk(v113, 0)
+    cnt = add cnt, c113
+    !c113
+    !v113
+    v114 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c114 = call @chk(v114, 1)
+    cnt = add cnt, c114
+    !c114
+    !v114
+    v115 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c115 = call @chk(v115, 0)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    v116 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c116 = call @chk(v116, 2)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    v117 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c117 = call @chk(v117, 0)
+    cnt = add cnt, c117
+    !c117
+    !v117
+    v118 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c118 = call @chk(v118, 3)
+    cnt = add cnt, c118
+    !c118
+    !v118
+    v119 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c119 = call @chk(v119, 0)
+    cnt = add cnt, c119
+    !c119
+    !v119
+    v120 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c120 = call @chk(v120, 0)
+    cnt = add cnt, c120
+    !c120
+    !v120
+    store buf+0, 133 as u8
+    store buf+1, 32 as u8
+    store buf+2, 120 as u8
+    store buf+3, 32 as u8
+    store buf+4, 133 as u8
+    v121 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c121 = call @chk(v121, 0)
+    cnt = add cnt, c121
+    !c121
+    !v121
+    v122 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c122 = call @chk(v122, 0)
+    cnt = add cnt, c122
+    !c122
+    !v122
+    v123 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c123 = call @chk(v123, 0)
+    cnt = add cnt, c123
+    !c123
+    !v123
+    v124 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c124 = call @chk(v124, 1)
+    cnt = add cnt, c124
+    !c124
+    !v124
+    v125 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c125 = call @chk(v125, 0)
+    cnt = add cnt, c125
+    !c125
+    !v125
+    v126 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c126 = call @chk(v126, 1)
+    cnt = add cnt, c126
+    !c126
+    !v126
+    v127 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c127 = call @chk(v127, 0)
+    cnt = add cnt, c127
+    !c127
+    !v127
+    v128 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c128 = call @chk(v128, 3)
+    cnt = add cnt, c128
+    !c128
+    !v128
+    v129 = call @sa_str_trim_ascii_start_index(buf, 5)
+    c129 = call @chk(v129, 0)
+    cnt = add cnt, c129
+    !c129
+    !v129
+    v130 = call @sa_str_trim_ascii_end_len(buf, 5)
+    c130 = call @chk(v130, 5)
+    cnt = add cnt, c130
+    !c130
+    !v130
+    v131 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c131 = call @chk(v131, 0)
+    cnt = add cnt, c131
+    !c131
+    !v131
+    v132 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c132 = call @chk(v132, 0)
+    cnt = add cnt, c132
+    !c132
+    !v132
+    store buf+0, 8 as u8
+    store buf+1, 120 as u8
+    store buf+2, 8 as u8
+    v133 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c133 = call @chk(v133, 0)
+    cnt = add cnt, c133
+    !c133
+    !v133
+    v134 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c134 = call @chk(v134, 0)
+    cnt = add cnt, c134
+    !c134
+    !v134
+    v135 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c135 = call @chk(v135, 0)
+    cnt = add cnt, c135
+    !c135
+    !v135
+    v136 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c136 = call @chk(v136, 1)
+    cnt = add cnt, c136
+    !c136
+    !v136
+    v137 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c137 = call @chk(v137, 0)
+    cnt = add cnt, c137
+    !c137
+    !v137
+    v138 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c138 = call @chk(v138, 2)
+    cnt = add cnt, c138
+    !c138
+    !v138
+    v139 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c139 = call @chk(v139, 0)
+    cnt = add cnt, c139
+    !c139
+    !v139
+    v140 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c140 = call @chk(v140, 3)
+    cnt = add cnt, c140
+    !c140
+    !v140
+    v141 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c141 = call @chk(v141, 0)
+    cnt = add cnt, c141
+    !c141
+    !v141
+    v142 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c142 = call @chk(v142, 0)
+    cnt = add cnt, c142
+    !c142
+    !v142
+    store buf+0, 14 as u8
+    store buf+1, 120 as u8
+    store buf+2, 14 as u8
+    v143 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c143 = call @chk(v143, 0)
+    cnt = add cnt, c143
+    !c143
+    !v143
+    v144 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c144 = call @chk(v144, 0)
+    cnt = add cnt, c144
+    !c144
+    !v144
+    v145 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c145 = call @chk(v145, 0)
+    cnt = add cnt, c145
+    !c145
+    !v145
+    v146 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c146 = call @chk(v146, 1)
+    cnt = add cnt, c146
+    !c146
+    !v146
+    v147 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c147 = call @chk(v147, 0)
+    cnt = add cnt, c147
+    !c147
+    !v147
+    v148 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c148 = call @chk(v148, 2)
+    cnt = add cnt, c148
+    !c148
+    !v148
+    v149 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c149 = call @chk(v149, 0)
+    cnt = add cnt, c149
+    !c149
+    !v149
+    v150 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c150 = call @chk(v150, 3)
+    cnt = add cnt, c150
+    !c150
+    !v150
+    v151 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c151 = call @chk(v151, 0)
+    cnt = add cnt, c151
+    !c151
+    !v151
+    v152 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c152 = call @chk(v152, 0)
+    cnt = add cnt, c152
+    !c152
+    !v152
+    store buf+0, 104 as u8
+    store buf+1, 101 as u8
+    store buf+2, 108 as u8
+    store buf+3, 108 as u8
+    store buf+4, 111 as u8
+    store buf+5, 32 as u8
+    store buf+6, 119 as u8
+    store buf+7, 111 as u8
+    store buf+8, 114 as u8
+    store buf+9, 108 as u8
+    store buf+10, 100 as u8
+    v153 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c153 = call @chk(v153, 0)
+    cnt = add cnt, c153
+    !c153
+    !v153
+    v154 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c154 = call @chk(v154, 0)
+    cnt = add cnt, c154
+    !c154
+    !v154
+    v155 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c155 = call @chk(v155, 0)
+    cnt = add cnt, c155
+    !c155
+    !v155
+    v156 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c156 = call @chk(v156, 1)
+    cnt = add cnt, c156
+    !c156
+    !v156
+    v157 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c157 = call @chk(v157, 0)
+    cnt = add cnt, c157
+    !c157
+    !v157
+    v158 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c158 = call @chk(v158, 2)
+    cnt = add cnt, c158
+    !c158
+    !v158
+    v159 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c159 = call @chk(v159, 0)
+    cnt = add cnt, c159
+    !c159
+    !v159
+    v160 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c160 = call @chk(v160, 3)
+    cnt = add cnt, c160
+    !c160
+    !v160
+    v161 = call @sa_str_trim_ascii_start_index(buf, 5)
+    c161 = call @chk(v161, 0)
+    cnt = add cnt, c161
+    !c161
+    !v161
+    v162 = call @sa_str_trim_ascii_end_len(buf, 5)
+    c162 = call @chk(v162, 5)
+    cnt = add cnt, c162
+    !c162
+    !v162
+    v163 = call @sa_str_trim_ascii_start_index(buf, 11)
+    c163 = call @chk(v163, 0)
+    cnt = add cnt, c163
+    !c163
+    !v163
+    v164 = call @sa_str_trim_ascii_end_len(buf, 11)
+    c164 = call @chk(v164, 11)
+    cnt = add cnt, c164
+    !c164
+    !v164
+    v165 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c165 = call @chk(v165, 0)
+    cnt = add cnt, c165
+    !c165
+    !v165
+    v166 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c166 = call @chk(v166, 0)
+    cnt = add cnt, c166
+    !c166
+    !v166
+    store buf+0, 32 as u8
+    store buf+1, 32 as u8
+    store buf+2, 32 as u8
+    store buf+3, 32 as u8
+    store buf+4, 32 as u8
+    store buf+5, 32 as u8
+    store buf+6, 32 as u8
+    store buf+7, 32 as u8
+    store buf+8, 32 as u8
+    store buf+9, 32 as u8
+    store buf+10, 32 as u8
+    store buf+11, 32 as u8
+    store buf+12, 32 as u8
+    store buf+13, 32 as u8
+    store buf+14, 32 as u8
+    store buf+15, 32 as u8
+    store buf+16, 32 as u8
+    store buf+17, 32 as u8
+    store buf+18, 32 as u8
+    store buf+19, 32 as u8
+    store buf+20, 122 as u8
+    store buf+21, 9 as u8
+    store buf+22, 9 as u8
+    store buf+23, 9 as u8
+    store buf+24, 9 as u8
+    store buf+25, 9 as u8
+    store buf+26, 9 as u8
+    store buf+27, 9 as u8
+    store buf+28, 9 as u8
+    store buf+29, 9 as u8
+    store buf+30, 9 as u8
+    store buf+31, 9 as u8
+    store buf+32, 9 as u8
+    store buf+33, 9 as u8
+    v167 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c167 = call @chk(v167, 0)
+    cnt = add cnt, c167
+    !c167
+    !v167
+    v168 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c168 = call @chk(v168, 0)
+    cnt = add cnt, c168
+    !c168
+    !v168
+    v169 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c169 = call @chk(v169, 1)
+    cnt = add cnt, c169
+    !c169
+    !v169
+    v170 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c170 = call @chk(v170, 0)
+    cnt = add cnt, c170
+    !c170
+    !v170
+    v171 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c171 = call @chk(v171, 2)
+    cnt = add cnt, c171
+    !c171
+    !v171
+    v172 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c172 = call @chk(v172, 0)
+    cnt = add cnt, c172
+    !c172
+    !v172
+    v173 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c173 = call @chk(v173, 3)
+    cnt = add cnt, c173
+    !c173
+    !v173
+    v174 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c174 = call @chk(v174, 0)
+    cnt = add cnt, c174
+    !c174
+    !v174
+    v175 = call @sa_str_trim_ascii_start_index(buf, 17)
+    c175 = call @chk(v175, 17)
+    cnt = add cnt, c175
+    !c175
+    !v175
+    v176 = call @sa_str_trim_ascii_end_len(buf, 17)
+    c176 = call @chk(v176, 0)
+    cnt = add cnt, c176
+    !c176
+    !v176
+    v177 = call @sa_str_trim_ascii_start_index(buf, 34)
+    c177 = call @chk(v177, 20)
+    cnt = add cnt, c177
+    !c177
+    !v177
+    v178 = call @sa_str_trim_ascii_end_len(buf, 34)
+    c178 = call @chk(v178, 21)
+    cnt = add cnt, c178
+    !c178
+    !v178
+    v179 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c179 = call @chk(v179, 0)
+    cnt = add cnt, c179
+    !c179
+    !v179
+    v180 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c180 = call @chk(v180, 0)
+    cnt = add cnt, c180
+    !c180
+    !v180
+    store buf+0, 0 as u8
+    store buf+1, 1 as u8
+    store buf+2, 2 as u8
+    store buf+3, 3 as u8
+    store buf+4, 4 as u8
+    store buf+5, 5 as u8
+    store buf+6, 6 as u8
+    store buf+7, 7 as u8
+    store buf+8, 8 as u8
+    store buf+9, 9 as u8
+    store buf+10, 10 as u8
+    store buf+11, 11 as u8
+    store buf+12, 12 as u8
+    store buf+13, 13 as u8
+    store buf+14, 14 as u8
+    store buf+15, 15 as u8
+    store buf+16, 16 as u8
+    store buf+17, 17 as u8
+    store buf+18, 18 as u8
+    store buf+19, 19 as u8
+    store buf+20, 20 as u8
+    store buf+21, 21 as u8
+    store buf+22, 22 as u8
+    store buf+23, 23 as u8
+    store buf+24, 24 as u8
+    store buf+25, 25 as u8
+    store buf+26, 26 as u8
+    store buf+27, 27 as u8
+    store buf+28, 28 as u8
+    store buf+29, 29 as u8
+    store buf+30, 30 as u8
+    store buf+31, 31 as u8
+    store buf+32, 81 as u8
+    store buf+33, 0 as u8
+    store buf+34, 1 as u8
+    store buf+35, 2 as u8
+    store buf+36, 3 as u8
+    store buf+37, 4 as u8
+    store buf+38, 5 as u8
+    store buf+39, 6 as u8
+    store buf+40, 7 as u8
+    store buf+41, 8 as u8
+    store buf+42, 9 as u8
+    store buf+43, 10 as u8
+    store buf+44, 11 as u8
+    store buf+45, 12 as u8
+    store buf+46, 13 as u8
+    store buf+47, 14 as u8
+    store buf+48, 15 as u8
+    store buf+49, 16 as u8
+    store buf+50, 17 as u8
+    store buf+51, 18 as u8
+    store buf+52, 19 as u8
+    store buf+53, 20 as u8
+    store buf+54, 21 as u8
+    store buf+55, 22 as u8
+    store buf+56, 23 as u8
+    store buf+57, 24 as u8
+    store buf+58, 25 as u8
+    store buf+59, 26 as u8
+    store buf+60, 27 as u8
+    store buf+61, 28 as u8
+    store buf+62, 29 as u8
+    store buf+63, 30 as u8
+    store buf+64, 31 as u8
+    v181 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c181 = call @chk(v181, 0)
+    cnt = add cnt, c181
+    !c181
+    !v181
+    v182 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c182 = call @chk(v182, 0)
+    cnt = add cnt, c182
+    !c182
+    !v182
+    v183 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c183 = call @chk(v183, 0)
+    cnt = add cnt, c183
+    !c183
+    !v183
+    v184 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c184 = call @chk(v184, 1)
+    cnt = add cnt, c184
+    !c184
+    !v184
+    v185 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c185 = call @chk(v185, 0)
+    cnt = add cnt, c185
+    !c185
+    !v185
+    v186 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c186 = call @chk(v186, 2)
+    cnt = add cnt, c186
+    !c186
+    !v186
+    v187 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c187 = call @chk(v187, 0)
+    cnt = add cnt, c187
+    !c187
+    !v187
+    v188 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c188 = call @chk(v188, 3)
+    cnt = add cnt, c188
+    !c188
+    !v188
+    v189 = call @sa_str_trim_ascii_start_index(buf, 32)
+    c189 = call @chk(v189, 0)
+    cnt = add cnt, c189
+    !c189
+    !v189
+    v190 = call @sa_str_trim_ascii_end_len(buf, 32)
+    c190 = call @chk(v190, 32)
+    cnt = add cnt, c190
+    !c190
+    !v190
+    v191 = call @sa_str_trim_ascii_start_index(buf, 65)
+    c191 = call @chk(v191, 0)
+    cnt = add cnt, c191
+    !c191
+    !v191
+    v192 = call @sa_str_trim_ascii_end_len(buf, 65)
+    c192 = call @chk(v192, 65)
+    cnt = add cnt, c192
+    !c192
+    !v192
+    v193 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c193 = call @chk(v193, 0)
+    cnt = add cnt, c193
+    !c193
+    !v193
+    v194 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c194 = call @chk(v194, 0)
+    cnt = add cnt, c194
+    !c194
+    !v194
+    store buf+0, 11 as u8
+    store buf+1, 12 as u8
+    v195 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c195 = call @chk(v195, 0)
+    cnt = add cnt, c195
+    !c195
+    !v195
+    v196 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c196 = call @chk(v196, 0)
+    cnt = add cnt, c196
+    !c196
+    !v196
+    v197 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c197 = call @chk(v197, 1)
+    cnt = add cnt, c197
+    !c197
+    !v197
+    v198 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c198 = call @chk(v198, 0)
+    cnt = add cnt, c198
+    !c198
+    !v198
+    v199 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c199 = call @chk(v199, 2)
+    cnt = add cnt, c199
+    !c199
+    !v199
+    v200 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c200 = call @chk(v200, 0)
+    cnt = add cnt, c200
+    !c200
+    !v200
+    v201 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c201 = call @chk(v201, 0)
+    cnt = add cnt, c201
+    !c201
+    !v201
+    v202 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c202 = call @chk(v202, 0)
+    cnt = add cnt, c202
+    !c202
+    !v202
+    store buf+0, 97 as u8
+    store buf+1, 32 as u8
+    store buf+2, 32 as u8
+    store buf+3, 32 as u8
+    store buf+4, 32 as u8
+    store buf+5, 32 as u8
+    store buf+6, 32 as u8
+    store buf+7, 32 as u8
+    store buf+8, 32 as u8
+    store buf+9, 32 as u8
+    store buf+10, 32 as u8
+    store buf+11, 32 as u8
+    store buf+12, 32 as u8
+    store buf+13, 32 as u8
+    store buf+14, 32 as u8
+    store buf+15, 32 as u8
+    store buf+16, 32 as u8
+    store buf+17, 32 as u8
+    store buf+18, 32 as u8
+    store buf+19, 32 as u8
+    store buf+20, 32 as u8
+    store buf+21, 32 as u8
+    store buf+22, 32 as u8
+    store buf+23, 32 as u8
+    store buf+24, 32 as u8
+    store buf+25, 32 as u8
+    store buf+26, 32 as u8
+    store buf+27, 32 as u8
+    store buf+28, 32 as u8
+    store buf+29, 32 as u8
+    store buf+30, 32 as u8
+    v203 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c203 = call @chk(v203, 0)
+    cnt = add cnt, c203
+    !c203
+    !v203
+    v204 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c204 = call @chk(v204, 0)
+    cnt = add cnt, c204
+    !c204
+    !v204
+    v205 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c205 = call @chk(v205, 0)
+    cnt = add cnt, c205
+    !c205
+    !v205
+    v206 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c206 = call @chk(v206, 1)
+    cnt = add cnt, c206
+    !c206
+    !v206
+    v207 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c207 = call @chk(v207, 0)
+    cnt = add cnt, c207
+    !c207
+    !v207
+    v208 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c208 = call @chk(v208, 1)
+    cnt = add cnt, c208
+    !c208
+    !v208
+    v209 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c209 = call @chk(v209, 0)
+    cnt = add cnt, c209
+    !c209
+    !v209
+    v210 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c210 = call @chk(v210, 1)
+    cnt = add cnt, c210
+    !c210
+    !v210
+    v211 = call @sa_str_trim_ascii_start_index(buf, 15)
+    c211 = call @chk(v211, 0)
+    cnt = add cnt, c211
+    !c211
+    !v211
+    v212 = call @sa_str_trim_ascii_end_len(buf, 15)
+    c212 = call @chk(v212, 1)
+    cnt = add cnt, c212
+    !c212
+    !v212
+    v213 = call @sa_str_trim_ascii_start_index(buf, 31)
+    c213 = call @chk(v213, 0)
+    cnt = add cnt, c213
+    !c213
+    !v213
+    v214 = call @sa_str_trim_ascii_end_len(buf, 31)
+    c214 = call @chk(v214, 1)
+    cnt = add cnt, c214
+    !c214
+    !v214
+    v215 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c215 = call @chk(v215, 0)
+    cnt = add cnt, c215
+    !c215
+    !v215
+    v216 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c216 = call @chk(v216, 0)
+    cnt = add cnt, c216
+    !c216
+    !v216
+    store buf+0, 32 as u8
+    store buf+1, 32 as u8
+    store buf+2, 32 as u8
+    store buf+3, 32 as u8
+    store buf+4, 32 as u8
+    store buf+5, 32 as u8
+    store buf+6, 32 as u8
+    store buf+7, 32 as u8
+    store buf+8, 32 as u8
+    store buf+9, 32 as u8
+    store buf+10, 32 as u8
+    store buf+11, 32 as u8
+    store buf+12, 32 as u8
+    store buf+13, 32 as u8
+    store buf+14, 32 as u8
+    store buf+15, 32 as u8
+    store buf+16, 32 as u8
+    store buf+17, 32 as u8
+    store buf+18, 32 as u8
+    store buf+19, 32 as u8
+    store buf+20, 32 as u8
+    store buf+21, 32 as u8
+    store buf+22, 32 as u8
+    store buf+23, 32 as u8
+    store buf+24, 32 as u8
+    store buf+25, 32 as u8
+    store buf+26, 32 as u8
+    store buf+27, 32 as u8
+    store buf+28, 32 as u8
+    store buf+29, 32 as u8
+    store buf+30, 97 as u8
+    v217 = call @sa_str_trim_ascii_start_index(buf, 0)
+    c217 = call @chk(v217, 0)
+    cnt = add cnt, c217
+    !c217
+    !v217
+    v218 = call @sa_str_trim_ascii_end_len(buf, 0)
+    c218 = call @chk(v218, 0)
+    cnt = add cnt, c218
+    !c218
+    !v218
+    v219 = call @sa_str_trim_ascii_start_index(buf, 1)
+    c219 = call @chk(v219, 1)
+    cnt = add cnt, c219
+    !c219
+    !v219
+    v220 = call @sa_str_trim_ascii_end_len(buf, 1)
+    c220 = call @chk(v220, 0)
+    cnt = add cnt, c220
+    !c220
+    !v220
+    v221 = call @sa_str_trim_ascii_start_index(buf, 2)
+    c221 = call @chk(v221, 2)
+    cnt = add cnt, c221
+    !c221
+    !v221
+    v222 = call @sa_str_trim_ascii_end_len(buf, 2)
+    c222 = call @chk(v222, 0)
+    cnt = add cnt, c222
+    !c222
+    !v222
+    v223 = call @sa_str_trim_ascii_start_index(buf, 3)
+    c223 = call @chk(v223, 3)
+    cnt = add cnt, c223
+    !c223
+    !v223
+    v224 = call @sa_str_trim_ascii_end_len(buf, 3)
+    c224 = call @chk(v224, 0)
+    cnt = add cnt, c224
+    !c224
+    !v224
+    v225 = call @sa_str_trim_ascii_start_index(buf, 15)
+    c225 = call @chk(v225, 15)
+    cnt = add cnt, c225
+    !c225
+    !v225
+    v226 = call @sa_str_trim_ascii_end_len(buf, 15)
+    c226 = call @chk(v226, 0)
+    cnt = add cnt, c226
+    !c226
+    !v226
+    v227 = call @sa_str_trim_ascii_start_index(buf, 31)
+    c227 = call @chk(v227, 30)
+    cnt = add cnt, c227
+    !c227
+    !v227
+    v228 = call @sa_str_trim_ascii_end_len(buf, 31)
+    c228 = call @chk(v228, 31)
+    cnt = add cnt, c228
+    !c228
+    !v228
+    v229 = call @sa_str_trim_ascii_start_index(buf, neg1)
+    c229 = call @chk(v229, 0)
+    cnt = add cnt, c229
+    !c229
+    !v229
+    v230 = call @sa_str_trim_ascii_end_len(buf, neg5)
+    c230 = call @chk(v230, 0)
+    cnt = add cnt, c230
+    !c230
+    !v230
+    v231 = call @sa_str_trim_ascii_start_index(nullp, 0)
+    c231 = call @chk(v231, 0)
+    cnt = add cnt, c231
+    !c231
+    !v231
+    v232 = call @sa_str_trim_ascii_end_len(nullp, 0)
+    c232 = call @chk(v232, 0)
+    cnt = add cnt, c232
+    !c232
+    !v232
+    v233 = call @sa_str_trim_ascii_start_index(nullp, neg1)
+    c233 = call @chk(v233, 0)
+    cnt = add cnt, c233
+    !c233
+    !v233
+    v234 = call @sa_str_trim_ascii_end_len(nullp, neg1)
+    c234 = call @chk(v234, 0)
+    cnt = add cnt, c234
+    !c234
+    !v234
+    v235 = call @sa_str_trim_ascii_start_index(nullp, 1)
+    c235 = call @chk(v235, 0)
+    cnt = add cnt, c235
+    !c235
+    !v235
+    v236 = call @sa_str_trim_ascii_end_len(nullp, 1)
+    c236 = call @chk(v236, 0)
+    cnt = add cnt, c236
+    !c236
+    !v236
+    v237 = call @sa_str_trim_ascii_start_index(nullp, 5)
+    c237 = call @chk(v237, 0)
+    cnt = add cnt, c237
+    !c237
+    !v237
+    v238 = call @sa_str_trim_ascii_end_len(nullp, 5)
+    c238 = call @chk(v238, 0)
+    cnt = add cnt, c238
+    !c238
+    !v238
+    return cnt
+@main() -> i32:
+L_ENTRY:
+    cnt = 0 as i64
+    buf = alloc 128
+    nullp = 0 as ptr
+    neg1 = sub 0, 1
+    neg5 = sub 0, 5
+    r0 = call @case0(buf, nullp, neg1, neg5)
+    cnt = add cnt, r0
+    !r0
+    done = eq cnt, 238
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

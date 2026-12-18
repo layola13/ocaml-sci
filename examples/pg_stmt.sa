@@ -1,0 +1,302 @@
+// pg prepare/bind/execute family vs pg_fake_server.mjs
+// (unit 54b): Parse/Describe/Sync, 1-based binds, Bind bytes
+// verified server-side, execute result/error, stmt_free
+// CloseComplete poisons conn (interp drain quirk).
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_pg_connect(&host: ptr, hlen: u64, port: u32, &user: ptr, ulen: u64, &pass: ptr, plen: u64, &db: ptr, dlen: u64, timeout_ms: i64, ssl_mode: i64, &out: ptr) -> i32
+@extern sa_pg_close(h: u64) -> i32
+@extern sa_pg_exec(h: u64, &sql: ptr, slen: u64) -> i32
+@extern sa_pg_last_sqlstate(h: u64, &out: ptr) -> i32
+@extern sa_pg_prepare(h: u64, &sql: ptr, slen: u64, &out: ptr) -> i32
+@extern sa_pg_stmt_param_count(h: u64, &out: ptr) -> i32
+@extern sa_pg_stmt_free(h: u64) -> i32
+@extern sa_pg_bind_null(h: u64, idx: i64) -> i32
+@extern sa_pg_bind_text(h: u64, idx: i64, &v: ptr, vlen: u64) -> i32
+@extern sa_pg_bind_i64(h: u64, idx: i64, v: i64) -> i32
+@extern sa_pg_bind_f64(h: u64, idx: i64, v: f64) -> i32
+@extern sa_pg_bind_bool(h: u64, idx: i64, v: u32) -> i32
+@extern sa_pg_execute(h: u64, stmt: u64) -> i32
+@extern sa_pg_result_rows(h: u64, &out: ptr) -> i32
+@extern sa_pg_cell_i64(h: u64, row: i64, col: i64, &out: ptr) -> i32
+@extern sa_pg_rows_affected(h: u64, &out: ptr) -> i32
+@extern sa_std_process_spawn(&argv: ptr, alen: u64, &out: ptr) -> u64
+@extern sa_std_process_wait(h: u64, &out: ptr) -> u64
+@extern sa_std_process_close(h: u64) -> u64
+@extern sa_time_sleep_ms(ms: i64) -> i64
+
+@const LOOP = utf8:"127.0.0.1"
+@const ALICE = utf8:"alice"
+@const SECRET = utf8:"secret"
+@const APP = utf8:"app"
+@const NODE = utf8:"/usr/bin/node"
+@const SERVER = utf8:"examples/pg_fake_server.mjs"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const CLEAR = utf8:"clear"
+@const PREP2 = utf8:"prep2"
+@const PREP4 = utf8:"prep4"
+@const PREP0 = utf8:"prep0"
+@const PREPERR = utf8:"preperr"
+@const BADPREP = utf8:"badprep"
+@const HELLO = utf8:"hello"
+@const XVAL = utf8:"x"
+@const SELECT1 = utf8:"select 1"
+@const P18473 = utf8:"18473"
+@const P18474 = utf8:"18474"
+
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@spawn(&port: ptr, plen: u64, &mode: ptr, mlen: u64) -> i64:
+L_ENTRY:
+    argv = alloc 64
+    slot = alloc 8
+    store argv+0, &NODE as u64
+    store argv+8, 13 as u64
+    store argv+16, &SERVER as u64
+    store argv+24, 27 as u64
+    store argv+32, &port as u64
+    store argv+40, plen as u64
+    store argv+48, &mode as u64
+    store argv+56, mlen as u64
+    r = call @sa_std_process_spawn(&argv, 4, &slot)
+    proc = load slot+0 as u64
+    r = call @sa_time_sleep_ms(400)
+    return proc
+@reap(proc: i64) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    r = call @sa_std_process_wait(proc, &slot)
+    v = load slot+0 as u32
+    r = call @sa_std_process_close(proc)
+    return v
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    buf = alloc 64
+    nullp = 0 as ptr
+    neg1 = sub 0, 1
+    r = call @sa_pg_prepare(999999, &PREP2, 5, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pg_stmt_param_count(999999, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pg_stmt_free(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_null(999999, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_i64(999999, 1, 42)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pg_execute(999999, 888888)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    proc = call @spawn(&P18473, 5, &CLEAR, 5)
+    r = call @sa_pg_connect(&LOOP, 9, 18473, &ALICE, 5, &SECRET, 6, &APP, 3, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    conn = load slot+0 as u64
+    r = call @sa_pg_execute(conn, 888888)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pg_prepare(conn, &PREP2, 5, &nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pg_prepare(conn, &PREP2, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pg_prepare(conn, &PREP2, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    stmt = load slot+0 as u64
+    r = call @sa_pg_stmt_param_count(stmt, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    r = call @sa_pg_stmt_param_count(stmt, &nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_i64(stmt, 0, 42)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_i64(stmt, 3, 42)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_i64(stmt, neg1, 42)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_i64(stmt, 1, 42)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_text(stmt, 2, &HELLO, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_text(stmt, 2, &HELLO, neg1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pg_execute(conn, stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_rows_affected(conn, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_pg_prepare(conn, &PREP4, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    stmt4 = load slot+0 as u64
+    r = call @sa_pg_stmt_param_count(stmt4, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    neg7 = sub 0, 7
+    r = call @sa_pg_bind_i64(stmt4, 1, neg7)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_null(stmt4, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_f64(stmt4, 3, 0.1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_bool(stmt4, 4, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_execute(conn, stmt4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_prepare(conn, &PREP0, 5, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    stmt0 = load slot+0 as u64
+    r = call @sa_pg_stmt_param_count(stmt0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_execute(conn, stmt0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_result_rows(conn, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_pg_cell_i64(conn, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    r = call @sa_pg_prepare(conn, &PREPERR, 7, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    stmte = load slot+0 as u64
+    r = call @sa_pg_bind_i64(stmte, 1, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_text(stmte, 2, &XVAL, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_execute(conn, stmte)
+    c = call @chk(r, 12)
+    cnt = add cnt, c
+    r = call @sa_pg_last_sqlstate(conn, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load buf+0 as u8
+    c = call @chk(v, 50)
+    cnt = add cnt, c
+    v = load buf+4 as u8
+    c = call @chk(v, 53)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_pg_prepare(conn, &BADPREP, 7, &slot)
+    c = call @chk(r, 12)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_last_sqlstate(conn, &buf)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load buf+0 as u8
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    conn1 = conn
+    proc1 = proc
+    proc = call @spawn(&P18474, 5, &CLEAR, 5)
+    r = call @sa_pg_connect(&LOOP, 9, 18474, &ALICE, 5, &SECRET, 6, &APP, 3, 0, 0, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    conn = load slot+0 as u64
+    conn2 = conn
+    conn = conn1
+    r = call @sa_pg_execute(conn2, stmt)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_pg_close(conn2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = call @reap(proc)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_stmt_free(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_stmt_free(stmt)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pg_bind_null(stmt, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pg_exec(conn, &SELECT1, 8)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    r = call @sa_pg_prepare(conn, &PREP2, 5, &slot)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    r = call @sa_pg_execute(conn, stmt4)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    r = call @sa_pg_stmt_free(stmt4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_close(conn)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pg_stmt_free(stmt0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    v = call @reap(proc1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    c = call @chk(cnt, 64)
+    br c -> L_OK, L_ERR
+L_OK:
+    !c
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !c
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

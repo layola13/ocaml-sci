@@ -1,0 +1,93 @@
+// term_raw family (unit 72b): enter validates out first
+// (null -> 1), zeroes out before the handle check; handle
+// 1/2/3 = std in/out/err, absent handle -> 2; non-tty std
+// -> 8 (tcgetattr ENOTTY). leave absent session -> 2.
+// Dual-path probe assumes a non-tty environment (stdin
+// /dev/null, stdout/stderr redirected), same both paths.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_term_raw_enter(handle: u64, &out_session: ptr) -> i32
+@extern sa_term_raw_leave(session: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    slot = alloc 8
+
+    store slot+0, 4660 as u64
+    r = call @sa_term_raw_enter(999, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = load slot+0 as i64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store slot+0, 4661 as u64
+    r = call @sa_term_raw_enter(0, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = load slot+0 as i64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store slot+0, 4662 as u64
+    r = call @sa_term_raw_enter(1, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    r = load slot+0 as i64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store slot+0, 4663 as u64
+    r = call @sa_term_raw_enter(2, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    r = load slot+0 as i64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store slot+0, 4664 as u64
+    r = call @sa_term_raw_enter(3, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    r = load slot+0 as i64
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_term_raw_enter(neg1, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_term_raw_enter(100000, &slot)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_term_raw_enter(1, &nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_term_raw_enter(999, &nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_term_raw_leave(999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_term_raw_leave(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_term_raw_leave(neg1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+
+    done = eq cnt, 17
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

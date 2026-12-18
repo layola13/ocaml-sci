@@ -1,0 +1,94 @@
+// keyring remove (unit 67d): key null/len 0 -> 1 before
+// the libsecret probe; clear status passthrough (0
+// removed, 3 absent, 6 io, 8 missing library); negative
+// key_len reads the empty key. Expectations branch on
+// available so fake libsecret and absent library both
+// dual-check.
+@extern sa_keyring_available() -> u32
+@extern sa_keyring_set(&col: ptr, col_len: u64, &key: ptr, key_len: u64, &secret: ptr, secret_len: u64) -> i32
+@extern sa_keyring_remove(&key: ptr, key_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const COL = utf8:"session"
+@const KEY = utf8:"k1"
+@const MISS = utf8:"zz"
+@const BOOM = utf8:"boom"
+@const PW = utf8:"secret"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@want(avail: i64, a: i64, b: i64) -> i64:
+L_ENTRY:
+    x = mul avail, a
+    t = sub 1, avail
+    y = mul t, b
+    r = add x, y
+    return r
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    avail = call @sa_keyring_available()
+    m1 = sub avail, 1
+    p = mul avail, m1
+    c = call @chk(p, 0)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&COL, 7, &KEY, 2, &PW, 6)
+    w = call @want(avail, 0, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_remove(&KEY, 2)
+    w = call @want(avail, 0, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_remove(&KEY, 2)
+    w = call @want(avail, 3, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_remove(&MISS, 2)
+    w = call @want(avail, 3, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_remove(&BOOM, 4)
+    w = call @want(avail, 6, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_remove(&KEY, 0)
+    w = call @want(avail, 1, 1)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_remove(&nullp, 2)
+    w = call @want(avail, 1, 1)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_set(&COL, 7, &KEY, neg1, &PW, 6)
+    w = call @want(avail, 0, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_remove(&KEY, neg1)
+    w = call @want(avail, 0, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    r = call @sa_keyring_remove(&KEY, neg1)
+    w = call @want(avail, 3, 8)
+    c = call @chk(r, w)
+    cnt = add cnt, c
+    ok = eq cnt, 11
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

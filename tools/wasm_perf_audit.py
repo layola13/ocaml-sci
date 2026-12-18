@@ -32,12 +32,17 @@ AUDIT = re.compile(
     r"br_cmp_single=(\d+) if_br=(\d+) call=(\d+) load=(\d+) "
     r"store=(\d+) ptr_add=(\d+) memop=(\d+) rel_fresh=(\d+) "
     r"call_defined=(\d+) call_leaf_small=(\d+) mul_const=(\d+) "
-    r"div_const=(\d+) extern_call=(\d+) tail_call_cand=(\d+)")
+    r"div_const=(\d+) extern_call=(\d+) tail_call_cand=(\d+) "
+    r"store_load_fwd=(\d+) load_load_red=(\d+) select_cand=(\d+) "
+    r"br_const=(\d+) mul_pow2=(\d+) div_pow2=(\d+) "
+    r"cmp_imm_left=(\d+)")
 KEYS = ("alloc_const", "alloc_reg", "release", "release_owning",
         "dead_dst", "single_adj", "br", "br_cmp_single", "if_br",
         "call", "load", "store", "ptr_add", "memop", "rel_fresh",
         "call_defined", "call_leaf_small", "mul_const", "div_const",
-        "extern_call", "tail_call_cand")
+        "extern_call", "tail_call_cand", "store_load_fwd",
+        "load_load_red", "select_cand", "br_const", "mul_pow2",
+        "div_pow2", "cmp_imm_left")
 
 
 def audit(name, src):
@@ -68,6 +73,11 @@ def report(label, rows, fails):
           f"mul_const={tot['mul_const']} div_const={tot['div_const']} "
           f"extern_call={tot['extern_call']} "
           f"tail_call_cand={tot['tail_call_cand']}")
+    print(f"store_load_fwd={tot['store_load_fwd']} "
+          f"load_load_red={tot['load_load_red']} "
+          f"select_cand={tot['select_cand']} br_const={tot['br_const']} "
+          f"mul_pow2={tot['mul_pow2']} div_pow2={tot['div_pow2']} "
+          f"cmp_imm_left={tot['cmp_imm_left']}")
     for r in sorted(rows, key=lambda r: -r["single_adj"])[:10]:
         if r["single_adj"] == 0:
             break

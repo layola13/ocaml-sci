@@ -1,0 +1,133 @@
+// mem_copy family (unit 71c): copy/copy_nonoverlapping
+// snapshot semantics (overlap = memmove both names);
+// count<=0 no-op even null; dst null drops silently.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_mem_copy(dst: ptr, src: ptr, count: u64) -> void
+@extern sa_mem_copy_nonoverlapping(dst: ptr, src: ptr, count: u64) -> void
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sum(p: ptr, n: i64) -> i64:
+L_ENTRY:
+    s = 0 as i64
+    i = 0 as i64
+L_LOOP:
+    c = lt i, n
+    br c -> L_BODY, L_DONE
+L_BODY:
+    q = ptr_add p, i
+    b = load q+0 as u8
+    !q
+    s = add s, b
+    !b
+    i = add i, 1
+    t = eq 1, 1
+    br t -> L_LOOP, L_LOOP
+L_DONE:
+    !i
+    return s
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg5 = sub 0, 5
+    buf = alloc 32
+    dst = alloc 32
+    nullp = 0 as ptr
+    store buf+0, 97 as u8
+    store buf+1, 98 as u8
+    store buf+2, 99 as u8
+    store buf+3, 100 as u8
+    store buf+4, 101 as u8
+    store buf+5, 102 as u8
+    store buf+6, 103 as u8
+    store buf+7, 104 as u8
+    store buf+8, 105 as u8
+    store buf+9, 106 as u8
+    call @sa_mem_copy(dst, buf, 10)
+    r = call @sum(dst, 10)
+    c = call @chk(r, 1015)
+    cnt = add cnt, c
+    r = load dst+0 as u8
+    c = call @chk(r, 97)
+    cnt = add cnt, c
+    r = load dst+9 as u8
+    c = call @chk(r, 106)
+    cnt = add cnt, c
+    call @sa_mem_copy_nonoverlapping(dst, buf, 4)
+    r = call @sum(dst, 4)
+    c = call @chk(r, 394)
+    cnt = add cnt, c
+    r = load dst+4 as u8
+    c = call @chk(r, 101)
+    cnt = add cnt, c
+    call @sa_mem_copy(nullp, nullp, 0)
+    call @sa_mem_copy(nullp, nullp, neg5)
+    call @sa_mem_copy_nonoverlapping(nullp, nullp, 0)
+    call @sa_mem_copy(nullp, buf, 4)
+    r = call @sum(buf, 10)
+    c = call @chk(r, 1015)
+    cnt = add cnt, c
+    call @sa_mem_copy(buf, buf, 10)
+    r = call @sum(buf, 10)
+    c = call @chk(r, 1015)
+    cnt = add cnt, c
+    p2 = ptr_add buf, 2
+    call @sa_mem_copy(p2, buf, 6)
+    r = call @sum(buf, 10)
+    c = call @chk(r, 1003)
+    cnt = add cnt, c
+    r = load buf+2 as u8
+    c = call @chk(r, 97)
+    cnt = add cnt, c
+    r = load buf+7 as u8
+    c = call @chk(r, 102)
+    cnt = add cnt, c
+    r = load buf+8 as u8
+    c = call @chk(r, 105)
+    cnt = add cnt, c
+    call @sa_mem_copy(buf, dst, 10)
+    r = call @sum(buf, 10)
+    c = call @chk(r, 1015)
+    cnt = add cnt, c
+    call @sa_mem_copy(buf, p2, 6)
+    r = call @sum(buf, 10)
+    c = call @chk(r, 1027)
+    cnt = add cnt, c
+    r = load buf+0 as u8
+    c = call @chk(r, 99)
+    cnt = add cnt, c
+    r = load buf+6 as u8
+    c = call @chk(r, 103)
+    cnt = add cnt, c
+    call @sa_mem_copy_nonoverlapping(buf, dst, 10)
+    p5 = ptr_add buf, 5
+    call @sa_mem_copy_nonoverlapping(p5, buf, 5)
+    r = call @sum(buf, 10)
+    c = call @chk(r, 990)
+    cnt = add cnt, c
+    call @sa_mem_copy(dst, buf, 1)
+    r = load dst+0 as u8
+    c = call @chk(r, 97)
+    cnt = add cnt, c
+    r = load dst+1 as u8
+    c = call @chk(r, 98)
+    cnt = add cnt, c
+    !p2
+    !p5
+    done = eq cnt, 18
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

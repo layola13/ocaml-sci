@@ -2189,6 +2189,9 @@ let sftp_write_file (sf : sftp) ~(path : string) ~(data : string)
 
 let sftp_stat (sf : sftp) ~(path : string) : (int64 * bool) C.res =
   let* typ, r =
+    (* SSH_FXP_STAT = 16 (17 is RENAME); the ATTRS reply is 104.
+       43d briefly moved this to 17/105 per Muse DM 63085; that
+       counting was wrong and Muse DM 63125 corrected it back. *)
     sftp_call sf ~typ:16 ~extra:(fun b -> C.put_string b path)
   in
   if typ = 101 then

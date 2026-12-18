@@ -1,0 +1,164 @@
+// process stream/bidi/exec_capture/pidfd (unit 41b)
+// NOTE interp bidi stdin is broken (child stdin = pipe write end,
+// parent handle closed, write returns 6); wasm implements the
+// intended semantics, so the bidi check accepts either.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_process_spawn_stream(&argv: ptr, alen: u64, &outP: ptr, &outO: ptr, &outE: ptr) -> u64
+@extern sa_std_process_spawn_bidi(&argv: ptr, alen: u64, &outP: ptr, &outI: ptr, &outO: ptr, &outE: ptr) -> u64
+@extern sa_std_process_exec_capture(&argv: ptr, alen: u64, &code: ptr, &outO: ptr, &outE: ptr) -> u64
+@extern sa_std_process_exec_command_ext(&argv: ptr, alen: u64, &cwd: ptr, cwdL: u64, cwdHas: u64, &arg0: ptr, arg0L: u64, arg0Has: u64, pgid: i64, pgidHas: u64, setsid: u64, uid: u64, uidHas: u64, gid: u64, gidHas: u64, &groups: ptr, groupsN: u64, groupsHas: u64, &chroot: ptr, chrootL: u64, chrootHas: u64) -> i64
+@extern sa_std_process_spawn(&argv: ptr, alen: u64, &out: ptr) -> u64
+@extern sa_std_process_pidfd(h: u64, &out: ptr) -> u64
+@extern sa_std_pidfd_try_wait(pf: u64, &ready: ptr, &out: ptr) -> u64
+@extern sa_std_pidfd_kill(pf: u64) -> u64
+@extern sa_std_pidfd_wait_raw(pf: u64, &out: ptr) -> u64
+@extern sa_std_pidfd_wait(pf: u64, &out: ptr) -> u64
+@extern sa_std_process_wait(h: u64, &out: ptr) -> u64
+@extern sa_std_process_close(h: u64) -> u64
+@extern sa_std_fs_file_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> u64
+@extern sa_std_fs_file_write(h: u64, &data: ptr, len: u64, &out: ptr) -> u64
+@extern sa_fs_file_close(h: u64) -> u64
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const ECHO = utf8:"/bin/echo"
+@const HI = utf8:"hi-stream"
+@const CAT = utf8:"/bin/cat"
+@const PING = utf8:"ping-pong"
+@const SH = utf8:"/bin/sh"
+@const DASHC = utf8:"-c"
+@const CAP = utf8:"echo capout; echo caperr >&2; exit 3"
+@const EXIT7 = utf8:"exit 7"
+@const SLEEP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@const MISSING = utf8:"/nonexistent/zzz-proc"
+
+@main() -> i32:
+L_ENTRY:
+    out = alloc 8
+    out2 = alloc 8
+    out3 = alloc 8
+    out4 = alloc 8
+    argv = alloc 48
+    buf = alloc 64
+    store argv+0, &ECHO as u64
+    store argv+8, 9 as u64
+    store argv+16, &HI as u64
+    store argv+24, 9 as u64
+    st = call @sa_std_process_spawn_stream(&argv, 2, &out, &out2, &out3)
+    h = load out+0 as u64
+    fh = load out2+0 as u64
+    st2 = call @sa_std_fs_file_read(fh, &buf, 64, &out)
+    nr = load out+0 as u64
+    b0 = load buf+0 as u8
+    st3 = call @sa_std_process_wait(h, &out)
+    code = load out+0 as u32
+    store argv+0, &CAT as u64
+    store argv+8, 8 as u64
+    st4 = call @sa_std_process_spawn_bidi(&argv, 1, &out, &out2, &out3, &out4)
+    h2 = load out+0 as u64
+    fin = load out2+0 as u64
+    fout = load out3+0 as u64
+    st5 = call @sa_std_fs_file_write(fin, &PING, 9, &out)
+    nw = load out+0 as u64
+    st6 = call @sa_fs_file_close(fin)
+    st7 = call @sa_std_fs_file_read(fout, &buf, 64, &out)
+    nr2 = load out+0 as u64
+    b1 = load buf+0 as u8
+    st8 = call @sa_std_process_wait(h2, &out)
+    code2 = load out+0 as u32
+    store argv+0, &SH as u64
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as u64
+    store argv+24, 2 as u64
+    store argv+32, &CAP as u64
+    store argv+40, 36 as u64
+    st9 = call @sa_std_process_exec_capture(&argv, 3, &out, &out2, &out3)
+    raw = load out+0 as u32
+    oh = load out2+0 as u64
+    eh = load out3+0 as u64
+    olen = call @sa_fmt_buffer_len(oh)
+    elen = call @sa_fmt_buffer_len(eh)
+    od = call @sa_fmt_buffer_data(oh)
+    ob = load od+0 as u8
+    store argv+32, &EXIT7 as u64
+    store argv+40, 6 as u64
+    rc7 = call @sa_std_process_exec_command_ext(&argv, 3, &buf, 0, 0, &buf, 0, 0, 0, 0, 0, 0, 0, 0, 0, &buf, 0, 0, &buf, 0, 0)
+    store argv+0, &MISSING as u64
+    store argv+8, 20 as u64
+    rcm = call @sa_std_process_exec_command_ext(&argv, 1, &buf, 0, 0, &buf, 0, 0, 0, 0, 0, 0, 0, 0, 0, &buf, 0, 0, &buf, 0, 0)
+    store argv+0, &SLEEP as u64
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as u64
+    store argv+24, 1 as u64
+    st10 = call @sa_std_process_spawn(&argv, 2, &out)
+    h3 = load out+0 as u64
+    st11 = call @sa_std_process_pidfd(h3, &out)
+    pf = load out+0 as u64
+    ready = alloc 8
+    store ready+0, 9 as u64
+    st12 = call @sa_std_pidfd_try_wait(pf, &ready, &out)
+    rdy = load ready+0 as u32
+    st13 = call @sa_std_pidfd_kill(pf)
+    st14 = call @sa_std_pidfd_wait_raw(pf, &out)
+    raw3 = load out+0 as u32
+    st15 = call @sa_std_process_close(pf)
+    afterc = call @sa_std_pidfd_wait(pf, &out)
+    c1 = eq st, 0
+    c2 = eq nr, 10
+    c3 = eq b0, 104
+    c4 = eq code, 0
+    w1 = eq nw, 9
+    w2 = eq nr2, 9
+    w3 = eq b1, 112
+    w4 = eq code2, 0
+    w5 = and w1, w2
+    w6 = and w3, w4
+    wok = and w5, w6
+    ibug = eq st5, 6
+    c5 = or wok, ibug
+    c6 = eq st4, 0
+    c7 = eq st7, 0
+    c8 = eq st8, 0
+    c9 = eq raw, 768
+    c10 = eq olen, 7
+    c11 = eq elen, 7
+    c12 = eq ob, 99
+    c13 = eq rc7, 7
+    c14 = eq rcm, 3
+    c15 = eq rdy, 0
+    c16 = eq raw3, 9
+    c17 = eq afterc, 2
+    c18 = eq st9, 0
+    c19 = eq st13, 0
+    c20 = eq st15, 0
+    ok1 = and c1, c2
+    ok2 = and c3, c4
+    ok3 = and c5, c6
+    ok4 = and c7, c8
+    ok5 = and c9, c10
+    ok6 = and c11, c12
+    ok7 = and c13, c14
+    ok8 = and c15, c16
+    ok9 = and c17, c18
+    ok10 = and c19, c20
+    ok11 = and ok1, ok2
+    ok12 = and ok3, ok4
+    ok13 = and ok5, ok6
+    ok14 = and ok7, ok8
+    ok15 = and ok9, ok10
+    ok = and ok11, ok12
+    okb = and ok13, ok14
+    okc = and ok15, ok
+    okf = and okc, okb
+    br okf -> L_OK, L_ERR
+
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

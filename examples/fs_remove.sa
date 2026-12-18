@@ -1,0 +1,121 @@
+// fs_remove family (unit 62b): remove_file/remove_dir/
+// remove_dir_all/remove_path; interp unlink/rmdir/rm_tree
+// (lstat recursion, symlink-to-dir unlinks link only,
+// dir_all on file unlinks it). Tree prebuilt externally:
+// /tmp/wasm_fs_remove_probe/{a.txt,sub/b.txt,sub/deep/c.txt,
+// emptydir/,link->sub} rebuilt before each backend run.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_remove_file(path: ptr, len: u64) -> i32
+@extern sa_fs_remove_dir(path: ptr, len: u64) -> i32
+@extern sa_fs_remove_dir_all(path: ptr, len: u64) -> i32
+@extern sa_fs_remove_path(path: ptr, len: u64) -> i32
+@extern sa_std_fs_exists(path: ptr, len: u64) -> i32
+@extern sa_std_fs_open_write(path: ptr, len: u64, trunc: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@const ROOT = utf8:"/tmp/wasm_fs_remove_probe"
+@const A = utf8:"/tmp/wasm_fs_remove_probe/a.txt"
+@const SUB = utf8:"/tmp/wasm_fs_remove_probe/sub"
+@const SUBB = utf8:"/tmp/wasm_fs_remove_probe/sub/b.txt"
+@const EMPTY = utf8:"/tmp/wasm_fs_remove_probe/emptydir"
+@const LINK = utf8:"/tmp/wasm_fs_remove_probe/link"
+@const MISSING = utf8:"/tmp/wasm_fs_remove_probe/nope.txt"
+@const SELF = utf8:"/tmp/wasm_fs_remove_self.txt"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    slot = alloc 8
+    r = call @sa_fs_remove_file(&MISSING, 34)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_file(&SUB, 29)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_dir(&SUB, 29)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_dir(&A, 31)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_dir(&MISSING, 34)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_dir(&EMPTY, 34)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&EMPTY, 34)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_path(&LINK, 30)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&LINK, 30)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&SUBB, 35)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_dir_all(&SUB, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&SUB, 29)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_path(&A, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&A, 31)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_dir_all(&MISSING, 34)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_file(&A, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_file(&A, neg1)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_file(nullp, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_path(&ROOT, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&ROOT, 25)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_std_fs_open_write(&SELF, 28, 1, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load slot+0 as u64
+    r = call @sa_fs_file_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_remove_file(&SELF, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&SELF, 28)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    done = eq cnt, 24
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

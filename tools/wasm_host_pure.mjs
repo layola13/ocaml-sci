@@ -5,6 +5,9 @@
 // net host. Loaded lazily on first call (unit 18 mechanism);
 // probe-buffer state is core-owned (H.probe*) so handles from
 // the net http2 client_request read back through buffer_* here.
+import { createHash, createHmac, createCipheriv, createDecipheriv,
+         createPrivateKey, createPublicKey } from "node:crypto";
+import { readSync, writeSync, readFileSync, writeFileSync } from "node:fs";
 // interp settings-JSON -> packed SETTINGS payload (sci dialect);
 // null on any invalid entry. Order: customSettings, numeric keys,
 // maxHeader*, booleans (interp append order).
@@ -63,7 +66,7 @@ export const packSettings = (json) => {
 };
 export function makePureEnv(H) {
   const { memBytes, memStr, hostAlloc, storeU32, storeU64,
-          probeAlloc, probeEntry, probeDelete } = H;
+          probeAlloc, probeEntry, probeDelete, writeMem } = H;
   const env = {};
   // ---- http2 pure surface (unit 10b; interp sa_std_http2_*) ----
   // Probe buffers mirror interp probe_buffers: family-tagged byte
@@ -411,5 +414,6215 @@ export function makePureEnv(H) {
     return { proto: 3, op: 5, flags: 0, payload: data,
              rest: Buffer.alloc(0) };
   };
+  
+  // ---- ws pure surface (unit 45a; interp sa_std_ws_*) ----
+  // accept_key/frame_parse/unmask/frame_build[_unmasked] mirror
+  // lib/interp.ml byte-for-byte incl. codes (9 too-small/short,
+  // 1 bad ptr) and out_len cleared before the cap check. A null
+  // mask ptr in frame_build yields an unmasked frame (interp
+  // decode_ptr None). client status/buffer ride probe fam
+  // "ws_client" so recv buffers (net host) read back here.
+  Object.assign(env, {
+    sa_std_ws_accept_key(kPtr, kLen, out, cap, outLen) {
+      try {
+        storeU64(outLen, 0n);
+        if (cap < 28n) return 9n;
+        if (out === 0n) return 1n;
+        const key = memBytes(kPtr, kLen);
+        const accept = createHash("sha1")
+          .update(key)
+          .update("258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+          .digest("base64");
+        writeMem(out, Buffer.from(accept, "latin1"));
+        storeU64(outLen, BigInt(accept.length));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_std_ws_frame_parse(dPtr, dLen, oFin, oOp, oMasked, oOff,
+                          oPlen, oFlen, oMask) {
+      try {
+        const data = memBytes(dPtr, dLen);
+        const n = data.length;
+        if (n < 2) return 9n;
+        const b0 = data[0], b1 = data[1];
+        const fin = (b0 & 0x80) !== 0;
+        const opcode = b0 & 0x0f;
+        const masked = (b1 & 0x80) !== 0;
+        const plen0 = b1 & 0x7f;
+        let plen, idx;
+        if (plen0 < 126) { plen = plen0; idx = 2; }
+        else if (plen0 === 126) {
+          if (n < 4) return 9n;
+          plen = (data[2] << 8) | data[3]; idx = 4;
+        } else {
+          if (n < 10) return 9n;
+          const raw = data.readBigUInt64BE(2);
+          if (raw > 100000000n) return 9n;
+          plen = Number(raw); idx = 10;
+        }
+        let mask;
+        if (masked) {
+          if (n < idx + 4) return 9n;
+          mask = data.subarray(idx, idx + 4);
+        } else mask = Buffer.alloc(4);
+        const pstart = masked ? idx + 4 : idx;
+        if (n < pstart + plen) return 9n;
+        writeMem(oFin, Buffer.from([fin ? 1 : 0]));
+        writeMem(oOp, Buffer.from([opcode]));
+        writeMem(oMasked, Buffer.from([masked ? 1 : 0]));
+        storeU64(oOff, BigInt(pstart));
+        storeU64(oPlen, BigInt(plen));
+        storeU64(oFlen, BigInt(pstart + plen));
+        writeMem(oMask, Buffer.from(mask));
+        return 0n;
+      } catch { return 9n; }
+    },
+    sa_std_ws_unmask(pPtr, pLen, mPtr) {
+      try {
+        const payload = Buffer.from(memBytes(pPtr, pLen));
+        const mask = memBytes(mPtr, 4);
+        for (let i = 0; i < payload.length; i++)
+          payload[i] ^= mask[i % 4];
+        if (payload.length) writeMem(pPtr, payload);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_std_ws_frame_build(op, fin, pPtr, pLen, mPtr, out, cap, outLen) {
+      return wsFrameBuild(op, fin, pPtr, pLen, mPtr, out, cap, outLen);
+    },
+    sa_std_ws_frame_build_unmasked(op, fin, pPtr, pLen, out, cap, outLen) {
+      return wsFrameBuild(op, fin, pPtr, pLen, 0n, out, cap, outLen);
+    },
+    sa_std_ws_client_supported(out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 1);
+      return 0n;
+    },
+    sa_std_ws_client_status_json(out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      storeU64(out, BigInt(probeAlloc("ws_client",
+        "{\"module\":\"ws_client\",\"backend\":\"pure-zig-rfc6455\",\"supported\":true,\"wss\":true}")));
+      return 0n;
+    },
+    sa_std_ws_client_buffer_data(h) {
+      const e = probeEntry("ws_client", h);
+      return e ? hostAlloc(e.buf) : 0n;
+    },
+    sa_std_ws_client_buffer_len(h) {
+      const e = probeEntry("ws_client", h);
+      return BigInt(e ? e.buf.length : 0);
+    },
+    sa_std_ws_client_buffer_free(h) {
+      if (h === 0n) return 0n;
+      if (!probeEntry("ws_client", h)) return -22n;
+      probeDelete(h);
+      return 0n;
+    },
+  });
+  const wsFrameBuild = (op, fin, pPtr, pLen, mPtr, out, cap, outLen) => {
+    try {
+      storeU64(outLen, 0n);
+      const payload = memBytes(pPtr, pLen);
+      const mask = mPtr === 0n ? null : memBytes(mPtr, 4);
+      const plen = payload.length;
+      const headerLen = 1 + (plen < 126 ? 1 : plen <= 0xffff ? 3 : 9)
+        + (mask ? 4 : 0);
+      const total = headerLen + plen;
+      if (BigInt(total) > cap) return 9n;
+      const buf = Buffer.alloc(total);
+      buf[0] = (fin !== 0n ? 0x80 : 0) | (Number(op) & 0x0f);
+      const mbit = mask ? 0x80 : 0;
+      let i = 1;
+      if (plen < 126) buf[i++] = mbit | plen;
+      else if (plen <= 0xffff) {
+        buf[i++] = mbit | 126;
+        buf[i++] = (plen >> 8) & 0xff;
+        buf[i++] = plen & 0xff;
+      } else {
+        buf[i++] = mbit | 127;
+        buf.writeBigUInt64BE(BigInt(plen), i);
+        i += 8;
+      }
+      if (mask) {
+        mask.copy(buf, i); i += 4;
+        for (let j = 0; j < plen; j++)
+          buf[i + j] = payload[j] ^ mask[j % 4];
+      } else payload.copy(buf, i);
+      writeMem(out, buf);
+      storeU64(outLen, BigInt(total));
+      return 0n;
+    } catch { return 1n; }
+  };
+  // ---- cookie value layer (unit 47a; interp sa_cookie_*, RFC 6265) ----
+  // Byte strings ride as latin1 so non-ASCII path bytes survive 1:1.
+  // Codes: 0 ok, 1 bad arg, 2 bad handle, 3 absent (out zeroed),
+  // 6 io (jar save/load). Handles share one counter for cookies
+  // and jars (interp next_handle is global; other families keep
+  // their own counters, as with tui).
+  const ckCookies = new Map();
+  const ckJars = new Map();
+  let ckNextHandle = 1;
+  let ckErr = "";
+  const ckKey = (h) => Number(BigInt.asIntN(63, h));
+  const ckRead = (ptr, len) => {
+    if (len < 0n) throw new Error("neg len");
+    return memBytes(ptr, len).toString("latin1");
+  };
+  const ckOutString = (outPtr, outLen, v) => {
+    if (outPtr === 0n || outLen === 0n) return 1n;
+    storeU64(outPtr, 0n);
+    storeU64(outLen, 0n);
+    if (v === null) return 3n;
+    if (v.length > 0)
+      storeU64(outPtr, hostAlloc(Buffer.from(v, "latin1")));
+    storeU64(outLen, BigInt(v.length));
+    return 0n;
+  };
+  const ckIsTokenChar = (n) =>
+    (n >= 48 && n <= 57) || (n >= 65 && n <= 90)
+    || (n >= 97 && n <= 122)
+    || "!#$%&'*+-.^_`|~".includes(String.fromCharCode(n));
+  const ckValidName = (s) =>
+    s.length > 0 && [...s].every((c) => ckIsTokenChar(c.charCodeAt(0)));
+  const ckValidValue = (s) => [...s].every((c) => {
+    const n = c.charCodeAt(0);
+    return n === 0x21 || (n >= 0x23 && n <= 0x2b)
+      || (n >= 0x2d && n <= 0x3a) || (n >= 0x3c && n <= 0x5b)
+      || (n >= 0x5d && n <= 0x7e);
+  });
+  const ckTrimOws = (s) => s.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "");
+  const ckEqFold = (a, b) =>
+    a.length === b.length && a.toLowerCase() === b.toLowerCase();
+  const ckIsCtl = (n) => n < 0x20 || n === 0x7f;
+  const ckValidDomain = (s) => s.length > 0 && [...s].every((c) => {
+    const n = c.charCodeAt(0);
+    return (n >= 48 && n <= 57) || (n >= 65 && n <= 90)
+      || (n >= 97 && n <= 122) || c === "-" || c === "." || c === "_";
+  });
+  const ckNormalizeDomain = (s) => {
+    const d = s.startsWith(".") ? s.slice(1) : s;
+    return ckValidDomain(d) ? d.toLowerCase() : null;
+  };
+  const ckDaysFromCivil = (y0, m, d) => {
+    const y = m <= 2 ? y0 - 1n : y0;
+    const era = y >= 0n ? y / 400n : (y - 399n) / 400n;
+    const yoe = y - era * 400n;
+    const mp = BigInt(m > 2 ? m - 3 : m + 9);
+    const doy = (153n * mp + 2n) / 5n + BigInt(d - 1);
+    const doe = yoe * 365n + yoe / 4n - yoe / 100n + doy;
+    return era * 146097n + doe - 719468n;
+  };
+  const ckCivilFromDays = (z0) => {
+    const z = z0 + 719468n;
+    const era = z >= 0n ? z / 146097n : (z - 146096n) / 146097n;
+    const doe = z - era * 146097n;
+    const yoe = (doe - doe / 1460n + doe / 36524n - doe / 146096n) / 365n;
+    const y = yoe + era * 400n;
+    const doy = doe - (365n * yoe + yoe / 4n - yoe / 100n);
+    const mp = (5n * doy + 2n) / 153n;
+    const d = Number(doy - (153n * mp + 2n) / 5n + 1n);
+    const m = Number(mp < 10n ? mp + 3n : mp - 9n);
+    return [m <= 2 ? y + 1n : y, m, d];
+  };
+  const CK_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun",
+                     "jul", "aug", "sep", "oct", "nov", "dec"];
+  const ckIsDateDelim = (n) =>
+    n === 0x09 || (n >= 0x20 && n <= 0x2f) || (n >= 0x3b && n <= 0x40)
+    || (n >= 0x5b && n <= 0x60) || (n >= 0x7b && n <= 0x7e);
+  const ckLeadingUint = (tok, maxDigits) => {
+    let v = 0, i = 0;
+    while (i < tok.length && i < maxDigits
+           && tok[i] >= "0" && tok[i] <= "9") {
+      v = v * 10 + (tok.charCodeAt(i) - 48);
+      i++;
+    }
+    return i === 0 ? null : [v, i];
+  };
+  const ckTokenTime = (tok) => {
+    const a = ckLeadingUint(tok, 2);
+    if (!a) return null;
+    let rest = tok.slice(a[1]);
+    if (!rest.startsWith(":")) return null;
+    const b = ckLeadingUint(rest.slice(1), 2);
+    if (!b) return null;
+    rest = rest.slice(1 + b[1]);
+    if (!rest.startsWith(":")) return null;
+    const c = ckLeadingUint(rest.slice(1), 2);
+    return c ? [a[0], b[0], c[0]] : null;
+  };
+  // RFC 6265 5.1.1 cookie-date parser; null = not a cookie date.
+  const ckParseDate = (s) => {
+    let time = null, day = null, month = null, year = null;
+    let i = 0;
+    const n = s.length;
+    while (i < n) {
+      while (i < n && ckIsDateDelim(s.charCodeAt(i))) i++;
+      if (i >= n) break;
+      const start = i;
+      while (i < n && !ckIsDateDelim(s.charCodeAt(i))) i++;
+      const tok = s.slice(start, i);
+      let consumed = false;
+      if (time === null) {
+        const t = ckTokenTime(tok);
+        if (t) { time = t; consumed = true; }
+      }
+      if (!consumed && day === null) {
+        const r = ckLeadingUint(tok, 2);
+        if (r && (r[1] === tok.length
+                  || !(tok[r[1]] >= "0" && tok[r[1]] <= "9"))) {
+          day = r[0]; consumed = true;
+        }
+      }
+      if (!consumed && month === null && tok.length >= 3) {
+        const idx = CK_MONTHS.indexOf(tok.slice(0, 3).toLowerCase());
+        if (idx >= 0) { month = idx + 1; consumed = true; }
+      }
+      if (!consumed && year === null) {
+        const r = ckLeadingUint(tok, 4);
+        if (r && r[1] >= 2 && (r[1] === tok.length
+            || !(tok[r[1]] >= "0" && tok[r[1]] <= "9"))) {
+          year = BigInt(r[1] === 2
+            ? (r[0] >= 70 ? r[0] + 1900 : r[0] + 2000) : r[0]);
+        }
+      }
+    }
+    if (!time || day === null || month === null || year === null)
+      return null;
+    const [h, mi, sec] = time;
+    if (day < 1 || day > 31 || year < 1601n || h > 23 || mi > 59
+        || sec > 59) return null;
+    return ckDaysFromCivil(year, month, day) * 86400n
+      + BigInt(h * 3600 + mi * 60 + sec);
+  };
+  const CK_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const CK_MONTHS_FULL = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const ckFormatImf = (unix) => {
+    const days = unix >= 0n ? unix / 86400n : (unix - 86399n) / 86400n;
+    const rem = unix - days * 86400n;
+    const [y, mo, d] = ckCivilFromDays(days);
+    let wd = Number((days + 4n) % 7n);
+    if (wd < 0) wd += 7;
+    const hh = Number(rem / 3600n);
+    const mi = Number((rem - BigInt(hh * 3600)) / 60n);
+    const sec = Number(rem - BigInt(hh * 3600 + mi * 60));
+    const p2 = (v) => String(v).padStart(2, "0");
+    const ys = y >= 0n && y <= 9999n
+      ? String(y).padStart(4, "0") : String(y);
+    return `${CK_WEEKDAYS[wd]}, ${p2(d)} ${CK_MONTHS_FULL[mo - 1]} `
+      + `${ys} ${p2(hh)}:${p2(mi)}:${p2(sec)} GMT`;
+  };
+  const ckParseMaxAge = (s) => {
+    if (s.length === 0) return null;
+    const neg = s[0] === "-";
+    const start = neg ? 1 : 0;
+    if (start >= s.length) return null;
+    const cap = 1n << 62n;
+    let v = 0n;
+    for (let i = start; i < s.length; i++) {
+      const c = s[i];
+      if (c < "0" || c > "9") return null;
+      const digit = BigInt(c.charCodeAt(0) - 48);
+      v = v >= (cap - 9n) / 10n ? cap : v * 10n + digit;
+    }
+    return neg ? -v : v;
+  };
+  const ckNewCookie = (name, value) => ({
+    name, value, domain: null, path: null, expires: null,
+    maxAge: null, secure: false, httpOnly: false,
+    partitioned: false, sameSite: 0, hostOnly: true,
+  });
+  const ckParsePair = (segment) => {
+    const eq = segment.indexOf("=");
+    if (eq < 0) return null;
+    const name = ckTrimOws(segment.slice(0, eq));
+    if (!ckValidName(name)) return null;
+    let value = ckTrimOws(segment.slice(eq + 1));
+    if (value.length >= 2 && value[0] === '"'
+        && value[value.length - 1] === '"')
+      value = value.slice(1, -1);
+    return ckValidValue(value) ? ckNewCookie(name, value) : null;
+  };
+  const ckParseSetCookie = (raw) => {
+    const firstSemi = raw.indexOf(";");
+    const pairEnd = firstSemi < 0 ? raw.length : firstSemi;
+    const cookie = ckParsePair(ckTrimOws(raw.slice(0, pairEnd)));
+    if (!cookie) return null;
+    if (firstSemi >= 0) {
+      for (const segment of raw.slice(firstSemi + 1).split(";")) {
+        const attr = ckTrimOws(segment);
+        if (attr === "") continue;
+        const e = attr.indexOf("=");
+        const aname = e < 0 ? attr : ckTrimOws(attr.slice(0, e));
+        const avalue = e < 0 ? "" : ckTrimOws(attr.slice(e + 1));
+        if (ckEqFold(aname, "expires")) {
+          const ts = ckParseDate(avalue);
+          if (ts !== null) cookie.expires = ts;
+        } else if (ckEqFold(aname, "max-age")) {
+          const ma = ckParseMaxAge(avalue);
+          if (ma !== null) cookie.maxAge = ma;
+        } else if (ckEqFold(aname, "domain")) {
+          const d = ckNormalizeDomain(avalue);
+          if (d !== null) { cookie.domain = d; cookie.hostOnly = false; }
+        } else if (ckEqFold(aname, "path")) {
+          if (avalue.startsWith("/")
+              && ![...avalue].some((c) => ckIsCtl(c.charCodeAt(0))))
+            cookie.path = avalue;
+        } else if (ckEqFold(aname, "secure")) cookie.secure = true;
+        else if (ckEqFold(aname, "httponly")) cookie.httpOnly = true;
+        else if (ckEqFold(aname, "partitioned"))
+          cookie.partitioned = true;
+        else if (ckEqFold(aname, "samesite")) {
+          if (ckEqFold(avalue, "lax")) cookie.sameSite = 1;
+          else if (ckEqFold(avalue, "strict")) cookie.sameSite = 2;
+          else if (ckEqFold(avalue, "none")) cookie.sameSite = 3;
+        }
+      }
+    }
+    return cookie;
+  };
+  const ckSerialize = (c, pairOnly) => {
+    let out = c.name + "=" + c.value;
+    if (!pairOnly) {
+      if (c.domain !== null) out += "; Domain=" + c.domain;
+      if (c.path !== null) out += "; Path=" + c.path;
+      if (c.expires !== null)
+        out += "; Expires=" + ckFormatImf(c.expires);
+      if (c.maxAge !== null) out += `; Max-Age=${c.maxAge}`;
+      if (c.secure) out += "; Secure";
+      if (c.httpOnly) out += "; HttpOnly";
+      if (c.sameSite === 1) out += "; SameSite=Lax";
+      else if (c.sameSite === 2) out += "; SameSite=Strict";
+      else if (c.sameSite === 3) out += "; SameSite=None";
+      if (c.partitioned) out += "; Partitioned";
+    }
+    return out;
+  };
+  const ckHostIsIp = (host) => {
+    if (host === "") return false;
+    if (host.includes(":")) return true;
+    const parts = host.split(".");
+    return parts.length === 4 && parts.every((p) =>
+      p.length >= 1 && p.length <= 3 && /^[0-9]+$/.test(p));
+  };
+  const ckDomainMatch = (domain, host) => {
+    if (domain === "" || host === "") return false;
+    if (ckEqFold(domain, host)) return true;
+    if (ckHostIsIp(host)) return false;
+    return host.length > domain.length
+      && host[host.length - domain.length - 1] === "."
+      && ckEqFold(host.slice(host.length - domain.length), domain);
+  };
+  const ckPathMatch = (cookiePath, requestPath) => {
+    if (cookiePath === "") return false;
+    const rp = requestPath === "" ? "/" : requestPath;
+    if (cookiePath === rp) return true;
+    return rp.length > cookiePath.length
+      && rp.startsWith(cookiePath)
+      && (cookiePath.endsWith("/")
+          || rp[cookiePath.length] === "/");
+  };
+  const ckRegister = (c) => {
+    const h = ckNextHandle++;
+    ckCookies.set(h, c);
+    return BigInt(h);
+  };
+  const ckGet = (h) => ckCookies.get(ckKey(h)) ?? null;
+  const ckStrField = (pick) => (h, outPtr, outLen) => {
+    const c = ckGet(h);
+    if (!c) return 2n;
+    return ckOutString(outPtr, outLen, pick(c));
+  };
+  const ckI64Field = (pick) => (h, out) => {
+    if (out === 0n) return 1n;
+    storeU64(out, 0n);
+    const c = ckGet(h);
+    if (!c) return 2n;
+    const v = pick(c);
+    if (v === null) return 3n;
+    storeU64(out, v);
+    return 0n;
+  };
+  const ckI32Field = (pick) => (h, out) => {
+    if (out === 0n) return 1n;
+    storeU32(out, 0);
+    const c = ckGet(h);
+    if (!c) return 2n;
+    storeU32(out, pick(c));
+    return 0n;
+  };
+  const ckSetter = (apply) => (h, v) => {
+    const c = ckGet(h);
+    if (!c) return 2n;
+    apply(c, v);
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_cookie_last_error(outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      if (ckErr === "") {
+        storeU64(outPtr, 0n);
+        storeU64(outLen, 0n);
+        return 3n;
+      }
+      storeU64(outPtr, hostAlloc(Buffer.from(ckErr, "latin1")));
+      storeU64(outLen, BigInt(ckErr.length));
+      return 0n;
+    },
+    sa_cookie_parse_set_cookie(ptr, len) {
+      ckErr = "";
+      if (len > 0n && ptr === 0n) {
+        ckErr = "cookie: null bytes with nonzero length";
+        return 0n;
+      }
+      try {
+        const c = ckParseSetCookie(ckRead(ptr, len));
+        if (!c) {
+          ckErr = "cookie: invalid Set-Cookie value";
+          return 0n;
+        }
+        return ckRegister(c);
+      } catch {
+        ckErr = "cookie: invalid Set-Cookie value";
+        return 0n;
+      }
+    },
+    sa_cookie_new(nptr, nlen, vptr, vlen) {
+      ckErr = "";
+      if ((nlen > 0n && nptr === 0n) || (vlen > 0n && vptr === 0n))
+        return 0n;
+      try {
+        const name = ckRead(nptr, nlen);
+        const value = ckRead(vptr, vlen);
+        if (!ckValidName(name)) {
+          ckErr = "cookie: invalid cookie name";
+          return 0n;
+        }
+        if (!ckValidValue(value)) {
+          ckErr = "cookie: invalid cookie value";
+          return 0n;
+        }
+        return ckRegister(ckNewCookie(name, value));
+      } catch { return 0n; }
+    },
+    sa_cookie_free(h) {
+      return ckCookies.delete(ckKey(h)) ? 0n : 2n;
+    },
+    sa_cookie_name: ckStrField((c) => c.name),
+    sa_cookie_value: ckStrField((c) => c.value),
+    sa_cookie_domain: ckStrField((c) => c.domain),
+    sa_cookie_path: ckStrField((c) => c.path),
+    sa_cookie_serialize: ckStrField((c) => ckSerialize(c, false)),
+    sa_cookie_serialize_pair: ckStrField((c) => ckSerialize(c, true)),
+    sa_cookie_expires: ckI64Field((c) => c.expires),
+    sa_cookie_max_age: ckI64Field((c) => c.maxAge),
+    sa_cookie_flags(h, outSecure, outHttpOnly, outPartitioned) {
+      if (outSecure === 0n || outHttpOnly === 0n
+          || outPartitioned === 0n) return 1n;
+      const c = ckGet(h);
+      if (!c) return 2n;
+      storeU32(outSecure, c.secure ? 1 : 0);
+      storeU32(outHttpOnly, c.httpOnly ? 1 : 0);
+      storeU32(outPartitioned, c.partitioned ? 1 : 0);
+      return 0n;
+    },
+    sa_cookie_same_site: ckI32Field((c) => c.sameSite),
+    sa_cookie_is_host_only: ckI32Field((c) => (c.hostOnly ? 1 : 0)),
+    sa_cookie_set_domain(h, ptr, len) {
+      const c = ckGet(h);
+      if (!c) return 2n;
+      if (len > 0n && ptr === 0n) return 1n;
+      try {
+        const d = ckNormalizeDomain(ckRead(ptr, len));
+        if (d === null) return 1n;
+        c.domain = d;
+        c.hostOnly = false;
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_cookie_set_path(h, ptr, len) {
+      const c = ckGet(h);
+      if (!c) return 2n;
+      if (len > 0n && ptr === 0n) return 1n;
+      try {
+        const raw = ckRead(ptr, len);
+        if (raw.length === 0 || raw[0] !== "/"
+            || [...raw].some((ch) => ckIsCtl(ch.charCodeAt(0))))
+          return 1n;
+        c.path = raw;
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_cookie_set_expires: ckSetter((c, v) => { c.expires = v; }),
+    sa_cookie_set_max_age: ckSetter((c, v) => { c.maxAge = v; }),
+    sa_cookie_clear_expiry(h) {
+      const c = ckGet(h);
+      if (!c) return 2n;
+      c.expires = null;
+      c.maxAge = null;
+      return 0n;
+    },
+    sa_cookie_set_secure:
+      ckSetter((c, v) => { c.secure = v !== 0n; }),
+    sa_cookie_set_http_only:
+      ckSetter((c, v) => { c.httpOnly = v !== 0n; }),
+    sa_cookie_set_partitioned:
+      ckSetter((c, v) => { c.partitioned = v !== 0n; }),
+    sa_cookie_set_same_site(h, mode) {
+      const c = ckGet(h);
+      if (!c) return 2n;
+      const m = BigInt.asUintN(32, mode);
+      if (m > 3n) return 1n;
+      c.sameSite = Number(m);
+      return 0n;
+    },
+    sa_cookie_is_expired(h, now, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      const c = ckGet(h);
+      if (!c) return 2n;
+      if (c.expires !== null && c.expires <= now) storeU32(out, 1);
+      return 0n;
+    },
+    sa_cookie_domain_match(aptr, alen, bptr, blen, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      if ((alen > 0n && aptr === 0n) || (blen > 0n && bptr === 0n))
+        return 1n;
+      try {
+        let a = ckRead(aptr, alen);
+        const b = ckRead(bptr, blen);
+        if (a.startsWith(".")) a = a.slice(1);
+        storeU32(out, ckDomainMatch(a, b) ? 1 : 0);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_cookie_path_match(aptr, alen, bptr, blen, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      if ((alen > 0n && aptr === 0n) || (blen > 0n && bptr === 0n))
+        return 1n;
+      try {
+        const flag = ckPathMatch(ckRead(aptr, alen), ckRead(bptr, blen));
+        storeU32(out, flag ? 1 : 0);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_cookie_header_pair_count(ptr, len, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (len > 0n && ptr === 0n) return 1n;
+      try {
+        let count = 0;
+        for (const segment of ckRead(ptr, len).split(";")) {
+          const seg = ckTrimOws(segment);
+          if (seg === "") continue;
+          if (!ckParsePair(seg)) return 1n;
+          count++;
+        }
+        storeU64(out, BigInt(count));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_cookie_header_pair_at(ptr, len, want) {
+      ckErr = "";
+      if (len > 0n && ptr === 0n) return 0n;
+      try {
+        let idx = 0n;
+        for (const segment of ckRead(ptr, len).split(";")) {
+          const seg = ckTrimOws(segment);
+          if (seg === "") continue;
+          if (idx === want) {
+            const c = ckParsePair(seg);
+            if (c) return ckRegister(c);
+            ckErr = "cookie: invalid Cookie header pair";
+            return 0n;
+          }
+          idx++;
+        }
+        return 0n;
+      } catch { return 0n; }
+    },
+  });
+  // ---- cookie jar layer (unit 47b; interp sa_cookie_jar_*) ----
+  const ckDefaultPath = (uriPath) => {
+    if (uriPath.length === 0 || uriPath[0] !== "/") return "/";
+    const last = uriPath.lastIndexOf("/");
+    return last <= 0 ? "/" : uriPath.slice(0, last);
+  };
+  const ckSplitUrl = (url) => {
+    const schemeEnd = url.indexOf("://");
+    if (schemeEnd < 0) return null;
+    const scheme = url.slice(0, schemeEnd);
+    if (scheme === "" || [...scheme].some((c) =>
+        ckIsCtl(c.charCodeAt(0)) || c === " " || c === "/"))
+      return null;
+    const rest = url.slice(schemeEnd + 3);
+    let authEnd = rest.length;
+    for (let i = 0; i < rest.length; i++)
+      if ("/ ?#".includes(rest[i]) && rest[i] !== " " && i < authEnd)
+        authEnd = i;
+    let authority = rest.slice(0, authEnd);
+    const tail = rest.slice(authEnd);
+    const lastAt = authority.lastIndexOf("@");
+    if (lastAt >= 0) authority = authority.slice(lastAt + 1);
+    let host;
+    if (authority.startsWith("[")) {
+      const close = authority.indexOf("]");
+      if (close < 0) return null;
+      host = authority.slice(1, close);
+    } else {
+      const colon = authority.indexOf(":");
+      host = colon >= 0 ? authority.slice(0, colon) : authority;
+    }
+    if (host === "") return null;
+    let path = "";
+    if (tail.startsWith("/")) {
+      let pathEnd = tail.length;
+      for (let i = 0; i < tail.length; i++)
+        if ((tail[i] === "?" || tail[i] === "#") && i < pathEnd)
+          pathEnd = i;
+      path = tail.slice(0, pathEnd);
+    }
+    return { scheme, host, path };
+  };
+  const ckTrustworthy = (scheme, host) =>
+    ckEqFold(scheme, "https") || ckEqFold(scheme, "wss")
+    || ckEqFold(host, "localhost")
+    || (host.length >= 10
+        && ckEqFold(host.slice(host.length - 10), ".localhost"))
+    || host === "127.0.0.1" || host === "::1";
+  const ckCopy = (c) => ({ ...c });
+  const ckJarFind = (jar, name, domain, path) =>
+    jar.entries.find((e) => e.cookie.name === name
+      && e.cookie.domain === domain && e.cookie.path === path) ?? null;
+  const ckJarInsert = (jar, entry) => {
+    const domain = entry.domain ?? "";
+    const path = entry.path ?? "";
+    const old = ckJarFind(jar, entry.name, domain, path);
+    if (old) {
+      old.cookie = entry;
+      return 1; // replaced, keeps seq + position
+    }
+    jar.entries.push({ cookie: entry, seq: jar.nextSeq++ });
+    return 0;
+  };
+  const ckJarEvict = (jar, now) => {
+    const before = jar.entries.length;
+    jar.entries = jar.entries.filter((e) =>
+      e.cookie.expires === null || e.cookie.expires > now);
+    return before - jar.entries.length;
+  };
+  // SA_COOKIE_STORE_* outcome: 0 stored, 1 replaced, 2 deleted,
+  // 3 ignored-expired, 4 rejected.
+  const ckJarStoreParsed = (jar, url, parsed, now) => {
+    if (jar.policy === 1) return 4;
+    const hostLower = url.host.toLowerCase();
+    let domain, hostOnly;
+    if (parsed.domain !== null && jar.policy !== 2) {
+      if (!ckDomainMatch(parsed.domain, hostLower)) return 4;
+      domain = parsed.domain;
+      hostOnly = false;
+    } else {
+      domain = hostLower;
+      hostOnly = true;
+    }
+    if (parsed.secure && !ckTrustworthy(url.scheme, hostLower))
+      return 4;
+    const path = parsed.path ?? ckDefaultPath(url.path);
+    let expires;
+    if (parsed.maxAge !== null) {
+      if (parsed.maxAge <= 0n) expires = now;
+      else {
+        const sum = now + parsed.maxAge;
+        expires = sum > 9223372036854775807n
+          ? 9223372036854775807n : sum;
+      }
+    } else expires = parsed.expires;
+    const entry = ckCopy(parsed);
+    entry.domain = domain;
+    entry.hostOnly = hostOnly;
+    entry.path = path;
+    entry.expires = expires;
+    entry.maxAge = null;
+    if (expires !== null && expires <= now) {
+      const old = ckJarFind(jar, entry.name, domain, path);
+      if (old) {
+        jar.entries = jar.entries.filter((e) => e !== old);
+        return 2;
+      }
+      return 3;
+    }
+    return ckJarInsert(jar, entry);
+  };
+  const ckJarHeaderValue = (jar, url, now) => {
+    ckJarEvict(jar, now);
+    const matches = jar.entries.filter((e) => {
+      const c = e.cookie;
+      const domain = c.domain ?? "";
+      const path = c.path ?? "";
+      return (c.hostOnly ? ckEqFold(domain, url.host)
+                         : ckDomainMatch(domain, url.host))
+        && ckPathMatch(path, url.path)
+        && (!c.secure || ckTrustworthy(url.scheme, url.host));
+    });
+    if (matches.length === 0) return null;
+    matches.sort((a, b) => {
+      const pa = (a.cookie.path ?? "").length;
+      const pb = (b.cookie.path ?? "").length;
+      return pa !== pb ? pb - pa : a.seq - b.seq;
+    });
+    return matches.map((e) => ckSerialize(e.cookie, true)).join("; ");
+  };
+  const ckJarSaveText = (jar) => {
+    let out = "# Netscape HTTP Cookie File\n"
+      + "# Written by sa_std (sa_cookie_jar_save). "
+      + "HttpOnly cookies carry the #HttpOnly_ prefix.\n\n";
+    for (const e of jar.entries) {
+      const c = e.cookie;
+      if (c.httpOnly) out += "#HttpOnly_";
+      if (!c.hostOnly) out += ".";
+      out += (c.domain ?? "") + "\t"
+        + (c.hostOnly ? "FALSE" : "TRUE") + "\t"
+        + (c.path ?? "") + "\t"
+        + (c.secure ? "TRUE" : "FALSE") + "\t"
+        + (c.expires === null ? "0" : String(c.expires)) + "\t"
+        + c.name + "\t" + c.value + "\n";
+    }
+    return out;
+  };
+  const ckParseBoolWord = (s) =>
+    s === "TRUE" ? true : s === "FALSE" ? false : null;
+  const ckParseI64Strict = (s) => {
+    if (s.length === 0) return null;
+    let neg = false, start = 0;
+    if (s[0] === "-") { neg = true; start = 1; }
+    else if (s[0] === "+") start = 1;
+    if (start >= s.length) return null;
+    const limit = neg ? 9223372036854775808n : 9223372036854775807n;
+    let v = 0n;
+    for (let i = start; i < s.length; i++) {
+      const c = s[i];
+      if (c < "0" || c > "9") return null;
+      const digit = BigInt(c.charCodeAt(0) - 48);
+      if (v > (limit - digit) / 10n) return null;
+      v = v * 10n + digit;
+    }
+    return neg ? -v : v;
+  };
+  // Ok: entries array; Error: detail string for sa_cookie_last_error.
+  const ckParseNetscape = (data) => {
+    const pending = [];
+    const lines = data.split("\n");
+    for (let li = 0; li < lines.length; li++) {
+      let line = lines[li];
+      if (line.endsWith("\r")) line = line.slice(0, -1);
+      if (line === "") continue;
+      let httpOnly = false;
+      if (line.startsWith("#HttpOnly_")) {
+        httpOnly = true;
+        line = line.slice(10);
+      } else if (line[0] === "#") continue;
+      const fields = line.split("\t");
+      const nf = fields.length;
+      const no = li + 1;
+      if (nf > 7)
+        return `cookie: netscape line ${no} has too many fields`;
+      if (nf !== 7)
+        return `cookie: netscape line ${no} has ${nf} fields, want 7`;
+      const flagAll = ckParseBoolWord(fields[1]);
+      const secure = ckParseBoolWord(fields[3]);
+      const expiresRaw = ckParseI64Strict(fields[4]);
+      if (flagAll === null)
+        return `cookie: netscape line ${no} has a bad domain flag`;
+      if (secure === null)
+        return `cookie: netscape line ${no} has a bad secure flag`;
+      if (expiresRaw === null)
+        return `cookie: netscape line ${no} has a bad expiry`;
+      const domain = fields[0].startsWith(".")
+        ? fields[0].slice(1) : fields[0];
+      if (!ckValidDomain(domain))
+        return `cookie: netscape line ${no} has a bad domain`;
+      if (!ckValidName(fields[5]))
+        return `cookie: netscape line ${no} has a bad name`;
+      if (!ckValidValue(fields[6]))
+        return `cookie: netscape line ${no} has a bad value`;
+      if (!fields[2].startsWith("/"))
+        return `cookie: netscape line ${no} has a bad path`;
+      const entry = ckNewCookie(fields[5], fields[6]);
+      entry.domain = domain.toLowerCase();
+      entry.hostOnly = !flagAll;
+      entry.path = fields[2];
+      entry.expires = expiresRaw === 0n ? null : expiresRaw;
+      entry.secure = secure;
+      entry.httpOnly = httpOnly;
+      pending.push(entry);
+    }
+    return pending;
+  };
+  const ckJarGet = (h) => ckJars.get(ckKey(h)) ?? null;
+  const ckJarStoreAt = (jarH, urlPtr, urlLen, scPtr, scLen, now, out) => {
+    if (out === 0n) return 1n;
+    const jar = ckJarGet(jarH);
+    if (!jar) return 2n;
+    if ((urlLen > 0n && urlPtr === 0n)
+        || (scLen > 0n && scPtr === 0n)) return 1n;
+    try {
+      const url = ckSplitUrl(ckRead(urlPtr, urlLen));
+      if (!url) return 1n;
+      const parsed = ckParseSetCookie(ckRead(scPtr, scLen));
+      if (!parsed) return 1n;
+      storeU32(out, ckJarStoreParsed(jar, url, parsed, now));
+      return 0n;
+    } catch { return 1n; }
+  };
+  const ckJarHeaderAt = (jarH, urlPtr, urlLen, now, outPtr, outLen) => {
+    if (outPtr === 0n || outLen === 0n) return 1n;
+    storeU64(outPtr, 0n);
+    storeU64(outLen, 0n);
+    const jar = ckJarGet(jarH);
+    if (!jar) return 2n;
+    if (urlLen > 0n && urlPtr === 0n) return 1n;
+    try {
+      const url = ckSplitUrl(ckRead(urlPtr, urlLen));
+      if (!url) return 1n;
+      const header = ckJarHeaderValue(jar, url, now);
+      if (header === null) return 3n;
+      return ckOutString(outPtr, outLen, header);
+    } catch { return 1n; }
+  };
+  Object.assign(env, {
+    sa_cookie_jar_new() {
+      const h = ckNextHandle++;
+      ckJars.set(h, { policy: 0, entries: [], nextSeq: 1 });
+      return BigInt(h);
+    },
+    sa_cookie_jar_free(h) {
+      return ckJars.delete(ckKey(h)) ? 0n : 2n;
+    },
+    sa_cookie_jar_set_policy(h, policy) {
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      const p = BigInt.asUintN(32, policy);
+      if (p > 2n) return 1n;
+      jar.policy = Number(p);
+      return 0n;
+    },
+    sa_cookie_jar_policy(h, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      storeU32(out, jar.policy);
+      return 0n;
+    },
+    sa_cookie_jar_store(jarH, urlPtr, urlLen, scPtr, scLen, now, out) {
+      return ckJarStoreAt(jarH, urlPtr, urlLen, scPtr, scLen, now, out);
+    },
+    sa_cookie_jar_header(jarH, urlPtr, urlLen, now, outPtr, outLen) {
+      return ckJarHeaderAt(jarH, urlPtr, urlLen, now, outPtr, outLen);
+    },
+    sa_cookie_jar_count(h, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      storeU64(out, BigInt(jar.entries.length));
+      return 0n;
+    },
+    sa_cookie_jar_at(h, index) {
+      const jar = ckJarGet(h);
+      if (!jar) return 0n;
+      if (index < 0n || index >= BigInt(jar.entries.length))
+        return 0n;
+      const copy = ckCopy(jar.entries[Number(index)].cookie);
+      copy.maxAge = null;
+      return ckRegister(copy);
+    },
+    sa_cookie_jar_clear(h) {
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      jar.entries = [];
+      return 0n;
+    },
+    sa_cookie_jar_evict_expired(h, now, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      storeU64(out, BigInt(ckJarEvict(jar, now)));
+      return 0n;
+    },
+    sa_cookie_jar_save(h, pathPtr, pathLen) {
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      if (pathLen > 0n && pathPtr === 0n) return 1n;
+      if (pathLen === 0n) return 1n;
+      try {
+        writeFileSync(memStr(pathPtr, pathLen),
+                      Buffer.from(ckJarSaveText(jar), "latin1"));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_cookie_jar_load(h, pathPtr, pathLen, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const jar = ckJarGet(h);
+      if (!jar) return 2n;
+      if (pathLen > 0n && pathPtr === 0n) return 1n;
+      if (pathLen === 0n) return 1n;
+      try {
+        const data = readFileSync(memStr(pathPtr, pathLen));
+        if (data.length > 16 * 1024 * 1024) return 6n;
+        const parsed = ckParseNetscape(data.toString("latin1"));
+        if (typeof parsed === "string") {
+          ckErr = parsed;
+          return 1n;
+        }
+        for (const entry of parsed) ckJarInsert(jar, entry);
+        storeU64(out, BigInt(parsed.length));
+        return 0n;
+      } catch { return 6n; }
+    },
+    sa_cookie_jar_request_header(jarH, urlPtr, urlLen, outPtr, outLen) {
+      return ckJarHeaderAt(jarH, urlPtr, urlLen,
+                           BigInt(Math.floor(Date.now() / 1000)),
+                           outPtr, outLen);
+    },
+    sa_cookie_jar_store_response(jarH, urlPtr, urlLen, scPtr, scLen) {
+      // outcome discarded, as in the sci hook; status still returned
+      const scratch = hostAlloc(Buffer.alloc(8));
+      return ckJarStoreAt(jarH, urlPtr, urlLen, scPtr, scLen,
+                          BigInt(Math.floor(Date.now() / 1000)), scratch);
+    },
+  });
+  // ---- tui surface (unit 46; interp sa_std_tui_*, lib/tui.ml) ----
+  // Cell-buffer sessions with diff rendering; codes 0 ok, 1 bad
+  // arg, 2 bad handle, 3 out of range, 5 capacity, 6 io, 8 not a
+  // tty, 9 out too small (out_len still written, diff uncommitted).
+  const TUI_MAX_COLS = 512, TUI_MAX_ROWS = 256, TUI_MAX_SESS = 16;
+  const TUI_MAX_QUEUE = 4096;
+  const tuiDefault = () => ({ cp: 32, fg: 0xFFFFFFFF, bg: 0xFFFFFFFF,
+                              attrs: 0 });
+  const tuiInvalid = () => ({ cp: -1, fg: 0, bg: 0, attrs: 0 });
+  const tuiSessions = new Map();
+  let tuiNextHandle = 1;
+  const tuiKey = (h) => Number(BigInt.asIntN(63, h));
+  const tuiGet = (h) => tuiSessions.get(tuiKey(h)) ?? null;
+  const tuiU32 = (v) => Number(BigInt.asUintN(32, v));
+  const tuiInvalidate = (s) => {
+    s.prev = Array.from({ length: s.cols * s.rows }, tuiInvalid);
+  };
+  const tuiSetCell = (s, x, y, cp, fg, bg, attrs) => {
+    if (x < 0 || x >= s.cols || y < 0 || y >= s.rows) return 3;
+    if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+      return 1;
+    s.cur[y * s.cols + x] =
+      { cp: cp === 0 ? 32 : cp, fg, bg, attrs: attrs & 0x7F };
+    return 0;
+  };
+  // interp utf8_decode: invalid bytes decode as byte value, width 1
+  const tuiUtf8Decode = (buf, i) => {
+    const n = buf.length, b0 = buf[i];
+    const cont = (j) => j < n && (buf[j] & 0xC0) === 0x80;
+    if (b0 < 0x80) return [b0, 1];
+    if ((b0 & 0xE0) === 0xC0 && cont(i + 1))
+      return [((b0 & 0x1F) << 6) | (buf[i + 1] & 0x3F), 2];
+    if ((b0 & 0xF0) === 0xE0 && cont(i + 1) && cont(i + 2))
+      return [((b0 & 0x0F) << 12) | ((buf[i + 1] & 0x3F) << 6)
+              | (buf[i + 2] & 0x3F), 3];
+    if ((b0 & 0xF8) === 0xF0 && cont(i + 1) && cont(i + 2)
+        && cont(i + 3))
+      return [((b0 & 0x07) << 18) | ((buf[i + 1] & 0x3F) << 12)
+              | ((buf[i + 2] & 0x3F) << 6) | (buf[i + 3] & 0x3F), 4];
+    return [b0, 1];
+  };
+  const TUI_ATTR_SGR = [[1, "1"], [2, "2"], [4, "3"], [8, "4"],
+                        [16, "5"], [32, "7"], [64, "9"]];
+  const tuiAddUtf8 = (chunks, cp) => {
+    if (cp < 0x80) chunks.push(Buffer.from([cp]));
+    else if (cp < 0x800)
+      chunks.push(Buffer.from([0xC0 | (cp >> 6), 0x80 | (cp & 0x3F)]));
+    else if (cp < 0x10000)
+      chunks.push(Buffer.from([0xE0 | (cp >> 12),
+        0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F)]));
+    else
+      chunks.push(Buffer.from([0xF0 | (cp >> 18),
+        0x80 | ((cp >> 12) & 0x3F), 0x80 | ((cp >> 6) & 0x3F),
+        0x80 | (cp & 0x3F)]));
+  };
+  // Diff render; commits prev := cur (interp Tui.render).
+  const tuiRender = (s) => {
+    const chunks = [];
+    let any = false;
+    for (let y = 0; y < s.rows; y++)
+      for (let x = 0; x < s.cols; x++) {
+        const i = y * s.cols + x, c = s.cur[i], p = s.prev[i];
+        if (c.cp !== p.cp || c.fg !== p.fg || c.bg !== p.bg
+            || c.attrs !== p.attrs) {
+          any = true;
+          let head = `\x1b[${y + 1};${x + 1}H\x1b[0`;
+          for (const [bit, code] of TUI_ATTR_SGR)
+            if (c.attrs & bit) head += ";" + code;
+          if (c.fg !== 0xFFFFFFFF)
+            head += `;38;2;${(c.fg >> 16) & 0xFF};${(c.fg >> 8) & 0xFF};${c.fg & 0xFF}`;
+          if (c.bg !== 0xFFFFFFFF)
+            head += `;48;2;${(c.bg >> 16) & 0xFF};${(c.bg >> 8) & 0xFF};${c.bg & 0xFF}`;
+          chunks.push(Buffer.from(head + "m", "latin1"));
+          tuiAddUtf8(chunks, c.cp === 0 ? 32 : c.cp);
+        }
+      }
+    if (any) chunks.push(Buffer.from("\x1b[0m", "latin1"));
+    s.prev = s.cur.map((c) => ({ ...c }));
+    return Buffer.concat(chunks);
+  };
+  const tuiRenderPeek = (s) => {
+    const saved = s.prev;
+    const out = tuiRender(s);
+    s.prev = saved;
+    return out;
+  };
+  const TUI_ENTER_SEQ = "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?25l\x1b[2J\x1b[H";
+  const TUI_LEAVE_SEQ = "\x1b[?25h\x1b[?1006l\x1b[?1000l\x1b[?1049l";
+  const tuiWriteStdout = (buf) => {
+    let off = 0;
+    while (off < buf.length) {
+      const n = writeSync(1, buf, off, buf.length - off);
+      if (n <= 0) throw new Error("EIO");
+      off += n;
+    }
+  };
+  const tuiLeave = (s) => {
+    if (!s.entered) return 0;
+    s.entered = false;
+    let rc = 0;
+    try { tuiWriteStdout(Buffer.from(TUI_LEAVE_SEQ, "latin1")); }
+    catch { rc = 6; }
+    if (s.rawSet) {
+      s.rawSet = false;
+      try { process.stdin.setRawMode(false); } catch { rc = 6; }
+    }
+    return rc;
+  };
+  const tuiEnter = (s) => {
+    if (s.entered) return 0;
+    if (!process.stdin.isTTY) return 8;
+    try { process.stdin.setRawMode(true); } catch { return 6; }
+    try { tuiWriteStdout(Buffer.from(TUI_ENTER_SEQ, "latin1")); }
+    catch {
+      try { process.stdin.setRawMode(false); } catch { /* keep 6 */ }
+      return 6;
+    }
+    s.rawSet = true;
+    s.entered = true;
+    tuiInvalidate(s);
+    return 0;
+  };
+  // ---- events (interp parse_queue / poll_event) ----
+  const tuiNoEvent = () =>
+    ({ kind: 0, code: 0, x: 0, y: 0, mods: 0, button: 0 });
+  const tuiKeyEvent = (code, mods) =>
+    ({ kind: 1, code, x: 0, y: 0, mods, button: 0 });
+  const tuiConsume = (s, n) => { s.queue = s.queue.subarray(n); };
+  const tuiParseQueue = (s) => {
+    const q = s.queue, n = q.length;
+    if (n === 0) return null;
+    if (q[0] !== 0x1B) {
+      const [cp, w] = tuiUtf8Decode(q, 0);
+      if (w === 1 && q[0] >= 0xC0 && n < 4) {
+        const need = (q[0] & 0xE0) === 0xC0 ? 2
+          : (q[0] & 0xF0) === 0xE0 ? 3
+          : (q[0] & 0xF8) === 0xF0 ? 4 : 1;
+        if (n < need) return null;
+      }
+      tuiConsume(s, w);
+      const mods = cp >= 1 && cp <= 26 && cp !== 9 && cp !== 13
+        ? 4 : 0;
+      return tuiKeyEvent(cp, mods);
+    }
+    if (n === 1) {
+      tuiConsume(s, 1);
+      return tuiKeyEvent(27, 0);
+    }
+    if (q[1] === 0x5B) { // CSI
+      let i = 2;
+      while (i < n && q[i] >= 0x30 && q[i] <= 0x3F) i++;
+      const pEnd = i;
+      while (i < n && q[i] >= 0x20 && q[i] <= 0x2F) i++;
+      if (i >= n) return null;
+      const final = String.fromCharCode(q[i]);
+      const params = q.subarray(2, pEnd).toString("latin1");
+      tuiConsume(s, i + 1);
+      const nums = params === "" ? []
+        : (params[0] === "<" ? params.slice(1) : params)
+            .split(";")
+            .map((p) => (/^[+-]?\d+$/.test(p) ? parseInt(p, 10) : 0));
+      const nth = (k, d) => (k < nums.length ? nums[k] : d);
+      const modOf = (m) => (m <= 1 ? 0 : (m - 1) & 7);
+      if (params.length > 0 && params[0] === "<"
+          && (final === "M" || final === "m")) {
+        const b = nth(0, 0);
+        const mods = (b & 4 ? 1 : 0) | (b & 8 ? 2 : 0)
+          | (b & 16 ? 4 : 0);
+        const button = b & 64 ? 64 + (b & 1) : b & 3;
+        const code = final === "m" ? 0 : b & 32 ? 2 : 1;
+        return { kind: 2, code, x: Math.max(0, nth(1, 1) - 1),
+                 y: Math.max(0, nth(2, 1) - 1), mods, button };
+      }
+      const mods = modOf(nth(1, 1));
+      let code = 0;
+      if (final === "A") code = 1001;
+      else if (final === "B") code = 1002;
+      else if (final === "C") code = 1003;
+      else if (final === "D") code = 1004;
+      else if (final === "H") code = 1005;
+      else if (final === "F") code = 1006;
+      else if (final === "Z") code = 1023;
+      else if (final === "~") {
+        const map = { 1: 1005, 7: 1005, 2: 1009, 3: 1010, 4: 1006,
+          8: 1006, 5: 1007, 6: 1008, 11: 1011, 12: 1012, 13: 1013,
+          14: 1014, 15: 1015, 17: 1016, 18: 1017, 19: 1018,
+          20: 1019, 21: 1020, 23: 1021, 24: 1022 };
+        code = map[nth(0, 0)] ?? 0;
+      }
+      if (code === 0) return tuiNoEvent();
+      return tuiKeyEvent(code, final === "Z" ? mods | 1 : mods);
+    }
+    if (q[1] === 0x4F) { // SS3
+      if (n < 3) return null;
+      const final = String.fromCharCode(q[2]);
+      tuiConsume(s, 3);
+      const map = { A: 1001, B: 1002, C: 1003, D: 1004, H: 1005,
+                    F: 1006, P: 1011, Q: 1012, R: 1013, S: 1014 };
+      const code = map[final] ?? 0;
+      return code === 0 ? tuiNoEvent() : tuiKeyEvent(code, 0);
+    }
+    const [cp, w] = tuiUtf8Decode(q, 1); // Alt + key
+    tuiConsume(s, 1 + w);
+    return tuiKeyEvent(cp, 2);
+  };
+  const tuiSleepMs = (ms) => {
+    if (ms > 0)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  };
+  // One stdin read of up to 1024 bytes; null = would block (only
+  // when a deadline applies).  Throws on io error (interp rc 6).
+  const tuiReadStdin = (blocking) => {
+    const buf = Buffer.alloc(1024);
+    const handle = process.stdin._handle;
+    if (!blocking && handle && typeof handle.setBlocking === "function") {
+      handle.setBlocking(false);
+      try {
+        const got = readSync(0, buf, 0, 1024, null);
+        return buf.subarray(0, got);
+      } catch (e) {
+        if (e && e.code === "EAGAIN") return null;
+        throw e;
+      } finally {
+        try { handle.setBlocking(true); } catch { /* ignore */ }
+        process.stdin.unref?.();
+      }
+    }
+    const got = readSync(0, buf, 0, 1024, null);
+    return buf.subarray(0, got);
+  };
+  const tuiPollEvent = (s, timeoutMs) => {
+    let ev = tuiParseQueue(s);
+    if (ev) return [0, ev];
+    const deadline = timeoutMs < 0 ? null : Date.now() + timeoutMs;
+    for (;;) {
+      if (deadline !== null && Date.now() >= deadline) {
+        if (s.queue.length > 0 && s.queue[0] === 0x1B) {
+          tuiConsume(s, 1);
+          return [0, tuiKeyEvent(27, 0)];
+        }
+        return [0, tuiNoEvent()];
+      }
+      let chunk;
+      try { chunk = tuiReadStdin(deadline === null); }
+      catch { return [6, tuiNoEvent()]; }
+      if (chunk === null) {
+        tuiSleepMs(Math.min(5, deadline - Date.now()));
+        continue;
+      }
+      if (chunk.length === 0)
+        return [0, { ...tuiNoEvent(), kind: 4 }];
+      s.queue = Buffer.concat([s.queue, chunk]);
+      ev = tuiParseQueue(s);
+      if (ev) return [0, ev];
+    }
+  };
+  Object.assign(env, {
+    sa_std_tui_supported(out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 15);
+      return 0n;
+    },
+    sa_std_tui_create(cols, rows, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (cols < 1n || cols > BigInt(TUI_MAX_COLS)
+          || rows < 1n || rows > BigInt(TUI_MAX_ROWS)) return 1n;
+      if (tuiSessions.size >= TUI_MAX_SESS) return 5n;
+      const c = Number(cols), r = Number(rows);
+      const h = tuiNextHandle++;
+      tuiSessions.set(h, {
+        cols: c, rows: r,
+        cur: Array.from({ length: c * r }, tuiDefault),
+        prev: Array.from({ length: c * r }, tuiInvalid),
+        entered: false, queue: Buffer.alloc(0),
+      });
+      storeU64(out, BigInt(h));
+      return 0n;
+    },
+    sa_std_tui_destroy(h) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      tuiSessions.delete(tuiKey(h));
+      tuiLeave(s);
+      return 0n;
+    },
+    sa_std_tui_resize(h, cols, rows) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (cols < 1n || cols > BigInt(TUI_MAX_COLS)
+          || rows < 1n || rows > BigInt(TUI_MAX_ROWS)) return 1n;
+      const c = Number(cols), r = Number(rows);
+      const cur = Array.from({ length: c * r }, tuiDefault);
+      const w = Math.min(c, s.cols), hh = Math.min(r, s.rows);
+      for (let y = 0; y < hh; y++)
+        for (let x = 0; x < w; x++)
+          cur[y * c + x] = s.cur[y * s.cols + x];
+      s.cols = c; s.rows = r; s.cur = cur;
+      tuiInvalidate(s);
+      return 0n;
+    },
+    sa_std_tui_size(h, outCols, outRows) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (outCols === 0n || outRows === 0n) return 1n;
+      storeU64(outCols, BigInt(s.cols));
+      storeU64(outRows, BigInt(s.rows));
+      return 0n;
+    },
+    sa_std_tui_clear(h) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      s.cur = Array.from({ length: s.cols * s.rows }, tuiDefault);
+      return 0n;
+    },
+    sa_std_tui_invalidate(h) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      tuiInvalidate(s);
+      return 0n;
+    },
+    sa_std_tui_set_cell(h, x, y, cp, fg, bg, attrs) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (x < 0n || x >= BigInt(s.cols)
+          || y < 0n || y >= BigInt(s.rows)) return 3n;
+      return BigInt(tuiSetCell(s, Number(x), Number(y), tuiU32(cp),
+                               tuiU32(fg), tuiU32(bg), tuiU32(attrs)));
+    },
+    sa_std_tui_write_text(h, x, y, textPtr, len, fg, bg, attrs,
+                          outWritten) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (outWritten === 0n) return 1n;
+      storeU64(outWritten, 0n);
+      if (x < 0n || x >= BigInt(s.cols)
+          || y < 0n || y >= BigInt(s.rows)) return 3n;
+      if (len < 0n || len > 1048576n) return 1n;
+      if (len > 0n && textPtr === 0n) return 1n;
+      const text = len === 0n ? Buffer.alloc(0)
+                              : memBytes(textPtr, len);
+      const x0 = Number(x);
+      let cx = x0, cy = Number(y), written = 0, stop = false;
+      for (let i = 0; i < text.length && !stop;) {
+        const [cp, w] = tuiUtf8Decode(text, i);
+        i += w;
+        if (cp === 10) {
+          cx = x0; cy++;
+          if (cy >= s.rows) stop = true;
+        } else if (cp === 13) cx = x0;
+        else if (cp < 32 || cp === 127) { /* skip */ }
+        else if (cx >= s.cols) stop = true;
+        else {
+          // interp counts the cell even when set_cell rejects cp
+          tuiSetCell(s, cx, cy, cp, tuiU32(fg), tuiU32(bg),
+                     tuiU32(attrs));
+          cx++; written++;
+        }
+      }
+      storeU64(outWritten, BigInt(written));
+      return 0n;
+    },
+    sa_std_tui_render(h, out, cap, outLen) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (outLen === 0n) return 1n;
+      const bytes = tuiRenderPeek(s);
+      storeU64(outLen, BigInt(bytes.length));
+      if (cap < 0n || cap < BigInt(bytes.length)) return 9n;
+      if (bytes.length > 0 && out === 0n) return 1n;
+      tuiRender(s);
+      if (bytes.length > 0) writeMem(out, bytes);
+      return 0n;
+    },
+    sa_std_tui_feed(h, bytesPtr, len) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (len < 0n || len > 1048576n) return 1n;
+      if (len > 0n && bytesPtr === 0n) return 1n;
+      const bytes = len === 0n ? Buffer.alloc(0)
+                               : memBytes(bytesPtr, len);
+      if (s.queue.length + bytes.length > TUI_MAX_QUEUE) return 5n;
+      s.queue = Buffer.concat([s.queue, bytes]);
+      return 0n;
+    },
+    sa_std_tui_enter(h) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      return BigInt(tuiEnter(s));
+    },
+    sa_std_tui_leave(h) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      return BigInt(tuiLeave(s));
+    },
+    sa_std_tui_flush(h) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      const bytes = tuiRender(s); // commits even if write fails
+      try { tuiWriteStdout(bytes); return 0n; }
+      catch { return 6n; }
+    },
+    sa_std_tui_poll_event(h, timeoutMs, outEvent) {
+      const s = tuiGet(h);
+      if (!s) return 2n;
+      if (outEvent === 0n) return 1n;
+      const t = timeoutMs > 2147483647n ? 2147483647
+        : timeoutMs < -2147483648n ? -1 : Number(timeoutMs);
+      const [rc, ev] = tuiPollEvent(s, t);
+      const fields = [ev.kind, ev.code, ev.x, ev.y, ev.mods,
+                      ev.button, 0, 0];
+      fields.forEach((v, i) =>
+        storeU32(outEvent + BigInt(4 * i), v));
+      return BigInt(rc);
+    },
+  });
+  // ---- tree-sitter core parse/node (unit 48a; interp sa_ts_*) ----
+  // interp dlopens libtree-sitter + grammar .so files (lib/ts.ml);
+  // the node host has no dlopen/FFI path, so this is the
+  // missing-library surface exactly as interp behaves with no
+  // core present: available=0, parser/parse paths return
+  // ERR_UNSUPPORTED (8) after sci-order argument validation and
+  // out-slot clearing, and every handle op returns ERR_HANDLE
+  // (2) because the registries stay empty (no handle can ever be
+  // minted). Codes: 0 ok, 1 invalid, 2 handle, 8 unsupported.
+  const tsValidName = (ptr, len) => {
+    if (ptr === 0n || len === 0n || len > 64n) return false;
+    const b = memBytes(ptr, len);
+    for (const n of b)
+      if (!((n >= 97 && n <= 122) || (n >= 48 && n <= 57) || n === 95))
+        return false;
+    return true;
+  };
+  const tsOutHandle = (out, status) => {
+    if (out === 0n) return 1n;
+    storeU64(out, 0n);
+    return status;
+  };
+  const tsOutU32 = (out) => {
+    if (out === 0n) return 1n;
+    storeU32(out, 0);
+    return 2n;
+  };
+  const tsOutPair = (a, b) => {
+    if (a === 0n || b === 0n) return 1n;
+    storeU32(a, 0);
+    storeU32(b, 0);
+    return 2n;
+  };
+  Object.assign(env, {
+    sa_ts_available() { return 0n; },
+    sa_ts_parser_new(out) { return tsOutHandle(out, 8n); },
+    sa_ts_parser_free() { return 2n; },
+    sa_ts_parser_set_language(h, name, len) {
+      // name validated before the core probe (interp order)
+      if (!tsValidName(name, len)) return 1n;
+      return 8n;
+    },
+    sa_ts_parse(h, src, len, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (src === 0n || len > 0xffffffffn) return 1n;
+      return 8n;
+    },
+    sa_ts_tree_free() { return 2n; },
+    sa_ts_tree_root(h, out) { return tsOutHandle(out, 2n); },
+    // buffer surface: handle checked first, out_len untouched
+    sa_ts_tree_sexp() { return 2n; },
+    sa_ts_node_free() { return 2n; },
+    sa_ts_node_type() { return 2n; },
+    sa_ts_node_text() { return 2n; },
+    sa_ts_node_byte_range(h, a, b) { return tsOutPair(a, b); },
+    sa_ts_node_child_count(h, out) { return tsOutU32(out); },
+    sa_ts_node_named_child_count(h, out) { return tsOutU32(out); },
+    sa_ts_node_child(h, index, named, out) {
+      return tsOutHandle(out, 2n);
+    },
+    sa_ts_node_child_by_field(h, field, len, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (field === 0n || len === 0n || len > 64n) return 1n;
+      return 2n;
+    },
+    sa_ts_node_parent(h, out) { return tsOutHandle(out, 2n); },
+    sa_ts_node_is_named(h, out) { return tsOutU32(out); },
+    sa_ts_node_is_missing(h, out) { return tsOutU32(out); },
+    sa_ts_node_has_error(h, out) { return tsOutU32(out); },
+    sa_ts_node_start_point(h, a, b) { return tsOutPair(a, b); },
+    sa_ts_node_end_point(h, a, b) { return tsOutPair(a, b); },
+  });
+  // ---- tree-sitter query + incremental (unit 48b) ----
+  // Same missing-library surface: query/cursor creation returns
+  // 8 after validation, every handle op returns 2.
+  Object.assign(env, {
+    sa_ts_query_new(lang, llen, src, slen, out, errOff, errKind) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (errOff !== 0n) storeU32(errOff, 0);
+      if (errKind !== 0n) storeU32(errKind, 0);
+      if (!tsValidName(lang, llen)) return 1n;
+      if (src === 0n || slen > 0xffffffffn) return 1n;
+      return 8n;
+    },
+    sa_ts_query_free() { return 2n; },
+    sa_ts_query_pattern_count(h, out) { return tsOutU32(out); },
+    sa_ts_query_capture_count(h, out) { return tsOutU32(out); },
+    // handle checked first, out_len untouched
+    sa_ts_query_capture_name() { return 2n; },
+    sa_ts_query_cursor_new(out) { return tsOutHandle(out, 8n); },
+    sa_ts_query_cursor_free() { return 2n; },
+    sa_ts_query_exec() { return 2n; },
+    sa_ts_query_next_match(h, has, pattern, captures) {
+      if (has === 0n || pattern === 0n || captures === 0n) return 1n;
+      storeU32(has, 0);
+      storeU32(pattern, 0);
+      storeU32(captures, 0);
+      return 2n;
+    },
+    sa_ts_query_match_capture(h, index, out, capture) {
+      if (out === 0n || capture === 0n) return 1n;
+      storeU64(out, 0n);
+      storeU32(capture, 0);
+      return 2n;
+    },
+    sa_ts_tree_edit() { return 2n; },
+    sa_ts_parse_incremental(parser, old, src, len, out) {
+      // old_tree = 0 rejected before the out slot is cleared
+      if (old === 0n) return 1n;
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      if (src === 0n || len > 0xffffffffn) return 1n;
+      return 8n;
+    },
+  });
+  // ---- toml parse + read layer (unit 52a; interp sa_toml_*) ----
+  // TOML v1.0 document model mirroring lib/interp.ml toml_*:
+  // kinds 1 string 2 int 3 float 4 bool 5 datetime(raw) 6 array
+  // 7 table; insertion-ordered tables; created 0 implicit /
+  // 1 dotted / 2 header / 3 inline. Byte strings ride as latin1.
+  // Codes: 0 ok, 1 bad arg / wrong kind, 2 bad handle, 3 absent.
+  const tmDocs = new Map();
+  let tmNextHandle = 1;
+  let tmErr = "";
+  const tmKey = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+  const tmToInt = (v) => Number(BigInt.asIntN(63, BigInt(v)));
+  const tmRead = (ptr, len) => {
+    const n = tmToInt(len);
+    if (n <= 0) return "";
+    return memBytes(ptr, BigInt(n)).toString("latin1");
+  };
+  const tmOutStr = (outPtr, outLen, s) => {
+    storeU64(outPtr, hostAlloc(Buffer.from(s, "latin1")));
+    storeU64(outLen, BigInt(s.length));
+  };
+  const tmNewVal = (tk) => ({ tk, tb: false, ti: 0n, tf: 0, ts: "",
+    ta: [], ttab: [], aot: false, created: 0, header: false });
+  const tmNewTable = (created) => {
+    const v = tmNewVal(7); v.created = created; return v;
+  };
+  class TmFail extends Error {}
+  const tmParseDocument = (src) => {
+    const n = src.length;
+    let pos = 0;
+    const fail = (dup, msg) => {
+      let line = 1, col = 1;
+      for (let i = 0; i < Math.min(pos, n); i++) {
+        if (src[i] === "\n") { line++; col = 1; } else col++;
+      }
+      throw new TmFail(`toml: ${dup ? "duplicate key" : "syntax error"}`
+        + ` (${msg}) at line ${line}, col ${col}`);
+    };
+    const peek = () => (pos < n ? src[pos] : null);
+    const skipInlineWs = () => {
+      while (pos < n && (src[pos] === " " || src[pos] === "\t")) pos++;
+    };
+    const skipComment = () => {
+      if (peek() === "#")
+        while (pos < n && src[pos] !== "\n") pos++;
+    };
+    const skipTrivia = () => {
+      let go = true;
+      while (go && pos < n) {
+        const c = src[pos];
+        if (c === " " || c === "\t" || c === "\n" || c === "\r") pos++;
+        else if (c === "#") skipComment();
+        else go = false;
+      }
+    };
+    const expectEol = () => {
+      skipInlineWs(); skipComment();
+      if (pos < n) {
+        if (src[pos] === "\r") pos++;
+        if (pos < n && src[pos] === "\n") pos++;
+        else fail(false, "expected end of line");
+      }
+    };
+    const addUtf8 = (out, cp) => {
+      if (cp < 0x80) out.push(String.fromCharCode(cp));
+      else if (cp < 0x800) out.push(String.fromCharCode(
+        0xc0 | (cp >> 6), 0x80 | (cp & 0x3f)));
+      else if (cp < 0x10000) out.push(String.fromCharCode(
+        0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f),
+        0x80 | (cp & 0x3f)));
+      else out.push(String.fromCharCode(
+        0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f),
+        0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)));
+    };
+    const parseEscape = (out) => {
+      const c = peek();
+      if (c === null) fail(false, "dangling escape");
+      pos++;
+      switch (c) {
+        case "b": out.push("\b"); break;
+        case "t": out.push("\t"); break;
+        case "n": out.push("\n"); break;
+        case "f": out.push("\f"); break;
+        case "r": out.push("\r"); break;
+        case '"': out.push('"'); break;
+        case "\\": out.push("\\"); break;
+        case "e": out.push("\x1b"); break;
+        case "u": case "U": {
+          const digits = c === "u" ? 4 : 8;
+          if (pos + digits > n) fail(false, "short unicode escape");
+          const hex = src.slice(pos, pos + digits);
+          // OCaml int_of_string "0x..": underscores between digits ok
+          if (!/^[0-9a-fA-F](_?[0-9a-fA-F])*$/.test(hex))
+            fail(false, "bad unicode escape");
+          const cp = parseInt(hex.replaceAll("_", ""), 16);
+          pos += digits;
+          if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+            fail(false, "invalid unicode scalar");
+          addUtf8(out, cp);
+          break;
+        }
+        default: fail(false, "unknown escape");
+      }
+    };
+    const startsWith = (s) => src.startsWith(s, pos);
+    const parseBasicString = (multiline) => {
+      const out = [];
+      if (multiline) {
+        if (peek() === "\r") pos++;
+        if (peek() === "\n") pos++;
+      }
+      let done = false;
+      while (!done) {
+        const c = peek();
+        if (c === null) fail(false, "unterminated string");
+        else if (multiline && startsWith('"""')) {
+          pos += 3;
+          let extra = 0;
+          while (extra < 2 && peek() === '"') {
+            out.push('"'); pos++; extra++;
+          }
+          done = true;
+        } else if (!multiline && c === '"') { pos++; done = true; }
+        else if (!multiline && c === "\n")
+          fail(false, "newline in string");
+        else if (c === "\\") {
+          pos++;
+          let trimmed = false;
+          if (multiline) {
+            let p = pos, sawWs = false;
+            while (p < n && (src[p] === " " || src[p] === "\t"
+                   || src[p] === "\n" || src[p] === "\r")) {
+              sawWs = true; p++;
+            }
+            if (sawWs) { pos = p; trimmed = true; }
+          }
+          if (!trimmed) parseEscape(out);
+        } else { out.push(c); pos++; }
+      }
+      return out.join("");
+    };
+    const parseLiteralString = (multiline) => {
+      const out = [];
+      if (multiline) {
+        if (peek() === "\r") pos++;
+        if (peek() === "\n") pos++;
+      }
+      let done = false;
+      while (!done) {
+        const c = peek();
+        if (c === null) fail(false, "unterminated literal string");
+        else if (multiline && startsWith("'''")) {
+          pos += 3;
+          let extra = 0;
+          while (extra < 2 && peek() === "'") {
+            out.push("'"); pos++; extra++;
+          }
+          done = true;
+        } else if (!multiline && c === "'") { pos++; done = true; }
+        else if (!multiline && c === "\n")
+          fail(false, "newline in literal string");
+        else { out.push(c); pos++; }
+      }
+      return out.join("");
+    };
+    const isBareKeyChar = (c) =>
+      (c >= "A" && c <= "Z") || (c >= "a" && c <= "z")
+      || (c >= "0" && c <= "9") || c === "_" || c === "-";
+    const parseKeySegment = () => {
+      skipInlineWs();
+      const c = peek();
+      if (c === null) fail(false, "expected key");
+      if (c === '"') { pos++; return parseBasicString(false); }
+      if (c === "'") { pos++; return parseLiteralString(false); }
+      const start = pos;
+      while (pos < n && isBareKeyChar(src[pos])) pos++;
+      if (pos === start) fail(false, "expected key");
+      return src.slice(start, pos);
+    };
+    const parseDottedKey = () => {
+      const segs = [];
+      let go = true;
+      while (go) {
+        segs.push(parseKeySegment());
+        skipInlineWs();
+        if (peek() === ".") pos++; else go = false;
+      }
+      return segs;
+    };
+    const findEntry = (table, key) => {
+      const e = table.ttab.find(([k]) => k === key);
+      return e ? e[1] : null;
+    };
+    const descend = (v) => {
+      if (v.tk === 7) {
+        if (v.created === 3)
+          fail(false, "cannot extend an inline table");
+        return v;
+      }
+      if (v.tk === 6 && v.aot) {
+        const last = v.ta[v.ta.length - 1];
+        if (last && last.tk === 7) return last;
+        fail(false, "empty array of tables");
+      }
+      fail(false, "key conflicts with an existing value");
+    };
+    const navigate = (root, segs, flavor) => {
+      let current = root;
+      for (const seg of segs) {
+        const entry = findEntry(current, seg);
+        if (entry) current = descend(entry);
+        else {
+          const t = tmNewTable(flavor);
+          current.ttab.push([seg, t]);
+          current = t;
+        }
+      }
+      return current;
+    };
+    const insertValue = (table, key, value) => {
+      if (findEntry(table, key)) fail(true, key);
+      table.ttab.push([key, value]);
+    };
+    const parseBareToken = () => {
+      const start = pos;
+      while (pos < n && !" \t\n\r,]}#".includes(src[pos])) pos++;
+      return src.slice(start, pos);
+    };
+    const isDigit = (c) => c >= "0" && c <= "9";
+    const looksLikeDatetime = (token) => {
+      const m = token.length;
+      return (m >= 5 && isDigit(token[0]) && isDigit(token[1])
+              && isDigit(token[2]) && isDigit(token[3])
+              && token[4] === "-")
+        || (m >= 5 && isDigit(token[0]) && isDigit(token[1])
+            && token[2] === ":");
+    };
+    const parseIntToken = (cleaned) => {
+      const m = cleaned.length;
+      if (m === 0) return null;
+      let i = 0, neg = false;
+      if (cleaned[0] === "+" || cleaned[0] === "-") {
+        neg = cleaned[0] === "-"; i = 1;
+      }
+      let base = 10n;
+      if (i + 1 < m && cleaned[i] === "0") {
+        if (cleaned[i + 1] === "x") { base = 16n; i += 2; }
+        else if (cleaned[i + 1] === "o") { base = 8n; i += 2; }
+        else if (cleaned[i + 1] === "b") { base = 2n; i += 2; }
+      }
+      if (i >= m) return null;
+      const limit = neg ? 0x8000000000000000n : 0x7fffffffffffffffn;
+      let acc = 0n;
+      for (; i < m; i++) {
+        const c = cleaned[i];
+        const d = isDigit(c) ? c.charCodeAt(0) - 48
+          : c >= "a" && c <= "f" ? c.charCodeAt(0) - 87
+          : c >= "A" && c <= "F" ? c.charCodeAt(0) - 55 : -1;
+        if (d < 0 || BigInt(d) >= base) return null;
+        if (acc > (limit - BigInt(d)) / base) return null;
+        acc = acc * base + BigInt(d);
+      }
+      return neg ? -acc : acc;
+    };
+    const parseFloatToken = (cleaned) => {
+      const m = cleaned.length;
+      let i = 0;
+      if (m > 0 && (cleaned[0] === "+" || cleaned[0] === "-")) i = 1;
+      const rest = cleaned.slice(i);
+      if (rest === "inf" || rest === "nan") {
+        const v = Number(cleaned.replace("inf", "Infinity")
+          .replace("nan", "NaN"));
+        return Number.isNaN(v) && rest !== "nan" ? null : v;
+      }
+      let digits = 0;
+      while (i < m && isDigit(cleaned[i])) { i++; digits++; }
+      let fracDigits = 0;
+      if (i < m && cleaned[i] === ".") {
+        i++;
+        while (i < m && isDigit(cleaned[i])) { i++; fracDigits++; }
+      }
+      if (digits === 0 && fracDigits === 0) return null;
+      if (i < m && (cleaned[i] === "e" || cleaned[i] === "E")) {
+        i++;
+        if (i < m && (cleaned[i] === "+" || cleaned[i] === "-")) i++;
+        let edigits = 0;
+        while (i < m && isDigit(cleaned[i])) { i++; edigits++; }
+        if (edigits === 0) i = -1;
+      }
+      if (i !== m) return null;
+      const v = Number(cleaned);
+      return Number.isNaN(v) ? null : v;
+    };
+    // strict scalar validation: 1 int 2 float 3 datetime 4 inf/nan
+    const validateScalar = (token) => {
+      const m = token.length;
+      const digitAt = (i) => i < m && isDigit(token[i]);
+      const num = (i, len) => {
+        if (i + len > m) return null;
+        let acc = 0;
+        for (let j = i; j < i + len; j++) {
+          if (!digitAt(j)) return null;
+          acc = acc * 10 + (token.charCodeAt(j) - 48);
+        }
+        return acc;
+      };
+      const digitsUs = (i, isDig) => {
+        let j = i, count = 0, prevDig = false;
+        for (;;) {
+          if (j < m && isDig(token[j])) { j++; count++; prevDig = true; }
+          else if (j < m && token[j] === "_" && prevDig
+                   && j + 1 < m && isDig(token[j + 1])) {
+            j++; prevDig = false;
+          } else return [count, j];
+        }
+      };
+      const validDate = (i) => {
+        const y = num(i, 4), mo = num(i + 5, 2), d = num(i + 8, 2);
+        if (y === null || mo === null || d === null
+            || i + 10 > m || token[i + 4] !== "-" || token[i + 7] !== "-"
+            || mo < 1 || mo > 12) return null;
+        const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+        const dim = mo === 2 ? (leap ? 29 : 28)
+          : [4, 6, 9, 11].includes(mo) ? 30 : 31;
+        return d >= 1 && d <= dim ? i + 10 : null;
+      };
+      const validTime = (i) => {
+        const h = num(i, 2), mi = num(i + 3, 2), sec = num(i + 6, 2);
+        if (h === null || mi === null || sec === null
+            || i + 8 > m || token[i + 2] !== ":" || token[i + 5] !== ":"
+            || h > 23 || mi > 59 || sec > 59) return null;
+        const j = i + 8;
+        if (j < m && token[j] === ".") {
+          let k = j + 1;
+          while (digitAt(k)) k++;
+          return k === j + 1 ? null : k;
+        }
+        return j;
+      };
+      let datetimeCat;
+      if (m >= 10 && digitAt(0) && !digitAt(4) && token[4] === "-") {
+        const j = validDate(0);
+        if (j === null) datetimeCat = 0;
+        else if (j === m) datetimeCat = 3;
+        else if (token[j] === "T" || token[j] === "t") {
+          const k = validTime(j + 1);
+          if (k === null) datetimeCat = 0;
+          else if (k === m) datetimeCat = 3;
+          else if ((token[k] === "Z" || token[k] === "z")
+                   && k + 1 === m) datetimeCat = 3;
+          else if (token[k] === "+" || token[k] === "-") {
+            const oh = num(k + 1, 2), om = num(k + 4, 2);
+            datetimeCat = oh !== null && om !== null && k + 6 === m
+              && token[k + 3] === ":" && oh <= 23 && om <= 59 ? 3 : 0;
+          } else datetimeCat = 0;
+        } else datetimeCat = 0;
+      } else if (m >= 8 && digitAt(0) && digitAt(1) && token[2] === ":") {
+        const k = validTime(0);
+        datetimeCat = k !== null && k === m ? 3 : 0;
+      } else datetimeCat = -1;
+      if (datetimeCat >= 0) return datetimeCat;
+      let i = 0, signed = false;
+      if (m > 0 && (token[0] === "+" || token[0] === "-")) {
+        signed = true; i = 1;
+      }
+      const rest = token.slice(i);
+      if (rest === "inf" || rest === "nan") return 4;
+      if (!signed && m >= 2 && token[0] === "0"
+          && (token[1] === "x" || token[1] === "o" || token[1] === "b")) {
+        const isDig = token[1] === "x"
+          ? (c) => isDigit(c) || (c >= "a" && c <= "f")
+              || (c >= "A" && c <= "F")
+          : token[1] === "o" ? (c) => c >= "0" && c <= "7"
+          : (c) => c === "0" || c === "1";
+        const [count, j] = digitsUs(2, isDig);
+        return count > 0 && j === m ? 1 : 0;
+      }
+      if (!digitAt(i)) return 0;
+      let intOk, j;
+      if (token[i] === "0") {
+        intOk = !digitAt(i + 1) && !(i + 1 < m && token[i + 1] === "_");
+        j = i + 1;
+      } else {
+        const [count, j2] = digitsUs(i, isDigit);
+        intOk = count > 0; j = j2;
+      }
+      if (!intOk) return 0;
+      let isFloat = false, ok = true;
+      if (j < m && token[j] === ".") {
+        isFloat = true;
+        const [count, k] = digitsUs(j + 1, isDigit);
+        if (count === 0) ok = false;
+        j = k;
+      }
+      if (ok && j < m && (token[j] === "e" || token[j] === "E")) {
+        isFloat = true;
+        let k = j + 1;
+        if (k < m && (token[k] === "+" || token[k] === "-")) k++;
+        const [count, k2] = digitsUs(k, isDigit);
+        if (count === 0) ok = false;
+        j = k2;
+      }
+      if (!ok || j !== m) return 0;
+      return isFloat ? 2 : 1;
+    };
+    const parseScalarToken = (token) => {
+      if (token === "true" || token === "false") {
+        const v = tmNewVal(4); v.tb = token === "true"; return v;
+      }
+      const cat = validateScalar(token);
+      if (cat === 0) fail(false, "unrecognized value");
+      if (cat === 3) {
+        const v = tmNewVal(5); v.ts = token; return v;
+      }
+      if (token.length > 128) fail(false, "unrecognized value");
+      const cleaned = token.replaceAll("_", "");
+      if (cat === 1) {
+        const iv = parseIntToken(cleaned);
+        if (iv === null) fail(false, "unrecognized value");
+        const v = tmNewVal(2); v.ti = iv; return v;
+      }
+      const fv = parseFloatToken(cleaned);
+      if (fv === null) fail(false, "unrecognized value");
+      const v = tmNewVal(3); v.tf = fv; return v;
+    };
+    const parseValue = () => {
+      skipInlineWs();
+      const c = peek();
+      if (c === null) fail(false, "expected value");
+      if (c === '"') {
+        let s;
+        if (startsWith('"""')) { pos += 3; s = parseBasicString(true); }
+        else { pos++; s = parseBasicString(false); }
+        const v = tmNewVal(1); v.ts = s; return v;
+      }
+      if (c === "'") {
+        let s;
+        if (startsWith("'''")) { pos += 3; s = parseLiteralString(true); }
+        else { pos++; s = parseLiteralString(false); }
+        const v = tmNewVal(1); v.ts = s; return v;
+      }
+      if (c === "[") {
+        pos++;
+        const items = [];
+        let go = true;
+        while (go) {
+          skipTrivia();
+          if (peek() === "]") { pos++; go = false; }
+          else {
+            items.push(parseValue());
+            skipTrivia();
+            if (peek() === ",") pos++;
+            else if (peek() === "]") { pos++; go = false; }
+            else fail(false, "expected ',' or ']' in array");
+          }
+        }
+        const v = tmNewVal(6); v.ta = items; return v;
+      }
+      if (c === "{") {
+        pos++;
+        const table = tmNewTable(3);
+        let go = true;
+        while (go) {
+          skipInlineWs();
+          if (peek() === "}") { pos++; go = false; }
+          else {
+            parseKeyvalInto(table);
+            skipInlineWs();
+            if (peek() === ",") pos++;
+            else if (peek() === "}") { pos++; go = false; }
+            else fail(false, "expected ',' or '}' in inline table");
+          }
+        }
+        return table;
+      }
+      const token = parseBareToken();
+      if (token === "") fail(false, "expected value");
+      // offset datetime with a space instead of 'T' (unvalidated join)
+      let joined = null;
+      if (looksLikeDatetime(token) && token.length >= 10
+          && peek() === " ") {
+        pos++;
+        const tailStart = pos;
+        while (pos < n && !" \t\n,]}#".includes(src[pos])) pos++;
+        const tail = src.slice(tailStart, pos);
+        if (tail.length >= 5 && isDigit(tail[0]) && isDigit(tail[1])
+            && tail[2] === ":")
+          joined = token + "T" + tail;
+        else pos = tailStart - 1;
+      }
+      if (joined !== null) {
+        const v = tmNewVal(5); v.ts = joined; return v;
+      }
+      return parseScalarToken(token);
+    };
+    const parseKeyvalInto = (table) => {
+      const segs = parseDottedKey();
+      skipInlineWs();
+      if (peek() !== "=") fail(false, "expected '='");
+      pos++;
+      const value = parseValue();
+      const parent = navigate(table, segs.slice(0, -1), 1);
+      insertValue(parent, segs[segs.length - 1], value);
+    };
+    const parseHeader = (root) => {
+      pos++;
+      let isArray = false;
+      if (peek() === "[") { isArray = true; pos++; }
+      const segs = parseDottedKey();
+      skipInlineWs();
+      if (peek() !== "]") fail(false, "expected ']'");
+      pos++;
+      if (isArray) {
+        if (peek() !== "]") fail(false, "expected ']]'");
+        pos++;
+      }
+      expectEol();
+      const parent = navigate(root, segs.slice(0, -1), 0);
+      const last = segs[segs.length - 1];
+      if (isArray) {
+        const entry = findEntry(parent, last);
+        if (entry) {
+          if (entry.tk !== 6 || !entry.aot)
+            fail(false, "array table conflicts with existing value");
+          const t = tmNewTable(2); t.header = true;
+          entry.ta.push(t);
+          return t;
+        }
+        const t = tmNewTable(2); t.header = true;
+        const arr = tmNewVal(6); arr.aot = true; arr.ta = [t];
+        insertValue(parent, last, arr);
+        return t;
+      }
+      const entry = findEntry(parent, last);
+      if (entry) {
+        if (entry.tk !== 7)
+          fail(false, "table header conflicts with existing value");
+        if (entry.created !== 0 || entry.header) fail(true, last);
+        entry.created = 2; entry.header = true;
+        return entry;
+      }
+      const t = tmNewTable(2); t.header = true;
+      insertValue(parent, last, t);
+      return t;
+    };
+    try {
+      const root = tmNewTable(2);
+      root.header = true;
+      let current = root;
+      for (;;) {
+        skipTrivia();
+        if (pos >= n) break;
+        if (peek() === "[") current = parseHeader(root);
+        else { parseKeyvalInto(current); expectEol(); }
+      }
+      return { root };
+    } catch (e) {
+      if (e instanceof TmFail) return { error: e.message };
+      throw e;
+    }
+  };
+  const tmSplitPath = (path) => {
+    const n = path.length, segs = [];
+    let i = 0;
+    while (i < n) {
+      if (path[i] === ".") i++;
+      else if (path[i] === '"' || path[i] === "'") {
+        const quote = path[i], start = i + 1;
+        let j = start;
+        while (j < n && path[j] !== quote) j++;
+        segs.push(path.slice(start, j));
+        i = j < n ? j + 1 : j;
+      } else {
+        const start = i;
+        while (i < n && path[i] !== ".") i++;
+        segs.push(path.slice(start, i));
+      }
+    }
+    return segs;
+  };
+  const tmParseIndex = (seg) => {
+    const n = seg.length;
+    let i = 0;
+    if (n > 0 && seg[0] === "+") i = 1;
+    if (i >= n) return null;
+    let acc = 0n;
+    for (; i < n; i++) {
+      const c = seg[i];
+      if (c < "0" || c > "9") return null;
+      const d = BigInt(c.charCodeAt(0) - 48);
+      if (acc > (9223372036854775807n - d) / 10n) return null;
+      acc = acc * 10n + d;
+    }
+    return acc;
+  };
+  const tmResolve = (root, path) => {
+    const segs = tmSplitPath(path);
+    if (segs.length === 0) return null;
+    let currentTable = root, current = null;
+    for (const seg of segs) {
+      if (currentTable) {
+        const e = currentTable.ttab.find(([k]) => k === seg);
+        if (!e) return null;
+        current = e[1];
+      } else if (current && current.tk === 6) {
+        const idx = tmParseIndex(seg);
+        if (idx === null || idx < 0n
+            || idx >= BigInt(current.ta.length)) return null;
+        current = current.ta[Number(idx)];
+      } else return null;
+      currentTable = current.tk === 7 ? current : null;
+    }
+    return current;
+  };
+  const tmRegister = (root) => {
+    const h = tmNextHandle++;
+    tmDocs.set(h, { root, ser: "" });
+    return BigInt(h);
+  };
+  // read-side prologue shared shape: doc or error code, path or null
+  const tmDocPath = (h, pathPtr, pathLen) => {
+    const doc = tmDocs.get(tmKey(h));
+    if (!doc) return { code: 2n };
+    if (tmToInt(pathLen) > 0 && pathPtr === 0n) return { code: 1n };
+    try {
+      return { doc, path: tmRead(pathPtr, pathLen) };
+    } catch { return { code: 1n }; }
+  };
+  Object.assign(env, {
+    sa_toml_parse(ptr, len) {
+      tmErr = "";
+      const n = tmToInt(len);
+      if ((n > 0 && ptr === 0n) || n < 0) {
+        tmErr = "toml: invalid argument (null bytes)";
+        return 0n;
+      }
+      try {
+        const r = tmParseDocument(tmRead(ptr, len));
+        if (r.error) { tmErr = r.error; return 0n; }
+        return tmRegister(r.root);
+      } catch { return 0n; }
+    },
+    sa_toml_new() {
+      const root = tmNewTable(2);
+      root.header = true;
+      return tmRegister(root);
+    },
+    sa_toml_free(h) {
+      return tmDocs.delete(tmKey(h)) ? 0n : 2n;
+    },
+    sa_toml_last_error(outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      if (tmErr === "") {
+        storeU64(outPtr, 0n);
+        storeU64(outLen, 0n);
+        return 3n;
+      }
+      tmOutStr(outPtr, outLen, tmErr);
+      return 0n;
+    },
+    sa_toml_kind(h, pathPtr, pathLen, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      const r = tmDocPath(h, pathPtr, pathLen);
+      if (r.code) return r.code;
+      if (r.path === "") { storeU32(out, 7); return 0n; }
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      storeU32(out, v.tk);
+      return 0n;
+    },
+    sa_toml_get_string(h, p, pl, outPtr, outLen) {
+      return tmGetString(1, h, p, pl, outPtr, outLen);
+    },
+    sa_toml_get_datetime(h, p, pl, outPtr, outLen) {
+      return tmGetString(5, h, p, pl, outPtr, outLen);
+    },
+    sa_toml_get_i64(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 2) return 1n;
+      storeU64(out, v.ti);
+      return 0n;
+    },
+    sa_toml_get_f64(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      const zero = Buffer.alloc(8);
+      writeMem(out, zero);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 3) return 1n;
+      const buf = Buffer.alloc(8);
+      buf.writeDoubleLE(v.tf);
+      writeMem(out, buf);
+      return 0n;
+    },
+    sa_toml_get_bool(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 4) return 1n;
+      storeU32(out, v.tb ? 1 : 0);
+      return 0n;
+    },
+    sa_toml_array_len(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 6) return 1n;
+      storeU64(out, BigInt(v.ta.length));
+      return 0n;
+    },
+    sa_toml_table_len(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      if (r.path === "") {
+        storeU64(out, BigInt(r.doc.root.ttab.length));
+        return 0n;
+      }
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 7) return 1n;
+      storeU64(out, BigInt(v.ttab.length));
+      return 0n;
+    },
+    sa_toml_array_get_string(h, p, pl, idx, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 6) return 1n;
+      const i = BigInt(idx);
+      if (i < 0n || i >= BigInt(v.ta.length)) return 3n;
+      const item = v.ta[Number(i)];
+      if (item.tk !== 1) return 1n;
+      tmOutStr(outPtr, outLen, item.ts);
+      return 0n;
+    },
+    sa_toml_array_get_i64(h, p, pl, idx, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = tmResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 6) return 1n;
+      const i = BigInt(idx);
+      if (i < 0n || i >= BigInt(v.ta.length)) return 3n;
+      const item = v.ta[Number(i)];
+      if (item.tk !== 2) return 1n;
+      storeU64(out, item.ti);
+      return 0n;
+    },
+    sa_toml_table_key_at(h, p, pl, idx, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const r = tmDocPath(h, p, pl);
+      if (r.code) return r.code;
+      let table = null;
+      if (r.path === "") table = r.doc.root;
+      else {
+        const v = tmResolve(r.doc.root, r.path);
+        if (v && v.tk === 7) table = v;
+        else return v ? 1n : 3n;
+      }
+      const i = BigInt(idx);
+      if (i < 0n || i >= BigInt(table.ttab.length)) return 3n;
+      tmOutStr(outPtr, outLen, table.ttab[Number(i)][0]);
+      return 0n;
+    },
+  });
+  function tmGetString(want, h, p, pl, outPtr, outLen) {
+    if (outPtr === 0n || outLen === 0n) return 1n;
+    storeU64(outPtr, 0n);
+    storeU64(outLen, 0n);
+    const r = tmDocPath(h, p, pl);
+    if (r.code) return r.code;
+    const v = tmResolve(r.doc.root, r.path);
+    if (!v) return 3n;
+    if (v.tk !== want) return 1n;
+    tmOutStr(outPtr, outLen, v.ts);
+    return 0n;
+  }
+  // ---- toml write layer (unit 52b; interp sa_toml set/push/
+  // remove/stringify) ----
+  // set_* replaces at path (intermediate tables created, inline
+  // tables descendable, arrays by numeric segment only),
+  // array_push_* appends creating the array when free, remove
+  // deletes a key or array element, stringify emits TOML that
+  // parse reads back. Mirrors interp toml_walk_parent et al.
+  const tmWalkParent = (root, segs, create) => {
+    let table = root, i = 0;
+    const n = segs.length;
+    while (i < n) {
+      const seg = segs[i];
+      const e = table.ttab.find(([k]) => k === seg);
+      if (!e) {
+        if (!create) return { notFound: true };
+        const t = tmNewTable(1);
+        table.ttab.push([seg, t]);
+        table = t; i++;
+      } else {
+        const entry = e[1];
+        if (entry.tk === 6 && i + 1 < n) {
+          const idx = tmParseIndex(segs[i + 1]);
+          if (idx === null || idx < 0n
+              || idx >= BigInt(entry.ta.length))
+            return { invalid: true };
+          const elem = entry.ta[Number(idx)];
+          if (elem.tk !== 7) return { invalid: true };
+          table = elem; i += 2;
+        } else if (entry.tk === 7) {
+          table = entry; i++;
+        } else return { invalid: true };
+      }
+    }
+    return { table };
+  };
+  const tmSetValue = (doc, path, value) => {
+    const segs = tmSplitPath(path);
+    if (segs.length === 0) return 1n;
+    const parentSegs = segs.slice(0, -1);
+    if (tmWalkParent(doc.root, parentSegs, false).invalid) return 1n;
+    const r = tmWalkParent(doc.root, parentSegs, true);
+    if (!r.table) return 1n;
+    const key = segs[segs.length - 1];
+    const e = r.table.ttab.find(([k]) => k === key);
+    if (e) e[1] = value;
+    else r.table.ttab.push([key, value]);
+    doc.ser = "";
+    return 0n;
+  };
+  const tmPushValue = (doc, path, value, isTable) => {
+    const segs = tmSplitPath(path);
+    if (segs.length === 0) return 1n;
+    const existing = tmResolve(doc.root, path);
+    if (existing && (existing.tk !== 6
+        || (existing.aot && !isTable))) return 1n;
+    const parentSegs = segs.slice(0, -1);
+    if (tmWalkParent(doc.root, parentSegs, false).invalid) return 1n;
+    const r = tmWalkParent(doc.root, parentSegs, true);
+    if (!r.table) return 1n;
+    const key = segs[segs.length - 1];
+    const e = r.table.ttab.find(([k]) => k === key);
+    if (e) e[1].ta.push(value);
+    else {
+      const arr = tmNewVal(6);
+      arr.aot = isTable;
+      arr.ta = [value];
+      r.table.ttab.push([key, arr]);
+    }
+    doc.ser = "";
+    return 0n;
+  };
+  const tmRemoveAt = (doc, path) => {
+    const segs = tmSplitPath(path);
+    if (segs.length === 0) return 1n;
+    const n = segs.length;
+    let table = doc.root, i = 0;
+    while (i + 1 < n) {
+      const seg = segs[i];
+      const e = table.ttab.find(([k]) => k === seg);
+      if (!e) return 3n;
+      const entry = e[1];
+      if (entry.tk === 7) { table = entry; i++; }
+      else if (entry.tk === 6) {
+        const idx = tmParseIndex(segs[i + 1]);
+        if (idx === null || idx < 0n
+            || idx >= BigInt(entry.ta.length)) return 3n;
+        if (i + 2 === n) {
+          entry.ta.splice(Number(idx), 1);
+          doc.ser = "";
+          return 0n;
+        }
+        const elem = entry.ta[Number(idx)];
+        if (elem.tk !== 7) return 3n;
+        table = elem; i += 2;
+      } else return 3n;
+    }
+    const key = segs[segs.length - 1];
+    const at = table.ttab.findIndex(([k]) => k === key);
+    if (at < 0) return 3n;
+    table.ttab.splice(at, 1);
+    doc.ser = "";
+    return 0n;
+  };
+  const tmIsBareKey = (key) => key !== ""
+    && [...key].every((c) => (c >= "A" && c <= "Z")
+      || (c >= "a" && c <= "z") || (c >= "0" && c <= "9")
+      || c === "_" || c === "-");
+  const tmWriteEscaped = (out, s) => {
+    const hexd = "0123456789ABCDEF";
+    for (const c of s) {
+      if (c === '"') out.push('\\"');
+      else if (c === "\\") out.push("\\\\");
+      else if (c === "\b") out.push("\\b");
+      else if (c === "\t") out.push("\\t");
+      else if (c === "\n") out.push("\\n");
+      else if (c === "\f") out.push("\\f");
+      else if (c === "\r") out.push("\\r");
+      else {
+        const code = c.charCodeAt(0);
+        if (code < 0x20 || code === 0x7f)
+          out.push("\\u00" + hexd[(code >> 4) & 15] + hexd[code & 15]);
+        else out.push(c);
+      }
+    }
+  };
+  const tmWriteKey = (out, key) => {
+    if (tmIsBareKey(key)) out.push(key);
+    else { out.push('"'); tmWriteEscaped(out, key); out.push('"'); }
+  };
+  // interp json_f64_text: shortest round-trip digits, plain
+  // notation; non-finite handled by caller
+  const tmF64Text = (v) => {
+    if (!Number.isFinite(v)) return null;
+    const neg = Object.is(v, -0) || v < 0;
+    const av = Math.abs(v);
+    let etxt = null;
+    for (let ndig = 1; ndig <= 17; ndig++) {
+      const txt = av.toExponential(ndig - 1);
+      if (Number(txt) === av) { etxt = txt; break; }
+    }
+    if (etxt === null) etxt = av.toExponential(16);
+    const [mant, expS] = etxt.split("e");
+    const exp10 = parseInt(expS, 10);
+    let digits = mant.replace(".", "");
+    while (digits.length > 1 && digits.endsWith("0"))
+      digits = digits.slice(0, -1);
+    const n = digits.length;
+    let body;
+    if (exp10 >= n - 1) body = digits + "0".repeat(exp10 - (n - 1));
+    else if (exp10 >= 0)
+      body = digits.slice(0, exp10 + 1) + "."
+        + digits.slice(exp10 + 1);
+    else body = "0." + "0".repeat(-exp10 - 1) + digits;
+    return (neg ? "-" : "") + body;
+  };
+  const tmWriteFloat = (out, v) => {
+    if (Number.isNaN(v)) { out.push("nan"); return; }
+    if (v === Infinity) { out.push("inf"); return; }
+    if (v === -Infinity) { out.push("-inf"); return; }
+    const text = tmF64Text(v);
+    if (text === null) { out.push("nan"); return; }
+    out.push(text);
+    if (!text.includes(".") && !text.includes("e")
+        && !text.includes("E")) out.push(".0");
+  };
+  const tmWriteValue = (out, v) => {
+    switch (v.tk) {
+      case 1:
+        out.push('"'); tmWriteEscaped(out, v.ts); out.push('"');
+        break;
+      case 5: out.push(v.ts); break;
+      case 2: out.push(v.ti.toString()); break;
+      case 3: tmWriteFloat(out, v.tf); break;
+      case 4: out.push(v.tb ? "true" : "false"); break;
+      case 6:
+        out.push("[");
+        v.ta.forEach((item, idx) => {
+          if (idx > 0) out.push(", ");
+          tmWriteValue(out, item);
+        });
+        out.push("]");
+        break;
+      case 7:
+        out.push("{");
+        v.ttab.forEach(([k, item], idx) => {
+          if (idx > 0) out.push(",");
+          out.push(" ");
+          tmWriteKey(out, k);
+          out.push(" = ");
+          tmWriteValue(out, item);
+        });
+        if (v.ttab.length > 0) out.push(" ");
+        out.push("}");
+        break;
+      default: break;
+    }
+  };
+  const tmChildPrefix = (prefix, key) => {
+    const out = [];
+    tmWriteKey(out, key);
+    const seg = out.join("");
+    return prefix === "" ? seg : prefix + "." + seg;
+  };
+  const tmWriteTable = (out, table, prefix) => {
+    for (const [k, v] of table.ttab) {
+      if (v.tk !== 7 && !(v.tk === 6 && v.aot)) {
+        tmWriteKey(out, k);
+        out.push(" = ");
+        tmWriteValue(out, v);
+        out.push("\n");
+      }
+    }
+    for (const [k, v] of table.ttab) {
+      if (v.tk === 7) {
+        const p = tmChildPrefix(prefix, k);
+        out.push("[", p, "]\n");
+        tmWriteTable(out, v, p);
+      }
+    }
+    for (const [k, v] of table.ttab) {
+      if (v.tk === 6 && v.aot) {
+        const p = tmChildPrefix(prefix, k);
+        for (const elem of v.ta) {
+          if (elem.tk === 7) {
+            out.push("[[", p, "]]\n");
+            tmWriteTable(out, elem, p);
+          }
+        }
+      }
+    }
+  };
+  const tmStringifyDoc = (doc) => {
+    const out = [];
+    tmWriteTable(out, doc.root, "");
+    return out.join("");
+  };
+  // write-side prologue: handle first, then path/value null checks
+  const tmDocWrite = (h, pathPtr, pathLen, valPtr, valLen) => {
+    const doc = tmDocs.get(tmKey(h));
+    if (!doc) return { code: 2n };
+    if (tmToInt(pathLen) > 0 && pathPtr === 0n) return { code: 1n };
+    if (valPtr !== undefined && tmToInt(valLen) > 0
+        && valPtr === 0n) return { code: 1n };
+    try {
+      const r = { doc, path: tmRead(pathPtr, pathLen) };
+      if (valPtr !== undefined) r.raw = tmRead(valPtr, valLen);
+      return r;
+    } catch { return { code: 1n }; }
+  };
+  const tmSetString = (kind) => (h, p, pl, vp, vl) => {
+    const r = tmDocWrite(h, p, pl, vp, vl);
+    if (r.code) return r.code;
+    const v = tmNewVal(kind); v.ts = r.raw;
+    return tmSetValue(r.doc, r.path, v);
+  };
+  const tmPushString = (kind) => (h, p, pl, vp, vl) => {
+    const r = tmDocWrite(h, p, pl, vp, vl);
+    if (r.code) return r.code;
+    const v = tmNewVal(kind); v.ts = r.raw;
+    return tmPushValue(r.doc, r.path, v, false);
+  };
+  const tmScalarVal = (kind, raw) => {
+    const v = tmNewVal(kind);
+    if (kind === 2) v.ti = BigInt(raw);
+    else if (kind === 3) v.tf = raw;
+    else v.tb = BigInt.asUintN(32, BigInt(raw)) !== 0n;
+    return v;
+  };
+  const tmSetScalar = (kind) => (h, p, pl, raw) => {
+    const r = tmDocWrite(h, p, pl);
+    if (r.code) return r.code;
+    return tmSetValue(r.doc, r.path, tmScalarVal(kind, raw));
+  };
+  const tmPushScalar = (kind) => (h, p, pl, raw) => {
+    const r = tmDocWrite(h, p, pl);
+    if (r.code) return r.code;
+    return tmPushValue(r.doc, r.path, tmScalarVal(kind, raw), false);
+  };
+  Object.assign(env, {
+    sa_toml_set_string: tmSetString(1),
+    sa_toml_set_datetime: tmSetString(5),
+    sa_toml_array_push_string: tmPushString(1),
+    sa_toml_array_push_datetime: tmPushString(5),
+    sa_toml_set_i64: tmSetScalar(2),
+    sa_toml_set_f64: tmSetScalar(3),
+    sa_toml_set_bool: tmSetScalar(4),
+    sa_toml_array_push_i64: tmPushScalar(2),
+    sa_toml_array_push_f64: tmPushScalar(3),
+    sa_toml_array_push_bool: tmPushScalar(4),
+    sa_toml_set_table(h, p, pl) {
+      const r = tmDocWrite(h, p, pl);
+      if (r.code) return r.code;
+      const segs = tmSplitPath(r.path);
+      if (segs.length === 0) return 1n;
+      const parentSegs = segs.slice(0, -1);
+      if (tmWalkParent(r.doc.root, parentSegs, false).invalid)
+        return 1n;
+      const w = tmWalkParent(r.doc.root, parentSegs, true);
+      if (!w.table) return 1n;
+      const key = segs[segs.length - 1];
+      const e = w.table.ttab.find(([k]) => k === key);
+      if (e) {
+        if (e[1].tk !== 7) return 1n;
+        r.doc.ser = "";
+        return 0n;
+      }
+      w.table.ttab.push([key, tmNewTable(1)]);
+      r.doc.ser = "";
+      return 0n;
+    },
+    sa_toml_array_push_table(h, p, pl) {
+      const r = tmDocWrite(h, p, pl);
+      if (r.code) return r.code;
+      const t = tmNewTable(2);
+      t.header = true;
+      return tmPushValue(r.doc, r.path, t, true);
+    },
+    sa_toml_remove(h, p, pl) {
+      const r = tmDocWrite(h, p, pl);
+      if (r.code) return r.code;
+      return tmRemoveAt(r.doc, r.path);
+    },
+    sa_toml_stringify(h, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const doc = tmDocs.get(tmKey(h));
+      if (!doc) return 2n;
+      const text = tmStringifyDoc(doc);
+      doc.ser = text;
+      tmOutStr(outPtr, outLen, text);
+      return 0n;
+    },
+  });
+  // ---- yaml parse + read layer (unit 53a; interp sa_yaml_*) ----
+  // Configuration-grade YAML 1.2 subset mirroring lib/interp.ml
+  // y_*/yaml_*: kinds 1 null 2 bool 3 int 4 float 5 string
+  // 6 array 7 table; block/flow, plain/single/double scalars,
+  // literal/folded block scalars, multi-document streams,
+  // anchors/aliases (deep copies), merge keys. Tags, complex
+  // keys, tab indentation, duplicate keys are hard errors with
+  // line/col. Byte strings ride as latin1.
+  // Codes: 0 ok, 1 bad arg / wrong kind, 2 bad handle, 3 absent.
+  const ymDocs = new Map();
+  let ymNextHandle = 1;
+  let ymErr = "";
+  const ymKey = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+  const ymToInt = (v) => Number(BigInt.asIntN(63, BigInt(v)));
+  const ymRead = (ptr, len) => {
+    const n = ymToInt(len);
+    if (n <= 0) return "";
+    return memBytes(ptr, BigInt(n)).toString("latin1");
+  };
+  const ymOutStr = (outPtr, outLen, s) => {
+    storeU64(outPtr, hostAlloc(Buffer.from(s, "latin1")));
+    storeU64(outLen, BigInt(s.length));
+  };
+  const ymNewVal = (tk) => ({ tk, tb: false, ti: 0n, tf: 0, ts: "",
+    ta: [], ttab: [] });
+  class YmFail extends Error {}
+  class YmUnterminated extends Error {}
+  const ymFailAt = (line, col, msg) => {
+    throw new YmFail(
+      `yaml: syntax error (${msg}) at line ${line}, col ${col}`);
+  };
+  const ymFailUnsupported = (line, col, msg) => {
+    throw new YmFail(
+      `yaml: unsupported (${msg}) at line ${line}, col ${col}`);
+  };
+  const ymFailDup = (key, line, col) => {
+    throw new YmFail(
+      `yaml: duplicate key (${key}) at line ${line}, col ${col}`);
+  };
+  const ymFailAlias = (name, line, col) => {
+    throw new YmFail(
+      `yaml: unknown alias (${name}) at line ${line}, col ${col}`);
+  };
+  const ymRtrim = (s) => {
+    let e = s.length;
+    while (e > 0 && (s[e - 1] === " " || s[e - 1] === "\t"
+                     || s[e - 1] === "\r")) e--;
+    return s.slice(0, e);
+  };
+  const ymTrim = (s) => {
+    let i = 0;
+    while (i < s.length && (s[i] === " " || s[i] === "\t")) i++;
+    return ymRtrim(s.slice(i));
+  };
+  const ymIsBlank = (s) => {
+    for (const c of s) if (c !== " " && c !== "\t") return false;
+    return true;
+  };
+  const ymIsComment = (s) => {
+    let i = 0;
+    while (i < s.length && (s[i] === " " || s[i] === "\t")) i++;
+    return i < s.length && s[i] === "#";
+  };
+  const ymStripComment = (s) => {
+    const n = s.length;
+    let i = 0, quote = null;
+    while (i < n) {
+      const c = s[i];
+      if (quote === "'") {
+        if (c === "'") {
+          if (i + 1 < n && s[i + 1] === "'") i += 2;
+          else { quote = null; i++; }
+        } else i++;
+      } else if (quote === '"') {
+        if (c === "\\") i += 2;
+        else { if (c === '"') quote = null; i++; }
+      } else if (c === "#"
+                 && (i === 0 || s[i - 1] === " " || s[i - 1] === "\t"))
+        return ymRtrim(s.slice(0, i));
+      else {
+        if ((c === "'" || c === '"')
+            && (i === 0 || s[i - 1] === " " || s[i - 1] === "\t"
+                || s[i - 1] === ":" || s[i - 1] === "["
+                || s[i - 1] === "{" || s[i - 1] === ","))
+          quote = c;
+        i++;
+      }
+    }
+    return ymRtrim(s);
+  };
+  const ymPeek = (cur) =>
+    cur.i < cur.buf.length ? cur.buf[cur.i] : null;
+  const ymPeekAt = (cur, off) =>
+    cur.i + off < cur.buf.length ? cur.buf[cur.i + off] : null;
+  const ymBump = (cur) => {
+    const c = ymPeek(cur);
+    if (c === null) return null;
+    cur.i++;
+    if (c === "\n") { cur.line++; cur.col = 1; }
+    else cur.col++;
+    return c;
+  };
+  const ymConsumeNewlineRun = (cur) => {
+    let n = 0;
+    while (ymPeek(cur) === "\n") {
+      ymBump(cur); n++;
+      while (ymPeek(cur) === " " || ymPeek(cur) === "\t") ymBump(cur);
+    }
+    return n;
+  };
+  const ymAppendFolded = (out, newlines) => {
+    if (newlines <= 1) out.push(" ");
+    else for (let k = 0; k < newlines - 1; k++) out.push("\n");
+  };
+  const ymSpacesBeforeNewline = (cur) => {
+    let j = cur.i;
+    const n = cur.buf.length;
+    while (j < n && (cur.buf[j] === " " || cur.buf[j] === "\t")) j++;
+    return j < n && cur.buf[j] === "\n";
+  };
+  const ymParseSingle = (cur) => {
+    ymBump(cur);
+    const out = [];
+    for (;;) {
+      const c = ymPeek(cur);
+      if (c === null) throw new YmUnterminated();
+      else if (c === "'") {
+        if (ymPeekAt(cur, 1) === "'") {
+          ymBump(cur); ymBump(cur); out.push("'");
+        } else { ymBump(cur); return out.join(""); }
+      } else if (c === "\n") {
+        const n = ymConsumeNewlineRun(cur);
+        const next = ymPeek(cur);
+        if (next !== null && next !== "'" && out.length > 0)
+          ymAppendFolded(out, n);
+      } else if ((c === " " || c === "\t")
+                 && ymSpacesBeforeNewline(cur)) {
+        while (ymPeek(cur) === " " || ymPeek(cur) === "\t") ymBump(cur);
+      } else { out.push(c); ymBump(cur); }
+    }
+  };
+  const ymAppendCodepoint = (out, cp, line, col) => {
+    if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+      ymFailAt(line, col,
+        "escape sequence is not a valid unicode codepoint");
+    if (cp < 0x80) out.push(String.fromCharCode(cp));
+    else if (cp < 0x800) out.push(String.fromCharCode(
+      0xc0 | (cp >> 6), 0x80 | (cp & 0x3f)));
+    else if (cp < 0x10000) out.push(String.fromCharCode(
+      0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f),
+      0x80 | (cp & 0x3f)));
+    else out.push(String.fromCharCode(
+      0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f),
+      0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)));
+  };
+  const ymParseDouble = (cur) => {
+    ymBump(cur);
+    const out = [];
+    for (;;) {
+      const c = ymPeek(cur);
+      if (c === null) throw new YmUnterminated();
+      else if (c === '"') { ymBump(cur); return out.join(""); }
+      else if (c === "\n") {
+        const n = ymConsumeNewlineRun(cur);
+        const next = ymPeek(cur);
+        if (next !== null && next !== '"' && out.length > 0)
+          ymAppendFolded(out, n);
+      } else if ((c === " " || c === "\t")
+                 && ymSpacesBeforeNewline(cur)) {
+        while (ymPeek(cur) === " " || ymPeek(cur) === "\t") ymBump(cur);
+      } else if (c === "\\") {
+        const escLine = cur.line, escCol = cur.col;
+        ymBump(cur);
+        const e = ymPeek(cur);
+        if (e === null) throw new YmUnterminated();
+        else if (e === "\n") ymConsumeNewlineRun(cur);
+        else {
+          ymBump(cur);
+          switch (e) {
+            case "0": out.push("\0"); break;
+            case "a": out.push("\x07"); break;
+            case "b": out.push("\b"); break;
+            case "t": case "\t": out.push("\t"); break;
+            case "n": out.push("\n"); break;
+            case "v": out.push("\x0b"); break;
+            case "f": out.push("\f"); break;
+            case "r": out.push("\r"); break;
+            case "e": out.push("\x1b"); break;
+            case '"': out.push('"'); break;
+            case "/": out.push("/"); break;
+            case "\\": out.push("\\"); break;
+            case " ": out.push(" "); break;
+            case "N": ymAppendCodepoint(out, 0x85, escLine, escCol); break;
+            case "_": ymAppendCodepoint(out, 0xa0, escLine, escCol); break;
+            case "L": ymAppendCodepoint(out, 0x2028, escLine, escCol); break;
+            case "P": ymAppendCodepoint(out, 0x2029, escLine, escCol); break;
+            case "x": case "u": case "U": {
+              const digits = e === "x" ? 2 : e === "u" ? 4 : 8;
+              let cp = 0;
+              for (let k = 0; k < digits; k++) {
+                const h = ymPeek(cur);
+                if (h === null) throw new YmUnterminated();
+                let d;
+                if (h >= "0" && h <= "9") d = h.charCodeAt(0) - 48;
+                else if (h >= "a" && h <= "f") d = h.charCodeAt(0) - 87;
+                else if (h >= "A" && h <= "F") d = h.charCodeAt(0) - 55;
+                else ymFailAt(escLine, escCol,
+                  "invalid hex digit in escape sequence");
+                cp = cp * 16 + d;
+                ymBump(cur);
+              }
+              ymAppendCodepoint(out, cp, escLine, escCol);
+              break;
+            }
+            default:
+              ymFailAt(escLine, escCol,
+                "unknown escape character in double-quoted scalar");
+          }
+        }
+      } else { out.push(c); ymBump(cur); }
+    }
+  };
+  const ymIsNull = (t) =>
+    t === "" || t === "~" || t === "null" || t === "Null"
+    || t === "NULL";
+  const ymDigitVal = (c) => {
+    if (c >= "0" && c <= "9") return c.charCodeAt(0) - 48;
+    if (c >= "a" && c <= "f") return c.charCodeAt(0) - 87;
+    if (c >= "A" && c <= "F") return c.charCodeAt(0) - 55;
+    return 0;
+  };
+  const ymIsDigitBase = (c, base) => {
+    let v = null;
+    if (c >= "0" && c <= "9") v = c.charCodeAt(0) - 48;
+    else if (c >= "a" && c <= "f") v = c.charCodeAt(0) - 87;
+    else if (c >= "A" && c <= "F") v = c.charCodeAt(0) - 55;
+    return v !== null && v < base;
+  };
+  const ymValidDigitRun = (s, base) => {
+    const n = s.length;
+    if (n === 0 || s[0] === "_" || s[n - 1] === "_") return false;
+    let prevUs = false, ok = true;
+    for (const c of s) {
+      if (c === "_") { if (prevUs) ok = false; prevUs = true; }
+      else {
+        if (!ymIsDigitBase(c, base)) ok = false;
+        prevUs = false;
+      }
+    }
+    return ok;
+  };
+  // [neg, base, digits] or null
+  const ymIntSyntax = (text) => {
+    const n = text.length;
+    let neg = false, start = 0;
+    if (n > 0 && (text[0] === "+" || text[0] === "-")) {
+      neg = text[0] === "-"; start = 1;
+    }
+    const s = text.slice(start);
+    const m = s.length;
+    if (m === 0) return null;
+    if (m > 2 && s[0] === "0" && (s[1] === "x" || s[1] === "X"))
+      return ymValidDigitRun(s.slice(2), 16)
+        ? [neg, 16, s.slice(2)] : null;
+    if (m > 2 && s[0] === "0" && (s[1] === "o" || s[1] === "O"))
+      return ymValidDigitRun(s.slice(2), 8)
+        ? [neg, 8, s.slice(2)] : null;
+    if (m > 2 && s[0] === "0" && (s[1] === "b" || s[1] === "B"))
+      return ymValidDigitRun(s.slice(2), 2)
+        ? [neg, 2, s.slice(2)] : null;
+    if (m > 1 && s[0] === "0" && ymValidDigitRun(s, 8))
+      return [neg, 8, s];
+    if (ymValidDigitRun(s, 10)) return [neg, 10, s];
+    return null;
+  };
+  const ymParseIntExact = ([neg, base, digits]) => {
+    let mag = 0n, overflow = false;
+    const b = BigInt(base);
+    for (const c of digits) {
+      if (c !== "_" && !overflow) {
+        const d = BigInt(ymDigitVal(c));
+        const limit = ((1n << 64n) - 1n - d) / b;
+        if (mag > limit) overflow = true;
+        else mag = mag * b + d;
+      }
+    }
+    if (overflow) return null;
+    if (neg) {
+      if (mag > (1n << 63n)) return null;
+      return mag === (1n << 63n) ? -(1n << 63n) : -mag;
+    }
+    if (mag > (1n << 63n) - 1n) return null;
+    return mag;
+  };
+  const ymFloatFromInt = ([neg, base, digits]) => {
+    let v = 0;
+    for (const c of digits)
+      if (c !== "_") v = v * base + ymDigitVal(c);
+    return neg ? -v : v;
+  };
+  const ymParseFloat = (text) => {
+    const n = text.length;
+    let neg = false, start = 0;
+    if (n > 0 && (text[0] === "+" || text[0] === "-")) {
+      neg = text[0] === "-"; start = 1;
+    }
+    const s = text.slice(start);
+    if (s === ".inf" || s === ".Inf" || s === ".INF")
+      return neg ? -Infinity : Infinity;
+    if (s === ".nan" || s === ".NaN" || s === ".NAN") return NaN;
+    const ei = s.indexOf("e"), ej = s.indexOf("E");
+    let mant, exp = null;
+    if (ei >= 0 && ej >= 0) {
+      const k = Math.min(ei, ej);
+      mant = s.slice(0, k); exp = s.slice(k + 1);
+    } else if (ei >= 0) { mant = s.slice(0, ei); exp = s.slice(ei + 1); }
+    else if (ej >= 0) { mant = s.slice(0, ej); exp = s.slice(ej + 1); }
+    else mant = s;
+    let expOk = true;
+    if (exp !== null) {
+      const ed = exp.length > 0 && (exp[0] === "+" || exp[0] === "-")
+        ? exp.slice(1) : exp;
+      expOk = ymValidDigitRun(ed, 10);
+    }
+    let mantOk;
+    const di = mant.indexOf(".");
+    if (di >= 0) {
+      const a = mant.slice(0, di), b = mant.slice(di + 1);
+      mantOk = !(a === "" && b === "")
+        && (a === "" || ymValidDigitRun(a, 10))
+        && (b === "" || ymValidDigitRun(b, 10));
+    } else mantOk = exp !== null && ymValidDigitRun(mant, 10);
+    if (!(expOk && mantOk)) return null;
+    let cleaned = (neg ? "-" : "") + s.replaceAll("_", "");
+    if (cleaned.length >= 128) return null;
+    const ci = cleaned.indexOf(".");
+    if (ci >= 0 && (ci + 1 === cleaned.length
+                    || cleaned[ci + 1] === "e"
+                    || cleaned[ci + 1] === "E"))
+      cleaned = cleaned.slice(0, ci + 1) + "0" + cleaned.slice(ci + 1);
+    const v = Number(cleaned);
+    return Number.isNaN(v) && cleaned !== "NaN" ? null : v;
+  };
+  const ymNull = () => ymNewVal(1);
+  const ymString = (s) => { const v = ymNewVal(5); v.ts = s; return v; };
+  const ymResolvePlain = (text) => {
+    if (ymIsNull(text)) return ymNull();
+    if (text === "true" || text === "True" || text === "TRUE") {
+      const v = ymNewVal(2); v.tb = true; return v;
+    }
+    if (text === "false" || text === "False" || text === "FALSE")
+      return ymNewVal(2);
+    const syn = ymIntSyntax(text);
+    if (syn) {
+      const i = ymParseIntExact(syn);
+      if (i !== null) { const v = ymNewVal(3); v.ti = i; return v; }
+      const v = ymNewVal(4); v.tf = ymFloatFromInt(syn); return v;
+    }
+    const f = ymParseFloat(text);
+    if (f !== null) { const v = ymNewVal(4); v.tf = f; return v; }
+    return ymString(text);
+  };
+  const ymClone = (v) => {
+    const out = ymNewVal(v.tk);
+    out.tb = v.tb; out.ti = v.ti; out.tf = v.tf; out.ts = v.ts;
+    out.ta = v.ta.map(ymClone);
+    out.ttab = v.ttab.map(([k, x]) => [k, ymClone(x)]);
+    return out;
+  };
+  const ymIsIndicator = (c) =>
+    "!&*[]{},#|>@%`".includes(c);
+  // [key, colonIndex] or null
+  const ymScanBlockKey = (content, lineNo) => {
+    const n = content.length;
+    if (n === 0) return null;
+    const c0 = content[0];
+    if (c0 === "'" || c0 === '"') {
+      const cur = { buf: content, i: 0, line: lineNo, col: 1 };
+      try {
+        const key = c0 === "'" ? ymParseSingle(cur)
+                               : ymParseDouble(cur);
+        let j = cur.i;
+        while (j < n && content[j] === " ") j++;
+        if (j < n && content[j] === ":"
+            && (j + 1 === n || content[j + 1] === " "))
+          return [key, j];
+        return null;
+      } catch (e) {
+        if (e instanceof YmUnterminated) return null;
+        throw e;
+      }
+    }
+    if (ymIsIndicator(c0)) return null;
+    let i = 0;
+    while (i < n) {
+      const c = content[i];
+      if (c === ":" && (i + 1 === n || content[i + 1] === " ")) {
+        const key = ymRtrim(content.slice(0, i));
+        if (key !== "") return [key, i];
+        return null;
+      } else if (c === "#" && i > 0 && content[i - 1] === " ")
+        return null;
+      else i++;
+    }
+    return null;
+  };
+  const ymMarkerRest = (raw, marker) => {
+    if (!raw.startsWith(marker)) return null;
+    if (raw.length === marker.length) return "";
+    const c = raw[marker.length];
+    if (c !== " " && c !== "\t") return null;
+    return raw.slice(marker.length + 1);
+  };
+  // [lines, ranges]
+  const ymSplitDocuments = (src) => {
+    const lines = [], ranges = [];
+    let docOpen = false, afterEnd = false, curStart = 0;
+    const phys = src.split("\n");
+    phys.forEach((raw0, idx) => {
+      const lineNo = idx + 1;
+      const raw = raw0.length > 0 && raw0[raw0.length - 1] === "\r"
+        ? raw0.slice(0, -1) : raw0;
+      let handled = false;
+      if (!docOpen && raw.length > 0 && raw[0] === "%") {
+        handled = true;
+        if (raw.startsWith("%YAML")) {
+          const rest = ymTrim(raw.slice(5));
+          const si = rest.indexOf(" "), ti = rest.indexOf("\t");
+          let tok;
+          if (si >= 0 && ti >= 0) tok = rest.slice(0, Math.min(si, ti));
+          else if (si >= 0) tok = rest.slice(0, si);
+          else if (ti >= 0) tok = rest.slice(0, ti);
+          else tok = rest;
+          const dot = tok.indexOf(".");
+          let ok = false;
+          if (dot >= 0) {
+            const major = tok.slice(0, dot);
+            const minor = tok.slice(dot + 1);
+            ok = major === "1" && minor !== ""
+              && /^[0-9]+$/.test(minor);
+          }
+          if (!ok) ymFailUnsupported(lineNo, 1,
+            "only %YAML 1.x documents are supported");
+        } else if (raw.startsWith("%TAG"))
+          ymFailUnsupported(lineNo, 1, "%TAG directive");
+        else ymFailUnsupported(lineNo, 1, "unknown directive");
+      }
+      if (!handled) {
+        const rest = ymMarkerRest(raw, "---");
+        if (rest !== null) {
+          handled = true;
+          if (docOpen) ranges.push([curStart, lines.length]);
+          docOpen = true; afterEnd = false;
+          curStart = lines.length;
+          if (ymTrim(rest) !== "" && !ymIsComment(rest)) {
+            let off = 0;
+            while (off < rest.length
+                   && (rest[off] === " " || rest[off] === "\t")) off++;
+            lines.push({ no: lineNo, raw: rest.slice(off),
+                         col0: 4 + off });
+          }
+        }
+      }
+      if (!handled) {
+        const rest = ymMarkerRest(raw, "...");
+        if (rest !== null) {
+          handled = true;
+          if (ymTrim(rest) !== "")
+            ymFailAt(lineNo, 5,
+              "unexpected content after document end marker");
+          if (docOpen) {
+            ranges.push([curStart, lines.length]);
+            docOpen = false;
+          }
+          afterEnd = true;
+        }
+      }
+      if (!handled) {
+        const significant = !ymIsBlank(raw) && !ymIsComment(raw);
+        if (significant && afterEnd)
+          ymFailAt(lineNo, 1, "did not find expected <document start>");
+        if (!docOpen) {
+          if (significant) {
+            docOpen = true; afterEnd = false;
+            curStart = lines.length;
+            lines.push({ no: lineNo, raw, col0: 0 });
+          }
+        } else lines.push({ no: lineNo, raw, col0: 0 });
+      }
+    });
+    if (docOpen) ranges.push([curStart, lines.length]);
+    return [lines, ranges];
+  };
+  const ymBuilderAdd = (parts, key, value, line, col) => {
+    for (const p of parts)
+      if (p.entry && p.entry[0] === key) ymFailDup(key, line, col);
+    parts.push({ entry: [key, value] });
+  };
+  const ymBuilderMerge = (parts, value, line, col) => {
+    if (value.tk === 7) parts.push({ merge: value });
+    else if (value.tk === 6) {
+      for (const item of value.ta) {
+        if (item.tk !== 7) ymFailAt(line, col,
+          "merge key value must be a mapping or a sequence of mappings");
+        parts.push({ merge: item });
+      }
+    } else ymFailAt(line, col,
+      "merge key value must be a mapping or a sequence of mappings");
+  };
+  const ymBuilderFinish = (parts) => {
+    const table = ymNewVal(7);
+    const hasExplicit = (key) =>
+      parts.some((p) => p.entry && p.entry[0] === key);
+    for (const p of parts) {
+      if (p.entry) table.ttab.push(p.entry);
+      else for (const [k, v] of p.merge.ttab)
+        if (!table.ttab.some(([kk]) => kk === k) && !hasExplicit(k))
+          table.ttab.push([k, v]);
+    }
+    return table;
+  };
+  const ymLineIndent = (line) => {
+    const n = line.raw.length;
+    let i = 0, firstTab = null;
+    while (i < n && (line.raw[i] === " " || line.raw[i] === "\t")) {
+      if (line.raw[i] === "\t" && firstTab === null) firstTab = i;
+      i++;
+    }
+    if (i >= n) return 0;
+    if (firstTab !== null)
+      ymFailAt(line.no, line.col0 + firstTab + 1,
+        "tab character used for indentation");
+    return i;
+  };
+  const ymIsSeqStart = (content) =>
+    (content.length === 1 && content[0] === "-")
+    || (content.length > 1 && content[0] === "-"
+        && content[1] === " ");
+  const ymIsAnchorChar = (c) =>
+    (c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
+    || (c >= "0" && c <= "9") || c === "_" || c === "-";
+  const ymValidAnchor = (name) =>
+    name !== "" && [...name].every(ymIsAnchorChar);
+  // [anchor, rest, col]
+  const ymStripPrefixes = (text, lineNo, col, existing) => {
+    let rest = text, c = col, anchor = existing;
+    for (;;) {
+      let k = 0;
+      while (k < rest.length && (rest[k] === " " || rest[k] === "\t"))
+        k++;
+      rest = rest.slice(k); c += k;
+      if (rest === "") break;
+      else if (rest[0] === "&") {
+        if (anchor !== null)
+          ymFailAt(lineNo, c, "duplicate anchor on the same node");
+        let e = 1;
+        while (e < rest.length && ymIsAnchorChar(rest[e])) e++;
+        if (e === 1) ymFailAt(lineNo, c, "empty anchor name");
+        anchor = rest.slice(1, e);
+        rest = rest.slice(e); c += e;
+      } else if (rest[0] === "!")
+        ymFailUnsupported(lineNo, c, "explicit tags are not supported");
+      else break;
+    }
+    return [anchor, rest, c];
+  };
+  const ymSkipBlank = (p) => {
+    while (p.pos < p.end
+           && (ymIsBlank(p.lines[p.pos].raw)
+               || ymIsComment(p.lines[p.pos].raw))) p.pos++;
+  };
+  const ymPeekView = (p) => {
+    const line = p.lines[p.pos];
+    const ind = ymLineIndent(line);
+    return { no: line.no, ind, content: line.raw.slice(ind),
+             col: line.col0 + ind + 1, physical: true };
+  };
+  const ymRegister = (p, anchor, value) => {
+    if (anchor !== null) p.anchors.set(anchor, value);
+  };
+  const ymParseBlockNode = (p, minIndent, anchor, parentIndent) => {
+    let first = null;
+    if (p.pending) { first = p.pending; p.pending = null; }
+    else {
+      ymSkipBlank(p);
+      if (p.pos < p.end) {
+        const v = ymPeekView(p);
+        if (v.ind >= minIndent) first = v;
+      }
+    }
+    if (!first) return ymNull();
+    const content = ymStripComment(first.content);
+    const [pfxAnchor, rest, pfxCol] =
+      ymStripPrefixes(content, first.no, first.col, anchor);
+    if (rest === "") {
+      if (first.physical) p.pos++;
+      ymSkipBlank(p);
+      if (p.pos >= p.end) {
+        ymRegister(p, pfxAnchor, ymNull());
+        return ymNull();
+      }
+      const nv = ymPeekView(p);
+      if (nv.ind < first.ind) {
+        ymRegister(p, pfxAnchor, ymNull());
+        return ymNull();
+      }
+      return ymParseBlockNode(p, first.ind, pfxAnchor, parentIndent);
+    }
+    if (ymIsSeqStart(rest))
+      return ymParseBlockSequence(p, first.ind, pfxAnchor,
+        { ...first, content: rest, col: pfxCol });
+    if (ymScanBlockKey(rest, first.no) !== null)
+      return ymParseBlockMapping(p, first.ind, pfxAnchor,
+        { ...first, content: rest, col: pfxCol });
+    if (first.physical) p.pos++;
+    return ymParseInlineNode(p, rest, first.no, pfxCol,
+      parentIndent, pfxAnchor);
+  };
+  const ymParseNestedValue = (p, keyIndent, anchor, allowSameSeq) => {
+    ymSkipBlank(p);
+    if (p.pos >= p.end) {
+      ymRegister(p, anchor, ymNull());
+      return ymNull();
+    }
+    const nv = ymPeekView(p);
+    if (nv.ind > keyIndent)
+      return ymParseBlockNode(p, keyIndent + 1, anchor, keyIndent);
+    if (allowSameSeq && nv.ind === keyIndent) {
+      const content = ymStripComment(nv.content);
+      const [pfxAnchor, rest, pfxCol] =
+        ymStripPrefixes(content, nv.no, nv.col, anchor);
+      if (ymIsSeqStart(rest))
+        return ymParseBlockSequence(p, keyIndent, pfxAnchor,
+          { ...nv, content: rest, col: pfxCol });
+      ymRegister(p, anchor, ymNull());
+      return ymNull();
+    }
+    ymRegister(p, anchor, ymNull());
+    return ymNull();
+  };
+  const ymParseValueAfterKey = (p, restRaw, lineNo, restCol,
+                                keyIndent) => {
+    const [anchor, rest, col] =
+      ymStripPrefixes(restRaw, lineNo, restCol, null);
+    if (rest === "") return ymParseNestedValue(p, keyIndent, anchor, true);
+    return ymParseInlineNode(p, rest, lineNo, col, keyIndent, anchor);
+  };
+  const ymParseBlockMapping = (p, indent, anchor, first) => {
+    const parts = [];
+    let firstPending = first;
+    for (;;) {
+      let v = null;
+      if (firstPending) { v = firstPending; firstPending = null; }
+      else {
+        ymSkipBlank(p);
+        if (p.pos < p.end) {
+          const pv = ymPeekView(p);
+          if (pv.ind === indent) v = pv;
+        }
+      }
+      if (!v) break;
+      const content = ymStripComment(v.content);
+      if (content === "") {
+        if (v.physical) p.pos++;
+      } else if (ymIsSeqStart(content)) {
+        if (!v.physical) ymFailAt(v.no, v.col,
+          "unexpected sequence entry inside a mapping");
+        break;
+      } else {
+        if (content.length >= 2 && content[0] === "?"
+            && content[1] === " ")
+          ymFailUnsupported(v.no, v.col, "explicit (complex) keys");
+        const scanned = ymScanBlockKey(content, v.no);
+        if (!scanned)
+          ymFailAt(v.no, v.col, "could not find expected ':'");
+        const [key, colon] = scanned;
+        if (v.physical) p.pos++;
+        const rest = content.slice(colon + 1);
+        const value = ymParseValueAfterKey(p, rest, v.no,
+          v.col + colon + 1, indent);
+        if (key === "<<") ymBuilderMerge(parts, value, v.no, v.col);
+        else ymBuilderAdd(parts, key, value, v.no, v.col);
+      }
+    }
+    const result = ymBuilderFinish(parts);
+    ymRegister(p, anchor, result);
+    return result;
+  };
+  const ymParseBlockSequence = (p, indent, anchor, first) => {
+    const items = [];
+    let firstPending = first;
+    for (;;) {
+      let v = null;
+      if (firstPending) { v = firstPending; firstPending = null; }
+      else {
+        ymSkipBlank(p);
+        if (p.pos < p.end) {
+          const pv = ymPeekView(p);
+          if (pv.ind === indent) v = pv;
+        }
+      }
+      if (!v) break;
+      const content = ymStripComment(v.content);
+      if (!ymIsSeqStart(content)) {
+        if (!v.physical)
+          ymFailAt(v.no, v.col, "expected a sequence entry");
+        break;
+      }
+      if (v.physical) p.pos++;
+      let idx = 1;
+      while (idx < content.length && content[idx] === " ") idx++;
+      const rest = content.slice(idx);
+      let item;
+      if (rest === "") item = ymParseNestedValue(p, indent, null, false);
+      else {
+        p.pending = { no: v.no, ind: indent + idx, content: rest,
+                      col: v.col + idx, physical: false };
+        item = ymParseBlockNode(p, indent + idx, null, indent);
+      }
+      items.push(item);
+    }
+    const result = ymNewVal(6);
+    result.ta = items;
+    ymRegister(p, anchor, result);
+    return result;
+  };
+  const ymParseInlineNode = (p, text, lineNo, col, parentIndent,
+                             anchor) => {
+    const c0 = text[0];
+    let value;
+    if (c0 === "|" || c0 === ">")
+      value = ymParseBlockScalar(p, text, lineNo, col, parentIndent);
+    else if (c0 === "[" || c0 === "{") {
+      const buf = ymGatherFlow(p, text, lineNo);
+      const cur = { buf, i: 0, line: lineNo, col };
+      value = ymFlowParseNode(p, cur);
+      ymFlowSkipWs(cur);
+      if (cur.i !== buf.length)
+        ymFailAt(cur.line, cur.col,
+          "unexpected content after flow collection");
+    } else if (c0 === "'" || c0 === '"')
+      value = ymString(ymParseQuotedGathered(p, text, lineNo, col, c0));
+    else if (c0 === "*") {
+      const name = ymTrim(text.slice(1));
+      if (!ymValidAnchor(name))
+        ymFailAt(lineNo, col, "invalid alias name");
+      const src = p.anchors.get(name);
+      if (src === undefined) ymFailAlias(name, lineNo, col + 1);
+      value = ymClone(src);
+    } else value = ymParsePlainBlock(p, text, lineNo, col, parentIndent);
+    ymRegister(p, anchor, value);
+    return value;
+  };
+  const ymParseQuotedGathered = (p, firstText, lineNo, col, quote) => {
+    let buf = firstText;
+    for (;;) {
+      const cur = { buf, i: 0, line: lineNo, col };
+      try {
+        const text = quote === "'" ? ymParseSingle(cur)
+                                   : ymParseDouble(cur);
+        let rest = buf.slice(cur.i);
+        const nl = rest.indexOf("\n");
+        if (nl >= 0) rest = rest.slice(0, nl);
+        if (ymTrim(ymStripComment(rest)) !== "")
+          ymFailAt(cur.line, cur.col,
+            "unexpected content after quoted scalar");
+        return text;
+      } catch (e) {
+        if (!(e instanceof YmUnterminated)) throw e;
+        if (p.pos >= p.end)
+          ymFailAt(lineNo, col, "unterminated quoted scalar");
+        buf = buf + "\n" + p.lines[p.pos].raw;
+        p.pos++;
+      }
+    }
+  };
+  const ymParsePlainBlock = (p, firstText, lineNo, col,
+                             parentIndent) => {
+    if (firstText.length > 1 && firstText[0] === "-"
+        && firstText[1] === " ")
+      ymFailAt(lineNo, col,
+        "block sequence entries are not allowed in this context");
+    if (firstText.length > 1 && firstText[0] === "?"
+        && firstText[1] === " ")
+      ymFailUnsupported(lineNo, col, "explicit (complex) keys");
+    let hasColonSpace = false;
+    for (let i = 0; i + 1 < firstText.length; i++)
+      if (firstText[i] === ":" && firstText[i + 1] === " ")
+        hasColonSpace = true;
+    if (hasColonSpace)
+      ymFailAt(lineNo, col, "mapping values are not allowed here");
+    const parts = [[ymRtrim(firstText), 0]];
+    let scan = p.pos, consumed = p.pos, pendingBlanks = 0;
+    let go = true;
+    while (go && scan < p.end) {
+      const line = p.lines[scan];
+      if (ymIsBlank(line.raw) || ymIsComment(line.raw)) {
+        pendingBlanks++; scan++;
+      } else {
+        const ind = ymLineIndent(line);
+        if (ind <= parentIndent) go = false;
+        else {
+          const content = ymStripComment(line.raw.slice(ind));
+          if (content === "") { pendingBlanks++; scan++; }
+          else if (ymIsSeqStart(content))
+            ymFailAt(line.no, line.col0 + ind + 1,
+              "block sequence entries are not allowed in this context");
+          else if (ymScanBlockKey(content, line.no) !== null)
+            ymFailAt(line.no, line.col0 + ind + 1,
+              "mapping values are not allowed here");
+          else {
+            parts.push([content, pendingBlanks + 1]);
+            pendingBlanks = 0;
+            scan++; consumed = scan;
+          }
+        }
+      }
+    }
+    p.pos = consumed;
+    const out = [];
+    parts.forEach(([text, gap], idx) => {
+      if (idx > 0) ymAppendFolded(out, gap);
+      out.push(text);
+    });
+    return ymResolvePlain(out.join(""));
+  };
+  const ymParseBlockScalar = (p, header, lineNo, col, parentIndent) => {
+    const folded = header[0] === ">";
+    let chomp = 0, indicator = null;
+    let seenChomp = false, seenInd = false, i = 1;
+    let go = true;
+    while (go && i < header.length) {
+      const c = header[i];
+      if (c === "+" || c === "-") {
+        if (seenChomp) ymFailAt(lineNo, col + i,
+          "duplicate chomping indicator in block scalar header");
+        seenChomp = true;
+        chomp = c === "+" ? 2 : 1;
+        i++;
+      } else if (c >= "1" && c <= "9") {
+        if (seenInd) ymFailAt(lineNo, col + i,
+          "duplicate indent indicator in block scalar header");
+        seenInd = true;
+        indicator = c.charCodeAt(0) - 48;
+        i++;
+      } else go = false;
+    }
+    if (ymTrim(header.slice(i)) !== "")
+      ymFailAt(lineNo, col + i, "invalid block scalar header");
+    const countSpaces = (s) => {
+      let k = 0;
+      while (k < s.length && s[k] === " ") k++;
+      return k;
+    };
+    let contentIndent = null;
+    if (indicator !== null) contentIndent = parentIndent + indicator;
+    else {
+      let detected = null, j = p.pos;
+      while (detected === null && j < p.end) {
+        const line = p.lines[j];
+        if (!ymIsBlank(line.raw)) detected = countSpaces(line.raw);
+        j++;
+      }
+      if (detected !== null && detected > parentIndent)
+        contentIndent = detected;
+    }
+    if (contentIndent === null) return ymString("");
+    const collected = [];
+    let j = p.pos;
+    go = true;
+    while (go && j < p.end) {
+      const line = p.lines[j];
+      if (ymIsBlank(line.raw)) { collected.push(""); j++; }
+      else if (countSpaces(line.raw) < contentIndent) go = false;
+      else { collected.push(line.raw.slice(contentIndent)); j++; }
+    }
+    p.pos = j;
+    let trailing = 0;
+    const body = [...collected];
+    while (body.length > 0 && body[body.length - 1] === "") {
+      trailing++; body.pop();
+    }
+    const out = [];
+    if (!folded) {
+      body.forEach((l, idx) => {
+        if (idx > 0) out.push("\n");
+        out.push(l);
+      });
+    } else {
+      let idx = 0;
+      while (idx < body.length && body[idx] === "") {
+        out.push("\n"); idx++;
+      }
+      let havePrev = false, prev = "", gap = 0;
+      while (idx < body.length) {
+        const l = body[idx];
+        if (havePrev) {
+          if (gap === 1) {
+            if ((prev !== "" && prev[0] === " ")
+                || (l !== "" && l[0] === " ")) out.push("\n");
+            else out.push(" ");
+          } else for (let k = 0; k < gap - 1; k++) out.push("\n");
+        }
+        out.push(l);
+        prev = l; havePrev = true;
+        let blanks = 0, nxt = idx + 1;
+        while (nxt < body.length && body[nxt] === "") {
+          blanks++; nxt++;
+        }
+        gap = blanks + 1;
+        idx = nxt;
+      }
+    }
+    if (body.length > 0)
+      for (let k = 0; k <= trailing; k++) out.push("\n");
+    else for (let k = 0; k < trailing; k++) out.push("\n");
+    let text = out.join("");
+    const stripNl = (s) => {
+      let e = s.length;
+      while (e > 0 && s[e - 1] === "\n") e--;
+      return s.slice(0, e);
+    };
+    if (chomp === 1) text = stripNl(text);
+    else if (chomp === 0) {
+      const s = stripNl(text);
+      text = s === "" ? "" : s + "\n";
+    }
+    return ymString(text);
+  };
+  const ymGatherFlow = (p, firstText, lineNo) => {
+    let buf = firstText;
+    while (!ymFlowBalanced(buf)) {
+      if (p.pos >= p.end)
+        ymFailAt(lineNo, 1, "unterminated flow collection");
+      buf = buf + "\n" + p.lines[p.pos].raw;
+      p.pos++;
+    }
+    return buf;
+  };
+  const ymFlowBalanced = (buf) => {
+    let depth = 0, quote = null, comment = false, i = 0;
+    const n = buf.length;
+    while (i < n) {
+      const c = buf[i];
+      if (comment) {
+        if (c === "\n") comment = false;
+        i++;
+      } else if (quote === "'") {
+        if (c === "'") {
+          if (i + 1 < n && buf[i + 1] === "'") i += 2;
+          else { quote = null; i++; }
+        } else i++;
+      } else if (quote === '"') {
+        if (c === "\\") i += 2;
+        else { if (c === '"') quote = null; i++; }
+      } else if (c === "#"
+                 && (i === 0 || buf[i - 1] === " "
+                     || buf[i - 1] === "\t" || buf[i - 1] === "\n")) {
+        comment = true; i++;
+      } else {
+        if (c === "'" || c === '"') quote = c;
+        if (c === "[" || c === "{") depth++;
+        if (c === "]" || c === "}") depth--;
+        i++;
+      }
+    }
+    return depth <= 0;
+  };
+  const ymFlowSkipWs = (cur) => {
+    for (;;) {
+      const c = ymPeek(cur);
+      if (c === " " || c === "\t" || c === "\n" || c === "\r")
+        ymBump(cur);
+      else if (c === "#") {
+        while (ymPeek(cur) !== null && ymPeek(cur) !== "\n")
+          ymBump(cur);
+      } else break;
+    }
+  };
+  const ymFlowReadAnchor = (cur) => {
+    const start = cur.i;
+    for (;;) {
+      const c = ymPeek(cur);
+      if (c !== null && ymIsAnchorChar(c)) ymBump(cur);
+      else break;
+    }
+    if (cur.i === start)
+      ymFailAt(cur.line, cur.col, "empty anchor name");
+    return cur.buf.slice(start, cur.i);
+  };
+  // [value, keyText]
+  const ymFlowParseNodeFull = (p, cur) => {
+    let anchor = null;
+    for (;;) {
+      ymFlowSkipWs(cur);
+      const c = ymPeek(cur);
+      if (c === null) ymFailAt(cur.line, cur.col,
+        "unexpected end of flow collection");
+      else if (c === "&") {
+        if (anchor !== null) ymFailAt(cur.line, cur.col,
+          "duplicate anchor on the same node");
+        ymBump(cur);
+        anchor = ymFlowReadAnchor(cur);
+      } else if (c === "!") ymFailUnsupported(cur.line, cur.col,
+        "explicit tags are not supported");
+      else break;
+    }
+    const node = ymFlowParseAtom(p, cur);
+    ymRegister(p, anchor, node[0]);
+    return node;
+  };
+  const ymFlowParseNode = (p, cur) => ymFlowParseNodeFull(p, cur)[0];
+  const ymFlowParseAtom = (p, cur) => {
+    const c = ymPeek(cur);
+    if (c === null) ymFailAt(cur.line, cur.col,
+      "unexpected end of flow collection");
+    if (c === "[") return ymFlowParseSequence(p, cur);
+    if (c === "{") return ymFlowParseMapping(p, cur);
+    if (c === "|" || c === ">") ymFailAt(cur.line, cur.col,
+      "block scalars are not allowed in flow collections");
+    if (c === "'" || c === '"') {
+      let text;
+      try {
+        text = c === "'" ? ymParseSingle(cur) : ymParseDouble(cur);
+      } catch (e) {
+        if (e instanceof YmUnterminated)
+          ymFailAt(cur.line, cur.col, "unterminated quoted scalar");
+        throw e;
+      }
+      return [ymString(text), text];
+    }
+    if (c === "*") {
+      ymBump(cur);
+      const name = ymFlowReadAnchor(cur);
+      const src = p.anchors.get(name);
+      if (src === undefined) ymFailAlias(name, cur.line, cur.col);
+      const v = ymClone(src);
+      return [v, v.tk === 5 ? v.ts : null];
+    }
+    return ymFlowParsePlain(p, cur);
+  };
+  const ymFlowParsePlain = (p, cur) => {
+    const startLine = cur.line, startCol = cur.col;
+    const raw = [];
+    let prev = null;
+    for (;;) {
+      const c = ymPeek(cur);
+      if (c === null) break;
+      if (c === "," || c === "[" || c === "]" || c === "{"
+          || c === "}") break;
+      if (c === ":") {
+        const nx = ymPeekAt(cur, 1);
+        if (nx === null || nx === " " || nx === "\t" || nx === "\n"
+            || nx === "," || nx === "]" || nx === "}"
+            || nx === "[" || nx === "{") break;
+      }
+      if (c === "#" && (prev === null || prev === " "
+                        || prev === "\t" || prev === "\n")) break;
+      raw.push(c);
+      prev = c;
+      ymBump(cur);
+    }
+    const text = ymFoldFlowPlain(raw.join(""));
+    if (text === "") ymFailAt(startLine, startCol, "expected a value");
+    return [ymResolvePlain(text), text];
+  };
+  const ymFoldFlowPlain = (raw) => {
+    const out = [];
+    let started = false, pending = 0;
+    for (const seg0 of raw.split("\n")) {
+      const seg = ymTrim(seg0);
+      if (!started) {
+        if (seg !== "") { out.push(seg); started = true; }
+      } else if (seg === "") pending++;
+      else {
+        ymAppendFolded(out, pending + 1);
+        out.push(seg);
+        pending = 0;
+      }
+    }
+    return out.join("");
+  };
+  const ymFlowParsePairValue = (p, cur) => {
+    ymFlowSkipWs(cur);
+    const c = ymPeek(cur);
+    if (c === null || c === "," || c === "}" || c === "]")
+      return ymNull();
+    return ymFlowParseNode(p, cur);
+  };
+  const ymFlowParseSequence = (p, cur) => {
+    ymBump(cur);
+    const items = [];
+    ymFlowSkipWs(cur);
+    if (ymPeek(cur) === "]") {
+      ymBump(cur);
+      return [ymNewVal(6), null];
+    }
+    for (;;) {
+      items.push(ymFlowParseEntry(p, cur));
+      ymFlowSkipWs(cur);
+      const c = ymPeek(cur);
+      if (c === null) ymFailAt(cur.line, cur.col,
+        "unterminated flow sequence");
+      else if (c === ",") {
+        ymBump(cur);
+        ymFlowSkipWs(cur);
+        if (ymPeek(cur) === "]") { ymBump(cur); break; }
+      } else if (c === "]") { ymBump(cur); break; }
+      else ymFailAt(cur.line, cur.col,
+        "expected ',' or ']' in flow sequence");
+    }
+    const v = ymNewVal(6);
+    v.ta = items;
+    return [v, null];
+  };
+  const ymFlowParseEntry = (p, cur) => {
+    const [firstValue, firstKey] = ymFlowParseNodeFull(p, cur);
+    ymFlowSkipWs(cur);
+    if (ymPeek(cur) === ":") {
+      if (firstKey === null) ymFailAt(cur.line, cur.col,
+        "mapping key in a flow sequence must be a scalar");
+      const keyLine = cur.line, keyCol = cur.col;
+      ymBump(cur);
+      const parts = [];
+      const value = ymFlowParsePairValue(p, cur);
+      if (firstKey === "<<")
+        ymBuilderMerge(parts, value, keyLine, keyCol);
+      else ymBuilderAdd(parts, firstKey, value, keyLine, keyCol);
+      return ymBuilderFinish(parts);
+    }
+    return firstValue;
+  };
+  const ymFlowParseMapping = (p, cur) => {
+    ymBump(cur);
+    const parts = [];
+    ymFlowSkipWs(cur);
+    if (ymPeek(cur) === "}") {
+      ymBump(cur);
+      return [ymBuilderFinish(parts), null];
+    }
+    for (;;) {
+      ymFlowSkipWs(cur);
+      if (ymPeek(cur) === "?") {
+        const nx = ymPeekAt(cur, 1);
+        if (nx === null || nx === " " || nx === "\t" || nx === "\n"
+            || nx === "," || nx === "}")
+          ymFailUnsupported(cur.line, cur.col,
+            "explicit (complex) keys");
+      }
+      const keyLine = cur.line, keyCol = cur.col;
+      const [, keyOpt] = ymFlowParseNodeFull(p, cur);
+      if (keyOpt === null) ymFailAt(keyLine, keyCol,
+        "mapping key must be a scalar (complex keys are unsupported)");
+      ymFlowSkipWs(cur);
+      let value;
+      if (ymPeek(cur) === ":") {
+        ymBump(cur);
+        value = ymFlowParsePairValue(p, cur);
+      } else value = ymNull();
+      if (keyOpt === "<<") ymBuilderMerge(parts, value, keyLine, keyCol);
+      else ymBuilderAdd(parts, keyOpt, value, keyLine, keyCol);
+      ymFlowSkipWs(cur);
+      const c = ymPeek(cur);
+      if (c === null) ymFailAt(cur.line, cur.col,
+        "unterminated flow mapping");
+      else if (c === ",") {
+        ymBump(cur);
+        ymFlowSkipWs(cur);
+        if (ymPeek(cur) === "}") { ymBump(cur); break; }
+      } else if (c === "}") { ymBump(cur); break; }
+      else ymFailAt(cur.line, cur.col,
+        "expected ',' or '}' in flow mapping");
+    }
+    return [ymBuilderFinish(parts), null];
+  };
+  const ymParseRoot = (p) => {
+    ymSkipBlank(p);
+    if (p.pos >= p.end) return ymNull();
+    const v = ymParseBlockNode(p, 0, null, 0);
+    ymSkipBlank(p);
+    if (p.pos < p.end)
+      ymFailAt(p.lines[p.pos].no, 1,
+        "unexpected content after the document's root node");
+    return v;
+  };
+  // {root} or {error}
+  const ymParseDocument = (src, index) => {
+    try {
+      const [lines, ranges] = ymSplitDocuments(src);
+      if (index !== null && index >= ranges.length)
+        return { error:
+          `yaml: document index ${index} out of range `
+          + `(${ranges.length} document(s) in stream)` };
+      if (ranges.length === 0) return { root: ymNull() };
+      const [start, finish] = ranges[index === null ? 0 : index];
+      const p = { lines, end: finish, pos: start,
+                  anchors: new Map(), pending: null };
+      return { root: ymParseRoot(p) };
+    } catch (e) {
+      if (e instanceof YmFail) return { error: e.message };
+      throw e;
+    }
+  };
+  const ymCountDocuments = (src) => {
+    try {
+      const [, ranges] = ymSplitDocuments(src);
+      return { count: ranges.length };
+    } catch (e) {
+      if (e instanceof YmFail) return { error: e.message };
+      throw e;
+    }
+  };
+  const ymParseIndex = (seg) => {
+    if (seg === "" || !/^[0-9]+$/.test(seg)) return null;
+    try {
+      const v = BigInt(seg);
+      return v < 0n ? null : v;
+    } catch { return null; }
+  };
+  const ymResolve = (root, path) => {
+    if (path === "") return root;
+    let cursor = root;
+    for (const seg of path.split(".")) {
+      if (cursor === null) break;
+      if (cursor.tk === 7) {
+        const e = cursor.ttab.find(([k]) => k === seg);
+        cursor = e ? e[1] : null;
+      } else if (cursor.tk === 6) {
+        const idx = ymParseIndex(seg);
+        cursor = idx !== null && idx < BigInt(cursor.ta.length)
+          ? cursor.ta[Number(idx)] : null;
+      } else cursor = null;
+    }
+    return cursor;
+  };
+  const ymRegisterDoc = (root) => {
+    const h = ymNextHandle++;
+    ymDocs.set(h, { root, ser: "" });
+    return BigInt(h);
+  };
+  // read-side prologue: doc or error code, path or null;
+  // negative path_len is bad arg (interp), unlike toml
+  const ymDocPath = (h, pathPtr, pathLen) => {
+    const doc = ymDocs.get(ymKey(h));
+    if (!doc) return { code: 2n };
+    const plen = ymToInt(pathLen);
+    if (plen < 0 || (plen > 0 && pathPtr === 0n)) return { code: 1n };
+    try {
+      return { doc, path: ymRead(pathPtr, pathLen) };
+    } catch { return { code: 1n }; }
+  };
+  const ymParseEntry = (ptr, len, index) => {
+    ymErr = "";
+    const n = ymToInt(len);
+    if (n < 0 || (n > 0 && ptr === 0n)) {
+      ymErr = "yaml: invalid argument (null bytes)";
+      return 0n;
+    }
+    try {
+      const r = ymParseDocument(ymRead(ptr, len), index);
+      if (r.error) { ymErr = r.error; return 0n; }
+      return ymRegisterDoc(r.root);
+    } catch { return 0n; }
+  };
+  Object.assign(env, {
+    sa_yaml_parse(ptr, len) {
+      return ymParseEntry(ptr, len, null);
+    },
+    sa_yaml_parse_at(ptr, len, index) {
+      // interp: negative index raises in List.nth, caught, err
+      // stays cleared; out-of-range sets the range message
+      return ymParseEntry(ptr, len, ymToInt(index));
+    },
+    sa_yaml_count_documents(ptr, len, out) {
+      ymErr = "";
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const n = ymToInt(len);
+      if (n < 0 || (n > 0 && ptr === 0n)) return 1n;
+      try {
+        const r = ymCountDocuments(ymRead(ptr, len));
+        if (r.error) { ymErr = r.error; return 1n; }
+        storeU64(out, BigInt(r.count));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_yaml_free(h) {
+      return ymDocs.delete(ymKey(h)) ? 0n : 2n;
+    },
+    sa_yaml_last_error(outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      if (ymErr === "") {
+        storeU64(outPtr, 0n);
+        storeU64(outLen, 0n);
+        return 3n;
+      }
+      ymOutStr(outPtr, outLen, ymErr);
+      return 0n;
+    },
+    sa_yaml_kind(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      storeU32(out, v.tk);
+      return 0n;
+    },
+    sa_yaml_get_string(h, p, pl, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 5) return 1n;
+      ymOutStr(outPtr, outLen, v.ts);
+      return 0n;
+    },
+    sa_yaml_get_i64(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 3) return 1n;
+      storeU64(out, v.ti);
+      return 0n;
+    },
+    sa_yaml_get_f64(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      writeMem(out, Buffer.alloc(8));
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 4) return 1n;
+      const buf = Buffer.alloc(8);
+      buf.writeDoubleLE(v.tf);
+      writeMem(out, buf);
+      return 0n;
+    },
+    sa_yaml_get_bool(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU32(out, 0);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 2) return 1n;
+      storeU32(out, v.tb ? 1 : 0);
+      return 0n;
+    },
+    sa_yaml_array_len(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 6) return 1n;
+      storeU64(out, BigInt(v.ta.length));
+      return 0n;
+    },
+    sa_yaml_table_len(h, p, pl, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 7) return 1n;
+      storeU64(out, BigInt(v.ttab.length));
+      return 0n;
+    },
+    sa_yaml_array_get_string(h, p, pl, idx, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 6) return 1n;
+      const i = BigInt(idx);
+      if (i < 0n || i >= BigInt(v.ta.length)) return 3n;
+      const item = v.ta[Number(i)];
+      if (item.tk !== 5) return 1n;
+      ymOutStr(outPtr, outLen, item.ts);
+      return 0n;
+    },
+    sa_yaml_array_get_i64(h, p, pl, idx, out) {
+      if (out === 0n) return 1n;
+      storeU64(out, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 6) return 1n;
+      const i = BigInt(idx);
+      if (i < 0n || i >= BigInt(v.ta.length)) return 3n;
+      const item = v.ta[Number(i)];
+      if (item.tk !== 3) return 1n;
+      storeU64(out, item.ti);
+      return 0n;
+    },
+    sa_yaml_table_key_at(h, p, pl, idx, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const r = ymDocPath(h, p, pl);
+      if (r.code) return r.code;
+      const v = ymResolve(r.doc.root, r.path);
+      if (!v) return 3n;
+      if (v.tk !== 7) return 1n;
+      const i = BigInt(idx);
+      if (i < 0n || i >= BigInt(v.ttab.length)) return 3n;
+      ymOutStr(outPtr, outLen, v.ttab[Number(i)][0]);
+      return 0n;
+    },
+  });
+  // ---- yaml write layer (unit 53b; interp sa_yaml new/set/
+  // push/remove/stringify/to_json) ----
+  // Path segments split on plain dots; set creates intermediate
+  // tables and replaces in place, push appends creating the
+  // array, remove deletes a key or numeric array element.
+  // stringify emits block YAML parse reads back; to_json emits
+  // compact JSON, non-finite floats are an error. Mirrors
+  // interp yaml_walk_parent et al. Codes: 0 ok, 1 bad arg /
+  // wrong kind, 2 bad handle, 3 absent / out of range.
+  const ymWalkParent = (root, segs) => {
+    let cursor = root, status = 0;
+    for (const seg of segs) {
+      if (status !== 0) break;
+      if (cursor.tk === 7) {
+        const e = cursor.ttab.find(([k]) => k === seg);
+        if (e) cursor = e[1];
+        else {
+          const t = ymNewVal(7);
+          cursor.ttab.push([seg, t]);
+          cursor = t;
+        }
+      } else if (cursor.tk === 6) {
+        const idx = ymParseIndex(seg);
+        if (idx === null) status = 1;
+        else if (idx >= BigInt(cursor.ta.length)) status = 3;
+        else cursor = cursor.ta[Number(idx)];
+      } else status = 1;
+    }
+    if (status !== 0) return { code: status };
+    if (cursor.tk !== 7) return { code: 1 };
+    return { parent: cursor };
+  };
+  const ymSetValue = (doc, path, value) => {
+    if (path === "") return 1n;
+    const segs = path.split(".");
+    const r = ymWalkParent(doc.root, segs.slice(0, -1));
+    if (r.code) return BigInt(r.code);
+    const key = segs[segs.length - 1];
+    const e = r.parent.ttab.find(([k]) => k === key);
+    if (e) e[1] = value;
+    else r.parent.ttab.push([key, value]);
+    doc.ser = "";
+    return 0n;
+  };
+  const ymPushValue = (doc, path, value) => {
+    if (path === "") return 1n;
+    const existing = ymResolve(doc.root, path);
+    if (existing && existing.tk !== 6) return 1n;
+    const segs = path.split(".");
+    const r = ymWalkParent(doc.root, segs.slice(0, -1));
+    if (r.code) return BigInt(r.code);
+    const key = segs[segs.length - 1];
+    const e = r.parent.ttab.find(([k]) => k === key);
+    if (e) e[1].ta.push(value);
+    else {
+      const arr = ymNewVal(6);
+      arr.ta = [value];
+      r.parent.ttab.push([key, arr]);
+    }
+    doc.ser = "";
+    return 0n;
+  };
+  const ymRemoveAt = (doc, path) => {
+    if (path === "") return 1n;
+    const segs = path.split(".");
+    let cursor = doc.root, status = 0;
+    for (const seg of segs.slice(0, -1)) {
+      if (status !== 0) break;
+      if (cursor.tk === 7) {
+        const e = cursor.ttab.find(([k]) => k === seg);
+        if (e) cursor = e[1];
+        else status = 3;
+      } else if (cursor.tk === 6) {
+        const idx = ymParseIndex(seg);
+        if (idx === null) status = 1;
+        else if (idx >= BigInt(cursor.ta.length)) status = 3;
+        else cursor = cursor.ta[Number(idx)];
+      } else status = 1;
+    }
+    if (status !== 0) return BigInt(status);
+    const last = segs[segs.length - 1];
+    if (cursor.tk === 7) {
+      const i = cursor.ttab.findIndex(([k]) => k === last);
+      if (i < 0) return 3n;
+      cursor.ttab.splice(i, 1);
+      doc.ser = "";
+      return 0n;
+    }
+    if (cursor.tk === 6) {
+      const idx = ymParseIndex(last);
+      if (idx === null) return 1n;
+      if (idx >= BigInt(cursor.ta.length)) return 3n;
+      cursor.ta.splice(Number(idx), 1);
+      doc.ser = "";
+      return 0n;
+    }
+    return 1n;
+  };
+  const ymPlainSafe = (s, isKey) => {
+    const n = s.length;
+    if (n === 0) return false;
+    if (ymIsNull(s)) return false;
+    if (["true", "True", "TRUE", "false", "False", "FALSE"]
+        .includes(s)) return false;
+    if (ymIntSyntax(s) !== null) return false;
+    if (ymParseFloat(s) !== null) return false;
+    if (isKey && s === "<<") return false;
+    const c0 = s[0];
+    if (ymIsIndicator(c0) || c0 === "'" || c0 === '"') return false;
+    if ((c0 === "-" || c0 === "?") && (n === 1 || s[1] === " "))
+      return false;
+    if (c0 === ":") return false;
+    if (s[0] === " " || s[n - 1] === " " || s[n - 1] === ":")
+      return false;
+    for (const c of s) {
+      const code = c.charCodeAt(0);
+      if (code < 0x20 || code === 0x7f || c === "\t") return false;
+    }
+    for (let i = 0; i + 1 < n; i++) {
+      if (s[i] === ":" && s[i + 1] === " ") return false;
+      if (s[i] === " " && s[i + 1] === "#") return false;
+    }
+    if (isKey && s.includes(":")) return false;
+    return true;
+  };
+  const ymWriteString = (out, s, isKey) => {
+    if (ymPlainSafe(s, isKey)) { out.push(s); return; }
+    out.push('"');
+    for (const c of s) {
+      switch (c) {
+        case '"': out.push('\\"'); break;
+        case "\\": out.push("\\\\"); break;
+        case "\n": out.push("\\n"); break;
+        case "\r": out.push("\\r"); break;
+        case "\t": out.push("\\t"); break;
+        case "\0": out.push("\\0"); break;
+        default: {
+          const code = c.charCodeAt(0);
+          if (code < 0x20 || code === 0x7f)
+            out.push("\\x" + code.toString(16).toUpperCase()
+              .padStart(2, "0"));
+          else out.push(c);
+        }
+      }
+    }
+    out.push('"');
+  };
+  // interp yaml_write_float over json_f64_text (tmF64Text);
+  // plain notation, ".0" appended when no dot/exp
+  const ymWriteFloat = (out, v) => {
+    if (Number.isNaN(v)) { out.push(".nan"); return; }
+    if (v === Infinity) { out.push(".inf"); return; }
+    if (v === -Infinity) { out.push("-.inf"); return; }
+    const text = tmF64Text(v);
+    if (text === null) { out.push(".nan"); return; }
+    out.push(text);
+    if (!text.includes(".") && !text.includes("e")
+        && !text.includes("E")) out.push(".0");
+  };
+  const ymWriteScalar = (out, v) => {
+    switch (v.tk) {
+      case 2: out.push(v.tb ? "true" : "false"); break;
+      case 3: out.push(v.ti.toString()); break;
+      case 4: ymWriteFloat(out, v.tf); break;
+      case 5: ymWriteString(out, v.ts, false); break;
+      case 6: out.push("[]"); break;
+      case 7: out.push("{}"); break;
+      default: out.push("null"); break;
+    }
+  };
+  const ymEmitMapping = (out, table, indent) => {
+    for (const [k, v] of table.ttab) {
+      out.push(" ".repeat(indent));
+      ymWriteString(out, k, true);
+      out.push(":");
+      if (v.tk === 7) {
+        if (v.ttab.length === 0) out.push(" {}\n");
+        else { out.push("\n"); ymEmitMapping(out, v, indent + 2); }
+      } else if (v.tk === 6) {
+        if (v.ta.length === 0) out.push(" []\n");
+        else { out.push("\n"); ymEmitSequence(out, v, indent + 2); }
+      } else {
+        out.push(" ");
+        ymWriteScalar(out, v);
+        out.push("\n");
+      }
+    }
+  };
+  const ymEmitSequence = (out, arr, indent) => {
+    for (const item of arr.ta) {
+      out.push(" ".repeat(indent));
+      if (item.tk === 7) {
+        if (item.ttab.length === 0) out.push("- {}\n");
+        else {
+          out.push("-\n");
+          ymEmitMapping(out, item, indent + 2);
+        }
+      } else if (item.tk === 6) {
+        if (item.ta.length === 0) out.push("- []\n");
+        else {
+          out.push("-\n");
+          ymEmitSequence(out, item, indent + 2);
+        }
+      } else {
+        out.push("- ");
+        ymWriteScalar(out, item);
+        out.push("\n");
+      }
+    }
+  };
+  const ymStringifyDoc = (doc) => {
+    const out = [];
+    const root = doc.root;
+    if (root.tk === 7) {
+      if (root.ttab.length === 0) out.push("{}\n");
+      else ymEmitMapping(out, root, 0);
+    } else if (root.tk === 6) {
+      if (root.ta.length === 0) out.push("[]\n");
+      else ymEmitSequence(out, root, 0);
+    } else {
+      ymWriteScalar(out, root);
+      out.push("\n");
+    }
+    return out.join("");
+  };
+  class YmNonfinite extends Error {}
+  const ymWriteJsonString = (out, s) => {
+    out.push('"');
+    for (const c of s) {
+      switch (c) {
+        case '"': out.push('\\"'); break;
+        case "\\": out.push("\\\\"); break;
+        case "\n": out.push("\\n"); break;
+        case "\r": out.push("\\r"); break;
+        case "\t": out.push("\\t"); break;
+        case "\b": out.push("\\b"); break;
+        case "\f": out.push("\\f"); break;
+        default: {
+          const code = c.charCodeAt(0);
+          if (code < 0x20)
+            out.push("\\u" + code.toString(16).toUpperCase()
+              .padStart(4, "0"));
+          else out.push(c);
+        }
+      }
+    }
+    out.push('"');
+  };
+  const ymEmitJson = (out, v) => {
+    switch (v.tk) {
+      case 1: out.push("null"); break;
+      case 2: out.push(v.tb ? "true" : "false"); break;
+      case 3: out.push(v.ti.toString()); break;
+      case 4:
+        if (!Number.isFinite(v.tf)) throw new YmNonfinite();
+        ymWriteFloat(out, v.tf);
+        break;
+      case 5: ymWriteJsonString(out, v.ts); break;
+      case 6:
+        out.push("[");
+        v.ta.forEach((item, idx) => {
+          if (idx > 0) out.push(",");
+          ymEmitJson(out, item);
+        });
+        out.push("]");
+        break;
+      case 7:
+        out.push("{");
+        v.ttab.forEach(([k, item], idx) => {
+          if (idx > 0) out.push(",");
+          ymWriteJsonString(out, k);
+          out.push(":");
+          ymEmitJson(out, item);
+        });
+        out.push("}");
+        break;
+      default: throw new YmNonfinite();
+    }
+  };
+  const ymDocWrite = (h, p, pl) => ymDocPath(h, p, pl);
+  const ymSetString = (isSet) => (h, p, pl, vp, vl) => {
+    const r = ymDocWrite(h, p, pl);
+    if (r.code) return r.code;
+    const vlen = ymToInt(vl);
+    if (vlen < 0 || (vlen > 0 && vp === 0n)) return 1n;
+    let raw;
+    try { raw = ymRead(vp, vl); } catch { return 1n; }
+    const v = ymNewVal(5);
+    v.ts = raw;
+    return isSet ? ymSetValue(r.doc, r.path, v)
+                 : ymPushValue(r.doc, r.path, v);
+  };
+  const ymSetScalar = (isSet, tk) => (h, p, pl, raw) => {
+    const r = ymDocWrite(h, p, pl);
+    if (r.code) return r.code;
+    const v = ymNewVal(tk);
+    if (tk === 3) v.ti = BigInt(raw);
+    else if (tk === 4) v.tf = raw;
+    else v.tb = (BigInt(raw) & 0xffffffffn) !== 0n;
+    return isSet ? ymSetValue(r.doc, r.path, v)
+                 : ymPushValue(r.doc, r.path, v);
+  };
+  const ymSetBare = (isSet, tk) => (h, p, pl) => {
+    const r = ymDocWrite(h, p, pl);
+    if (r.code) return r.code;
+    const v = ymNewVal(tk);
+    return isSet ? ymSetValue(r.doc, r.path, v)
+                 : ymPushValue(r.doc, r.path, v);
+  };
+  Object.assign(env, {
+    sa_yaml_new() {
+      ymErr = "";
+      return ymRegisterDoc(ymNewVal(7));
+    },
+    sa_yaml_set_string: ymSetString(true),
+    sa_yaml_array_push_string: ymSetString(false),
+    sa_yaml_set_i64: ymSetScalar(true, 3),
+    sa_yaml_set_f64: ymSetScalar(true, 4),
+    sa_yaml_set_bool: ymSetScalar(true, 2),
+    sa_yaml_array_push_i64: ymSetScalar(false, 3),
+    sa_yaml_array_push_f64: ymSetScalar(false, 4),
+    sa_yaml_array_push_bool: ymSetScalar(false, 2),
+    sa_yaml_set_null: ymSetBare(true, 1),
+    sa_yaml_set_table: ymSetBare(true, 7),
+    sa_yaml_array_push_null: ymSetBare(false, 1),
+    sa_yaml_array_push_table: ymSetBare(false, 7),
+    sa_yaml_remove(h, p, pl) {
+      const r = ymDocWrite(h, p, pl);
+      if (r.code) return r.code;
+      return ymRemoveAt(r.doc, r.path);
+    },
+    sa_yaml_stringify(h, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const doc = ymDocs.get(ymKey(h));
+      if (!doc) return 2n;
+      const text = ymStringifyDoc(doc);
+      doc.ser = text;
+      ymOutStr(outPtr, outLen, text);
+      return 0n;
+    },
+    sa_yaml_to_json(h, outPtr, outLen) {
+      if (outPtr === 0n || outLen === 0n) return 1n;
+      storeU64(outPtr, 0n);
+      storeU64(outLen, 0n);
+      const doc = ymDocs.get(ymKey(h));
+      if (!doc) return 2n;
+      try {
+        const out = [];
+        ymEmitJson(out, doc.root);
+        const text = out.join("");
+        doc.ser = text;
+        ymOutStr(outPtr, outLen, text);
+        return 0n;
+      } catch (e) {
+        if (e instanceof YmNonfinite) {
+          ymErr =
+            "yaml: non-finite number cannot be represented in JSON";
+          return 1n;
+        }
+        throw e;
+      }
+    },
+  });
+  // ---- regex engine + match layer (unit 56a; interp sa_regex_*) ----
+  // Byte-for-byte port of lib/interp.ml rx_* (self-written
+  // backtracking engine, BRE/ERE by cflags bit0, icase bit1,
+  // newline bit2): parser, compiler and exec mirror interp
+  // including quirks (stacked quantifiers, \d = literal d,
+  // \S includes newline, BRE ^/$ positional rules, interval
+  // cap 255, 2M step cap per start position). Exec is an
+  // explicit-stack version of interp's recursive run(); step
+  // counting is identical (one per instruction visit), caps
+  // snapshots at split points replace save/restore unwinding.
+  // Byte strings ride as latin1. Handles: one local counter
+  // shared by the regex families (interp fs_next global;
+  // numeric values differ, cross-family collision possible
+  // vs other host families, existing disclosure).
+  const rxProgs = new Map(), rxMatches = new Map(),
+        rxLists = new Map(), rxSplits = new Map(),
+        rxBuffers = new Map();
+  let rxNextHandle = 1;
+  const rxKey = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+  const rxToInt = (v) => Number(BigInt.asIntN(63, BigInt(v)));
+  const rxRead = (ptr, len) => {
+    const n = rxToInt(len);
+    if (n <= 0) return "";
+    return memBytes(ptr, BigInt(n)).toString("latin1");
+  };
+  class RxFail extends Error {}
+  const rxClassCharPred = (name, code) => {
+    const c = String.fromCharCode(code);
+    switch (name) {
+      case "alpha": return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+      case "digit": return c >= "0" && c <= "9";
+      case "alnum": return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
+        || (c >= "0" && c <= "9");
+      case "upper": return c >= "A" && c <= "Z";
+      case "lower": return c >= "a" && c <= "z";
+      case "space": return c === " " || c === "\t" || c === "\n"
+        || code === 12 || code === 13;
+      case "blank": return c === " " || c === "\t";
+      case "punct": return (code >= 33 && code <= 47)
+        || (code >= 58 && code <= 64) || (code >= 91 && code <= 96)
+        || (code >= 123 && code <= 126);
+      case "cntrl": return code < 32 || code === 127;
+      case "xdigit": return (c >= "0" && c <= "9") || (c >= "a" && c <= "f")
+        || (c >= "A" && c <= "F");
+      case "graph": return code >= 33 && code <= 126;
+      case "print": return code >= 32 && code <= 126;
+      default: throw new RxFail();
+    }
+  };
+  const rxWordBitmap = (neg) => {
+    const bm = new Uint8Array(32);
+    for (let code = 0; code < 256; code++) {
+      const c = String.fromCharCode(code);
+      const is = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
+        || (c >= "0" && c <= "9") || c === "_";
+      if (is !== neg) bm[code >> 3] |= 1 << (code & 7);
+    }
+    return bm;
+  };
+  const rxSpaceBitmap = (neg) => {
+    const bm = new Uint8Array(32);
+    for (let code = 0; code < 256; code++) {
+      const is = code === 32 || code === 9 || code === 10
+        || code === 11 || code === 12 || code === 13;
+      if (is !== neg) bm[code >> 3] |= 1 << (code & 7);
+    }
+    return bm;
+  };
+  // AST nodes: [kind, a, b]; kinds empty/char/any/class/bol/eol/
+  // group/concat/alt/repeat/backref/wb (repeat: a=body b=[lo,hi])
+  const rxParsePattern = (pat, extended, newline) => {
+    const s = pat, n = s.length;
+    let pos = 0, ngroups = 0;
+    const peek = () => (pos < n ? s[pos] : null);
+    const peek2 = () => (pos + 1 < n ? s[pos + 1] : null);
+    const bump = () => (pos < n ? s[pos++] : null);
+    const isAltSep = () => {
+      const c = peek();
+      if (c === "|" && extended) return true;
+      if (c === "\\" && !extended) return peek2() === "|";
+      return false;
+    };
+    const isGroupClose = () => {
+      const c = peek();
+      if (c === ")" && extended) return true;
+      if (c === "\\" && !extended) return peek2() === ")";
+      return false;
+    };
+    const parseAlt = () => {
+      const first = parseConcat();
+      if (isAltSep()) {
+        pos += extended ? 1 : 2;
+        return ["alt", first, parseAlt()];
+      }
+      return first;
+    };
+    const parseConcat = () => {
+      let last = ["empty"], any = false;
+      while (pos < n && !isAltSep() && !isGroupClose()) {
+        const item = parseRepeat(!any);
+        any = true;
+        last = last[0] === "empty" ? item : ["concat", last, item];
+      }
+      return last;
+    };
+    const parseRepeat = (firstInConcat) => {
+      let node = parseAtom(firstInConcat);
+      const quantAhead = () => {
+        const c = peek();
+        if (c === "*") return true;
+        if (extended && (c === "+" || c === "?" || c === "{")) return true;
+        if (!extended && c === "\\") {
+          const c2 = peek2();
+          return c2 === "+" || c2 === "?" || c2 === "{";
+        }
+        return false;
+      };
+      while (quantAhead()) {
+        const c = peek();
+        if (c === "*") { pos++; node = ["repeat", node, [0, -1]]; }
+        else if (c === "+") { pos++; node = ["repeat", node, [1, -1]]; }
+        else if (c === "?") { pos++; node = ["repeat", node, [0, 1]]; }
+        else if (c === "{") { pos++; node = parseInterval(node); }
+        else { // backslash, BRE
+          pos++;
+          const c2 = bump();
+          if (c2 === "+") node = ["repeat", node, [1, -1]];
+          else if (c2 === "?") node = ["repeat", node, [0, 1]];
+          else if (c2 === "{") node = parseInterval(node);
+          else throw new RxFail();
+        }
+      }
+      return node;
+    };
+    const parseInterval = (node) => {
+      const readUint = () => {
+        let acc = 0n, any = false;
+        while (pos < n && s[pos] >= "0" && s[pos] <= "9") {
+          acc = BigInt.asIntN(63, acc * 10n + BigInt(s.charCodeAt(pos) - 48));
+          any = true;
+          pos++;
+        }
+        return any ? acc : null;
+      };
+      const loB = readUint();
+      if (loB === null) throw new RxFail();
+      let hiB;
+      if (peek() === ",") {
+        pos++;
+        const v = readUint();
+        hiB = v === null ? -1n : v;
+      } else hiB = loB;
+      const closeOk = extended ? peek() === "}"
+        : peek() === "\\" && peek2() === "}";
+      if (!closeOk) throw new RxFail();
+      pos += extended ? 1 : 2;
+      const lo = Number(loB), hi = Number(hiB);
+      if (lo > 255 || hi > 255 || (hi >= 0 && hi < lo)) throw new RxFail();
+      return ["repeat", node, [lo, hi]];
+    };
+    const parseAtom = (first) => {
+      const c = bump();
+      if (c === null) return ["empty"];
+      if (c === "(" && extended) {
+        const slot = ++ngroups;
+        const body = parseAlt();
+        if (isGroupClose()) { pos++; return ["group", slot, body]; }
+        throw new RxFail();
+      }
+      if (c === "\\" && !extended) {
+        const c2 = bump();
+        if (c2 === null) throw new RxFail();
+        if (c2 === "(") {
+          const slot = ++ngroups;
+          const body = parseAlt();
+          if (isGroupClose()) { pos += 2; return ["group", slot, body]; }
+          throw new RxFail();
+        }
+        return rxEscapeAtom(c2, () => ngroups);
+      }
+      if (c === "\\") {
+        const c2 = bump();
+        if (c2 === null) throw new RxFail();
+        return rxEscapeAtom(c2, () => ngroups);
+      }
+      if (c === ".") return ["any", !newline];
+      if (c === "[") return ["class", parseClass()];
+      if (c === "^") return (extended || first) ? ["bol"] : ["char", 94];
+      if (c === "$") {
+        const atEnd = pos >= n || isAltSep() || isGroupClose();
+        return (extended || atEnd) ? ["eol"] : ["char", 36];
+      }
+      if (extended && (c === "*" || c === "+" || c === "?"))
+        throw new RxFail();
+      return ["char", c.charCodeAt(0)];
+    };
+    const rxEscapeAtom = (c2, getNg) => {
+      if (c2 >= "1" && c2 <= "9") {
+        const g = c2.charCodeAt(0) - 48;
+        if (g > getNg()) throw new RxFail();
+        return ["backref", g];
+      }
+      switch (c2) {
+        case "b": return ["wb", 0];
+        case "B": return ["wb", 1];
+        case "<": return ["wb", 2];
+        case ">": return ["wb", 3];
+        case "w": return ["class", rxWordBitmap(false)];
+        case "W": return ["class", rxWordBitmap(true)];
+        case "s": return ["class", rxSpaceBitmap(false)];
+        case "S": return ["class", rxSpaceBitmap(true)];
+        default: return ["char", c2.charCodeAt(0)];
+      }
+    };
+    const parseClass = () => {
+      const bm = new Uint8Array(32);
+      let negate = false;
+      if (peek() === "^") { negate = true; pos++; }
+      let first = true;
+      const setChar = (code) => { bm[code >> 3] |= 1 << (code & 7); };
+      for (;;) {
+        const c = peek();
+        if (c === null) throw new RxFail();
+        if (c === "]" && !first) { pos++; break; }
+        first = false;
+        parseClassItem(setChar);
+      }
+      if (negate) {
+        for (let i = 0; i < 32; i++) bm[i] = 255 - bm[i];
+        if (newline) bm[10 >> 3] &= 255 - (1 << (10 & 7));
+      }
+      return bm;
+    };
+    const parseClassItem = (setChar) => {
+      const c1 = bump();
+      if (c1 === null) throw new RxFail();
+      if (c1 === "[" && peek() === ":") {
+        pos += 2;
+        const start = pos;
+        let e = -1;
+        for (let i = start; ; i++) {
+          if (i + 1 >= n) throw new RxFail();
+          if (s[i] === ":" && s[i + 1] === "]") { e = i; break; }
+        }
+        const name = s.slice(start, e);
+        pos = e + 2;
+        for (let code = 0; code < 256; code++)
+          if (rxClassCharPred(name, code)) setChar(code);
+      } else if (c1 === "[" && (peek() === "." || peek() === "=")) {
+        pos++;
+        const x = bump();
+        if (x === null) throw new RxFail();
+        setChar(x.charCodeAt(0));
+        if (bump() === null || bump() === null) throw new RxFail();
+      } else if (peek() === "-") {
+        pos++;
+        const c2 = peek();
+        if (c2 === "]") { setChar(c1.charCodeAt(0)); setChar(45); }
+        else if (c2 !== null) {
+          pos++;
+          const lo = c1.charCodeAt(0), hi = c2.charCodeAt(0);
+          if (hi < lo) throw new RxFail();
+          for (let code = lo; code <= hi; code++) setChar(code);
+        } else throw new RxFail();
+      } else setChar(c1.charCodeAt(0));
+    };
+    const ast = parseAlt();
+    if (pos < n) throw new RxFail();
+    return [ast, ngroups];
+  };
+  // insts: [op, a, b]
+  const rxCompileAst = (ast, ngroups, icase, newline) => {
+    const prog = [];
+    const emit = (inst) => { prog.push(inst); return prog.length - 1; };
+    const gen = (node) => {
+      switch (node[0]) {
+        case "empty": break;
+        case "char": emit(["char", node[1]]); break;
+        case "any": emit(["any", node[1]]); break;
+        case "class": emit(["class", node[1]]); break;
+        case "bol": emit(["bol"]); break;
+        case "eol": emit(["eol"]); break;
+        case "group":
+          emit(["save", node[1] * 2]);
+          gen(node[2]);
+          emit(["save", node[1] * 2 + 1]);
+          break;
+        case "concat": gen(node[1]); gen(node[2]); break;
+        case "alt": {
+          const splitAt = emit(["split", 0, 0]);
+          const branchA = prog.length;
+          gen(node[1]);
+          const jmpAt = emit(["jmp", 0]);
+          const branchB = prog.length;
+          prog[splitAt] = ["split", branchA, branchB];
+          gen(node[2]);
+          prog[jmpAt] = ["jmp", prog.length];
+          break;
+        }
+        case "repeat": {
+          const body = node[1], lo = node[2][0], hi = node[2][1];
+          if (hi < 0) {
+            if (lo === 0) {
+              const splitAt = emit(["split", 0, 0]);
+              const bodyPc = prog.length;
+              gen(body);
+              emit(["jmp", splitAt]);
+              prog[splitAt] = ["split", bodyPc, prog.length];
+            } else {
+              for (let i = 2; i <= lo; i++) gen(body);
+              const bodyPc = prog.length;
+              gen(body);
+              const splitAt = emit(["split", bodyPc, 0]);
+              prog[splitAt] = ["split", bodyPc, prog.length];
+            }
+          } else {
+            for (let i = 1; i <= lo; i++) gen(body);
+            const patches = [];
+            for (let i = 0; i < hi - lo; i++) {
+              const splitAt = emit(["split", 0, 0]);
+              patches.push(splitAt);
+              prog[splitAt] = ["split", prog.length, 0];
+              gen(body);
+            }
+            const after = prog.length;
+            for (const p of patches) prog[p] = ["split", prog[p][1], after];
+          }
+          break;
+        }
+        case "backref": emit(["backref", node[1]]); break;
+        case "wb": emit(["wb", node[1]]); break;
+      }
+    };
+    emit(["save", 0]);
+    gen(ast);
+    emit(["save", 1]);
+    emit(["match"]);
+    return { insts: prog, ngroups, icase, newline };
+  };
+  const rxCompilePattern = (pat, cflags) => {
+    const extended = (cflags & 1) !== 0;
+    const icase = (cflags & 2) !== 0;
+    const newline = (cflags & 4) !== 0;
+    try {
+      const [ast, ngroups] = rxParsePattern(pat, extended, newline);
+      return rxCompileAst(ast, ngroups, icase, newline);
+    } catch (e) {
+      if (e instanceof RxFail) return null;
+      throw e;
+    }
+  };
+  const rxLower = (code) =>
+    (code >= 65 && code <= 90) ? code + 32 : code;
+  const rxUpper = (code) =>
+    (code >= 97 && code <= 122) ? code - 32 : code;
+  const rxCharEq = (icase, a, b) =>
+    icase ? rxLower(a) === rxLower(b) : a === b;
+  const rxClassMatch = (bm, icase, code) => {
+    const test = (ch) => (bm[ch >> 3] & (1 << (ch & 7))) !== 0;
+    return test(code)
+      || (icase && (test(rxUpper(code)) || test(rxLower(code))));
+  };
+  const rxIsWord = (code) =>
+    (code >= 97 && code <= 122) || (code >= 65 && code <= 90)
+    || (code >= 48 && code <= 57) || code === 95;
+  // returns caps array or null; mirrors interp rx_exec
+  const rxExec = (prog, text, rangeStart, rangeEnd) => {
+    const insts = prog.insts, ntext = text.length;
+    const ncaps = 2 * (prog.ngroups + 1);
+    for (let start = rangeStart; start <= rangeEnd; start++) {
+      let caps = new Array(ncaps).fill(-1);
+      let steps = 0, pc = 0, sp = start;
+      const stack = [];
+      let matched = false;
+      for (;;) {
+        steps++;
+        if (steps > 2000000) break;
+        const inst = insts[pc];
+        let advance = null; // [pc, sp] or null = backtrack
+        switch (inst[0]) {
+          case "char":
+            if (sp < rangeEnd && rxCharEq(prog.icase,
+                text.charCodeAt(sp), inst[1])) advance = [pc + 1, sp + 1];
+            break;
+          case "any":
+            if (sp < rangeEnd && (inst[1] || text[sp] !== "\n"))
+              advance = [pc + 1, sp + 1];
+            break;
+          case "class":
+            if (sp < rangeEnd && rxClassMatch(inst[1], prog.icase,
+                text.charCodeAt(sp))) advance = [pc + 1, sp + 1];
+            break;
+          case "bol":
+            if (sp === rangeStart || (prog.newline && sp > 0
+                && sp <= ntext && text[sp - 1] === "\n"))
+              advance = [pc + 1, sp];
+            break;
+          case "eol":
+            if (sp === rangeEnd || (prog.newline && sp < rangeEnd
+                && text[sp] === "\n")) advance = [pc + 1, sp];
+            break;
+          case "save":
+            caps[inst[1]] = sp;
+            advance = [pc + 1, sp];
+            break;
+          case "split":
+            stack.push([inst[2], sp, caps.slice()]);
+            if (stack.length > 1000000)
+              throw new RangeError("regex choice stack");
+            advance = [inst[1], sp];
+            break;
+          case "jmp": advance = [inst[1], sp]; break;
+          case "match": matched = true; break;
+          case "backref": {
+            const gs = caps[inst[1] * 2], ge = caps[inst[1] * 2 + 1];
+            if (gs >= 0 && ge >= 0) {
+              const len = ge - gs;
+              if (sp + len <= rangeEnd) {
+                let ok = true;
+                for (let i = 0; i < len; i++)
+                  if (!rxCharEq(prog.icase, text.charCodeAt(sp + i),
+                      text.charCodeAt(gs + i))) { ok = false; break; }
+                if (ok) advance = [pc + 1, sp + len];
+              }
+            }
+            break;
+          }
+          case "wb": {
+            const before = sp - 1 >= 0 && sp - 1 < ntext
+              ? rxIsWord(text.charCodeAt(sp - 1)) : false;
+            const after = sp >= 0 && sp < ntext
+              ? rxIsWord(text.charCodeAt(sp)) : false;
+            const ok = inst[1] === 0 ? before !== after
+              : inst[1] === 1 ? before === after
+              : inst[1] === 2 ? !before && after
+              : before && !after;
+            if (ok) advance = [pc + 1, sp];
+            break;
+          }
+        }
+        if (matched) break;
+        if (advance) { pc = advance[0]; sp = advance[1]; continue; }
+        const choice = stack.pop();
+        if (!choice) break;
+        pc = choice[0]; sp = choice[1]; caps = choice[2];
+      }
+      if (matched) return caps;
+    }
+    return null;
+  };
+  const rxCapsToGroups = (caps, ngroups) => {
+    const groups = [];
+    for (let i = 0; i <= ngroups; i++) {
+      const so = caps[i * 2], eo = caps[i * 2 + 1];
+      groups.push(so < 0 || eo < 0 ? null : [so, eo]);
+    }
+    return groups;
+  };
+  const rxCollectMatches = (prog, text) => {
+    const n = text.length, acc = [];
+    let pos = 0;
+    while (pos <= n) {
+      const caps = rxExec(prog, text, pos, n);
+      if (!caps) break;
+      const groups = rxCapsToGroups(caps, prog.ngroups);
+      const [ms, me] = groups[0] ?? [pos, pos];
+      acc.push(groups);
+      pos = me === ms ? me + 1 : me;
+    }
+    return acc;
+  };
+  const rxGroupAt = (md, gi) => {
+    if (!md || gi < 0 || gi >= md.groups.length) return null;
+    return md.groups[gi];
+  };
+  Object.assign(env, {
+    sa_regex_compile(ptr, len, cflags) {
+      try {
+        const plen = rxToInt(len);
+        if (plen > 0 && BigInt(ptr) === 0n) return 0n;
+        let pat = rxRead(ptr, len);
+        const zi = pat.indexOf("\0");
+        if (zi >= 0) pat = pat.slice(0, zi);
+        const prog = rxCompilePattern(pat, rxToInt(cflags));
+        if (!prog) return 0n;
+        const h = rxNextHandle++;
+        rxProgs.set(h, prog);
+        return BigInt(h);
+      } catch { return 0n; }
+    },
+    sa_regex_match(rh, ptr, len) {
+      const prog = rxProgs.get(rxKey(rh));
+      if (!prog) return 0n;
+      try {
+        const tlen = rxToInt(len);
+        if (tlen > 0 && BigInt(ptr) === 0n) return 0n;
+        const text = rxRead(ptr, len);
+        if (text.includes("\0")) return 0n;
+        const caps = rxExec(prog, text, 0, text.length);
+        if (!caps) return 0n;
+        const h = rxNextHandle++;
+        rxMatches.set(h,
+          { text, groups: rxCapsToGroups(caps, prog.ngroups) });
+        return BigInt(h);
+      } catch { return 0n; }
+    },
+    sa_regex_group_ptr(mh, gi) {
+      const md = rxMatches.get(rxKey(mh));
+      const g = rxGroupAt(md, rxToInt(gi));
+      if (!g) return 0n;
+      return hostAlloc(Buffer.from(md.text.slice(g[0], g[1]), "latin1"));
+    },
+    sa_regex_group_len(mh, gi) {
+      const g = rxGroupAt(rxMatches.get(rxKey(mh)), rxToInt(gi));
+      return g ? BigInt(g[1] - g[0]) : 0n;
+    },
+    sa_regex_group_start(mh, gi) {
+      const g = rxGroupAt(rxMatches.get(rxKey(mh)), rxToInt(gi));
+      return g ? BigInt(g[0]) : 0n;
+    },
+    sa_regex_group_count(rh) {
+      const prog = rxProgs.get(rxKey(rh));
+      return prog ? BigInt(prog.ngroups + 1) : 0n;
+    },
+    sa_regex_free(h) {
+      return rxProgs.delete(rxKey(h)) ? 0n : 2n;
+    },
+    sa_regex_match_free(h) {
+      return rxMatches.delete(rxKey(h)) ? 0n : 2n;
+    },
+    sa_regex_match_all(rh, ptr, len) {
+      const prog = rxProgs.get(rxKey(rh));
+      if (!prog) return 0n;
+      try {
+        const tlen = rxToInt(len);
+        if (tlen > 0 && BigInt(ptr) === 0n) return 0n;
+        const text = rxRead(ptr, len);
+        if (text.includes("\0")) return 0n;
+        const h = rxNextHandle++;
+        rxLists.set(h, { text, matches: rxCollectMatches(prog, text) });
+        return BigInt(h);
+      } catch { return 0n; }
+    },
+    sa_regex_match_list_count(lh) {
+      const ld = rxLists.get(rxKey(lh));
+      return ld ? BigInt(ld.matches.length) : 0n;
+    },
+    sa_regex_match_list_at(lh, idx) {
+      const ld = rxLists.get(rxKey(lh));
+      if (!ld) return 0n;
+      const i = rxToInt(idx);
+      if (i < 0 || i >= ld.matches.length) return 0n;
+      const h = rxNextHandle++;
+      rxMatches.set(h, { text: ld.text, groups: ld.matches[i] });
+      return BigInt(h);
+    },
+    sa_regex_match_list_free(h) {
+      return rxLists.delete(rxKey(h)) ? 0n : 2n;
+    },
+  });
+  // ---- regex replace + split layer (unit 56b) ----
+  // rx_expand_replacement / rx_build_replace / rx_build_split
+  // ported from interp: $& $` $' $$ $1..$99 (two-digit only
+  // when in range, else one-digit, else literal $), split
+  // keeps capture groups as pieces (None for unset), empty
+  // match at piece start advances without splitting, limit
+  // 0 = unlimited, negative limit stops after first piece.
+  const rxExpandReplacement = (out, text, groups, replacement) => {
+    const total = groups.length - 1;
+    const appendGroup = (idx) => {
+      if (idx < groups.length && groups[idx])
+        out.push(text.slice(groups[idx][0], groups[idx][1]));
+    };
+    const n = replacement.length;
+    let i = 0;
+    while (i < n) {
+      const c = replacement[i];
+      if (c !== "$" || i + 1 >= n) { out.push(c); i++; continue; }
+      const next = replacement[i + 1];
+      if (next === "$") { out.push("$"); i += 2; }
+      else if (next === "&") { appendGroup(0); i += 2; }
+      else if (next === "`") {
+        if (groups[0]) out.push(text.slice(0, groups[0][0]));
+        i += 2;
+      } else if (next === "'") {
+        if (groups[0]) out.push(text.slice(groups[0][1]));
+        i += 2;
+      } else if (next >= "1" && next <= "9") {
+        const d1 = next.charCodeAt(0) - 48;
+        let consumed = 0;
+        if (i + 2 < n && replacement[i + 2] >= "0"
+            && replacement[i + 2] <= "9") {
+          const nn = d1 * 10 + (replacement.charCodeAt(i + 2) - 48);
+          if (nn >= 1 && nn <= total) {
+            appendGroup(nn);
+            consumed = 3;
+          }
+        }
+        if (consumed === 0 && d1 <= total) {
+          appendGroup(d1);
+          consumed = 2;
+        }
+        if (consumed === 0) { out.push("$"); i++; }
+        else i += consumed;
+      } else { out.push("$"); i++; }
+    }
+  };
+  const rxBuildReplace = (prog, text, replacement, global) => {
+    const out = [];
+    if (!global) {
+      const caps = rxExec(prog, text, 0, text.length);
+      if (!caps) out.push(text);
+      else {
+        const groups = rxCapsToGroups(caps, prog.ngroups);
+        const [ms, me] = groups[0] ?? [0, 0];
+        out.push(text.slice(0, ms));
+        rxExpandReplacement(out, text, groups, replacement);
+        out.push(text.slice(me));
+      }
+    } else {
+      const matches = rxCollectMatches(prog, text);
+      let last = 0;
+      for (const groups of matches) {
+        const [ms, me] = groups[0] ?? [last, last];
+        out.push(text.slice(last, ms));
+        rxExpandReplacement(out, text, groups, replacement);
+        last = me;
+      }
+      out.push(text.slice(last));
+    }
+    return out.join("");
+  };
+  const rxBuildSplit = (prog, text, limit) => {
+    const n = text.length;
+    const limitN = limit === 0n ? null : limit; // null = unlimited
+    const pieces = [];
+    let count = 0n;
+    const pushOpt = (o) => { pieces.push(o); count += 1n; };
+    const hitLimit = () => limitN !== null && count >= limitN;
+    if (n === 0) {
+      if (!rxExec(prog, text, 0, 0)) pushOpt([0, 0]);
+    } else {
+      let p = 0, q = 0, done = false;
+      while (!done && q <= n) {
+        const caps = rxExec(prog, text, q, n);
+        if (!caps) { q = n + 1; break; }
+        const groups = rxCapsToGroups(caps, prog.ngroups);
+        const [ms, me] = groups[0] ?? [q, q];
+        if (me === p) {
+          q = me + 1;
+        } else {
+          pushOpt([p, ms]);
+          if (hitLimit()) done = true;
+          else {
+            for (let gi = 1; gi < groups.length && !done; gi++) {
+              pushOpt(groups[gi]);
+              if (hitLimit()) done = true;
+            }
+            if (!done) { p = me; q = me; }
+          }
+        }
+      }
+      if (!done) pushOpt([p, n]);
+    }
+    return pieces;
+  };
+  const rxReplaceImpl = (global) => (rh, ptr, len, rptr, rlen) => {
+    const prog = rxProgs.get(rxKey(rh));
+    if (!prog) return 0n;
+    try {
+      const tlen = rxToInt(len), replLen = rxToInt(rlen);
+      if ((tlen > 0 && BigInt(ptr) === 0n)
+          || (replLen > 0 && BigInt(rptr) === 0n)) return 0n;
+      const text = rxRead(ptr, len);
+      const repl = rxRead(rptr, rlen);
+      if (text.includes("\0")) return 0n;
+      const out = rxBuildReplace(prog, text, repl, global);
+      const h = rxNextHandle++;
+      rxBuffers.set(h, out);
+      return BigInt(h);
+    } catch { return 0n; }
+  };
+  Object.assign(env, {
+    sa_regex_replace: rxReplaceImpl(false),
+    sa_regex_replace_all: rxReplaceImpl(true),
+    sa_regex_buffer_data(bh) {
+      const s = rxBuffers.get(rxKey(bh));
+      if (s === undefined) return 0n;
+      return hostAlloc(Buffer.from(s, "latin1"));
+    },
+    sa_regex_buffer_len(bh) {
+      const s = rxBuffers.get(rxKey(bh));
+      return s === undefined ? 0n : BigInt(s.length);
+    },
+    sa_regex_buffer_free(h) {
+      return rxBuffers.delete(rxKey(h)) ? 0n : 2n;
+    },
+    sa_regex_split(rh, ptr, len, limit) {
+      const prog = rxProgs.get(rxKey(rh));
+      if (!prog) return 0n;
+      try {
+        const tlen = rxToInt(len);
+        if (tlen > 0 && BigInt(ptr) === 0n) return 0n;
+        const text = rxRead(ptr, len);
+        if (text.includes("\0")) return 0n;
+        const h = rxNextHandle++;
+        rxSplits.set(h,
+          { text, pieces: rxBuildSplit(prog, text, BigInt(limit)) });
+        return BigInt(h);
+      } catch { return 0n; }
+    },
+    sa_regex_split_count(lh) {
+      const sd = rxSplits.get(rxKey(lh));
+      return sd ? BigInt(sd.pieces.length) : 0n;
+    },
+    sa_regex_split_ptr(lh, idx) {
+      const sd = rxSplits.get(rxKey(lh));
+      if (!sd) return 0n;
+      const i = rxToInt(idx);
+      if (i < 0 || i >= sd.pieces.length) return 0n;
+      const piece = sd.pieces[i];
+      if (!piece) return 0n;
+      return hostAlloc(
+        Buffer.from(sd.text.slice(piece[0], piece[1]), "latin1"));
+    },
+    sa_regex_split_len(lh, idx) {
+      const sd = rxSplits.get(rxKey(lh));
+      if (!sd) return 0n;
+      const i = rxToInt(idx);
+      if (i < 0 || i >= sd.pieces.length) return 0n;
+      const piece = sd.pieces[i];
+      return piece ? BigInt(piece[1] - piece[0]) : 0n;
+    },
+    sa_regex_split_free(h) {
+      return rxSplits.delete(rxKey(h)) ? 0n : 2n;
+    },
+  });
+    // ---- bytes_buffer family (unit 59a; interp sa_bytes_buffer_*) ----
+  // Growable byte string behind a handle. Missing handle: append/
+  // append_byte/clear/free return 2, len 0, data 0 (null_ptr);
+  // data on an empty buffer is also 0. append with len <= 0 appends
+  // nothing and returns 0 even for a null ptr (interp bytes_of_ptr);
+  // len > 0 with a bad ptr returns 1. append_byte keeps the low
+  // 8 bits. Handles are a pure-local counter (interp shares the
+  // fs_next counter from 1000000; values may collide numerically
+  // across families, as with toml/yaml/regex).
+  const bbBufs = new Map();
+  let bbNextHandle = 1;
+  const bbKey = (h) => Number(BigInt.asIntN(63, BigInt(h)));
+  Object.assign(env, {
+    sa_bytes_buffer_new() {
+      const h = bbNextHandle++;
+      bbBufs.set(h, Buffer.alloc(0));
+      return BigInt(h);
+    },
+    sa_bytes_buffer_append(h, ptr, len) {
+      const cur = bbBufs.get(bbKey(h));
+      if (cur === undefined) return 2n;
+      const n = Number(BigInt.asIntN(63, BigInt(len)));
+      if (n <= 0) return 0n;
+      if (BigInt(ptr) === 0n) return 1n;
+      try {
+        bbBufs.set(bbKey(h), Buffer.concat([cur, memBytes(ptr, len)]));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_bytes_buffer_append_byte(h, v) {
+      const cur = bbBufs.get(bbKey(h));
+      if (cur === undefined) return 2n;
+      bbBufs.set(bbKey(h),
+        Buffer.concat([cur, Buffer.from([Number(BigInt.asUintN(8, BigInt(v)))])]));
+      return 0n;
+    },
+    sa_bytes_buffer_data(h) {
+      const cur = bbBufs.get(bbKey(h));
+      if (cur === undefined || cur.length === 0) return 0n;
+      return hostAlloc(Buffer.from(cur));
+    },
+    sa_bytes_buffer_len(h) {
+      const cur = bbBufs.get(bbKey(h));
+      return cur === undefined ? 0n : BigInt(cur.length);
+    },
+    sa_bytes_buffer_clear(h) {
+      if (!bbBufs.has(bbKey(h))) return 2n;
+      bbBufs.set(bbKey(h), Buffer.alloc(0));
+      return 0n;
+    },
+    sa_bytes_buffer_free(h) {
+      return bbBufs.delete(bbKey(h)) ? 0n : 2n;
+    },
+  });
+  // ---- str_utf8 family (unit 61a; interp sa_str_utf8_*) ----
+  // Strict scalar decoder mirroring interp utf8_scalar_at (no
+  // TextDecoder): leads C2-DF/E0-EF/F0-F4 only, second-byte range
+  // checks reject overlongs (E0/F0), surrogates (ED) and
+  // >U+10FFFF (F4). len <= 0 reads as empty even for a null ptr
+  // (interp bytes_of_ptr); len > 0 with null/bad ptr fails per
+  // entry. char_count invalid -> 0 (same as empty); validate
+  // 0 ok / 1 bad; char_at/char_range_at out-of-range, negative
+  // index or invalid-before-target -> 3 with outs zeroed first;
+  // char_at_byte invalid-in-range -> 1, at/past end or negative
+  // -> 3; lossy_next at/past end or negative -> 1, invalid ->
+  // U+FFFD with interp utf8_lossy_width (expected width capped
+  // by continuation bytes present; second-byte range violations
+  // still consume the full expected width).
+  const suI63 = (v) => Number(BigInt.asIntN(63, BigInt(v)));
+  const suBytes = (ptr, len) => {
+    const n = suI63(len);
+    if (n <= 0) return Buffer.alloc(0);
+    if (BigInt(ptr) === 0n) throw new Error("null ptr");
+    return memBytes(ptr, BigInt(n));
+  };
+  const suScalar = (s, i) => {
+    const n = s.length;
+    if (i < 0) throw new Error("negative index");
+    if (i >= n) return null;
+    const b0 = s[i];
+    if (b0 < 0x80) return [b0, 1];
+    const width = b0 >= 0xc2 && b0 <= 0xdf ? 2
+      : b0 >= 0xe0 && b0 <= 0xef ? 3
+      : b0 >= 0xf0 && b0 <= 0xf4 ? 4 : 0;
+    if (width === 0 || i + width > n) return null;
+    const b1 = s[i + 1];
+    if (b1 < 0x80 || b1 > 0xbf) return null;
+    if (width === 2) return [((b0 & 0x1f) << 6) | (b1 & 0x3f), 2];
+    const b2 = s[i + 2];
+    if (b2 < 0x80 || b2 > 0xbf) return null;
+    if (width === 3) {
+      if ((b0 === 0xe0 && b1 < 0xa0) || (b0 === 0xed && b1 >= 0xa0))
+        return null;
+      return [((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f), 3];
+    }
+    const b3 = s[i + 3];
+    if (b3 < 0x80 || b3 > 0xbf) return null;
+    if ((b0 === 0xf0 && b1 < 0x90) || (b0 === 0xf4 && b1 >= 0x90))
+      return null;
+    return [((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) |
+            ((b2 & 0x3f) << 6) | (b3 & 0x3f), 4];
+  };
+  const suLossyWidth = (s, i) => {
+    const b0 = s[i];
+    const expected = b0 >= 0xc2 && b0 <= 0xdf ? 2
+      : b0 >= 0xe0 && b0 <= 0xef ? 3
+      : b0 >= 0xf0 && b0 <= 0xf4 ? 4 : 1;
+    let w = 1;
+    while (w < expected && i + w < s.length &&
+           s[i + w] >= 0x80 && s[i + w] <= 0xbf) w++;
+    return w;
+  };
+  Object.assign(env, {
+    sa_str_utf8_char_count(ptr, len) {
+      try {
+        const s = suBytes(ptr, len);
+        let i = 0, acc = 0;
+        while (i < s.length) {
+          const r = suScalar(s, i);
+          if (r === null) return 0n;
+          i += r[1]; acc++;
+        }
+        return BigInt(acc);
+      } catch { return 0n; }
+    },
+    sa_str_utf8_validate(ptr, len) {
+      try {
+        const s = suBytes(ptr, len);
+        let i = 0;
+        while (i < s.length) {
+          const r = suScalar(s, i);
+          if (r === null) return 1n;
+          i += r[1];
+        }
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_str_utf8_char_at(ptr, len, cidx, out) {
+      storeU64(out, 0n);
+      try {
+        const s = suBytes(ptr, len);
+        const want = suI63(cidx);
+        let i = 0, cur = 0;
+        while (i < s.length) {
+          const r = suScalar(s, i);
+          if (r === null) return 3n;
+          if (cur === want) { storeU64(out, BigInt(r[0])); return 0n; }
+          i += r[1]; cur++;
+        }
+        return 3n;
+      } catch { return 3n; }
+    },
+    sa_str_utf8_char_at_byte(ptr, len, bidx, outCp, outW) {
+      storeU64(outCp, 0n);
+      storeU64(outW, 0n);
+      try {
+        const s = suBytes(ptr, len);
+        const at = suI63(bidx);
+        const r = suScalar(s, at);
+        if (r !== null) {
+          storeU64(outCp, BigInt(r[0]));
+          storeU64(outW, BigInt(r[1]));
+          return 0n;
+        }
+        return at >= s.length ? 3n : 1n;
+      } catch { return 3n; }
+    },
+    sa_str_utf8_lossy_next(ptr, len, bidx, outCp, outW) {
+      storeU64(outCp, 0n);
+      storeU64(outW, 0n);
+      try {
+        const s = suBytes(ptr, len);
+        const at = suI63(bidx);
+        if (at >= s.length) return 1n;
+        const r = suScalar(s, at);
+        if (r !== null) {
+          storeU64(outCp, BigInt(r[0]));
+          storeU64(outW, BigInt(r[1]));
+        } else {
+          storeU64(outCp, 65533n);
+          storeU64(outW, BigInt(suLossyWidth(s, at)));
+        }
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_str_utf8_char_range_at(ptr, len, cidx, outStart, outW) {
+      storeU64(outStart, 0n);
+      storeU64(outW, 0n);
+      try {
+        const s = suBytes(ptr, len);
+        const want = suI63(cidx);
+        let i = 0, cur = 0;
+        while (i < s.length) {
+          const r = suScalar(s, i);
+          if (r === null) return 3n;
+          if (cur === want) {
+            storeU64(outStart, BigInt(i));
+            storeU64(outW, BigInt(r[1]));
+            return 0n;
+          }
+          i += r[1]; cur++;
+        }
+        return 3n;
+      } catch { return 3n; }
+    },
+  });
+  // ---- string_index family (unit 61b; interp sa_string_index_*) ----
+  // Byte search mirroring interp str_index_of_impl (no JS
+  // indexOf): start = min(from, hay_len); empty needle returns
+  // start (negative from returns itself); needle longer than
+  // hay or start past last position -> -1; negative from with
+  // a non-empty needle raises in interp (negative index) ->
+  // -1. fold is ASCII A-Z only, both sides. index_rel/index_byte
+  // return position relative to from and pre-check from > hlen
+  // (the length argument, before reading) -> -1; index_byte
+  // masks byte to low 8 bits. Bad ptr with len > 0 -> -1;
+  // len <= 0 reads empty even for null ptr. stat always 0.
+  const siFold = (b) => (b >= 65 && b <= 90 ? b + 32 : b);
+  const siIndexOf = (hay, ndl, from, fold) => {
+    const hl = hay.length, nl = ndl.length;
+    const start = Math.min(from, hl);
+    if (nl === 0) return start;
+    if (nl > hl || start > hl - nl) return -1;
+    if (start < 0) throw new Error("negative index");
+    for (let i = start; i <= hl - nl; i++) {
+      let ok = true;
+      for (let j = 0; j < nl; j++) {
+        const a = hay[i + j], b = ndl[j];
+        if ((fold ? siFold(a) : a) !== (fold ? siFold(b) : b)) {
+          ok = false; break;
+        }
+      }
+      if (ok) return i;
+    }
+    return -1;
+  };
+  Object.assign(env, {
+    sa_string_index_stat() { return 0n; },
+    sa_string_index_of(hptr, hlen, nptr, nlen, from) {
+      try {
+        return BigInt(siIndexOf(suBytes(hptr, hlen),
+                                suBytes(nptr, nlen), suI63(from), false));
+      } catch { return -1n; }
+    },
+    sa_string_index_of_fold(hptr, hlen, nptr, nlen, from) {
+      try {
+        return BigInt(siIndexOf(suBytes(hptr, hlen),
+                                suBytes(nptr, nlen), suI63(from), true));
+      } catch { return -1n; }
+    },
+    sa_string_index_rel(hptr, hlen, nptr, nlen, from, fold) {
+      const f = suI63(from);
+      if (f > suI63(hlen)) return -1n;
+      try {
+        const r = siIndexOf(suBytes(hptr, hlen), suBytes(nptr, nlen),
+                            f, BigInt(fold) !== 0n);
+        return BigInt(r < 0 ? -1 : r - f);
+      } catch { return -1n; }
+    },
+    sa_string_index_byte(hptr, hlen, from, byte) {
+      const f = suI63(from);
+      if (f > suI63(hlen)) return -1n;
+      try {
+        const hay = suBytes(hptr, hlen);
+        const b = Number(BigInt.asUintN(8, BigInt(byte)));
+        if (f < 0) throw new Error("negative index");
+        for (let i = f; i < hay.length; i++)
+          if (hay[i] === b) return BigInt(i - f);
+        return -1n;
+      } catch { return -1n; }
+    },
+  });
+  // ---- str_trim family (unit 70a; interp sa_str_trim_*) ----
+  // ASCII whitespace is exactly space \t \n \r \v \f (interp
+  // is_ascii_ws; NBSP and other high bytes are not trimmed).
+  // start_index counts leading ws bytes; end_len is the length
+  // after dropping trailing ws (not a count). len <= 0 reads
+  // empty -> 0 both; bad/null ptr with len > 0 -> 0 both
+  // (interp catch-all), indistinguishable from empty/all-ws
+  // start and empty end.
+  const stWs = (b) => b === 32 || (b >= 9 && b <= 13);
+  Object.assign(env, {
+    sa_str_trim_ascii_start_index(ptr, len) {
+      try {
+        const s = suBytes(ptr, len);
+        let i = 0;
+        while (i < s.length && stWs(s[i])) i++;
+        return BigInt(i);
+      } catch { return 0n; }
+    },
+    sa_str_trim_ascii_end_len(ptr, len) {
+      try {
+        const s = suBytes(ptr, len);
+        let e = s.length;
+        while (e > 0 && stWs(s[e - 1])) e--;
+        return BigInt(e);
+      } catch { return 0n; }
+    },
+  });
+  // ---- string_last family (unit 70b; interp sa_string_last_*) ----
+  // last_index_of mirrors str_last_index_of_impl: start =
+  // min(from, hay_len); empty needle returns start (negative
+  // from returns itself); needle longer than hay -> -1; scan
+  // down from min(start, hay_len - needle_len), so negative
+  // from with a non-empty needle -> -1. last_byte's from is an
+  // end-exclusive bound (min(from, hay_len)), scanning down
+  // from bound-1; byte masked to low 8 bits. Bad/null ptr with
+  // len > 0 -> -1; len <= 0 reads empty. Byte compare only,
+  // no JS lastIndexOf.
+  Object.assign(env, {
+    sa_string_last_index_of(hptr, hlen, nptr, nlen, from) {
+      try {
+        const hay = suBytes(hptr, hlen);
+        const ndl = suBytes(nptr, nlen);
+        const hl = hay.length, nl = ndl.length;
+        const start = Math.min(suI63(from), hl);
+        if (nl === 0) return BigInt(start);
+        if (nl > hl) return -1n;
+        for (let i = Math.min(start, hl - nl); i >= 0; i--) {
+          let ok = true;
+          for (let j = 0; j < nl; j++)
+            if (hay[i + j] !== ndl[j]) { ok = false; break; }
+          if (ok) return BigInt(i);
+        }
+        return -1n;
+      } catch { return -1n; }
+    },
+    sa_string_last_byte(hptr, hlen, from, byte) {
+      try {
+        const hay = suBytes(hptr, hlen);
+        const b = Number(BigInt.asUintN(8, BigInt(byte)));
+        const endpos = Math.min(suI63(from), hay.length);
+        for (let i = endpos - 1; i >= 0; i--)
+          if (hay[i] === b) return BigInt(i);
+        return -1n;
+      } catch { return -1n; }
+    },
+  });
+  // ---- ecdsa_p256 family (unit 62a; interp sa_ecdsa_p256_*) ----
+  // Deterministic RFC 6979 HMAC-SHA256 signing exactly as interp
+  // (no low-s normalization), raw r||s signatures, raw x||y public
+  // keys. EC math on BigInt (node crypto signing is randomized,
+  // so it cannot byte-mirror). Verify: off-curve / coordinate >= p
+  // public key -> 1 (interp None); r/s zero or >= n -> valid=0,
+  // status 0; e = digest int minus n once when >= n. SPKI parse
+  // mirrors interp der_read/der_top/der_children (single-byte
+  // tags, definite lengths up to two long-form bytes, trailing
+  // children ignored) and p256_point_xy (uncompressed 65 and
+  // compressed 33 forms). Null-arg / negative-len checks and the
+  // out-u32 zeroing order mirror interp; bad out ptr in verify
+  // throws through (interp mem_store uncaught, crash mirror).
+  const P256_P = BigInt("0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff");
+  const P256_N = BigInt("0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+  const P256_B = BigInt("0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b");
+  const P256_G = [BigInt("0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"),
+                  BigInt("0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")];
+  const p256Mod = (a, m) => ((a % m) + m) % m;
+  const p256Pow = (a, e, m) => {
+    let r = 1n, x = p256Mod(a, m);
+    while (e > 0n) {
+      if (e & 1n) r = (r * x) % m;
+      x = (x * x) % m; e >>= 1n;
+    }
+    return r;
+  };
+  const p256Inv = (a, m) => p256Pow(a, m - 2n, m);
+  const p256Add = (p1, p2) => {
+    if (p1 === null) return p2;
+    if (p2 === null) return p1;
+    const [x1, y1] = p1, [x2, y2] = p2;
+    let lam;
+    if (x1 === x2) {
+      if (p256Mod(y1 + y2, P256_P) === 0n) return null;
+      lam = p256Mod((3n * x1 * x1 - 3n) * p256Inv(2n * y1, P256_P), P256_P);
+    } else {
+      lam = p256Mod((y2 - y1) * p256Inv(x2 - x1, P256_P), P256_P);
+    }
+    const x3 = p256Mod(lam * lam - x1 - x2, P256_P);
+    return [x3, p256Mod(lam * (x1 - x3) - y1, P256_P)];
+  };
+  const p256Mul = (k, pt) => {
+    let r = null, a = pt;
+    while (k > 0n) {
+      if (k & 1n) r = p256Add(r, a);
+      a = p256Add(a, a); k >>= 1n;
+    }
+    return r;
+  };
+  const p256Int = (buf, off) =>
+    BigInt("0x" + buf.subarray(off, off + 32).toString("hex"));
+  const p256Be = (v) =>
+    Buffer.from(v.toString(16).padStart(64, "0"), "hex");
+  const p256Rhs = (x) =>
+    p256Mod(x * x * x - 3n * x + P256_B, P256_P);
+  const p256EOf = (digest) => {
+    const e0 = p256Int(digest, 0);
+    return e0 >= P256_N ? e0 - P256_N : e0;
+  };
+  // null = interp None (bad public key); else boolean valid.
+  const p256Verify = (pk, digest, sig) => {
+    const qx = p256Int(pk, 0), qy = p256Int(pk, 32);
+    if (qx >= P256_P || qy >= P256_P ||
+        p256Mod(qy * qy, P256_P) !== p256Rhs(qx)) return null;
+    const r = p256Int(sig, 0), s = p256Int(sig, 32);
+    if (r === 0n || r >= P256_N || s === 0n || s >= P256_N)
+      return false;
+    const e = p256EOf(digest);
+    const w = p256Inv(s, P256_N);
+    const pt = p256Add(p256Mul((e * w) % P256_N, P256_G),
+                       p256Mul((r * w) % P256_N, [qx, qy]));
+    if (pt === null) return false;
+    const v = pt[0] >= P256_N ? pt[0] - P256_N : pt[0];
+    return v === r;
+  };
+  const sha256 = (buf) => createHash("sha256").update(buf).digest();
+  const hmac256 = (key, data) => {
+    const k = key.length > 64 ? sha256(key) : key;
+    const ipad = Buffer.alloc(64, 0x36), opad = Buffer.alloc(64, 0x5c);
+    for (let i = 0; i < k.length; i++) {
+      ipad[i] ^= k[i]; opad[i] ^= k[i];
+    }
+    return sha256(Buffer.concat([opad, sha256(Buffer.concat([ipad, data]))]));
+  };
+  const derRead = (bytes, pos) => {
+    const n = bytes.length;
+    if (pos + 2 > n) return null;
+    const tag = bytes[pos], lb = bytes[pos + 1];
+    let hdr = pos + 2, len = -1;
+    if ((lb & 0x80) === 0) len = lb;
+    else {
+      const cnt = lb & 0x7f;
+      if (cnt !== 0 && cnt <= 2 && hdr + cnt <= n) {
+        let v = 0;
+        for (let i = 0; i < cnt; i++) v = (v << 8) | bytes[hdr + i];
+        hdr += cnt; len = v;
+      }
+    }
+    if (len < 0 || hdr + len > n) return null;
+    return { tag, content: bytes.subarray(hdr, hdr + len),
+             start: pos, next: hdr + len };
+  };
+  const derChildren = (e) => {
+    if (e.tag !== 0x30) return null;
+    const acc = [];
+    let pos = 0;
+    while (pos < e.content.length) {
+      const c = derRead(e.content, pos);
+      if (c === null) return null;
+      acc.push(c); pos = c.next;
+    }
+    return acc;
+  };
+  const p256PointXy = (point) => {
+    if (point.length === 65 && point[0] === 4) {
+      const x = p256Int(point, 1), y = p256Int(point, 33);
+      if (x >= P256_P || y >= P256_P) return null;
+      if (p256Mod(y * y, P256_P) !== p256Rhs(x)) return null;
+      return Buffer.from(point.subarray(1, 65));
+    }
+    if (point.length === 33 && (point[0] === 2 || point[0] === 3)) {
+      const x = p256Int(point, 1);
+      if (x >= P256_P) return null;
+      const alpha = p256Rhs(x);
+      const y = p256Pow(alpha, (P256_P + 1n) / 4n, P256_P);
+      if (p256Mod(y * y, P256_P) !== alpha) return null;
+      const wantOdd = point[0] & 1;
+      if (Number(y & 1n) === wantOdd)
+        return Buffer.concat([point.subarray(1, 33), p256Be(y)]);
+      if (y === 0n) return null;
+      return Buffer.concat([point.subarray(1, 33),
+                            p256Be(p256Mod(-y, P256_P))]);
+    }
+    return null;
+  };
+  const ecVerifyEntry = (pkPtr, digest, sigPtr, out) => {
+    storeU32(out, 0);
+    try {
+      const pk = memBytes(pkPtr, 64n);
+      const sig = memBytes(sigPtr, 64n);
+      const valid = p256Verify(pk, digest, sig);
+      if (valid === null) return 1n;
+      if (valid) storeU32(out, 1);
+      return 0n;
+    } catch { return 1n; }
+  };
+  Object.assign(env, {
+    sa_ecdsa_p256_verify(pk, msg, mlen, sig, out) {
+      if (BigInt(out) === 0n) return 1n;
+      storeU32(out, 0);
+      const n = suI63(mlen);
+      if (BigInt(pk) === 0n || BigInt(sig) === 0n || n < 0 ||
+          (n > 0 && BigInt(msg) === 0n)) return 1n;
+      try {
+        const digest = sha256(n === 0 ? Buffer.alloc(0)
+                                       : memBytes(msg, BigInt(n)));
+        return ecVerifyEntry(pk, digest, sig, out);
+      } catch { return 1n; }
+    },
+    sa_ecdsa_p256_verify_prehashed(pk, digestPtr, sig, out) {
+      if (BigInt(out) === 0n) return 1n;
+      storeU32(out, 0);
+      if (BigInt(pk) === 0n || BigInt(digestPtr) === 0n ||
+          BigInt(sig) === 0n) return 1n;
+      try {
+        return ecVerifyEntry(pk, memBytes(digestPtr, 32n), sig, out);
+      } catch { return 1n; }
+    },
+    sa_ecdsa_p256_sign(privPtr, msg, mlen, outSig) {
+      const n = suI63(mlen);
+      if (BigInt(privPtr) === 0n || BigInt(outSig) === 0n || n < 0 ||
+          (n > 0 && BigInt(msg) === 0n)) return 1n;
+      try {
+        const privBytes = memBytes(privPtr, 32n);
+        const digest = sha256(n === 0 ? Buffer.alloc(0)
+                                       : memBytes(msg, BigInt(n)));
+        const priv = p256Int(privBytes, 0);
+        if (priv === 0n || priv >= P256_N) return 1n;
+        const e = p256EOf(digest);
+        const h1 = p256Be(e);
+        let v = Buffer.alloc(32, 1), k = Buffer.alloc(32, 0);
+        k = hmac256(k, Buffer.concat([v, Buffer.from([0]), privBytes, h1]));
+        v = hmac256(k, v);
+        k = hmac256(k, Buffer.concat([v, Buffer.from([1]), privBytes, h1]));
+        v = hmac256(k, v);
+        for (;;) {
+          v = hmac256(k, v);
+          const nonce = p256Int(v, 0);
+          let sig = null;
+          if (nonce !== 0n && nonce < P256_N) {
+            const pt = p256Mul(nonce, P256_G);
+            if (pt !== null) {
+              const r = pt[0] >= P256_N ? pt[0] - P256_N : pt[0];
+              if (r !== 0n) {
+                const s = (p256Inv(nonce, P256_N) *
+                           p256Mod(e + r * priv, P256_N)) % P256_N;
+                if (s !== 0n)
+                  sig = Buffer.concat([p256Be(r), p256Be(s)]);
+              }
+            }
+          }
+          if (sig !== null) { writeMem(outSig, sig); return 0n; }
+          k = hmac256(k, Buffer.concat([v, Buffer.from([0])]));
+          v = hmac256(k, v);
+        }
+      } catch { return 1n; }
+    },
+    sa_ecdsa_p256_public_key_from_spki(derPtr, dlen, out) {
+      if (BigInt(out) === 0n) return 1n;
+      const n = suI63(dlen);
+      if (n < 0 || (n > 0 && BigInt(derPtr) === 0n)) return 1n;
+      try {
+        const der = n === 0 ? Buffer.alloc(0)
+                            : memBytes(derPtr, BigInt(n));
+        const outer = derRead(der, 0);
+        if (outer === null || outer.tag !== 0x30 ||
+            outer.next !== der.length) return 1n;
+        const kids = derChildren(outer);
+        if (kids === null || kids.length < 2) return 1n;
+        const algKids = derChildren(kids[0]);
+        if (algKids === null || algKids.length < 2) return 1n;
+        const oidEq = (e, hex) => e.tag === 0x06 &&
+          e.content.equals(Buffer.from(hex, "hex"));
+        if (!oidEq(algKids[0], "2a8648ce3d0201") ||
+            !oidEq(algKids[1], "2a8648ce3d030107")) return 1n;
+        const bits = kids[1];
+        if (bits.tag !== 0x03 || bits.content.length === 0 ||
+            bits.content[0] !== 0) return 1n;
+        const xy = p256PointXy(bits.content.subarray(1));
+        if (xy === null) return 1n;
+        writeMem(out, xy);
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
+  
+  // ---- aes_gcm family (unit 65a; interp sa_aes_gcm_*) ----
+  // (key,klen,nonce,aad,alen,data,dlen,out,cap,out_len); nonce
+  // always 12 bytes, tag 16 appended (encrypt) / trailing
+  // (decrypt). Check order mirrors interp: null/negative args
+  // -> 1 (klen<0 not pre-checked; falls to the klen 16/32 test
+  // after out_len store), decrypt dlen<16 -> 1 before out_len
+  // store, out_len stored then cap -> 9, out null -> 1, klen
+  // not 16/32 -> 1, tag mismatch -> 4 with out untouched.
+  // Standard AES-GCM via node crypto (byte-equal to interp).
+  const aesGcm = (encrypt) =>
+    (key, klen, nonce, aad, alen, data, dlen, out, cap, outLen) => {
+      const kl = suI63(klen), al = suI63(alen), dl = suI63(dlen);
+      if ((kl > 0 && BigInt(key) === 0n) || BigInt(nonce) === 0n ||
+          al < 0 || (al > 0 && BigInt(aad) === 0n) ||
+          dl < 0 || (dl > 0 && BigInt(data) === 0n) ||
+          BigInt(outLen) === 0n) return 1n;
+      if (!encrypt && dl < 16) return 1n;
+      const outN = encrypt ? dl + 16 : dl - 16;
+      storeU64(outLen, BigInt(outN)); // bad ptr throws (crash mirror)
+      if (outN > suI63(cap)) return 9n;
+      if (BigInt(out) === 0n) return 1n;
+      if (kl !== 16 && kl !== 32) return 1n;
+      let keyB, nonceB, aadB, dataB;
+      try {
+        keyB = memBytes(key, BigInt(kl));
+        nonceB = memBytes(nonce, 12n);
+        aadB = al === 0 ? Buffer.alloc(0) : memBytes(aad, BigInt(al));
+        dataB = dl === 0 ? Buffer.alloc(0) : memBytes(data, BigInt(dl));
+      } catch { return 1n; }
+      try {
+        if (encrypt) {
+          const c = createCipheriv(`aes-${kl * 8}-gcm`, keyB, nonceB,
+                                   { authTagLength: 16 });
+          c.setAAD(aadB);
+          const ct = Buffer.concat([c.update(dataB), c.final()]);
+          writeMem(out, Buffer.concat([ct, c.getAuthTag()]));
+        } else {
+          const d = createDecipheriv(`aes-${kl * 8}-gcm`, keyB, nonceB,
+                                     { authTagLength: 16 });
+          d.setAAD(aadB);
+          d.setAuthTag(dataB.subarray(dl - 16));
+          let pt;
+          try {
+            pt = Buffer.concat([d.update(dataB.subarray(0, dl - 16)),
+                                d.final()]);
+          } catch { return 4n; }
+          writeMem(out, pt);
+        }
+        return 0n;
+      } catch { return 1n; }
+    };
+  Object.assign(env, {
+    sa_aes_gcm_encrypt: aesGcm(true),
+    sa_aes_gcm_decrypt: aesGcm(false),
+  });
+  
+  // ---- ecdsa_signature family (unit 65c; interp
+  // sa_ecdsa_signature_*) ----
+  // DER <-> raw r||s (32+32). der_to_raw mirrors interp
+  // der_top/der_children/ecdsa_der_int: exact SEQ of exactly
+  // two INTEGERs, negative (high bit) rejected, non-minimal
+  // leading zero rejected, magnitude >32 rejected, zero
+  // INTEGER (single 0x00) -> 32 zero bytes. raw_to_der:
+  // zero component -> 1, minimal INTEGERs with 0x00 sign pad;
+  // out via x509_write_out order (out_len store, cap -> 9,
+  // out null -> 1), all inside the try (bad ptr -> 1).
+  const ecdsaDerInt = (e) => {
+    if (e.tag !== 0x02 || e.content.length === 0) return null;
+    const b = e.content;
+    if (b[0] & 0x80) return null;
+    let start = 0;
+    while (start < b.length - 1 && b[start] === 0 &&
+           (b[start + 1] & 0x80) === 0) start++;
+    if (start > 0 ||
+        (b.length > 1 && b[0] === 0 && (b[1] & 0x80) === 0))
+      return null;
+    const mag = b[0] === 0 ? b.subarray(1) : b;
+    if (mag.length > 32) return null;
+    return Buffer.concat([Buffer.alloc(32 - mag.length), mag]);
+  };
+  Object.assign(env, {
+    sa_ecdsa_signature_der_to_raw(derPtr, dlen, out) {
+      if (BigInt(out) === 0n) return 1n;
+      const n = suI63(dlen);
+      if (n < 0 || (n > 0 && BigInt(derPtr) === 0n)) return 1n;
+      try {
+        const der = n === 0 ? Buffer.alloc(0)
+                            : memBytes(derPtr, BigInt(n));
+        const outer = derRead(der, 0);
+        if (outer === null || outer.tag !== 0x30 ||
+            outer.next !== der.length) return 1n;
+        const kids = derChildren(outer);
+        if (kids === null || kids.length !== 2) return 1n;
+        const rb = ecdsaDerInt(kids[0]), sb = ecdsaDerInt(kids[1]);
+        if (rb === null || sb === null) return 1n;
+        writeMem(out, Buffer.concat([rb, sb]));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_ecdsa_signature_raw_to_der(rawPtr, out, cap, outLen) {
+      if (BigInt(rawPtr) === 0n) return 1n;
+      try {
+        const raw = memBytes(rawPtr, 64n);
+        const comp = (off) => {
+          let start = 0;
+          while (start < 31 && raw[off + start] === 0) start++;
+          const mag = raw.subarray(off + start, off + 32);
+          if (mag.length === 1 && mag[0] === 0) return null;
+          const body = (mag[0] & 0x80)
+            ? Buffer.concat([Buffer.from([0]), mag]) : mag;
+          return Buffer.concat(
+            [Buffer.from([0x02, body.length]), body]);
+        };
+        const r = comp(0), s2 = comp(32);
+        if (r === null || s2 === null) return 1n;
+        const body = Buffer.concat([r, s2]);
+        const der = Buffer.concat(
+          [Buffer.from([0x30, body.length]), body]);
+        if (BigInt(outLen) === 0n) return 1n;
+        storeU64(outLen, BigInt(der.length));
+        if (der.length > suI63(cap)) return 9n;
+        if (BigInt(out) === 0n) return 1n;
+        writeMem(out, der);
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
+  
+  // ---- ed25519_public family (unit 65d; interp
+  // sa_ed25519_public_*) ----
+  // public_key: seed(32) -> pk(32), RFC 8032 clamp + scalar
+  // mult; node derives via PKCS8 wrap + SPKI export (byte-
+  // equal). public_key_from_spki mirrors interp der reader:
+  // SEQ(alg SEQ(OID 1.3.101.112, ...), BIT STRING 33B 00||pk),
+  // trailing children ignored. Null/negative -> 1.
+  Object.assign(env, {
+    sa_ed25519_public_key(seedPtr, out) {
+      if (BigInt(seedPtr) === 0n || BigInt(out) === 0n) return 1n;
+      try {
+        const seed = memBytes(seedPtr, 32n);
+        const der = Buffer.concat([
+          Buffer.from("302e020100300506032b657004220420", "hex"), seed]);
+        const spki = createPublicKey(createPrivateKey(
+          { key: der, format: "der", type: "pkcs8" }))
+          .export({ format: "der", type: "spki" });
+        writeMem(out, spki.subarray(spki.length - 32));
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_ed25519_public_key_from_spki(derPtr, dlen, out) {
+      if (BigInt(out) === 0n) return 1n;
+      const n = suI63(dlen);
+      if (n < 0 || (n > 0 && BigInt(derPtr) === 0n)) return 1n;
+      try {
+        const der = n === 0 ? Buffer.alloc(0)
+                            : memBytes(derPtr, BigInt(n));
+        const outer = derRead(der, 0);
+        if (outer === null || outer.tag !== 0x30 ||
+            outer.next !== der.length) return 1n;
+        const kids = derChildren(outer);
+        if (kids === null || kids.length < 2) return 1n;
+        const algKids = derChildren(kids[0]);
+        if (algKids === null || algKids.length < 1) return 1n;
+        const oid = algKids[0];
+        if (oid.tag !== 0x06 ||
+            !oid.content.equals(Buffer.from("2b6570", "hex")))
+          return 1n;
+        const bits = kids[1];
+        if (bits.tag !== 0x03 || bits.content.length !== 33 ||
+            bits.content[0] !== 0) return 1n;
+        writeMem(out, bits.content.subarray(1, 33));
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
+  // ---- hmac_sha1 family (unit 66a; interp sa_hmac_sha1*) ----
+  // (key,klen,msg,mlen,out) raw 20B; _hex (...,out,cap,out_len)
+  // 40B lower hex. len<=0 reads empty (interp bytes_of_ptr);
+  // out/out_len null -> 1; _hex stores out_len before cap -> 9
+  // and before null key/msg/out checks; bad out_len ptr throws
+  // (interp mem_store uncaught, crash mirror); bad key/msg/out
+  // ptr inside try -> 1. Node createHmac byte-equal.
+  const hmacDigest = (alg, key, klen, msg, mlen) => {
+    const kl = suI63(klen), ml = suI63(mlen);
+    const keyB = kl <= 0 ? Buffer.alloc(0) : memBytes(key, BigInt(kl));
+    const msgB = ml <= 0 ? Buffer.alloc(0) : memBytes(msg, BigInt(ml));
+    return createHmac(alg, keyB).update(msgB).digest();
+  };
+  const hmacRaw = (alg) => (key, klen, msg, mlen, out) => {
+    if (BigInt(out) === 0n) return 1n;
+    const kl = suI63(klen), ml = suI63(mlen);
+    if ((kl > 0 && BigInt(key) === 0n) ||
+        (ml > 0 && BigInt(msg) === 0n)) return 1n;
+    try {
+      writeMem(out, hmacDigest(alg, key, klen, msg, mlen));
+      return 0n;
+    } catch { return 1n; }
+  };
+  const hmacHex = (alg, need) =>
+    (key, klen, msg, mlen, out, cap, outLen) => {
+      if (BigInt(outLen) === 0n) return 1n;
+      storeU64(outLen, BigInt(need)); // bad ptr throws (crash mirror)
+      if (suI63(cap) < need) return 9n;
+      const kl = suI63(klen), ml = suI63(mlen);
+      if ((kl > 0 && BigInt(key) === 0n) ||
+          (ml > 0 && BigInt(msg) === 0n) ||
+          BigInt(out) === 0n) return 1n;
+      try {
+        writeMem(out, Buffer.from(
+          hmacDigest(alg, key, klen, msg, mlen).toString("hex")));
+        return 0n;
+      } catch { return 1n; }
+    };
+  Object.assign(env, {
+    sa_hmac_sha1: hmacRaw("sha1"),
+    sa_hmac_sha1_hex: hmacHex("sha1", 40),
+  });
+
+  // ---- hmac_sha256 family (unit 66b; interp sa_hmac_sha256*) ----
+  // Same shape as hmac_sha1: raw 32B, _hex 64B lower hex,
+  // out_len stored before cap -> 9 and null checks.
+  Object.assign(env, {
+    sa_hmac_sha256: hmacRaw("sha256"),
+    sa_hmac_sha256_hex: hmacHex("sha256", 64),
+  });
+  // ---- rsa_pkcs1 family (unit 66c; interp sa_rsa_pkcs1_*) ----
+  // verify (key,klen,hash_alg,digest,dlen,sig,slen,out_valid),
+  // sign (key,klen,hash_alg,digest,dlen,out,cap,out_len).
+  // hash_alg 0/1/2 = sha256/384/512 DigestInfo prefixes, exact
+  // digest length. Keys: SPKI or bare PKCS#1 public, PKCS#8 or
+  // bare PKCS#1 private, auto-detected as interp (der reader,
+  // trailing children ignored, INTEGER magnitude strips leading
+  // zeros, negative rejected). k = modulus magnitude length;
+  // k < prefix+digest+11 or k > 512 -> 1. Verify: out_valid
+  // zeroed first (bad ptr throws, crash mirror), slen != k or
+  // s >= n -> status 0 valid 0, EMSA-PKCS1-v1_5 compare.
+  // Sign: out_len stored (inside try) before cap -> 9 and
+  // out-null -> 1. BigInt modexp byte-equal to interp.
+  const RSA_HASH = [
+    [32, "3031300d060960864801650304020105000420"],
+    [48, "3041300d060960864801650304020205000430"],
+    [64, "3051300d060960864801650304020305000440"],
+  ];
+  const derIntMag = (e) => {
+    if (e.tag !== 0x02 || e.content.length === 0) return null;
+    if (e.content[0] & 0x80) return null;
+    let i = 0;
+    while (i + 1 < e.content.length && e.content[i] === 0) i++;
+    return e.content.subarray(i);
+  };
+  const derTopSeq = (der) => {
+    const outer = derRead(der, 0);
+    if (outer === null || outer.tag !== 0x30 ||
+        outer.next !== der.length) return null;
+    return derChildren(outer);
+  };
+  const oidIs = (e, hex) => e.tag === 0x06 &&
+    e.content.equals(Buffer.from(hex, "hex"));
+  const rsaParsePublic = (der) => {
+    const kids = derTopSeq(der);
+    if (kids === null || kids.length === 0) return null;
+    const first = kids[0];
+    if (first.tag === 0x30) {
+      if (kids.length < 2) return null;
+      const algKids = derChildren(first);
+      const bits = kids[1];
+      if (algKids === null || algKids.length < 1 ||
+          !oidIs(algKids[0], "2a864886f70d010101") ||
+          bits.tag !== 0x03 || bits.content.length === 0 ||
+          bits.content[0] !== 0) return null;
+      return rsaParsePublic(bits.content.subarray(1));
+    }
+    if (kids.length < 2) return null;
+    const n = derIntMag(first), e = derIntMag(kids[1]);
+    return n === null || e === null ? null : [n, e];
+  };
+  const rsaParsePrivate = (der) => {
+    const kids = derTopSeq(der);
+    if (kids === null || kids.length < 2) return null;
+    const second = kids[1];
+    if (second.tag === 0x30) {
+      if (kids.length < 3) return null;
+      const algKids = derChildren(second);
+      const oct = kids[2];
+      if (algKids === null || algKids.length < 1 ||
+          !oidIs(algKids[0], "2a864886f70d010101") ||
+          oct.tag !== 0x04) return null;
+      return rsaParsePrivate(oct.content);
+    }
+    if (kids.length < 4) return null;
+    const n = derIntMag(second), d = derIntMag(kids[3]);
+    return n === null || d === null ? null : [n, d];
+  };
+  const bnOf = (buf) =>
+    buf.length === 0 ? 0n : BigInt("0x" + buf.toString("hex"));
+  const bnPowmod = (base, exp, mod) => {
+    let r = 1n, b = base % mod, e = exp;
+    while (e > 0n) {
+      if (e & 1n) r = (r * b) % mod;
+      b = (b * b) % mod; e >>= 1n;
+    }
+    return r;
+  };
+  const rsaEmsa = (k, prefixHex, digest) => {
+    const prefix = Buffer.from(prefixHex, "hex");
+    const tLen = prefix.length + digest.length;
+    const em = Buffer.alloc(k, 0xff);
+    em[0] = 0; em[1] = 1; em[k - tLen - 1] = 0;
+    prefix.copy(em, k - tLen);
+    digest.copy(em, k - digest.length);
+    return em;
+  };
+  Object.assign(env, {
+    sa_rsa_pkcs1_verify(key, klen, alg, digest, dlen, sig, slen,
+                        outValid) {
+      if (BigInt(outValid) === 0n) return 1n;
+      storeU32(outValid, 0); // bad ptr throws (crash mirror)
+      const kl = suI63(klen), dl = suI63(dlen), sl = suI63(slen);
+      if (kl < 0 || dl < 0 || sl < 0 ||
+          (kl > 0 && BigInt(key) === 0n) ||
+          (dl > 0 && BigInt(digest) === 0n) ||
+          (sl > 0 && BigInt(sig) === 0n)) return 1n;
+      try {
+        const h = RSA_HASH[suI63(alg)];
+        if (h === undefined || dl !== h[0]) return 1n;
+        const parsed = rsaParsePublic(
+          kl === 0 ? Buffer.alloc(0) : memBytes(key, BigInt(kl)));
+        if (parsed === null) return 1n;
+        const [nB, eB] = parsed;
+        const k = nB.length;
+        if (k < h[1].length / 2 + h[0] + 11 || k > 512) return 1n;
+        if (sl !== k) return 0n;
+        const sigB = memBytes(sig, BigInt(sl));
+        const digB = memBytes(digest, BigInt(dl));
+        const n = bnOf(nB), s = bnOf(sigB);
+        if (s >= n) return 0n;
+        const m = bnPowmod(s, bnOf(eB), n);
+        const em = Buffer.from(
+          m.toString(16).padStart(k * 2, "0"), "hex");
+        if (em.equals(rsaEmsa(k, h[1], digB))) storeU32(outValid, 1);
+        return 0n;
+      } catch { return 1n; }
+    },
+    sa_rsa_pkcs1_sign(key, klen, alg, digest, dlen, out, cap,
+                      outLen) {
+      const kl = suI63(klen), dl = suI63(dlen);
+      if (kl < 0 || dl < 0 ||
+          (kl > 0 && BigInt(key) === 0n) ||
+          (dl > 0 && BigInt(digest) === 0n) ||
+          BigInt(outLen) === 0n) return 1n;
+      try {
+        const h = RSA_HASH[suI63(alg)];
+        if (h === undefined || dl !== h[0]) return 1n;
+        const parsed = rsaParsePrivate(
+          kl === 0 ? Buffer.alloc(0) : memBytes(key, BigInt(kl)));
+        if (parsed === null) return 1n;
+        const [nB, dB] = parsed;
+        const k = nB.length;
+        if (k < h[1].length / 2 + h[0] + 11 || k > 512) return 1n;
+        const digB = memBytes(digest, BigInt(dl));
+        const em = rsaEmsa(k, h[1], digB);
+        const s = bnPowmod(bnOf(em), bnOf(dB), bnOf(nB));
+        const sigB = Buffer.from(
+          s.toString(16).padStart(k * 2, "0"), "hex");
+        storeU64(outLen, BigInt(k));
+        if (k > suI63(cap)) return 9n;
+        if (BigInt(out) === 0n) return 1n;
+        writeMem(out, sigB);
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
+  // ---- x509_subject family (unit 66d; interp
+  // sa_x509_subject*) ----
+  // (cert,clen,out,cap,out_len): subject writes the subject
+  // Name element full TLV, subject_cn writes the CN value
+  // content. Cert parts mirror interp x509_cert_parts: outer
+  // SEQ exact, tbs children, optional [0] version dropped,
+  // subject is 5th. CN scan mirrors x509_subject_cn: RDNs
+  // must be SET (0x31), ATV SEQ(oid,value), CN oid 55 04 03
+  // with value tag UTF8/Printable/IA5/Teletex (0C/13/16/14)
+  // else error -> 1; no CN -> out_len stored 0, status 3
+  // (out_len null -> 1). Write-out order x509_write_out:
+  // out_len null -> 1, store len, len > cap -> 9, out null
+  // -> 1, all inside try (bad ptr -> 1). clen < 0 or null
+  // cert with clen > 0 -> 1 before any store.
+  const x509CertSubject = (cert) => {
+    const outer = derRead(cert, 0);
+    if (outer === null || outer.tag !== 0x30 ||
+        outer.next !== cert.length) return null;
+    const outerKids = derChildren(outer);
+    if (outerKids === null || outerKids.length < 1) return null;
+    const tbs = outerKids[0];
+    let kids = derChildren(tbs);
+    if (kids === null) return null;
+    if (kids.length > 0 && kids[0].tag === 0xa0) kids = kids.slice(1);
+    if (kids.length < 6) return null;
+    const subject = kids[4];
+    return { subject,
+             full: tbs.content.subarray(subject.start, subject.next) };
+  };
+  const x509SubjectCn = (subject) => {
+    // returns Buffer cn, null = absent, undefined = error
+    let pos = 0;
+    const content = subject.content;
+    while (pos < content.length) {
+      const rdn = derRead(content, pos);
+      if (rdn === null || rdn.tag !== 0x31) return undefined;
+      pos = rdn.next;
+      let p2 = 0;
+      while (p2 < rdn.content.length) {
+        const atv = derRead(rdn.content, p2);
+        if (atv === null) return undefined;
+        p2 = atv.next;
+        const pair = derChildren(atv);
+        if (pair === null || pair.length < 2) return undefined;
+        if (oidIs(pair[0], "550403")) {
+          const v = pair[1];
+          if (v.tag === 0x0c || v.tag === 0x13 ||
+              v.tag === 0x16 || v.tag === 0x14) return v.content;
+          return undefined;
+        }
+      }
+    }
+    return null;
+  };
+  const x509WriteOut = (out, cap, outLen, data) => {
+    if (BigInt(outLen) === 0n) return 1n;
+    storeU64(outLen, BigInt(data.length));
+    if (data.length > suI63(cap)) return 9n;
+    if (BigInt(out) === 0n) return 1n;
+    writeMem(out, data);
+    return 0n;
+  };
+  const x509SubjectEntry = (cn) =>
+    (cert, clen, out, cap, outLen) => {
+      const n = suI63(clen);
+      if (n < 0 || (n > 0 && BigInt(cert) === 0n)) return 1n;
+      try {
+        const certB = n === 0 ? Buffer.alloc(0)
+                              : memBytes(cert, BigInt(n));
+        const parts = x509CertSubject(certB);
+        if (parts === null) return 1n;
+        if (!cn) return x509WriteOut(out, cap, outLen, parts.full);
+        const found = x509SubjectCn(parts.subject);
+        if (found === undefined) return 1n;
+        if (found === null) {
+          if (BigInt(outLen) === 0n) return 1n;
+          storeU64(outLen, 0n);
+          return 3n;
+        }
+        return x509WriteOut(out, cap, outLen, found);
+      } catch { return 1n; }
+    };
+  Object.assign(env, {
+    sa_x509_subject: x509SubjectEntry(false),
+    sa_x509_subject_cn: x509SubjectEntry(true),
+  });
   return env;
 }

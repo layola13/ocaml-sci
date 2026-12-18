@@ -1,0 +1,31 @@
+// rdtsc (wall-clock microseconds, interp semantics) + sys_exit(code):
+// prints ok, then exits 42 via sys_exit instead of returning.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sys_exit(code: i32) -> void
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+
+@main() -> i32:
+L_ENTRY:
+    t0 = rdtsc
+    t1 = rdtsc
+    mono = ule t0, t1
+    pos = ugt t1, 0
+    !t0
+    !t1
+    ok = and mono, pos
+    !mono
+    !pos
+    br ok -> L_OK, L_ERR
+
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    call @sys_exit(42)
+    return 0
+
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

@@ -1,0 +1,122 @@
+// process command_ext variants (unit 41c)
+// groups/chroot: interp (root) succeeds, wasm host has no node API
+// and returns EPERM(4) loud; checks accept either, never faked.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_process_run_command_ext(&argv: ptr, alen: u64, &cwd: ptr, cwdL: u64, cwdHas: u64, &arg0: ptr, arg0L: u64, arg0Has: u64, pgid: i64, pgidHas: u64, setsid: u64, &out: ptr) -> u64
+@extern sa_std_process_spawn_command_ext(&argv: ptr, alen: u64, &cwd: ptr, cwdL: u64, cwdHas: u64, &arg0: ptr, arg0L: u64, arg0Has: u64, pgid: i64, pgidHas: u64, setsid: u64, &out: ptr) -> u64
+@extern sa_std_process_spawn_stream_command_ext(&argv: ptr, alen: u64, &cwd: ptr, cwdL: u64, cwdHas: u64, &arg0: ptr, arg0L: u64, arg0Has: u64, pgid: i64, pgidHas: u64, setsid: u64, &outP: ptr, &outO: ptr, &outE: ptr) -> u64
+@extern sa_std_process_spawn_command_ext_pidfd(&argv: ptr, alen: u64, &cwd: ptr, cwdL: u64, cwdHas: u64, &arg0: ptr, arg0L: u64, arg0Has: u64, pgid: i64, pgidHas: u64, setsid: u64, cpfd: u64, &out: ptr) -> u64
+@extern sa_std_process_run_command_ext_uid_gid(&argv: ptr, alen: u64, &cwd: ptr, cwdL: u64, cwdHas: u64, &arg0: ptr, arg0L: u64, arg0Has: u64, pgid: i64, pgidHas: u64, setsid: u64, uid: u64, uidHas: u64, gid: u64, gidHas: u64, &out: ptr) -> u64
+@extern sa_std_process_run_command_ext_groups(&argv: ptr, alen: u64, &cwd: ptr, cwdL: u64, cwdHas: u64, &arg0: ptr, arg0L: u64, arg0Has: u64, pgid: i64, pgidHas: u64, setsid: u64, &groups: ptr, groupsN: u64, groupsHas: u64, &out: ptr) -> u64
+@extern sa_std_process_run_command_ext_chroot(&argv: ptr, alen: u64, &cwd: ptr, cwdL: u64, cwdHas: u64, &arg0: ptr, arg0L: u64, arg0Has: u64, pgid: i64, pgidHas: u64, setsid: u64, &chroot: ptr, chrootL: u64, chrootHas: u64, &out: ptr) -> u64
+@extern sa_std_process_wait(h: u64, &out: ptr) -> u64
+@extern sa_std_process_wait_raw(h: u64, &out: ptr) -> u64
+@extern sa_std_process_pidfd(h: u64, &out: ptr) -> u64
+@extern sa_std_pidfd_kill(pf: u64) -> u64
+@extern sa_std_process_kill_process_group(h: u64) -> u64
+@extern sa_std_fs_file_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> u64
+
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const SH = utf8:"/bin/sh"
+@const DASHC = utf8:"-c"
+@const EXIT5 = utf8:"exit 5"
+@const ECHO0 = utf8:"echo $0"
+@const MYNAME = utf8:"myname"
+@const TMP = utf8:"/tmp"
+@const SLEEP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@const ROOT = utf8:"/"
+
+@main() -> i32:
+L_ENTRY:
+    out = alloc 8
+    out2 = alloc 8
+    out3 = alloc 8
+    argv = alloc 48
+    buf = alloc 64
+    store argv+0, &SH as u64
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as u64
+    store argv+24, 2 as u64
+    store argv+32, &EXIT5 as u64
+    store argv+40, 6 as u64
+    st = call @sa_std_process_run_command_ext(&argv, 3, &TMP, 4, 1, &buf, 0, 0, 0, 0, 0, &out)
+    h = load out+0 as u64
+    st2 = call @sa_std_process_wait(h, &out)
+    code = load out+0 as u32
+    store argv+32, &ECHO0 as u64
+    store argv+40, 7 as u64
+    st3 = call @sa_std_process_spawn_stream_command_ext(&argv, 3, &buf, 0, 0, &MYNAME, 6, 1, 0, 0, 0, &out, &out2, &out3)
+    h2 = load out+0 as u64
+    fh = load out2+0 as u64
+    st4 = call @sa_std_fs_file_read(fh, &buf, 64, &out)
+    nr = load out+0 as u64
+    b0 = load buf+0 as u8
+    st5 = call @sa_std_process_wait(h2, &out)
+    store argv+0, &SLEEP as u64
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as u64
+    store argv+24, 1 as u64
+    st6 = call @sa_std_process_spawn_command_ext(&argv, 2, &buf, 0, 0, &buf, 0, 0, 0, 1, 0, &out)
+    h3 = load out+0 as u64
+    st7 = call @sa_std_process_kill_process_group(h3)
+    st8 = call @sa_std_process_wait_raw(h3, &out)
+    raw3 = load out+0 as u32
+    st9 = call @sa_std_process_spawn_command_ext_pidfd(&argv, 2, &buf, 0, 0, &buf, 0, 0, 0, 0, 0, 1, &out)
+    h4 = load out+0 as u64
+    st10 = call @sa_std_process_pidfd(h4, &out)
+    pf = load out+0 as u64
+    st11 = call @sa_std_pidfd_kill(pf)
+    st12 = call @sa_std_process_wait_raw(h4, &out)
+    raw4 = load out+0 as u32
+    store argv+0, &SH as u64
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as u64
+    store argv+24, 2 as u64
+    store argv+32, &EXIT5 as u64
+    store argv+40, 6 as u64
+    st13 = call @sa_std_process_run_command_ext_uid_gid(&argv, 3, &buf, 0, 0, &buf, 0, 0, 0, 0, 0, 0, 1, 0, 1, &out)
+    h5 = load out+0 as u64
+    st14 = call @sa_std_process_wait(h5, &out)
+    code5 = load out+0 as u32
+    grp = alloc 8
+    store grp+0, 0 as u32
+    st15 = call @sa_std_process_run_command_ext_groups(&argv, 3, &buf, 0, 0, &buf, 0, 0, 0, 0, 0, &grp, 1, 1, &out)
+    st16 = call @sa_std_process_run_command_ext_chroot(&argv, 3, &buf, 0, 0, &buf, 0, 0, 0, 0, 0, &ROOT, 1, 1, &out)
+    c1 = eq st, 0
+    c2 = eq code, 5
+    c3 = eq nr, 7
+    c4 = eq b0, 109
+    c5 = eq st7, 0
+    c6 = eq raw3, 9
+    c7 = sgt pf, 0
+    c8 = eq raw4, 9
+    c9 = eq st13, 0
+    c10 = eq code5, 5
+    g1 = eq st15, 0
+    g2 = eq st15, 4
+    c11 = or g1, g2
+    r1 = eq st16, 0
+    r2 = eq st16, 4
+    c12 = or r1, r2
+    ok1 = and c1, c2
+    ok2 = and c3, c4
+    ok3 = and c5, c6
+    ok4 = and c7, c8
+    ok5 = and c9, c10
+    ok6 = and c11, c12
+    ok7 = and ok1, ok2
+    ok8 = and ok3, ok4
+    ok9 = and ok5, ok6
+    ok = and ok7, ok8
+    okf = and ok, ok9
+    br okf -> L_OK, L_ERR
+
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

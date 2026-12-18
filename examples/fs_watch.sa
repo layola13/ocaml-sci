@@ -1,0 +1,116 @@
+// fs_watch family (unit 60a): interp/asm have no watcher
+// backend -- create zeroes the out handle, every entry
+// returns 8 (unsupported), other out-params untouched.
+// 23 checks, both paths.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_watch_create(&out_handle: ptr) -> i32
+@extern sa_fs_watch_add(handle: u64, &path: ptr, path_len: u64, mask: u32, &out_wd: ptr) -> i32
+@extern sa_fs_watch_remove(handle: u64, wd: i32) -> i32
+@extern sa_fs_watch_poll(handle: u64, timeout_ms: i32, &out_pending: ptr) -> i32
+@extern sa_fs_watch_next(handle: u64, &out_ready: ptr, &out_wd: ptr, &out_mask: ptr, &out_cookie: ptr, &name: ptr, name_cap: u64, &out_name_len: ptr) -> i32
+@extern sa_fs_watch_close(handle: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PATH = utf8:"/tmp"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 16
+    store slot+0, 999 as u64
+    r = call @sa_fs_watch_create(&slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store slot+0, 1 as u64
+    r = call @sa_fs_watch_create(&slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_fs_watch_add(0, &PATH, 4, 1, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    store slot+0, 77 as u64
+    r = call @sa_fs_watch_add(999, &PATH, 4, 0, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    r = call @sa_fs_watch_remove(0, 1)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    r = call @sa_fs_watch_remove(999, 0)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    r = call @sa_fs_watch_remove(0, neg1)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    store slot+0, 55 as u64
+    r = call @sa_fs_watch_poll(0, 0, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    store slot+0, 55 as u64
+    r = call @sa_fs_watch_poll(999, 100, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    r = call @sa_fs_watch_poll(0, neg1, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    store slot+0, 11 as u64
+    store slot2+0, 22 as u64
+    r = call @sa_fs_watch_next(0, &slot, &slot2, &slot, &slot2, &buf, 16, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    v = load slot+0 as u64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    v = load slot2+0 as u64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    r = call @sa_fs_watch_next(999, &slot, &slot2, &slot, &slot2, &buf, 0, &slot)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    r = call @sa_fs_watch_close(0)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    r = call @sa_fs_watch_close(999)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    r = call @sa_fs_watch_close(neg1)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    done = eq cnt, 23
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

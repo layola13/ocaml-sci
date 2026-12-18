@@ -1,0 +1,429 @@
+// fs_read family (unit 69a): read_file_base64/read_file_view;
+// interp open O_RDONLY + fs_read_all_fd capped at maxb
+// (truncation is success, maxb<=0 reads nothing but open
+// still happens, maxb<0 -> 6 after open). Fixture prebuilt
+// externally: /tmp/wasm_fs_read_probe/{hello.txt,bin.dat,
+// empty.txt,sub/} rebuilt before each backend run.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_read_file_base64(path: ptr, len: u64, maxb: i64) -> i64!
+@extern sa_fs_read_file_view(path: ptr, len: u64, maxb: i64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_env_buffer_data(h: u64) -> ptr
+@extern sa_env_buffer_len(h: u64) -> u64
+@extern sa_env_buffer_free(h: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const HELLO = utf8:"/tmp/wasm_fs_read_probe/hello.txt"
+@const BIN = utf8:"/tmp/wasm_fs_read_probe/bin.dat"
+@const EMPTY = utf8:"/tmp/wasm_fs_read_probe/empty.txt"
+@const SUB = utf8:"/tmp/wasm_fs_read_probe/sub"
+@const MISSING = utf8:"/tmp/wasm_fs_read_probe/missing.txt"
+@const B64_HELLO = utf8:"aGVsbG8gd29ybGQ="
+@const B64_HELLO5 = utf8:"aGVsbG8="
+@const B64_BIN = utf8:"AAEC+vv8/f7/"
+@const RAW_HELLO = utf8:"hello world"
+@const RAW_HELLO5 = utf8:"hello"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@str_eq(p: ptr, n: i64, q: ptr, m: i64) -> i64:
+L_E:
+    same = eq n, m
+    br same -> L_INIT, L_NO
+L_NO:
+    !same
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_INIT:
+    !same
+    i = 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_BODY
+L_BODY:
+    !done
+    pi = ptr_add p, i
+    qi = ptr_add q, i
+    a = load pi+0 as u8
+    b = load qi+0 as u8
+    !pi
+    !qi
+    eqab = eq a, b
+    !a
+    !b
+    br eqab -> L_NEXT, L_BAD
+L_NEXT:
+    !eqab
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_LOOP
+L_BAD:
+    !eqab
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 0
+L_YES:
+    !done
+    !i
+    !p
+    !n
+    !q
+    !m
+    return 1
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    r = call @sa_fs_read_file_base64(&HELLO, 33, 100)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    c = ne h, 0
+    cnt = add cnt, c
+    bl = call @sa_env_buffer_len(h)
+    c = call @chk(bl, 16)
+    cnt = add cnt, c
+    bp = call @sa_env_buffer_data(h)
+    c = call @str_eq(bp, bl, &B64_HELLO, 16)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&HELLO, 33, 5)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    c = ne h, 0
+    cnt = add cnt, c
+    bl = call @sa_env_buffer_len(h)
+    c = call @chk(bl, 8)
+    cnt = add cnt, c
+    bp = call @sa_env_buffer_data(h)
+    c = call @str_eq(bp, bl, &B64_HELLO5, 8)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&HELLO, 33, 11)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    c = ne h, 0
+    cnt = add cnt, c
+    bl = call @sa_env_buffer_len(h)
+    c = call @chk(bl, 16)
+    cnt = add cnt, c
+    bp = call @sa_env_buffer_data(h)
+    c = call @str_eq(bp, bl, &B64_HELLO, 16)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&HELLO, 33, 0)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    c = ne h, 0
+    cnt = add cnt, c
+    bl = call @sa_env_buffer_len(h)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&HELLO, 33, neg1)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&MISSING, 35, 100)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&MISSING, 35, 0)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&MISSING, 35, neg1)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&EMPTY, 33, 100)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    c = ne h, 0
+    cnt = add cnt, c
+    bl = call @sa_env_buffer_len(h)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&BIN, 31, 100)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    c = ne h, 0
+    cnt = add cnt, c
+    bl = call @sa_env_buffer_len(h)
+    c = call @chk(bl, 12)
+    cnt = add cnt, c
+    bp = call @sa_env_buffer_data(h)
+    c = call @str_eq(bp, bl, &B64_BIN, 12)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&SUB, 27, 100)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&SUB, 27, 0)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    c = ne h, 0
+    cnt = add cnt, c
+    bl = call @sa_env_buffer_len(h)
+    c = call @chk(bl, 0)
+    cnt = add cnt, c
+    fr = call @sa_env_buffer_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&HELLO, 0, 100)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(&HELLO, neg1, 100)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_read_file_base64(nullp, 5, 100)
+    st = load r+0 as i64
+    h = load r+8 as i64
+    !r
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    ol = alloc 8
+    store ol+0, 888 as i64
+    rc = call @sa_fs_read_file_view(&HELLO, 33, 100, op, ol)
+    vp = load op+0 as i64
+    vl = load ol+0 as i64
+    !op
+    !ol
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = ne vp, 0
+    cnt = add cnt, c
+    c = call @chk(vl, 11)
+    cnt = add cnt, c
+    vpp = vp as ptr
+    c = call @str_eq(vpp, vl, &RAW_HELLO, 11)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    ol = alloc 8
+    store ol+0, 888 as i64
+    rc = call @sa_fs_read_file_view(&HELLO, 33, 5, op, ol)
+    vp = load op+0 as i64
+    vl = load ol+0 as i64
+    !op
+    !ol
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = ne vp, 0
+    cnt = add cnt, c
+    c = call @chk(vl, 5)
+    cnt = add cnt, c
+    vpp = vp as ptr
+    c = call @str_eq(vpp, vl, &RAW_HELLO5, 5)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    ol = alloc 8
+    store ol+0, 888 as i64
+    rc = call @sa_fs_read_file_view(&HELLO, 33, 0, op, ol)
+    vp = load op+0 as i64
+    vl = load ol+0 as i64
+    !op
+    !ol
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = ne vp, 0
+    cnt = add cnt, c
+    c = call @chk(vl, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    ol = alloc 8
+    store ol+0, 888 as i64
+    rc = call @sa_fs_read_file_view(&HELLO, 33, neg1, op, ol)
+    vp = load op+0 as i64
+    vl = load ol+0 as i64
+    !op
+    !ol
+    c = call @chk(rc, 6)
+    cnt = add cnt, c
+    c = call @chk(vp, 0)
+    cnt = add cnt, c
+    c = call @chk(vl, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    ol = alloc 8
+    store ol+0, 888 as i64
+    rc = call @sa_fs_read_file_view(&MISSING, 35, 100, op, ol)
+    vp = load op+0 as i64
+    vl = load ol+0 as i64
+    !op
+    !ol
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    c = call @chk(vp, 0)
+    cnt = add cnt, c
+    c = call @chk(vl, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    ol = alloc 8
+    store ol+0, 888 as i64
+    rc = call @sa_fs_read_file_view(&SUB, 27, 100, op, ol)
+    vp = load op+0 as i64
+    vl = load ol+0 as i64
+    !op
+    !ol
+    c = call @chk(rc, 6)
+    cnt = add cnt, c
+    c = call @chk(vp, 0)
+    cnt = add cnt, c
+    c = call @chk(vl, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    ol = alloc 8
+    store ol+0, 888 as i64
+    rc = call @sa_fs_read_file_view(&SUB, 27, 0, op, ol)
+    vp = load op+0 as i64
+    vl = load ol+0 as i64
+    !op
+    !ol
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = ne vp, 0
+    cnt = add cnt, c
+    c = call @chk(vl, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    ol = alloc 8
+    store ol+0, 888 as i64
+    rc = call @sa_fs_read_file_view(&EMPTY, 33, 100, op, ol)
+    vp = load op+0 as i64
+    vl = load ol+0 as i64
+    !op
+    !ol
+    c = call @chk(rc, 0)
+    cnt = add cnt, c
+    c = ne vp, 0
+    cnt = add cnt, c
+    c = call @chk(vl, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    ol = alloc 8
+    store ol+0, 888 as i64
+    rc = call @sa_fs_read_file_view(&HELLO, 0, 100, op, ol)
+    vp = load op+0 as i64
+    vl = load ol+0 as i64
+    !op
+    !ol
+    c = call @chk(rc, 3)
+    cnt = add cnt, c
+    c = call @chk(vp, 0)
+    cnt = add cnt, c
+    c = call @chk(vl, 0)
+    cnt = add cnt, c
+    op = alloc 8
+    store op+0, 777 as i64
+    ol = alloc 8
+    store ol+0, 888 as i64
+    rc = call @sa_fs_read_file_view(nullp, 5, 100, op, ol)
+    vp = load op+0 as i64
+    vl = load ol+0 as i64
+    !op
+    !ol
+    c = call @chk(rc, 6)
+    cnt = add cnt, c
+    c = call @chk(vp, 0)
+    cnt = add cnt, c
+    c = call @chk(vl, 0)
+    cnt = add cnt, c
+    done = eq cnt, 80
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

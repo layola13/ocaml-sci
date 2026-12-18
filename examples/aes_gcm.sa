@@ -1,0 +1,327 @@
+// aes_gcm family (unit 65a): encrypt appends 16B tag, decrypt
+// expects trailing tag; NIST zero-key vectors; tag/AAD mismatch
+// -> 4, cap -> 9 (out_len still stored), bad klen/null -> 1,
+// decrypt dlen<16 -> 1 before out_len store.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_aes_gcm_encrypt(key: ptr, klen: u64, nonce: ptr, aad: ptr, alen: u64, data: ptr, dlen: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_aes_gcm_decrypt(key: ptr, klen: u64, nonce: ptr, aad: ptr, alen: u64, data: ptr, dlen: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@const KEY16 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const KEY32 = hex:\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f
+@const NONCE = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const PT16 = hex:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+@const CT16 = hex:\x03\x88\xda\xce\x60\xb6\xa3\x92\xf3\x28\xc2\xb9\x71\xb2\xfe\x78\xab\x6e\x47\xd4\x2c\xec\x13\xbd\xf5\x3a\x67\xb2\x12\x57\xbd\xdf
+@const TAGEMPTY = hex:\x58\xe2\xfc\xce\xfa\x7e\x30\x61\x36\x7f\x1d\x57\xa4\xe7\x45\x5a
+@const AAD = utf8:"aad-data"
+@const MSG = utf8:"hello gcm world!"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    out = alloc 128
+    out2 = alloc 128
+    olen = alloc 8
+    store olen+0, 777 as u64
+    r = call @sa_aes_gcm_encrypt(&KEY16, 16, &NONCE, &nullp, 0, &PT16, 16, out, 128, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !v
+    c = call @chkb(out, 0, 3)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 136)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 218)
+    cnt = add cnt, c
+    c = call @chkb(out, 3, 206)
+    cnt = add cnt, c
+    c = call @chkb(out, 4, 96)
+    cnt = add cnt, c
+    c = call @chkb(out, 5, 182)
+    cnt = add cnt, c
+    c = call @chkb(out, 6, 163)
+    cnt = add cnt, c
+    c = call @chkb(out, 7, 146)
+    cnt = add cnt, c
+    c = call @chkb(out, 8, 243)
+    cnt = add cnt, c
+    c = call @chkb(out, 9, 40)
+    cnt = add cnt, c
+    c = call @chkb(out, 10, 194)
+    cnt = add cnt, c
+    c = call @chkb(out, 11, 185)
+    cnt = add cnt, c
+    c = call @chkb(out, 12, 113)
+    cnt = add cnt, c
+    c = call @chkb(out, 13, 178)
+    cnt = add cnt, c
+    c = call @chkb(out, 14, 254)
+    cnt = add cnt, c
+    c = call @chkb(out, 15, 120)
+    cnt = add cnt, c
+    c = call @chkb(out, 16, 171)
+    cnt = add cnt, c
+    c = call @chkb(out, 17, 110)
+    cnt = add cnt, c
+    c = call @chkb(out, 18, 71)
+    cnt = add cnt, c
+    c = call @chkb(out, 19, 212)
+    cnt = add cnt, c
+    c = call @chkb(out, 20, 44)
+    cnt = add cnt, c
+    c = call @chkb(out, 21, 236)
+    cnt = add cnt, c
+    c = call @chkb(out, 22, 19)
+    cnt = add cnt, c
+    c = call @chkb(out, 23, 189)
+    cnt = add cnt, c
+    c = call @chkb(out, 24, 245)
+    cnt = add cnt, c
+    c = call @chkb(out, 25, 58)
+    cnt = add cnt, c
+    c = call @chkb(out, 26, 103)
+    cnt = add cnt, c
+    c = call @chkb(out, 27, 178)
+    cnt = add cnt, c
+    c = call @chkb(out, 28, 18)
+    cnt = add cnt, c
+    c = call @chkb(out, 29, 87)
+    cnt = add cnt, c
+    c = call @chkb(out, 30, 189)
+    cnt = add cnt, c
+    c = call @chkb(out, 31, 223)
+    cnt = add cnt, c
+    r = call @sa_aes_gcm_decrypt(&KEY16, 16, &NONCE, &nullp, 0, out, 32, out2, 128, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !v
+    c = call @chkb(out2, 0, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 1, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 2, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 3, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 4, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 5, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 6, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 7, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 8, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 9, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 10, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 11, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 12, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 13, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 14, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 15, 0)
+    cnt = add cnt, c
+    r = call @sa_aes_gcm_encrypt(&KEY16, 16, &NONCE, &nullp, 0, &nullp, 0, out, 128, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !v
+    c = call @chkb(out, 0, 88)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 226)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 252)
+    cnt = add cnt, c
+    c = call @chkb(out, 3, 206)
+    cnt = add cnt, c
+    c = call @chkb(out, 4, 250)
+    cnt = add cnt, c
+    c = call @chkb(out, 5, 126)
+    cnt = add cnt, c
+    c = call @chkb(out, 6, 48)
+    cnt = add cnt, c
+    c = call @chkb(out, 7, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 8, 54)
+    cnt = add cnt, c
+    c = call @chkb(out, 9, 127)
+    cnt = add cnt, c
+    c = call @chkb(out, 10, 29)
+    cnt = add cnt, c
+    c = call @chkb(out, 11, 87)
+    cnt = add cnt, c
+    c = call @chkb(out, 12, 164)
+    cnt = add cnt, c
+    c = call @chkb(out, 13, 231)
+    cnt = add cnt, c
+    c = call @chkb(out, 14, 69)
+    cnt = add cnt, c
+    c = call @chkb(out, 15, 90)
+    cnt = add cnt, c
+    r = call @sa_aes_gcm_decrypt(&KEY16, 16, &NONCE, &nullp, 0, out, 16, out2, 128, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !v
+    r = call @sa_aes_gcm_encrypt(&KEY32, 32, &NONCE, &AAD, 8, &MSG, 16, out, 128, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !v
+    r = call @sa_aes_gcm_decrypt(&KEY32, 32, &NONCE, &AAD, 8, out, 32, out2, 128, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    c = call @chkb(out2, 0, 104)
+    cnt = add cnt, c
+    c = call @chkb(out2, 1, 101)
+    cnt = add cnt, c
+    c = call @chkb(out2, 2, 108)
+    cnt = add cnt, c
+    c = call @chkb(out2, 3, 108)
+    cnt = add cnt, c
+    c = call @chkb(out2, 4, 111)
+    cnt = add cnt, c
+    c = call @chkb(out2, 5, 32)
+    cnt = add cnt, c
+    c = call @chkb(out2, 6, 103)
+    cnt = add cnt, c
+    c = call @chkb(out2, 7, 99)
+    cnt = add cnt, c
+    c = call @chkb(out2, 8, 109)
+    cnt = add cnt, c
+    c = call @chkb(out2, 9, 32)
+    cnt = add cnt, c
+    c = call @chkb(out2, 10, 119)
+    cnt = add cnt, c
+    c = call @chkb(out2, 11, 111)
+    cnt = add cnt, c
+    c = call @chkb(out2, 12, 114)
+    cnt = add cnt, c
+    c = call @chkb(out2, 13, 108)
+    cnt = add cnt, c
+    c = call @chkb(out2, 14, 100)
+    cnt = add cnt, c
+    c = call @chkb(out2, 15, 33)
+    cnt = add cnt, c
+    r = call @sa_aes_gcm_decrypt(&KEY32, 32, &NONCE, &MSG, 8, out, 32, out2, 128, olen)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    q = add out, 31
+    tb = load q+0 as u8
+    tb2 = xor tb, 1
+    store q+0, tb2 as u8
+    r = call @sa_aes_gcm_decrypt(&KEY32, 32, &NONCE, &AAD, 8, out, 32, out2, 128, olen)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    store olen+0, 777 as u64
+    r = call @sa_aes_gcm_encrypt(&KEY16, 16, &NONCE, &nullp, 0, &PT16, 16, out, 31, olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !v
+    r = call @sa_aes_gcm_encrypt(&KEY16, 16, &NONCE, &nullp, 0, &PT16, 16, out, 32, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store olen+0, 777 as u64
+    r = call @sa_aes_gcm_encrypt(&KEY32, 24, &NONCE, &nullp, 0, &PT16, 16, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !v
+    r = call @sa_aes_gcm_encrypt(&nullp, 0, &NONCE, &nullp, 0, &PT16, 16, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_aes_gcm_encrypt(&KEY16, neg1, &NONCE, &nullp, 0, &PT16, 16, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_aes_gcm_encrypt(&KEY16, 16, &nullp, &nullp, 0, &PT16, 16, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_aes_gcm_encrypt(&KEY16, 16, &NONCE, &nullp, 3, &PT16, 16, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_aes_gcm_encrypt(&KEY16, 16, &NONCE, &AAD, neg1, &PT16, 16, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_aes_gcm_encrypt(&KEY16, 16, &NONCE, &nullp, 0, &nullp, 3, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_aes_gcm_encrypt(&KEY16, 16, &NONCE, &nullp, 0, &PT16, neg1, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_aes_gcm_encrypt(&KEY16, 16, &NONCE, &nullp, 0, &PT16, 16, out, 128, &nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    store olen+0, 777 as u64
+    r = call @sa_aes_gcm_encrypt(&KEY16, 16, &NONCE, &nullp, 0, &PT16, 16, &nullp, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !v
+    store olen+0, 777 as u64
+    r = call @sa_aes_gcm_decrypt(&KEY16, 16, &NONCE, &nullp, 0, &CT16, 15, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !v
+    r = call @sa_aes_gcm_decrypt(&KEY16, 16, &NONCE, &nullp, 0, &CT16, 32, out, 15, olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !v
+
+    done = eq cnt, 112
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
