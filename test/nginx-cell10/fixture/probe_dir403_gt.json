@@ -1,0 +1,168 @@
+{
+ "arm": "gt",
+ "port": 18094,
+ "cases": {
+  "get_root": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "20",
+   "content-type": "text/html",
+   "body_len": 20,
+   "body_prefix": "<h1>root index</h1>\n",
+   "raw_head_len": 79
+  },
+  "get_file": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "6",
+   "content-type": "text/plain",
+   "body_len": 6,
+   "body_prefix": "hello\n",
+   "raw_head_len": 79
+  },
+  "get_noidx_slash": {
+   "status": "HTTP/1.1 404 Not Found",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/plain",
+   "body_len": 10,
+   "body_prefix": "not found\n",
+   "raw_head_len": 87
+  },
+  "head_noidx_slash": {
+   "status": "HTTP/1.1 404 Not Found",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/plain",
+   "body_len": 10,
+   "body_prefix": "not found\n",
+   "raw_head_len": 87
+  },
+  "get_noidx_inner_slash": {
+   "status": "HTTP/1.1 404 Not Found",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/plain",
+   "body_len": 10,
+   "body_prefix": "not found\n",
+   "raw_head_len": 87
+  },
+  "get_empty_slash": {
+   "status": "HTTP/1.1 404 Not Found",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/plain",
+   "body_len": 10,
+   "body_prefix": "not found\n",
+   "raw_head_len": 87
+  },
+  "head_empty_slash": {
+   "status": "HTTP/1.1 404 Not Found",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/plain",
+   "body_len": 10,
+   "body_prefix": "not found\n",
+   "raw_head_len": 87
+  },
+  "get_noidx_file": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "11",
+   "content-type": "text/plain",
+   "body_len": 11,
+   "body_prefix": "noidx file\n",
+   "raw_head_len": 80
+  },
+  "get_sub_slash": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "19",
+   "content-type": "text/html",
+   "body_len": 19,
+   "body_prefix": "<h1>sub index</h1>\n",
+   "raw_head_len": 79
+  },
+  "get_deep_slash": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "20",
+   "content-type": "text/html",
+   "body_len": 20,
+   "body_prefix": "<h1>deep index</h1>\n",
+   "raw_head_len": 79
+  },
+  "get_assets_slash": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "22",
+   "content-type": "text/html",
+   "body_len": 22,
+   "body_prefix": "<h1>assets index</h1>\n",
+   "raw_head_len": 79
+  },
+  "get_missing_slash": {
+   "status": "HTTP/1.1 404 Not Found",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/plain",
+   "body_len": 10,
+   "body_prefix": "not found\n",
+   "raw_head_len": 87
+  },
+  "get_missing": {
+   "status": "HTTP/1.1 404 Not Found",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/plain",
+   "body_len": 10,
+   "body_prefix": "not found\n",
+   "raw_head_len": 87
+  },
+  "get_noidx_missing_slash": {
+   "status": "HTTP/1.1 404 Not Found",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/plain",
+   "body_len": 10,
+   "body_prefix": "not found\n",
+   "raw_head_len": 87
+  },
+  "post_noidx_slash": {
+   "status": "HTTP/1.1 405 OK",
+   "location": null,
+   "content-length": "19",
+   "content-type": "text/plain",
+   "body_len": 19,
+   "body_prefix": "method not allowed\n",
+   "raw_head_len": 98
+  },
+  "get_noidx_noslash": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "20",
+   "content-type": "application/octet-stream",
+   "body_len": 0,
+   "body_prefix": "",
+   "raw_head_len": 94
+  },
+  "get_noidx_slash_query": {
+   "status": "HTTP/1.1 404 Not Found",
+   "location": null,
+   "content-length": "10",
+   "content-type": "text/plain",
+   "body_len": 10,
+   "body_prefix": "not found\n",
+   "raw_head_len": 87
+  },
+  "get_traversal_slash": {
+   "status": "HTTP/1.1 200 OK",
+   "location": null,
+   "content-length": "20",
+   "content-type": "text/html",
+   "body_len": 20,
+   "body_prefix": "<h1>root index</h1>\n",
+   "raw_head_len": 79
+  }
+ }
+}
