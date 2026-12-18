@@ -97116,6 +97116,86 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* resweep10 combo: const straddle arms read back
+     (sha256 into 8-byte const byte31 = 173, byte0 = 186;
+     ptr_add straddle store read back, prefix byte = 65;
+     ipv4 parse into 2-byte const r = 1, byte3 = 4,
+     6 checks); verified both ends manually before insert. *)
+  run_case "sweep_const_combo_resweep10" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@const K8A = utf8:"ABCDEFGH"
+@const K8B = utf8:"ABCDEFGH"
+@const K2 = utf8:"AB"
+@const IP = utf8:"1.2.3.4"
+@extern sa_sha256(&d: ptr, dl: u64, &out: ptr) -> i32
+@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    r = call @sa_sha256(&ABC, 3, &K8A)
+    p = &K8A
+    v = load p+31 as u8
+    c = call @chk(v, 173)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as u8
+    c = call @chk(v, 186)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    !r
+    p = &K8B
+    q = ptr_add p, 4
+    store q+0, 72623859790382856 as i64
+    v = load q+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load p+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    !q
+    !p
+    r = call @sa_net_ipv4_parse_ascii(&IP, 7, &K2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    p = &K2
+    v = load p+3 as u8
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    !p
+    ok = eq cnt, 6
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   let shadow_c =
     emit_src
       (prelude
