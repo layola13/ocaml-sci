@@ -97127,6 +97127,9 @@ L_BAD:
   check "emit_c alloc registry shadow table"
     (contains shadow_c "sa_shadow_write"
      && contains shadow_c "sa_cx_store_bits");
+  check "emit_c const shadow routing"
+    (contains shadow_c "sa_const_add"
+     && contains shadow_c "sa_const_size");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\

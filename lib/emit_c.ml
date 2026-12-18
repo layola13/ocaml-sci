@@ -3055,6 +3055,66 @@ static SA_UNUSED void sa_reg_memo_invalidate(void *p,
     sa_reg_memo_size = 0;
   }
 }
+/* Byte @const blocks emit as static const arrays (.rodata),
+   but the interpreter materializes them as ordinary writable
+   zero-grown Bytes blocks and the referee only rejects a
+   direct borrow store: one alias hop (ptr_add, an alloc
+   slot, a function parameter, an extern out argument)
+   reaches the block on the checked surface.  Writing the
+   in-bounds prefix into the const array segfaults, so byte
+   consts register here as well as in the allocation
+   registry, and every write path below routes const blocks
+   wholly through the shadow buffer (pre-filled with the
+   const bytes on first ensure), never touching the array.
+   Reads merge the shadow back the same way.  Vtable consts
+   emit as writable uint64_t arrays and stay unmarked:
+   in-bounds writes land in real memory exactly like the
+   interpreter, slack still shadows.  Recv/read cap
+   destinations keep the muse-ruled sentinel-on-cap; a
+   const recv target inside cap fails in the kernel
+   (EFAULT) instead of segfaulting, registered. */
+struct sa_const_ent { void *base; uint64_t size; };
+static struct sa_const_ent *sa_const_tab SA_UNUSED;
+static uint64_t sa_const_cap SA_UNUSED;
+static uint64_t sa_const_n SA_UNUSED;
+static SA_UNUSED int64_t sa_const_size(void *base) {
+  uint64_t j;
+  if (!base || !sa_const_cap) return -1;
+  j = sa_reg_hash(base) & (sa_const_cap - 1);
+  while (sa_const_tab[j].base) {
+    if (sa_const_tab[j].base == base)
+      return (int64_t)sa_const_tab[j].size;
+    j = (j + 1) & (sa_const_cap - 1);
+  }
+  return -1;
+}
+static SA_UNUSED void sa_const_add(void *base, uint64_t size) {
+  uint64_t j;
+  if (!base) return;
+  if (!sa_const_cap || (sa_const_n + 1) * 2 > sa_const_cap) {
+    uint64_t ncap = sa_const_cap ? sa_const_cap * 2 : 64;
+    struct sa_const_ent *nt = (struct sa_const_ent *)
+      malloc((size_t)ncap * sizeof *nt);
+    if (!nt) return;
+    memset(nt, 0, (size_t)ncap * sizeof *nt);
+    for (uint64_t i = 0; i < sa_const_cap; i++) {
+      void *b = sa_const_tab[i].base;
+      if (b) {
+        uint64_t k = sa_reg_hash(b) & (ncap - 1);
+        while (nt[k].base) k = (k + 1) & (ncap - 1);
+        nt[k] = sa_const_tab[i];
+      }
+    }
+    sa_const_tab = nt;
+    sa_const_cap = ncap;
+  }
+  j = sa_reg_hash(base) & (sa_const_cap - 1);
+  while (sa_const_tab[j].base && sa_const_tab[j].base != base)
+    j = (j + 1) & (sa_const_cap - 1);
+  if (!sa_const_tab[j].base) sa_const_n++;
+  sa_const_tab[j].base = base;
+  sa_const_tab[j].size = size;
+}
 /* Slack-store shadow overflow table: bytes at block offsets
    >= the registered size live in a side buffer keyed by block
    base (indexed by absolute block offset; the in-bounds part
@@ -3105,6 +3165,10 @@ static SA_UNUSED void sa_shadow_grow(void) {
 static SA_UNUSED struct sa_shadow_ent *sa_shadow_ensure(
     void *base, uint64_t end) {
   struct sa_shadow_ent *e = sa_shadow_find(base);
+  int64_t csize = sa_const_size(base);
+  /* a const block shadow must hold the whole const prefix:
+     reads merge from the buffer alone once it exists */
+  if (csize >= 0 && end < (uint64_t)csize) end = (uint64_t)csize;
   if (!e) {
     uint64_t j, tomb = UINT64_MAX;
     if (!sa_shadow_cap || (sa_shadow_n + 1) * 2 > sa_shadow_cap)
@@ -3134,6 +3198,10 @@ static SA_UNUSED struct sa_shadow_ent *sa_shadow_ensure(
     nb = (char *)realloc(e->buf, (size_t)ncap);
     if (!nb) sa_panic(101);
     memset(nb + e->cap, 0, (size_t)(ncap - e->cap));
+    /* first buffer for a const block pre-fills the const
+       bytes; later grows keep the written prefix */
+    if (!e->buf && csize > 0)
+      memcpy(nb, base, (size_t)csize);
     e->buf = nb;
     e->cap = ncap;
   }
@@ -3160,6 +3228,11 @@ static void *(*volatile sa_raw_memmove)(void *, const void *, size_t)
 static SA_UNUSED void sa_shadow_write(void *blk, uint64_t blk_size,
                                       uint64_t at, const void *src,
                                       uint64_t n) {
+  if (sa_const_size(blk) >= 0) {
+    struct sa_shadow_ent *e = sa_shadow_ensure(blk, at + n);
+    sa_raw_memcpy(e->buf + at, src, (size_t)n);
+    return;
+  }
   if (at < blk_size) {
     uint64_t k = blk_size - at;
     if (k > n) k = n;
@@ -3177,6 +3250,18 @@ static SA_UNUSED void sa_shadow_read(void *blk, uint64_t blk_size,
                                      uint64_t at, void *dst,
                                      uint64_t n) {
   memset(dst, 0, (size_t)n);
+  if (sa_const_size(blk) >= 0) {
+    struct sa_shadow_ent *e = sa_shadow_find(blk);
+    if (e) {
+      if (at < e->cap) {
+        uint64_t k = e->cap - at;
+        if (k > n) k = n;
+        sa_raw_memcpy(dst, e->buf + at, (size_t)k);
+      }
+      return;
+    }
+    /* no shadow yet: the const array is authoritative */
+  }
   if (at < blk_size) {
     uint64_t k = blk_size - at;
     if (k > n) k = n;
@@ -3192,6 +3277,27 @@ static SA_UNUSED void sa_shadow_read(void *blk, uint64_t blk_size,
       if (k > n) k = n;
       sa_raw_memcpy(dst, e->buf + at, (size_t)k);
     }
+  }
+}
+static SA_UNUSED void sa_shadow_memset(void *blk,
+                                       uint64_t blk_size,
+                                       uint64_t at, int byte,
+                                       uint64_t n) {
+  if (sa_const_size(blk) >= 0) {
+    struct sa_shadow_ent *e = sa_shadow_ensure(blk, at + n);
+    sa_raw_memset(e->buf + at, byte, (size_t)n);
+    return;
+  }
+  if (at < blk_size) {
+    uint64_t k = blk_size - at;
+    if (k > n) k = n;
+    sa_raw_memset((char *)blk + at, byte, (size_t)k);
+    at += k;
+    n -= k;
+  }
+  if (n) {
+    struct sa_shadow_ent *e = sa_shadow_ensure(blk, at + n);
+    sa_raw_memset(e->buf + at, byte, (size_t)n);
   }
 }
 #define SA_REG_PAGE_SHIFT 12
@@ -3499,13 +3605,24 @@ static SA_UNUSED void *sa_cx_stage(const void *p, int64_t len) {
   uint64_t blk_size;
   if (!p || len <= 0) return (void *)p;
   int64_t avail = sa_reg_lookup_ex((void *)p, &blk, &blk_size);
-  if (avail < 0 || len <= avail) return (void *)p;
+  if (avail < 0) return (void *)p;
+  /* a written const block reads back through its shadow
+     even inside the const size; the array still holds the
+     original bytes */
+  int merge = len > avail ||
+    (sa_const_size(blk) >= 0 && sa_shadow_find(blk));
+  if (!merge) return (void *)p;
   unsigned slot = sa_stage_next++ & 3u;
   if (sa_stage_cap[slot] < (uint64_t)len) {
     char *nb = (char *)realloc(sa_stage_buf[slot], (size_t)len);
     if (!nb) return (void *)p;
     sa_stage_buf[slot] = nb;
     sa_stage_cap[slot] = (uint64_t)len;
+  }
+  if (sa_const_size(blk) >= 0 && sa_shadow_find(blk)) {
+    sa_shadow_read(blk, blk_size, blk_size - (uint64_t)avail,
+                   sa_stage_buf[slot], (uint64_t)len);
+    return sa_stage_buf[slot];
   }
   memcpy(sa_stage_buf[slot], p, (size_t)avail);
   /* slack part: shadow bytes, zero past the grown end */
@@ -3525,7 +3642,9 @@ static SA_UNUSED int sa_cx_out_ok(const void *p, int64_t need) {
    the cut 2 sentinel; the in-bounds prefix lands in real
    memory and the overshoot in the shadow table, mirroring
    the interpreter zero-grow (loads and funnel staging reads
-   merge both).  Unknown pointers write bare as before;
+   merge both).  A byte @const destination writes wholly
+   through the shadow instead (the array is .rodata).
+   Unknown pointers write bare as before;
    NULL is a no-op here (arms keep their own NULL codes).
    Recv/read cap destinations keep the muse-ruled
    sentinel-on-cap (datagram retained), not converted. */
@@ -3553,21 +3672,8 @@ static SA_UNUSED void sa_cx_out_zero(void *out, int64_t n) {
     sa_raw_memset(out, 0, (size_t)n);
     return;
   }
-  {
-    uint64_t at = blk_size - (uint64_t)avail;
-    if (at < blk_size) {
-      uint64_t k = blk_size - at;
-      if (k > (uint64_t)n) k = (uint64_t)n;
-      sa_raw_memset((char *)blk + at, 0, (size_t)k);
-      at += k;
-      n -= (int64_t)k;
-    }
-    if (n > 0) {
-      struct sa_shadow_ent *e =
-        sa_shadow_ensure(blk, at + (uint64_t)n);
-      sa_raw_memset(e->buf + at, 0, (size_t)n);
-    }
-  }
+  sa_shadow_memset(blk, blk_size, blk_size - (uint64_t)avail,
+                   0, (uint64_t)n);
 }
 /* In-place exact-need writers: begin returns a writable
    contiguous pointer (the shadow buffer at the block offset
@@ -3583,10 +3689,16 @@ static SA_UNUSED void *sa_cx_out_begin(void *out, int64_t need) {
   struct sa_shadow_ent *e;
   if (!out || need <= 0) return out;
   avail = sa_reg_lookup_ex(out, &blk, &blk_size);
-  if (avail < 0 || need <= avail) return out;
+  if (avail < 0) return out;
+  /* a const destination always writes through the shadow
+     buffer, even fully in-bounds; the buffer pre-fills the
+     const bytes (or already holds written ones), so the
+     prefix copy-in below must not overwrite it with the
+     array originals */
+  if (need <= avail && sa_const_size(blk) < 0) return out;
   at = blk_size - (uint64_t)avail;
   e = sa_shadow_ensure(blk, at + (uint64_t)need);
-  if (avail > 0)
+  if (avail > 0 && sa_const_size(blk) < 0)
     sa_raw_memcpy(e->buf + at, out, (size_t)avail);
   return e->buf + at;
 }
@@ -3598,6 +3710,9 @@ static SA_UNUSED void sa_cx_out_end(void *out, int64_t need,
   if (!out || !w || w == out || need <= 0) return;
   avail = sa_reg_lookup_ex(out, &blk, &blk_size);
   if (avail < 0) return;
+  /* const destinations keep the write in the shadow; there
+     is no writable prefix to sync back */
+  if (sa_const_size(blk) >= 0) return;
   k = (uint64_t)avail < (uint64_t)need ? (uint64_t)avail
                                        : (uint64_t)need;
   if (k) sa_raw_memcpy(out, w, (size_t)k);
@@ -3659,13 +3774,17 @@ static SA_UNUSED uint64_t sa_cx_atomic_load_bits(void *base,
                                                  int64_t off,
                                                  int width, int ord) {
   int64_t avail;
+  void *blk;
+  uint64_t blk_size;
   if (!base) sa_panic(101);
-  avail = sa_reg_lookup(base);
+  avail = sa_reg_lookup_ex(base, &blk, &blk_size);
   if (avail >= 0) {
     if (off < 0 || off > SA_CX_DATA_MAX ||
         off + width > SA_CX_DATA_MAX)
       sa_panic(101);
-    if (off + width > avail)
+    /* a const block may hold shadow-written in-bounds
+       bytes the bare atomic load cannot see */
+    if (off + width > avail || sa_const_size(blk) >= 0)
       return sa_cx_load_bits(base, off, width);
   }
   switch (width) {
@@ -3689,10 +3808,10 @@ static SA_UNUSED uint64_t sa_cx_atomic_load_bits(void *base,
    when fully in-bounds; straddling/slack atomic writes and
    slack rmw/cmpxchg go through the shadow non-atomically
    (single-threaded exact; racing slack atomics are not
-   hardware-atomic, registered).  A straddling store into a
-   @const array still writes its in-bounds part to the const
-   array (the interpreter referee forbids const stores, so
-   that shape is unreachable on the checked surface). */
+   hardware-atomic, registered).  Const blocks route wholly
+   through the shadow (see sa_const_tab): a straddling or
+   in-bounds store into a byte @const never writes the
+   .rodata array. */
 static SA_UNUSED int sa_cx_resolve(void *base, int64_t off,
                                    int64_t need, void **blk,
                                    uint64_t *blk_size,
@@ -3725,7 +3844,8 @@ static SA_UNUSED void sa_cx_atomic_store_bits(void *base,
   void *blk;
   uint64_t blk_size, at;
   if (sa_cx_resolve(base, off, width, &blk, &blk_size, &at) &&
-      at + (uint64_t)width > blk_size) {
+      (at + (uint64_t)width > blk_size ||
+       sa_const_size(blk) >= 0)) {
     sa_shadow_write(blk, blk_size, at, &v, (uint64_t)width);
     return;
   }
@@ -3764,7 +3884,9 @@ static SA_UNUSED int sa_cx_rmw_slack(void *base, int64_t off,
   uint64_t blk_size, at, cur = 0, ext, win, mask;
   if (!sa_cx_resolve(base, off, width, &blk, &blk_size, &at))
     return 0;
-  if (at + (uint64_t)width <= blk_size) return 0;
+  if (at + (uint64_t)width <= blk_size &&
+      sa_const_size(blk) < 0)
+    return 0;
   mask = width >= 8 ? ~0ULL : ((1ULL << (width * 8)) - 1ULL);
   sa_shadow_read(blk, blk_size, at, &cur, (uint64_t)width);
   ext = is_signed ? sa_sext(cur, width * 8) : cur;
@@ -3795,7 +3917,9 @@ static SA_UNUSED int sa_cx_cmpxchg_slack(void *base, int64_t off,
   uint64_t blk_size, at, cur = 0, mask;
   if (!sa_cx_resolve(base, off, width, &blk, &blk_size, &at))
     return 0;
-  if (at + (uint64_t)width <= blk_size) return 0;
+  if (at + (uint64_t)width <= blk_size &&
+      sa_const_size(blk) < 0)
+    return 0;
   mask = width >= 8 ? ~0ULL : ((1ULL << (width * 8)) - 1ULL);
   sa_shadow_read(blk, blk_size, at, &cur, (uint64_t)width);
   *old_out = is_signed ? sa_sext(cur, width * 8) : cur;
@@ -3845,18 +3969,7 @@ static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte,
     sa_raw_memset(dst, byte, (size_t)n);
     return;
   }
-  if (at < blk_size) {
-    uint64_t k = blk_size - at;
-    if (k > (uint64_t)n) k = (uint64_t)n;
-    sa_raw_memset((char *)blk + at, byte, (size_t)k);
-    at += k;
-    n -= (int64_t)k;
-  }
-  if (n > 0) {
-    struct sa_shadow_ent *e =
-      sa_shadow_ensure(blk, at + (uint64_t)n);
-    sa_raw_memset(e->buf + at, byte, (size_t)n);
-  }
+  sa_shadow_memset(blk, blk_size, at, byte, (uint64_t)n);
 }
 |};
   emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
@@ -42719,7 +42832,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_reg_lookup_ex"; "sa_shadow_ent"; "sa_shadow_tab";
       "sa_shadow_cap"; "sa_shadow_n"; "sa_shadow_find";
       "sa_shadow_grow"; "sa_shadow_ensure"; "sa_shadow_drop";
-      "sa_shadow_write"; "sa_shadow_read"; "sa_bits32";
+      "sa_shadow_write"; "sa_shadow_read"; "sa_shadow_memset";
+      "sa_const_ent"; "sa_const_tab"; "sa_const_cap";
+      "sa_const_n"; "sa_const_add"; "sa_const_size";
+      "sa_bits32";
       "sa_raw_memcpy"; "sa_raw_memset"; "sa_raw_memmove";
       "sa_reg_ptab"; "sa_reg_pcap"; "sa_reg_pn";
       "sa_reg_large"; "sa_reg_large_n"; "sa_reg_large_cap";
@@ -44141,7 +44257,15 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
        in
        emit
          (Printf.sprintf "  sa_reg_add((void *)%s, %dULL);"
-            (const_name c) size))
+            (const_name c) size);
+       (* byte consts are .rodata: mark them so write paths
+          route through the shadow, never the array *)
+       match c.ckind with
+       | VTable -> ()
+       | Utf8 | Hex | Repeat | Struct_ ->
+           emit
+             (Printf.sprintf "  sa_const_add((void *)%s, %dULL);"
+                (const_name c) size))
     m.consts;
   emit "}";
   let collect_regs (s : func_sig) =
