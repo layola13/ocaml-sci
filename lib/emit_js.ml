@@ -874,6 +874,79 @@
      [sa_std_last_error]; sockets in the net supervisor,
      without python3 connects failing where the interpreter
      would succeed),
+     the http server core
+     ([sa_http_server_new]/[sa_http_server_start]/
+     [sa_http_server_accept]/[sa_http_server_req_get_method]/
+     [sa_http_server_req_get_path]/
+     [sa_http_server_req_get_header]/
+     [sa_http_server_req_get_body]/[sa_http_server_req_free]/
+     [sa_http_server_resp_new]/
+     [sa_http_server_resp_stream_new]/
+     [sa_http_server_resp_set_content_type]/
+     [sa_http_server_resp_stream_write]/
+     [sa_http_server_resp_stream_flush]/
+     [sa_http_server_resp_stream_end]/
+     [sa_http_server_resp_send]/[sa_http_server_resp_free]/
+     [sa_http_server_resp_stream_free]/
+     [sa_http_server_free]/
+     [sa_http_server_set_max_body_bytes]/
+     [sa_http_server_stop_serving]/
+     [sa_http_server_serve_threaded] plus the v2 spellings
+     [sa_http_server_new_v2]/[sa_http_server_start_v2]/
+     [sa_http_server_accept_v2]/
+     [sa_http_server_try_ready_v2]/
+     [sa_http_server_req_get_target_v2]/
+     [sa_http_server_req_get_query_v2]/
+     [sa_http_server_req_free_v2]/
+     [sa_http_server_resp_new_v2]/
+     [sa_http_server_resp_stream_new_v2]/
+     [sa_http_server_resp_add_header_v2]/
+     [sa_http_server_resp_stream_add_header_v2]/
+     [sa_http_server_resp_send_head_v2]/
+     [sa_http_server_resp_stream_write_v2]/
+     [sa_http_server_resp_stream_flush_v2]/
+     [sa_http_server_resp_stream_end_v2]/
+     [sa_http_server_resp_send_v2]/
+     [sa_http_server_resp_free_v2]/
+     [sa_http_server_resp_stream_free_v2]/
+     [sa_http_server_hist_v2]/
+     [sa_http_server_hist_reset_v2]/
+     [sa_http_server_free_v2]/
+     [sa_http_server_req_peer_addr_v2]/
+     [sa_http_server_resp_send_file_v2] and the server
+     websocket family [sa_http_server_websocket_upgrade]/
+     [sa_http_server_websocket_read]/
+     [sa_http_server_websocket_write]/
+     [sa_http_server_websocket_free] plus
+     [sa_http_server_websocket_upgrade_v2]/
+     [sa_http_server_websocket_read_v2]/
+     [sa_http_server_websocket_write_v2]/
+     [sa_http_server_websocket_poll_v2]/
+     [sa_http_server_websocket_close_v2]/
+     [sa_http_server_websocket_free_v2]):
+     start resolving an ipv4 literal or the first
+     gethostbyname address with the port wrapping modulo
+     65536 (v2 empty/null host 5, unknown 5/2, bind
+     failure 6/2, backlog 16), accept v1 blocking and
+     v2 selecting (try_ready polling once, not ready
+     1/3), the request head and chunked/content-length
+     body read exactly as the interpreter with leftover
+     bytes discarded and max_body_bytes never enforced,
+     resp/stream buffering with the exact head wire
+     (content-type then added headers, chunked only for
+     stream flush/end, send/send_head/send_file closing
+     the socket, flush/end/send failures 2 and
+     send_head/send_file 6, send_file not moving the
+     raw fd offset), hist_v2 always 0, serve_threaded
+     the synchronous handler loop, websocket upgrade
+     validating Upgrade/Connection/key/version and
+     read requiring masked frames (ping answered
+     unmasked, oversize 4 v2, violations 5 v2, EOF and
+     closed 2), write unmasked, poll_v2 closed events
+     4 at 2, close_v2 reason length before code, none
+     touching [sa_std_last_error]; sockets in the net
+     supervisor, without python3 start/accept failing
+     where the interpreter would succeed),
      P-256 and Ed25519 hand-ported
      over BigInt from the interpreter, so signatures are
      byte-identical and invalid-key vs bad-signature splits match:
@@ -13912,7 +13985,7 @@ const __NET_HELPER = [
   "                if cmd=='listen':",
   "                    s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)",
   "                    s.bind(addr)",
-  "                    s.listen(128)",
+  "                    s.listen(int(parts[5]) if len(parts)>5 else 128)",
   "                    send('ok %d %d'%(alloc(s),s.getsockname()[1]))",
   "                else:",
   "                    s.connect(addr)",
@@ -17156,6 +17229,839 @@ function __http_ws_free(h, v2) {
   const entry = __http_ws.get(h);
   if (!entry) return v2 ? 5 : 2;
   __http_ws.delete(h);
+  __net_cmd("close " + entry.id);
+  return 0;
+}
+
+/* Http server core (sa_http_server_new/start/accept,
+   req_get_method/path/header/body, req_free,
+   resp_new/resp_stream_new, resp_set_content_type,
+   resp_stream_write/flush/end, resp_send,
+   resp_free/resp_stream_free, server_free,
+   set_max_body_bytes, stop_serving, serve_threaded and
+   the v2 spellings new_v2/start_v2/accept_v2/
+   try_ready_v2/req_get_target_v2/req_get_query_v2/
+   req_free_v2/resp_new_v2/resp_stream_new_v2/
+   resp_add_header_v2/resp_stream_add_header_v2/
+   resp_send_head_v2/resp_stream_write_v2/
+   resp_stream_flush_v2/resp_stream_end_v2/resp_send_v2/
+   resp_free_v2/resp_stream_free_v2/hist_v2/
+   hist_reset_v2/free_v2/req_peer_addr_v2/
+   resp_send_file_v2, plus the server websocket family
+   websocket_upgrade/read/write/free and
+   websocket_upgrade_v2/read_v2/write_v2/poll_v2/
+   close_v2/free_v2), mirroring the interpreter:
+   handles from the shared __next_handle counter
+   (100000), start resolving the host as an ipv4 literal
+   or the first gethostbyname address (v2 empty/null
+   host 5 before the lookup, unknown server 5/2, bind
+   failure 6/2, the port wrapping modulo 65536,
+   SO_REUSEADDR, backlog 16, a restart replacing the
+   listener and leaking the old one), accept v1 blocking
+   and v2 selecting with the timeout (null out 5,
+   try_ready timeout 0 is 5 and otherwise polling once,
+   not ready 1 for try_ready/timeout 0 and 3 otherwise,
+   unknown or unstarted 5/2, the out slot zeroed first
+   for v2), the request head read to the blank line and
+   the body by chunked (a transfer-encoding value
+   containing c) or content-length, leftover bytes
+   discarded, method/target/path split as the
+   interpreter does, max_body_bytes recorded but never
+   enforced; request getters 2 unknown (target/query v2
+   zeroing both slots first, null slot 5), header lookup
+   case-insensitive first match; resp/stream_new v2
+   status outside 100..599 or null out 5 zeroing the
+   slot, unknown request 5/2; add_header_v2 token/value
+   validation (content-type folded into the ct slot,
+   content-length/connection/transfer-encoding 5,
+   sent/ended 2, unknown 5); stream_write buffering
+   (v2 over 16MiB 4, null data positive length 5),
+   flush sending the head (chunked transfer-encoding
+   only for stream responses) and any buffered chunk,
+   end/send/send_head/send_file closing the socket,
+   flush/end/send failures 2 in both spellings and
+   send_head/send_file 6, send_file seeking the raw fd
+   first (the fd offset itself is not moved here),
+   a short file 6 with the sent count stored;
+   hist_v2 always 0, hist_reset_v2 0 known / 5 unknown,
+   free closing the listener, stop_serving shutting it
+   down, serve_threaded the synchronous accept loop
+   calling the handler inline until max_requests (0
+   unlimited) or stop_serving, 2 unknown/unstarted/bad
+   handler/accept failure; websocket upgrade needing
+   Upgrade: websocket, a Connection upgrade token, a
+   24-char base64 key decoding to 16 bytes and version
+   13 (failure 5/2, the request handle consumed on
+   success), read requiring masked frames (ping
+   answered with an unmasked pong, pong skipped, close
+   delivered and marking closed, fragmentation
+   reassembled, oversize 4 v2 / 2 v1, frame violations
+   5 v2 / 2 v1, EOF and closed 2, v2 slots zeroed
+   first), write unmasked with the opcode to four bits
+   (v2 null out 5 zeroing it, oversize 4, null data 5,
+   negative length and send failure 6, closed 2),
+   poll_v2 closed storing events 4 at 2, interests
+   validation after the closed check, buffered bytes
+   readable, zero events 1 at timeout 0 and 3 above,
+   close_v2 reason length before code validation with a
+   negative reason length sending the bare code, free
+   closing the socket (2/5 unknown).  None of the
+   family touches sa_std_last_error; sockets live in
+   the net supervisor, without python3 start/accept
+   fail where the interpreter would succeed. */
+const __hsrv_servers = new Map();
+const __hsrv_reqs = new Map();
+const __hsrv_resps = new Map();
+const __hsrv_ws = new Map();
+function __hsrv_reason(status) {
+  switch (status) {
+    case 200: return "OK";
+    case 201: return "Created";
+    case 204: return "No Content";
+    case 301: return "Moved Permanently";
+    case 302: return "Found";
+    case 400: return "Bad Request";
+    case 403: return "Forbidden";
+    case 404: return "Not Found";
+    case 500: return "Internal Server Error";
+    default: return "";
+  }
+}
+function __hsrv_new(out, v2) {
+  out = Math.trunc(out);
+  if (v2 && out === 0) return 5;
+  const h = __next_handle++;
+  __hsrv_servers.set(h, { id: null, maxBody: 2097152, stopped: false });
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", h);
+  return 0;
+}
+function __hsrv_start(h, hostPtr, hostLen, port, v2) {
+  hostPtr = Math.trunc(hostPtr);
+  hostLen = Math.trunc(hostLen);
+  const hostBytes = hostLen <= 0 ? new Uint8Array(0)
+    : __http_bytes(hostPtr, hostLen);
+  if (v2 && (hostLen === 0 || hostPtr === 0)) return 5;
+  const srv = __hsrv_servers.get(Math.trunc(h));
+  if (!srv) return v2 ? 5 : 2;
+  const host = __http_latin1(hostBytes);
+  let ip = null;
+  const lit = __parse_ipv4(host);
+  if (lit) ip = lit.join(".");
+  else if (host !== "") {
+    const out = __net_dns(1, hostBytes, 0);
+    if (out) ip = out.split(" ")[0];
+  }
+  if (!ip) return v2 ? 6 : 2;
+  const resp = __net_cmd("listen 4 "
+    + __pty_b64(__encoder.encode(ip)) + " "
+    + (Math.trunc(port) & 0xFFFF) + " 0 16");
+  if (!resp || !resp.startsWith("ok ")) return v2 ? 6 : 2;
+  srv.id = parseInt(resp.split(" ")[1], 10);
+  return 0;
+}
+function __hsrv_read_request(id) {
+  let acc = "";
+  let hdrEnd = -1;
+  while (hdrEnd < 0) {
+    const chunk = __net_entry_read(id, 8192);
+    if (chunk === null || chunk.length === 0)
+      throw new Error("sa-js: hsrv eof");
+    acc += __http_latin1(chunk);
+    hdrEnd = acc.indexOf("\r\n\r\n");
+  }
+  const bodyOff = hdrEnd + 4;
+  const hdrText = acc.substring(0, bodyOff - 4);
+  const lines = hdrText.split("\n");
+  const reqLine = lines.length > 0 ? lines[0] : "";
+  const parts = __http_trim(reqLine).split(" ")
+    .filter(function (x) { return x !== ""; });
+  const method = parts.length > 0 ? parts[0] : "";
+  const target = parts.length > 1 ? parts[1] : "/";
+  const qi = target.indexOf("?");
+  const path = qi >= 0 ? target.substring(0, qi) : target;
+  const hdrs = __http_header_list(hdrText);
+  const te = __http_lookup(hdrs, "transfer-encoding");
+  const chunked = te !== null && te.toLowerCase().indexOf("c") >= 0;
+  let clen = 0;
+  if (!chunked) {
+    const v = __http_lookup(hdrs, "content-length");
+    if (v !== null) {
+      const p = __http_parse_int(__http_trim(v));
+      clen = p === null ? 0 : p;
+    }
+  }
+  let body = "";
+  if (chunked || clen > 0) {
+    for (;;) {
+      let complete;
+      if (chunked) {
+        try {
+          __http_chunked_decode(acc, bodyOff);
+          complete = true;
+        } catch (e) { complete = false; }
+      } else {
+        complete = acc.length - bodyOff >= clen;
+      }
+      if (complete) break;
+      const chunk = __net_entry_read(id, 8192);
+      if (chunk === null || chunk.length === 0)
+        throw new Error("sa-js: hsrv eof");
+      acc += __http_latin1(chunk);
+    }
+    body = chunked ? __http_chunked_decode(acc, bodyOff)
+      : acc.substring(bodyOff, bodyOff + clen);
+  }
+  const rh = __next_handle++;
+  __hsrv_reqs.set(rh, {
+    id: id, method: method, path: path, target: target,
+    headers: hdrs, body: __http_latin1_bytes(body)
+  });
+  return rh;
+}
+function __hsrv_accept_conn(srv) {
+  const resp = __net_cmd("accept " + srv.id);
+  if (!resp || !resp.startsWith("ok "))
+    throw new Error("sa-js: hsrv accept");
+  const id = parseInt(resp.split(" ")[1], 10);
+  return __hsrv_read_request(id);
+}
+function __hsrv_accept(h, timeoutMs, out, mode) {
+  const v2 = mode !== 0;
+  out = Math.trunc(out);
+  timeoutMs = Math.trunc(timeoutMs);
+  if (v2 && out === 0) return 5;
+  if (mode === 2 && timeoutMs === 0) return 5;
+  if (v2) __store(out, "u64", 0);
+  const srv = __hsrv_servers.get(Math.trunc(h));
+  if (!srv || srv.id === null) return v2 ? 5 : 2;
+  if (v2) {
+    const wait = mode === 2 ? 0 : timeoutMs;
+    let ready = false;
+    if (wait >= 0) {
+      const resp = __net_cmd("poll " + srv.id + " 1 " + wait);
+      if (resp && resp.startsWith("ok "))
+        ready = (parseInt(resp.split(" ")[1], 10) & 1) !== 0;
+    }
+    if (!ready) return (mode === 2 || timeoutMs === 0) ? 1 : 3;
+  }
+  try {
+    const rh = __hsrv_accept_conn(srv);
+    if (out === 0) throw new Error("sa-js: store to non-pointer");
+    __store(out, "u64", rh);
+    return 0;
+  } catch (e) {
+    if (e && /store to non-pointer/.test(e.message)) throw e;
+    return v2 ? 6 : 2;
+  }
+}
+function __hsrv_req_slice(h, outPtr, outLen, pick) {
+  const r = __hsrv_reqs.get(Math.trunc(h));
+  if (!r) return 2;
+  const bytes = pick(r);
+  outPtr = Math.trunc(outPtr);
+  outLen = Math.trunc(outLen);
+  if (outPtr === 0 || outLen === 0)
+    throw new Error("sa-js: store to non-pointer");
+  __store(outPtr, "ptr", __intern(bytes));
+  __store(outLen, "u64", bytes.length);
+  return 0;
+}
+function __hsrv_req_target(h, outPtr, outLen, query) {
+  outPtr = Math.trunc(outPtr);
+  outLen = Math.trunc(outLen);
+  if (outPtr === 0 || outLen === 0) return 5;
+  __store(outPtr, "u64", 0);
+  __store(outLen, "u64", 0);
+  const r = __hsrv_reqs.get(Math.trunc(h));
+  if (!r) return 5;
+  let v = r.target;
+  if (query) {
+    const qi = v.indexOf("?");
+    v = qi >= 0 ? v.substring(qi + 1) : "";
+  }
+  const bytes = __http_latin1_bytes(v);
+  __store(outPtr, "ptr", __intern(bytes));
+  __store(outLen, "u64", bytes.length);
+  return 0;
+}
+function __hsrv_req_header(h, kPtr, kLen, outPtr, outLen) {
+  const key = __http_latin1(__http_bytes(kPtr, kLen));
+  const r = __hsrv_reqs.get(Math.trunc(h));
+  if (!r) return 2;
+  const v = __http_lookup(r.headers, key);
+  if (v === null) return 2;
+  outPtr = Math.trunc(outPtr);
+  outLen = Math.trunc(outLen);
+  if (outPtr === 0 || outLen === 0)
+    throw new Error("sa-js: store to non-pointer");
+  const bytes = __http_latin1_bytes(v);
+  __store(outPtr, "ptr", __intern(bytes));
+  __store(outLen, "u64", bytes.length);
+  return 0;
+}
+function __hsrv_req_free(h, v2) {
+  h = Math.trunc(h);
+  if (__hsrv_reqs.has(h)) {
+    __hsrv_reqs.delete(h);
+    return 0;
+  }
+  return v2 ? 5 : 2;
+}
+function __hsrv_resp_new(reqH, status, out, chunked, v2) {
+  status = Math.trunc(status);
+  out = Math.trunc(out);
+  if (v2 && (status < 100 || status > 599 || out === 0)) return 5;
+  if (v2) __store(out, "u64", 0);
+  const r = __hsrv_reqs.get(Math.trunc(reqH));
+  if (!r) return v2 ? 5 : 2;
+  const rh = __next_handle++;
+  __hsrv_resps.set(rh, {
+    id: r.id, status: status, chunked: chunked, sent: false,
+    buf: new Uint8Array(0), ended: false, ct: null, headers: []
+  });
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", rh);
+  return 0;
+}
+function __hsrv_resp_add_header(h, nPtr, nLen, vPtr, vLen) {
+  nLen = Math.trunc(nLen);
+  vLen = Math.trunc(vLen);
+  if (nLen === 0 || Math.trunc(nPtr) === 0
+      || (vLen > 0 && Math.trunc(vPtr) === 0))
+    return 5;
+  const r = __hsrv_resps.get(Math.trunc(h));
+  if (!r) return 5;
+  if (r.sent || r.ended) return 2;
+  const hn = __http_latin1(__http_bytes(nPtr, nLen));
+  const hv = vLen > 0 ? __http_latin1(__http_bytes(vPtr, vLen)) : "";
+  const tokenOk = hn.length > 0
+    && /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/.test(hn);
+  let valueOk = true;
+  for (let i = 0; i < hv.length; i++) {
+    const c = hv.charCodeAt(i);
+    if (!(c === 9 || (c >= 32 && c !== 127))) valueOk = false;
+  }
+  if (!tokenOk || !valueOk) return 5;
+  const lower = hn.toLowerCase();
+  if (lower === "content-type") {
+    r.ct = hv;
+    return 0;
+  }
+  if (lower === "content-length" || lower === "connection"
+      || lower === "transfer-encoding")
+    return 5;
+  r.headers.push([hn, hv]);
+  return 0;
+}
+function __hsrv_head(r, extra) {
+  let ctLine = r.ct !== null ? "Content-Type: " + r.ct + "\r\n" : "";
+  for (const pair of r.headers)
+    ctLine += pair[0] + ": " + pair[1] + "\r\n";
+  return __http_latin1_bytes(
+    "HTTP/1.1 " + r.status + " " + __hsrv_reason(r.status)
+    + "\r\n" + ctLine + extra + "Connection: close\r\n\r\n");
+}
+function __hsrv_close_conn(r) {
+  __net_cmd("close " + r.id);
+}
+function __hsrv_resp_send_head(h, clen) {
+  const r = __hsrv_resps.get(Math.trunc(h));
+  if (!r) return 5;
+  if (r.ended || r.sent) return 2;
+  const head = __hsrv_head(r,
+    "Content-Length: " + Math.trunc(clen) + "\r\n");
+  if (__net_entry_write_all(r.id, head) === null) return 6;
+  r.sent = true;
+  r.ended = true;
+  __hsrv_close_conn(r);
+  return 0;
+}
+function __hsrv_resp_set_ct(h, ptr, len) {
+  const r = __hsrv_resps.get(Math.trunc(h));
+  if (!r) return 2;
+  r.ct = __http_latin1(__http_bytes(ptr, len));
+  return 0;
+}
+function __hsrv_resp_stream_write(h, ptr, len, v2) {
+  len = Math.trunc(len);
+  if (v2 && len > 16777216) return 4;
+  if (v2 && len > 0 && Math.trunc(ptr) === 0) return 5;
+  const r = __hsrv_resps.get(Math.trunc(h));
+  if (!r) return v2 ? 5 : 2;
+  if (r.ended) return 2;
+  if (len > 0) {
+    const data = __http_bytes(ptr, len);
+    const grown = new Uint8Array(r.buf.length + data.length);
+    grown.set(r.buf, 0);
+    grown.set(data, r.buf.length);
+    r.buf = grown;
+  }
+  return 0;
+}
+function __hsrv_resp_stream_flush(h, v2) {
+  const r = __hsrv_resps.get(Math.trunc(h));
+  if (!r) return v2 ? 5 : 2;
+  if (r.ended) return 2;
+  if (!r.sent) {
+    const head = __hsrv_head(r,
+      r.chunked ? "Transfer-Encoding: chunked\r\n" : "");
+    if (__net_entry_write_all(r.id, head) === null) return 2;
+    r.sent = true;
+  }
+  if (r.chunked && r.buf.length > 0) {
+    const frame = __http_latin1_bytes(
+      r.buf.length.toString(16) + "\r\n");
+    const tail = __http_latin1_bytes("\r\n");
+    if (__net_entry_write_all(r.id, frame) === null
+        || __net_entry_write_all(r.id, r.buf) === null
+        || __net_entry_write_all(r.id, tail) === null)
+      return 2;
+    r.buf = new Uint8Array(0);
+  }
+  return 0;
+}
+function __hsrv_resp_stream_end(h, v2) {
+  const r = __hsrv_resps.get(Math.trunc(h));
+  if (!r) return v2 ? 5 : 2;
+  if (r.ended) return 2;
+  if (!r.sent) {
+    const head = __hsrv_head(r, r.chunked
+      ? "Transfer-Encoding: chunked\r\n"
+      : "Content-Length: " + r.buf.length + "\r\n");
+    if (__net_entry_write_all(r.id, head) === null) return 2;
+    r.sent = true;
+  }
+  if (r.chunked) {
+    if (r.buf.length > 0) {
+      const frame = __http_latin1_bytes(
+        r.buf.length.toString(16) + "\r\n");
+      const tail = __http_latin1_bytes("\r\n");
+      if (__net_entry_write_all(r.id, frame) === null
+          || __net_entry_write_all(r.id, r.buf) === null
+          || __net_entry_write_all(r.id, tail) === null)
+        return 2;
+    }
+    if (__net_entry_write_all(r.id,
+          __http_latin1_bytes("0\r\n\r\n")) === null)
+      return 2;
+  } else if (r.buf.length > 0) {
+    if (__net_entry_write_all(r.id, r.buf) === null) return 2;
+  }
+  r.ended = true;
+  __hsrv_close_conn(r);
+  return 0;
+}
+function __hsrv_resp_send(h, ptr, len, v2) {
+  const r = __hsrv_resps.get(Math.trunc(h));
+  if (!r) return v2 ? 5 : 2;
+  if (r.ended) return 2;
+  len = Math.trunc(len);
+  if (len > 0 && Math.trunc(ptr) === 0) return 2;
+  const body = len > 0 ? __http_bytes(ptr, len) : new Uint8Array(0);
+  const head = __hsrv_head(r,
+    "Content-Length: " + body.length + "\r\n");
+  if (__net_entry_write_all(r.id, head) === null) return 2;
+  if (__net_entry_write_all(r.id, body) === null) return 2;
+  r.ended = true;
+  __hsrv_close_conn(r);
+  return 0;
+}
+function __hsrv_resp_free(h, v2) {
+  h = Math.trunc(h);
+  if (__hsrv_resps.has(h)) {
+    __hsrv_resps.delete(h);
+    return 0;
+  }
+  return v2 ? 5 : 2;
+}
+function __hsrv_hist_reset(h) {
+  return __hsrv_servers.has(Math.trunc(h)) ? 0 : 5;
+}
+function __hsrv_free(h, v2) {
+  h = Math.trunc(h);
+  const srv = __hsrv_servers.get(h);
+  if (!srv) return v2 ? 5 : 2;
+  __hsrv_servers.delete(h);
+  if (srv.id !== null) __net_cmd("close " + srv.id);
+  return 0;
+}
+function __hsrv_set_max_body(h, maxBytes) {
+  const srv = __hsrv_servers.get(Math.trunc(h));
+  if (!srv) return 2;
+  maxBytes = Math.trunc(maxBytes);
+  if (maxBytes <= 0 || maxBytes > 1073741824) return 2;
+  srv.maxBody = maxBytes;
+  return 0;
+}
+function __hsrv_stop_serving(h) {
+  const srv = __hsrv_servers.get(Math.trunc(h));
+  if (!srv) return 2;
+  srv.stopped = true;
+  if (srv.id !== null) __net_cmd("xshutdown " + srv.id + " 2");
+  return 0;
+}
+function __hsrv_serve_threaded(h, handler, ctx, maxRequests) {
+  const srv = __hsrv_servers.get(Math.trunc(h));
+  const fn = __fns[Math.trunc(handler) - 1];
+  if (!srv || !fn) return 2;
+  if (srv.id === null) return 2;
+  maxRequests = Math.trunc(maxRequests);
+  let served = 0;
+  let failed = false;
+  while (!failed && !srv.stopped
+         && (maxRequests === 0 || served < maxRequests)) {
+    try {
+      const rh = __hsrv_accept_conn(srv);
+      served++;
+      fn(rh, ctx);
+    } catch (e) {
+      if (!srv.stopped) failed = true;
+    }
+  }
+  return failed ? 2 : 0;
+}
+function __hsrv_req_peer_addr(h, buf, cap, outLen, outPort) {
+  outLen = Math.trunc(outLen);
+  outPort = Math.trunc(outPort);
+  cap = Math.trunc(cap);
+  if (outLen === 0 || outPort === 0) return 5;
+  __store(outLen, "u64", 0);
+  __store(outPort, "u32", 0);
+  if (cap > 0 && Math.trunc(buf) === 0) return 5;
+  const r = __hsrv_reqs.get(Math.trunc(h));
+  if (!r) return 5;
+  const resp = __net_cmd("addr " + r.id + " 1");
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  const parts = resp.split(" ");
+  const text = __http_latin1(
+    Buffer.from(parts[2] || "", "base64"));
+  const bytes = __http_latin1_bytes(text);
+  __store(outPort, "u32", parseInt(parts[3], 10) || 0);
+  __store(outLen, "u64", bytes.length);
+  if (cap < bytes.length) return 4;
+  if (bytes.length > 0) {
+    try { __mem.set(bytes, Math.trunc(buf)); }
+    catch (e) { return 6; }
+  }
+  return 0;
+}
+function __hsrv_resp_send_file(h, fileFd, offset, count, outSent) {
+  outSent = Math.trunc(outSent);
+  if (outSent === 0) return 5;
+  __store(outSent, "u64", 0);
+  fileFd = Math.trunc(fileFd);
+  offset = Math.trunc(offset);
+  count = Math.trunc(count);
+  if (fileFd < 0 || fileFd > 2147483647) return 5;
+  const r = __hsrv_resps.get(Math.trunc(h));
+  if (!r) return 5;
+  if (r.ended || r.sent) return 2;
+  const fs = __node_fs();
+  if (!fs) return 6;
+  if (offset < 0) return 6;
+  try { fs.fstatSync(fileFd); } catch (e) { return 6; }
+  if (__net_synth.has(fileFd)) return 6;
+  const head = __hsrv_head(r, "Content-Length: " + count + "\r\n");
+  if (__net_entry_write_all(r.id, head) === null) return 6;
+  r.sent = true;
+  let remaining = count;
+  let sent = 0;
+  let pos = offset;
+  while (remaining > 0) {
+    const want = Math.min(8192, remaining);
+    const buf = Buffer.alloc(want);
+    let n;
+    try {
+      n = fs.readSync(fileFd, buf, 0, want, pos);
+    } catch (e) { return 6; }
+    if (n === 0) break;
+    if (__net_entry_write_all(r.id, buf.subarray(0, n)) === null)
+      return 6;
+    sent += n;
+    pos += n;
+    remaining -= n;
+  }
+  __store(outSent, "u64", sent);
+  r.ended = true;
+  __hsrv_close_conn(r);
+  return sent !== count ? 6 : 0;
+}
+function __hsrv_ws_key_ok(key) {
+  if (key.length !== 24) return false;
+  let bytes = 0;
+  for (let i = 0; i < 24; i += 4) {
+    const c0 = key[i];
+    const c1 = key[i + 1];
+    const c2 = key[i + 2];
+    const c3 = key[i + 3];
+    const val = function (c) {
+      return /[A-Za-z0-9+/]/.test(c);
+    };
+    if (!val(c0) || !val(c1)) return false;
+    if (c2 !== "=" && !val(c2)) return false;
+    if (c3 !== "=" && !val(c3)) return false;
+    bytes += 1;
+    if (c2 !== "=") bytes += 1;
+    if (c3 !== "=") bytes += 1;
+  }
+  return bytes === 16;
+}
+function __hsrv_ws_upgrade(reqH, out, v2) {
+  out = Math.trunc(out);
+  const fail = v2 ? 5 : 2;
+  if (out === 0) return fail;
+  if (v2) __store(out, "u64", 0);
+  const r = __hsrv_reqs.get(Math.trunc(reqH));
+  if (!r) return fail;
+  const get = function (name) {
+    const v = __http_lookup(r.headers, name);
+    return v === null ? null : __http_trim(v);
+  };
+  const upgrade = get("upgrade");
+  const connection = get("connection");
+  const key = get("sec-websocket-key");
+  const upgradeOk = upgrade !== null
+    && upgrade.toLowerCase() === "websocket";
+  const connOk = connection !== null && connection.split(",")
+    .some(function (t) {
+      return __http_trim(t).toLowerCase() === "upgrade";
+    });
+  const keyOk = key !== null && __hsrv_ws_key_ok(key);
+  const versionOk = get("sec-websocket-version") === "13";
+  if (!(upgradeOk && connOk && keyOk && versionOk)) return fail;
+  const crypto = __node_crypto();
+  if (!crypto) return v2 ? 6 : 2;
+  const accept = crypto.createHash("sha1")
+    .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+    .digest("base64");
+  const wire = __http_latin1_bytes(
+    "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n"
+    + "connection: Upgrade\r\nsec-websocket-accept: "
+    + accept + "\r\n\r\n");
+  if (__net_entry_write_all(r.id, wire) === null)
+    return v2 ? 6 : 2;
+  __hsrv_reqs.delete(Math.trunc(reqH));
+  const wh = __next_handle++;
+  __hsrv_ws.set(wh, {
+    id: r.id, buf: new Uint8Array(0), closed: false
+  });
+  __store(out, "u64", wh);
+  return 0;
+}
+function __hsrv_ws_send_frame(entry, opcode, payload) {
+  const plen = payload.length;
+  let header;
+  if (plen < 126) {
+    header = new Uint8Array([0x80 | opcode, plen]);
+  } else if (plen <= 0xFFFF) {
+    header = new Uint8Array([0x80 | opcode, 126,
+                             (plen >> 8) & 255, plen & 255]);
+  } else {
+    header = new Uint8Array(10);
+    header[0] = 0x80 | opcode;
+    header[1] = 127;
+    let v = BigInt(plen);
+    for (let i = 9; i >= 2; i--) {
+      header[i] = Number(v & 255n);
+      v >>= 8n;
+    }
+  }
+  const wire = new Uint8Array(header.length + plen);
+  wire.set(header, 0);
+  wire.set(payload, header.length);
+  return __net_entry_write_all(entry.id, wire) !== null;
+}
+function __hsrv_ws_read(h, maxLen, outOp, outPtr, outLen, v2) {
+  outOp = Math.trunc(outOp);
+  outPtr = Math.trunc(outPtr);
+  outLen = Math.trunc(outLen);
+  if (outOp === 0 || outPtr === 0 || outLen === 0)
+    return v2 ? 5 : 2;
+  if (v2) {
+    __store(outOp, "u8", 0);
+    __store(outPtr, "u64", 0);
+    __store(outLen, "u64", 0);
+  }
+  const entry = __hsrv_ws.get(Math.trunc(h));
+  if (!entry) return v2 ? 5 : 2;
+  if (entry.closed) return 2;
+  maxLen = Math.min(Math.trunc(maxLen), 16 * 1024 * 1024);
+  const readExact = function (n) {
+    while (entry.buf.length < n) {
+      const chunk = __net_entry_read(entry.id, 8192);
+      if (chunk === null || chunk.length === 0)
+        throw { hsrv: "eof" };
+      const grown = new Uint8Array(entry.buf.length + chunk.length);
+      grown.set(entry.buf, 0);
+      grown.set(chunk, entry.buf.length);
+      entry.buf = grown;
+    }
+    const out = entry.buf.subarray(0, n);
+    entry.buf = entry.buf.subarray(n);
+    return out;
+  };
+  const deliver = function (op, data) {
+    if (op === 8) entry.closed = true;
+    __store(outOp, "u8", op);
+    if (data.length === 0) {
+      __store(outPtr, "ptr", 0);
+      __store(outLen, "u64", 0);
+    } else {
+      __store(outPtr, "ptr", __intern(data));
+      __store(outLen, "u64", data.length);
+    }
+    return 0;
+  };
+  try {
+    let fragOpcode = 0;
+    let frag = new Uint8Array(0);
+    for (;;) {
+      const hdr = readExact(2);
+      const b0 = hdr[0];
+      const b1 = hdr[1];
+      if ((b0 & 0x70) !== 0) throw { hsrv: "invalid" };
+      if ((b1 & 0x80) === 0) throw { hsrv: "invalid" };
+      const fin = (b0 & 0x80) !== 0;
+      const opcode = b0 & 0x0F;
+      const plen0 = b1 & 0x7F;
+      let plen;
+      if (plen0 < 126) {
+        plen = plen0;
+      } else if (plen0 === 126) {
+        const e = readExact(2);
+        plen = (e[0] << 8) | e[1];
+      } else {
+        const e = readExact(8);
+        let raw = 0n;
+        for (let i = 0; i < 8; i++) raw = (raw << 8n) | BigInt(e[i]);
+        if (raw >= (1n << 63n) || raw > BigInt(maxLen))
+          throw { hsrv: "toolarge" };
+        plen = Number(raw);
+      }
+      if (plen > maxLen) throw { hsrv: "toolarge" };
+      if (opcode >= 8 && (!fin || plen > 125))
+        throw { hsrv: "invalid" };
+      const mask = readExact(4);
+      const masked = plen === 0 ? new Uint8Array(0) : readExact(plen);
+      const payload = new Uint8Array(plen);
+      for (let i = 0; i < plen; i++)
+        payload[i] = masked[i] ^ mask[i % 4];
+      if (opcode === 9) {
+        if (!__hsrv_ws_send_frame(entry, 10, payload))
+          throw { hsrv: "eof" };
+        continue;
+      }
+      if (opcode === 10) continue;
+      if (opcode === 8) return deliver(opcode, payload);
+      if (opcode === 1 || opcode === 2) {
+        if (fragOpcode !== 0) throw { hsrv: "invalid" };
+        if (fin) return deliver(opcode, payload);
+        fragOpcode = opcode;
+        frag = payload;
+        continue;
+      }
+      if (opcode === 0) {
+        if (fragOpcode === 0) throw { hsrv: "invalid" };
+        const data = new Uint8Array(frag.length + payload.length);
+        data.set(frag, 0);
+        data.set(payload, frag.length);
+        if (data.length > maxLen) throw { hsrv: "toolarge" };
+        if (fin) return deliver(fragOpcode, data);
+        frag = data;
+        continue;
+      }
+      throw { hsrv: "invalid" };
+    }
+  } catch (e) {
+    entry.closed = true;
+    if (e && e.hsrv === "toolarge") return v2 ? 4 : 2;
+    if (e && e.hsrv === "invalid") return v2 ? 5 : 2;
+    return 2;
+  }
+}
+function __hsrv_ws_write(h, opcode, dataPtr, dataLen, out, v2) {
+  dataLen = Math.trunc(dataLen);
+  if (v2) {
+    out = Math.trunc(out);
+    if (out === 0) return 5;
+    __store(out, "u64", 0);
+    if (dataLen > 16 * 1024 * 1024) return 4;
+  }
+  if (dataLen > 0 && Math.trunc(dataPtr) === 0)
+    return v2 ? 5 : 2;
+  const entry = __hsrv_ws.get(Math.trunc(h));
+  if (!entry) return v2 ? 5 : 2;
+  if (entry.closed) return 2;
+  if (dataLen < 0) return v2 ? 6 : 2;
+  const payload = dataLen === 0
+    ? new Uint8Array(0) : __http_bytes(dataPtr, dataLen);
+  if (!__hsrv_ws_send_frame(entry, Math.trunc(opcode) & 0x0F,
+                            payload))
+    return v2 ? 6 : 2;
+  if (v2) __store(out, "u64", dataLen);
+  return 0;
+}
+function __hsrv_ws_poll_v2(h, interests, timeoutMs, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 5;
+  __store(out, "u32", 0);
+  const entry = __hsrv_ws.get(Math.trunc(h));
+  if (!entry) return 5;
+  if (entry.closed) {
+    __store(out, "u32", 4);
+    return 2;
+  }
+  interests = Math.trunc(interests);
+  timeoutMs = Math.trunc(timeoutMs);
+  if (interests === 0 || (interests & ~3) !== 0) return 5;
+  if ((interests & 1) !== 0 && entry.buf.length > 0) {
+    let events = 1;
+    if ((interests & 2) !== 0) {
+      const resp = __net_cmd("poll " + entry.id + " 2 0");
+      if (resp && resp.startsWith("ok ")
+          && (parseInt(resp.split(" ")[1], 10) & 2) !== 0)
+        events |= 2;
+    }
+    __store(out, "u32", events);
+    return 0;
+  }
+  if (timeoutMs < 0) return 6;
+  const resp = __net_cmd("poll " + entry.id + " " + interests
+    + " " + timeoutMs);
+  if (!resp || !resp.startsWith("ok ")) return 6;
+  const events = parseInt(resp.split(" ")[1], 10) || 0;
+  __store(out, "u32", events);
+  if (events === 0) return timeoutMs === 0 ? 1 : 3;
+  return 0;
+}
+function __hsrv_ws_close_v2(h, code, reasonPtr, reasonLen) {
+  code = Math.trunc(code);
+  reasonLen = Math.trunc(reasonLen);
+  if (reasonLen > 123) return 4;
+  if (reasonLen > 0 && Math.trunc(reasonPtr) === 0) return 5;
+  const entry = __hsrv_ws.get(Math.trunc(h));
+  if (!entry) return 5;
+  if (entry.closed) return 2;
+  const codeOk = (code >= 1000 && code <= 1014 && code !== 1004
+                  && code !== 1005 && code !== 1006)
+    || (code >= 3000 && code <= 4999);
+  if (!codeOk) return 5;
+  const reason = reasonLen <= 0
+    ? new Uint8Array(0) : __http_bytes(reasonPtr, reasonLen);
+  const payload = new Uint8Array(2 + reason.length);
+  payload[0] = (code >> 8) & 255;
+  payload[1] = code & 255;
+  payload.set(reason, 2);
+  if (!__hsrv_ws_send_frame(entry, 8, payload)) return 6;
+  entry.closed = true;
+  return 0;
+}
+function __hsrv_ws_free(h, v2) {
+  h = Math.trunc(h);
+  const entry = __hsrv_ws.get(h);
+  if (!entry) return v2 ? 5 : 2;
+  __hsrv_ws.delete(h);
   __net_cmd("close " + entry.id);
   return 0;
 }
@@ -20431,6 +21337,207 @@ let call_js ctx dst func args =
        | "sa_http_websocket_free_v2" ->
            assign
              (Printf.sprintf "__http_ws_free(%s, true)" (arg 0))
+       | "sa_http_server_new" ->
+           assign (Printf.sprintf "__hsrv_new(%s, false)" (arg 0))
+       | "sa_http_server_new_v2" ->
+           assign (Printf.sprintf "__hsrv_new(%s, true)" (arg 0))
+       | "sa_http_server_start" ->
+           assign
+             (Printf.sprintf "__hsrv_start(%s, %s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_http_server_start_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_start(%s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_http_server_accept" ->
+           assign
+             (Printf.sprintf "__hsrv_accept(%s, 0, %s, 0)"
+                (arg 0) (arg 1))
+       | "sa_http_server_accept_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_accept(%s, %s, %s, 1)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_try_ready_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_accept(%s, %s, %s, 2)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_req_get_method" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_req_slice(%s, %s, %s, function (r) { \
+                 return __http_latin1_bytes(r.method); })"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_req_get_path" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_req_slice(%s, %s, %s, function (r) { \
+                 return __http_latin1_bytes(r.path); })"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_req_get_target_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_req_target(%s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_req_get_query_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_req_target(%s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_req_get_header" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_req_header(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_server_req_get_body" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_req_slice(%s, %s, %s, function (r) { \
+                 return r.body; })"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_req_free" ->
+           assign (Printf.sprintf "__hsrv_req_free(%s, false)" (arg 0))
+       | "sa_http_server_req_free_v2" ->
+           assign (Printf.sprintf "__hsrv_req_free(%s, true)" (arg 0))
+       | "sa_http_server_resp_new" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_resp_new(%s, %s, %s, false, false)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_resp_new_v2" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_resp_new(%s, %s, %s, false, true)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_resp_stream_new" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_resp_new(%s, %s, %s, true, false)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_resp_stream_new_v2" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_resp_new(%s, %s, %s, true, true)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_resp_add_header_v2"
+       | "sa_http_server_resp_stream_add_header_v2" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_resp_add_header(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_server_resp_send_head_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_resp_send_head(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_http_server_resp_set_content_type" ->
+           assign
+             (Printf.sprintf "__hsrv_resp_set_ct(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_resp_stream_write" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_resp_stream_write(%s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_resp_stream_write_v2" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_resp_stream_write(%s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_resp_stream_flush" ->
+           assign
+             (Printf.sprintf "__hsrv_resp_stream_flush(%s, false)"
+                (arg 0))
+       | "sa_http_server_resp_stream_flush_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_resp_stream_flush(%s, true)"
+                (arg 0))
+       | "sa_http_server_resp_stream_end" ->
+           assign
+             (Printf.sprintf "__hsrv_resp_stream_end(%s, false)"
+                (arg 0))
+       | "sa_http_server_resp_stream_end_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_resp_stream_end(%s, true)"
+                (arg 0))
+       | "sa_http_server_resp_send" ->
+           assign
+             (Printf.sprintf "__hsrv_resp_send(%s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_resp_send_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_resp_send(%s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_http_server_resp_free"
+       | "sa_http_server_resp_stream_free" ->
+           assign (Printf.sprintf "__hsrv_resp_free(%s, false)" (arg 0))
+       | "sa_http_server_resp_free_v2"
+       | "sa_http_server_resp_stream_free_v2" ->
+           assign (Printf.sprintf "__hsrv_resp_free(%s, true)" (arg 0))
+       | "sa_http_server_hist_v2" -> assign "0"
+       | "sa_http_server_hist_reset_v2" ->
+           assign (Printf.sprintf "__hsrv_hist_reset(%s)" (arg 0))
+       | "sa_http_server_free" ->
+           assign (Printf.sprintf "__hsrv_free(%s, false)" (arg 0))
+       | "sa_http_server_free_v2" ->
+           assign (Printf.sprintf "__hsrv_free(%s, true)" (arg 0))
+       | "sa_http_server_set_max_body_bytes" ->
+           assign
+             (Printf.sprintf "__hsrv_set_max_body(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_http_server_stop_serving" ->
+           assign (Printf.sprintf "__hsrv_stop_serving(%s)" (arg 0))
+       | "sa_http_server_serve_threaded" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_serve_threaded(%s, %s, %s, %s)"
+                (arg 0) (arg 2) (arg 3) (arg 4))
+       | "sa_http_server_req_peer_addr_v2" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_req_peer_addr(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_server_resp_send_file_v2" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_resp_send_file(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 5))
+       | "sa_http_server_websocket_upgrade" ->
+           assign
+             (Printf.sprintf "__hsrv_ws_upgrade(%s, %s, false)"
+                (arg 0) (arg 1))
+       | "sa_http_server_websocket_upgrade_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_ws_upgrade(%s, %s, true)"
+                (arg 0) (arg 1))
+       | "sa_http_server_websocket_read" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_ws_read(%s, %s, %s, %s, %s, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_server_websocket_read_v2" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_ws_read(%s, %s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_server_websocket_write" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_ws_write(%s, %s, %s, %s, 0, false)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_http_server_websocket_write_v2" ->
+           assign
+             (Printf.sprintf
+                "__hsrv_ws_write(%s, %s, %s, %s, %s, true)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_http_server_websocket_poll_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_ws_poll_v2(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_http_server_websocket_close_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_ws_close_v2(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_http_server_websocket_free" ->
+           assign (Printf.sprintf "__hsrv_ws_free(%s, false)" (arg 0))
+       | "sa_http_server_websocket_free_v2" ->
+           assign (Printf.sprintf "__hsrv_ws_free(%s, true)" (arg 0))
        | other ->
            Printf.sprintf
              "throw new Error(%s);"
@@ -20481,7 +21588,7 @@ let call_js ctx dst func args =
                     sa_http_client_async_*/sa_http_client_sse_*/\
                     sa_http_client_websocket_*/\
                     sa_http_client_req_websocket_*/\
-                    sa_http_websocket_*/\
+                    sa_http_websocket_*/sa_http_server_*/\
                     sa_http_client_free/sa_http_client_req_free, \
                     sa_std_last_error, sa_mem_*, \
                     malloc/memcpy family, sa_num_*_checked)")))
