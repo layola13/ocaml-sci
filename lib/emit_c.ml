@@ -2875,8 +2875,8 @@ let emit_c (m : module_) : string =
      parameters and returns are uint64_t slots even when the SA\n\
      declaration is narrow (i8/i32/...), ptr/float keep their C\n\
      form; a natural narrow C definition leaves the high 32\n\
-     bits undefined.  Builtin externs are static and cannot be\n\
-     overridden. */";
+     bits undefined.  Builtin externs are static and\n\
+     cannot be overridden. */";
   let declared_core =
     List.filter
       (fun s ->
