@@ -852,6 +852,19 @@
      no result or no error 3, copy-out cap 9, none
      touching [sa_std_last_error]; IPv4-only dial in the
      net supervisor, without python3 connects failing 7),
+     the net misc surface (the remaining [sa_std_net_*]
+     18 names: interface_addresses_json fmt-buffer
+     getifaddrs snapshot, sha256_hex/ja3_hash/ja4_hash12
+     copy-out hashes, socket_setsockopt/getsockopt and
+     the _int forms as (handle, level, opt) bookkeeping
+     for any handle value, the error_code_from_* maps,
+     error_platform 1, error_code_name, poll_wait over
+     supervisor sockets and node fds, raw_socket into
+     the udp table from the shared 1000000 counter,
+     addr_reverse_lookup (the one member touching
+     [sa_std_last_error]) and hostname; python3 helpers
+     for the snapshot and reverse lookup, without
+     python3 those and raw_socket creation report 6),
      the ssh surface ([sa_std_ssh_*] 26 names:
      supported/buffer trio, client connect/fingerprint/
      password+keyfile auth/exec/sftp read-write-stat/
@@ -15127,6 +15140,17 @@ const __NET_HELPER = [
   "                except Exception:",
   "                    pass",
   "            send('ok')",
+  "        elif cmd=='pollwait':",
+  "            tms=int(parts[1])",
+  "            items=[tuple(int(x) for x in it.split(':')) for it in parts[2].split(',')]",
+  "            rlist,wlist,_x=select.select([socks[i] for i,v in items if v&1],[socks[i] for i,v in items if v&2],[],None if tms<0 else tms/1000.0)",
+  "            rset=set(id(s) for s in rlist); wset=set(id(s) for s in wlist)",
+  "            send('ok '+','.join(str((1 if id(socks[i]) in rset else 0)|(2 if id(socks[i]) in wset else 0)) for i,v in items))",
+  "        elif cmd=='rawsock':",
+  "            fam=socket.AF_INET6 if parts[1]=='10' else socket.AF_INET",
+  "            typ=socket.SOCK_RAW if parts[2]=='3' else socket.SOCK_DGRAM",
+  "            s=socket.socket(fam,typ,int(parts[3]))",
+  "            send('ok %d'%alloc(s))",
   "        elif cmd=='poll':",
   "            interests=int(parts[2])",
   "            rlist,wlist,_x=select.select([socks[int(parts[1])]] if interests&1 else [],[socks[int(parts[1])]] if interests&2 else [],[],int(parts[3])/1000.0)",
@@ -23279,6 +23303,436 @@ function __pg_rows_affected(h, out) {
 }
 
 
+/* Net misc surface (the remaining sa_std_net_* 18 names:
+   interface_addresses_json, sha256_hex, ja3_hash,
+   ja4_hash12, socket_setsockopt/getsockopt and the _int
+   forms, error_code_from_status/posix_errno/wsa_error/
+   native_error, error_platform, error_code_name,
+   poll_wait, raw_socket, addr_reverse_lookup, hostname),
+   mirroring the interpreter.  The sockopt forms are pure
+   bookkeeping keyed by (handle, level, opt) for any handle
+   value, unknown included: the bytes set also records the
+   "level:opt" stream-opt key as 0, the int set stores four
+   little-endian bytes without touching that key, gets of
+   unset keys read empty/0, get stores the full stored
+   length while copying at most cap bytes, get_int reads
+   the first four bytes or 0 when shorter.  The hash forms
+   zero the out length first, report 9 below the hex
+   length, 6 for a null input with positive length, and a
+   null output buffer still stores the length and succeeds
+   (the interpreter's mem_copy_in drops it); negative input
+   lengths hash the empty input.  error_code_name stores
+   the name length when the out slot is non-null, cap 0
+   succeeds even with a null buffer, a null buffer with
+   positive cap is 1, a short cap copies the prefix and
+   reports 9.  hostname zeroes the out length first and a
+   short cap reports 9 with the length left 0.
+   interface_addresses_json reports 1 for a null out slot,
+   otherwise zeroes it and stores an fmt buffer handle
+   (shared __fmt_next counter) holding the getifaddrs JSON
+   snapshot, 6 when the snapshot fails; the snapshot runs
+   in a python3 ctypes helper replicating the
+   interpreter's C helper byte for byte (without python3
+   it reports 6 where the interpreter would succeed).
+   addr_reverse_lookup is the one family member touching
+   sa_std_last_error (finish_std): null out length 1,
+   unknown address handle 2, resolution failure 6, the
+   name length stored before the cap check (short cap 9,
+   buffer untouched), success copies the name; resolution
+   is gethostbyaddr in a python3 helper (without python3
+   it reports 6).  poll_wait zeroes the out count first
+   (null out count 1), count outside 0..4096 is 1, count 0
+   just sleeps the timeout, null handle/interest/mask
+   arrays with a positive count are 1, an unknown handle
+   is 2 with masks untouched, interest bit 1 reads and
+   bit 2 writes (other bits ignored), masks and the ready
+   count store on success, a select error is 6; supervisor
+   sockets poll in the net supervisor, node fds through
+   the epoll select helper, mixed sets in 50ms slices.
+   raw_socket zeroes the out slot before validation
+   (domain 2/10, type 3 raw or 2 dgram, protocol 0..255,
+   else 1), allocates from the shared 1000000 counter
+   into the udp table, and maps creation errno through
+   fs_err_code (EPERM 4 in a sandbox); without python3
+   creation reports 6.  None of the rest touches
+   sa_std_last_error. */
+const __net_sockopt_bytes = new Map();
+function __net_sockopt_key(h, level, opt) {
+  return Math.trunc(h) + "|" + Math.trunc(level) + "|" + Math.trunc(opt);
+}
+function __net_setsockopt(h, level, opt, ptr, vlen) {
+  vlen = Math.trunc(vlen);
+  let data;
+  try {
+    if (vlen > 0 && Math.trunc(ptr) === 0) return 6;
+    data = __bytes(ptr, vlen);
+  } catch (e) { return 6; }
+  __net_sockopt_bytes.set(__net_sockopt_key(h, level, opt), data);
+  let m = __net_opts.get(Math.trunc(h));
+  if (!m) { m = new Map(); __net_opts.set(Math.trunc(h), m); }
+  m.set(Math.trunc(level) + ":" + Math.trunc(opt), 0);
+  return 0;
+}
+function __net_getsockopt(h, level, opt, buf, cap, outLen) {
+  const data = __net_sockopt_bytes.get(__net_sockopt_key(h, level, opt))
+    || new Uint8Array(0);
+  const n = Math.min(Math.trunc(cap), data.length);
+  if (n > 0 && Math.trunc(buf) !== 0) __mem.set(data.subarray(0, n), Math.trunc(buf));
+  outLen = Math.trunc(outLen);
+  if (outLen === 0) throw new Error("sa-js: store to non-pointer");
+  __store(outLen, "u64", data.length);
+  return 0;
+}
+function __net_setsockopt_int(h, level, opt, v) {
+  const x = Math.trunc(v);
+  __net_sockopt_bytes.set(__net_sockopt_key(h, level, opt),
+    new Uint8Array([x & 0xFF, (x >> 8) & 0xFF,
+                    (x >> 16) & 0xFF, (x >> 24) & 0xFF]));
+  return 0;
+}
+function __net_getsockopt_int(h, level, opt, out) {
+  const d = __net_sockopt_bytes.get(__net_sockopt_key(h, level, opt));
+  const v = d && d.length >= 4
+    ? (d[0] | (d[1] << 8) | (d[2] << 16) | (d[3] << 24)) : 0;
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "i32", v);
+  return 0;
+}
+function __net_hash_hex(algo, need, ptr, len, buf, cap, outLen) {
+  outLen = Math.trunc(outLen);
+  if (outLen === 0) throw new Error("sa-js: store to non-pointer");
+  __store(outLen, "u64", 0);
+  if (Math.trunc(cap) < need) return 9;
+  const crypto = __node_crypto();
+  if (!crypto) throw new Error("sa-js: net hash needs node crypto");
+  try {
+    len = Math.trunc(len);
+    if (len > 0 && Math.trunc(ptr) === 0) return 6;
+    const hex = crypto.createHash(algo)
+      .update(__bytes(ptr, len)).digest("hex").slice(0, need);
+    if (Math.trunc(buf) !== 0) __mem.set(__encoder.encode(hex), Math.trunc(buf));
+    __store(outLen, "u64", need);
+    return 0;
+  } catch (e) { return 6; }
+}
+function __net_error_from_status(c) {
+  switch (Math.trunc(c)) {
+    case 0: return 0; case 1: return 10; case 2: return 11;
+    case 3: return 12; case 4: return 8; case 5: return 13;
+    case 6: return 14; case 7: return 15; case 8: return 9;
+    case 9: return 14; default: return 1;
+  }
+}
+function __net_error_from_posix(c) {
+  switch (Math.trunc(c)) {
+    case 0: return 0;
+    case 1: case 13: return 8;
+    case 2: case 20: return 12;
+    case 4: return 24;
+    case 9: return 11;
+    case 11: return 6;
+    case 12: return 13;
+    case 14: case 22: return 10;
+    case 17: return 23;
+    case 32: return 22;
+    case 98: return 16;
+    case 99: return 17;
+    case 100: return 27;
+    case 101: return 15;
+    case 103: return 19;
+    case 104: return 18;
+    case 107: return 20;
+    case 110: return 4;
+    case 111: return 3;
+    case 113: return 21;
+    case -2: case -4: case -5: return 2;
+    case -3: return 4;
+    case -6: case -7: return 9;
+    case -8: return 10;
+    case -10: return 13;
+    case -11: return 14;
+    default: return 1;
+  }
+}
+function __net_error_from_wsa(c) {
+  switch (Math.trunc(c)) {
+    case 0: return 0;
+    case 10004: return 24;
+    case 10013: return 8;
+    case 10022: return 10;
+    case 10024: case 10055: return 13;
+    case 10035: case 10036: case 10037: return 6;
+    case 10038: return 11;
+    case 10040: return 26;
+    case 10041: case 10042: case 10043: case 10044:
+    case 10045: case 10046: case 10047: return 9;
+    case 10048: return 16;
+    case 10049: return 17;
+    case 10050: case 10052: return 27;
+    case 10051: return 15;
+    case 10053: return 19;
+    case 10054: return 18;
+    case 10057: case 10058: return 20;
+    case 10060: return 4;
+    case 10061: return 3;
+    case 10064: case 10065: return 21;
+    case 11001: case 11003: case 11004: return 2;
+    case 11002: return 4;
+    default: return 1;
+  }
+}
+const __NET_ERROR_NAMES = ["ok", "unknown", "dns", "connection_refused",
+  "timed_out", "connection_closed", "would_block", "invalid_address",
+  "permission_denied", "unsupported", "invalid_input", "invalid_handle",
+  "not_found", "out_of_memory", "io", "network_unreachable",
+  "addr_in_use", "addr_not_available", "connection_reset",
+  "connection_aborted", "not_connected", "host_unreachable",
+  "broken_pipe", "already_exists", "interrupted", "unexpected_eof",
+  "invalid_data", "network_down", "write_zero"];
+function __net_error_code_name(code, buf, cap, outLen) {
+  code = Math.trunc(code);
+  cap = Math.trunc(cap);
+  const name = code >= 0 && code < __NET_ERROR_NAMES.length
+    ? __NET_ERROR_NAMES[code] : "unknown";
+  if (Math.trunc(outLen) !== 0) __store(Math.trunc(outLen), "u64", name.length);
+  if (cap === 0) return 0;
+  if (Math.trunc(buf) === 0) return 1;
+  if (cap < 0) throw new Error("sa-js: negative cap");
+  const cl = Math.min(cap, name.length);
+  __mem.set(__encoder.encode(name.slice(0, cl)), Math.trunc(buf));
+  return cl !== name.length ? 9 : 0;
+}
+function __net_hostname(buf, cap, outLen) {
+  outLen = Math.trunc(outLen);
+  if (outLen === 0) throw new Error("sa-js: store to non-pointer");
+  __store(outLen, "u64", 0);
+  let name = "";
+  try {
+    let os = null;
+    if (typeof process !== "undefined" && process.getBuiltinModule)
+      os = process.getBuiltinModule("node:os");
+    else if (typeof require !== "undefined") os = require("node:os");
+    if (os) name = os.hostname();
+  } catch (e) { name = ""; }
+  const enc = __encoder.encode(name);
+  if (enc.length > Math.trunc(cap)) return 9;
+  if (Math.trunc(buf) !== 0) __mem.set(enc, Math.trunc(buf));
+  __store(outLen, "u64", enc.length);
+  return 0;
+}
+function __net_ifaddrs_json(out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  const cp = __node_cp();
+  if (!cp || !cp.spawnSync) return 6;
+  const script = [
+    "import ctypes,ctypes.util,json,socket,sys",
+    "libc=ctypes.CDLL(ctypes.util.find_library('c') or 'libc.so.6',use_errno=True)",
+    "class Ifaddrs(ctypes.Structure):",
+    "    pass",
+    "Ifaddrs._fields_=[('next',ctypes.POINTER(Ifaddrs)),('name',ctypes.c_char_p),('flags',ctypes.c_uint),('addr',ctypes.c_void_p),('netmask',ctypes.c_void_p),('broadaddr',ctypes.c_void_p),('data',ctypes.c_void_p)]",
+    "head=ctypes.POINTER(Ifaddrs)()",
+    "if libc.getifaddrs(ctypes.byref(head))!=0:",
+    "    sys.exit(1)",
+    "def text(fam,ptr):",
+    "    if not ptr:",
+    "        return ''",
+    "    raw=ctypes.string_at(ptr,28)",
+    "    if fam==2:",
+    "        return socket.inet_ntop(socket.AF_INET,raw[4:8])",
+    "    return socket.inet_ntop(socket.AF_INET6,raw[8:24])",
+    "out=[];used=1;first=True",
+    "cur=head",
+    "while cur:",
+    "    ifa=cur.contents",
+    "    cur=ifa.next",
+    "    if not ifa.addr:",
+    "        continue",
+    "    fam=ctypes.c_ushort.from_address(ifa.addr).value",
+    "    if fam not in (2,10):",
+    "        continue",
+    "    addr=text(fam,ifa.addr)",
+    "    mask=text(fam,ifa.netmask)",
+    "    bcast=''",
+    "    scope=0",
+    "    prefix=0",
+    "    if ifa.netmask:",
+    "        raw=ctypes.string_at(ifa.netmask,28)",
+    "        mb=raw[4:8] if fam==2 else raw[8:24]",
+    "        prefix=sum(bin(b).count('1') for b in mb)",
+    "    if fam==2:",
+    "        if (ifa.flags&2) and ifa.broadaddr:",
+    "            bcast=text(fam,ifa.broadaddr)",
+    "    else:",
+    "        scope=int.from_bytes(ctypes.string_at(ifa.addr,28)[24:28],sys.byteorder)",
+    "    item={'name':ifa.name.decode(),'family':fam,'address':addr,'netmask':mask,'prefix_len':prefix,'broadcast':bcast if bcast else None,'scope_id':scope}",
+    "    piece=json.dumps(item,separators=(',',':'))",
+    "    if used+512>=16384:",
+    "        break",
+    "    used+=len(piece)+(0 if first else 1)",
+    "    first=False",
+    "    out.append(piece)",
+    "libc.freeifaddrs(head)",
+    "sys.stdout.write('['+','.join(out)+']')",
+  ].join("\n");
+  let res;
+  try {
+    res = cp.spawnSync("python3", ["-c", script],
+                       { encoding: "utf8", timeout: 60000 });
+  } catch (e) { return 6; }
+  if (res.error || res.status !== 0 || typeof res.stdout !== "string"
+      || res.stdout === "")
+    return 6;
+  __store(out, "u64", __fmt_new(__encoder.encode(res.stdout)));
+  return 0;
+}
+function __net_addr_reverse_lookup(h, buf, cap, outLen) {
+  if (Math.trunc(outLen) === 0) return __finish(1);
+  const na = __net_addrs.get(Math.trunc(h));
+  if (!na) return __finish(2);
+  /* the interpreter's Unix.gethostbyaddr rejects inet6
+     addresses, so a v6 addr always fails 6 there */
+  if (na.v6) return __finish(6);
+  const iptext = na.ip[0] + "." + na.ip[1] + "." + na.ip[2] + "." + na.ip[3];
+  const cp = __node_cp();
+  if (!cp || !cp.spawnSync) return __finish(6);
+  const script = "import socket,sys\n"
+    + "try:\n sys.stdout.write(socket.gethostbyaddr(sys.argv[1])[0])\n"
+    + "except Exception:\n pass\n";
+  let res;
+  try {
+    res = cp.spawnSync("python3", ["-c", script, iptext],
+                       { encoding: "utf8", timeout: 60000 });
+  } catch (e) { return __finish(6); }
+  if (res.error || res.status !== 0 || typeof res.stdout !== "string"
+      || res.stdout === "")
+    return __finish(6);
+  const enc = __encoder.encode(res.stdout);
+  __store(Math.trunc(outLen), "u64", enc.length);
+  if (enc.length > Math.trunc(cap)) return __finish(9);
+  if (Math.trunc(buf) !== 0) __mem.set(enc, Math.trunc(buf));
+  return __finish(0);
+}
+function __net_poll_resolve(h) {
+  h = Math.trunc(h);
+  const e = __fs_files.get(h);
+  if (e) {
+    if (e.netId !== undefined) return { id: e.netId };
+    return { fd: e.fd };
+  }
+  for (const table of [__net_streams, __net_listeners, __net_udps]) {
+    if (table.has(h)) {
+      const entry = table.get(h);
+      return typeof entry === "number" ? { id: entry } : { fd: entry.raw };
+    }
+  }
+  return null;
+}
+function __net_poll_wait(handles, interests, count, timeoutMs, masks, outCount) {
+  count = Math.trunc(count);
+  timeoutMs = Math.trunc(timeoutMs);
+  if (Math.trunc(outCount) === 0) return 1;
+  __store(Math.trunc(outCount), "u64", 0);
+  if (count < 0 || count > 4096) return 1;
+  if (count === 0) {
+    __select_fallback([], [], timeoutMs);
+    return 0;
+  }
+  if (Math.trunc(handles) === 0 || Math.trunc(interests) === 0
+      || Math.trunc(masks) === 0)
+    return 1;
+  const entries = [];
+  for (let i = 0; i < count; i++) {
+    const hv = __load(Math.trunc(handles) + i * 8, "u64");
+    const iv = __load(Math.trunc(interests) + i * 4, "u32");
+    const r = __net_poll_resolve(hv);
+    if (!r) return 2;
+    r.interest = iv;
+    entries.push(r);
+  }
+  const fs = __node_fs();
+  for (const r of entries) {
+    if (r.fd !== undefined && fs) {
+      try { fs.fstatSync(r.fd); }
+      catch (e) { if (e && e.code === "EBADF") return 6; }
+    }
+  }
+  const supIdx = [];
+  const fdIdx = [];
+  entries.forEach(function (r, i) {
+    (r.id !== undefined ? supIdx : fdIdx).push(i);
+  });
+  const result = new Array(count).fill(0);
+  const deadline = timeoutMs < 0 ? Infinity : Date.now() + timeoutMs;
+  for (;;) {
+    const remain = deadline === Infinity ? Infinity
+      : Math.max(0, deadline - Date.now());
+    const slice = supIdx.length && fdIdx.length
+      ? Math.min(remain, 50) : remain;
+    let any = false;
+    if (supIdx.length) {
+      const spec = supIdx.map(function (i) {
+        return entries[i].id + ":" + entries[i].interest;
+      }).join(",");
+      const t = slice === Infinity ? -1 : Math.ceil(slice);
+      const resp = __net_cmd("pollwait " + t + " " + spec);
+      if (!resp || !resp.startsWith("ok ")) return 6;
+      const ms = resp.slice(3).split(",").map(function (x) {
+        return parseInt(x, 10) || 0;
+      });
+      supIdx.forEach(function (idx, j) {
+        result[idx] = ms[j] || 0;
+        if (result[idx] !== 0) any = true;
+      });
+    }
+    if (fdIdx.length) {
+      const rd = fdIdx.filter(function (i) {
+        return (entries[i].interest & 1) !== 0;
+      }).map(function (i) { return entries[i].fd; });
+      const wr = fdIdx.filter(function (i) {
+        return (entries[i].interest & 2) !== 0;
+      }).map(function (i) { return entries[i].fd; });
+      const t = supIdx.length ? 0
+        : (slice === Infinity ? -1 : Math.ceil(slice));
+      const sel = __select_ready(rd, wr, t);
+      fdIdx.forEach(function (idx) {
+        const r = entries[idx];
+        result[idx] = ((r.interest & 1) !== 0 && sel.r.has(r.fd) ? 1 : 0)
+          | ((r.interest & 2) !== 0 && sel.w.has(r.fd) ? 2 : 0);
+        if (result[idx] !== 0) any = true;
+      });
+    }
+    if (any || Date.now() >= deadline) break;
+    if (!supIdx.length && !fdIdx.length) break;
+  }
+  let ready = 0;
+  result.forEach(function (m, i) {
+    if (m !== 0) ready++;
+    __store(Math.trunc(masks) + i * 4, "u32", m);
+  });
+  __store(Math.trunc(outCount), "u64", ready);
+  return 0;
+}
+function __net_raw_socket(dom, typ, proto, out) {
+  out = Math.trunc(out);
+  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  __store(out, "u64", 0);
+  dom = Math.trunc(dom);
+  typ = Math.trunc(typ);
+  proto = Math.trunc(proto);
+  if (!(dom === 2 || dom === 10)) return 1;
+  if (!(typ === 3 || typ === 2)) return 1;
+  if (proto < 0 || proto > 255) return 1;
+  const resp = __net_cmd("rawsock " + dom + " " + typ + " " + proto);
+  if (!resp || !resp.startsWith("ok ")) return __net_err_resp(resp);
+  const h = __fs_next++;
+  __net_udps.set(h, parseInt(resp.split(" ")[1], 10));
+  __store(out, "u64", h);
+  return 0;
+}
+
 /* Ssh surface (sa_std_ssh_* 26 names: supported,
    buffer_data/len/free, client_connect,
    hostkey_fingerprint, auth_password, auth_keyfile,
@@ -29648,6 +30102,42 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__pg_cell_typed(%s, %s, %s, 2, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
        | "sa_pg_rows_affected" ->
            assign (Printf.sprintf "__pg_rows_affected(%s, %s)" (arg 0) (arg 1))
+       | "sa_std_net_interface_addresses_json" ->
+           assign (Printf.sprintf "__net_ifaddrs_json(%s)" (arg 0))
+       | "sa_std_net_sha256_hex" ->
+           assign (Printf.sprintf "__net_hash_hex(\"sha256\", 64, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_net_ja3_hash" ->
+           assign (Printf.sprintf "__net_hash_hex(\"md5\", 32, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_net_ja4_hash12" ->
+           assign (Printf.sprintf "__net_hash_hex(\"sha256\", 12, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_net_socket_setsockopt" ->
+           assign (Printf.sprintf "__net_setsockopt(%s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_net_socket_getsockopt" ->
+           assign (Printf.sprintf "__net_getsockopt(%s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_std_net_socket_setsockopt_int" ->
+           assign (Printf.sprintf "__net_setsockopt_int(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_socket_getsockopt_int" ->
+           assign (Printf.sprintf "__net_getsockopt_int(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_error_code_from_status" ->
+           assign (Printf.sprintf "__net_error_from_status(%s)" (arg 0))
+       | "sa_std_net_error_code_from_posix_errno" ->
+           assign (Printf.sprintf "__net_error_from_posix(%s)" (arg 0))
+       | "sa_std_net_error_code_from_wsa_error" ->
+           assign (Printf.sprintf "__net_error_from_wsa(%s)" (arg 0))
+       | "sa_std_net_error_code_from_native_error" ->
+           assign (Printf.sprintf "__net_error_from_posix(%s)" (arg 0))
+       | "sa_std_net_error_platform" ->
+           assign "1"
+       | "sa_std_net_error_code_name" ->
+           assign (Printf.sprintf "__net_error_code_name(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_poll_wait" ->
+           assign (Printf.sprintf "__net_poll_wait(%s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_std_net_raw_socket" ->
+           assign (Printf.sprintf "__net_raw_socket(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_addr_reverse_lookup" ->
+           assign (Printf.sprintf "__net_addr_reverse_lookup(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_net_hostname" ->
+           assign (Printf.sprintf "__net_hostname(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
        | "sa_std_ssh_supported" ->
            assign (Printf.sprintf "__ssh_supported(%s)" (arg 0))
        | "sa_std_ssh_buffer_data" ->
