@@ -420,7 +420,38 @@
      supervisor mid-wait also reports 3 instead of
      the interpreter's select-error retry loop;
      none of the family touches
-     [sa_std_last_error]), the
+     [sa_std_last_error]), the ws frame helpers
+     ([sa_std_ws_accept_key]/[sa_std_ws_frame_parse]/
+     [sa_std_ws_frame_build]/
+     [sa_std_ws_frame_build_unmasked]/
+     [sa_std_ws_unmask]: accept-key cap 9 with the
+     out_len slot pre-cleared and a null out buffer
+     still reporting 28, frame_parse 9 on every
+     truncation including a 64-bit length over
+     100000000 or with the sign bit set, stores in
+     fin/opcode/masked/offset/len/frame_len order
+     with a null mask out skipped, unmask reading
+     the mask even at length 0, frame_build opcode
+     masked to 4 bits, a null mask pointer building
+     unmasked, total over cap 9 with out_len
+     pre-cleared; null out_len slots crash the
+     interpreter and report 1 here), url parse
+     ([sa_std_url_parse]: scheme/host/path copy-out
+     with per-slot length pre-clearing, truncation
+     9 leaving later slots and the port untouched,
+     null outs reporting lengths, negative caps
+     never truncating, userinfo and bracketed
+     hosts with junk after the bracket ignored,
+     the sci port grammar with leading plus and
+     underscores), the bare read ([sa_std_read]:
+     out_read pre-cleared, unknown handle 2,
+     fs error codes, a null buffer consuming the
+     bytes), and the singles ([sa_host_is_bun]
+     0 under node, [sa_if_nametoindex] and
+     [sa_ifaddrs_json] and [sa_monotonic_ns] --
+     C-stub names the interpreter rejects as
+     unknown externs, given the stub signatures
+     here), the
      process core surface ([sa_std_process_spawn]/
      [sa_std_process_run]/[sa_std_process_spawn_cwd]/
      [sa_std_process_run_cwd]/[sa_std_process_child_id]/
@@ -13122,6 +13153,282 @@ function __netx_shutdown() {
   __netx.listened = false;
   __netx.init = false;
   return 0;
+}
+/* ws frame helpers (sa_std_ws_accept_key/frame_parse/
+   frame_build/frame_build_unmasked/unmask), url parse
+   (sa_std_url_parse), the bare read (sa_std_read) and
+   the singles (sa_host_is_bun, sa_if_nametoindex,
+   sa_ifaddrs_json, sa_monotonic_ns), mirroring the
+   interpreter.  Null out_len slots crash the
+   interpreter (mem_store to a non-pointer); here they
+   report 1.  The three C-stub names (if_nametoindex,
+   ifaddrs_json, monotonic_ns) are not interpreter
+   externs at all -- an SA declaration crashes it as
+   unknown -- so their signatures here follow the C
+   stubs in lib/pty_stubs.c: if_nametoindex takes
+   (name ptr, name len) and reports the index or 0
+   (python3 ctypes, 0 without python3), ifaddrs_json
+   takes an out slot and stores a fmt buffer handle
+   like sa_std_net_interface_addresses_json, and
+   monotonic_ns reports CLOCK_MONOTONIC nanoseconds
+   (exact only to 2^53).  sa_host_is_bun reports 1
+   only under a Bun host, 0 under node like the
+   interpreter.  None of the family touches
+   sa_std_last_error. */
+function __ws_bytes(ptr, len) {
+  len = Math.trunc(len);
+  if (len < 0) throw new Error("sa-js: negative length");
+  if (len === 0) return new Uint8Array(0);
+  if (Math.trunc(ptr) === 0) throw new Error("sa-js: null data pointer");
+  return __bytes(ptr, len);
+}
+function __ws_store(ptr, ty, v) {
+  if (Math.trunc(ptr) === 0) throw new Error("sa-js: null out pointer");
+  __store(Math.trunc(ptr), ty, v);
+}
+function __ws_accept_key(kp, klen, out, cap, outLen) {
+  if (Math.trunc(outLen) === 0) return 1;
+  __store(Math.trunc(outLen), "u64", 0);
+  if (Math.trunc(cap) < 28) return 9;
+  try {
+    const key = __ws_bytes(kp, Math.max(Math.trunc(klen), 0));
+    const crypto = __node_crypto();
+    if (!crypto) return 1;
+    const guid = __encoder.encode("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    const both = new Uint8Array(key.length + guid.length);
+    both.set(key, 0);
+    both.set(guid, key.length);
+    const digest = crypto.createHash("sha1").update(both).digest();
+    const accept = __encoder.encode(__b64_encode(new Uint8Array(digest)));
+    if (Math.trunc(out) !== 0) __mem.set(accept, Math.trunc(out));
+    __store(Math.trunc(outLen), "u64", accept.length);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ws_frame_parse(dp, dlen, finP, opP, maskedP, offP, lenP,
+                          frameLenP, maskP) {
+  try {
+    const data = __ws_bytes(dp, dlen);
+    const n = data.length;
+    if (n < 2) return 9;
+    const b0 = data[0], b1 = data[1];
+    const fin = (b0 & 0x80) !== 0;
+    const opcode = b0 & 0x0f;
+    const masked = (b1 & 0x80) !== 0;
+    const plen0 = b1 & 0x7f;
+    let plen, idx;
+    if (plen0 < 126) { plen = plen0; idx = 2; }
+    else if (plen0 === 126) {
+      if (n < 4) return 9;
+      plen = (data[2] << 8) | data[3];
+      idx = 4;
+    } else {
+      if (n < 10) return 9;
+      let raw = 0n;
+      for (let i = 0; i < 8; i++)
+        raw = (raw << 8n) | BigInt(data[2 + i]);
+      if (raw >= 9223372036854775808n || raw > 100000000n) return 9;
+      plen = Number(raw);
+      idx = 10;
+    }
+    let mask;
+    if (masked) {
+      if (n < idx + 4) return 9;
+      mask = data.subarray(idx, idx + 4);
+    } else mask = new Uint8Array(4);
+    const pstart = masked ? idx + 4 : idx;
+    if (n < pstart + plen) return 9;
+    __ws_store(finP, "u8", fin ? 1 : 0);
+    __ws_store(opP, "u8", opcode);
+    __ws_store(maskedP, "u8", masked ? 1 : 0);
+    __ws_store(offP, "u64", pstart);
+    __ws_store(lenP, "u64", plen);
+    __ws_store(frameLenP, "u64", pstart + plen);
+    if (Math.trunc(maskP) !== 0) __mem.set(mask, Math.trunc(maskP));
+    return 0;
+  } catch (e) { return 9; }
+}
+function __ws_unmask(ptr, plen, maskP) {
+  try {
+    const payload = __ws_bytes(ptr, plen);
+    const mask = __ws_bytes(maskP, 4);
+    const out = new Uint8Array(payload.length);
+    for (let i = 0; i < payload.length; i++)
+      out[i] = payload[i] ^ mask[i % 4];
+    if (out.length > 0) __mem.set(out, Math.trunc(ptr));
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ws_frame_build(opcode, fin, pp, plen, maskP, hasMask,
+                          out, cap, outLen) {
+  if (Math.trunc(outLen) === 0) return 1;
+  __store(Math.trunc(outLen), "u64", 0);
+  try {
+    const payload = __ws_bytes(pp, plen);
+    plen = payload.length;
+    const mask = hasMask && Math.trunc(maskP) !== 0
+      ? __ws_bytes(maskP, 4) : null;
+    const masked = mask !== null;
+    const headerLen = 1 + (plen < 126 ? 1 : plen <= 0xffff ? 3 : 9)
+      + (masked ? 4 : 0);
+    const total = headerLen + plen;
+    if (total > Math.trunc(cap)) return 9;
+    const buf = new Uint8Array(total);
+    let p = 0;
+    buf[p++] = (Math.trunc(fin) !== 0 ? 0x80 : 0)
+      | (Math.trunc(opcode) & 0x0f);
+    const mbit = masked ? 0x80 : 0;
+    if (plen < 126) buf[p++] = mbit | plen;
+    else if (plen <= 0xffff) {
+      buf[p++] = mbit | 126;
+      buf[p++] = (plen >> 8) & 0xff;
+      buf[p++] = plen & 0xff;
+    } else {
+      buf[p++] = mbit | 127;
+      const v = BigInt(plen);
+      for (let i = 0; i < 8; i++)
+        buf[p++] = Number((v >> BigInt(8 * (7 - i))) & 0xffn);
+    }
+    if (masked) {
+      buf.set(mask, p);
+      p += 4;
+      for (let i = 0; i < plen; i++)
+        buf[p + i] = payload[i] ^ mask[i % 4];
+    } else buf.set(payload, p);
+    if (Math.trunc(out) !== 0) __mem.set(buf, Math.trunc(out));
+    __store(Math.trunc(outLen), "u64", total);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __url_parse(up, ulen, sOut, sCap, sLen, hOut, hCap, hLen,
+                     pOut, pCap, pLen, portP) {
+  try {
+    const raw = __ws_bytes(up, ulen);
+    let url = "";
+    for (let i = 0; i < raw.length; i += 8192)
+      url += String.fromCharCode.apply(null, raw.subarray(i, i + 8192));
+    const spi = url.indexOf("://");
+    if (spi <= 0) return 1;
+    const scheme = url.substring(0, spi);
+    const rest0 = url.substring(spi + 3);
+    let path, rest1;
+    const sl = rest0.indexOf("/");
+    if (sl >= 0) {
+      path = rest0.substring(sl);
+      rest1 = rest0.substring(0, sl);
+    } else { path = "/"; rest1 = rest0; }
+    let rest2 = rest1;
+    const at = rest1.indexOf("@");
+    if (at >= 0) rest2 = rest1.substring(at + 1);
+    const defaultPort = scheme === "https" || scheme === "wss" ? 443 : 80;
+    function parsePort(s) {
+      let i = s.length > 0 && s[0] === "+" ? 1 : 0;
+      let v = 0, digits = 0;
+      for (; i < s.length; i++) {
+        const ch = s[i];
+        if (ch === "_") continue;
+        if (ch < "0" || ch > "9") return -1;
+        digits++;
+        v = v * 10 + (ch.charCodeAt(0) - 48);
+        if (v > 65535) return -1;
+      }
+      return digits > 0 ? v : -1;
+    }
+    let host, port, valid;
+    if (rest2.length > 0 && rest2[0] === "[") {
+      const ci = rest2.indexOf("]");
+      if (ci < 0) { host = ""; port = defaultPort; valid = false; }
+      else {
+        host = rest2.substring(1, ci);
+        const after = rest2.substring(ci + 1);
+        if (after === "") { port = defaultPort; valid = true; }
+        else if (after[0] === ":") {
+          const p = parsePort(after.substring(1));
+          if (p >= 0) { port = p; valid = true; }
+          else { port = defaultPort; valid = false; }
+        } else { port = defaultPort; valid = true; }
+      }
+    } else {
+      const ci = rest2.lastIndexOf(":");
+      if (ci >= 0) {
+        const p = parsePort(rest2.substring(ci + 1));
+        host = rest2.substring(0, ci);
+        if (p >= 0) { port = p; valid = true; }
+        else { port = defaultPort; valid = false; }
+      } else { host = rest2; port = defaultPort; valid = true; }
+    }
+    if (!valid || host === "") return 1;
+    function copyOut(src, out, cap, lenP) {
+      if (Math.trunc(lenP) !== 0) __store(Math.trunc(lenP), "u64", 0);
+      if (Math.trunc(out) !== 0) {
+        if (cap >= 0 && src.length > cap) return false;
+        const bytes = new Uint8Array(src.length);
+        for (let i = 0; i < src.length; i++)
+          bytes[i] = src.charCodeAt(i) & 0xff;
+        __mem.set(bytes, Math.trunc(out));
+      }
+      if (Math.trunc(lenP) !== 0)
+        __store(Math.trunc(lenP), "u64", src.length);
+      return true;
+    }
+    if (!copyOut(scheme, sOut, sCap, sLen)) return 9;
+    if (!copyOut(host, hOut, hCap, hLen)) return 9;
+    if (!copyOut(path, pOut, pCap, pLen)) return 9;
+    if (Math.trunc(portP) !== 0) __store(Math.trunc(portP), "u32", port);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __std_read(h, ptr, cap, out) {
+  if (Math.trunc(out) === 0) return 1;
+  __store(Math.trunc(out), "u64", 0);
+  const e = __fs_files.get(Math.trunc(h));
+  if (!e) return 2;
+  if (e.proc || e.netId !== undefined)
+    return __std_fs_file_read(h, ptr, cap, out);
+  cap = Math.trunc(cap);
+  try {
+    let n = 0;
+    if (cap > 0) {
+      const buf = Buffer.alloc(cap);
+      n = __fs_need().readSync(e.fd, buf, 0, cap, e.raw ? null : e.pos);
+      if (n > 0) {
+        if (Math.trunc(ptr) !== 0)
+          __mem.set(buf.subarray(0, n), Math.trunc(ptr));
+        e.pos += n;
+      }
+    }
+    __store(Math.trunc(out), "u64", n);
+    return 0;
+  } catch (err) { return __fs_err(err); }
+}
+function __host_is_bun() {
+  return typeof process !== "undefined" && process.versions
+    && process.versions.bun ? 1 : 0;
+}
+function __monotonic_ns() {
+  if (typeof process !== "undefined" && process.hrtime
+      && process.hrtime.bigint)
+    return Number(process.hrtime.bigint());
+  return Date.now() * 1000000;
+}
+function __if_nametoindex(ptr, len) {
+  try {
+    const raw = __ws_bytes(ptr, len);
+    let end = raw.indexOf(0);
+    if (end < 0) end = raw.length;
+    if (end === 0) return 0;
+    const name = __decoder.decode(raw.subarray(0, end));
+    const cp = __node_cp();
+    if (!cp || !cp.spawnSync) return 0;
+    const script = "import ctypes,ctypes.util,sys\n"
+      + "libc=ctypes.CDLL(ctypes.util.find_library('c') or 'libc.so.6')\n"
+      + "print(libc.if_nametoindex(sys.argv[1].encode()))";
+    const res = cp.spawnSync("python3", ["-c", script, name],
+                             { encoding: "utf8", timeout: 60000 });
+    if (res.error || res.status !== 0) return 0;
+    const v = parseInt(res.stdout, 10);
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  } catch (e) { return 0; }
 }
 function __pidfd_proc(pf) {
   pf = Math.trunc(pf);
@@ -31134,6 +31441,48 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__netx_close_slot(%s)" (arg 0))
        | "sa_netx_shutdown" ->
            assign "__netx_shutdown()"
+       | "sa_std_ws_accept_key" ->
+           assign
+             (Printf.sprintf "__ws_accept_key(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_std_ws_frame_parse" ->
+           assign
+             (Printf.sprintf
+                "__ws_frame_parse(%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7) (arg 8))
+       | "sa_std_ws_unmask" ->
+           assign
+             (Printf.sprintf "__ws_unmask(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
+       | "sa_std_ws_frame_build" ->
+           assign
+             (Printf.sprintf
+                "__ws_frame_build(%s, %s, %s, %s, %s, true, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7))
+       | "sa_std_ws_frame_build_unmasked" ->
+           assign
+             (Printf.sprintf
+                "__ws_frame_build(%s, %s, %s, %s, 0, false, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_std_url_parse" ->
+           assign
+             (Printf.sprintf
+                "__url_parse(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7) (arg 8) (arg 9) (arg 10) (arg 11))
+       | "sa_std_read" ->
+           assign
+             (Printf.sprintf "__std_read(%s, %s, %s, %s)" (arg 0) (arg 1)
+                (arg 2) (arg 3))
+       | "sa_host_is_bun" -> assign "__host_is_bun()"
+       | "sa_if_nametoindex" ->
+           assign
+             (Printf.sprintf "__if_nametoindex(%s, %s)" (arg 0) (arg 1))
+       | "sa_ifaddrs_json" ->
+           assign (Printf.sprintf "__net_ifaddrs_json(%s)" (arg 0))
+       | "sa_monotonic_ns" -> assign "__monotonic_ns()"
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"

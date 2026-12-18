@@ -25974,6 +25974,1291 @@ L_BAD:
     return 1
 |}
 
+let wsframe1_src = {|@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const HI = utf8:"Hi"
+@const PATH = utf8:"/tmp/sa-js-wsframe1.txt"
+@const PAYLOAD = utf8:"hello-wsframe"
+@const U1 = utf8:"ftp://h:21/a@b"
+@const U2 = utf8:"http://a@b@c/"
+@const U3 = utf8:"http://h:/"
+@const U4 = utf8:"http://h:0/"
+@const U5 = utf8:"HTTP://H"
+@const U6 = utf8:"example.com/x"
+@const U7 = utf8:"://h"
+@const U8 = utf8:"http://"
+@const U9 = utf8:"http://h:65536/"
+@const U10 = utf8:"https://h"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_std_ws_accept_key(&key: ptr, key_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, data_len: u64, &out_fin: ptr, &out_opcode: ptr, &out_masked: ptr, &out_payload_offset: ptr, &out_payload_len: ptr, &out_frame_len: ptr, &out_mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, payload_len: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: i32, fin: i32, &payload: ptr, payload_len: u64, &mask: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: i32, fin: i32, &payload: ptr, payload_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_url_parse(&url: ptr, url_len: u64, &scheme_out: ptr, scheme_cap: u64, &scheme_len: ptr, &host_out: ptr, host_cap: u64, &host_len: ptr, &path_out: ptr, path_cap: u64, &path_len: ptr, &out_port: ptr) -> i32
+@extern sa_std_read(handle: u64, &out: ptr, out_cap: u64, &out_read: ptr) -> i32
+@extern sa_host_is_bun() -> i32
+@extern sa_fs_file_open(&path: ptr, path_len: u64, flags: u32) -> i64
+@extern sa_fs_file_write(file: u64, &buf: ptr, len: u64) -> i32
+@extern sa_fs_file_close(file: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    !v
+    !want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_E:
+    q = ptr_add p, idx
+    v = load q+0 as u8
+    !q
+    !idx
+    !p
+    c = call @chk(v, want)
+    !v
+    !want
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    buf = alloc 70000
+    out = alloc 70000
+    slot = alloc 64
+    olen = alloc 8
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    np = 0 as ptr
+    m1 = sub 0, 1
+    le0 = call @sa_std_last_error()
+    store olen+0, 777 as i64
+    v = call @sa_std_ws_accept_key(&KEY, 24, &out, 27, &olen)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_accept_key(&KEY, 24, &out, 28, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 76)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 66)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 7, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 8, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 9, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 10, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 11, 81)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 12, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 13, 107)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 14, 89)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 71)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 16, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 17, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 18, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 19, 90)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 20, 82)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 21, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 22, 75)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 23, 43)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 24, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 25, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 26, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 27, 61)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_accept_key(&KEY, 24, &np, 28, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_accept_key(&np, 0, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 75)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 81)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 73)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 7, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 8, 86)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 9, 90)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 10, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 11, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 12, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 13, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 14, 69)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 16, 89)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 17, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 18, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 19, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 20, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 21, 87)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 22, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 23, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 24, 90)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 25, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 26, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 27, 61)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_accept_key(&KEY, m1, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    store olen+0, 777 as i64
+    v = call @sa_std_ws_accept_key(&np, 3, &out, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_accept_key(&KEY, 24, &out, m1, &olen)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    finp = alloc 8
+    opp = alloc 8
+    maskedp = alloc 8
+    offp = alloc 8
+    plenp = alloc 8
+    framep = alloc 8
+    maskp = alloc 8
+    store buf+0, 129 as u8
+    store buf+1, 2 as u8
+    store buf+2, 72 as u8
+    store buf+3, 105 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 4, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load finp+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load opp+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load maskedp+0 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load offp+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load plenp+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load framep+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&maskp, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&maskp, 1, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&maskp, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&maskp, 3, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_parse(&buf, 4, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 129 as u8
+    store buf+1, 130 as u8
+    store buf+2, 1 as u8
+    store buf+3, 2 as u8
+    store buf+4, 3 as u8
+    store buf+5, 4 as u8
+    store buf+6, 73 as u8
+    store buf+7, 107 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 8, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load maskedp+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load offp+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load framep+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&maskp, 0, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&maskp, 1, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&maskp, 2, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&maskp, 3, 4)
+    cnt = add cnt, c
+    !c
+    store buf+0, 0 as u8
+    store buf+1, 0 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 2, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load finp+0 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load opp+0 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load plenp+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load framep+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 241 as u8
+    store buf+1, 0 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 2, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load finp+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load opp+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 130 as u8
+    store buf+1, 126 as u8
+    store buf+2, 0 as u8
+    store buf+3, 3 as u8
+    store buf+4, 97 as u8
+    store buf+5, 98 as u8
+    store buf+6, 99 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 7, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load offp+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load plenp+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load framep+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 130 as u8
+    store buf+1, 127 as u8
+    store buf+2, 0 as u8
+    store buf+3, 0 as u8
+    store buf+4, 0 as u8
+    store buf+5, 0 as u8
+    store buf+6, 0 as u8
+    store buf+7, 0 as u8
+    store buf+8, 0 as u8
+    store buf+9, 3 as u8
+    store buf+10, 97 as u8
+    store buf+11, 98 as u8
+    store buf+12, 99 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 13, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load offp+0 as i64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load framep+0 as i64
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_parse(&buf, 0, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_parse(&buf, 1, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 129 as u8
+    store buf+1, 126 as u8
+    store buf+2, 0 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 3, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 129 as u8
+    store buf+1, 127 as u8
+    store buf+2, 0 as u8
+    store buf+3, 0 as u8
+    store buf+4, 0 as u8
+    store buf+5, 0 as u8
+    store buf+6, 0 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 7, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 129 as u8
+    store buf+1, 130 as u8
+    store buf+2, 1 as u8
+    store buf+3, 2 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 4, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 129 as u8
+    store buf+1, 5 as u8
+    store buf+2, 97 as u8
+    store buf+3, 98 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 4, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 130 as u8
+    store buf+1, 127 as u8
+    store buf+2, 0 as u8
+    store buf+3, 0 as u8
+    store buf+4, 0 as u8
+    store buf+5, 0 as u8
+    store buf+6, 5 as u8
+    store buf+7, 245 as u8
+    store buf+8, 225 as u8
+    store buf+9, 1 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 10, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 130 as u8
+    store buf+1, 127 as u8
+    store buf+2, 128 as u8
+    store buf+3, 0 as u8
+    store buf+4, 0 as u8
+    store buf+5, 0 as u8
+    store buf+6, 0 as u8
+    store buf+7, 0 as u8
+    store buf+8, 0 as u8
+    store buf+9, 0 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 10, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 130 as u8
+    store buf+1, 127 as u8
+    store buf+2, 0 as u8
+    store buf+3, 0 as u8
+    store buf+4, 0 as u8
+    store buf+5, 0 as u8
+    store buf+6, 5 as u8
+    store buf+7, 245 as u8
+    store buf+8, 225 as u8
+    store buf+9, 0 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 10, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_parse(&np, 2, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 129 as u8
+    store buf+1, 0 as u8
+    store opp+0, 55 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 2, &np, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load opp+0 as u8
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    store finp+0, 55 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 2, &finp, &np, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load finp+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_parse(&buf, 2, &finp, &opp, &maskedp, &offp, &plenp, &framep, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 73 as u8
+    store buf+1, 107 as u8
+    store buf+2, 104 as u8
+    store buf+3, 105 as u8
+    store maskp+0, 1 as u8
+    store maskp+1, 2 as u8
+    store maskp+2, 3 as u8
+    store maskp+3, 4 as u8
+    v = call @sa_std_ws_unmask(&buf, 4, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 107)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 109)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_unmask(&np, 0, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_unmask(&buf, 0, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_unmask(&np, 2, &maskp)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_unmask(&buf, m1, &maskp)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_build_unmasked(1, 1, &HI, 2, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 129)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 105)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build_unmasked(0, 0, &np, 0, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build_unmasked(33, 1, &np, 0, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 129)
+    cnt = add cnt, c
+    !c
+    store olen+0, 777 as i64
+    v = call @sa_std_ws_frame_build_unmasked(1, 1, &HI, 2, &out, 3, &olen)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_build_unmasked(1, 1, &HI, 2, &np, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_build_unmasked(1, 1, &np, 2, &out, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_build_unmasked(1, 1, &HI, m1, &out, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_build_unmasked(2, 1, &buf, 125, &out, 70000, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 127)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 130)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 125)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build_unmasked(2, 1, &buf, 126, &out, 70000, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 130)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 1, 126)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 126)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build_unmasked(2, 1, &buf, 65535, &out, 70000, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 65539)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 1, 126)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 255)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build_unmasked(2, 1, &buf, 65536, &out, 70000, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 65546)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 1, 127)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 7, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 9, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build_unmasked(2, 1, &buf, 65536, &out, 65545, &olen)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_build(1, 1, &HI, 2, &maskp, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 129)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 130)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 73)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 7, 107)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build(1, 1, &HI, 2, &np, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 1, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build(1, 1, &HI, 2, &maskp, &out, 7, &olen)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U1, 14, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load sl+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load hl+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load pl+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load po+0 as i64
+    c = call @chk(v, 21)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&sb, 0, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&hb, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pb, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pb, 3, 98)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_url_parse(&U2, 13, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load hl+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&hb, 0, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&hb, 1, 64)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&hb, 2, 99)
+    cnt = add cnt, c
+    !c
+    v = load po+0 as i64
+    c = call @chk(v, 80)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U3, 9, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U4, 10, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load po+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U5, 8, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load po+0 as i64
+    c = call @chk(v, 80)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&sb, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&hb, 0, 72)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_url_parse(&U6, 13, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U7, 4, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U8, 7, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U9, 15, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U10, 9, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load pl+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load po+0 as i64
+    c = call @chk(v, 443)
+    cnt = add cnt, c
+    !c
+    !v
+    store po+0, 555 as i64
+    v = call @sa_std_url_parse(&U1, 14, &sb, 64, &sl, &hb, 64, &hl, &pb, 2, &pl, &po)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load sl+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load hl+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load pl+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load po+0 as i64
+    c = call @chk(v, 555)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U1, 14, &sb, 64, &sl, &hb, 0, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load sl+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load hl+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U1, 14, &sb, m1, &sl, &hb, m1, &hl, &pb, m1, &pl, &po)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U1, 14, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&np, 3, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U1, 0, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    fh = call @sa_fs_file_open(&PATH, 23, 14)
+    g = gt fh, 0
+    c = call @chk(g, 1)
+    cnt = add cnt, c
+    !c
+    !g
+    v = call @sa_fs_file_write(fh, &PAYLOAD, 13)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_file_close(fh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !fh
+    fh = call @sa_fs_file_open(&PATH, 23, 1)
+    store olen+0, 777 as i64
+    v = call @sa_std_read(fh, &out, 5, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 111)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_read(fh, &out, 100, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 7, 101)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_read(fh, &out, 100, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_read(fh, &out, 0, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_read(fh, &out, m1, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store olen+0, 777 as i64
+    v = call @sa_std_read(424242, &out, 5, &olen)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_file_close(fh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_read(fh, &out, 5, &olen)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    !fh
+    fh = call @sa_fs_file_open(&PATH, 23, 1)
+    v = call @sa_std_read(fh, &np, 4, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_read(fh, &out, 100, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 111)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_file_close(fh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !fh
+    v = call @sa_host_is_bun()
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_last_error()
+    c = call @chk(v, le0)
+    cnt = add cnt, c
+    !c
+    !v
+    !le0
+    !buf
+    !out
+    !slot
+    !olen
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    !np
+    !m1
+    !finp
+    !opp
+    !maskedp
+    !offp
+    !plenp
+    !framep
+    !maskp
+    ok = eq cnt, 261
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let netx1_src = {|@const HOST = utf8:"127.0.0.1"
 @const BADHOST = utf8:"256.256.256.256"
 @const NULHOST = utf8:"a\0b"
@@ -86627,6 +87912,33 @@ L_N:\n\
            empty-payload ticket. *)
         ("netx1", netx1_src);
         ("netx", netx_src);
+        (* ws frame helpers + url parse + bare read +
+           host_is_bun (sa_std_ws_accept_key/frame_parse/
+           frame_build/frame_build_unmasked/unmask,
+           sa_std_url_parse, sa_std_read, sa_host_is_bun):
+           accept-key exact bytes incl. empty key, cap 9
+           with out_len pre-cleared, null out reporting
+           28, null key 1; frame_parse fin/opcode/masked/
+           offset/len/frame_len/mask exact, ext16/ext64,
+           truncation and over-cap/sign-bit 64-bit
+           lengths 9, null-out store order; unmask
+           exact with mask read at length 0; frame_build
+           masked/unmasked/null-mask exact bytes, opcode
+           masked to 4 bits, ext-length headers at
+           125/126/65535/65536, cap 9; url_parse
+           userinfo/bracket/default-port/port-grammar
+           and copy-out truncation order; std_read over
+           a real file with EOF, cap 0/negative, unknown
+           and closed handle 2 with out_read pre-cleared,
+           null buffer consuming; host_is_bun 0;
+           last_error untouched; exact, 261 checks.
+           Excluded: the C-stub singles
+           sa_if_nametoindex/sa_ifaddrs_json/
+           sa_monotonic_ns, which the interpreter
+           rejects as unknown externs. *)
+        ("wsframe1", wsframe1_src);
+        ("wslen", wslen_src);
+        ("urlparse", url_src);
         ("http2settings", http2settings_src);
         (* tcp options/timeout/peek/vectored/clone/raw-fd/
            send-file (the remaining sa_std_net_tcp_* names):
