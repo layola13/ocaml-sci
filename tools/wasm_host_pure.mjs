@@ -5964,7 +5964,7 @@ export function makePureEnv(H) {
     }
     if (len < 0 || hdr + len > n) return null;
     return { tag, content: bytes.subarray(hdr, hdr + len),
-             next: hdr + len };
+             start: pos, next: hdr + len };
   };
   const derChildren = (e) => {
     if (e.tag !== 0x30) return null;
@@ -6471,6 +6471,92 @@ export function makePureEnv(H) {
         return 0n;
       } catch { return 1n; }
     },
+  });
+  // ---- x509_subject family (unit 66d; interp
+  // sa_x509_subject*) ----
+  // (cert,clen,out,cap,out_len): subject writes the subject
+  // Name element full TLV, subject_cn writes the CN value
+  // content. Cert parts mirror interp x509_cert_parts: outer
+  // SEQ exact, tbs children, optional [0] version dropped,
+  // subject is 5th. CN scan mirrors x509_subject_cn: RDNs
+  // must be SET (0x31), ATV SEQ(oid,value), CN oid 55 04 03
+  // with value tag UTF8/Printable/IA5/Teletex (0C/13/16/14)
+  // else error -> 1; no CN -> out_len stored 0, status 3
+  // (out_len null -> 1). Write-out order x509_write_out:
+  // out_len null -> 1, store len, len > cap -> 9, out null
+  // -> 1, all inside try (bad ptr -> 1). clen < 0 or null
+  // cert with clen > 0 -> 1 before any store.
+  const x509CertSubject = (cert) => {
+    const outer = derRead(cert, 0);
+    if (outer === null || outer.tag !== 0x30 ||
+        outer.next !== cert.length) return null;
+    const outerKids = derChildren(outer);
+    if (outerKids === null || outerKids.length < 1) return null;
+    const tbs = outerKids[0];
+    let kids = derChildren(tbs);
+    if (kids === null) return null;
+    if (kids.length > 0 && kids[0].tag === 0xa0) kids = kids.slice(1);
+    if (kids.length < 6) return null;
+    const subject = kids[4];
+    return { subject,
+             full: tbs.content.subarray(subject.start, subject.next) };
+  };
+  const x509SubjectCn = (subject) => {
+    // returns Buffer cn, null = absent, undefined = error
+    let pos = 0;
+    const content = subject.content;
+    while (pos < content.length) {
+      const rdn = derRead(content, pos);
+      if (rdn === null || rdn.tag !== 0x31) return undefined;
+      pos = rdn.next;
+      let p2 = 0;
+      while (p2 < rdn.content.length) {
+        const atv = derRead(rdn.content, p2);
+        if (atv === null) return undefined;
+        p2 = atv.next;
+        const pair = derChildren(atv);
+        if (pair === null || pair.length < 2) return undefined;
+        if (oidIs(pair[0], "550403")) {
+          const v = pair[1];
+          if (v.tag === 0x0c || v.tag === 0x13 ||
+              v.tag === 0x16 || v.tag === 0x14) return v.content;
+          return undefined;
+        }
+      }
+    }
+    return null;
+  };
+  const x509WriteOut = (out, cap, outLen, data) => {
+    if (BigInt(outLen) === 0n) return 1n;
+    storeU64(outLen, BigInt(data.length));
+    if (data.length > suI63(cap)) return 9n;
+    if (BigInt(out) === 0n) return 1n;
+    writeMem(out, data);
+    return 0n;
+  };
+  const x509SubjectEntry = (cn) =>
+    (cert, clen, out, cap, outLen) => {
+      const n = suI63(clen);
+      if (n < 0 || (n > 0 && BigInt(cert) === 0n)) return 1n;
+      try {
+        const certB = n === 0 ? Buffer.alloc(0)
+                              : memBytes(cert, BigInt(n));
+        const parts = x509CertSubject(certB);
+        if (parts === null) return 1n;
+        if (!cn) return x509WriteOut(out, cap, outLen, parts.full);
+        const found = x509SubjectCn(parts.subject);
+        if (found === undefined) return 1n;
+        if (found === null) {
+          if (BigInt(outLen) === 0n) return 1n;
+          storeU64(outLen, 0n);
+          return 3n;
+        }
+        return x509WriteOut(out, cap, outLen, found);
+      } catch { return 1n; }
+    };
+  Object.assign(env, {
+    sa_x509_subject: x509SubjectEntry(false),
+    sa_x509_subject_cn: x509SubjectEntry(true),
   });
   return env;
 }
