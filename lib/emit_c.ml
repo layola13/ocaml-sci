@@ -3001,8 +3001,68 @@ let emit_c (m : module_) : string =
      interpreter zero-grow semantics exactly and closing the
      cut 4b panic-101 divergence.  Funnel out destinations
      keep the cut 2 sentinel (not shadow-written). *)
-  emit
-    {|struct sa_reg_ent { void *ptr; uint64_t size; };
+  (* Prelude on-demand (perf baseline suggestion 2): the
+     registry/shadow/funnel/checked/fast chunks below are
+     internal statics; emit each only when an instruction or a
+     declared extern can reference it.  A pure compute program
+     (no memory instruction, no core/builtin-stage/mem extern)
+     carries none of the ~47 KB prelude, which was the main
+     cc compile-time cost for small programs.  Declared core
+     externs keep every funnel chunk: their weak definitions
+     are emitted on declaration, so a linked runtime may call
+     them even when SA code does not. *)
+  let inst_exists f = Array.exists (fun inst -> f inst.body) m.insts in
+  let has_mem_inst =
+    inst_exists (function
+      | Load _ | Store _ | Atomic_load _ | Atomic_store _
+      | Cmpxchg _ | Atomic_rmw _ | Memcpy _ | Memmove _
+      | Memset _ -> true
+      | _ -> false)
+  in
+  (* Release alone needs nothing: it only frees proven alloc
+     roots, and scalar releases emit no code *)
+  let has_alloc_inst =
+    inst_exists (function Alloc _ -> true | _ -> false)
+  in
+  let has_stack_alloc =
+    inst_exists (function
+      | Alloc { stack = true; _ } -> true
+      | _ -> false)
+  in
+  let has_memcpy_inst =
+    inst_exists (function Memcpy _ | Memmove _ -> true | _ -> false)
+  in
+  let core_declared =
+    List.exists (fun s -> List.mem s.fname core_externs) externs
+  in
+  let builtin_stage =
+    List.exists
+      (fun s ->
+         List.mem s.fname
+           [ "sa_print_bytes"; "sys_print"; "sys_write_file";
+             "sys_read_file" ])
+      externs
+  in
+  let mem_declared =
+    List.exists
+      (fun s ->
+         List.mem s.fname mem_externs
+         || List.mem s.fname libc_malloc_externs)
+      externs
+  in
+  let need_registry =
+    has_mem_inst || has_alloc_inst || core_declared
+    || builtin_stage || mem_declared
+  in
+  let need_frame = has_stack_alloc || mem_declared in
+  let need_stage =
+    core_declared || builtin_stage || mem_declared
+    || has_memcpy_inst
+  in
+  let need_out = core_declared || builtin_stage in
+  let need_checked = has_mem_inst || mem_declared in
+  let need_fast = has_mem_inst in
+  if need_registry then emit {|struct sa_reg_ent { void *ptr; uint64_t size; };
 static struct sa_reg_ent *sa_reg_tab SA_UNUSED;
 static uint64_t sa_reg_cap SA_UNUSED;
 static uint64_t sa_reg_n SA_UNUSED;
@@ -3630,7 +3690,8 @@ static SA_UNUSED void sa_reg_free(void *p) {
   sa_reg_remove(p);
   free(p);
 }
-/* stack_alloc registration: alloca blocks register on the
+|};
+  if need_frame then emit {|/* stack_alloc registration: alloca blocks register on the
    frame stack; every return path pops to the frame mark and
    unregisters.  The interpreter zero-initialises stack blocks
    like heap blocks and panics 107 outside [0, 1 GiB]; the
@@ -3669,7 +3730,8 @@ static SA_UNUSED void *sa_reg_stack(void *p, uint64_t size) {
   sa_reg_frame_tab[sa_reg_frame_n++] = p;
   return p;
 }
-static char *sa_stage_buf[4] SA_UNUSED;
+|};
+  if need_stage then emit {|static char *sa_stage_buf[4] SA_UNUSED;
 static uint64_t sa_stage_cap[4] SA_UNUSED;
 static unsigned sa_stage_next SA_UNUSED;
 static SA_UNUSED void *sa_cx_stage(const void *p, int64_t len) {
@@ -3703,7 +3765,8 @@ static SA_UNUSED void *sa_cx_stage(const void *p, int64_t len) {
                  (uint64_t)(len - avail));
   return sa_stage_buf[slot];
 }
-static SA_UNUSED int sa_cx_out_ok(const void *p, int64_t need) {
+|};
+  if need_out then emit {|static SA_UNUSED int sa_cx_out_ok(const void *p, int64_t need) {
   int64_t avail;
   if (!p || need <= 0) return 1;
   avail = sa_reg_lookup((void *)p);
@@ -3864,7 +3927,8 @@ static SA_UNUSED void sa_cx_slotf64(void *p, double v) {
 static SA_UNUSED void sa_cx_slotptr(void *p, void *v) {
   if (p) sa_cx_out_copy(p, &v, 8);
 }
-/* Cut 4a: instruction-level load / atomic_load checked-zero.
+|};
+  if need_checked then emit {|/* Cut 4a: instruction-level load / atomic_load checked-zero.
    Exact-base registered block: in-bounds bytes read raw, the
    past-end part zero-fills (interpreter zero-grow, exact);
    negative / past-cap offsets panic 101 like check_bounds;
@@ -4098,7 +4162,8 @@ static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte,
   }
   sa_shadow_memset(blk, blk_size, at, byte, (uint64_t)n);
 }
-/* Inline mem fast path (perf baseline 2026-12-18: per-word
+|};
+  if need_fast then emit {|/* Inline mem fast path (perf baseline 2026-12-18: per-word
    load/store paid a registry hash probe plus shadow
    const-probe and volatile memcpy calls, ~23 ns/iter gcc
    vs 0.7 bare).  When the 1-entry memo block is non-const
@@ -44771,6 +44836,9 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                   (String.concat ", " (List.rev !parts)))
            end)
     m.consts;
+  (* const registration only exists with the registry chunk;
+     without it nothing can look a const up *)
+  if need_registry then begin
   emit "static void sa_reg_init(void) {";
   List.iter
     (fun (c : const_decl) ->
@@ -44791,7 +44859,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
              (Printf.sprintf "  sa_const_add((void *)%s, %dULL);"
                 (const_name c) size))
     m.consts;
-  emit "}";
+  emit "}"
+  end;
   let collect_regs (s : func_sig) =
     let regs = ref [] in
     let add r = if not (List.mem r !regs) then regs := r :: !regs in
