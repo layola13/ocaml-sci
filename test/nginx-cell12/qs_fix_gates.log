@@ -1,0 +1,37 @@
+QG test_sci start 14:28:43 memavail_kb=6151404
+QG test_sci rc=0 ok   tls shaped bun asm  456 passed; 0 failed; 0 skipped 
+QG acceptance start 14:34:25
+QG acceptance rc=0 pass=49 fail=0
+QG gtdiff start 14:34:28
+QG gtdiff rc=0 pass=10 fail=0
+Terminated
+QG silent start 14:34:31
+QG silent rc=0
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+QG stallrepro start 14:34:33
+QG stallrepro rc=0
+  ss: ESTAB 44     0          127.0.0.1:18094    127.0.0.1:45512 users:(("slanginx-ours-c",pid=13956,fd=11))
+  ss: ESTAB 0      132        127.0.0.1:18094    127.0.0.1:45476 users:(("slanginx-ours-c",pid=13956,fd=6)) 
+fresh conn during stall: True
+QG counter start 14:34:42
+QG counter ours rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=1.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+QG counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=gt conn65 class=served wall=0.1s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+QG churn/slowhead start 14:34:44
+QG churn rc=0
+CHURN n=4000 fails=0 elapsed=4.03s
+SAMPLES [{'i': 199, 'fds': 6, 'rss_kb': 11156}, {'i': 399, 'fds': 6, 'rss_kb': 11156}, {'i': 599, 'fds': 6, 'rss_kb': 11160}, {'i': 799, 'fds': 6, 'rss_kb': 11160}, {'i': 999, 'fds': 6, 'rss_kb': 11160}, {'i': 1199, 'fds': 6, 'rss_kb': 11160}, {'i': 1399, 'fds': 6, 'rss_kb': 11160}, {'i': 1599, 'fds': 6, 'rss_kb': 11160}, {'i': 1799, 'fds': 6, 'rss_kb': 11160}, {'i': 1999, 'fds': 6, 'rss_kb': 11164}, {'i': 2199, 'fds': 6, 'rss_kb': 11164}, {'i': 2399, 'fds': 6, 'rss_kb': 11164}, {'i': 2599, 'fds': 6, 'rss_kb': 11164}, {'i': 2799, 'fds': 6, 'rss_kb': 11164}, {'i': 2999, 'fds': 6, 'rss_kb': 11164}, {'i': 3199, 'fds': 6, 'rss_kb': 11164}, {'i': 3399, 'fds': 6, 'rss_kb': 11164}, {'i': 3599, 'fds': 6, 'rss_kb': 11164}, {'i': 3799, 'fds': 6, 'rss_kb': 11164}, {'i': 3999, 'fds': 6, 'rss_kb': 11164}]
+QG slowhead rc=0
+{"normal_n": 20, "normal_ok": 20, "max_ms": 133, "slow_outcomes": ["eof", "eof", "eof", "eof", "eof", "survived_drip"]}
+ce7ef01fdb8270ad6b9ed961195d4292  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell12/qv_churn.json
+37d664f9062ab43b8e829d57a1140984  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell12/qv_slowhead.json
+QG DONE 14:35:01
