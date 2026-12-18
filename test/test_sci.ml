@@ -95777,6 +95777,213 @@ L_E:
   check "emit_c alloc registry stack frame"
     (contains stack_c "sa_reg_stack"
      && contains stack_c "sa_reg_frame_pop");
+  (* Same-page interior scan memo (2026-12-18): 1-entry memo
+     of the last interior hit (base+size) so repeated interior
+     accesses into one block skip the crowded-page scan;
+     invalidation on overlapping sa_reg_add/sa_reg_remove.
+     Semantics unchanged: 15 checks verified against the
+     interpreter first (memo fill/switch/switch-back, end
+     pointer, esc_html staging repeat, large-block repeat,
+     sa_mem_free then larger realloc interior store, 100
+     alloc/free cycles).  Two store-side panic arms exit 229;
+     interpreter zero-grows both ok.  Emit-text check pins
+     sa_reg_memo_base (the fail-before arm: the semantic
+     probe passes before, memo is performance-only). *)
+  run_case "core_alloc_registry_memo" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@extern sa_mem_free(p: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    a = alloc 64
+    store a+8, 72623859790382856 as i64
+    q = ptr_add a, 8
+    v = load q+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    b = alloc 64
+    store b+8, 12345 as i64
+    r = ptr_add b, 8
+    v = load r+0 as i64
+    c = call @chk(v, 12345)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load q+0 as i64
+    c = call @chk(v, 72623859790382856)
+    cnt = add cnt, c
+    !c
+    !v
+    store a+56, 16909060 as i32
+    v = load q+48 as i64
+    c = call @chk(v, 16909060)
+    cnt = add cnt, c
+    !c
+    !v
+    e = ptr_add a, 64
+    v = load e+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !e
+    ip = alloc 8
+    store ip+2, 60 as u8
+    iq = ptr_add ip, 2
+    out = alloc 8192
+    rr = call @sa_esc_html(&iq, 100, &out)
+    c = call @chk(rr, 103)
+    cnt = add cnt, c
+    !c
+    !rr
+    rr = call @sa_esc_html(&iq, 100, &out)
+    c = call @chk(rr, 103)
+    cnt = add cnt, c
+    !c
+    !rr
+    v = load out+102 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !out
+    !iq
+    !ip
+    bp = alloc 200000
+    store bp+100000, 77 as u8
+    bq = ptr_add bp, 100000
+    v = load bq+0 as u8
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load bq+200000 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load bq+200000 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !bq
+    !bp
+    !q
+    call @sa_mem_free(a)
+    !a
+    d = alloc 8192
+    s = ptr_add d, 8
+    store s+4096, 42 as i64
+    v = load s+4096 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    !s
+    !d
+    !r
+    !b
+    i = 0
+    acc = 0
+    jmp L_H
+L_H:
+    cond = lt i, 100
+    br cond -> L_B2, L_D
+L_B2:
+    !cond
+    t = alloc 64
+    store t+8, i as u64
+    tq = ptr_add t, 8
+    v = load tq+4096 as i64
+    acc = add acc, v
+    !v
+    w = load tq+0 as i64
+    acc = add acc, w
+    !w
+    !tq
+    !t
+    i = add i, 1
+    jmp L_H
+L_D:
+    !cond
+    !i
+    c = call @chk(acc, 4950)
+    cnt = add cnt, c
+    !c
+    !acc
+    ok = eq cnt, 15
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_alloc_registry_memo_store_panic" (prelude ^ {|@main() -> i32:
+L_E:
+    a = alloc 64
+    q = ptr_add a, 8
+    v = load q+0 as i64
+    !v
+    store q+4096, 42 as i64
+    !q
+    !a
+    return 0
+|}) 229 "";
+  run_case "core_alloc_registry_memo_free_panic" (prelude ^ {|@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_E:
+    a = alloc 8192
+    q = ptr_add a, 8
+    v = load q+0 as i64
+    !v
+    !q
+    call @sa_mem_free(a)
+    !a
+    b = alloc 64
+    r = ptr_add b, 8
+    store r+4096, 42 as i64
+    !r
+    !b
+    return 0
+|}) 229 "";
+  let memo_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = alloc 64\n\
+          \    q = ptr_add p, 8\n\
+          \    v = load q+4096 as i64\n\
+          \    !v\n    !q\n    !p\n    return 0\n")
+  in
+  check "emit_c alloc registry interior memo"
+    (contains memo_c "sa_reg_memo_base");
   check "emit_c merge zext diff bits fails loudly"
     (emit_fails
        "@f(c: i64) -> i64:\nL_E:\n    p = alloc 8\n\
