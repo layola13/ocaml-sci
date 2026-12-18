@@ -378,6 +378,22 @@
      [sa_std_pidfd_wait_raw]/[sa_std_pidfd_try_wait]/
      [sa_std_pidfd_try_wait_raw]: pidfd handles mapping to
      process handles, unknown handles reporting 2), the
+     tui surface ([sa_std_tui_supported]/
+     [sa_std_tui_create]/[sa_std_tui_destroy]/
+     [sa_std_tui_enter]/[sa_std_tui_leave]/
+     [sa_std_tui_resize]/[sa_std_tui_size]/
+     [sa_std_tui_clear]/[sa_std_tui_invalidate]/
+     [sa_std_tui_set_cell]/[sa_std_tui_write_text]/
+     [sa_std_tui_render]/[sa_std_tui_flush]/
+     [sa_std_tui_feed]/[sa_std_tui_poll_event]: cell
+     buffer with diff rendering and key/mouse event
+     parsing mirroring lib/tui.ml, handles from the
+     shared [next_handle] counter capped at 16 live
+     sessions, enter 8 off-tty and otherwise raw mode
+     via [process.stdin.setRawMode] with node's termios
+     flags, poll timeout 0 never reading stdin and
+     longer waits selecting on fd 0 through the epoll
+     python3 helper), the
      process core surface ([sa_std_process_spawn]/
      [sa_std_process_run]/[sa_std_process_spawn_cwd]/
      [sa_std_process_run_cwd]/[sa_std_process_child_id]/
@@ -12295,6 +12311,492 @@ function __term_epoll_close(h) {
   if (!__epolls.has(h)) return 2;
   __epolls.delete(h);
   return 0;
+}
+/* Tui surface (sa_std_tui_* 15 names), mirroring the
+   interpreter's lib/tui.ml: cell buffer with diff
+   rendering (absolute cursor move + full SGR reset +
+   attrs + truecolor fg/bg per changed cell, trailing
+   reset only when something changed), raw-mode/alt-
+   screen session control, and key/mouse event parsing
+   over a fed queue plus stdin.  Handles come from the
+   shared next_handle counter (100000), at most 16 live
+   sessions (create then reports 5); supported stores
+   u32 15; status codes 0 ok, 1 invalid, 2 bad handle,
+   3 out of range, 5 capacity, 9 render cap too small
+   (out_len still written, diff not committed).  Slot
+   discipline mirrors the interpreter: create/write_
+   text/render zero their out slot before validating
+   (null out is 1 and stores nothing), size checks the
+   handle before the null slots, render checks cap
+   before a null out buffer, poll_event writes the
+   8xu32 event struct on every path past validation
+   (including the select/read error 6).  write_text
+   decodes UTF-8 the interpreter's way (invalid bytes
+   are their byte value, overlong/surrogate sequences
+   decode arithmetically and then fail set_cell while
+   still counting as written), stops at the right edge
+   without wrapping, and treats LF as return-to-start-
+   column + next row.  poll_event with timeout 0 never
+   reads stdin (an incomplete escape flushes as the
+   ESC key, other incomplete input is no-event); with
+   a positive or blocking timeout it selects on fd 0
+   through the epoll python3 helper and reads up to
+   1024 bytes, EOF delivering kind 4.  enter is 8 off
+   a tty stdin and otherwise uses
+   process.stdin.setRawMode plus the alt-screen/mouse
+   sequence on fd 1 (node's raw termios flags differ
+   in detail from the interpreter's cfmakeraw set, and
+   leave restores node's saved mode rather than a
+   per-session snapshot); flush writes the committed
+   diff to fd 1 synchronously, committing prev even
+   when the write fails with 6.  Without python3 the
+   stdin select falls back to the epoll readiness
+   heuristic, so a blocking poll on a quiet tty may
+   block in the read instead of the select.  None of
+   the family touches sa_std_last_error. */
+const __tuis = new Map();
+function __tui_default_cell() { return [32, 4294967295, 4294967295, 0]; }
+function __tui_invalid_cell() { return [-1, 0, 0, 0]; }
+function __tui_cells(n, make) {
+  const a = new Array(n);
+  for (let i = 0; i < n; i++) a[i] = make();
+  return a;
+}
+function __tui_session(h) { return __tuis.get(Math.trunc(h)) || null; }
+function __tui_valid_size(cols, rows) {
+  return cols >= 1 && cols <= 512 && rows >= 1 && rows <= 256;
+}
+function __tui_invalidate(s) {
+  s.prev = __tui_cells(s.cols * s.rows, __tui_invalid_cell);
+}
+function __tui_write_fd1(bytes) {
+  const fs = __node_fs();
+  if (!fs) throw new Error("sa-js: tui write needs node fs");
+  const buf = Buffer.from(bytes);
+  let off = 0;
+  while (off < buf.length) {
+    const n = fs.writeSync(1, buf, off, buf.length - off, null);
+    if (n <= 0) throw new Error("sa-js: tui write failed");
+    off += n;
+  }
+}
+function __tui_enter_seq() {
+  return __encoder.encode(
+    "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?25l\x1b[2J\x1b[H");
+}
+function __tui_leave_seq() {
+  return __encoder.encode("\x1b[?25h\x1b[?1006l\x1b[?1000l\x1b[?1049l");
+}
+function __tui_leave(s) {
+  if (!s.entered) return 0;
+  s.entered = false;
+  let rc = 0;
+  try { __tui_write_fd1(__tui_leave_seq()); } catch (e) { rc = 6; }
+  if (typeof process !== "undefined" && process.stdin
+      && process.stdin.setRawMode) {
+    try { process.stdin.setRawMode(false); } catch (e) { rc = 6; }
+  }
+  return rc;
+}
+function __tui_supported(out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u32", 15);
+  return 0;
+}
+function __tui_create(cols, rows, out) {
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  __store(out, "u64", 0);
+  cols = Math.trunc(cols); rows = Math.trunc(rows);
+  if (!__tui_valid_size(cols, rows)) return 1;
+  if (__tuis.size >= 16) return 5;
+  const h = __next_handle++;
+  __tuis.set(h, {
+    cols: cols, rows: rows,
+    cur: __tui_cells(cols * rows, __tui_default_cell),
+    prev: __tui_cells(cols * rows, __tui_invalid_cell),
+    entered: false, queue: new Uint8Array(0)
+  });
+  __store(out, "u64", h);
+  return 0;
+}
+function __tui_destroy(h) {
+  h = Math.trunc(h);
+  const s = __tuis.get(h);
+  if (!s) return 2;
+  __tuis.delete(h);
+  __tui_leave(s);
+  return 0;
+}
+function __tui_enter(h) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  if (s.entered) return 0;
+  if (!__isatty(0)) return 8;
+  if (typeof process === "undefined" || !process.stdin
+      || !process.stdin.setRawMode) return 6;
+  try { process.stdin.setRawMode(true); } catch (e) { return 6; }
+  try { __tui_write_fd1(__tui_enter_seq()); }
+  catch (e) {
+    try { process.stdin.setRawMode(false); } catch (e2) {}
+    return 6;
+  }
+  s.entered = true;
+  __tui_invalidate(s);
+  return 0;
+}
+function __tui_leave_h(h) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  return __tui_leave(s);
+}
+function __tui_resize(h, cols, rows) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  cols = Math.trunc(cols); rows = Math.trunc(rows);
+  if (!__tui_valid_size(cols, rows)) return 1;
+  const cur = __tui_cells(cols * rows, __tui_default_cell);
+  const w = Math.min(cols, s.cols), hh = Math.min(rows, s.rows);
+  for (let y = 0; y < hh; y++)
+    for (let x = 0; x < w; x++)
+      cur[y * cols + x] = s.cur[y * s.cols + x];
+  s.cols = cols; s.rows = rows; s.cur = cur;
+  s.prev = __tui_cells(cols * rows, __tui_invalid_cell);
+  return 0;
+}
+function __tui_size(h, outCols, outRows) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  outCols = Math.trunc(outCols); outRows = Math.trunc(outRows);
+  if (outCols === 0 || outRows === 0) return 1;
+  __store(outCols, "u64", s.cols);
+  __store(outRows, "u64", s.rows);
+  return 0;
+}
+function __tui_clear(h) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  s.cur = __tui_cells(s.cols * s.rows, __tui_default_cell);
+  return 0;
+}
+function __tui_invalidate_h(h) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  __tui_invalidate(s);
+  return 0;
+}
+function __tui_set_cell_inner(s, x, y, cp, fg, bg, attrs) {
+  if (x < 0 || x >= s.cols || y < 0 || y >= s.rows) return 3;
+  if (cp < 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343)) return 1;
+  if (cp === 0) cp = 32;
+  s.cur[y * s.cols + x] = [cp, fg, bg, attrs & 127];
+  return 0;
+}
+function __tui_u32(v) { return Math.trunc(v) >>> 0; }
+function __tui_set_cell(h, x, y, cp, fg, bg, attrs) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  x = Math.trunc(x); y = Math.trunc(y);
+  if (x < 0 || x >= s.cols || y < 0 || y >= s.rows) return 3;
+  return __tui_set_cell_inner(s, x, y, __tui_u32(cp), __tui_u32(fg),
+                               __tui_u32(bg), __tui_u32(attrs));
+}
+function __tui_utf8_decode(bytes, i) {
+  const n = bytes.length;
+  const cont = function (j) { return j < n && (bytes[j] & 192) === 128; };
+  const b0 = bytes[i];
+  if (b0 < 128) return [b0, 1];
+  if ((b0 & 224) === 192 && cont(i + 1))
+    return [((b0 & 31) << 6) | (bytes[i + 1] & 63), 2];
+  if ((b0 & 240) === 224 && cont(i + 1) && cont(i + 2))
+    return [((b0 & 15) << 12) | ((bytes[i + 1] & 63) << 6)
+            | (bytes[i + 2] & 63), 3];
+  if ((b0 & 248) === 240 && cont(i + 1) && cont(i + 2) && cont(i + 3))
+    return [((b0 & 7) << 18) | ((bytes[i + 1] & 63) << 12)
+            | ((bytes[i + 2] & 63) << 6) | (bytes[i + 3] & 63), 4];
+  return [b0, 1];
+}
+function __tui_write_text(h, x, y, text, len, fg, bg, attrs, outWritten) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  outWritten = Math.trunc(outWritten);
+  if (outWritten === 0) return 1;
+  __store(outWritten, "u64", 0);
+  x = Math.trunc(x); y = Math.trunc(y); len = Math.trunc(len);
+  if (x < 0 || x >= s.cols || y < 0 || y >= s.rows) return 3;
+  if (len < 0 || len > 1048576) return 1;
+  if (len > 0 && Math.trunc(text) === 0) return 1;
+  const bytes = __bytes(text, len);
+  fg = __tui_u32(fg); bg = __tui_u32(bg); attrs = __tui_u32(attrs);
+  let cx = x, cy = y, written = 0, i = 0, stop = false;
+  while (i < bytes.length && !stop) {
+    const dec = __tui_utf8_decode(bytes, i);
+    const cp = dec[0];
+    i += dec[1];
+    if (cp === 10) {
+      cx = x; cy++;
+      if (cy >= s.rows) stop = true;
+    } else if (cp === 13) cx = x;
+    else if (cp < 32 || cp === 127) {}
+    else if (cx >= s.cols) stop = true;
+    else {
+      __tui_set_cell_inner(s, cx, cy, cp, fg, bg, attrs);
+      cx++; written++;
+    }
+  }
+  __store(outWritten, "u64", written);
+  return 0;
+}
+function __tui_add_utf8(out, cp) {
+  if (cp < 128) out.push(cp);
+  else if (cp < 2048) {
+    out.push(192 | (cp >> 6), 128 | (cp & 63));
+  } else if (cp < 65536) {
+    out.push(224 | (cp >> 12), 128 | ((cp >> 6) & 63), 128 | (cp & 63));
+  } else {
+    out.push(240 | (cp >> 18), 128 | ((cp >> 12) & 63),
+             128 | ((cp >> 6) & 63), 128 | (cp & 63));
+  }
+}
+function __tui_render_bytes(s, commit) {
+  const attrSgr = [[1, "1"], [2, "2"], [4, "3"], [8, "4"], [16, "5"],
+                   [32, "7"], [64, "9"]];
+  let text = "";
+  const bytes = [];
+  const pushText = function (t) {
+    for (let i = 0; i < t.length; i++) bytes.push(t.charCodeAt(i));
+  };
+  let any = false;
+  for (let y = 0; y < s.rows; y++) {
+    for (let x = 0; x < s.cols; x++) {
+      const i = y * s.cols + x;
+      const c = s.cur[i], p = s.prev[i];
+      if (c[0] !== p[0] || c[1] !== p[1] || c[2] !== p[2]
+          || c[3] !== p[3]) {
+        any = true;
+        text = "\x1b[" + (y + 1) + ";" + (x + 1) + "H\x1b[0";
+        for (const pair of attrSgr)
+          if ((c[3] & pair[0]) !== 0) text += ";" + pair[1];
+        if (c[1] !== 4294967295)
+          text += ";38;2;" + ((c[1] >> 16) & 255) + ";"
+            + ((c[1] >> 8) & 255) + ";" + (c[1] & 255);
+        if (c[2] !== 4294967295)
+          text += ";48;2;" + ((c[2] >> 16) & 255) + ";"
+            + ((c[2] >> 8) & 255) + ";" + (c[2] & 255);
+        text += "m";
+        pushText(text);
+        __tui_add_utf8(bytes, c[0] === 0 ? 32 : c[0]);
+      }
+    }
+  }
+  if (any) pushText("\x1b[0m");
+  if (commit) s.prev = s.cur.slice();
+  return new Uint8Array(bytes);
+}
+function __tui_render(h, out, cap, outLen) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  outLen = Math.trunc(outLen);
+  if (outLen === 0) return 1;
+  const bytes = __tui_render_bytes(s, false);
+  __store(outLen, "u64", bytes.length);
+  cap = Math.trunc(cap);
+  if (cap < 0 || cap < bytes.length) return 9;
+  if (bytes.length > 0 && Math.trunc(out) === 0) return 1;
+  __tui_render_bytes(s, true);
+  if (bytes.length > 0) __mem.set(bytes, Math.trunc(out));
+  return 0;
+}
+function __tui_flush(h) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  const bytes = __tui_render_bytes(s, true);
+  try { __tui_write_fd1(bytes); return 0; } catch (e) { return 6; }
+}
+function __tui_feed(h, bytesPtr, len) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  len = Math.trunc(len);
+  if (len < 0 || len > 1048576) return 1;
+  if (len > 0 && Math.trunc(bytesPtr) === 0) return 1;
+  if (s.queue.length + len > 4096) return 5;
+  const add = __bytes(bytesPtr, len);
+  const q = new Uint8Array(s.queue.length + add.length);
+  q.set(s.queue, 0);
+  q.set(add, s.queue.length);
+  s.queue = q;
+  return 0;
+}
+function __tui_no_event() {
+  return { kind: 0, code: 0, x: 0, y: 0, mods: 0, button: 0 };
+}
+function __tui_key_event(code, mods) {
+  return { kind: 1, code: code, x: 0, y: 0, mods: mods, button: 0 };
+}
+function __tui_consume(s, n) { s.queue = s.queue.slice(n); }
+function __tui_parse_queue(s) {
+  const q = s.queue;
+  const n = q.length;
+  if (n === 0) return null;
+  if (q[0] !== 27) {
+    const dec = __tui_utf8_decode(q, 0);
+    const cp = dec[0], w = dec[1];
+    if (w === 1 && q[0] >= 192 && n < 4) {
+      const need = (q[0] & 224) === 192 ? 2
+        : (q[0] & 240) === 224 ? 3
+        : (q[0] & 248) === 240 ? 4 : 1;
+      if (n < need) return null;
+    }
+    __tui_consume(s, w);
+    const mods = (cp >= 1 && cp <= 26 && cp !== 9 && cp !== 13) ? 4 : 0;
+    return __tui_key_event(cp, mods);
+  }
+  if (n === 1) {
+    __tui_consume(s, 1);
+    return __tui_key_event(27, 0);
+  }
+  if (q[1] === 91) {
+    let i = 2;
+    while (i < n && q[i] >= 48 && q[i] <= 63) i++;
+    const pEnd = i;
+    while (i < n && q[i] >= 32 && q[i] <= 47) i++;
+    if (i >= n) return null;
+    const final = String.fromCharCode(q[i]);
+    let params = "";
+    for (let j = 2; j < pEnd; j++) params += String.fromCharCode(q[j]);
+    __tui_consume(s, i + 1);
+    let nums = [];
+    if (params !== "") {
+      const body = params[0] === "<" ? params.slice(1) : params;
+      nums = body.split(";").map(function (p) {
+        if (!/^[0-9]+$/.test(p)) return 0n;
+        const v = BigInt(p);
+        return v > 4611686018427387903n ? 0n : v;
+      });
+    }
+    const nth = function (k, d) { return k < nums.length ? nums[k] : BigInt(d); };
+    const modOf = function (m) { return m <= 1n ? 0 : Number((m - 1n) & 7n); };
+    if (params.length > 0 && params[0] === "<"
+        && (final === "M" || final === "m")) {
+      const b = nth(0, 0);
+      const mods = ((b & 4n) !== 0n ? 1 : 0) | ((b & 8n) !== 0n ? 2 : 0)
+        | ((b & 16n) !== 0n ? 4 : 0);
+      const button = (b & 64n) !== 0n ? 64 + Number(b & 1n)
+        : Number(b & 3n);
+      const code = final === "m" ? 0 : (b & 32n) !== 0n ? 2 : 1;
+      const mx = nth(1, 1) - 1n, my = nth(2, 1) - 1n;
+      return { kind: 2, code: code, x: mx < 0n ? 0n : mx,
+               y: my < 0n ? 0n : my, mods: mods, button: button };
+    }
+    const mods = modOf(nth(1, 1));
+    let code = 0;
+    if (final === "A") code = 1001;
+    else if (final === "B") code = 1002;
+    else if (final === "C") code = 1003;
+    else if (final === "D") code = 1004;
+    else if (final === "H") code = 1005;
+    else if (final === "F") code = 1006;
+    else if (final === "Z") code = 1023;
+    else if (final === "~") {
+      const p0 = nth(0, 0);
+      if (p0 === 1n || p0 === 7n) code = 1005;
+      else if (p0 === 2n) code = 1009;
+      else if (p0 === 3n) code = 1010;
+      else if (p0 === 4n || p0 === 8n) code = 1006;
+      else if (p0 === 5n) code = 1007;
+      else if (p0 === 6n) code = 1008;
+      else if (p0 === 11n) code = 1011;
+      else if (p0 === 12n) code = 1012;
+      else if (p0 === 13n) code = 1013;
+      else if (p0 === 14n) code = 1014;
+      else if (p0 === 15n) code = 1015;
+      else if (p0 === 17n) code = 1016;
+      else if (p0 === 18n) code = 1017;
+      else if (p0 === 19n) code = 1018;
+      else if (p0 === 20n) code = 1019;
+      else if (p0 === 21n) code = 1020;
+      else if (p0 === 23n) code = 1021;
+      else if (p0 === 24n) code = 1022;
+    }
+    if (code === 0) return __tui_no_event();
+    return __tui_key_event(code, final === "Z" ? mods | 1 : mods);
+  }
+  if (q[1] === 79) {
+    if (n < 3) return null;
+    const final = String.fromCharCode(q[2]);
+    __tui_consume(s, 3);
+    let code = 0;
+    if (final === "A") code = 1001;
+    else if (final === "B") code = 1002;
+    else if (final === "C") code = 1003;
+    else if (final === "D") code = 1004;
+    else if (final === "H") code = 1005;
+    else if (final === "F") code = 1006;
+    else if (final === "P") code = 1011;
+    else if (final === "Q") code = 1012;
+    else if (final === "R") code = 1013;
+    else if (final === "S") code = 1014;
+    if (code === 0) return __tui_no_event();
+    return __tui_key_event(code, 0);
+  }
+  const dec = __tui_utf8_decode(q, 1);
+  __tui_consume(s, 1 + dec[1]);
+  return __tui_key_event(dec[0], 2);
+}
+function __tui_poll_event(h, timeoutMs, out) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  out = Math.trunc(out);
+  if (out === 0) return 1;
+  let timeout = Math.trunc(timeoutMs);
+  if (timeout > 2147483647) timeout = 2147483647;
+  else if (timeout < -2147483648) timeout = -1;
+  const deadline = timeout < 0 ? null : Date.now() + timeout;
+  let rc = 0;
+  let ev = __tui_no_event();
+  for (;;) {
+    const parsed = __tui_parse_queue(s);
+    if (parsed) { ev = parsed; break; }
+    const wait = deadline === null ? -1 : deadline - Date.now();
+    if (deadline !== null && wait <= 0) {
+      if (s.queue.length > 0 && s.queue[0] === 27) {
+        __tui_consume(s, 1);
+        ev = __tui_key_event(27, 0);
+      }
+      break;
+    }
+    const sel = __select_ready([0], [], wait);
+    if (!sel.r.has(0)) {
+      if (deadline === null) { rc = 6; break; }
+      const remain = deadline - Date.now();
+      if (remain > 0) {
+        const sab = new SharedArrayBuffer(4);
+        Atomics.wait(new Int32Array(sab), 0, 0, Math.min(10, remain));
+      }
+      continue;
+    }
+    const fs = __node_fs();
+    if (!fs) { rc = 6; break; }
+    const buf = Buffer.alloc(1024);
+    let got = 0;
+    try { got = fs.readSync(0, buf, 0, 1024, null); }
+    catch (e) { rc = 6; break; }
+    if (got === 0) {
+      ev = { kind: 4, code: 0, x: 0, y: 0, mods: 0, button: 0 };
+      break;
+    }
+    const q = new Uint8Array(s.queue.length + got);
+    q.set(s.queue, 0);
+    q.set(buf.subarray(0, got), s.queue.length);
+    s.queue = q;
+  }
+  const vals = [ev.kind, ev.code, ev.x, ev.y, ev.mods, ev.button, 0, 0];
+  for (let i = 0; i < 8; i++)
+    __store(out + 4 * i, "u32",
+            typeof vals[i] === "bigint"
+              ? Number(BigInt.asUintN(32, vals[i])) : vals[i]);
+  return rc;
 }
 function __pidfd_proc(pf) {
   pf = Math.trunc(pf);
@@ -30258,6 +30760,36 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__ts_simple(\"query_exec\", %s, %s, %s)" (arg 0) (arg 1) (arg 2))
        | "sa_ts_tree_edit" ->
            assign (Printf.sprintf "__ts_tree_edit(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6) (arg 7) (arg 8) (arg 9))
+       | "sa_std_tui_supported" ->
+           assign (Printf.sprintf "__tui_supported(%s)" (arg 0))
+       | "sa_std_tui_create" ->
+           assign (Printf.sprintf "__tui_create(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_std_tui_destroy" ->
+           assign (Printf.sprintf "__tui_destroy(%s)" (arg 0))
+       | "sa_std_tui_enter" ->
+           assign (Printf.sprintf "__tui_enter(%s)" (arg 0))
+       | "sa_std_tui_leave" ->
+           assign (Printf.sprintf "__tui_leave_h(%s)" (arg 0))
+       | "sa_std_tui_resize" ->
+           assign (Printf.sprintf "__tui_resize(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_std_tui_size" ->
+           assign (Printf.sprintf "__tui_size(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_std_tui_clear" ->
+           assign (Printf.sprintf "__tui_clear(%s)" (arg 0))
+       | "sa_std_tui_invalidate" ->
+           assign (Printf.sprintf "__tui_invalidate_h(%s)" (arg 0))
+       | "sa_std_tui_set_cell" ->
+           assign (Printf.sprintf "__tui_set_cell(%s, %s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_std_tui_write_text" ->
+           assign (Printf.sprintf "__tui_write_text(%s, %s, %s, %s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6) (arg 7) (arg 8))
+       | "sa_std_tui_render" ->
+           assign (Printf.sprintf "__tui_render(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_tui_flush" ->
+           assign (Printf.sprintf "__tui_flush(%s)" (arg 0))
+       | "sa_std_tui_feed" ->
+           assign (Printf.sprintf "__tui_feed(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_std_tui_poll_event" ->
+           assign (Printf.sprintf "__tui_poll_event(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"
