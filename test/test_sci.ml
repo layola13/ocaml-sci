@@ -51529,6 +51529,214 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* sleep strict-C99 repair (muse 62033): sa_time_sleep_ms/ns
+     and sa_task_sleep_ms/ns must really sleep under
+     -std=c99, where glibc hides CLOCK_* and the
+     clock_gettime/nanosleep prototypes; 30ms sleeps pin
+     >= 20ms elapsed on sa_time_instant_ns (8 checks),
+     differential vs interpreter *)
+  run_case "core_sleep_real" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_sleep_ns(ns: u64) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    a = call @sa_time_instant_ns()
+    r = call @sa_time_sleep_ms(30)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    b = call @sa_time_instant_ns()
+    d = sub b, a
+    !b
+    !a
+    c = call @chkge(d, 20000000)
+    cnt = add cnt, c
+    !c
+    !d
+    a = call @sa_time_instant_ns()
+    r = call @sa_time_sleep_ns(30000000)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    b = call @sa_time_instant_ns()
+    d = sub b, a
+    !b
+    !a
+    c = call @chkge(d, 20000000)
+    cnt = add cnt, c
+    !c
+    !d
+    a = call @sa_time_instant_ns()
+    r = call @sa_task_sleep_ms(30)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    b = call @sa_time_instant_ns()
+    d = sub b, a
+    !b
+    !a
+    c = call @chkge(d, 20000000)
+    cnt = add cnt, c
+    !c
+    !d
+    a = call @sa_time_instant_ns()
+    r = call @sa_task_sleep_ns(30000000)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    b = call @sa_time_instant_ns()
+    d = sub b, a
+    !b
+    !a
+    c = call @chkge(d, 20000000)
+    cnt = add cnt, c
+    !c
+    !d
+    ok = eq cnt, 8
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* missing over-read repair (muse 62033): a pointer-value
+     path_len (2^40) must return the interpreter catch-all
+     codes (canonicalize/read_link 6 with out 0, exists 3,
+     try_exists 0/out 0) instead of segfaulting in
+     memchr/malloc; legit exists/canonicalize echo arms
+     unchanged (11 checks), differential vs interpreter *)
+  run_case "core_fs_huge_path" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const PMISS = utf8:"sa_cx_no_such_xyz"
+@const PDOT = utf8:"."
+@extern sa_std_fs_exists(p: ptr, plen: u64) -> i32
+@extern sa_std_fs_try_exists(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_canonicalize(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_read_link(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_read_buffer_len(h: u64) -> u64
+@extern sa_fs_read_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    huge = 1099511627776
+    store slot+0, 77 as u64
+    r = call @sa_std_fs_canonicalize(&PMISS, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 77 as u64
+    r = call @sa_std_fs_read_link(&PMISS, huge, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_exists(&PMISS, huge)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_std_fs_try_exists(&PMISS, huge, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_exists(&PDOT, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as u64
+    r = call @sa_std_fs_canonicalize(&PMISS, 17, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    ln = call @sa_fs_read_buffer_len(v)
+    c = call @chk(ln, 17)
+    cnt = add cnt, c
+    !c
+    !ln
+    r = call @sa_fs_read_buffer_free(v)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !v
+    !huge
+    !slot
+    ok = eq cnt, 11
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* F-class whole-family inventory pins (2026-12-18): interpreter
      values hand-verified via sa run (cookie parse "a=b" -> handle
      100000 next_handle; sha256 "abc" -> r=0 digest ba7816bf...;
