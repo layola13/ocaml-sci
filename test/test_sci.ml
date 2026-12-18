@@ -21795,6 +21795,448 @@ L_BAD:
     return 1
 |}
 
+let h2ws1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const STATUS = utf8:"{\"module\":\"http2\",\"backend\":\"libnghttp2\",\"supported\":true,\"protocolMachine\":true,\"exports\":[\"client_request\",\"supported\",\"status\",\"version\",\"getDefaultSettings\",\"getPackedSettings\",\"getUnpackedSettings\",\"performServerHandshake\",\"constants\",\"sensitiveHeaders\"]}"
+@const CONST = utf8:"{\"NGHTTP2_NV_FLAG_NONE\":0,\"NGHTTP2_NV_FLAG_NO_INDEX\":1,\"NGHTTP2_NV_FLAG_NO_EMIT_NAME\":2,\"NGHTTP2_NV_FLAG_NO_EMIT_VALUE\":4,\"NGHTTP2_NV_FLAG_NO_NEVER_INDEX\":8,\"FRAME_SETTINGS\":4,\"FRAME_HEADERS\":1,\"FRAME_DATA\":0,\"FRAME_PING\":6,\"FRAME_GOAWAY\":7,\"FRAME_WINDOW_UPDATE\":8,\"FRAME_PRIORITY\":2,\"FRAME_RST_STREAM\":3,\"FLAG_ACK\":1,\"FLAG_END_STREAM\":1,\"FLAG_END_HEADERS\":4,\"DEFAULT_HEADER_TABLE_SIZE\":4096,\"DEFAULT_MAX_CONCURRENT_STREAMS\":4294967295,\"DEFAULT_INITIAL_WINDOW_SIZE\":65535,\"DEFAULT_MAX_FRAME_SIZE\":16384,\"NGHTTP2_SETTINGS_ENABLE_PUSH\":2,\"NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE\":4,\"HTTP_STATUS_OK\":200,\"HTTP2_HEADER_PATH\":\":path\",\"HTTP2_METHOD_GET\":\"GET\"}"
+@const SETTINGS = utf8:"{\"headerTableSize\":4096,\"enablePush\":true,\"initialWindowSize\":65535,\"maxFrameSize\":16384,\"maxConcurrentStreams\":4294967295,\"maxHeaderListSize\":65535,\"maxHeaderSize\":65535,\"enableConnectProtocol\":false}"
+@const SENS = utf8:"[\"authorization\",\"proxy-authorization\",\"cookie\",\"set-cookie\",\"x-api-key\",\"x-auth-token\"]"
+@const WSSTATUS = utf8:"{\"module\":\"ws_client\",\"backend\":\"pure-zig-rfc6455\",\"supported\":true,\"wss\":true}"
+@extern sa_std_http2_supported(&out: ptr) -> i32
+@extern sa_std_http2_status_json(&out: ptr) -> i32
+@extern sa_std_http2_constants_json(&out: ptr) -> i32
+@extern sa_std_http2_get_default_settings_json(&out: ptr) -> i32
+@extern sa_std_http2_sensitive_headers(&out: ptr) -> i32
+@extern sa_std_http2_nghttp2_version_json(&out: ptr) -> i32
+@extern sa_std_ws_client_status_json(&out: ptr) -> i32
+@extern sa_std_http2_buffer_data(h: u64) -> ptr
+@extern sa_std_http2_buffer_len(h: u64) -> u64
+@extern sa_std_http2_buffer_free(h: u64) -> i32
+@extern sa_std_ws_client_buffer_data(h: u64) -> ptr
+@extern sa_std_ws_client_buffer_len(h: u64) -> u64
+@extern sa_std_ws_client_buffer_free(h: u64) -> i32
+@extern sa_std_quic_buffer_data(h: u64) -> ptr
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    np = 0 as ptr
+    neg = sub 0, 1
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_std_http2_supported(&np)
+    c1 = call @chk(v1, -22)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 77 as i64
+    v2 = call @sa_std_http2_supported(&slot)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as u32
+    c3 = call @chk(v3, 1)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_std_http2_status_json(&np)
+    c4 = call @chk(v4, -22)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    store slot+0, 77 as i64
+    v5 = call @sa_std_http2_status_json(&slot)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    h0 = load slot+0 as i64
+    c6 = call @chk(h0, 1000000)
+    cnt = add cnt, c6
+    !c6
+    v7 = call @sa_std_http2_buffer_len(h0)
+    c7 = call @chk(v7, 260)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    bp0 = call @sa_std_http2_buffer_data(h0)
+    v8 = call @memcmp(&bp0, &STATUS, 260)
+    c8 = call @chk(v8, 0)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    !bp0
+    v9 = call @sa_std_http2_constants_json(&np)
+    c9 = call @chk(v9, -22)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    store slot+0, 77 as i64
+    v10 = call @sa_std_http2_constants_json(&slot)
+    c10 = call @chk(v10, 0)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    h1 = load slot+0 as i64
+    c11 = call @chk(h1, 1000001)
+    cnt = add cnt, c11
+    !c11
+    v12 = call @sa_std_http2_buffer_len(h1)
+    c12 = call @chk(v12, 651)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    bp1 = call @sa_std_http2_buffer_data(h1)
+    v13 = call @memcmp(&bp1, &CONST, 651)
+    c13 = call @chk(v13, 0)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    !bp1
+    v14 = call @sa_std_http2_get_default_settings_json(&np)
+    c14 = call @chk(v14, -22)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    store slot+0, 77 as i64
+    v15 = call @sa_std_http2_get_default_settings_json(&slot)
+    c15 = call @chk(v15, 0)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    h2 = load slot+0 as i64
+    c16 = call @chk(h2, 1000002)
+    cnt = add cnt, c16
+    !c16
+    v17 = call @sa_std_http2_buffer_len(h2)
+    c17 = call @chk(v17, 201)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    bp2 = call @sa_std_http2_buffer_data(h2)
+    v18 = call @memcmp(&bp2, &SETTINGS, 201)
+    c18 = call @chk(v18, 0)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    !bp2
+    v19 = call @sa_std_http2_sensitive_headers(&np)
+    c19 = call @chk(v19, -22)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    store slot+0, 77 as i64
+    v20 = call @sa_std_http2_sensitive_headers(&slot)
+    c20 = call @chk(v20, 0)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    h3 = load slot+0 as i64
+    c21 = call @chk(h3, 1000003)
+    cnt = add cnt, c21
+    !c21
+    v22 = call @sa_std_http2_buffer_len(h3)
+    c22 = call @chk(v22, 88)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    bp3 = call @sa_std_http2_buffer_data(h3)
+    v23 = call @memcmp(&bp3, &SENS, 88)
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    !bp3
+    v24 = call @sa_std_ws_client_buffer_len(h0)
+    c24 = call @chk(v24, 0)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    v25 = call @sa_std_ws_client_buffer_data(h0)
+    c25 = call @chk(v25, 0)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = call @sa_std_ws_client_buffer_free(h0)
+    c26 = call @chk(v26, -22)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = call @sa_std_quic_buffer_len(h0)
+    c27 = call @chk(v27, 0)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_std_quic_buffer_free(h0)
+    c28 = call @chk(v28, -22)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    v29 = call @sa_std_http2_nghttp2_version_json(&np)
+    c29 = call @chk(v29, -22)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    store slot+0, 77 as i64
+    v30 = call @sa_std_http2_nghttp2_version_json(&slot)
+    c30 = call @chk(v30, -22)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = load slot+0 as i64
+    c31 = call @chk(v31, 0)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = call @sa_std_ws_client_status_json(&np)
+    c32 = call @chk(v32, -22)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    store slot+0, 77 as i64
+    v33 = call @sa_std_ws_client_status_json(&slot)
+    c33 = call @chk(v33, 0)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    hw = load slot+0 as i64
+    c34 = call @chk(hw, 1000004)
+    cnt = add cnt, c34
+    !c34
+    v35 = call @sa_std_ws_client_buffer_len(hw)
+    c35 = call @chk(v35, 79)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    bpw = call @sa_std_ws_client_buffer_data(hw)
+    v36 = call @memcmp(&bpw, &WSSTATUS, 79)
+    c36 = call @chk(v36, 0)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    !bpw
+    v37 = call @sa_std_http2_buffer_len(hw)
+    c37 = call @chk(v37, 0)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    v38 = call @sa_std_http2_buffer_data(hw)
+    c38 = call @chk(v38, 0)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    v39 = call @sa_std_http2_buffer_free(hw)
+    c39 = call @chk(v39, -22)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = call @sa_std_http2_buffer_len(424242)
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = call @sa_std_http2_buffer_data(424242)
+    c41 = call @chk(v41, 0)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = call @sa_std_http2_buffer_free(424242)
+    c42 = call @chk(v42, -22)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    v43 = call @sa_std_http2_buffer_free(0)
+    c43 = call @chk(v43, 0)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = call @sa_std_http2_buffer_len(neg)
+    c44 = call @chk(v44, 0)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    v45 = call @sa_std_http2_buffer_data(neg)
+    c45 = call @chk(v45, 0)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = call @sa_std_http2_buffer_free(neg)
+    c46 = call @chk(v46, -22)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    v47 = call @sa_std_ws_client_buffer_len(424242)
+    c47 = call @chk(v47, 0)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = call @sa_std_ws_client_buffer_data(424242)
+    c48 = call @chk(v48, 0)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = call @sa_std_ws_client_buffer_free(424242)
+    c49 = call @chk(v49, -22)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = call @sa_std_ws_client_buffer_free(0)
+    c50 = call @chk(v50, 0)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = call @sa_std_ws_client_buffer_len(neg)
+    c51 = call @chk(v51, 0)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = call @sa_std_ws_client_buffer_data(neg)
+    c52 = call @chk(v52, 0)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = call @sa_std_ws_client_buffer_free(neg)
+    c53 = call @chk(v53, -22)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_std_http2_buffer_free(h0)
+    c54 = call @chk(v54, 0)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = call @sa_std_http2_buffer_free(h0)
+    c55 = call @chk(v55, -22)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = call @sa_std_http2_buffer_len(h0)
+    c56 = call @chk(v56, 0)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = call @sa_std_http2_buffer_data(h0)
+    c57 = call @chk(v57, 0)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    v58 = call @sa_std_http2_buffer_free(h1)
+    c58 = call @chk(v58, 0)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    v59 = call @sa_std_http2_buffer_free(h1)
+    c59 = call @chk(v59, -22)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = call @sa_std_http2_buffer_len(h1)
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    v61 = call @sa_std_http2_buffer_data(h1)
+    c61 = call @chk(v61, 0)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    v62 = call @sa_std_http2_buffer_free(h2)
+    c62 = call @chk(v62, 0)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = call @sa_std_http2_buffer_free(h2)
+    c63 = call @chk(v63, -22)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    v64 = call @sa_std_http2_buffer_len(h2)
+    c64 = call @chk(v64, 0)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    v65 = call @sa_std_http2_buffer_data(h2)
+    c65 = call @chk(v65, 0)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = call @sa_std_http2_buffer_free(h3)
+    c66 = call @chk(v66, 0)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = call @sa_std_http2_buffer_free(h3)
+    c67 = call @chk(v67, -22)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    v68 = call @sa_std_http2_buffer_len(h3)
+    c68 = call @chk(v68, 0)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_std_http2_buffer_data(h3)
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    v70 = call @sa_std_ws_client_buffer_free(hw)
+    c70 = call @chk(v70, 0)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = call @sa_std_ws_client_buffer_free(hw)
+    c71 = call @chk(v71, -22)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = call @sa_std_ws_client_buffer_len(hw)
+    c72 = call @chk(v72, 0)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    le1 = call @sa_std_last_error()
+    c73 = call @chk(le1, le0)
+    cnt = add cnt, c73
+    !c73
+    !le1
+    !le0
+    !neg
+    !h0
+    !h1
+    !h2
+    !h3
+    !hw
+    !slot
+    done = eq cnt, 73
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+
 let udp_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const HOST4 = utf8:"127.0.0.1"
@@ -72941,6 +73383,18 @@ L_N:\n\
            storing -1, response_status zeroing,
            last_error untouched; exact, 118 checks *)
         ("quic1", quic1_src);
+        (* http2/ws_client probe surface: http2 supported
+           storing 1, status/constants/default-settings/
+           sensitive-headers and ws_client status json
+           exact bytes with consecutive handles from
+           1000000 in their own probe families (cross-
+           family and quic trio checks), nghttp2_version
+           zeroing the out slot at -22 without allocating
+           (next handle proves it), null out -22,
+           unknown/negative handles, free of 0, double-
+           free and data/len after free, last_error
+           untouched; exact, 73 checks *)
+        ("h2ws1", h2ws1_src);
         (* tcp options/timeout/peek/vectored/clone/raw-fd/
            send-file (the remaining sa_std_net_tcp_* names):
            options are bookkeeping remembered per bare

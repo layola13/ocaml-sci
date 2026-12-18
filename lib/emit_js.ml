@@ -806,6 +806,16 @@
      untouched, capabilities/constants json probe
      buffers from the shared 1000000 counter in the
      quic family, none touching [sa_std_last_error]),
+     the http2/ws_client probe surface ([sa_std_http2_*]
+     9 names: supported storing 1, status/constants/
+     default-settings/sensitive-headers json probe
+     buffers, nghttp2_version_json zeroing the out slot
+     and reporting -22 without allocating; [sa_std_ws_client_*]
+     4 names: status json probe buffer; buffer_data/
+     len/free family-scoped for both, handles from the
+     shared 1000000 counter, null out -22, free of 0
+     succeeding and unknown -22, none touching
+     [sa_std_last_error]),
      the http client/request construction core
      ([sa_http_client_new]/[sa_http_client_new_with_profile]/
      [sa_http_client_new_with_proxy]/
@@ -17946,6 +17956,58 @@ function __quic_buffer_free(h) {
   __quic_probe.delete(h);
   return 0;
 }
+/* HTTP2/WS_CLIENT probe surface (sa_std_http2_* 9
+   names, sa_std_ws_client_* 4 names), mirroring the
+   interpreter: http2 supported stores 1 (null out
+   -22), status/constants/get_default_settings/
+   sensitive_headers and ws_client status hand out
+   json probe buffers from the shared 1000000 counter
+   in their own families (buffer_data/len/free
+   family-scoped, free of 0 succeeding, unknown
+   -22), nghttp2_version_json zeroes the out slot
+   and reports -22 without allocating a handle;
+   none of the surface touches sa_std_last_error.
+   The real http2 client/server-handshake and
+   ws_client connect/send/recv names are not part of
+   this probe unit. */
+const __http2_probe = new Map();
+const __ws_client_probe = new Map();
+function __http2_supported(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u32", 1);
+  return 0;
+}
+function __h2ws_json(map, out, text) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const h = __fs_next++;
+  map.set(h, __encoder.encode(text));
+  __store(out, "u64", h);
+  return 0;
+}
+function __http2_version_json(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  return -22;
+}
+function __h2ws_buffer_data(map, h) {
+  const bytes = map.get(Math.trunc(h));
+  return bytes === undefined ? 0 : __intern(bytes);
+}
+function __h2ws_buffer_len(map, h) {
+  const bytes = map.get(Math.trunc(h));
+  return bytes === undefined ? 0 : bytes.length;
+}
+function __h2ws_buffer_free(map, h) {
+  h = Math.trunc(h);
+  if (h === 0) return 0;
+  if (!map.has(h)) return -22;
+  map.delete(h);
+  return 0;
+}
 /* Net tcp step3: the rest of sa_std_net_tcp_* (connect
    timeout forms, peek, vectored read/write, send_file,
    try_clone, from_raw_fd, set_nonblocking and every
@@ -24421,6 +24483,68 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__quic_buffer_len(%s)" (arg 0))
        | "sa_std_quic_buffer_free" ->
            assign (Printf.sprintf "__quic_buffer_free(%s)" (arg 0))
+       | "sa_std_http2_supported" ->
+           assign (Printf.sprintf "__http2_supported(%s)" (arg 0))
+       | "sa_std_http2_status_json" ->
+           assign
+             (Printf.sprintf
+                "__h2ws_json(__http2_probe, %s, %s)" (arg 0)
+                (js_string
+                   "{\"module\":\"http2\",\"backend\":\"libnghttp2\",\"supported\":true,\"protocolMachine\":true,\"exports\":[\"client_request\",\"supported\",\"status\",\"version\",\"getDefaultSettings\",\"getPackedSettings\",\"getUnpackedSettings\",\"performServerHandshake\",\"constants\",\"sensitiveHeaders\"]}"))
+       | "sa_std_http2_constants_json" ->
+           assign
+             (Printf.sprintf
+                "__h2ws_json(__http2_probe, %s, %s)" (arg 0)
+                (js_string
+                   "{\"NGHTTP2_NV_FLAG_NONE\":0,\"NGHTTP2_NV_FLAG_NO_INDEX\":1,\"NGHTTP2_NV_FLAG_NO_EMIT_NAME\":2,\"NGHTTP2_NV_FLAG_NO_EMIT_VALUE\":4,\"NGHTTP2_NV_FLAG_NO_NEVER_INDEX\":8,\"FRAME_SETTINGS\":4,\"FRAME_HEADERS\":1,\"FRAME_DATA\":0,\"FRAME_PING\":6,\"FRAME_GOAWAY\":7,\"FRAME_WINDOW_UPDATE\":8,\"FRAME_PRIORITY\":2,\"FRAME_RST_STREAM\":3,\"FLAG_ACK\":1,\"FLAG_END_STREAM\":1,\"FLAG_END_HEADERS\":4,\"DEFAULT_HEADER_TABLE_SIZE\":4096,\"DEFAULT_MAX_CONCURRENT_STREAMS\":4294967295,\"DEFAULT_INITIAL_WINDOW_SIZE\":65535,\"DEFAULT_MAX_FRAME_SIZE\":16384,\"NGHTTP2_SETTINGS_ENABLE_PUSH\":2,\"NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE\":4,\"HTTP_STATUS_OK\":200,\"HTTP2_HEADER_PATH\":\":path\",\"HTTP2_METHOD_GET\":\"GET\"}"))
+       | "sa_std_http2_get_default_settings_json" ->
+           assign
+             (Printf.sprintf
+                "__h2ws_json(__http2_probe, %s, %s)" (arg 0)
+                (js_string
+                   "{\"headerTableSize\":4096,\"enablePush\":true,\"initialWindowSize\":65535,\"maxFrameSize\":16384,\"maxConcurrentStreams\":4294967295,\"maxHeaderListSize\":65535,\"maxHeaderSize\":65535,\"enableConnectProtocol\":false}"))
+       | "sa_std_http2_sensitive_headers" ->
+           assign
+             (Printf.sprintf
+                "__h2ws_json(__http2_probe, %s, %s)" (arg 0)
+                (js_string
+                   "[\"authorization\",\"proxy-authorization\",\"cookie\",\"set-cookie\",\"x-api-key\",\"x-auth-token\"]"))
+       | "sa_std_http2_nghttp2_version_json" ->
+           assign
+             (Printf.sprintf "__http2_version_json(%s)" (arg 0))
+       | "sa_std_http2_buffer_data" ->
+           assign
+             (Printf.sprintf
+                "__h2ws_buffer_data(__http2_probe, %s)" (arg 0))
+       | "sa_std_http2_buffer_len" ->
+           assign
+             (Printf.sprintf
+                "__h2ws_buffer_len(__http2_probe, %s)" (arg 0))
+       | "sa_std_http2_buffer_free" ->
+           assign
+             (Printf.sprintf
+                "__h2ws_buffer_free(__http2_probe, %s)" (arg 0))
+       | "sa_std_ws_client_status_json" ->
+           assign
+             (Printf.sprintf
+                "__h2ws_json(__ws_client_probe, %s, %s)" (arg 0)
+                (js_string
+                   "{\"module\":\"ws_client\",\"backend\":\"pure-zig-rfc6455\",\"supported\":true,\"wss\":true}"))
+       | "sa_std_ws_client_buffer_data" ->
+           assign
+             (Printf.sprintf
+                "__h2ws_buffer_data(__ws_client_probe, %s)"
+                (arg 0))
+       | "sa_std_ws_client_buffer_len" ->
+           assign
+             (Printf.sprintf
+                "__h2ws_buffer_len(__ws_client_probe, %s)"
+                (arg 0))
+       | "sa_std_ws_client_buffer_free" ->
+           assign
+             (Printf.sprintf
+                "__h2ws_buffer_free(__ws_client_probe, %s)"
+                (arg 0))
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"
