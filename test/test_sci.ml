@@ -96579,6 +96579,74 @@ L_E:
     call @sa_print_bytes(&ABC, 4294967299)
     return 0
 |} 229 "";
+  (* resweep8 combo: narrow-declaration arms read back
+     (fmt base i32 2^32+16 decimal byte 50, buffer_len
+     return i8 = 200, sha256 len u16 65539 digest byte
+     254); verified both ends manually before insert. *)
+  run_case "sweep_narrow_combo_resweep8" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const ABC = utf8:"abc"
+@extern sa_fmt_i64(v: i64, base: i32) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> i8
+@extern sa_fmt_bytes(&data: ptr, len: u64) -> u64
+@extern sa_sha256(&data: ptr, data_len: u16, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    h = call @sa_fmt_i64(255, 4294967312)
+    p = call @sa_fmt_buffer_data(h)
+    bv = load p+0 as u8
+    c = call @chk(bv, 50)
+    cnt = add cnt, c
+    !c
+    !bv
+    !p
+    !h
+    big = alloc 200
+    memset big, 97, 200
+    h = call @sa_fmt_bytes(&big, 200)
+    v = call @sa_fmt_buffer_len(h)
+    c = call @chk(v, 200)
+    cnt = add cnt, c
+    !c
+    !v
+    !h
+    !big
+    out = alloc 32
+    r = call @sa_sha256(&ABC, 65539, &out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    bv = load out+0 as u8
+    c = call @chk(bv, 254)
+    cnt = add cnt, c
+    !c
+    !bv
+    !out
+    c = call @chk(cnt, 4)
+    br c -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    !c
+    !cnt
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    !c
+    !cnt
+    return 1
+|}) 0 "ok\n";
   let shadow_c =
     emit_src
       (prelude
