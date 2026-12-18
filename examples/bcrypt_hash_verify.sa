@@ -1,0 +1,292 @@
+// bcrypt hash+verify (unit 86a): interp Bcrypt
+// EksBlowfish mirror; hash out_len null -> 1, zeroed
+// first, cost u32-masked 4..31, cap<60 -> 9 after
+// out_len=60, out null -> 1; verify out u32 zeroed,
+// non-60/no-$2 -> 1, unprocessable -> 0 match 0,
+// $2x$ sign-extension, pw NUL truncation.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_bcrypt_hash(pw: ptr, pwlen: u64, cost: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_bcrypt_verify(pw: ptr, pwlen: u64, hash: ptr, hashlen: u64, out: ptr) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const HELLO = utf8:"hello"
+@const WRONG = utf8:"hellp"
+@const HASH2B = utf8:"$2b$04$abcdefghijklmnopqrstuuwHJMEGjfAzmL1lWmUmlphguIbWfjYey"
+@const HASH2Y = utf8:"$2y$04$abcdefghijklmnopqrstuuwHJMEGjfAzmL1lWmUmlphguIbWfjYey"
+@const HASH2A = utf8:"$2a$06$If6bvum7DFjUnE9p2uDeDu1/XpgfvI8PbV8YFdl.4.xEjHbPYIm/u"
+@const HASH2X = utf8:"$2x$04$abcdefghijklmnopqrstuuM5EcOEyApNZsX8w1.IjfjLSymBMfxcC"
+@const HASH61 = utf8:"$2b$04$abcdefghijklmnopqrstuuwHJMEGjfAzmL1lWmUmlphguIbWfjYeyx"
+@const HASH3B = utf8:"$3b$04$abcdefghijklmnopqrstuuwHJMEGjfAzmL1lWmUmlphguIbWfjYey"
+@const HASH2Z = utf8:"$2z$04$abcdefghijklmnopqrstuuwHJMEGjfAzmL1lWmUmlphguIbWfjYey"
+@const HASHC03 = utf8:"$2b$03$abcdefghijklmnopqrstuuwHJMEGjfAzmL1lWmUmlphguIbWfjYey"
+@const HASHC32 = utf8:"$2b$32$abcdefghijklmnopqrstuuwHJMEGjfAzmL1lWmUmlphguIbWfjYey"
+@const HASHC0A = utf8:"$2b$0a$abcdefghijklmnopqrstuuwHJMEGjfAzmL1lWmUmlphguIbWfjYey"
+@const HASHSALT = utf8:"$2b$04$*bcdefghijklmnopqrstuuwHJMEGjfAzmL1lWmUmlphguIbWfjYey"
+@const HASHBAD3 = utf8:"$2bx04$abcdefghijklmnopqrstuuwHJMEGjfAzmL1lWmUmlphguIbWfjYey"
+@const HASHTAMP = utf8:"$2b$04$abcdefghijklmnopqrstuuwHJMEGjfAzmL1lWmUmlphguIbWfjYeA"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    neg5 = sub 0, 5
+    out = alloc 128
+    olen = alloc 8
+    mout = alloc 8
+    pwbuf = alloc 32
+    nullp = 0 as ptr
+    r = call @sa_bcrypt_hash(&HELLO, 5, 4, out, 128, nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    store olen+0, 777 as u64
+    r = call @sa_bcrypt_hash(nullp, 5, 4, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_hash(&HELLO, 0, 4, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_hash(&HELLO, neg1, 4, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_hash(&HELLO, 5, 3, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_hash(&HELLO, 5, 32, out, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_hash(&HELLO, 5, 4, out, 59, olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_hash(&HELLO, 5, 4, out, neg1, olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_hash(&HELLO, 5, 4, nullp, 128, olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_hash(&HELLO, 5, 4, out, 128, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load olen+0 as u64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    b = load out+0 as u8
+    c = call @chk(b, 36)
+    cnt = add cnt, c
+    p1 = ptr_add out, 1
+    b = load p1+0 as u8
+    c = call @chk(b, 50)
+    cnt = add cnt, c
+    p2 = ptr_add out, 2
+    b = load p2+0 as u8
+    c = call @chk(b, 98)
+    cnt = add cnt, c
+    p3 = ptr_add out, 3
+    b = load p3+0 as u8
+    c = call @chk(b, 36)
+    cnt = add cnt, c
+    p4 = ptr_add out, 4
+    b = load p4+0 as u8
+    c = call @chk(b, 48)
+    cnt = add cnt, c
+    p5 = ptr_add out, 5
+    b = load p5+0 as u8
+    c = call @chk(b, 52)
+    cnt = add cnt, c
+    p6 = ptr_add out, 6
+    b = load p6+0 as u8
+    c = call @chk(b, 36)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, out, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&WRONG, 5, out, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_hash(&HELLO, 5, 4294967300, out, 128, olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASH2B, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&WRONG, 5, &HASH2B, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 0, &HASH2A, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, neg5, &HASH2A, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASH2Y, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    store pwbuf+0, 255 as u8
+    q1 = ptr_add pwbuf, 1
+    store q1+0, 254 as u8
+    q2 = ptr_add pwbuf, 2
+    store q2+0, 128 as u8
+    q3 = ptr_add pwbuf, 3
+    store q3+0, 97 as u8
+    q4 = ptr_add pwbuf, 4
+    store q4+0, 98 as u8
+    q5 = ptr_add pwbuf, 5
+    store q5+0, 99 as u8
+    r = call @sa_bcrypt_verify(pwbuf, 6, &HASH2X, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    store pwbuf+0, 104 as u8
+    store q1+0, 101 as u8
+    store q2+0, 108 as u8
+    store q3+0, 108 as u8
+    store q4+0, 111 as u8
+    store q5+0, 0 as u8
+    q6 = ptr_add pwbuf, 6
+    store q6+0, 106 as u8
+    q7 = ptr_add pwbuf, 7
+    store q7+0, 117 as u8
+    q8 = ptr_add pwbuf, 8
+    store q8+0, 110 as u8
+    q9 = ptr_add pwbuf, 9
+    store q9+0, 107 as u8
+    r = call @sa_bcrypt_verify(pwbuf, 10, &HASH2B, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASH2B, 60, nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    store mout+0, 777 as u32
+    r = call @sa_bcrypt_verify(nullp, 5, &HASH2B, 60, mout)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, nullp, 60, mout)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASH2B, 59, mout)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASH61, 61, mout)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASH2B, neg1, mout)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASH3B, 60, mout)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASH2Z, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASHC03, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASHC32, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASHC0A, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASHSALT, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASHBAD3, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    r = call @sa_bcrypt_verify(&HELLO, 5, &HASHTAMP, 60, mout)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    v = load mout+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !p1
+    !p2
+    !p3
+    !p4
+    !p5
+    !p6
+    !q1
+    !q2
+    !q3
+    !q4
+    !q5
+    !q6
+    !q7
+    !q8
+    !q9
+    !out
+    !olen
+    !mout
+    !pwbuf
+    done = eq cnt, 62
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
