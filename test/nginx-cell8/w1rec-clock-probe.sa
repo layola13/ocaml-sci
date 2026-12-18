@@ -1,0 +1,91 @@
+@import "sa_std/time/time.sai"
+
+// clock segment probe (muse 62873): exit 0 = pass.
+// 1 = sleep delta too small, 2 = sleep delta too large,
+// 3 = non-monotonic sample, 4 = 1M calls too slow (syscall path),
+// 5 = second sleep delta off after fast path warmed.
+@main() -> i32!:
+L_ENTRY:
+    t0 = call @sa_time_instant_ns()
+    sl = call @sa_time_sleep_ms(120)
+    t1 = call @sa_time_instant_ns()
+    d1 = sub t1, t0
+    lo = lt d1, 100000000
+    br lo -> L_LOW, L_CHKHI
+L_LOW:
+    !lo
+    return 1
+L_CHKHI:
+    !lo
+    hi = gt d1, 250000000
+    br hi -> L_HIGH, L_MONO
+L_HIGH:
+    !hi
+    return 2
+L_MONO:
+    !hi
+    prev = t1
+    i = 0
+    jmp L_MHEAD
+L_MHEAD:
+    mc = lt i, 200000
+    br mc -> L_MBODY, L_RATE
+L_MBODY:
+    !mc
+    cur = call @sa_time_instant_ns()
+    bad = lt cur, prev
+    br bad -> L_BAD, L_MNEXT
+L_BAD:
+    !bad
+    return 3
+L_MNEXT:
+    !bad
+    prev = cur
+    i = add i, 1
+    jmp L_MHEAD
+L_RATE:
+    !mc
+    r0 = call @sa_time_instant_ns()
+    j = 0
+    jmp L_RHEAD
+L_RHEAD:
+    rc = lt j, 1000000
+    br rc -> L_RBODY, L_RDONE
+L_RBODY:
+    !rc
+    sink = call @sa_time_instant_ns()
+    !sink
+    j = add j, 1
+    jmp L_RHEAD
+L_RDONE:
+    !rc
+    r1 = call @sa_time_instant_ns()
+    rd = sub r1, r0
+    slow = gt rd, 100000000
+    br slow -> L_SLOW, L_AGAIN
+L_SLOW:
+    !slow
+    return 4
+L_AGAIN:
+    !slow
+    t2 = call @sa_time_instant_ns()
+    sl2 = call @sa_time_sleep_ms(60)
+    t3 = call @sa_time_instant_ns()
+    d2 = sub t3, t2
+    lo2 = lt d2, 50000000
+    br lo2 -> L_OFF, L_CHK2
+L_OFF:
+    !lo2
+    return 5
+L_CHK2:
+    !lo2
+    hi2 = gt d2, 150000000
+    br hi2 -> L_OFF2, L_PASS
+L_OFF2:
+    !hi2
+    return 5
+L_PASS:
+    !hi2
+    !sl
+    !sl2
+    return 0
