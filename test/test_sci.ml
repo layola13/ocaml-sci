@@ -50867,6 +50867,227 @@ L_BAD:
         @main() -> i32:\nL_E:\n    a = call @g(1)\n    b = call @g(0)\n\
         \    !a\n    !b\n    return 0\n")
     0 "v=1.000000\nv=2.500000\n";
+  (* generic div/rem/shr/lt/gt signedness follows the lhs tracked
+     type like the interpreter (unsigned lhs -> unsigned form,
+     logical shr masked to lhs width; sdiv/udiv stay explicit);
+     expectations verified against the interpreter first,
+     14 checks + signed INT64_MIN/-1 wrap *)
+  run_case "generic_signedness" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sh(v: u8) -> i64:
+L_E:
+    r = shr v, 1
+    !v
+    return r
+@lh(v: u8) -> i64:
+L_E:
+    r = lshr v, 1
+    !v
+    return r
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 8
+    store p+0, -7 as i64
+    x = load p+0 as u64
+    q = div x, 2
+    c = call @chk(q, 9223372036854775804)
+    cnt = add cnt, c
+    !c
+    !q
+    r = rem x, 2
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    s = shr x, 1
+    c = call @chk(s, 9223372036854775804)
+    cnt = add cnt, c
+    !c
+    !s
+    t = lt x, 0
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    g = gt x, 0
+    c = call @chk(g, 1)
+    cnt = add cnt, c
+    !c
+    !g
+    y = load p+0 as i64
+    q2 = div y, 2
+    c = call @chk(q2, -3)
+    cnt = add cnt, c
+    !c
+    !q2
+    r2 = rem y, 2
+    c = call @chk(r2, -1)
+    cnt = add cnt, c
+    !c
+    !r2
+    s2 = shr y, 1
+    c = call @chk(s2, -4)
+    cnt = add cnt, c
+    !c
+    !s2
+    t2 = lt y, 0
+    c = call @chk(t2, 1)
+    cnt = add cnt, c
+    !c
+    !t2
+    g2 = gt y, 0
+    c = call @chk(g2, 0)
+    cnt = add cnt, c
+    !c
+    !g2
+    sd = sdiv x, 2
+    c = call @chk(sd, -3)
+    cnt = add cnt, c
+    !c
+    !sd
+    ud = udiv y, 2
+    c = call @chk(ud, 9223372036854775804)
+    cnt = add cnt, c
+    !c
+    !ud
+    a1 = call @sh(300)
+    c = call @chk(a1, 22)
+    cnt = add cnt, c
+    !c
+    !a1
+    a2 = call @lh(300)
+    c = call @chk(a2, 22)
+    cnt = add cnt, c
+    !c
+    !a2
+    !x
+    !y
+    !p
+    ok = eq cnt, 14
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "div_overflow_c" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_E:
+    p = alloc 8
+    store p+0, -9223372036854775808 as i64
+    m = load p+0 as i64
+    q = sdiv m, -1
+    r = srem m, -1
+    a = eq q, -9223372036854775808
+    b = eq r, 0
+    s = add a, b
+    ok = eq s, 2
+    !q
+    !r
+    !a
+    !b
+    !s
+    !m
+    !p
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* same-sign merge stays fine; sign-class (or shr mask width)
+     conflict at a merge fails loudly, never picks one path *)
+  run_case "merge_div_unsigned_widths" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@f(c: i64) -> i64:
+L_E:
+    p = alloc 8
+    store p+0, -7 as i64
+    cond = ne c, 0
+    br cond -> L_A, L_B
+L_A:
+    !cond
+    x = load p+0 as u64
+    jmp L_M
+L_B:
+    !cond
+    x = load p+0 as u32
+    jmp L_M
+L_M:
+    q = div x, 2
+    !x
+    !p
+    return q
+@main() -> i32:
+L_E:
+    a = call @f(1)
+    b = call @f(0)
+    ok1 = eq a, 9223372036854775804
+    ok2 = eq b, 2147483644
+    s = add ok1, ok2
+    ok = eq s, 2
+    !a
+    !b
+    !ok1
+    !ok2
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  let merge_sign_src op =
+    "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+     \    store p+0, -7 as i64\n    c = eq 1, 1\n\
+     \    br c -> L_U, L_I\n\
+     L_U:\n    x = load p+0 as u64\n    jmp L_J\n\
+     L_I:\n    x = load p+0 as i64\n    jmp L_J\n\
+     L_J:\n    z = " ^ op ^ " x, 2\n    !z\n    !x\n    !c\n    !p\n\
+     \    return 0\n"
+  in
+  check "emit_c merge div sign conflict fails loudly"
+    (emit_fails (merge_sign_src "div"));
+  check "emit_c merge rem sign conflict fails loudly"
+    (emit_fails (merge_sign_src "rem"));
+  check "emit_c merge shr sign conflict fails loudly"
+    (emit_fails (merge_sign_src "shr"));
+  check "emit_c merge lt sign conflict fails loudly"
+    (emit_fails (merge_sign_src "lt"));
+  check "emit_c merge gt sign conflict fails loudly"
+    (emit_fails (merge_sign_src "gt"));
+  check "emit_c merge shr width conflict fails loudly"
+    (emit_fails
+       "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+        \    store p+0, 300 as u64\n    c = eq 1, 1\n\
+        \    br c -> L_U, L_I\n\
+        L_U:\n    x = load p+0 as u8\n    jmp L_J\n\
+        L_I:\n    x = load p+0 as u16\n    jmp L_J\n\
+        L_J:\n    z = shr x, 1\n    !z\n    !x\n    !c\n    !p\n\
+        \    return 0\n");
   (* straight-line redefinition: the first zext must mask to the
      i8 width in force at that point, not the u64 redefinition
      textually after it *)
