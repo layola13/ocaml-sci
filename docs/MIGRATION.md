@@ -525,10 +525,10 @@ a k b k c k d k (e k f) k g、a k b k c k d k e k (f k g)），
 分组覆盖优先、余下条件与组作一个原子按同一优先级
 组合；? 参数按书写顺序绑定；SELECT（ORDER BY/LIMIT/
 GROUP BY/HAVING/DISTINCT 组合）、UPDATE、DELETE 全
-支持。第八条件、第二对括号、嵌套括号、括号内单
-条件/三条件、括号无外侧条件、未闭合括号、未知列
-（任一条件）均 prepare/query/exec 报错 1 且 out 槽
-清零；ASM 第七条件区落 scratch 54944 起
+支持。第八条件（当时，单元 46 起八条件）、第二对括号、
+嵌套括号、括号内单条件/三条件、括号无外侧条件、
+未闭合括号、未知列（任一条件）均 prepare/query/exec
+报错 1 且 out 槽清零；ASM 第七条件区落 scratch 54944 起
 （flag/col/name/val/op/val2/in_vals/in_n/like tokens），
 conn6 在 55544，既有布局不动）、
 sqlite HAVING 六条件（单元 43，interp 与 ASM 同语义：
@@ -574,6 +574,25 @@ DISTINCT、ORDER BY 非分组列均 prepare/query/exec
 报错 1 且 out 槽清零；ASM 第六分组列区落 scratch
 57232（col）/57240（name[16]），ORDER BY 分组键
 编码扩 -7，既有布局不动）、
+sqlite 八条件 WHERE（单元 46，interp 与 ASM 同语义：
+WHERE 至多八条件，条件形全套（比较、IS [NOT] 值/NULL、
+[NOT] BETWEEN/IN/LIKE/GLOB），同连接符八 AND/八 OR 与
+混合 AND/OR 均支持，混合按 SQLite 优先级 AND 高于 OR
+（OR 的 AND 组，判别形测试钉死）；单层括号可组
+三至八条件中任意相邻两条件（八条件七种位置
+(a k b) k c k d k e k f k g k h、a k (b k c) k d k e k f
+k g k h、a k b k (c k d) k e k f k g k h、a k b k c k
+(d k e) k f k g k h、a k b k c k d k (e k f) k g k h、
+a k b k c k d k e k (f k g) k h、a k b k c k d k e k f k
+(g k h)），分组覆盖优先、余下条件与组作一个原子按
+同一优先级组合；? 参数按书写顺序绑定；SELECT
+（ORDER BY/LIMIT/GROUP BY/HAVING/DISTINCT 组合）、
+UPDATE、DELETE 全支持。第九条件、第二对括号、嵌套
+括号、括号内单条件/三条件、括号无外侧条件、未闭合
+括号、未知列（任一条件）均 prepare/query/exec 报错 1
+且 out 槽清零；ASM 第八条件区落 scratch 57264 起
+（flag/col/name/val/op/val2/in_vals/in_n/like tokens），
+conn7 在 57864，既有布局不动）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
