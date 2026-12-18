@@ -346,6 +346,12 @@ net send_file 改真发送），缺口 826→787。余大族
 sa_std_tls 53 / sa_std_process 50 / sa_fs_metadata 40 /
 sa_std_ssh 26 等逐单元推进。普查仍 1942/1942，
 test_wasm 76/76。详见 RESULT-WASM-UNIT39.md。
+单元 40 完整度续：sa_fs_metadata 族 40 名（fallible
+handle/json + 访问器，mode=perm 位、rdev 恒 0、坏句柄回 0，
+与 sa_std_fs_metadata 共用 metas 表）与 sa_fs_dir 族 14 名
++ fallible read_dir entries/json（bulk 记录布局镜像 interp，
+共用 entries 表），缺口 787→731。普查仍 1942/1942，
+test_wasm 76/76。详见 RESULT-WASM-UNIT40.md。
 
 ```bash
 dune build -j 2
