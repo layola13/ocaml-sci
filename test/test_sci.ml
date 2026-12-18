@@ -22413,6 +22413,894 @@ L_BAD:
     return 1
 |}
 
+let h2real1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const SCRIPTB = utf8:"import socket\nsrv=socket.socket();srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\nsrv.bind(('127.0.0.1',18297));srv.listen(8)\ndef frame(t,flags,sid,payload):\n    return len(payload).to_bytes(3,'big')+bytes([t,flags])+sid.to_bytes(4,'big')+payload\nclass R:\n    def __init__(s,c): s.c=c;s.buf=b''\n    def exact(s,n):\n        while len(s.buf)<n:\n            x=s.c.recv(65536)\n            if not x: raise EOFError\n            s.buf+=x\n        out,s.buf=s.buf[:n],s.buf[n:];return out\n    def frame(s):\n        h=s.exact(9);ln=int.from_bytes(h[:3],'big')\n        return h[3],h[4],int.from_bytes(h[5:],'big')&0x7fffffff,(s.exact(ln) if ln else b'')\ndef read_req(r):\n    assert r.exact(24)==b'PRI * HTTP/2.0\\r\\n\\r\\nSM\\r\\n\\r\\n'\n    settings=None;headers=b'';body=b''\n    while True:\n        t,fl,sid,p=r.frame()\n        if t==4: settings=p\n        elif t==1:\n            headers=p\n            if fl&1: break\n        elif t==0:\n            body+=p\n            if fl&1: break\n    return settings,headers,body\n# conn1 with_settings POST, huffman response, ping\nc,_=srv.accept();c.settimeout(10);r=R(c)\nsettings,headers,body=read_req(r)\nassert settings==bytes.fromhex('0063000000070004000186a0'),settings.hex()\nassert b':method' in headers and b'POST' in headers and b'/echo?q=1' in headers\nassert body==b'ping-body',body\nc.sendall(frame(4,0,0,b'\\x00\\x03\\x00\\x00\\x00\\x64'))\nc.sendall(frame(6,0,0,b'abcdefgh'))\nresp=bytes.fromhex('885f87497ca58ae819aa4085f2b24a84ff919cb450753c1eca245272d141d4f07b2893')\nc.sendall(frame(1,0x4,1,resp))\nc.sendall(frame(0,0,1,b'hello '))\nc.sendall(frame(0,1,1,b'h2c!'))\nacks=[]\ntry:\n    while True:\n        t,fl,sid,p=r.frame();acks.append((t,fl,p))\nexcept Exception:\n    pass\nassert (4,1,b'') in acks and (6,1,b'abcdefgh') in acks,acks\nc.close()\n# conn2 plain GET, literal 404 headers end-stream\nc,_=srv.accept();c.settimeout(10);r=R(c)\nsettings,headers,body=read_req(r)\nassert settings==b'' and b'GET' in headers and body==b''\nlit=b'\\x00\\x07:status\\x03'+b'404'+b'\\x00\\x03x-a\\x01b'\nc.sendall(frame(1,0x5,1,lit))\nc.close()\n# conn3 garbage\nc,_=srv.accept();c.settimeout(10);r=R(c)\nsettings,headers,body=read_req(r)\nc.sendall(b'garbage!');c.close()\n# conn4 goaway only\nc,_=srv.accept();c.settimeout(10);r=R(c)\nsettings,headers,body=read_req(r)\nc.sendall(frame(7,0,0,(1).to_bytes(4,'big')+(0).to_bytes(4,'big')))\nc.close()\n# conn5 bad settings: dial then close, nothing sent\nc,_=srv.accept();c.settimeout(10)\nassert c.recv(4096)==b''\nc.close()"
+@const SET1 = utf8:"{\"headerTableSize\":4096,\"enablePush\":false,\"initialWindowSize\":65535,\"customSettings\":{\"99\":7,\"1\":123,\"0x64\":9}}"
+@const SET1_UNPACKED = utf8:"{\"headerTableSize\":4096,\"initialWindowSize\":65535,\"enablePush\":false,\"customSettings\":{\"99\":7,\"100\":9}}"
+@const BADJSON = utf8:"{bad"
+@const EMPTYJSON = utf8:"{}"
+@const SET11 = utf8:"{\"customSettings\":{\"100\":1,\"101\":1,\"102\":1,\"103\":1,\"104\":1,\"105\":1,\"106\":1,\"107\":1,\"108\":1,\"109\":1,\"110\":1}}"
+@const SET_MFS = utf8:"{\"maxFrameSize\":100}"
+@const SET_EP1 = utf8:"{\"enablePush\":1}"
+@const SET_IWS = utf8:"{\"initialWindowSize\":2147483648}"
+@const SET_NEG = utf8:"{\"headerTableSize\":-1}"
+@const SET_FRAC = utf8:"{\"headerTableSize\":1.5}"
+@const SET_FLOAT = utf8:"{\"headerTableSize\":4096.0,\"unknownKey\":[1,2]}"
+@const SET_DUP = utf8:"{\"headerTableSize\":1,\"headerTableSize\":8192}"
+@const SET_MHLS = utf8:"{\"maxHeaderListSize\":12345,\"maxHeaderSize\":999}"
+@const UNPACKED0 = utf8:"{}"
+@const PREFACE = utf8:"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+@const SET_PUSH = utf8:"{\"enablePush\":true}"
+@const META1 = utf8:"{\"preface\":true,\"clientSettings\":{\"maxConcurrentStreams\":100},\"clientSettingsBytes\":6,\"serverSettingsBytes\":0,\"outboundBytes\":18,\"frames\":[\"SETTINGS\",\"SETTINGS_ACK\"]}"
+@const ERR_URL = utf8:"{\"error\":\"url\"}"
+@const ERR_CONNECT = utf8:"{\"error\":\"connect\"}"
+@const FTPURL = utf8:"ftp://127.0.0.1/"
+@const HTTPSURL = utf8:"https://127.0.0.1/"
+@const REFUSED = utf8:"http://127.0.0.1:18298/"
+@const V6URL = utf8:"http://[::1]:18298/"
+@const URL1 = utf8:"http://127.0.0.1:18297/echo?q=1"
+@const URL2 = utf8:"http://127.0.0.1:18297/"
+@const METHOD = utf8:"POST"
+@const BODY = utf8:"ping-body"
+@const SET_REQ = utf8:"{\"initialWindowSize\":100000,\"customSettings\":{\"99\":7}}"
+@const RESP1 = utf8:"{\"status\":200,\"headers\":{\"content-type\":\"text/plain\",\"x-test\":\"hello world hello world\"},\"body\":\"hello h2c!\",\"bodyLen\":10,\"frames\":5}"
+@const RESP2 = utf8:"{\"status\":404,\"headers\":{\"x-a\":\"b\"},\"body\":\"\",\"bodyLen\":0,\"frames\":1}"
+@extern sa_std_http2_get_packed_settings(&j: ptr, jlen: u64, &out: ptr) -> i32
+@extern sa_std_http2_get_unpacked_settings_json(b: ptr, blen: u64, &out: ptr) -> i32
+@extern sa_std_http2_perform_server_handshake(&i: ptr, ilen: u64, &j: ptr, jlen: u64, &ob: ptr, &oj: ptr) -> i32
+@extern sa_std_http2_client_request(&u: ptr, ulen: u64, &m: ptr, mlen: u64, &b: ptr, blen: u64, &out: ptr) -> i32
+@extern sa_std_http2_client_request_with_settings(&u: ptr, ulen: u64, &m: ptr, mlen: u64, &b: ptr, blen: u64, &s: ptr, slen: u64, &out: ptr) -> i32
+@extern sa_std_http2_buffer_data(h: u64) -> &ptr
+@extern sa_std_http2_buffer_len(h: u64) -> u64
+@extern sa_std_http2_buffer_free(h: u64) -> i32
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 512
+    argv = alloc 48
+    np = 0 as ptr
+    neg = sub 0, 1
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_std_http2_get_packed_settings(&BADJSON, 4, &np)
+    c1 = call @chk(v1, -22)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 777 as i64
+    v2 = call @sa_std_http2_get_packed_settings(&BADJSON, 4, &slot)
+    c2 = call @chk(v2, -22)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as i64
+    c3 = call @chk(v3, 0)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_std_http2_get_packed_settings(&np, 5, &slot)
+    c4 = call @chk(v4, -22)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    v5 = call @sa_std_http2_get_packed_settings(&SET1, neg, &slot)
+    c5 = call @chk(v5, -22)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = call @sa_std_http2_get_packed_settings(&SET1, 112, &slot)
+    c6 = call @chk(v6, 0)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = load slot+0 as i64
+    c7 = call @chk(v7, 1000000)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    h = load slot+0 as i64
+    v8 = call @sa_std_http2_buffer_len(h)
+    c8 = call @chk(v8, 30)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    bp = call @sa_std_http2_buffer_data(h)
+    v9 = load bp+0 as u8
+    c9 = call @chk(v9, 0)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = load bp+1 as u8
+    c10 = call @chk(v10, 99)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = load bp+5 as u8
+    c11 = call @chk(v11, 7)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = load bp+6 as u8
+    c12 = call @chk(v12, 0)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = load bp+7 as u8
+    c13 = call @chk(v13, 100)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = load bp+11 as u8
+    c14 = call @chk(v14, 9)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = load bp+13 as u8
+    c15 = call @chk(v15, 1)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = load bp+16 as u8
+    c16 = call @chk(v16, 16)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = load bp+17 as u8
+    c17 = call @chk(v17, 0)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = load bp+19 as u8
+    c18 = call @chk(v18, 4)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = load bp+22 as u8
+    c19 = call @chk(v19, 255)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = load bp+23 as u8
+    c20 = call @chk(v20, 255)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = load bp+25 as u8
+    c21 = call @chk(v21, 2)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = load bp+29 as u8
+    c22 = call @chk(v22, 0)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    !bp
+    bp = call @sa_std_http2_buffer_data(h)
+    v23 = call @sa_std_http2_get_unpacked_settings_json(bp, 30, &slot)
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    !bp
+    v24 = load slot+0 as i64
+    c24 = call @chk(v24, 1000001)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    uh = load slot+0 as i64
+    p25 = call @sa_std_http2_buffer_data(uh)
+    v26 = call @sa_std_http2_buffer_len(uh)
+    c26 = call @chk(v26, 103)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = call @memcmp(p25, &SET1_UNPACKED, 103)
+    c27 = call @chk(v27, 0)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    !p25
+    v28 = call @sa_std_http2_buffer_free(uh)
+    c28 = call @chk(v28, 0)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    !uh
+    v29 = call @sa_std_http2_buffer_free(h)
+    c29 = call @chk(v29, 0)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    !h
+    v30 = call @sa_std_http2_get_packed_settings(&SET11, 108, &slot)
+    c30 = call @chk(v30, -22)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = call @sa_std_http2_get_packed_settings(&SET_MFS, 20, &slot)
+    c31 = call @chk(v31, -22)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = call @sa_std_http2_get_packed_settings(&SET_EP1, 16, &slot)
+    c32 = call @chk(v32, -22)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    v33 = call @sa_std_http2_get_packed_settings(&SET_IWS, 32, &slot)
+    c33 = call @chk(v33, -22)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = call @sa_std_http2_get_packed_settings(&SET_NEG, 22, &slot)
+    c34 = call @chk(v34, -22)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = call @sa_std_http2_get_packed_settings(&SET_FRAC, 23, &slot)
+    c35 = call @chk(v35, -22)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    v36 = call @sa_std_http2_get_packed_settings(&SET_FLOAT, 45, &slot)
+    c36 = call @chk(v36, 0)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = load slot+0 as i64
+    c37 = call @chk(v37, 1000002)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    h = load slot+0 as i64
+    v38 = call @sa_std_http2_buffer_len(h)
+    c38 = call @chk(v38, 6)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    bp = call @sa_std_http2_buffer_data(h)
+    v39 = load bp+4 as u8
+    c39 = call @chk(v39, 16)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    !bp
+    v40 = call @sa_std_http2_buffer_free(h)
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    !h
+    v41 = call @sa_std_http2_get_packed_settings(&SET_DUP, 44, &slot)
+    c41 = call @chk(v41, 0)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = load slot+0 as i64
+    c42 = call @chk(v42, 1000003)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    h = load slot+0 as i64
+    bp = call @sa_std_http2_buffer_data(h)
+    v43 = load bp+4 as u8
+    c43 = call @chk(v43, 32)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    !bp
+    v44 = call @sa_std_http2_buffer_free(h)
+    c44 = call @chk(v44, 0)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    !h
+    v45 = call @sa_std_http2_get_packed_settings(&SET_MHLS, 47, &slot)
+    c45 = call @chk(v45, 0)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = load slot+0 as i64
+    c46 = call @chk(v46, 1000004)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    h = load slot+0 as i64
+    v47 = call @sa_std_http2_buffer_len(h)
+    c47 = call @chk(v47, 6)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    bp = call @sa_std_http2_buffer_data(h)
+    v48 = load bp+1 as u8
+    c48 = call @chk(v48, 6)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = load bp+4 as u8
+    c49 = call @chk(v49, 3)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = load bp+5 as u8
+    c50 = call @chk(v50, 231)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    !bp
+    v51 = call @sa_std_http2_buffer_free(h)
+    c51 = call @chk(v51, 0)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    !h
+    v52 = call @sa_std_http2_get_unpacked_settings_json(&buf, 0, &np)
+    c52 = call @chk(v52, -22)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = call @sa_std_http2_get_unpacked_settings_json(&np, 0, &slot)
+    c53 = call @chk(v53, -22)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_std_http2_get_unpacked_settings_json(&buf, 5, &slot)
+    c54 = call @chk(v54, -22)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = call @sa_std_http2_get_unpacked_settings_json(&buf, neg, &slot)
+    c55 = call @chk(v55, -22)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = call @sa_std_http2_get_unpacked_settings_json(&buf, 0, &slot)
+    c56 = call @chk(v56, 0)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = load slot+0 as i64
+    c57 = call @chk(v57, 1000005)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    uh = load slot+0 as i64
+    p58 = call @sa_std_http2_buffer_data(uh)
+    v59 = call @sa_std_http2_buffer_len(uh)
+    c59 = call @chk(v59, 2)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = call @memcmp(p58, &UNPACKED0, 2)
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    !p58
+    v61 = call @sa_std_http2_buffer_free(uh)
+    c61 = call @chk(v61, 0)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    !uh
+    store buf+0, 0 as u8
+    store buf+1, 6 as u8
+    store buf+2, 0 as u8
+    store buf+3, 0 as u8
+    store buf+4, 0 as u8
+    store buf+5, 100 as u8
+    store buf+6, 0 as u8
+    store buf+7, 8 as u8
+    store buf+8, 0 as u8
+    store buf+9, 0 as u8
+    store buf+10, 0 as u8
+    store buf+11, 1 as u8
+    store buf+12, 0 as u8
+    store buf+13, 7 as u8
+    store buf+14, 0 as u8
+    store buf+15, 0 as u8
+    store buf+16, 0 as u8
+    store buf+17, 42 as u8
+    v62 = call @sa_std_http2_get_unpacked_settings_json(&buf, 18, &slot)
+    c62 = call @chk(v62, 0)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = load slot+0 as i64
+    c63 = call @chk(v63, 1000006)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    uh = load slot+0 as i64
+    v64 = call @sa_std_http2_buffer_len(uh)
+    c64 = call @chk(v64, 100)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    v65 = call @sa_std_http2_buffer_free(uh)
+    c65 = call @chk(v65, 0)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    !uh
+    i = 0
+L_COPY:
+    done_copy = eq i, 24
+    br done_copy -> L_FRAME, L_COPY1
+L_COPY1:
+    !done_copy
+    src = &PREFACE
+    sp = ptr_add src, i
+    bb = load sp+0 as u8
+    dp = ptr_add buf, i
+    store dp+0, bb as u8
+    !src
+    !sp
+    !bb
+    !dp
+    i = add i, 1
+    jmp L_COPY
+L_FRAME:
+    !done_copy
+    !i
+    store buf+24, 0 as u8
+    store buf+25, 0 as u8
+    store buf+26, 6 as u8
+    store buf+27, 4 as u8
+    store buf+28, 0 as u8
+    store buf+29, 0 as u8
+    store buf+30, 0 as u8
+    store buf+31, 0 as u8
+    store buf+32, 0 as u8
+    store buf+33, 0 as u8
+    store buf+34, 3 as u8
+    store buf+35, 0 as u8
+    store buf+36, 0 as u8
+    store buf+37, 0 as u8
+    store buf+38, 100 as u8
+    v66 = call @sa_std_http2_perform_server_handshake(&buf, 39, &EMPTYJSON, 2, &np, &slot)
+    c66 = call @chk(v66, -22)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    store slot+0, 777 as i64
+    v67 = call @sa_std_http2_perform_server_handshake(&buf, 39, &EMPTYJSON, 2, &slot, &np)
+    c67 = call @chk(v67, -22)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    v68 = load slot+0 as i64
+    c68 = call @chk(v68, 0)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_std_http2_perform_server_handshake(&np, 39, &EMPTYJSON, 2, &slot, &slot2)
+    c69 = call @chk(v69, -22)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    v70 = call @sa_std_http2_perform_server_handshake(&buf, 10, &EMPTYJSON, 2, &slot, &slot2)
+    c70 = call @chk(v70, -22)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = call @sa_std_http2_perform_server_handshake(&buf, 39, &BADJSON, 4, &slot, &slot2)
+    c71 = call @chk(v71, -22)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    store buf+28, 1 as u8
+    v72 = call @sa_std_http2_perform_server_handshake(&buf, 39, &EMPTYJSON, 2, &slot, &slot2)
+    c72 = call @chk(v72, -22)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    store buf+28, 0 as u8
+    v73 = call @sa_std_http2_perform_server_handshake(&buf, 39, &EMPTYJSON, 2, &slot, &slot2)
+    c73 = call @chk(v73, 0)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    v74 = load slot+0 as i64
+    c74 = call @chk(v74, 1000007)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    v75 = load slot2+0 as i64
+    c75 = call @chk(v75, 1000008)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    bh = load slot+0 as i64
+    v76 = call @sa_std_http2_buffer_len(bh)
+    c76 = call @chk(v76, 18)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    bp = call @sa_std_http2_buffer_data(bh)
+    v77 = load bp+2 as u8
+    c77 = call @chk(v77, 0)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    v78 = load bp+3 as u8
+    c78 = call @chk(v78, 4)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = load bp+4 as u8
+    c79 = call @chk(v79, 0)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    v80 = load bp+11 as u8
+    c80 = call @chk(v80, 0)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = load bp+12 as u8
+    c81 = call @chk(v81, 4)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    v82 = load bp+13 as u8
+    c82 = call @chk(v82, 1)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    !bp
+    v83 = call @sa_std_http2_buffer_free(bh)
+    c83 = call @chk(v83, 0)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    !bh
+    jh = load slot2+0 as i64
+    p84 = call @sa_std_http2_buffer_data(jh)
+    v85 = call @sa_std_http2_buffer_len(jh)
+    c85 = call @chk(v85, 166)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    v86 = call @memcmp(p84, &META1, 166)
+    c86 = call @chk(v86, 0)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    !p84
+    v87 = call @sa_std_http2_buffer_free(jh)
+    c87 = call @chk(v87, 0)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    !jh
+    v88 = call @sa_std_http2_perform_server_handshake(&buf, 39, &SET_PUSH, 19, &slot, &slot2)
+    c88 = call @chk(v88, 0)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    v89 = load slot+0 as i64
+    c89 = call @chk(v89, 1000009)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    bh = load slot+0 as i64
+    v90 = call @sa_std_http2_buffer_len(bh)
+    c90 = call @chk(v90, 24)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    bp = call @sa_std_http2_buffer_data(bh)
+    v91 = load bp+2 as u8
+    c91 = call @chk(v91, 6)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    v92 = load bp+10 as u8
+    c92 = call @chk(v92, 2)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = load bp+14 as u8
+    c93 = call @chk(v93, 1)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    !bp
+    v94 = call @sa_std_http2_buffer_free(bh)
+    c94 = call @chk(v94, 0)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    !bh
+    jh = load slot2+0 as i64
+    v95 = call @sa_std_http2_buffer_free(jh)
+    c95 = call @chk(v95, 0)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    !jh
+    v96 = call @sa_std_http2_client_request(&URL2, 23, &np, 0, &np, 0, &np)
+    c96 = call @chk(v96, -22)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    store slot+0, 777 as i64
+    v97 = call @sa_std_http2_client_request(&np, 0, &np, 0, &np, 0, &slot)
+    c97 = call @chk(v97, -22)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    v98 = load slot+0 as i64
+    c98 = call @chk(v98, 0)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = call @sa_std_http2_client_request(&URL2, neg, &np, 0, &np, 0, &slot)
+    c99 = call @chk(v99, -22)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    v100 = call @sa_std_http2_client_request(&FTPURL, 16, &np, 0, &np, 0, &slot)
+    c100 = call @chk(v100, 1000011)
+    cnt = add cnt, c100
+    !c100
+    eh = v100
+    v101 = load slot+0 as i64
+    c101 = call @chk(v101, 0)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    p102 = call @sa_std_http2_buffer_data(eh)
+    v103 = call @sa_std_http2_buffer_len(eh)
+    c103 = call @chk(v103, 15)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = call @memcmp(p102, &ERR_URL, 15)
+    c104 = call @chk(v104, 0)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    !p102
+    v105 = call @sa_std_http2_buffer_free(eh)
+    c105 = call @chk(v105, 0)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    !eh
+    v106 = call @sa_std_http2_client_request(&HTTPSURL, 18, &METHOD, 4, &BODY, 9, &slot)
+    c106 = call @chk(v106, 1000012)
+    cnt = add cnt, c106
+    !c106
+    eh = v106
+    p107 = call @sa_std_http2_buffer_data(eh)
+    v108 = call @sa_std_http2_buffer_len(eh)
+    c108 = call @chk(v108, 15)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    v109 = call @memcmp(p107, &ERR_URL, 15)
+    c109 = call @chk(v109, 0)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    !p107
+    v110 = call @sa_std_http2_buffer_free(eh)
+    c110 = call @chk(v110, 0)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    !eh
+    v111 = call @sa_std_http2_client_request(&REFUSED, 23, &np, 0, &np, 0, &slot)
+    c111 = call @chk(v111, 1000013)
+    cnt = add cnt, c111
+    !c111
+    eh = v111
+    v112 = load slot+0 as i64
+    c112 = call @chk(v112, 0)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    p113 = call @sa_std_http2_buffer_data(eh)
+    v114 = call @sa_std_http2_buffer_len(eh)
+    c114 = call @chk(v114, 19)
+    cnt = add cnt, c114
+    !c114
+    !v114
+    v115 = call @memcmp(p113, &ERR_CONNECT, 19)
+    c115 = call @chk(v115, 0)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    !p113
+    v116 = call @sa_std_http2_buffer_free(eh)
+    c116 = call @chk(v116, 0)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    !eh
+    v117 = call @sa_std_http2_client_request_with_settings(&V6URL, 19, &np, 0, &np, 0, &BADJSON, 4, &slot)
+    c117 = call @chk(v117, 1000014)
+    cnt = add cnt, c117
+    !c117
+    eh = v117
+    p118 = call @sa_std_http2_buffer_data(eh)
+    v119 = call @sa_std_http2_buffer_len(eh)
+    c119 = call @chk(v119, 19)
+    cnt = add cnt, c119
+    !c119
+    !v119
+    v120 = call @memcmp(p118, &ERR_CONNECT, 19)
+    c120 = call @chk(v120, 0)
+    cnt = add cnt, c120
+    !c120
+    !v120
+    !p118
+    v121 = call @sa_std_http2_buffer_free(eh)
+    c121 = call @chk(v121, 0)
+    cnt = add cnt, c121
+    !c121
+    !v121
+    !eh
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPTB as ptr
+    store argv+40, 2466 as u64
+    v122 = call @sa_std_process_spawn(&argv, 3, &slot)
+    c122 = call @chk(v122, 0)
+    cnt = add cnt, c122
+    !c122
+    !v122
+    v123 = load slot+0 as i64
+    c123 = call @chk(v123, 1000015)
+    cnt = add cnt, c123
+    !c123
+    !v123
+    ph = load slot+0 as i64
+    v124 = call @sa_time_sleep_ms(700)
+    c124 = call @chk(v124, 0)
+    cnt = add cnt, c124
+    !c124
+    !v124
+    v125 = call @sa_std_http2_client_request_with_settings(&URL1, 31, &METHOD, 4, &BODY, 9, &SET_REQ, 54, &slot)
+    c125 = call @chk(v125, 0)
+    cnt = add cnt, c125
+    !c125
+    !v125
+    v126 = load slot+0 as i64
+    c126 = call @chk(v126, 1000016)
+    cnt = add cnt, c126
+    !c126
+    !v126
+    rh = load slot+0 as i64
+    p127 = call @sa_std_http2_buffer_data(rh)
+    v128 = call @sa_std_http2_buffer_len(rh)
+    c128 = call @chk(v128, 133)
+    cnt = add cnt, c128
+    !c128
+    !v128
+    v129 = call @memcmp(p127, &RESP1, 133)
+    c129 = call @chk(v129, 0)
+    cnt = add cnt, c129
+    !c129
+    !v129
+    !p127
+    v130 = call @sa_std_http2_buffer_free(rh)
+    c130 = call @chk(v130, 0)
+    cnt = add cnt, c130
+    !c130
+    !v130
+    !rh
+    v131 = call @sa_std_http2_client_request(&URL2, 23, &np, 0, &np, 0, &slot)
+    c131 = call @chk(v131, 0)
+    cnt = add cnt, c131
+    !c131
+    !v131
+    v132 = load slot+0 as i64
+    c132 = call @chk(v132, 1000017)
+    cnt = add cnt, c132
+    !c132
+    !v132
+    rh = load slot+0 as i64
+    p133 = call @sa_std_http2_buffer_data(rh)
+    v134 = call @sa_std_http2_buffer_len(rh)
+    c134 = call @chk(v134, 69)
+    cnt = add cnt, c134
+    !c134
+    !v134
+    v135 = call @memcmp(p133, &RESP2, 69)
+    c135 = call @chk(v135, 0)
+    cnt = add cnt, c135
+    !c135
+    !v135
+    !p133
+    v136 = call @sa_std_http2_buffer_free(rh)
+    c136 = call @chk(v136, 0)
+    cnt = add cnt, c136
+    !c136
+    !v136
+    !rh
+    store slot+0, 777 as i64
+    v137 = call @sa_std_http2_client_request(&URL2, 23, &np, 0, &np, 0, &slot)
+    c137 = call @chk(v137, -22)
+    cnt = add cnt, c137
+    !c137
+    !v137
+    v138 = load slot+0 as i64
+    c138 = call @chk(v138, 0)
+    cnt = add cnt, c138
+    !c138
+    !v138
+    v139 = call @sa_std_http2_client_request(&URL2, 23, &np, 0, &np, 0, &slot)
+    c139 = call @chk(v139, -22)
+    cnt = add cnt, c139
+    !c139
+    !v139
+    v140 = call @sa_std_http2_client_request_with_settings(&URL2, 23, &np, 0, &np, 0, &BADJSON, 4, &slot)
+    c140 = call @chk(v140, -22)
+    cnt = add cnt, c140
+    !c140
+    !v140
+    v141 = call @sa_std_process_wait(ph, &slot)
+    c141 = call @chk(v141, 0)
+    cnt = add cnt, c141
+    !c141
+    !v141
+    v142 = load slot+0 as i32
+    c142 = call @chk(v142, 0)
+    cnt = add cnt, c142
+    !c142
+    !v142
+    !ph
+    v143 = call @sa_std_last_error()
+    c143 = call @chk(v143, le0)
+    cnt = add cnt, c143
+    !c143
+    !v143
+    !le0
+    !np
+    !slot
+    !slot2
+    !buf
+    !argv
+    !neg
+    done = eq cnt, 134
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let h2ws1_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const STATUS = utf8:"{\"module\":\"http2\",\"backend\":\"libnghttp2\",\"supported\":true,\"protocolMachine\":true,\"exports\":[\"client_request\",\"supported\",\"status\",\"version\",\"getDefaultSettings\",\"getPackedSettings\",\"getUnpackedSettings\",\"performServerHandshake\",\"constants\",\"sensitiveHeaders\"]}"
@@ -74033,6 +74921,22 @@ L_N:\n\
            closes sending nothing, last_error
            untouched; exact, 95 checks *)
         ("wsclient1", wsclient1_src);
+        (* http2 real surface: packed/unpacked settings
+           dialect matrix (customSettings first with known
+           ids skipped and hex ids, float/unknown-key/dup
+           handling, invalid matrix), unpacked exact json
+           incl. id 6 dual keys, server handshake slot
+           discipline and exact meta/outbound bytes, client
+           url/connect error-JSON handles as the result,
+           bracket-IPv6 connect error, then loopback
+           (python h2 server on 18297): with_settings POST
+           against a Huffman response with SETTINGS/PING
+           acks verified server-side, plain GET literal
+           404, garbage and GOAWAY -22, bad settings after
+           dial -22, consecutive handles from 1000000,
+           last_error untouched; exact, 134 checks *)
+        ("h2real1", h2real1_src);
+        ("http2settings", http2settings_src);
         (* tcp options/timeout/peek/vectored/clone/raw-fd/
            send-file (the remaining sa_std_net_tcp_* names):
            options are bookkeeping remembered per bare

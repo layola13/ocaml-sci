@@ -806,11 +806,19 @@
      untouched, capabilities/constants json probe
      buffers from the shared 1000000 counter in the
      quic family, none touching [sa_std_last_error]),
-     the http2/ws_client probe surface ([sa_std_http2_*]
-     9 names: supported storing 1, status/constants/
+     the http2 surface ([sa_std_http2_*] 14 names:
+     supported storing 1, status/constants/
      default-settings/sensitive-headers json probe
      buffers, nghttp2_version_json zeroing the out slot
-     and reporting -22 without allocating; [sa_std_ws_client_*]
+     and reporting -22 without allocating, packed/
+     unpacked settings in the sci settings-JSON dialect,
+     perform_server_handshake validating the client
+     preface and first SETTINGS frame, and the h2c
+     client_request forms (url/connect failures
+     returning the error-JSON handle as the result,
+     HPACK with Huffman, frames counted, response json
+     probe buffer; IPv4-only dial in the net supervisor,
+     without python3 a connect error); [sa_std_ws_client_*]
      4 names: status json probe buffer; buffer_data/
      len/free family-scoped for both, handles from the
      shared 1000000 counter, null out -22, free of 0
@@ -14698,7 +14706,7 @@ const __NET_HELPER = [
   "        break",
   "    cmd=parts[0]",
   "    try:",
-  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown','poll','tlsstart','tlsshapedstart','tlsread','tlswrite','tlsaccept','tlsclose','dtlsaccept','dtlsread','dtlswrite','dtlsclose') and int(parts[1]) not in socks:",
+  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown','poll','tlsstart','tlsshapedstart','tlsread','tlswrite','tlsaccept','tlsclose','dtlsaccept','dtlsread','dtlswrite','dtlsclose','settimeout') and int(parts[1]) not in socks:",
   "            raise OSError(9,'bad id')",
   "        if cmd=='listen' or cmd=='connect':",
   "            fam=socket.AF_INET6 if parts[1]=='6' else socket.AF_INET",
@@ -14718,6 +14726,9 @@ const __NET_HELPER = [
   "            except BaseException:",
   "                s.close()",
   "                raise",
+  "        elif cmd=='settimeout':",
+  "            socks[int(parts[1])].settimeout(float(parts[2]))",
+  "            send('ok')",
   "        elif cmd=='accept':",
   "            c,peer=socks[int(parts[1])].accept()",
   "            send('ok %d %s'%(alloc(c),addr_of(peer)))",
@@ -17967,9 +17978,8 @@ function __quic_buffer_free(h) {
    -22), nghttp2_version_json zeroes the out slot
    and reports -22 without allocating a handle;
    none of the surface touches sa_std_last_error.
-   The real http2 client/server-handshake and
-   ws_client connect/send/recv names are not part of
-   this probe unit. */
+   The real http2 names follow below; the ws_client
+   connect/send/recv names are their own unit. */
 const __http2_probe = new Map();
 const __ws_client_probe = new Map();
 function __http2_supported(out) {
@@ -18007,6 +18017,619 @@ function __h2ws_buffer_free(map, h) {
   if (!map.has(h)) return -22;
   map.delete(h);
   return 0;
+}
+/* HTTP2 real surface (sa_std_http2_client_request/
+   client_request_with_settings/get_packed_settings/
+   get_unpacked_settings_json/perform_server_handshake),
+   mirroring the interpreter's h2c client (RFC 7540/7541,
+   HPACK codec ported from lib/hpack.ml incl. Huffman):
+   packed settings from the sci settings-JSON dialect
+   (customSettings first, known ids skipped there, then
+   headerTableSize/maxConcurrentStreams/initialWindowSize/
+   maxFrameSize/maxHeaderSize|ListSize/enablePush/
+   enableConnectProtocol; out slot zeroed first, null out
+   -22, null/empty settings text unparseable -22),
+   unpacked settings json (null buf -22 even at len 0,
+   len not a multiple of 6 -22, id 6 emitting both
+   maxHeaderSize and maxHeaderListSize, unknown ids under
+   customSettings), server handshake (out_bytes then
+   out_json null checks with zeroing between, client
+   preface + first SETTINGS frame validated, outbound
+   SETTINGS + SETTINGS_ACK and meta json in consecutive
+   probe handles), client request (out zeroed, null url
+   -22, url parse failure and dial failure returning the
+   error-JSON probe handle as the result with the out
+   slot left 0, null method GET, null body empty,
+   settings validated after dialing, literal HPACK
+   pseudo-headers, DATA in 16384 chunks, SETTINGS/PING
+   acked, HEADERS/CONTINUATION with padding/priority
+   stripped, DATA window updates at 32768, GOAWAY/RST
+   ending the exchange, status 0 or any transport/HPACK
+   failure -22, success storing the response-json probe
+   handle and returning 0); handles from the shared
+   1000000 counter in the http2 probe family, none
+   touching sa_std_last_error.  The dial is IPv4-only
+   like the interpreter (a bracketed IPv6 authority is a
+   connect error) over the python3 net supervisor with
+   a 10s socket timeout; without python3 the dial fails
+   as a connect error where the interpreter would
+   succeed. */
+function __http2_register(bytes) {
+  const h = __fs_next++;
+  __http2_probe.set(h, bytes);
+  return h;
+}
+function __ocaml_int(s) {
+  const m = /^([+-]?)(0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|[0-9][0-9_]*)$/
+    .exec(s);
+  if (!m) return null;
+  let v;
+  try { v = BigInt(m[2].replace(/_/g, "")); } catch (e) { return null; }
+  if (m[1] === "-") v = -v;
+  if (v > 4611686018427387903n || v < -4611686018427387904n) return null;
+  return Number(v);
+}
+function __h2_json_number(v) {
+  if (v.k === 2)
+    return v.i >= 0n && v.i <= 4294967295n ? Number(v.i) : null;
+  if (v.k === 3)
+    return v.f >= 0 && v.f <= 4294967295 && Math.floor(v.f) === v.f
+      ? v.f : null;
+  return null;
+}
+function __h2_pack_settings(jsonBytes) {
+  const doc = __jparse_doc(jsonBytes);
+  if (doc === null || doc.k !== 7) return null;
+  const out = [];
+  let bad = false;
+  function append(id, value) {
+    out.push((id >> 8) & 0xFF, id & 0xFF, (value >>> 24) & 0xFF,
+             (value >>> 16) & 0xFF, (value >>> 8) & 0xFF, value & 0xFF);
+  }
+  function find(key) { return __jfind(doc, __encoder.encode(key)); }
+  const custom = find("customSettings");
+  if (custom !== null) {
+    if (custom.k !== 7) bad = true;
+    else {
+      if (custom.o.length > 10) bad = true;
+      for (const kv of custom.o) {
+        const id = __ocaml_int(__latin1(kv[0]));
+        const n = __h2_json_number(kv[1]);
+        if (id !== null && n !== null && id > 0 && id <= 65535) {
+          if (![1, 2, 3, 4, 5, 6, 8].includes(id)) append(id, n);
+        } else bad = true;
+      }
+    }
+  }
+  function numeric(key, id, minV, maxV) {
+    const v = find(key);
+    if (v === null) return;
+    const n = __h2_json_number(v);
+    if (n !== null && n >= minV && n <= maxV) append(id, n);
+    else bad = true;
+  }
+  numeric("headerTableSize", 1, 0, 4294967295);
+  numeric("maxConcurrentStreams", 3, 0, 4294967295);
+  numeric("initialWindowSize", 4, 0, 2147483647);
+  numeric("maxFrameSize", 5, 16384, 16777215);
+  const mh = find("maxHeaderSize") || find("maxHeaderListSize");
+  if (mh !== null) {
+    const n = __h2_json_number(mh);
+    if (n !== null) append(6, n); else bad = true;
+  }
+  function boolean(key, id) {
+    const v = find(key);
+    if (v === null) return;
+    if (v.k === 1) append(id, v.b ? 1 : 0); else bad = true;
+  }
+  boolean("enablePush", 2);
+  boolean("enableConnectProtocol", 8);
+  return bad ? null : new Uint8Array(out);
+}
+function __h2_unpack_settings(buf) {
+  const fields = [];
+  const custom = [];
+  for (let i = 0; i < buf.length; i += 6) {
+    const id = (buf[i] << 8) | buf[i + 1];
+    const value = ((buf[i + 2] << 24) | (buf[i + 3] << 16)
+                   | (buf[i + 4] << 8) | buf[i + 5]) >>> 0;
+    switch (id) {
+      case 1: fields.push("\"headerTableSize\":" + value); break;
+      case 2: fields.push("\"enablePush\":" + (value !== 0)); break;
+      case 3: fields.push("\"maxConcurrentStreams\":" + value); break;
+      case 4: fields.push("\"initialWindowSize\":" + value); break;
+      case 5: fields.push("\"maxFrameSize\":" + value); break;
+      case 6:
+        fields.push("\"maxHeaderSize\":" + value);
+        fields.push("\"maxHeaderListSize\":" + value);
+        break;
+      case 8:
+        fields.push("\"enableConnectProtocol\":" + (value !== 0));
+        break;
+      default: custom.push([id, value]);
+    }
+  }
+  if (custom.length > 0)
+    fields.push("\"customSettings\":{"
+      + custom.map(function (kv) {
+          return "\"" + kv[0] + "\":" + kv[1];
+        }).join(",") + "}");
+  return "{" + fields.join(",") + "}";
+}
+function __http2_get_packed(ptr, len, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  len = Math.trunc(len);
+  let json;
+  if (len < 0) json = new Uint8Array([0]);
+  else if (Math.trunc(ptr) === 0 || len === 0) json = new Uint8Array(0);
+  else {
+    try { json = __bytes(ptr, len); } catch (e) { return -22; }
+  }
+  const packed = __h2_pack_settings(json);
+  if (packed === null) return -22;
+  __store(out, "u64", __http2_register(packed));
+  return 0;
+}
+function __http2_get_unpacked(ptr, len, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  len = Math.trunc(len);
+  if (Math.trunc(ptr) === 0 || len < 0 || len % 6 !== 0) return -22;
+  let buf;
+  try { buf = len === 0 ? new Uint8Array(0) : __bytes(ptr, len); }
+  catch (e) { return -22; }
+  __store(out, "u64",
+          __http2_register(__encoder.encode(__h2_unpack_settings(buf))));
+  return 0;
+}
+function __http2_handshake(inPtr, inLen, sPtr, sLen, outBytes, outJson) {
+  outBytes = Math.trunc(outBytes);
+  if (outBytes === 0) return -22;
+  __store(outBytes, "u64", 0);
+  outJson = Math.trunc(outJson);
+  if (outJson === 0) return -22;
+  __store(outJson, "u64", 0);
+  inLen = Math.trunc(inLen);
+  const preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+  if (Math.trunc(inPtr) === 0 || inLen < 0
+      || inLen < preface.length + 9) return -22;
+  let input;
+  try { input = __bytes(inPtr, inLen); } catch (e) { return -22; }
+  if (__latin1(input.subarray(0, preface.length)) !== preface) return -22;
+  const fs = preface.length;
+  const flen = (input[fs] << 16) | (input[fs + 1] << 8) | input[fs + 2];
+  const ftype = input[fs + 3];
+  const flags = input[fs + 4];
+  const sid = ((input[fs + 5] & 0x7F) << 24) | (input[fs + 6] << 16)
+    | (input[fs + 7] << 8) | input[fs + 8];
+  if (ftype !== 4 || sid !== 0 || (flags & 1) !== 0 || flen % 6 !== 0
+      || fs + 9 + flen > inLen) return -22;
+  const clientJson = __h2_unpack_settings(
+    input.subarray(fs + 9, fs + 9 + flen));
+  sLen = Math.trunc(sLen);
+  let sjson;
+  if (sLen < 0) sjson = new Uint8Array([0]);
+  else if (Math.trunc(sPtr) === 0 || sLen === 0) sjson = new Uint8Array(0);
+  else {
+    try { sjson = __bytes(sPtr, sLen); } catch (e) { return -22; }
+  }
+  const serverSettings = __h2_pack_settings(sjson);
+  if (serverSettings === null) return -22;
+  function frame(fl, payload) {
+    const hdr = new Uint8Array(9);
+    hdr[0] = (payload.length >> 16) & 0xFF;
+    hdr[1] = (payload.length >> 8) & 0xFF;
+    hdr[2] = payload.length & 0xFF;
+    hdr[3] = 4;
+    hdr[4] = fl;
+    const out = new Uint8Array(9 + payload.length);
+    out.set(hdr, 0);
+    out.set(payload, 9);
+    return out;
+  }
+  const a = frame(0, serverSettings);
+  const b = frame(1, new Uint8Array(0));
+  const outbound = new Uint8Array(a.length + b.length);
+  outbound.set(a, 0);
+  outbound.set(b, a.length);
+  const meta = "{\"preface\":true,\"clientSettings\":" + clientJson
+    + ",\"clientSettingsBytes\":" + flen
+    + ",\"serverSettingsBytes\":" + serverSettings.length
+    + ",\"outboundBytes\":" + outbound.length
+    + ",\"frames\":[\"SETTINGS\",\"SETTINGS_ACK\"]}";
+  __store(outBytes, "u64", __http2_register(outbound));
+  __store(outJson, "u64", __http2_register(__encoder.encode(meta)));
+  return 0;
+}
+const __hpack_huff = [[8184,13],[8388568,23],[268435426,28],[268435427,28],[268435428,28],[268435429,28],[268435430,28],[268435431,28],[268435432,28],[16777194,24],[1073741820,30],[268435433,28],[268435434,28],[1073741821,30],[268435435,28],[268435436,28],[268435437,28],[268435438,28],[268435439,28],[268435440,28],[268435441,28],[268435442,28],[1073741822,30],[268435443,28],[268435444,28],[268435445,28],[268435446,28],[268435447,28],[268435448,28],[268435449,28],[268435450,28],[268435451,28],[20,6],[1016,10],[1017,10],[4090,12],[8185,13],[21,6],[248,8],[2042,11],[1018,10],[1019,10],[249,8],[2043,11],[250,8],[22,6],[23,6],[24,6],[0,5],[1,5],[2,5],[25,6],[26,6],[27,6],[28,6],[29,6],[30,6],[31,6],[92,7],[251,8],[32764,15],[32,6],[4091,12],[1020,10],[8186,13],[33,6],[93,7],[94,7],[95,7],[96,7],[97,7],[98,7],[99,7],[100,7],[101,7],[102,7],[103,7],[104,7],[105,7],[106,7],[107,7],[108,7],[109,7],[110,7],[111,7],[112,7],[113,7],[114,7],[252,8],[115,7],[253,8],[8187,13],[524272,19],[8188,13],[16380,14],[34,6],[32765,15],[3,5],[35,6],[4,5],[36,6],[5,5],[37,6],[38,6],[39,6],[6,5],[116,7],[117,7],[40,6],[41,6],[42,6],[7,5],[43,6],[118,7],[44,6],[8,5],[9,5],[45,6],[119,7],[120,7],[121,7],[122,7],[123,7],[32766,15],[2044,11],[16381,14],[8189,13],[268435452,28],[1048550,20],[4194258,22],[1048551,20],[1048552,20],[4194259,22],[4194260,22],[4194261,22],[8388569,23],[4194262,22],[8388570,23],[8388571,23],[8388572,23],[8388573,23],[8388574,23],[16777195,24],[8388575,23],[16777196,24],[16777197,24],[4194263,22],[8388576,23],[16777198,24],[8388577,23],[8388578,23],[8388579,23],[8388580,23],[2097116,21],[4194264,22],[8388581,23],[4194265,22],[8388582,23],[8388583,23],[16777199,24],[4194266,22],[2097117,21],[1048553,20],[4194267,22],[4194268,22],[8388584,23],[8388585,23],[2097118,21],[8388586,23],[4194269,22],[4194270,22],[16777200,24],[2097119,21],[4194271,22],[8388587,23],[8388588,23],[2097120,21],[2097121,21],[4194272,22],[2097122,21],[8388589,23],[4194273,22],[8388590,23],[8388591,23],[1048554,20],[4194274,22],[4194275,22],[4194276,22],[8388592,23],[4194277,22],[4194278,22],[8388593,23],[67108832,26],[67108833,26],[1048555,20],[524273,19],[4194279,22],[8388594,23],[4194280,22],[33554412,25],[67108834,26],[67108835,26],[67108836,26],[134217694,27],[134217695,27],[67108837,26],[16777201,24],[33554413,25],[524274,19],[2097123,21],[67108838,26],[134217696,27],[134217697,27],[67108839,26],[134217698,27],[16777202,24],[2097124,21],[2097125,21],[67108840,26],[67108841,26],[268435453,28],[134217699,27],[134217700,27],[134217701,27],[1048556,20],[16777203,24],[1048557,20],[2097126,21],[4194281,22],[2097127,21],[2097128,21],[8388595,23],[4194282,22],[4194283,22],[33554414,25],[33554415,25],[16777204,24],[16777205,24],[67108842,26],[8388596,23],[67108843,26],[134217702,27],[67108844,26],[67108845,26],[134217703,27],[134217704,27],[134217705,27],[134217706,27],[134217707,27],[268435454,28],[134217708,27],[134217709,27],[134217710,27],[134217711,27],[134217712,27],[67108846,26],[1073741823,30]];
+const __hpack_static = [[":authority",""],[":method","GET"],[":method","POST"],[":path","/"],[":path","/index.html"],[":scheme","http"],[":scheme","https"],[":status","200"],[":status","204"],[":status","206"],[":status","304"],[":status","400"],[":status","404"],[":status","500"],["accept-charset",""],["accept-encoding","gzip, deflate"],["accept-language",""],["accept-ranges",""],["accept",""],["access-control-allow-origin",""],["age",""],["allow",""],["authorization",""],["cache-control",""],["content-disposition",""],["content-encoding",""],["content-language",""],["content-length",""],["content-location",""],["content-range",""],["content-type",""],["cookie",""],["date",""],["etag",""],["expect",""],["expires",""],["from",""],["host",""],["if-match",""],["if-modified-since",""],["if-none-match",""],["if-range",""],["if-unmodified-since",""],["last-modified",""],["link",""],["location",""],["max-forwards",""],["proxy-authenticate",""],["proxy-authorization",""],["range",""],["referer",""],["refresh",""],["retry-after",""],["server",""],["set-cookie",""],["strict-transport-security",""],["transfer-encoding",""],["user-agent",""],["vary",""],["via",""],["www-authenticate",""]];
+function __hpack_decoder() {
+  return { dyn: [], dynSize: 0, maxSize: 4096 };
+}
+function __hpack_evict(d) {
+  const kept = [];
+  let size = 0;
+  for (const e of d.dyn) {
+    const sz = e[0].length + e[1].length + 32;
+    if (size + sz <= d.maxSize) { kept.push(e); size += sz; }
+    else break;
+  }
+  d.dyn = kept;
+  d.dynSize = size;
+}
+function __hpack_lookup(d, idx) {
+  if (idx <= 0) throw new Error("hpack");
+  if (idx <= __hpack_static.length) {
+    const e = __hpack_static[idx - 1];
+    return [__encoder.encode(e[0]), __encoder.encode(e[1])];
+  }
+  const e = d.dyn[idx - __hpack_static.length - 1];
+  if (e === undefined) throw new Error("hpack");
+  return e;
+}
+function __hpack_huff_decode(data) {
+  const out = [];
+  let code = 0;
+  let nbits = 0;
+  const total = data.length * 8;
+  for (let pos = 0; pos < total; pos++) {
+    const bit = (data[pos >> 3] >> (7 - (pos & 7))) & 1;
+    code = (code << 1) | bit;
+    nbits++;
+    if (nbits > 30) throw new Error("hpack");
+    let sym = -1;
+    for (let i = 0; i < __hpack_huff.length; i++)
+      if (__hpack_huff[i][1] === nbits && __hpack_huff[i][0] === code) {
+        sym = i;
+        break;
+      }
+    if (sym >= 0) {
+      if (sym === 256) throw new Error("hpack");
+      out.push(sym);
+      code = 0;
+      nbits = 0;
+    }
+  }
+  if (nbits >= 8) throw new Error("hpack");
+  if (code !== (1 << nbits) - 1) throw new Error("hpack");
+  return new Uint8Array(out);
+}
+function __hpack_decode_block(d, block) {
+  let pos = 0;
+  function byte() {
+    if (pos >= block.length) throw new Error("hpack");
+    return block[pos++];
+  }
+  function readInt(prefix, first) {
+    const mask = (1 << prefix) - 1;
+    let v = first & mask;
+    if (v === mask) {
+      let shift = 0;
+      let cont = true;
+      while (cont) {
+        const b = byte();
+        if (shift > 28) throw new Error("hpack");
+        v += (b & 0x7F) * Math.pow(2, shift);
+        shift += 7;
+        if ((b & 0x80) === 0) cont = false;
+      }
+    }
+    return v;
+  }
+  function readString() {
+    const first = byte();
+    const huff = (first & 0x80) !== 0;
+    const slen = readInt(7, first);
+    if (slen < 0 || pos + slen > block.length) throw new Error("hpack");
+    const raw = block.subarray(pos, pos + slen);
+    pos += slen;
+    return huff ? __hpack_huff_decode(raw) : raw.slice();
+  }
+  const fields = [];
+  while (pos < block.length) {
+    const first = byte();
+    if ((first & 0x80) !== 0) {
+      fields.push(__hpack_lookup(d, readInt(7, first)));
+    } else if ((first & 0xC0) === 0x40) {
+      const idx = readInt(6, first);
+      const name = idx === 0 ? readString() : __hpack_lookup(d, idx)[0];
+      const e = [name, readString()];
+      d.dyn.unshift(e);
+      d.dynSize += e[0].length + e[1].length + 32;
+      __hpack_evict(d);
+      fields.push(e);
+    } else if ((first & 0xE0) === 0x20) {
+      const newMax = readInt(5, first);
+      if (newMax > 4096) throw new Error("hpack");
+      d.maxSize = newMax;
+      __hpack_evict(d);
+    } else {
+      const idx = readInt(4, first);
+      const name = idx === 0 ? readString() : __hpack_lookup(d, idx)[0];
+      fields.push([name, readString()]);
+    }
+  }
+  return fields;
+}
+function __hpack_encode_literal(out, name, value) {
+  out.push(0);
+  for (const s of [name, value]) {
+    let v = s.length;
+    if (v < 127) out.push(v);
+    else {
+      out.push(127);
+      v -= 127;
+      while (v >= 128) { out.push((v & 0x7F) | 0x80); v >>= 7; }
+      out.push(v);
+    }
+    for (const b of s) out.push(b);
+  }
+}
+function __h2_parse_url(url) {
+  const marker = url.indexOf("://");
+  if (marker < 0) return null;
+  if (url.slice(0, marker) !== "http") return null;
+  const rest = url.slice(marker + 3);
+  const slash = rest.indexOf("/");
+  const authority = slash < 0 ? rest : rest.slice(0, slash);
+  const path = slash < 0 ? "/" : rest.slice(slash);
+  let host;
+  let port;
+  if (authority.length > 0 && authority[0] === "[") {
+    const e = authority.indexOf("]");
+    if (e <= 1) return null;
+    if (e + 1 === authority.length) {
+      host = authority.slice(1, e);
+      port = 80;
+    } else if (authority[e + 1] === ":") {
+      const p = __ocaml_int(authority.slice(e + 2));
+      if (p === null || p <= 0 || p > 65535) return null;
+      host = authority.slice(1, e);
+      port = p;
+    } else return null;
+  } else {
+    const ci = authority.lastIndexOf(":");
+    if (ci >= 0) {
+      const p = __ocaml_int(authority.slice(ci + 1));
+      if (p === null || p <= 0 || p > 65535) return null;
+      host = authority.slice(0, ci);
+      port = p;
+    } else {
+      host = authority;
+      port = 80;
+    }
+  }
+  return host === "" ? null : [host, port, path];
+}
+function __http2_client_request(withSettings, urlPtr, urlLen, mPtr, mLen,
+                                bPtr, bLen, sPtr, sLen, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  function registerText(text) {
+    return __http2_register(__encoder.encode(text));
+  }
+  function strArg(ptr, len) {
+    len = Math.trunc(len);
+    if (len < 0) throw new Error("h2 arg");
+    if (len === 0) return new Uint8Array(0);
+    if (Math.trunc(ptr) === 0) throw new Error("h2 arg");
+    return __bytes(ptr, len);
+  }
+  if (Math.trunc(urlPtr) === 0) return -22;
+  let sockId = null;
+  try {
+    const url = __latin1(strArg(urlPtr, urlLen));
+    const method = Math.trunc(mPtr) === 0
+      ? __encoder.encode("GET") : strArg(mPtr, mLen);
+    const body = Math.trunc(bPtr) === 0
+      ? new Uint8Array(0) : strArg(bPtr, bLen);
+    const parsed = __h2_parse_url(url);
+    if (parsed === null) return registerText("{\"error\":\"url\"}");
+    const host = parsed[0];
+    const port = parsed[1];
+    const path = parsed[2];
+    let ipText = null;
+    if (__parse_ipv4(host)) ipText = host;
+    else if (host.indexOf(":") < 0) {
+      const addrs = __net_dns(1, __encoder.encode(host), port);
+      if (addrs !== null && addrs !== "")
+        ipText = addrs.split(" ")[0];
+    }
+    if (ipText !== null) {
+      const resp = __net_cmd("connect 4 "
+        + __pty_b64(__encoder.encode(ipText)) + " " + port + " 0");
+      if (resp !== null && resp.startsWith("ok "))
+        sockId = parseInt(resp.split(" ")[1], 10);
+    }
+    if (sockId === null) return registerText("{\"error\":\"connect\"}");
+    __net_cmd("settimeout " + sockId + " 10");
+    const settings = withSettings
+      ? __h2_pack_settings(strArg(sPtr, sLen)) : new Uint8Array(0);
+    if (settings === null) {
+      __net_cmd("close " + sockId);
+      sockId = null;
+      return -22;
+    }
+    function frame(ftype, flags, sid, payload) {
+      const out = new Uint8Array(9 + payload.length);
+      out[0] = (payload.length >> 16) & 0xFF;
+      out[1] = (payload.length >> 8) & 0xFF;
+      out[2] = payload.length & 0xFF;
+      out[3] = ftype;
+      out[4] = flags;
+      out[5] = (sid >> 24) & 0x7F;
+      out[6] = (sid >> 16) & 0xFF;
+      out[7] = (sid >> 8) & 0xFF;
+      out[8] = sid & 0xFF;
+      out.set(payload, 9);
+      return out;
+    }
+    function sendAll(data) {
+      if (__net_entry_write_all(sockId, data) === null)
+        throw new Error("h2 io");
+    }
+    const authority = port === 80 ? host : host + ":" + port;
+    const hblock = [];
+    __hpack_encode_literal(hblock, __encoder.encode(":method"), method);
+    __hpack_encode_literal(hblock, __encoder.encode(":scheme"),
+                           __encoder.encode("http"));
+    __hpack_encode_literal(hblock, __encoder.encode(":authority"),
+                           __encoder.encode(authority));
+    __hpack_encode_literal(hblock, __encoder.encode(":path"),
+                           __encoder.encode(path));
+    const head = __encoder.encode("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+    const f1 = frame(0x4, 0, 0, settings);
+    const f2 = frame(0x1, 0x4 | (body.length === 0 ? 0x1 : 0), 1,
+                     new Uint8Array(hblock));
+    const first = new Uint8Array(head.length + f1.length + f2.length);
+    first.set(head, 0);
+    first.set(f1, head.length);
+    first.set(f2, head.length + f1.length);
+    sendAll(first);
+    for (let off = 0; off < body.length;) {
+      const n = Math.min(16384, body.length - off);
+      const last = off + n === body.length;
+      sendAll(frame(0x0, last ? 0x1 : 0, 1, body.subarray(off, off + n)));
+      off += n;
+    }
+    let inbuf = new Uint8Array(0);
+    function readExact(n) {
+      while (inbuf.length < n) {
+        const chunk = __net_entry_read(sockId, 65536);
+        if (chunk === null || chunk.length === 0)
+          throw new Error("h2 io");
+        const joined = new Uint8Array(inbuf.length + chunk.length);
+        joined.set(inbuf, 0);
+        joined.set(chunk, inbuf.length);
+        inbuf = joined;
+      }
+      const out = inbuf.subarray(0, n);
+      inbuf = inbuf.subarray(n);
+      return out;
+    }
+    const decoder = __hpack_decoder();
+    let status = 0;
+    const headers = [];
+    const respChunks = [];
+    let respLen = 0;
+    let frames = 0;
+    let dataSinceWu = 0;
+    let done = false;
+    while (!done) {
+      const hdr = readExact(9);
+      const flen = (hdr[0] << 16) | (hdr[1] << 8) | hdr[2];
+      const ftype = hdr[3];
+      const flags = hdr[4];
+      const sid = ((hdr[5] & 0x7F) << 24) | (hdr[6] << 16)
+        | (hdr[7] << 8) | hdr[8];
+      const payload = flen === 0 ? new Uint8Array(0) : readExact(flen);
+      frames++;
+      if (ftype === 0x4) {
+        if ((flags & 0x1) === 0)
+          sendAll(frame(0x4, 0x1, 0, new Uint8Array(0)));
+      } else if (ftype === 0x6) {
+        if ((flags & 0x1) === 0 && flen === 8)
+          sendAll(frame(0x6, 0x1, 0, payload));
+      } else if (ftype === 0x1 || ftype === 0x5) {
+        let fl = flags;
+        let off = 0;
+        let pad = 0;
+        if ((fl & 0x8) !== 0) {
+          if (payload.length < 1) throw new Error("h2 frame");
+          pad = payload[0];
+          off = 1;
+        }
+        if (ftype === 0x5) off += 4;
+        if ((fl & 0x20) !== 0) off += 5;
+        if (off + pad > payload.length) throw new Error("h2 frame");
+        let block = payload.subarray(off, payload.length - pad);
+        while ((fl & 0x4) === 0) {
+          const chdr = readExact(9);
+          const clen = (chdr[0] << 16) | (chdr[1] << 8) | chdr[2];
+          if (chdr[3] !== 0x9) throw new Error("h2 frame");
+          fl = chdr[4];
+          const cpayload = clen === 0
+            ? new Uint8Array(0) : readExact(clen);
+          frames++;
+          const joined = new Uint8Array(block.length + cpayload.length);
+          joined.set(block, 0);
+          joined.set(cpayload, block.length);
+          block = joined;
+        }
+        if (sid === 1) {
+          for (const kv of __hpack_decode_block(decoder, block)) {
+            const name = __latin1(kv[0]);
+            if (name === ":status") {
+              const v = __ocaml_int(__latin1(kv[1]));
+              status = v === null ? 0 : v;
+            } else if (name.length === 0 || name[0] !== ":") {
+              headers.push(kv);
+            }
+          }
+          if ((flags & 0x1) !== 0) done = true;
+        }
+      } else if (ftype === 0x0) {
+        if (sid === 1) {
+          let off = 0;
+          let pad = 0;
+          if ((flags & 0x8) !== 0) {
+            if (flen < 1) throw new Error("h2 frame");
+            pad = payload[0];
+            off = 1;
+          }
+          if (off + pad > flen) throw new Error("h2 frame");
+          const data = payload.subarray(off, flen - pad);
+          respChunks.push(data.slice());
+          respLen += data.length;
+          dataSinceWu += flen;
+          if (dataSinceWu >= 32768) {
+            const inc = dataSinceWu;
+            dataSinceWu = 0;
+            const wu = new Uint8Array(4);
+            wu[0] = (inc >> 24) & 0xFF;
+            wu[1] = (inc >> 16) & 0xFF;
+            wu[2] = (inc >> 8) & 0xFF;
+            wu[3] = inc & 0xFF;
+            const a = frame(0x8, 0, 0, wu);
+            const b = frame(0x8, 0, 1, wu);
+            const both = new Uint8Array(a.length + b.length);
+            both.set(a, 0);
+            both.set(b, a.length);
+            sendAll(both);
+          }
+          if ((flags & 0x1) !== 0) done = true;
+        }
+      } else if (ftype === 0x7) {
+        done = true;
+      } else if (ftype === 0x3) {
+        if (sid === 1) done = true;
+      }
+    }
+    __net_cmd("close " + sockId);
+    sockId = null;
+    if (status === 0) return -22;
+    const respBody = new Uint8Array(respLen);
+    let at = 0;
+    for (const c of respChunks) { respBody.set(c, at); at += c.length; }
+    const hdrs = headers.map(function (kv) {
+      return __json_escape(__latin1(kv[0])) + ":"
+        + __json_escape(__latin1(kv[1]));
+    }).join(",");
+    const json = "{\"status\":" + status + ",\"headers\":{" + hdrs
+      + "},\"body\":" + __json_escape(__latin1(respBody))
+      + ",\"bodyLen\":" + respLen + ",\"frames\":" + frames + "}";
+    __store(out, "u64", registerText(json));
+    return 0;
+  } catch (e) {
+    if (sockId !== null) {
+      try { __net_cmd("close " + sockId); } catch (e2) {}
+    }
+    return -22;
+  }
 }
 /* Net tcp step3: the rest of sa_std_net_tcp_* (connect
    timeout forms, peek, vectored read/write, send_file,
@@ -24715,6 +25338,30 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf
                 "__h2ws_buffer_free(__http2_probe, %s)" (arg 0))
+       | "sa_std_http2_get_packed_settings" ->
+           assign
+             (Printf.sprintf "__http2_get_packed(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_http2_get_unpacked_settings_json" ->
+           assign
+             (Printf.sprintf "__http2_get_unpacked(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_std_http2_perform_server_handshake" ->
+           assign
+             (Printf.sprintf
+                "__http2_handshake(%s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_std_http2_client_request" ->
+           assign
+             (Printf.sprintf
+                "__http2_client_request(0, %s, %s, %s, %s, %s, %s, 0, 0, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6))
+       | "sa_std_http2_client_request_with_settings" ->
+           assign
+             (Printf.sprintf
+                "__http2_client_request(1, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6)
+                (arg 7) (arg 8))
        | "sa_std_ws_client_status_json" ->
            assign
              (Printf.sprintf
