@@ -1284,7 +1284,13 @@ let emit_function ~link ~mode ~inline_plan m fsig texts =
               emit2 ctx "    jne " (l_loop);
               emit_extend ctx "rax" cty;
               store_op ctx "rax" dst)
-     | Fence _ -> emit ctx "    mfence"
+     | Fence ordering ->
+         (match ordering with
+          | Some Seq_cst | None -> emit ctx "    mfence"
+          | Some o ->
+              emit ctx
+                (Printf.sprintf "    # fence %s (no-op on x86 TSO)"
+                   (match o with Relaxed -> "relaxed" | Acquire -> "acquire" | Release -> "release" | Acq_rel -> "acq_rel" | Seq_cst -> "seq_cst")))
      | Borrow { dst; src; _ } ->
          if find_const m src <> None then begin
            emit ctx (Printf.sprintf "    lea rax, [rip + sa_const_%s]" (sanitize src));
@@ -165785,6 +165791,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "sa_hs_req_sent: .skip 512";
         e "sa_hs_req_v09: .skip 512";
     e "sa_hs_req_abshost_ptr: .skip 512";
+    e "sa_hs_req_abshost_len: .skip 512";
     e "sa_hs_resp_req: .skip 512";
     e "sa_hs_maxbody: .skip 256";
     e "sa_hs_stopped: .skip 8";
