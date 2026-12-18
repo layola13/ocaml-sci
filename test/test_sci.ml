@@ -99493,6 +99493,71 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* resweep17 combo: repeat const readback after repeat-A
+     parse-time range trap (repeat:3 'A' byte, trailing NUL,
+     repeat:0 of 255 empty NUL, repeat:2 of 255 byte,
+     repeat:1 of 0x41 byte; 5 checks, expectations verified
+     both ends ok). *)
+  run_case "sweep_combo_resweep17" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const R3 = repeat:3 of 'A'
+@const R0 = repeat:0 of 255
+@const R255 = repeat:2 of 255
+@const RH = repeat:1 of 0x41
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    rp = &R3
+    b = load rp+2 as u8
+    c = call @chk(b, 65)
+    cnt = add cnt, c
+    !c
+    !b
+    b2 = load rp+3 as u8
+    c = call @chk(b2, 0)
+    cnt = add cnt, c
+    !c
+    !b2
+    zp = &R0
+    b3 = load zp+0 as u8
+    c = call @chk(b3, 0)
+    cnt = add cnt, c
+    !c
+    !b3
+    fp = &R255
+    b4 = load fp+1 as u8
+    c = call @chk(b4, 255)
+    cnt = add cnt, c
+    !c
+    !b4
+    hp = &RH
+    b5 = load hp+0 as u8
+    c = call @chk(b5, 65)
+    cnt = add cnt, c
+    !c
+    !b5
+    ok = eq cnt, 5
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
