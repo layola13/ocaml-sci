@@ -1169,3 +1169,34 @@ string_concat_starts 47
 58→50，普查 1942/1942，
 test_wasm 76/76。详见
 RESULT-WASM-UNIT81.md。
+
+单元 82 ed25519+crypto+
+deno 八合（ed25519
+seed_from_pkcs8/sign/
+verify + crypto
+random_bytes/
+timing_safe_equal + deno
+atob/btoa/random_uuid）
+清。ed25519/crypto 入
+pure，deno 入 ext fmt
+句柄。sign node RFC8032
+字节等；verify BigInt
+全镜像 interp 方程
+（解码 None→1、S>=L→
+valid0）；seed der
+reader 形；random len0
+null→0、负长→6；atob
+严格四组、'=' 组位
+quirk 照镜像、无效回
+0，btoa/atob null
+len>0 崩溃镜像；uuid
+v4 形；timing 双负长
+空读算等。
+ed25519_sign_verify 159
++ ed25519_seed_random
+146 + deno_btoa_atob 74
++ deno_uuid_timing 99
+检查双路 ok。缺口
+50→42，普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT82.md。
