@@ -506,7 +506,8 @@ GROUP BY col[, col2[, col3[, col4[, col5]]]] 至多五列，同列
 分组列，ORDER BY 五键指别名或任一分组列（含未选出
 的分组列），与 WHERE/HAVING 五条件/LIMIT 可组合，
 query_json/step_json 产分组真行、exec 真校验。
-第六分组列、任一位置未知分组列、非分组普通项、
+第六分组列（当时，单元 45 起六列）、任一位置未知
+分组列、非分组普通项、
 SELECT *、尾逗号、DISTINCT、ORDER BY 非分组列均
 prepare/query/exec 报错 1 且 out 槽清零；
 ASM 第五分组列区落 scratch 54912（col）/54920
@@ -559,6 +560,20 @@ UPDATE/DELETE 带 ORDER BY 均 prepare/query/exec
 query_json/step_json 按六键字典序产行；
 ASM 第六键区落 scratch 57192（col/name/desc/item），
 既有布局不动）、
+sqlite 六列 GROUP BY（单元 45，interp 与 ASM 同语义：
+GROUP BY col[, col2[, col3[, col4[, col5[, col6]]]]]]
+至多六列，同列重复合法且重复键不拆组；两行须六键
+均分组等值才同组（NULL/NaN 每键位同值、int/real
+数值等值、text/blob 同类字节等值），分组按首次
+出现序；普通项只能是任一分组列，ORDER BY 六键指
+别名或任一分组列（含未选出的分组列），与 WHERE/
+HAVING 六条件/LIMIT 可组合，query_json/step_json
+产分组真行、exec 真校验。第七分组列、任一位置
+未知分组列、非分组普通项、SELECT *、尾逗号、
+DISTINCT、ORDER BY 非分组列均 prepare/query/exec
+报错 1 且 out 槽清零；ASM 第六分组列区落 scratch
+57232（col）/57240（name[16]），ORDER BY 分组键
+编码扩 -7，既有布局不动）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
