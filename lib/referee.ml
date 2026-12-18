@@ -191,6 +191,8 @@ let bind st fctx inst id mask ?(okind = o_none) ?(oid = 0) ?(stack = false)
     ?(alloc_root = false) ?(moved_in = false) ?(replace_alloc = false)
     ?(arena = false) ?(alias0 = false) () =
   (if is_live_mask (mask_of st id) && not (has_flag st id f_ephemeral) &&
+      (* rebinding a borrow view: the view owns nothing *)
+      mask_of st id land Cap.mask_borrow_view = 0 &&
       not fctx.loop_locals.(id) &&
       not (replace_alloc && has_flag st id f_alloc_root)
    then
@@ -438,6 +440,8 @@ let leak_check st fctx inst ~trap ~returned_id =
            retained by the callee; exit-leak exempt, but the mask
            stays active so a later Release still frees (nginx) *) 
         has_flag st id f_borrowed_out ||
+        (* borrow views own nothing; nothing to leak *)
+        (m land Cap.mask_borrow_view <> 0) ||
         (m land Cap.mask_immutable <> 0) ||
         (m land Cap.mask_interior_ptr <> 0 && root_escapes st returned_id id)
       in
