@@ -199,7 +199,23 @@ let resolve_import ~from_file ~extra_paths path =
            ~hint:"searched relative to the importing file (with segment stripping), SA_PATH and sa_std"
            ())
 
+(* First non-whitespace char, or '\000' for a blank line.  Gates the
+   per-line strip_comment+trim scans below: ordinary instruction
+   lines (the ococ common case) skip them entirely. *)
+let first_non_ws text =
+  let n = String.length text in
+  let i = ref 0 in
+  while !i < n
+        && (text.[!i] = ' ' || text.[!i] = '\t' || text.[!i] = '\r'
+            || text.[!i] = '\n')
+  do
+    incr i
+  done;
+  if !i < n then text.[!i] else '\000'
+
 let is_import_line text =
+  first_non_ws text = '@'
+  &&
   let t = String.trim (Util.strip_comment text) in
   Util.starts_with t "@import"
 
@@ -258,6 +274,8 @@ let rec collect_file ctx ~sidecar path =
     in
     let raw = read_file_lines canon in
     let lines =
+      if not (List.exists (fun ln -> is_import_line ln.text) raw) then raw
+      else
       Util.concat_map
         (fun ln ->
            if is_import_line ln.text then begin
@@ -315,63 +333,93 @@ let find_property_chain masked =
   go 0
 
 let check_forbidden line =
-  let raw = Util.strip_comment line.text in
-  let t = String.trim raw in
+  (* single allocation-free pass (compile perf): strings and //
+     comments are skipped like the old masked scan; error order
+     preserved: brace, then keyword, then property chain *)
+  let raw = line.text in
+  let n = String.length raw in
+  let i0 = ref 0 in
+  while !i0 < n && (raw.[!i0] = ' ' || raw.[!i0] = '\t') do incr i0 done;
   let skip =
-    t = "" || Util.starts_with t "$" || Util.starts_with t "@const"
+    !i0 >= n || raw.[!i0] = '$'
+    || (!i0 + 6 <= n && String.sub raw !i0 6 = "@const")
   in
   if skip then ()
   else begin
-    let n = String.length raw in
-    let masked = Bytes.make n ' ' in
-    let in_q = ref false and esc = ref false in
-    for i = 0 to n - 1 do
-      let c = raw.[i] in
-      if !esc then begin esc := false; Bytes.set masked i ' ' end
-      else if c = '\\' && !in_q then begin esc := true; Bytes.set masked i ' ' end
-      else if c = '"' then begin in_q := not !in_q; Bytes.set masked i ' ' end
-      else if !in_q then Bytes.set masked i ' '
-      else Bytes.set masked i c
-    done;
-    let masked = Bytes.to_string masked in
-    let bad tok _col =
+    let bad tok =
       trap_at Trap.Forbidden_syntax ~file:line.file ~lineno:line.lineno
         ~msg:(Printf.sprintf "forbidden syntax '%s' in SA text" tok)
         ~hint:"SA is flat: use labels + jmp/br and #def offsets, no blocks or keywords" ()
     in
-    let brace =
-      let rec go i =
-        if i >= n then None
-        else if masked.[i] = '{' then Some ("{", i)
-        else if masked.[i] = '}' then Some ("}", i)
-        else go (i + 1)
-      in
-      go 0
+    let brace = ref None and kw = ref None and chain = ref false in
+    let i = ref 0 in
+    let ident_end j =
+      let k = ref j in
+      while !k < n && is_ident_char raw.[!k] do incr k done;
+      !k
     in
-    match brace with
-    | Some (tok, _) -> bad tok 0
+    let word_eq a b w =
+      b - a = String.length w
+      && (let rec eq j = j >= b - a || (raw.[a + j] = w.[j] && eq (j + 1)) in
+          eq 0)
+    in
+    while !i < n do
+      let c = raw.[!i] in
+      if c = '"' then begin
+        incr i;
+        let esc = ref false in
+        while !i < n && (!esc || raw.[!i] <> '"') do
+          esc := (not !esc) && raw.[!i] = '\\';
+          incr i
+        done;
+        if !i < n then incr i
+      end
+      else if c = '/' && !i + 1 < n && raw.[!i + 1] = '/' then
+        i := n
+      else if c = '{' || c = '}' then begin
+        if !brace = None then brace := Some (String.make 1 c);
+        incr i
+      end
+      else if Util.is_ident_start c then begin
+        let j = ident_end !i in
+        if !kw = None then
+          List.iter
+            (fun w -> if !kw = None && word_eq !i j w then kw := Some w)
+            [ "if"; "else"; "while"; "for" ];
+        if j < n && raw.[j] = '.' && j + 1 < n
+           && Util.is_ident_start raw.[j + 1] then begin
+          let k = ident_end (j + 1) in
+          if k < n && raw.[k] = '.' && k + 1 < n
+             && Util.is_ident_start raw.[k + 1] then chain := true
+        end;
+        i := j
+      end
+      else incr i
+    done;
+    match !brace with
+    | Some tok -> bad tok
     | None ->
-        let kw =
-          List.find_map
-            (fun w ->
-               match find_word_masked masked w with Some _ -> Some w | None -> None)
-            [ "if"; "else"; "while"; "for" ]
-        in
-        (match kw with
-         | Some w -> bad w 0
-         | None ->
-             (match find_property_chain masked with
-              | Some _ -> bad "a.b.c" 0
-              | None -> ()))
+        (match !kw with
+         | Some w -> bad w
+         | None -> if !chain then bad "a.b.c")
   end
 
 (* ---------------- macros ---------------- *)
 
 let starts_word text word =
-  let t = String.trim text in
+  (* allocation-free: skip leading whitespace in place instead of
+     String.trim on every line (compile perf) *)
+  let len = String.length text in
+  let i = ref 0 in
+  while !i < len && (text.[!i] = ' ' || text.[!i] = '\t'
+                     || text.[!i] = '\r' || text.[!i] = '\n') do
+    incr i
+  done;
   let n = String.length word in
-  String.length t >= n && String.sub t 0 n = word &&
-  (String.length t = n || t.[n] = ' ' || t.[n] = '\t')
+  len - !i >= n
+  && (let rec eq j = j >= n || (text.[!i + j] = word.[j] && eq (j + 1)) in
+      eq 0)
+  && (len - !i = n || text.[!i + n] = ' ' || text.[!i + n] = '\t')
 
 let strip_macro_param tok =
   let tok = String.trim tok in
@@ -388,14 +436,17 @@ let strip_macro_param tok =
   String.sub tok 0 !n
 
 let collect_macros ctx lines =
+  if not (List.exists (fun ln -> starts_word ln.text "[MACRO]") lines) then
+    lines
+  else
   let out = ref [] in
   let i = ref 0 in
   let arr = Array.of_list lines in
   let n = Array.length arr in
   while !i < n do
     let ln = arr.(!i) in
-    let t = String.trim ln.text in
-    if starts_word t "[MACRO]" then begin
+    if starts_word ln.text "[MACRO]" then begin
+      let t = String.trim ln.text in
       let rest = String.trim (String.sub t 7 (String.length t - 7)) in
       let rest =
         let b = Buffer.create (String.length rest) in
@@ -574,26 +625,55 @@ let register_def ctx ln t =
         ~msg:"#def requires NAME = expression" ()
 
 let collect_defs ctx lines =
-  let out = ref [] in
-  List.iter
-    (fun ln ->
-       let t = String.trim ln.text in
-       if starts_word t "#def" then register_def ctx ln t
-       else out := ln :: !out)
-    lines;
-  List.rev !out
+  (* no #def anywhere (the ococ common case): return the list
+     untouched instead of trim+rebuild per line *)
+  if not (List.exists (fun ln -> starts_word ln.text "#def") lines) then
+    lines
+  else begin
+    let out = ref [] in
+    List.iter
+      (fun ln ->
+         let t = String.trim ln.text in
+         if starts_word t "#def" then register_def ctx ln t
+         else out := ln :: !out)
+      lines;
+    List.rev !out
+  end
 
 let fold_defs ctx text =
+  (* compile perf: no #defs (the common ococ unit) returns the line
+     untouched; with defs, the buffer is created lazily on the first
+     actual replacement and the unchanged prefix is copied once, so
+     lines mentioning no def name allocate nothing.  Output is
+     byte-identical to the eager version, including the separator
+     char copied after each token. *)
+  if Hashtbl.length ctx.defs = 0 then text
+  else begin
   let n = String.length text in
-  let b = Buffer.create n in
+  let b = ref None in
+  let buf () =
+    match !b with
+    | Some buf -> buf
+    | None ->
+        let buf = Buffer.create n in
+        b := Some buf;
+        buf
+  in
   let in_q = ref false and esc = ref false in
   let i = ref 0 in
   while !i < n do
     let c = text.[!i] in
-    if !esc then begin Buffer.add_char b c; esc := false; incr i end
-    else if c = '\\' && !in_q then begin Buffer.add_char b c; esc := true; incr i end
+    if !esc then begin
+      (match !b with Some buf -> Buffer.add_char buf c | None -> ());
+      esc := false; incr i
+    end
+    else if c = '\\' && !in_q then begin
+      (match !b with Some buf -> Buffer.add_char buf c | None -> ());
+      esc := true; incr i
+    end
     else if c = '"' then begin
-      Buffer.add_char b c; in_q := not !in_q; incr i
+      (match !b with Some buf -> Buffer.add_char buf c | None -> ());
+      in_q := not !in_q; incr i
     end
     else if not !in_q && Util.is_ident_start c then begin
       let start = !i in
@@ -604,15 +684,28 @@ let fold_defs ctx text =
       while !endpos > start && text.[!endpos - 1] = '.' do decr endpos done;
       let tok = String.sub text start (!endpos - start) in
       (match Hashtbl.find_opt ctx.defs tok with
-       | Some v -> Buffer.add_string b (Int64.to_string v)
-       | None -> Buffer.add_string b tok);
-      Buffer.add_char b (if !endpos < n then text.[!endpos] else ' ');
+       | Some v ->
+           let buf = buf () in
+           if Buffer.length buf = 0 && start > 0 then
+             Buffer.add_substring buf text 0 start;
+           Buffer.add_string buf (Int64.to_string v);
+           Buffer.add_char buf (if !endpos < n then text.[!endpos] else ' ')
+       | None ->
+           (match !b with
+            | Some buf ->
+                Buffer.add_string buf tok;
+                Buffer.add_char buf (if !endpos < n then text.[!endpos] else ' ')
+            | None -> ()));
       i := !endpos + 1;
       if !endpos >= n then i := n
     end
-    else begin Buffer.add_char b c; incr i end
+    else begin
+      (match !b with Some buf -> Buffer.add_char buf c | None -> ());
+      incr i
+    end
   done;
-  Buffer.contents b
+  match !b with Some buf -> Buffer.contents buf | None -> text
+  end
 
 (* ---------------- value / operand parsing ---------------- *)
 
@@ -719,11 +812,22 @@ let rec parse_value ctx tok ~file ~lineno =
     (* strip a trailing " as TYPE" cast suffix used by typed
        literals in assign/op/call/store positions: [0 as i64] *)
     let tok =
-      let toks = Util.split_ws tok in
-      match toks with
-      | [ v; "as"; _ty ] -> v
-      | [ v; "to"; _ty ] -> v
-      | _ -> tok
+      (* single-token operands (the common case) cannot carry an
+         "as TYPE" suffix; skip the split_ws allocation *)
+      if
+        not
+          (let rec has_ws i =
+             i < String.length tok
+             && (tok.[i] = ' ' || tok.[i] = '\t' || has_ws (i + 1))
+           in
+           has_ws 0)
+      then tok
+      else
+        let toks = Util.split_ws tok in
+        match toks with
+        | [ v; "as"; _ty ] -> v
+        | [ v; "to"; _ty ] -> v
+        | _ -> tok
     in
     parse_value_atom ctx tok ~file ~lineno
   end
@@ -1157,7 +1261,7 @@ let classify_assignment ctx ln lhs rhs =
   let lhs_names = Util.map String.trim (Util.split_on_char ',' lhs) in
   let rhs = String.trim rhs in
   let first_word =
-    match Util.split_ws rhs with w :: _ -> w | [] -> ""
+    Util.first_word rhs
   in
   let rest_of kw =
     String.trim (String.sub rhs (String.length kw) (String.length rhs - String.length kw))
@@ -1418,7 +1522,7 @@ let classify_assignment ctx ln lhs rhs =
 let classify_direct ctx ln t =
   let file = ln.file and lineno = ln.lineno in
   let first_word =
-    match Util.split_ws t with w :: _ -> w | [] -> ""
+    Util.first_word t
   in
   let rest_of kw =
     String.trim (String.sub t (String.length kw) (String.length t - String.length kw))
@@ -1661,7 +1765,7 @@ let rec classify_line ctx ln =
   let raw = Util.strip_comment ln.text in
   let t = String.trim raw in
   if t = "" then ()
-  else if Util.starts_with t "#loc" then begin
+  else if t.[0] = '#' && Util.starts_with t "#loc" then begin
     let rest = String.trim (String.sub t 4 (String.length t - 4)) in
     (* form: "file":line:col *)
     let rec find_colon i in_q esc =
@@ -1693,7 +1797,7 @@ let rec classify_line ctx ln =
               trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                 ~msg:"#loc requires \"file\":line:col" ()));
   end
-  else if starts_word t "@const" then begin
+  else if t.[0] = '@' && starts_word t "@const" then begin
     let rest = String.trim (String.sub t 6 (String.length t - 6)) in
     match Util.split_once_outside_quotes rest '=' with
     | _, None ->
@@ -1912,9 +2016,9 @@ let rec classify_line ctx ln =
         end;
         ctx.expanded_counter <- ctx.expanded_counter + 1
   end
-  else if starts_word t "#def" then
+  else if t.[0] = '#' && starts_word t "#def" then
     register_def ctx ln t
-  else if header_kind_of_prefix t <> None then begin
+  else if t.[0] = '@' && header_kind_of_prefix t <> None then begin
     (* entry is the index the next instruction will occupy *)
     let next_idx = ctx.inst_count in
     let fsig = parse_header ctx ln ~entry:next_idx in
@@ -2149,6 +2253,9 @@ let eval_if_cond ctx tok ~file ~lineno =
    only the native segment is kept.  Markers may be bare lines or
    // comments. *)
 let target_marker_of text =
+  let c = first_non_ws text in
+  if c <> '@' && c <> '/' then None
+  else
   let t = String.trim text in
   let t =
     if Util.starts_with t "//" then String.trim (String.sub t 2 (String.length t - 2))
@@ -2165,6 +2272,9 @@ let target_marker_of text =
   else None
 
 let materialize_target_native lines =
+  if not (List.exists (fun ln -> target_marker_of ln.text <> None) lines)
+  then lines
+  else begin
   let out = ref [] in
   let depth = ref 0 in
   let current = ref false in
@@ -2210,6 +2320,7 @@ let materialize_target_native lines =
            ~msg:"unterminated @target-begin block" ()
      | None -> ());
   List.rev !out
+  end
 
 let rec emit_lines ctx ~depth lines =
   let prev_depth = ctx.macro_depth in
@@ -2229,7 +2340,14 @@ let rec emit_lines ctx ~depth lines =
   let i = ref 0 in
   while !i < n do
     let ln = arr.(!i) in
-    let t = String.trim (Util.strip_comment ln.text) in
+    (* only [REP/[IF/[ELSE]/... and EXPAND lines need the trimmed
+       text here; ordinary lines go straight to classify_line,
+       which does its own strip+trim (compile perf) *)
+    let c0 = first_non_ws ln.text in
+    let t =
+      if c0 = '[' || c0 = 'E' then String.trim (Util.strip_comment ln.text)
+      else ""
+    in
     if starts_word t "[REP" then begin
       let rest = String.trim (String.sub t 4 (String.length t - 4)) in
       let rest =
@@ -2669,7 +2787,11 @@ let flatten_lines ~extra_paths root_lines =
   if profile_enabled () then
     Printf.eprintf "[profile] collect_macros %.3fs lines=%d\n%!"
       (Unix.gettimeofday () -. t0) (List.length after_macros);
+  let td0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   let after_defs = collect_defs ctx after_macros in
+  if profile_enabled () then
+    Printf.eprintf "[profile] collect_defs %.3fs lines=%d\n%!"
+      (Unix.gettimeofday () -. td0) (List.length after_defs);
   let t1 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   emit_lines ctx ~depth:0 after_defs;
   if profile_enabled () then
@@ -2687,8 +2809,127 @@ let parse_file ?(extra_paths = []) path =
       insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
   in
+  let tc0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   let lines = collect_file ctx0 ~sidecar:false path in
+  if profile_enabled () then
+    Printf.eprintf "[profile] collect_file %.3fs lines=%d\n%!"
+      (Unix.gettimeofday () -. tc0) (List.length lines);
   flatten_lines ~extra_paths lines
+
+(* Dependency closure for the build-asm content cache: every file
+   a load of [path] would read (the file itself, @import targets
+   recursively, .sai/.sal sidecars, and INCLUDE!/INCLUDE_STR!/
+   INCLUDE_BYTES! targets), resolved by the same rules the parser
+   and macro expansion use so the cache key cannot diverge from
+   what a real load reads.  Sorted for a stable key.  Raises the
+   same traps as a load on cycle/unresolvable import, and Failure
+   when an INCLUDE path is not a plain quoted literal (macro
+   %param substitution); callers that only want a cache key catch
+   and bypass.  Resolution is recomputed on every call, so a
+   newly appearing sidecar or a closer INCLUDE ancestor changes
+   the closure and rekeys without negative probes in the key. *)
+let dependency_closure ?(extra_paths = []) path =
+  let ctx0 =
+    { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
+      defs = Hashtbl.create 8; macros = Hashtbl.create 8;
+      consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = [];
+      insts_rev = []; inst_count = 0; expanded_counter = 0; pending_upstream = None;
+      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0 }
+  in
+  ignore (collect_file ctx0 ~sidecar:false path);
+  (* INCLUDE targets: same ancestor search as macro expansion
+     (dirname of the including file, then up to 8 ancestors). *)
+  let resolve_include ~from_file raw =
+    let first =
+      if Util.starts_with raw "/" then raw
+      else Filename.concat (dirname from_file) raw
+    in
+    if Sys.file_exists first then first
+    else begin
+      let rec try_ancestors dir depth =
+        let cand = Filename.concat dir raw in
+        if Sys.file_exists cand then cand
+        else if depth <= 0 then first
+        else
+          let parent = dirname dir in
+          if parent = dir then first else try_ancestors parent (depth - 1)
+      in
+      try_ancestors (dirname from_file) 8
+    end
+  in
+  let scanned = Hashtbl.create 8 in
+  let worklist = ref (Hashtbl.fold (fun k _ acc -> k :: acc) ctx0.seen []) in
+  while !worklist <> [] do
+    let file = List.hd !worklist in
+    worklist := List.tl !worklist;
+    if not (Hashtbl.mem scanned file) then begin
+      Hashtbl.replace scanned file true;
+      let content =
+        let ic = open_in_bin file in
+        let c = Util.read_channel_capped ic file in
+        close_in ic; c
+      in
+      let n = String.length content in
+      (* INCLUDE inside a [MACRO] body resolves relative to the
+         caller file at expansion, not this file, so a static
+         scan cannot key it: bypass. *)
+      let macro_depth = ref 0 in
+      let rec scan i =
+        if i + 8 <= n then begin
+          if String.sub content i 7 = "[MACRO]" then begin
+            incr macro_depth; scan (i + 7)
+          end
+          else if i + 11 <= n && String.sub content i 11 = "[END_MACRO]" then begin
+            if !macro_depth > 0 then decr macro_depth;
+            scan (i + 11)
+          end
+          else if String.sub content i 8 = "INCLUDE!" then begin
+            if !macro_depth > 0 then
+              failwith "dependency_closure: INCLUDE in macro body";
+            handle i true; scan (i + 8)
+          end
+          else if i + 12 <= n && String.sub content i 12 = "INCLUDE_STR!" then begin
+            if !macro_depth > 0 then
+              failwith "dependency_closure: INCLUDE_STR in macro body";
+            handle i false; scan (i + 12)
+          end
+          else if i + 14 <= n && String.sub content i 14 = "INCLUDE_BYTES!" then begin
+            if !macro_depth > 0 then
+              failwith "dependency_closure: INCLUDE_BYTES in macro body";
+            handle i false; scan (i + 14)
+          end
+          else scan (i + 1)
+        end
+      and handle i is_sa =
+        match String.index_from_opt content i '"' with
+        | None -> failwith "dependency_closure: INCLUDE without quoted path"
+        | Some q ->
+            (match String.index_from_opt content (q + 1) '"' with
+             | None -> failwith "dependency_closure: unterminated INCLUDE path"
+             | Some e ->
+                 let raw = String.sub content (q + 1) (e - q - 1) in
+                 if String.contains raw '%' || String.contains raw '\\'
+                 then failwith "dependency_closure: non-literal INCLUDE path";
+                 let resolved =
+                   normalize_path (resolve_include ~from_file:file raw)
+                 in
+                 if is_sa then begin
+                   let before = Hashtbl.length ctx0.seen in
+                   ignore (collect_file ctx0 ~sidecar:false resolved);
+                   if Hashtbl.length ctx0.seen > before then
+                     worklist :=
+                       Hashtbl.fold
+                         (fun k _ acc ->
+                            if Hashtbl.mem scanned k then acc else k :: acc)
+                         ctx0.seen !worklist
+                 end
+                 else Hashtbl.replace ctx0.seen resolved true)
+      in
+      scan 0
+    end
+  done;
+  Hashtbl.fold (fun k _ acc -> k :: acc) ctx0.seen []
+  |> List.sort String.compare
 
 let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
   let raw_lines = Util.split_on_char '\n' source in

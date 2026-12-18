@@ -167,6 +167,34 @@ external pty_winsize_get : Unix.file_descr -> int = "sa_pty_winsize_get"
 external pty_winsize_set : Unix.file_descr -> int -> int -> int
   = "sa_pty_winsize_set"
 external pty_poll_events : Unix.file_descr -> int -> int = "sa_pty_poll"
+external unix_waitpid_raw : int -> int -> int * int = "sa_unix_waitpid_raw"
+external unix_setpgid : int -> int -> int = "sa_unix_setpgid"
+external unix_getpgid : int -> int = "sa_unix_getpgid"
+external unix_getsid : int -> int = "sa_unix_getsid"
+external signal_watch_c : int -> int = "sa_signal_watch_c"
+external signal_ignore_c : int -> int = "sa_signal_ignore_c"
+external signal_default_c : int -> int = "sa_signal_default_c"
+external signal_pending_c : unit -> int64 = "sa_signal_pending_c"
+external signal_pending_peek_c : unit -> int64 = "sa_signal_pending_peek_c"
+external signal_clear_c : unit -> unit = "sa_signal_clear_c"
+external alarm_c : int -> int = "sa_alarm_c"
+external setitimer_c : int -> int64 -> int64 -> bytes -> int
+  = "sa_setitimer_c"
+external getitimer_c : int -> bytes -> int = "sa_getitimer_c"
+external sigprocmask_c : int -> int64 -> bytes -> int = "sa_sigprocmask_c"
+external sigpending_c : bytes -> int = "sa_sigpending_c"
+external unix_dup_min_c : int -> int -> int = "sa_unix_dup_min_c"
+external unix_close_fds_c : int -> unit = "sa_unix_close_fds_c"
+external pipe_c : int -> bytes -> int = "sa_pipe_c"
+external dup2_c : int -> int -> int -> int = "sa_dup2_c"
+external fcntl_c : int -> int -> int -> int = "sa_fcntl_c"
+external stat_c : string -> int -> bytes -> int = "sa_stat_c"
+external fstat_c : int -> bytes -> int = "sa_fstat_c"
+external access_c : string -> int -> int = "sa_access_c"
+external chmod_c : string -> int -> int = "sa_chmod_c"
+external fchmod_c : int -> int -> int = "sa_fchmod_c"
+external ioctl_buf_c : int -> int -> bytes -> int = "sa_ioctl_buf_c"
+external ioctl_int_c : int -> int -> int -> int = "sa_ioctl_int_c"
 external ifaddrs_json : unit -> string = "sa_ifaddrs_json"
 external if_nametoindex_c : string -> int = "sa_if_nametoindex"
 external monotonic_ns_c : unit -> int64 = "sa_monotonic_ns"
@@ -2214,7 +2242,7 @@ type interp = {
   onces : (int, bool ref) Hashtbl.t;
   waitgroups : (int, int ref) Hashtbl.t;
   globals_u64 : (string, int64) Hashtbl.t;
-  modstate : (int64, int64) Hashtbl.t;
+  modstate : (int64, int) Hashtbl.t; (* key -> 8B cell block id *)
   globals_bytes : (string, string) Hashtbl.t;
   idmaps : (int, (int64, string) Hashtbl.t) Hashtbl.t;
   idsets : (int, (int64, unit) Hashtbl.t) Hashtbl.t;
@@ -2541,20 +2569,40 @@ let finish_std code =
    cannot reconstruct the original Sys_error text; this is the escape
    hatch.  0 until the first failure; successes do not clear it. *)
 let last_errno_state = ref 0L
+(* sa_thr_* interp synchronous model: create runs entry now with
+   tls/errno/tid swapped, join reports stored result exactly once *)
+exception Thr_exit of int64
+let thr_tls_state = ref 0L
+let thr_main_tid = Unix.getpid ()
+let thr_current_tid = ref thr_main_tid
+let thr_next_tid = ref (thr_main_tid + 100000)
+let thr_registry : (int, int64 * bool ref) Hashtbl.t = Hashtbl.create 8
+(* set in a sa_unix_fork child: exit paths must _exit instead of
+   raising Exit_exn back into the host, print goes straight to fd 1 *)
+let unix_fork_child = ref false
 let errno_of_unix_error = function
-  | Unix.EPERM -> 1 | Unix.ENOENT -> 2 | Unix.EINTR -> 4 | Unix.EIO -> 5
+  | Unix.EPERM -> 1 | Unix.ENOENT -> 2 | Unix.ESRCH -> 3
+  | Unix.EINTR -> 4 | Unix.EIO -> 5 | Unix.E2BIG -> 7 | Unix.ENOEXEC -> 8
   | Unix.EBADF -> 9 | Unix.ECHILD -> 10 | Unix.EAGAIN -> 11
   | Unix.ENOMEM -> 12 | Unix.EACCES -> 13 | Unix.EFAULT -> 14
   | Unix.EBUSY -> 16 | Unix.EEXIST -> 17 | Unix.EXDEV -> 18
   | Unix.ENODEV -> 19 | Unix.ENOTDIR -> 20 | Unix.EISDIR -> 21
   | Unix.EINVAL -> 22 | Unix.ENFILE -> 23 | Unix.EMFILE -> 24
-  | Unix.EFBIG -> 27 | Unix.ENOSPC -> 28 | Unix.ESPIPE -> 29
+  | Unix.EFBIG -> 27 | Unix.ENOSPC -> 28
+  | Unix.ESPIPE -> 29
   | Unix.EROFS -> 30 | Unix.EPIPE -> 32 | Unix.ENAMETOOLONG -> 36
   | Unix.ENOSYS -> 38 | Unix.ENOTEMPTY -> 39 | Unix.ELOOP -> 40
   | Unix.EOPNOTSUPP -> 95 | Unix.EAFNOSUPPORT -> 97
   | Unix.EADDRINUSE -> 98 | Unix.EADDRNOTAVAIL -> 99
   | Unix.ECONNRESET -> 104 | Unix.ETIMEDOUT -> 110
-  | Unix.ECONNREFUSED -> 111 | _ -> 5
+  | Unix.ECONNREFUSED -> 111 | Unix.EDEADLK -> 35
+  | Unix.ENOTSOCK -> 88
+  | Unix.EMSGSIZE -> 90 | Unix.ENOPROTOOPT -> 92
+  | Unix.EPROTONOSUPPORT -> 93
+  | Unix.ENETUNREACH -> 101 | Unix.ECONNABORTED -> 103
+  | Unix.EISCONN -> 106 | Unix.ENOTCONN -> 107
+  | Unix.ESHUTDOWN -> 108 | Unix.EHOSTUNREACH -> 113
+  | Unix.EALREADY -> 114 | Unix.EINPROGRESS -> 115 | _ -> 5
 let note_errno_exn = function
   | Unix.Unix_error (code, _, _) ->
       last_errno_state := Int64.of_int (errno_of_unix_error code)
@@ -2712,6 +2760,18 @@ let bytes_of_ptr it ptr len =
   in
   let bytes = check_bounds it (b, off) len in
   Bytes.sub_string bytes (Int64.to_int off) len
+
+let bytes_to_ptr it ptr (s : bytes) len =
+  if len > 0 then begin
+    let (b, off) =
+      match decode_ptr it ptr with
+      | Some p -> p
+      | None -> raise (Runtime_error "expected pointer")
+    in
+    let bytes = check_bounds it (b, off) len in
+    clear_overlay_range it b off len;
+    Bytes.blit s 0 bytes (Int64.to_int off) len
+  end
 
 let intern_text it s =
   match Hashtbl.find_opt it.text_cache s with
@@ -13086,10 +13146,10 @@ let proc_spawn_common it ~argv ~cwd ~arg0 ~pgid ~setsid ~uid_opt ~gid_opt
     match Unix.fork () with
     | 0 ->
         (try
-           (match in_r with Some fd -> Unix.close fd | None -> ());
+           (match in_w with Some fd -> Unix.close fd | None -> ());
            (match out_r with Some fd -> Unix.close fd | None -> ());
            (match err_r with Some fd -> Unix.close fd | None -> ());
-           (match in_w with
+           (match in_r with
             | Some fd -> Unix.dup2 fd Unix.stdin
             | None -> ());
            (match out_w with
@@ -13098,7 +13158,7 @@ let proc_spawn_common it ~argv ~cwd ~arg0 ~pgid ~setsid ~uid_opt ~gid_opt
            (match err_w with
             | Some fd -> Unix.dup2 fd Unix.stderr
             | None -> ());
-           (match in_w with Some fd -> if (Obj.magic fd : int) > 2 then Unix.close fd | None -> ());
+           (match in_r with Some fd -> if (Obj.magic fd : int) > 2 then Unix.close fd | None -> ());
            (match out_w with Some fd -> if (Obj.magic fd : int) > 2 then Unix.close fd | None -> ());
            (match err_w with Some fd -> if (Obj.magic fd : int) > 2 then Unix.close fd | None -> ());
            if setsid then ignore (Unix.setsid ())
@@ -13120,6 +13180,7 @@ let proc_spawn_common it ~argv ~cwd ~arg0 ~pgid ~setsid ~uid_opt ~gid_opt
              | Some a0 -> a0 :: (match argv with _ :: rest -> rest | [] -> [])
              | None -> argv
            in
+           Sys.set_signal Sys.sigpipe Sys.Signal_default;
            Unix.execvpe prog (Array.of_list child_argv) (Unix.environment ())
          with Unix.Unix_error (ecode, _, _) ->
            (try
@@ -13150,8 +13211,7 @@ let proc_spawn_common it ~argv ~cwd ~arg0 ~pgid ~setsid ~uid_opt ~gid_opt
            Unix._exit 127)
     | p -> p
   in
-  (* parent *)
-  (match in_w with Some fd -> Unix.close fd | None -> ());
+  (* parent: keep in_w for pp_in (bidi stdin write end) *)
   (match out_w with Some fd -> Unix.close fd | None -> ());
   (match err_w with Some fd -> Unix.close fd | None -> ());
   (match in_r with Some fd -> Unix.close fd | None -> ());
@@ -13176,6 +13236,9 @@ let proc_spawn_common it ~argv ~cwd ~arg0 ~pgid ~setsid ~uid_opt ~gid_opt
       | _ -> Unix.EIO
     in
     (try ignore (Unix.waitpid [] pid) with _ -> ());
+    (match in_w with Some fd -> (try Unix.close fd with _ -> ()) | None -> ());
+    (match out_r with Some fd -> (try Unix.close fd with _ -> ()) | None -> ());
+    (match err_r with Some fd -> (try Unix.close fd with _ -> ()) | None -> ());
     raise (Unix.Unix_error (ecode, "spawn", ""))
   end;
   let st =
@@ -13271,12 +13334,14 @@ let proc_read_pipe it st which bufv cap outv =
 let pty_of it handle_v =
   Hashtbl.find_opt it.ptys (Int64.to_int (to_int64 handle_v))
 
-let pty_spawn it file_v file_len argv_v argv_len cols rows out_v =
+let pty_spawn it file_v file_len argv_v argv_len cols rows cwd_v cwd_len
+    out_v =
   if to_int64 out_v = 0L then VInt 1L
   else begin
     mem_store it out_v U64 (VInt 0L);
     if to_int64 file_v = 0L || file_len <= 0
        || to_int64 argv_v = 0L || argv_len <= 0
+       || (cwd_len > 0 && to_int64 cwd_v = 0L) || cwd_len < 0
     then VInt 1L
     else
       (* Validate every argv entry pointer before opening anything,
@@ -13312,6 +13377,12 @@ let pty_spawn it file_v file_len argv_v argv_len cols rows out_v =
       | Some entries ->
           (try
              let file = bytes_of_ptr it file_v file_len in
+             (* cwd_len=0 inherits; a bad cwd fails in the child
+                as exit 127, like exec failure (komodo 63846). *)
+             let cwd =
+               if cwd_len = 0 then None
+               else Some (bytes_of_ptr it cwd_v cwd_len)
+             in
              let argv =
                List.map (fun (sp, slen) -> bytes_of_ptr it sp slen) entries
              in
@@ -13349,6 +13420,10 @@ let pty_spawn it file_v file_len argv_v argv_len cols rows out_v =
                        if (Obj.magic s : int) > 2 then close_quiet s;
                        (* TIOCSCTTY, arg 0: do not steal. *)
                        ignore (pty_ioctl_int Unix.stdin 0x540E 0);
+                       Sys.set_signal Sys.sigpipe Sys.Signal_default;
+                       (match cwd with
+                        | Some d -> Unix.chdir d
+                        | None -> ());
                        Unix.execvpe file (Array.of_list argv)
                          (Unix.environment ())
                      with _ -> ());
@@ -15335,7 +15410,15 @@ and exec_body it fsig args =
               let cur = mem_load it ptr cty in
               let operand = eval_value it frame value in
               let nv =
-                let x = to_int64 cur and y = to_int64 operand in
+                (* normalize operand to the atomic width like ASM
+                   emit_extend, so narrow min/max/and agree dual-route *)
+                let norm v =
+                  let m = Int64.logand v (width_mask cty) in
+                  match cty with
+                  | I8 -> sign_extend 8 m | I16 -> sign_extend 16 m
+                  | I32 -> sign_extend 32 m | _ -> m
+                in
+                let x = to_int64 cur and y = norm (to_int64 operand) in
                 VInt (match rmw_op with
                       | Rmw_add -> Int64.add x y
                       | Rmw_sub -> Int64.sub x y
@@ -16606,21 +16689,50 @@ and call_builtin it name args =
       let ptr = need 0 in
       let len = Int64.to_int (to_int64 (need 1)) in
       let s = bytes_of_ptr it ptr len in
-      it.stdout_cb s;
+      if !unix_fork_child then begin
+        let b = Bytes.of_string s in
+        ignore (Unix.write Unix.stdout b 0 (Bytes.length b))
+      end else it.stdout_cb s;
       VVoid
   | "sys_exit" | "sa_sys_exit" ->
-      raise (Exit_exn (Int64.to_int (to_int64 (need 0))))
+      let code = Int64.to_int (to_int64 (need 0)) in
+      if !unix_fork_child then Unix._exit code
+      else raise (Exit_exn code)
   | "sa_std_println" ->
       let len = Int64.to_int (to_int64 (need 1)) in
       it.stdout_cb (bytes_of_ptr it (need 0) len ^ "\n");
       VInt 0L
   | "sa_modstate_get_u64" ->
       (match Hashtbl.find_opt it.modstate (to_int64 (need 0)) with
-       | Some v -> VInt v
+       | Some id ->
+           (match Hashtbl.find_opt it.blocks id with
+            | Some b -> VInt (Bytes.get_int64_le b 0)
+            | None -> VInt 0L)
        | None -> VInt 0L)
-  | "sa_modstate_set_u64" ->
-      Hashtbl.replace it.modstate (to_int64 (need 0)) (to_int64 (need 1));
-      VInt 0L
+  | "sa_modstate_set_u64" | "sa_modstate_slot" ->
+      let key = to_int64 (need 0) in
+      let existing = Hashtbl.find_opt it.modstate key in
+      (match existing with
+       | None when Hashtbl.length it.modstate >= 64 ->
+           if name = "sa_modstate_slot" then null_ptr else VInt 5L
+       | _ ->
+           let id =
+             match existing with
+             | Some id -> id
+             | None ->
+                 let id = !(it.next_block) in
+                 incr it.next_block;
+                 block_put it id (Bytes.make 8 '\000');
+                 Hashtbl.replace it.modstate key id;
+                 id
+           in
+           if name = "sa_modstate_slot" then VPtr (id, 0L)
+           else begin
+             (match Hashtbl.find_opt it.blocks id with
+              | Some b -> Bytes.set_int64_le b 0 (to_int64 (need 1))
+              | None -> ());
+             VInt 0L
+           end)
   | "sa_deno_btoa" ->
       let len = Int64.to_int (to_int64 (need 1)) in
       fmt_new it (base64_encode (bytes_of_ptr it (need 0) len))
@@ -21372,6 +21484,618 @@ and call_builtin it name args =
          (build_asm_link.zig / JS shim); writing the result here
          corrupted caller blocks passed as out (demo 184) *)
       ignore (need 0);
+      VInt 0L
+  | "sa_thr_create" ->
+      let entry = need 0 and arg = need 1 in
+      let stack_bytes = to_int64 (need 2) and out = need 3 in
+      (match entry with
+       | VFn name when stack_bytes >= 0L && stack_bytes <= 1073741824L ->
+           let saved_tls = !thr_tls_state in
+           let saved_errno = !last_errno_state in
+           let saved_tid = !thr_current_tid in
+           incr thr_next_tid;
+           thr_current_tid := !thr_next_tid;
+           thr_tls_state := 0L;
+           last_errno_state := 0L;
+           let result =
+             try to_int64 (call_by_name it name [ arg ])
+             with Thr_exit r -> r
+           in
+           thr_tls_state := saved_tls;
+           last_errno_state := saved_errno;
+           thr_current_tid := saved_tid;
+           let h = !(it.next_handle) in
+           incr it.next_handle;
+           Hashtbl.replace thr_registry h (result, ref false);
+           mem_store it out I64 (VInt (Int64.of_int h));
+           VInt 0L
+       | _ ->
+           (try mem_store it out I64 (VInt 0L) with _ -> ());
+           VInt (-22L))
+  | "sa_thr_join" ->
+      let h = Int64.to_int (to_int64 (need 0)) in
+      (match Hashtbl.find_opt thr_registry h with
+       | Some (result, claimed) when not !claimed ->
+           claimed := true;
+           if to_int64 (need 1) <> 0L then
+             mem_store it (need 1) I64 (VInt result);
+           VInt 0L
+       | _ -> VInt (-22L))
+  | "sa_thr_detach" ->
+      let h = Int64.to_int (to_int64 (need 0)) in
+      (match Hashtbl.find_opt thr_registry h with
+       | Some (_, claimed) when not !claimed ->
+           claimed := true; VInt 0L
+       | _ -> VInt (-22L))
+  | "sa_thr_exit" ->
+      let r = to_int64 (need 0) in
+      if !thr_current_tid = thr_main_tid then
+        raise (Exit_exn (Int64.to_int r land 255))
+      else raise (Thr_exit r)
+  | "sa_thr_self_id" -> VInt (Int64.of_int !thr_current_tid)
+  | "sa_thr_yield" -> VInt 0L
+  | "sa_thr_tls_get" -> VInt !thr_tls_state
+  | "sa_thr_tls_set" -> thr_tls_state := to_int64 (need 0); VInt 0L
+  | "sa_thr_after_fork_child" ->
+      thr_tls_state := 0L; last_errno_state := 0L;
+      thr_current_tid := Unix.getpid ();
+      VInt 0L
+  | "sa_unix_fork" ->
+      (try
+         flush_all ();
+         (match Unix.fork () with
+          | 0 ->
+              unix_fork_child := true;
+              signal_clear_c ();
+              thr_tls_state := 0L; last_errno_state := 0L;
+              thr_current_tid := Unix.getpid ();
+              VInt 0L
+          | pid -> VInt (Int64.of_int pid))
+       with Unix.Unix_error (code, _, _) ->
+         let e = errno_of_unix_error code in
+         last_errno_state := Int64.of_int e;
+         VInt (Int64.of_int (-e)))
+  | "sa_unix_execve" ->
+      let path = bytes_of_ptr it (need 0) (Int64.to_int (to_int64 (need 1))) in
+      let argv_len = Int64.to_int (to_int64 (need 3)) in
+      let envp_len = Int64.to_int (to_int64 (need 5)) in
+      if path = "" || argv_len <= 0 then begin
+        last_errno_state := 22L; VInt (-22L)
+      end else begin
+        let argv = proc_parse_argv it (need 2) argv_len in
+        let envp =
+          if to_int64 (need 4) = 0L then Array.to_list (Unix.environment ())
+          else proc_parse_argv it (need 4) envp_len
+        in
+        let total =
+          List.fold_left (fun a x -> a + String.length x + 1)
+            (String.length path + 1) (argv @ envp)
+        in
+        if total > 1048576 then begin
+          last_errno_state := 7L; VInt (-7L)
+        end else
+          (try
+             flush_all ();
+             Unix.execve path (Array.of_list argv) (Array.of_list envp)
+           with Unix.Unix_error (code, _, _) ->
+             let e = errno_of_unix_error code in
+             last_errno_state := Int64.of_int e;
+             VInt (Int64.of_int (-e)))
+      end
+  | "sa_unix_spawn" ->
+      (* sa_unix_spawn(path, path_len, argv, argv_len, envp,
+         envp_len, cfg) -> pid or -errno.  cfg null inherits
+         stdio/cwd; cfg 64B: stdin/stdout/stderr i32 at 0/4/8
+         (-1 inherit, -2 /dev/null, -3 close, >=0 dup2 source),
+         flags u32 at 12 (1 setsid, 2 keep SIGPIPE disposition,
+         4 close_fds, 8 PATH search; default resets SIGPIPE
+         like spawn), cwd ptr at 16,
+         cwd_len u64 at 24, pgid i32 at 32 (0 none, -1 own pid,
+         >0 group).  Exec/setup failure returns -errno via an
+         xerr pipe and the child is reaped; no zombie, no handle. *)
+      let path = bytes_of_ptr it (need 0) (Int64.to_int (to_int64 (need 1))) in
+      let argv_len = Int64.to_int (to_int64 (need 3)) in
+      let envp_len = Int64.to_int (to_int64 (need 5)) in
+      let cfg_v = need 6 in
+      let cfg_off off ty =
+        match decode_ptr it cfg_v with
+        | Some (b, o) ->
+            to_int64 (mem_load it (VPtr (b, Int64.add o (Int64.of_int off))) ty)
+        | None -> 0L
+      in
+      let has_cfg = to_int64 cfg_v <> 0L in
+      let stdio =
+        if has_cfg then
+          [| Int64.to_int (cfg_off 0 I32); Int64.to_int (cfg_off 4 I32);
+             Int64.to_int (cfg_off 8 I32) |]
+        else [| -1; -1; -1 |]
+      in
+      let flags = if has_cfg then Int64.to_int (cfg_off 12 U32) else 0 in
+      let cwd =
+        if has_cfg && cfg_off 16 Ptr <> 0L then
+          Some (bytes_of_ptr it
+                  (match decode_ptr it cfg_v with
+                   | Some (b, o) ->
+                       mem_load it (VPtr (b, Int64.add o 16L)) Ptr
+                   | None -> null_ptr)
+                  (Int64.to_int (cfg_off 24 U64)))
+        else None
+      in
+      let pgid = if has_cfg then Int64.to_int (cfg_off 32 I32) else 0 in
+      let bad_stdio = Array.exists (fun f -> f < -3) stdio in
+      if path = "" || argv_len <= 0 || bad_stdio
+         || flags land (lnot 15) <> 0
+         || (flags land 8 <> 0 && String.length path > 1024)
+         || (flags land 1 <> 0 && pgid <> 0)
+         || (has_cfg && cfg_off 16 Ptr = 0L && cfg_off 24 U64 <> 0L)
+         || (match cwd with Some "" -> true | _ -> false)
+      then begin last_errno_state := 22L; VInt (-22L) end
+      else begin
+        let argv = proc_parse_argv it (need 2) argv_len in
+        let envp =
+          if to_int64 (need 4) = 0L then Array.to_list (Unix.environment ())
+          else proc_parse_argv it (need 4) envp_len
+        in
+        let candidates =
+          if flags land 8 = 0 || String.contains path '/' then [path]
+          else begin
+            let path_env =
+              let rec find = function
+                | [] -> None
+                | e :: rest ->
+                    if String.length e >= 5 && String.sub e 0 5 = "PATH="
+                    then Some (String.sub e 5 (String.length e - 5))
+                    else find rest
+              in find envp
+            in
+            let dirs =
+              String.split_on_char ':'
+                (match path_env with Some v -> v | None -> "/bin:/usr/bin")
+            in
+            List.filter_map
+              (fun d ->
+                 if String.length d > 4000 then None
+                 else Some (if d = "" then "./" ^ path
+                            else d ^ "/" ^ path))
+              dirs
+          end
+        in
+        let total =
+          List.fold_left (fun a x -> a + String.length x + 1)
+            (String.length path + 1
+             + (match cwd with Some c -> String.length c + 1 | None -> 0))
+            (argv @ envp)
+        in
+        if total > 1048576 then begin
+          last_errno_state := 7L; VInt (-7L)
+        end else begin
+          let (xerr_r, xerr_w) = Unix.pipe () in
+          Unix.set_close_on_exec xerr_w;
+          Unix.set_close_on_exec xerr_r;
+          (try
+             flush_all ();
+             match Unix.fork () with
+             | 0 ->
+                 (try
+                    Unix.close xerr_r;
+                    if flags land 1 <> 0 then ignore (Unix.setsid ())
+                    else if pgid <> 0 then begin
+                      let r = unix_setpgid 0 (if pgid < 0 then 0 else pgid) in
+                      if r < 0 then
+                        raise (Unix.Unix_error
+                                 ((match -r with
+                                   | 1 -> Unix.EPERM | 3 -> Unix.ESRCH
+                                   | 13 -> Unix.EACCES
+                                   | 22 -> Unix.EINVAL | _ -> Unix.EIO),
+                                  "spawn", ""))
+                    end;
+                    (match cwd with Some c -> Unix.chdir c | None -> ());
+                    let targets =
+                      [| Unix.stdin; Unix.stdout; Unix.stderr |] in
+                    (* pre-dup all sources >= 10 first so 0/1 swaps
+                       read the original fds *)
+                    let temps =
+                      Array.map
+                        (fun src ->
+                           if src >= 0 then begin
+                             let tmp = unix_dup_min_c src 10 in
+                             if tmp < 0 then
+                               raise (Unix.Unix_error
+                                        (Unix.EBADF, "spawn", ""));
+                             tmp
+                           end else -1)
+                        stdio
+                    in
+                    Array.iteri
+                      (fun i src ->
+                         if src = -3 then Unix.close targets.(i)
+                         else if src = -2 then begin
+                           let fd =
+                             Unix.openfile "/dev/null"
+                               [ if i = 0 then Unix.O_RDONLY
+                                 else Unix.O_WRONLY ] 0 in
+                           Unix.dup2 fd targets.(i);
+                           if (Obj.magic fd : int) > 2 then Unix.close fd
+                         end else if src >= 0 then begin
+                           Unix.dup2 (Obj.magic temps.(i)) targets.(i);
+                           Unix.close (Obj.magic temps.(i))
+                         end)
+                      stdio;
+                    if flags land 4 <> 0 then
+                      unix_close_fds_c (Obj.magic xerr_w);
+                    if flags land 2 = 0 then
+                      Sys.set_signal Sys.sigpipe Sys.Signal_default;
+                    let best = ref None in
+                    let rec try_exec = function
+                      | [] ->
+                          raise (Unix.Unix_error
+                                   ((match !best with
+                                     | Some c -> c | None -> Unix.ENOENT),
+                                    "spawn", ""))
+                      | cand :: rest ->
+                          (try Unix.execve cand (Array.of_list argv)
+                                 (Array.of_list envp)
+                           with Unix.Unix_error (code, _, _) ->
+                             let prio = function
+                               | Unix.EACCES -> 3 | Unix.ENOEXEC -> 2
+                               | _ -> 0 in
+                             (match !best with
+                              | Some b when prio b >= prio code -> ()
+                              | _ when prio code > 0 -> best := Some code
+                              | _ -> ());
+                             try_exec rest)
+                    in
+                    try_exec candidates
+                  with Unix.Unix_error (code, _, _) ->
+                    (try
+                       let buf = Bytes.create 4 in
+                       Bytes.set_int32_le buf 0
+                         (Int32.of_int (errno_of_unix_error code));
+                       ignore (Unix.write xerr_w buf 0 4)
+                     with _ -> ());
+                    Unix._exit 127
+                  | _ ->
+                    (try
+                       let buf = Bytes.create 4 in
+                       Bytes.set_int32_le buf 0 5l;
+                       ignore (Unix.write xerr_w buf 0 4)
+                     with _ -> ());
+                    Unix._exit 127)
+             | pid ->
+                 Unix.close xerr_w;
+                 let buf = Bytes.create 4 in
+                 let rec read_xerr got =
+                   if got >= 4 then got
+                   else
+                     try
+                       let n = Unix.read xerr_r buf got (4 - got) in
+                       if n = 0 then got else read_xerr (got + n)
+                     with Unix.Unix_error (Unix.EINTR, _, _) ->
+                       read_xerr got
+                 in
+                 let nx = read_xerr 0 in
+                 Unix.close xerr_r;
+                 if nx >= 4 then begin
+                   let e = Int32.to_int (Bytes.get_int32_le buf 0) in
+                   (try ignore (Unix.waitpid [] pid) with _ -> ());
+                   last_errno_state := Int64.of_int e;
+                   VInt (Int64.of_int (-e))
+                 end else VInt (Int64.of_int pid)
+           with Unix.Unix_error (code, _, _) ->
+             (try Unix.close xerr_r with _ -> ());
+             (try Unix.close xerr_w with _ -> ());
+             let e = errno_of_unix_error code in
+             last_errno_state := Int64.of_int e;
+             VInt (Int64.of_int (-e)))
+        end
+      end
+  | "sa_unix_waitpid" ->
+      let pid = Int64.to_int (to_int64 (need 0)) in
+      let options = Int64.to_int (to_int64 (need 2)) in
+      if options land (lnot 11) <> 0 then begin
+        last_errno_state := 22L; VInt (-22L)
+      end else begin
+        let (ret, status) = unix_waitpid_raw pid options in
+        if ret < 0 then last_errno_state := Int64.of_int (-ret)
+        else if ret > 0 && to_int64 (need 1) <> 0L then
+          mem_store it (need 1) I32 (VInt (Int64.of_int status));
+        VInt (Int64.of_int ret)
+      end
+  | "sa_unix_kill" ->
+      let pid = Int64.to_int (to_int64 (need 0)) in
+      let sig_ = Int64.to_int (to_int64 (need 1)) in
+      (try Unix.kill pid sig_; VInt 0L
+       with Unix.Unix_error (code, _, _) ->
+         let e = errno_of_unix_error code in
+         last_errno_state := Int64.of_int e;
+         VInt (Int64.of_int (-e)))
+  | "sa_unix_setsid" ->
+      (try VInt (Int64.of_int (Unix.setsid ()))
+       with Unix.Unix_error (code, _, _) ->
+         let e = errno_of_unix_error code in
+         last_errno_state := Int64.of_int e;
+         VInt (Int64.of_int (-e)))
+  | "sa_unix_setpgid" ->
+      let ret = unix_setpgid (Int64.to_int (to_int64 (need 0)))
+          (Int64.to_int (to_int64 (need 1))) in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_unix_getpgid" ->
+      let ret = unix_getpgid (Int64.to_int (to_int64 (need 0))) in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_unix_getsid" ->
+      let ret = unix_getsid (Int64.to_int (to_int64 (need 0))) in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_unix_exit" ->
+      let code = Int64.to_int (to_int64 (need 0)) in
+      if !unix_fork_child then Unix._exit code
+      else raise (Exit_exn code)
+  | "sa_signal_watch" | "sa_signal_ignore" | "sa_signal_default" ->
+      let f =
+        match name with
+        | "sa_signal_watch" -> signal_watch_c
+        | "sa_signal_ignore" -> signal_ignore_c
+        | _ -> signal_default_c
+      in
+      let ret = f (Int64.to_int (to_int64 (need 0))) in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_signal_pending" -> VInt (signal_pending_c ())
+  | "sa_signal_pending_peek" -> VInt (signal_pending_peek_c ())
+  | "sa_sigprocmask" ->
+      let buf = Bytes.make 8 '\000' in
+      let ret = sigprocmask_c (Int64.to_int (to_int64 (need 0)))
+                  (to_int64 (need 1)) buf in
+      if ret >= 0 && to_int64 (need 2) <> 0L then
+        bytes_to_ptr it (need 2) buf 8;
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_sigpending" ->
+      let ret =
+        if to_int64 (need 0) = 0L then -14
+        else begin
+          let buf = Bytes.make 8 '\000' in
+          let r = sigpending_c buf in
+          if r >= 0 then bytes_to_ptr it (need 0) buf 8;
+          r
+        end
+      in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_alarm" ->
+      let ms = to_int64 (need 0) in
+      if ms < 0L || ms > 86400000L then begin
+        last_errno_state := 22L; VInt (-22L)
+      end else begin
+        let ret = alarm_c (Int64.to_int ms) in
+        if ret < 0 then last_errno_state := Int64.of_int (-ret);
+        VInt (Int64.of_int ret)
+      end
+  | "sa_setitimer" ->
+      (* which, interval_ns, value_ns, &old_interval, &old_value;
+         old ptrs may be null (skipped), frontend passes non-null *)
+      let buf = Bytes.make 16 '\000' in
+      let ret =
+        if to_int64 (need 0) < 0L || to_int64 (need 0) > 2L then -22
+        else setitimer_c (Int64.to_int (to_int64 (need 0)))
+               (to_int64 (need 1)) (to_int64 (need 2)) buf in
+      if ret >= 0 then begin
+        if to_int64 (need 3) <> 0L then
+          mem_store it (need 3) I64
+            (VInt (Bytes.get_int64_le buf 0));
+        if to_int64 (need 4) <> 0L then
+          mem_store it (need 4) I64
+            (VInt (Bytes.get_int64_le buf 8))
+      end;
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_getitimer" ->
+      let ret =
+        if to_int64 (need 0) < 0L || to_int64 (need 0) > 2L then -22
+        else if to_int64 (need 1) = 0L || to_int64 (need 2) = 0L then -14
+        else begin
+          let buf = Bytes.make 16 '\000' in
+          let r = getitimer_c (Int64.to_int (to_int64 (need 0))) buf in
+          if r >= 0 then begin
+            mem_store it (need 1) I64
+              (VInt (Bytes.get_int64_le buf 0));
+            mem_store it (need 2) I64
+              (VInt (Bytes.get_int64_le buf 8))
+          end;
+          r
+        end
+      in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_ioctl" ->
+      (* whitelisted terminal requests; buf is 64B kernel struct
+         space (termios 36B / winsize 8B / int), int-arg requests
+         carry the value in the buf slot itself *)
+      let fd = Int64.to_int (to_int64 (need 0)) in
+      let req = to_int64 (need 1) in
+      let ptr_reqs = [0x5401L; 0x5402L; 0x5403L; 0x5404L; 0x5413L;
+                      0x5414L; 0x541BL; 0x540FL; 0x5410L; 0x5429L] in
+      let int_reqs = [0x5409L; 0x540AL; 0x540BL; 0x540EL] in
+      let ret =
+        if List.mem req ptr_reqs then
+          if to_int64 (need 2) = 0L then -14
+          else begin
+            let buf = Bytes.make 64 '\000' in
+            Bytes.blit_string (bytes_of_ptr it (need 2) 36) 0 buf 0 36;
+            let r = ioctl_buf_c fd (Int64.to_int req) buf in
+            if r >= 0 then bytes_to_ptr it (need 2) buf 36;
+            r
+          end
+        else if List.mem req int_reqs then
+          ioctl_int_c fd (Int64.to_int req)
+            (Int64.to_int (to_int64 (need 2)))
+        else -22
+      in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_unix_lockf" ->
+      (* cmd mirrors OCaml Unix.lock_command order:
+         0 F_ULOCK 1 F_LOCK 2 F_TLOCK 3 F_TEST 4 F_RLOCK
+         5 F_TRLOCK; POSIX record lock from current offset *)
+      let fd = Int64.to_int (to_int64 (need 0)) in
+      let cmd = Int64.to_int (to_int64 (need 1)) in
+      let len = Int64.to_int (to_int64 (need 2)) in
+      let cmds =
+        [| Unix.F_ULOCK; Unix.F_LOCK; Unix.F_TLOCK; Unix.F_TEST;
+           Unix.F_RLOCK; Unix.F_TRLOCK |]
+      in
+      if cmd < 0 || cmd > 5 then begin
+        last_errno_state := 22L; VInt (-22L)
+      end else
+        (try
+           Unix.lockf (Obj.magic fd) cmds.(cmd) len;
+           VInt 0L
+         with Unix.Unix_error (code, _, _) ->
+           let e = errno_of_unix_error code in
+           last_errno_state := Int64.of_int e;
+           VInt (Int64.of_int (-e)))
+  | "sa_pipe" ->
+      let flags = Int64.to_int (to_int64 (need 1)) in
+      let ret =
+        if to_int64 (need 0) = 0L then -14
+        else begin
+          let buf = Bytes.make 8 '\255' in
+          bytes_to_ptr it (need 0) buf 8;
+          if flags land (lnot (2048 lor 524288)) <> 0 then -22
+          else begin
+            let r = pipe_c flags buf in
+            bytes_to_ptr it (need 0) buf 8;
+            r
+          end
+        end
+      in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_dup2" ->
+      let flags = Int64.to_int (to_int64 (need 2)) in
+      let ret =
+        if flags <> 0 && flags <> 524288 then -22
+        else dup2_c (Int64.to_int (to_int64 (need 0)))
+               (Int64.to_int (to_int64 (need 1))) flags
+      in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_fcntl" ->
+      let cmd = Int64.to_int (to_int64 (need 1)) in
+      let ret =
+        if not (List.mem cmd [0; 1; 2; 3; 4; 1030]) then -22
+        else fcntl_c (Int64.to_int (to_int64 (need 0))) cmd
+               (Int64.to_int (to_int64 (need 2)))
+      in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_umask" ->
+      VInt (Int64.of_int
+              (Unix.umask (Int64.to_int (to_int64 (need 0)))))
+  | "sa_stat" | "sa_lstat" ->
+      let plen = Int64.to_int (to_int64 (need 1)) in
+      let ret =
+        if to_int64 (need 2) = 0L then -14
+        else if plen > 4095 then -36
+        else if plen <= 0 then -2
+        else begin
+          let buf = Bytes.make 144 '\000' in
+          let r = stat_c (bytes_of_ptr it (need 0) plen)
+                    (if name = "sa_stat" then 1 else 0) buf in
+          if r >= 0 then bytes_to_ptr it (need 2) buf 144;
+          r
+        end
+      in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_fstat" ->
+      let ret =
+        if to_int64 (need 1) = 0L then -14
+        else begin
+          let buf = Bytes.make 144 '\000' in
+          let r = fstat_c (Int64.to_int (to_int64 (need 0))) buf in
+          if r >= 0 then bytes_to_ptr it (need 1) buf 144;
+          r
+        end
+      in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_access" | "sa_chmod" ->
+      let plen = Int64.to_int (to_int64 (need 1)) in
+      let ret =
+        if plen > 4095 then -36
+        else if plen <= 0 then -2
+        else if to_int64 (need 0) = 0L then -14
+        else (if name = "sa_access" then access_c else chmod_c)
+               (bytes_of_ptr it (need 0) plen)
+               (Int64.to_int (to_int64 (need 2)))
+      in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_fchmod" ->
+      let ret = fchmod_c (Int64.to_int (to_int64 (need 0)))
+                  (Int64.to_int (to_int64 (need 1))) in
+      if ret < 0 then last_errno_state := Int64.of_int (-ret);
+      VInt (Int64.of_int ret)
+  | "sa_thr_mutex_init" | "sa_thr_cond_init" ->
+      (try
+         mem_store it (need 0) I64 (VInt 0L);
+         mem_store it (match need 0 with VPtr (b, o) -> VPtr (b, Int64.add o 8L) | v -> v) I64 (VInt 0L);
+         VInt 0L
+       with _ -> VInt (-22L))
+  | "sa_thr_mutex_lock" ->
+      let state = to_int64 (mem_load it (need 0) I64) in
+      if state <> 0L then VInt (-16L)
+      else begin
+        mem_store it (need 0) I64 (VInt 1L);
+        (match need 0 with
+         | VPtr (b, o) -> mem_store it (VPtr (b, Int64.add o 8L)) I64
+                            (VInt (Int64.of_int !thr_current_tid))
+         | _ -> ());
+        VInt 0L
+      end
+  | "sa_thr_mutex_try_lock" ->
+      let state = to_int64 (mem_load it (need 0) I64) in
+      if state <> 0L then VInt (-16L)
+      else begin
+        mem_store it (need 0) I64 (VInt 1L);
+        (match need 0 with
+         | VPtr (b, o) -> mem_store it (VPtr (b, Int64.add o 8L)) I64
+                            (VInt (Int64.of_int !thr_current_tid))
+         | _ -> ());
+        VInt 0L
+      end
+  | "sa_thr_mutex_unlock" ->
+      mem_store it (need 0) I64 (VInt 0L);
+      (match need 0 with
+       | VPtr (b, o) -> mem_store it (VPtr (b, Int64.add o 8L)) I64 (VInt 0L)
+       | _ -> ());
+      VInt 0L
+  | "sa_thr_mutex_owner" ->
+      let state = to_int64 (mem_load it (need 0) I64) in
+      if state = 0L then VInt 0L
+      else (match need 0 with
+            | VPtr (b, o) -> mem_load it (VPtr (b, Int64.add o 8L)) I64
+            | _ -> VInt 0L)
+  | "sa_thr_cond_wait" ->
+      (* synchronous model: unlock, report timeout (or spurious wake
+         for infinite wait), relock; predicate loop is caller's *)
+      let timeout = to_int64 (need 2) in
+      mem_store it (need 1) I64 (VInt 0L);
+      (match need 1 with
+       | VPtr (b, o) -> mem_store it (VPtr (b, Int64.add o 8L)) I64 (VInt 0L)
+       | _ -> ());
+      mem_store it (need 1) I64 (VInt 1L);
+      (match need 1 with
+       | VPtr (b, o) -> mem_store it (VPtr (b, Int64.add o 8L)) I64
+                          (VInt (Int64.of_int !thr_current_tid))
+       | _ -> ());
+      if timeout >= 0L then VInt (-110L) else VInt 0L
+  | "sa_thr_cond_signal" | "sa_thr_cond_broadcast" ->
+      let seq = to_int64 (mem_load it (need 0) I64) in
+      mem_store it (need 0) I64 (VInt (Int64.add seq 1L));
       VInt 0L
   | "pthread_drop" -> VVoid
   | "fd_open" -> VInt 3L
@@ -26544,9 +27268,10 @@ and call_builtin it name args =
                  else
                    (try
                       let klen = Int64.to_int (to_int64 (need 2)) in
-                      if klen = 0 then raise Not_found;
-                      List.assoc_opt (bytes_of_ptr it (need 1) klen) !(root.jo)
-                    with _ -> raise Not_found)
+                      if klen <= 0 then None
+                      else
+                        List.assoc_opt (bytes_of_ptr it (need 1) klen) !(root.jo)
+                    with _ -> None)
                end else Some root
              in
              (match child with
@@ -26585,9 +27310,10 @@ and call_builtin it name args =
                  else
                    (try
                       let klen = Int64.to_int (to_int64 (need 2)) in
-                      if klen = 0 then raise Not_found;
-                      List.assoc_opt (bytes_of_ptr it (need 1) klen) !(root.jo)
-                    with _ -> raise Not_found)
+                      if klen <= 0 then None
+                      else
+                        List.assoc_opt (bytes_of_ptr it (need 1) klen) !(root.jo)
+                    with _ -> None)
                end else Some root
              in
              (match child with
@@ -26626,9 +27352,10 @@ and call_builtin it name args =
                  else
                    (try
                       let klen = Int64.to_int (to_int64 (need 2)) in
-                      if klen = 0 then raise Not_found;
-                      List.assoc_opt (bytes_of_ptr it (need 1) klen) !(root.jo)
-                    with _ -> raise Not_found)
+                      if klen <= 0 then None
+                      else
+                        List.assoc_opt (bytes_of_ptr it (need 1) klen) !(root.jo)
+                    with _ -> None)
                end else Some root
              in
              (match child with
@@ -33487,7 +34214,12 @@ and call_builtin it name args =
       sleep_ns_total (u64_seconds (to_int64 (need 0)));
       VInt 0L
   | "sa_task_join" -> VInt 0L
-  | "sa_task_yield" -> VInt 0L
+  | "sa_task_yield" ->
+      (* Real sleep, not a spin: a yield-retry idle loop (TUI frame
+         wait) otherwise burns a full core.  100us caps the loop at
+         10k/s with negligible wake latency. *)
+      sleep_ns_total 0.0001;
+      VInt 0L
   | "sa_task_sleep_ms" ->
       let ms = to_int64 (need 0) in
       if Int64.unsigned_compare ms 18446744073709L > 0 then VInt 1L
@@ -33564,40 +34296,76 @@ and call_builtin it name args =
       let slots = need 2 in
       let count = Int64.to_int (to_int64 (need 3)) in
       let has_default = to_int64 (need 4) <> 0L in
+      let timeout_ns = to_int64 (need 5) in
       let out_index = need 6 in
       let out_closed = need 7 in
-      let chosen = ref (-1) in
-      let i = ref 0 in
-      while !chosen < 0 && !i < count do
-        let ch = Int64.to_int (load_u64 cases (!i * 8)) in
-        let op = Int64.to_int (load_u32 ops (!i * 4)) in
-        let q = chan_of ch in
-        if op = 0 then begin
-          if not (Queue.is_empty q) then begin
-            let (v, second) = Queue.pop q in
-            mem_store it (ptr_add slots (!i * 16)) U64 (VInt v);
-            mem_store it (ptr_add slots (!i * 16 + 8)) U64 (VInt second);
-            chosen := !i
+      mem_store it out_closed U64 (VInt 0L);
+      let attempt () =
+        let chosen = ref (-1) in
+        let i = ref 0 in
+        while !chosen < 0 && !i < count do
+          let ch = Int64.to_int (load_u64 cases (!i * 8)) in
+          let op = Int64.to_int (load_u32 ops (!i * 4)) in
+          let q = chan_of ch in
+          if op = 0 then begin
+            if not (Queue.is_empty q) then begin
+              let (v, second) = Queue.pop q in
+              mem_store it (ptr_add slots (!i * 16)) U64 (VInt v);
+              mem_store it (ptr_add slots (!i * 16 + 8)) U64 (VInt second);
+              chosen := !i
+            end
           end
+          else begin
+            let v = load_u64 slots (!i * 16) in
+            let second = load_u64 slots (!i * 16 + 8) in
+            Queue.add (v, second) q;
+            chosen := !i
+          end;
+          incr i
+        done;
+        !chosen
+      in
+      (* Timeout semantics (native sci): has_default wins and returns
+         -1 at once; timeout=0 returns -2 at once; timeout>0 polls at
+         1ms until the deadline then returns -2; timeout<0 keeps the
+         BLOCKED protocol but sleeps 1ms first so a retry loop cannot
+         spin a core (TUI frame-wait止血). *)
+      let deadline =
+        if timeout_ns > 0L then Int64.add (monotonic_ns ()) timeout_ns
+        else 0L
+      in
+      let rec loop () =
+        let chosen = attempt () in
+        if chosen >= 0 then begin
+          mem_store it out_index I64 (VInt (Int64.of_int chosen));
+          VInt 0L
+        end
+        else if has_default then begin
+          mem_store it out_index I64 (VInt (-1L));
+          VInt 0L
+        end
+        else if timeout_ns = 0L then begin
+          mem_store it out_index I64 (VInt (-2L));
+          VInt 0L
+        end
+        else if timeout_ns < 0L then begin
+          sleep_ns_total 0.001;
+          VInt 1073741824L
         end
         else begin
-          let v = load_u64 slots (!i * 16) in
-          let second = load_u64 slots (!i * 16 + 8) in
-          Queue.add (v, second) q;
-          chosen := !i
-        end;
-        incr i
-      done;
-      if !chosen >= 0 then begin
-        mem_store it out_index I64 (VInt (Int64.of_int !chosen));
-        mem_store it out_closed U64 (VInt 0L);
-        VInt 0L
-      end
-      else if has_default then begin
-        mem_store it out_index I64 (VInt (-1L));
-        VInt 0L
-      end
-      else VInt 1073741824L
+          let remaining = Int64.sub deadline (monotonic_ns ()) in
+          if remaining <= 0L then begin
+            mem_store it out_index I64 (VInt (-2L));
+            VInt 0L
+          end
+          else begin
+            sleep_ns_total
+              (Int64.to_float (min remaining 1000000L) /. 1000000000.0);
+            loop ()
+          end
+        end
+      in
+      loop ()
   | "sa_sync_mutex_new" ->
       let h = !(it.next_handle) in
       incr it.next_handle;
@@ -33702,7 +34470,13 @@ and call_builtin it name args =
         (Int64.to_int (to_int64 (need 3)))
         (Int64.to_int (Int64.logand (to_int64 (need 4)) 0xFFFFL))
         (Int64.to_int (Int64.logand (to_int64 (need 5)) 0xFFFFL))
-        (need 6)
+        null_ptr 0 (need 6)
+  | "sa_pty_spawn_cwd" ->
+      pty_spawn it (need 0) (Int64.to_int (to_int64 (need 1))) (need 2)
+        (Int64.to_int (to_int64 (need 3)))
+        (Int64.to_int (Int64.logand (to_int64 (need 4)) 0xFFFFL))
+        (Int64.to_int (Int64.logand (to_int64 (need 5)) 0xFFFFL))
+        (need 6) (Int64.to_int (to_int64 (need 7))) (need 8)
   | "sa_pty_read" ->
       if to_int64 (need 3) = 0L then VInt 1L
       else begin
@@ -33826,6 +34600,17 @@ and call_builtin it name args =
         | None -> VInt 2L
         | Some pty ->
             mem_store it (need 1) I32 (VInt (Int64.of_int pty.pt_pid));
+            VInt 0L
+      end
+  | "sa_pty_master_fd" ->
+      if to_int64 (need 1) = 0L then VInt 1L
+      else begin
+        mem_store it (need 1) I32 (VInt (-1L));
+        match pty_of it (need 0) with
+        | None -> VInt 2L
+        | Some pty ->
+            mem_store it (need 1) I32
+              (VInt (Int64.of_int (Obj.magic pty.pt_master : int)));
             VInt 0L
       end
   | "sa_pty_kill" ->
@@ -34006,10 +34791,17 @@ and call_builtin it name args =
                     if timeout_ms < 0 then -1.0
                     else float_of_int timeout_ms /. 1000.0
                   in
-                  let (rready, wready, _) =
-                    try Unix.select rd wr [] timeout
-                    with Unix.Unix_error _ -> ([], [], [])
+                  let sel =
+                    try `Ok (Unix.select rd wr [] timeout)
+                    with
+                    | Unix.Unix_error (Unix.EINTR, _, _) -> `Eintr
+                    | Unix.Unix_error _ -> `Ok ([], [], [])
                   in
+                  match sel with
+                  | `Eintr ->
+                      last_errno_state := 4L;
+                      VInt 4L
+                  | `Ok (rready, wready, _) ->
                   let ready =
                     List.filter_map
                       (fun (fd, ev, data) ->
@@ -34046,7 +34838,7 @@ and call_builtin it name args =
        | None -> VInt 1L
        | Some _ ->
            (* bits: 1 raw/alt, 2 mouse, 4 truecolor, 8 diff render *)
-           mem_store it (need 0) U32 (VInt 15L);
+           mem_store it (need 0) U32 (VInt 191L);
            VInt 0L)
   | "sa_std_tui_create" ->
       (match decode_ptr it (need 2) with
@@ -34233,6 +35025,19 @@ and call_builtin it name args =
                 put 3 ev.Tui.y; put 4 ev.Tui.mods; put 5 ev.Tui.button;
                 put 6 0; put 7 0;
                 VInt (Int64.of_int rc)))
+  | "sa_std_tui_set_cursor" ->
+      let h = Int64.to_int (to_int64 (need 0)) in
+      (match Hashtbl.find_opt it.tuis h with
+       | None -> VInt 2L
+       | Some s ->
+           let x = to_int64 (need 1) and y = to_int64 (need 2) in
+           if x < 0L || x >= Int64.of_int s.Tui.cols
+              || y < 0L || y >= Int64.of_int s.Tui.rows
+           then VInt 3L
+           else
+             VInt (Int64.of_int
+                     (Tui.set_cursor s (Int64.to_int x) (Int64.to_int y)
+                        (to_int64 (need 3) <> 0L))))
   | "sa_coop_take_result" ->
       mem_store it (need 0) I32 (VInt 0L);
       VInt 1L

@@ -8,6 +8,14 @@
    2 bad handle, 3 out of range, 5 capacity, 6 io error, 8 not a tty,
    9 output buffer too small (out_len still written). *)
 
+external signal_watch_c : int -> int = "sa_signal_watch_c"
+external signal_default_c : int -> int = "sa_signal_default_c"
+external signal_peek_c : int -> int = "sa_signal_peek_c"
+external winsize_get_c : int -> int = "sa_pty_winsize_get"
+
+let sigwinch = 28
+let winch_users = ref 0
+
 type cell = { cp : int; fg : int; bg : int; attrs : int }
 
 let default_cell = { cp = 32; fg = 0xFFFFFFFF; bg = 0xFFFFFFFF; attrs = 0 }
@@ -26,6 +34,8 @@ type session = {
   mutable entered : bool;
   mutable saved : Unix.terminal_io option;
   mutable queue : string; (* pending input bytes, parser consumes head *)
+  mutable cursor : (int * int * bool) option;
+  out : Buffer.t; (* persistent render scratch, reset per frame *)
 }
 
 let create_session cols rows =
@@ -33,7 +43,8 @@ let create_session cols rows =
   { cols; rows;
     cur = Array.make n default_cell;
     prev = Array.make n invalid_cell;
-    entered = false; saved = None; queue = "" }
+    entered = false; saved = None; queue = ""; cursor = None;
+    out = Buffer.create 4096 }
 
 let valid_size cols rows =
   cols >= 1 && cols <= max_cols && rows >= 1 && rows <= max_rows
@@ -104,6 +115,10 @@ let write_text s x y text fg bg attrs =
     (0, !written)
   end
 
+let set_cursor s x y visible =
+  if x < 0 || x >= s.cols || y < 0 || y >= s.rows then 3
+  else begin s.cursor <- Some (x, y, visible); 0 end
+
 let attr_sgr = [ (1, "1"); (2, "2"); (4, "3"); (8, "4"); (16, "5");
                  (32, "7"); (64, "9") ]
 
@@ -126,17 +141,29 @@ let add_utf8 buf cp =
 (* Diff render: only cells that differ from the previous frame are
    emitted, each with an absolute cursor move and a full SGR reset +
    attrs + truecolor fg/bg.  Commits prev := cur. *)
-let render s =
-  let buf = Buffer.create 256 in
+let render_into s ~commit =
+  let buf = s.out in
+  Buffer.reset buf;
   let any = ref false in
+  (* run coalescing: skip CUP when the previous emitted cell is the
+     immediate left neighbour (not at row end, where terminal wrap is
+     ambiguous), skip SGR when style is unchanged *)
+  let expect = ref (-1) in
+  let last_style = ref None in
   for y = 0 to s.rows - 1 do
     for x = 0 to s.cols - 1 do
       let i = y * s.cols + x in
       let c = s.cur.(i) in
       if c <> s.prev.(i) then begin
         any := true;
-        Buffer.add_string buf
-          (Printf.sprintf "\027[%d;%dH\027[0" (y + 1) (x + 1));
+        if !expect <> i then
+          Buffer.add_string buf
+            (Printf.sprintf "\027[%d;%dH" (y + 1) (x + 1));
+        expect := (if x + 1 < s.cols then i + 1 else -1);
+        let style = (c.fg, c.bg, c.attrs) in
+        if !last_style <> Some style then begin
+        last_style := Some style;
+        Buffer.add_string buf "\027[0";
         List.iter
           (fun (bit, code) ->
              if c.attrs land bit <> 0 then begin
@@ -153,25 +180,28 @@ let render s =
             (Printf.sprintf ";48;2;%d;%d;%d"
                ((c.bg lsr 16) land 0xFF) ((c.bg lsr 8) land 0xFF)
                (c.bg land 0xFF));
-        Buffer.add_char buf 'm';
+        Buffer.add_char buf 'm'
+        end;
         add_utf8 buf (if c.cp = 0 then 32 else c.cp)
       end
     done
   done;
   if !any then Buffer.add_string buf "\027[0m";
-  s.prev <- Array.copy s.cur;
-  Buffer.contents buf
+  (match s.cursor with
+   | Some (cx, cy, vis) ->
+       Buffer.add_string buf (Printf.sprintf "\027[%d;%dH" (cy + 1) (cx + 1));
+       Buffer.add_string buf (if vis then "\027[?25h" else "\027[?25l")
+   | None -> ());
+  if commit then Array.blit s.cur 0 s.prev 0 (Array.length s.cur);
+  buf
 
-(* Peek at the diff size without committing (for truncation checks):
-   render into a scratch copy of prev. *)
-let render_peek s =
-  let saved = s.prev in
-  let out = render s in
-  s.prev <- saved;
-  out
+let render s = Buffer.contents (render_into s ~commit:true)
 
-let enter_seq = "\027[?1049h\027[?1000h\027[?1006h\027[?25l\027[2J\027[H"
-let leave_seq = "\027[?25h\027[?1006l\027[?1000l\027[?1049l"
+(* Peek at the diff size without committing (for truncation checks). *)
+let render_peek s = Buffer.contents (render_into s ~commit:false)
+
+let enter_seq = "\027[?1049h\027[?1000h\027[?1006h\027[?2004h\027[?25l\027[2J\027[H"
+let leave_seq = "\027[?25h\027[?2004l\027[?1006l\027[?1000l\027[?1049l"
 
 let write_all fd str =
   let b = Bytes.of_string str in
@@ -206,6 +236,8 @@ let enter s =
          raise e);
       s.saved <- Some orig;
       s.entered <- true;
+      if !winch_users = 0 then ignore (signal_watch_c sigwinch);
+      incr winch_users;
       invalidate s;
       0
     with
@@ -216,6 +248,11 @@ let leave s =
   if not s.entered then 0
   else begin
     s.entered <- false;
+    decr winch_users;
+    if !winch_users <= 0 then begin
+      winch_users := 0;
+      ignore (signal_default_c sigwinch)
+    end;
     let rc = ref 0 in
     (try write_all Unix.stdout leave_seq
      with Unix.Unix_error _ -> rc := 6);
@@ -230,7 +267,16 @@ let leave s =
 
 let flush s =
   try
-    write_all Unix.stdout (render s);
+    let buf = render_into s ~commit:true in
+    let b = Buffer.to_bytes buf in
+    let rec loop off =
+      if off < Bytes.length b then begin
+        let n = Unix.write Unix.stdout b off (Bytes.length b - off) in
+        if n <= 0 then raise (Unix.Unix_error (Unix.EIO, "write", ""));
+        loop (off + n)
+      end
+    in
+    loop 0;
     0
   with Unix.Unix_error _ -> 6
 
@@ -351,10 +397,17 @@ let parse_queue s =
                | 14 -> key_f1 + 3 | 15 -> key_f1 + 4 | 17 -> key_f1 + 5
                | 18 -> key_f1 + 6 | 19 -> key_f1 + 7 | 20 -> key_f1 + 8
                | 21 -> key_f1 + 9 | 23 -> key_f1 + 10 | 24 -> key_f1 + 11
+               | 200 -> -5 | 201 -> -6
                | _ -> 0)
           | _ -> 0
         in
-        if code = 0 then Some no_event
+        if final = 't' && nth 0 0 = 8 then
+          if nth 1 0 <= 0 || nth 2 0 <= 0 then Some no_event
+          else
+            Some { no_event with kind = 3;
+                   x = min max_cols (nth 2 0); y = min max_rows (nth 1 0) }
+        else if code = 0 then Some no_event
+        else if code < 0 then Some { no_event with kind = -code }
         else
           Some (key_event code
                   (if final = 'Z' then mods lor 1 else mods))
@@ -384,41 +437,58 @@ let parse_queue s =
 
 (* Poll one event: queued (fed or previously read) bytes first, then
    stdin with [timeout_ms] (-1 blocks).  Returns (status, event). *)
+let resize_event s =
+  let packed =
+    let p = winsize_get_c 0 in
+    if p > 0 && p land 0xFFFF > 0 && p lsr 16 > 0 then p
+    else winsize_get_c 1
+  in
+  let (cols, rows) =
+    if packed > 0 && packed land 0xFFFF > 0 && packed lsr 16 > 0 then
+      (packed land 0xFFFF, packed lsr 16)
+    else (s.cols, s.rows)
+  in
+  { no_event with kind = 3;
+    x = min max_cols (max 1 cols); y = min max_rows (max 1 rows) }
+
 let poll_event s timeout_ms =
-  match parse_queue s with
-  | Some ev -> (0, ev)
-  | None ->
-      let deadline =
-        if timeout_ms < 0 then None
-        else Some (Unix.gettimeofday () +. float_of_int timeout_ms /. 1000.0)
-      in
-      let rec loop () =
-        let wait =
-          match deadline with
-          | None -> -1.0
-          | Some d -> max 0.0 (d -. Unix.gettimeofday ())
-        in
-        if wait = 0.0 && deadline <> None then begin
-          (* incomplete sequence and no more time: flush ESC key *)
-          if String.length s.queue > 0 && s.queue.[0] = '\027' then begin
-            consume s 1;
-            (0, key_event 27 0)
-          end else (0, no_event)
-        end else
-          try
-            let (ready, _, _) = Unix.select [ Unix.stdin ] [] [] wait in
-            if ready = [] then loop ()
-            else begin
-              let buf = Bytes.create 1024 in
-              let got = Unix.read Unix.stdin buf 0 1024 in
-              if got = 0 then (0, eof_event)
+  let deadline =
+    if timeout_ms < 0 then None
+    else Some (Unix.gettimeofday () +. float_of_int timeout_ms /. 1000.0)
+  in
+  let rec loop () =
+    match parse_queue s with
+    | Some ev -> (0, ev)
+    | None ->
+        if s.entered && signal_peek_c sigwinch <> 0 then
+          (0, resize_event s)
+        else begin
+          let wait =
+            match deadline with
+            | None -> -1.0
+            | Some d -> max 0.0 (d -. Unix.gettimeofday ())
+          in
+          if wait = 0.0 && deadline <> None then begin
+            if String.length s.queue > 0 && s.queue.[0] = '\027' then begin
+              consume s 1;
+              (0, key_event 27 0)
+            end else (0, no_event)
+          end else
+            try
+              let (ready, _, _) = Unix.select [ Unix.stdin ] [] [] wait in
+              if ready = [] then loop ()
               else begin
-                s.queue <- s.queue ^ Bytes.sub_string buf 0 got;
-                match parse_queue s with
-                | Some ev -> (0, ev)
-                | None -> loop ()
+                let buf = Bytes.create 1024 in
+                let got = Unix.read Unix.stdin buf 0 1024 in
+                if got = 0 then (0, eof_event)
+                else begin
+                  s.queue <- s.queue ^ Bytes.sub_string buf 0 got;
+                  loop ()
+                end
               end
-            end
-          with Unix.Unix_error _ -> (6, no_event)
-      in
-      loop ()
+            with
+            | Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
+            | Unix.Unix_error _ -> (6, no_event)
+        end
+  in
+  loop ()

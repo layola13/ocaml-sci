@@ -6,8 +6,9 @@
 
      sa check <file.sa> [--emit-sab <path>]   flatten + verify only
      sa run <file.sa> [args...] [--gas N]     interpret via the in-process VM
-     sa build-asm <file.sa> [-o out.s] [--link=static|dynamic]
-     x86-64 GNU as output (dynamic: opt-in libc entry + dlopen)
+     sa build-asm <file.sa> [-o out.s] [--link=static|dynamic] [--object|--runtime]
+     x86-64 GNU as output (dynamic: opt-in libc entry + dlopen;
+     --object/--runtime: separate compilation, docs/OBJECT_MODE.md)
      sa build-js <file.sa> [-o out.mjs] [--format esm|cjs]
      sa build-ll <file.sa> [-o out.ll]        LLVM IR text (scalar subset)
      sa build-wasm <file.sa> [-o out.wasm]    WebAssembly binary (subset)
@@ -28,7 +29,8 @@ let usage =
   commands:\n\
   \  check <file.sa> [--emit-sab <path>]      flatten + verify (.sa)\n\
   \  run <file.sa> [args...] [--gas N]        interpret the program\n\
-  \  build-asm <file.sa> [-o out.s] [--link=static|dynamic]\n\
+  \  build-asm <file.sa>... [-o out.s] [--link=static|dynamic] [--object|--runtime]\n\
+  \        [--jobs N] [--cache-dir DIR] [--out-dir DIR]  batch parallel + cache\n\
   \                                           x86-64 GNU assembler output\n\
   \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
@@ -42,9 +44,18 @@ let usage =
   \n\
   global: --json  (structured diagnostics)\n\
   \        --fn-size-warn N   warn above N instructions/function (default 2000)\n\
-  \        --fn-size-error N  reject above N instructions/function (default 5000)\n"
+  \        --fn-size-error N  reject above N instructions/function (default 5000)\n\
+  \        --timing           per-stage wall-clock on stderr (build-asm/check)\n"
 
 let json_mode = ref false
+
+(* --timing: per-stage wall-clock on stderr for build-asm/check
+   (load_parse / verify / emit_asm / write).  Implies SA_PROFILE so
+   the flattener/referee/emit sub-segments print too.  komodo relay
+   64049: compile-stage timing stats for ococ. *)
+let timing_mode = ref false
+
+let timing_now () = if !timing_mode then Unix.gettimeofday () else 0.0
 
 let print_trap r =
   if !json_mode then
@@ -124,9 +135,23 @@ let split_options args =
         value_opts := ("gas", v) :: !value_opts; go rest
     | "--link" :: v :: rest ->
         value_opts := ("link", v) :: !value_opts; go rest
+    | "--jobs" :: v :: rest ->
+        value_opts := ("jobs", v) :: !value_opts; go rest
+    | x :: rest when String.length x > 7 && String.sub x 0 7 = "--jobs=" ->
+        value_opts := ("jobs", String.sub x 7 (String.length x - 7)) :: !value_opts;
+        go rest
+    | "--cache-dir" :: v :: rest ->
+        value_opts := ("cache-dir", v) :: !value_opts; go rest
+    | x :: rest when String.length x > 12 && String.sub x 0 12 = "--cache-dir=" ->
+        value_opts := ("cache-dir", String.sub x 12 (String.length x - 12)) :: !value_opts;
+        go rest
+    | "--out-dir" :: v :: rest ->
+        value_opts := ("out-dir", v) :: !value_opts; go rest
     | x :: rest when String.length x > 7 && String.sub x 0 7 = "--link=" ->
         value_opts := ("link", String.sub x 7 (String.length x - 7)) :: !value_opts;
         go rest
+    | "--object" :: rest -> flags := "object" :: !flags; go rest
+    | "--runtime" :: rest -> flags := "runtime" :: !flags; go rest
     | "--list" :: rest -> flags := "list" :: !flags; go rest
     | "--dump-ir" :: rest -> flags := "dump-ir" :: !flags; go rest
     | x :: rest -> pos := x :: !pos; go rest
@@ -148,13 +173,21 @@ let file_arg pos cmd =
 
 let do_check opts flags pos =
   let path = file_arg pos "check" in
+  let tt0 = timing_now () in
   let m = Compile.load_path path in
+  let tt1 = timing_now () in
   if List.mem "dump-ir" flags then
     Array.iteri
       (fun i inst ->
          Printf.printf "%d: %s [%s]\n%!" i inst.Syntax.raw_text inst.Syntax.origin_file)
       m.Syntax.insts;
   let gas = Compile.verify m in
+  let tt2 = timing_now () in
+  if !timing_mode then
+    Printf.eprintf
+      "[timing] check load_parse=%.3fs verify=%.3fs total=%.3fs insts=%d funcs=%d\n%!"
+      (tt1 -. tt0) (tt2 -. tt1) (tt2 -. tt0)
+      (Array.length m.Syntax.insts) (List.length m.Syntax.sigs);
   (match opt_value opts "emit-sab" with
    | Some out -> ignore (Sab.encode m); ignore out
    | None -> ());
@@ -182,13 +215,17 @@ let do_run opts pos =
   Interp.run_module m ~argv:(path :: prog_args) ~gas_limit ~stdout:stdout_cb
     ~stderr:stderr_cb
 
-let do_build_asm opts pos =
-  let path = file_arg pos "build-asm" in
-  let (m, _gas) = load_and_verify path in
+let do_build_asm_one opts flags path =
+  let tt0 = timing_now () in
+  let m = Compile.load_path path in
+  let tt1 = timing_now () in
+  let _gas = Compile.verify m in
+  let tt2 = timing_now () in
   let out =
-    match opt_value opts "o" with
-    | Some o -> o
-    | None -> replace_extension path ".s"
+    match (opt_value opts "o", opt_value opts "out-dir") with
+    | Some o, _ -> o
+    | None, Some dir -> Filename.concat dir (Filename.basename (replace_extension path ".s"))
+    | None, None -> replace_extension path ".s"
   in
   let link =
     match opt_value opts "link" with
@@ -198,9 +235,300 @@ let do_build_asm opts pos =
         Printf.eprintf "error: unknown --link '%s' (static|dynamic)\n%!" other;
         exit 2
   in
-  let src = Emit_asm.emit_asm ~link m in
+  let mode =
+    match (List.mem "object" flags, List.mem "runtime" flags) with
+    | (true, true) ->
+        Printf.eprintf "error: --object and --runtime are exclusive\n%!";
+        exit 2
+    | (true, false) -> Emit_asm.Object
+    | (false, true) -> Emit_asm.Runtime
+    | (false, false) -> Emit_asm.Whole
+  in
+  let src = Emit_asm.emit_asm ~link ~mode m in
+  (* Direct .o U1 (docs/OBJECT_MODE.md): SA_OBJ_STATS=1 parses the
+     object-mode .s into the Obj_parse ADT and reports shape
+     coverage / whole-unit fallback on stderr.  Observation only:
+     the .s is still written, no cache-key or output change. *)
+  (match Sys.getenv_opt "SA_OBJ_STATS" with
+   | Some ("1" | "true") when mode = Emit_asm.Object ->
+       (match Obj_parse.shape_stats src with
+        | Ok st ->
+            let shapes =
+              Hashtbl.fold (fun k v acc -> (k, v) :: acc) st.Obj_parse.st_shapes []
+              |> List.sort (fun (_, a) (_, b) -> compare b a)
+            in
+            Printf.eprintf
+              "[obj-stats] %s lines=%d insts=%d shapes=%d fallback=none\n%!"
+              path st.Obj_parse.st_lines st.Obj_parse.st_insts
+              (List.length shapes);
+            List.iter
+              (fun (k, v) -> Printf.eprintf "[obj-stats]   %d %s\n%!" v k)
+              shapes
+        | Error fb ->
+            Printf.eprintf
+              "[obj-stats] %s fallback line=%d why=%s text=%s\n%!"
+              path fb.Obj_parse.fb_line fb.Obj_parse.fb_why
+              fb.Obj_parse.fb_text)
+   | _ -> ());
+  let tt3 = timing_now () in
   write_file out src;
+  let tt4 = timing_now () in
+  if !timing_mode then
+    Printf.eprintf
+      "[timing] build-asm load_parse=%.3fs verify=%.3fs emit_asm=%.3fs write=%.3fs total=%.3fs insts=%d funcs=%d out_bytes=%d\n%!"
+      (tt1 -. tt0) (tt2 -. tt1) (tt3 -. tt2) (tt4 -. tt3) (tt4 -. tt0)
+      (Array.length m.Syntax.insts) (List.length m.Syntax.sigs)
+      (String.length src);
   0
+
+(* Batch build-asm: multiple .sa units, fork pool (--jobs N,
+   default 1 = serial in-process), optional content cache
+   (--cache-dir DIR): key digests the dependency manifest
+   (Flattener.dependency_closure: source + @import closure +
+   .sai/.sal sidecars, INCLUDE! targets) plus link/mode/env.
+   Cache hit
+   copies the .s and skips parse/verify/emit entirely. *)
+(* Backend build fingerprint: version_string is static, so a
+   rebuilt backend would otherwise serve stale cache entries.
+   Stat identity (size/mtime/ctime/inode) of the executable is
+   enough: any rebuild or replace changes it, and it costs one
+   stat instead of digesting a ~25MB binary per invocation. *)
+let build_fingerprint =
+  lazy
+    (try
+       let st = Unix.stat Sys.executable_name in
+       Some
+         (Printf.sprintf "%s|exe=%d:%.6f:%.6f:%d" version_string
+            st.Unix.st_size st.Unix.st_mtime st.Unix.st_ctime st.Unix.st_ino)
+     with _ -> None)
+
+let cache_key opts flags path =
+  match opt_value opts "cache-dir" with
+  | None -> None
+  | Some dir ->
+      (* Dependency manifest: the key digests the whole closure
+         Flattener.dependency_closure resolves (@import targets and
+         .sai/.sal sidecars, same resolver as the parser), so units
+         with imports/sidecars cache too and any dependency change,
+         newly appearing sidecar, or resolution change rekeys.
+         INCLUDE!/INCLUDE_STR!/INCLUDE_BYTES! targets are in the
+         closure too; a non-literal INCLUDE path raises there and
+         bypasses here.  Environment that steers
+         resolution or emission is part of the tag, as are the
+         fn-size thresholds (a hit skips verify, so a stricter
+         limit must rekey, not silently pass) and the values of
+         ENV!/OPTION_ENV! keys the closure reads at expansion. *)
+      (* Extract ENV!/OPTION_ENV! keys: the first quoted string
+         after each ENV! occurrence (EXPAND ENV! out, "KEY").  A key that is not a plain
+         identifier (macro %param substitution, computed text)
+         cannot be keyed statically, so it bypasses. *)
+      let env_keys content =
+        (* Strict same-line form only: ENV! <reg>, "PLAIN_KEY".
+           Anything else (macro %param key, computed text, a stray
+           mention in a comment) bypasses rather than guessing. *)
+        let n = String.length content in
+        let keys = ref [] and ok = ref true in
+        let is_ident c =
+          (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+          || (c >= '0' && c <= '9') || c = '_'
+        in
+        let rec scan i =
+          if i + 4 <= n then
+            if String.sub content i 4 = "ENV!" then begin
+              let j = ref (i + 4) in
+              let skip_ws () =
+                while !j < n && (content.[!j] = ' ' || content.[!j] = '\t')
+                do incr j done
+              in
+              skip_ws ();
+              let reg_start = !j in
+              while !j < n && is_ident content.[!j] do incr j done;
+              skip_ws ();
+              if !j = reg_start || !j >= n || content.[!j] <> ',' then
+                ok := false
+              else begin
+                incr j; skip_ws ();
+                if !j >= n || content.[!j] <> '"' then ok := false
+                else
+                  match String.index_from_opt content (!j + 1) '"' with
+                  | None -> ok := false
+                  | Some e ->
+                      let key = String.sub content (!j + 1) (e - !j - 1) in
+                      if key <> "" && String.for_all is_ident key then
+                        keys := key :: !keys
+                      else ok := false
+              end;
+              scan (i + 4)
+            end
+            else scan (i + 1)
+        in
+        scan 0;
+        if !ok then Some !keys else None
+      in
+      (try
+         let deps = Flattener.dependency_closure path in
+         let parts = ref [] in
+         let bypass = ref false in
+         let keys = ref [] in
+         List.iter
+           (fun dep ->
+              let content = read_file dep in
+              (match env_keys content with
+               | Some ks -> keys := ks @ !keys
+               | None -> bypass := true);
+              parts := dep :: Digest.to_hex (Digest.string content) :: !parts)
+           deps;
+         if !bypass then None
+         else match Lazy.force build_fingerprint with
+         | None -> None
+         | Some fingerprint -> begin
+           let env name =
+             match Sys.getenv_opt name with Some v -> v | None -> ""
+           in
+           let env_tag =
+             !keys
+             |> List.sort_uniq String.compare
+             |> List.map (fun k ->
+                    k ^ "="
+                    ^ (match Sys.getenv_opt k with
+                       | Some v ->
+                           Printf.sprintf "1:%d:%s" (String.length v) v
+                       | None -> "0:"))
+             |> String.concat ","
+           in
+           let tag =
+             String.concat "|"
+               [ fingerprint;
+                 (match opt_value opts "link" with
+                  | Some v -> v | None -> "static");
+                 String.concat "," flags;
+                 Printf.sprintf "fnsize=%d/%d" (Compile.fn_size_warn ())
+                   (Compile.fn_size_limit ());
+                 "root=" ^ path;
+                 "noinline=" ^ env "SA_NO_INLINE";
+                 "inlsingle=" ^ env "SA_INLINE_SINGLE_CALL";
+                 "noconstprop=" ^ env "SA_NO_CONSTPROP";
+                 "sa_path=" ^ env "SA_PATH";
+                 "sa_std_path=" ^ env "SA_STD_PATH";
+                 "maxsrc=" ^ env "SA_MAX_SOURCE_BYTES";
+                 "envkeys=" ^ env_tag;
+                 "cwd=" ^ Sys.getcwd () ]
+           in
+           Some (Filename.concat dir
+                   (Digest.to_hex
+                      (Digest.string
+                         (tag ^ "\n" ^ String.concat "\n" (List.rev !parts)))
+                    ^ ".s"))
+         end
+       with _ -> None)
+
+let do_build_asm opts flags pos =
+  match pos with
+  | [] -> ignore (file_arg pos "build-asm"); 2
+  | [ single ] when opt_value opts "jobs" = None
+                    && opt_value opts "cache-dir" = None ->
+      do_build_asm_one opts flags single
+  | files ->
+      (match opt_value opts "o" with
+       | Some _ ->
+           Printf.eprintf
+             "error: -o is single-file only; batch/cache mode writes <unit>.s or --out-dir\n%!";
+           exit 2
+       | None -> ());
+      let jobs =
+        match opt_value opts "jobs" with
+        | None -> 1
+        | Some v -> (match int_of_string_opt v with
+                     | Some n when n >= 1 -> n
+                     | _ -> Printf.eprintf "error: --jobs expects positive int\n%!"; exit 2)
+      in
+      (match opt_value opts "cache-dir" with
+       | Some dir ->
+           (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+       | None -> ());
+      (match opt_value opts "out-dir" with
+       | Some dir ->
+           (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+       | None -> ());
+      let t0 = Unix.gettimeofday () in
+      let hits = ref 0 and misses = ref 0 in
+      let build_one path =
+        match cache_key opts flags path with
+        | Some key when Sys.file_exists key ->
+            let out =
+              match opt_value opts "out-dir" with
+              | Some dir -> Filename.concat dir (Filename.basename (replace_extension path ".s"))
+              | None -> replace_extension path ".s"
+            in
+            write_file out (read_file key);
+            incr hits;
+            0
+        | cache ->
+            let code = do_build_asm_one opts flags path in
+            (match cache with
+             | Some key when code = 0 ->
+                 let out =
+                   match opt_value opts "out-dir" with
+                   | Some dir -> Filename.concat dir (Filename.basename (replace_extension path ".s"))
+                   | None -> replace_extension path ".s"
+                 in
+                 (try
+                    let tmp =
+                      Printf.sprintf "%s.tmp%d" key (Unix.getpid ())
+                    in
+                    write_file tmp (read_file out);
+                    Unix.rename tmp key
+                  with _ -> ())
+             | _ -> ());
+            code
+      in
+      let failures = ref 0 in
+      (* cache hits resolved in parent so counters stay accurate
+         under the fork pool *)
+      let total_files = List.length files in
+      let files =
+        List.filter
+          (fun f ->
+             match cache_key opts flags f with
+             | Some key when Sys.file_exists key ->
+                 ignore (build_one f); false
+             | _ -> true)
+          files
+      in
+      misses := List.length files;
+      if jobs <= 1 then
+        List.iter (fun f -> if build_one f <> 0 then incr failures) files
+      else begin
+        let pending = ref files in
+        let running = ref [] in
+        let reap () =
+          match Unix.wait () with
+          | (_, Unix.WEXITED 0) -> ()
+          | _ -> incr failures
+        in
+        while !pending <> [] || !running <> [] do
+          while !pending <> [] && List.length !running < jobs do
+            let f = List.hd !pending in
+            pending := List.tl !pending;
+            match Unix.fork () with
+            | 0 ->
+                let code = (try build_one f with _ -> 1) in
+                flush stdout; flush stderr;
+                Unix._exit code
+            | pid -> running := pid :: !running
+          done;
+          if !running <> [] then begin
+            reap ();
+            running := List.tl !running
+          end
+        done
+      end;
+      if !timing_mode then
+        Printf.eprintf
+          "[timing] build-asm batch files=%d jobs=%d cache_hits=%d misses=%d failures=%d total=%.3fs\n%!"
+          total_files jobs !hits !misses !failures
+          (Unix.gettimeofday () -. t0);
+      if !failures > 0 then 1 else 0
 
 let do_build_js opts pos =
   let path = file_arg pos "build-js" in
@@ -400,7 +728,14 @@ let run argv =
   let argv =
     List.filter
       (fun a ->
-         if a = "--json" then begin json_mode := true; false end else true)
+         if a = "--json" then begin json_mode := true; false end
+         else if a = "--timing" then begin
+           timing_mode := true;
+           if Sys.getenv_opt "SA_PROFILE" = None then
+             Unix.putenv "SA_PROFILE" "1";
+           false
+         end
+         else true)
       argv
   in
   match argv with
@@ -419,7 +754,7 @@ let run argv =
       (match cmd with
        | "check" -> do_check opts flags pos
        | "run" -> do_run opts pos
-       | "build-asm" -> do_build_asm opts pos
+       | "build-asm" -> do_build_asm opts flags pos
        | "build-js" -> do_build_js opts pos
        | "build-ll" | "emit-llvm" -> do_build_ll opts pos
        | "build-wasm" -> do_build_wasm opts pos

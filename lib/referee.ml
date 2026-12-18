@@ -35,6 +35,14 @@ let tm_process = ref 0.0
 let stat_clones = ref 0
 let stat_joins = ref 0
 let stat_blocks = ref 0
+(* Join cost counters (SA_PROFILE): gate for any future join
+   pruning work.  Recon 2026-12-18: at true-chunk scale join is
+   not the bottleneck and a persistent-map rewrite would touch
+   every rows access for a few ms/chunk; only revisit if
+   merge_rows/joins and join time say otherwise on real units. *)
+let stat_join_fast = ref 0
+let stat_join_merge_rows = ref 0
+let stat_join_changed = ref 0
 
 (* flag bits *)
 let f_ephemeral = 1
@@ -1228,13 +1236,22 @@ type join_result =
 
 let join_states_go a b =
   incr stat_joins;
-  if a.rows == b.rows then Join_ok (a, false)
+  (* Fast path: field-equal rows can neither conflict nor change a
+     mask (every merge branch with ma = mb keeps ra), and the sole
+     caller discards the merged state when no mask changed, so
+     returning [a] is unobservable.  IntMap.equal allocates nothing,
+     unlike merge, which rebuilds the whole tree even when both
+     branches wrote the same masks into fresh row records. *)
+  if a.rows == b.rows ||
+     IntMap.equal (fun x y -> x == y || x = y) a.rows b.rows
+  then begin incr stat_join_fast; Join_ok (a, false) end
   else begin
     let conflict = ref None in
     let mask_changed = ref false in
     let rows =
       IntMap.merge
         (fun i rao rbo ->
+           incr stat_join_merge_rows;
            match (rao, rbo) with
            | Some ra, Some rb ->
                let ma = ra.mask and mb = rb.mask in
@@ -1291,30 +1308,38 @@ let join_states_go a b =
            | None, None -> None)
         a.rows b.rows
     in
-    let merged = clone_state a in
-    merged.rows <- rows;
-    Hashtbl.iter
-      (fun k v ->
-         let cur =
-           match Hashtbl.find_opt merged.locks k with Some n -> n | None -> 0
-         in
-         if v > cur then Hashtbl.replace merged.locks k v)
-      b.locks;
-    Hashtbl.iter
-      (fun k v ->
-         if not (Hashtbl.mem merged.children k) then
-           Hashtbl.replace merged.children k v)
-      b.children;
-    (* atomic-ordering history from either predecessor must survive
-       the join, else a later conflicting ordering is missed *)
-    Hashtbl.iter
-      (fun k v ->
-         if not (Hashtbl.mem merged.atomics k) then
-           Hashtbl.replace merged.atomics k v)
-      b.atomics;
+    (* The merged state is only kept by the caller when a mask
+       changed; on conflict or no-change it is discarded, so defer
+       the clone and the side-table merges until they are needed. *)
     (match !conflict with
      | Some (reg_id, ma, mb) -> Join_conflict (reg_id, ma, mb)
-     | None -> Join_ok (merged, !mask_changed))
+     | None when not !mask_changed -> Join_ok (a, false)
+     | None ->
+         incr stat_join_changed;
+         let merged = clone_state a in
+         merged.rows <- rows;
+         Hashtbl.iter
+           (fun k v ->
+              let cur =
+                match Hashtbl.find_opt merged.locks k with
+                | Some n -> n
+                | None -> 0
+              in
+              if v > cur then Hashtbl.replace merged.locks k v)
+           b.locks;
+         Hashtbl.iter
+           (fun k v ->
+              if not (Hashtbl.mem merged.children k) then
+                Hashtbl.replace merged.children k v)
+           b.children;
+         (* atomic-ordering history from either predecessor must survive
+            the join, else a later conflicting ordering is missed *)
+         Hashtbl.iter
+           (fun k v ->
+              if not (Hashtbl.mem merged.atomics k) then
+                Hashtbl.replace merged.atomics k v)
+           b.atomics;
+         Join_ok (merged, true))
   end
 
 let join_states a b =
@@ -1414,15 +1439,10 @@ let collect_reg_names m fsig lo hi =
   Array.iteri (fun i n -> Hashtbl.replace ids n i) names;
   (names, ids)
 
-let verify_func module_ fsig =
+let verify_func module_ const_index fsig =
   let (lo, hi) = func_range module_ fsig in
   let (reg_names, reg_id) = collect_reg_names module_ fsig lo hi in
   let nregs = Array.length reg_names in
-  let const_index = Hashtbl.create 16 in
-  let const_names =
-    Array.of_list (Util.map (fun c -> c.cname) module_.consts)
-  in
-  Array.iteri (fun i n -> Hashtbl.replace const_index n i) const_names;
   let released_anywhere = Array.make nregs false in
   let set_released name =
     match Hashtbl.find_opt reg_id name with
@@ -1555,11 +1575,17 @@ let verify_func module_ fsig =
   let block_end b =
     if b + 1 < nblocks then block_starts.(b + 1) else hi
   in
+  (* binary search: greatest block start <= idx (block_starts is
+     sorted and starts at lo <= idx for every in-function idx);
+     the old linear scan from block 0 made label-dense functions
+     O(blocks^2) *)
   let block_of_idx idx =
-    let rec go b =
-      if block_starts.(b) <= idx && idx < block_end b then b else go (b + 1)
-    in
-    go 0
+    let lo_b = ref 0 and hi_b = ref nblocks in
+    while !lo_b + 1 < !hi_b do
+      let mid = (!lo_b + !hi_b) / 2 in
+      if block_starts.(mid) <= idx then lo_b := mid else hi_b := mid
+    done;
+    !lo_b
   in
   (* entry state from params *)
   let entry_state = new_state () in
@@ -1837,6 +1863,9 @@ let fn_size_warn = ref default_fn_size_warn
 let fn_size_limit = ref default_fn_size_limit
 
 let verify module_ =
+  stat_clones := 0; stat_joins := 0; stat_blocks := 0;
+  stat_join_fast := 0; stat_join_merge_rows := 0; stat_join_changed := 0;
+  tm_clone := 0.0; tm_join := 0.0; tm_process := 0.0;
   let t0 =
     if Sys.getenv_opt "SA_PROFILE" <> None then Unix.gettimeofday () else 0.0
   in
@@ -1844,6 +1873,13 @@ let verify module_ =
   if Sys.getenv_opt "SA_PROFILE" <> None then
     Printf.eprintf "[profile] precheck %.3fs\n%!" (Unix.gettimeofday () -. t0);
   let total = ref 0 in
+  (* const name -> index, built once per module: rebuilding it in
+     every verify_func made const-heavy chunks O(functions*consts).
+     Last duplicate wins, matching the old per-function build. *)
+  let const_index = Hashtbl.create (max 16 (List.length module_.consts)) in
+  List.iteri
+    (fun i c -> Hashtbl.replace const_index c.cname i)
+    module_.consts;
   List.iter
     (fun fsig ->
        if has_body fsig then begin
@@ -1867,11 +1903,12 @@ let verify module_ =
            Printf.eprintf
              "fn-size-guard: warning: function '%s' has %d instructions (limit %d; effective thresholds warn=%d/error=%d); split the function into smaller units\n%!"
              fsig.fname size !fn_size_warn !fn_size_warn !fn_size_limit;
-         total := !total + verify_func module_ fsig
+         total := !total + verify_func module_ const_index fsig
        end)
     module_.sigs;
   if Sys.getenv_opt "SA_PROFILE" <> None then
-    Printf.eprintf "[profile] verify-body total %.3fs clones=%d joins=%d blocks=%d clone=%.2fs join=%.2fs process=%.2fs\n%!"
-      (Unix.gettimeofday () -. t0) !stat_clones !stat_joins !stat_blocks
+    Printf.eprintf "[profile] verify-body total %.3fs clones=%d joins=%d join_fast=%d join_merge_rows=%d join_changed=%d blocks=%d clone=%.2fs join=%.2fs process=%.2fs\n%!"
+      (Unix.gettimeofday () -. t0) !stat_clones !stat_joins !stat_join_fast
+      !stat_join_merge_rows !stat_join_changed !stat_blocks
       !tm_clone !tm_join !tm_process;
   !total

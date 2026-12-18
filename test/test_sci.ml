@@ -43963,12 +43963,15 @@ L_ERR:\n\
 let pty_src =
   prog
     "@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u16, rows: u16, &out_handle: ptr) -> i32\n\
+@extern sa_pty_spawn_cwd(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u16, rows: u16, &cwd: ptr, cwd_len: u64, &out_handle: ptr) -> i32\n\
 @extern sa_pty_read(handle: u64, &buf: ptr, cap: u64, &out_read: ptr) -> i32\n\
 @extern sa_pty_write(handle: u64, &buf: ptr, len: u64, &out_written: ptr) -> i32\n\
 @extern sa_pty_poll(handle: u64, timeout_ms: i32, &out_events: ptr) -> i32\n\
 @extern sa_pty_resize(handle: u64, cols: u16, rows: u16) -> i32\n\
 @extern sa_pty_winsize(handle: u64, &out_cols: ptr, &out_rows: ptr) -> i32\n\
 @extern sa_pty_pid(handle: u64, &out_pid: ptr) -> i32\n\
+@extern sa_pty_master_fd(handle: u64, &out_fd: ptr) -> i32\n\
+@extern sa_fd_read(fd: i32, &buf: ptr, len: u64) -> i64\n\
 @extern sa_pty_kill(handle: u64, sig: u32) -> i32\n\
 @extern sa_pty_try_wait(handle: u64, &out_done: ptr, &out_status: ptr) -> i32\n\
 @extern sa_pty_close(^handle: u64) -> i32\n\
@@ -43979,6 +43982,9 @@ let pty_src =
 @const INPUT = utf8:\"hello\\n\"\n\
 @const HELL5 = utf8:\"hello\"\n\
 @const ECHOB = utf8:\"echo\"\n\
+@const PWD = utf8:\"/bin/pwd\"\n\
+@const TMPD = utf8:\"/tmp\"\n\
+@const BADCWD = utf8:\"/nonexistent-xyz-cwd\"\n\
 @chk(v: i64, want: i64) -> i64:\n\
 L_E:\n\
     ok = eq v, want\n\
@@ -44204,6 +44210,18 @@ L_E:\n\
     cnt = add cnt, c\n\
     !c\n\
     !v\n\
+    v = call @sa_pty_master_fd(999999, &slot)\n\
+    c = call @chk(v, 2)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    np = 0 as ptr\n\
+    v = call @sa_pty_master_fd(999999, &np)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !np\n\
     v = call @sa_pty_kill(999999, 9)\n\
     c = call @chk(v, 2)\n\
     cnt = add cnt, c\n\
@@ -44251,6 +44269,18 @@ L_E:\n\
     cnt = add cnt, c\n\
     !c\n\
     !v\n\
+    v = call @sa_pty_master_fd(h1, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    mfd = load slot+0 as i32\n\
+    pos = sgt mfd, 2\n\
+    c = call @chk(pos, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !pos\n\
+    !mfd\n\
     v = call @read_until(h1, &buf, 512, &HELLO, 9)\n\
     c = call @chk(v, 1)\n\
     cnt = add cnt, c\n\
@@ -44439,11 +44469,103 @@ L_E:\n\
     cnt = add cnt, c\n\
     !c\n\
     !v\n\
+    store argv+0, &PWD as ptr\n\
+    store argv+8, 8 as u64\n\
+    v = call @sa_pty_spawn_cwd(&PWD, 8, &argv, 1, 80, 24, &TMPD, 4, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h5 = load slot+0 as u64\n\
+    v = add h5, 0\n\
+    c = call @chk(v, 5)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @read_until(h5, &buf, 512, &TMPD, 4)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @wait_done(h5)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_pty_close(^h5)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    store argv+0, &ECHO as ptr\n\
+    store argv+8, 9 as u64\n\
+    store argv+16, &HELLO as ptr\n\
+    store argv+24, 9 as u64\n\
+    v = call @sa_pty_spawn_cwd(&ECHO, 9, &argv, 2, 80, 24, &BADCWD, 20, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    h6 = load slot+0 as u64\n\
+    v = add h6, 0\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @wait_done(h6)\n\
+    c = call @chk(v, 127)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_pty_close(^h6)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    np2 = 0 as ptr\n\
+    store slot+0, 777 as u64\n\
+    v = call @sa_pty_spawn_cwd(&ECHO, 9, &argv, 2, 80, 24, &np2, 3, &slot)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = load slot+0 as i64\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_pty_spawn_cwd(&ECHO, 9, &argv, 2, 80, 24, &np2, 0, &slot)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    !np2\n\
+    h7 = load slot+0 as u64\n\
+    v = add h7, 0\n\
+    c = call @chk(v, 7)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @read_until(h7, &buf, 512, &HELLO, 9)\n\
+    c = call @chk(v, 1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @wait_done(h7)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_pty_close(^h7)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
     !slot\n\
     !slot2\n\
     !argv\n\
     !buf\n\
-    ok = eq cnt, 48\n\
+    ok = eq cnt, 68\n\
     !cnt\n\
     br ok -> L_Y, L_N\n\
 L_Y:\n\
@@ -44509,7 +44631,7 @@ let h2pure_src =
   prog "@extern sa_std_http2_supported(&out: ptr) -> i32\n@extern sa_std_http2_status_json(&out: ptr) -> i32\n@extern sa_std_http2_constants_json(&out: ptr) -> i32\n@extern sa_std_http2_get_default_settings_json(&out: ptr) -> i32\n@extern sa_std_http2_sensitive_headers(&out: ptr) -> i32\n@extern sa_std_http2_nghttp2_version_json(&out: ptr) -> i32\n@extern sa_std_http2_get_packed_settings(&j: ptr, jlen: u64, &out: ptr) -> i32\n@extern sa_std_http2_get_unpacked_settings_json(&b: ptr, blen: u64, &out: ptr) -> i32\n@extern sa_std_http2_perform_server_handshake(&i: ptr, ilen: u64, &j: ptr, jlen: u64, &ob: ptr, &oj: ptr) -> i32\n@extern sa_std_http2_client_request(&u: ptr, ulen: u64, &m: ptr, mlen: u64, &b: ptr, blen: u64, &out: ptr) -> i32\n@extern sa_std_http2_client_request_with_settings(&u: ptr, ulen: u64, &m: ptr, mlen: u64, &b: ptr, blen: u64, &s: ptr, slen: u64, &out: ptr) -> i32\n@extern sa_std_http2_buffer_len(h: u64) -> u64\n@extern sa_std_http2_buffer_free(h: u64) -> i32\n@const EMPTYJSON = utf8:\"{}\"\n@const BADJSON = utf8:\"{bad\"\n@const BADURL = utf8:\"ftp://x/\"\n@const PREFACE = utf8:\"PRI * HTTP/2.0\\r\\n\\r\\nSM\\r\\n\\r\\n\"\n@chk(v: i64, want: i64) -> i64:\nL_E:\n    ok = eq v, want\n    !v\n    !want\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    return 1\nL_N:\n    !ok\n    return 0\n@main() -> i32:\nL_E:\n    cnt = 0 as i64\n    slot = alloc 8\n    slot2 = alloc 8\n    buf = alloc 64\n    buf2 = alloc 64\n    np = 0 as ptr\n    i = 0 as i64\nL_COPY:\n    done_copy = eq i, 24\n    br done_copy -> L_FRAME, L_COPY1\nL_COPY1:\n    !done_copy\n    src = &PREFACE\n    sp = ptr_add src, i\n    b = load sp+0 as u8\n    dp = ptr_add buf2, i\n    store dp+0, b as u8\n    !src\n    !sp\n    !b\n    !dp\n    i = add i, 1\n    jmp L_COPY\nL_FRAME:\n    !done_copy\n    !i\n    store buf2+24, 0 as u8\n    store buf2+25, 0 as u8\n    store buf2+26, 6 as u8\n    store buf2+27, 4 as u8\n    store buf2+28, 0 as u8\n    store buf2+29, 0 as u8\n    store buf2+30, 0 as u8\n    store buf2+31, 0 as u8\n    store buf2+32, 0 as u8\n    store buf2+33, 0 as u8\n    store buf2+34, 3 as u8\n    store buf2+35, 0 as u8\n    store buf2+36, 0 as u8\n    store buf2+37, 0 as u8\n    store buf2+38, 100 as u8\n    r = call @sa_std_http2_supported(&np)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    store slot+0, 777 as i64\n    r = call @sa_std_http2_supported(&slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load slot+0 as i64\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_http2_status_json(&np)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_constants_json(&np)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_get_default_settings_json(&np)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_sensitive_headers(&np)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_nghttp2_version_json(&np)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_get_packed_settings(&BADJSON, 4, &np)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    store slot+0, 777 as i64\n    r = call @sa_std_http2_get_packed_settings(&BADJSON, 4, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load slot+0 as i64\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_http2_get_packed_settings(&np, 5, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_get_packed_settings(&EMPTYJSON, 2, &slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    h = load slot+0 as i64\n    r = call @sa_std_http2_buffer_len(h)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_buffer_free(h)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    !h\n    r = call @sa_std_http2_get_unpacked_settings_json(&buf, 0, &np)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_get_unpacked_settings_json(&np, 0, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_get_unpacked_settings_json(&buf, 5, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_get_unpacked_settings_json(&buf, 0, &slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    h = load slot+0 as i64\n    r = call @sa_std_http2_buffer_len(h)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_buffer_free(h)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    !h\n    r = call @sa_std_http2_perform_server_handshake(&buf, 39, &EMPTYJSON, 2, &np, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    store slot+0, 777 as i64\n    r = call @sa_std_http2_perform_server_handshake(&buf, 39, &EMPTYJSON, 2, &slot, &np)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load slot+0 as i64\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_http2_perform_server_handshake(&np, 39, &EMPTYJSON, 2, &slot, &slot2)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_perform_server_handshake(&buf, 10, &EMPTYJSON, 2, &slot, &slot2)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_perform_server_handshake(&buf, 39, &EMPTYJSON, 2, &slot, &slot2)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_perform_server_handshake(&buf2, 39, &BADJSON, 4, &slot, &slot2)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_client_request(&np, 0, &np, 0, &np, 0, &slot)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_client_request_with_settings(&BADURL, 7, &np, 0, &np, 0, &BADJSON, 4, &slot)\n    store slot+0, r as i64\n    pos = sgt r, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n    h = load slot+0 as i64\n    r = call @sa_std_http2_buffer_len(h)\n    c = call @chk(r, 15)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_buffer_free(h)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    !h\n    r = call @sa_std_http2_buffer_free(0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_http2_buffer_len(0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    !np\n    !slot\n    !slot2\n    !buf\n    !buf2\n    ok = eq cnt, 34\n    !cnt\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 
 let tui_src =
-  prog "@extern sa_std_tui_supported(&out: ptr) -> i32\n@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32\n@extern sa_std_tui_destroy(h: u64) -> i32\n@extern sa_std_tui_enter(h: u64) -> i32\n@extern sa_std_tui_leave(h: u64) -> i32\n@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32\n@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32\n@extern sa_std_tui_clear(h: u64) -> i32\n@extern sa_std_tui_invalidate(h: u64) -> i32\n@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32\n@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out_written: ptr) -> i32\n@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_std_tui_flush(h: u64) -> i32\n@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32\n@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out_event: ptr) -> i32\n@const HI = utf8:\"Hi\"\n@const EV = hex:\\x61\\x1b\\x5b\\x41\\x1b\\x5b\\x3c\\x30\\x3b\\x31\\x30\\x3b\\x35\\x4d\\x1b\\x4f\\x50\\x1b\\x78\\xc3\\xa9\\x01\n@chk(v: i64, want: i64) -> i64:\nL_E:\n    ok = eq v, want\n    !v\n    !want\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    return 1\nL_N:\n    !ok\n    return 0\n@chkb(&p: ptr, idx: i64, want: i64) -> i64:\nL_E:\n    q = ptr_add p, idx\n    v = load q+0 as u8\n    !q\n    !idx\n    !p\n    c = call @chk(v, want)\n    !v\n    !want\n    return c\n@main() -> i32:\nL_E:\n    cnt = 0 as i64\n    slot = alloc 8\n    slot2 = alloc 8\n    buf = alloc 4096\n    olen = alloc 8\n    ev = alloc 32\n    np = 0 as ptr\n    defc = 4294967295 as u64\n\n    r = call @sa_std_tui_supported(&np)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !r\n    store slot+0, 0 as i64\n    r = call @sa_std_tui_supported(&slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load slot+0 as i64\n    c = call @chk(iv, 15)\n    cnt = add cnt, c\n    !c\n    !iv\n    store slot+0, 777 as i64\n    r = call @sa_std_tui_create(0, 2, &slot)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load slot+0 as i64\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_create(513, 2, &slot)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_create(4, 2, &slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    h = load slot+0 as i64\n    pos = sgt h, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n    r = call @sa_std_tui_size(h, &slot, &slot2)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load slot+0 as i64\n    c = call @chk(iv, 4)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load slot2+0 as i64\n    c = call @chk(iv, 2)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_write_text(h, 0, 0, &HI, 2, 16711680, defc, 1, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    c = call @chk(iv, 2)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_render(h, &buf, 1, &olen)\n    c = call @chk(r, 9)\n    cnt = add cnt, c\n    !c\n    !r\n    need = load olen+0 as i64\n    pos = sgt need, 30\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n    r = call @sa_std_tui_render(h, &buf, 4096, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    c = call @chk(iv, need)\n    cnt = add cnt, c\n    !c\n    !iv\n    !need\n    c = call @chkb(&buf, 0, 27)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&buf, 1, 91)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&buf, 2, 49)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&buf, 3, 59)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&buf, 4, 49)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&buf, 5, 72)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_tui_render(h, &buf, 4096, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_set_cell(h, 0, 0, 65, 16711680, defc, 1)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_render(h, &buf, 4096, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    c = call @chk(iv, 30)\n    cnt = add cnt, c\n    !c\n    !iv\n    c = call @chkb(&buf, 25, 65)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&buf, 26, 27)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_tui_set_cell(h, 4, 0, 65, 0, defc, 0)\n    c = call @chk(r, 3)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_set_cell(999999, 0, 0, 65, 0, defc, 0)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_set_cell(h, 0, 0, 55296, 0, defc, 0)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_feed(h, &EV, 22)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 97)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 1001)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 2)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+8 as u32\n    c = call @chk(iv, 9)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+12 as u32\n    c = call @chk(iv, 4)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+20 as u32\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 1011)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 120)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+16 as u32\n    c = call @chk(iv, 2)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 233)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+16 as u32\n    c = call @chk(iv, 4)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_resize(h, 2, 1)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_size(h, &slot, &slot2)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load slot+0 as i64\n    c = call @chk(iv, 2)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load slot2+0 as i64\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_clear(h)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_invalidate(h)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_render(h, &buf, 4096, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    pos = sgt iv, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n    !iv\n    r = call @sa_std_tui_render(h, &buf, 4096, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_destroy(h)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_destroy(h)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !r\n    !h\n    !defc\n    !np\n    !slot\n    !slot2\n    !buf\n    !olen\n    !ev\n    ok = eq cnt, 75\n    !cnt\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  prog "@extern sa_std_tui_supported(&out: ptr) -> i32\n@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32\n@extern sa_std_tui_destroy(h: u64) -> i32\n@extern sa_std_tui_enter(h: u64) -> i32\n@extern sa_std_tui_leave(h: u64) -> i32\n@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32\n@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32\n@extern sa_std_tui_clear(h: u64) -> i32\n@extern sa_std_tui_invalidate(h: u64) -> i32\n@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32\n@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out_written: ptr) -> i32\n@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_std_tui_flush(h: u64) -> i32\n@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32\n@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out_event: ptr) -> i32\n@extern sa_std_tui_set_cursor(h: u64, x: u64, y: u64, visible: u64) -> i32\n@const PASTE = hex:\\x1b\\x5b\\x32\\x30\\x30\\x7e\\x1b\\x5b\\x32\\x30\\x31\\x7e\n@const RSZ = hex:\\x1b\\x5b\\x38\\x3b\\x32\\x34\\x3b\\x38\\x30\\x74\n@const RSZB = hex:\\x1b\\x5b\\x38\\x3b\\x39\\x39\\x39\\x3b\\x39\\x39\\x39\\x74\n@const RSZ0 = hex:\\x1b\\x5b\\x38\\x3b\\x30\\x3b\\x30\\x74\n@const HI = utf8:\"Hi\"\n@const EV = hex:\\x61\\x1b\\x5b\\x41\\x1b\\x5b\\x3c\\x30\\x3b\\x31\\x30\\x3b\\x35\\x4d\\x1b\\x4f\\x50\\x1b\\x78\\xc3\\xa9\\x01\n@chk(v: i64, want: i64) -> i64:\nL_E:\n    ok = eq v, want\n    !v\n    !want\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    return 1\nL_N:\n    !ok\n    return 0\n@chkb(&p: ptr, idx: i64, want: i64) -> i64:\nL_E:\n    q = ptr_add p, idx\n    v = load q+0 as u8\n    !q\n    !idx\n    !p\n    c = call @chk(v, want)\n    !v\n    !want\n    return c\n@main() -> i32:\nL_E:\n    cnt = 0 as i64\n    slot = alloc 8\n    slot2 = alloc 8\n    buf = alloc 4096\n    olen = alloc 8\n    ev = alloc 32\n    np = 0 as ptr\n    defc = 4294967295 as u64\n\n    r = call @sa_std_tui_supported(&np)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !r\n    store slot+0, 0 as i64\n    r = call @sa_std_tui_supported(&slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load slot+0 as i64\n    c = call @chk(iv, 191)\n    cnt = add cnt, c\n    !c\n    !iv\n    store slot+0, 777 as i64\n    r = call @sa_std_tui_create(0, 2, &slot)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load slot+0 as i64\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_create(513, 2, &slot)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_create(4, 2, &slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    h = load slot+0 as i64\n    pos = sgt h, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n    r = call @sa_std_tui_size(h, &slot, &slot2)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load slot+0 as i64\n    c = call @chk(iv, 4)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load slot2+0 as i64\n    c = call @chk(iv, 2)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_write_text(h, 0, 0, &HI, 2, 16711680, defc, 1, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    c = call @chk(iv, 2)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_render(h, &buf, 1, &olen)\n    c = call @chk(r, 9)\n    cnt = add cnt, c\n    !c\n    !r\n    need = load olen+0 as i64\n    pos = eq need, 47\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n    r = call @sa_std_tui_render(h, &buf, 4096, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    c = call @chk(iv, need)\n    cnt = add cnt, c\n    !c\n    !iv\n    !need\n    c = call @chkb(&buf, 0, 27)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&buf, 1, 91)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&buf, 2, 49)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&buf, 3, 59)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&buf, 4, 49)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&buf, 5, 72)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_tui_render(h, &buf, 4096, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_set_cell(h, 0, 0, 65, 16711680, defc, 1)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_render(h, &buf, 4096, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    c = call @chk(iv, 30)\n    cnt = add cnt, c\n    !c\n    !iv\n    c = call @chkb(&buf, 25, 65)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&buf, 26, 27)\n    cnt = add cnt, c\n    !c\n    r = call @sa_std_tui_set_cell(h, 4, 0, 65, 0, defc, 0)\n    c = call @chk(r, 3)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_set_cell(999999, 0, 0, 65, 0, defc, 0)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_set_cell(h, 0, 0, 55296, 0, defc, 0)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_feed(h, &EV, 22)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 97)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 1001)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 2)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+8 as u32\n    c = call @chk(iv, 9)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+12 as u32\n    c = call @chk(iv, 4)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+20 as u32\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 1011)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 120)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+16 as u32\n    c = call @chk(iv, 2)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 233)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+4 as u32\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+16 as u32\n    c = call @chk(iv, 4)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_resize(h, 2, 1)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_size(h, &slot, &slot2)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load slot+0 as i64\n    c = call @chk(iv, 2)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load slot2+0 as i64\n    c = call @chk(iv, 1)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_clear(h)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_invalidate(h)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_render(h, &buf, 4096, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    pos = sgt iv, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n    !iv\n    r = call @sa_std_tui_render(h, &buf, 4096, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_set_cursor(h, 1, 0, 1)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_render(h, &buf, 4096, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    iv = load olen+0 as i64\n    c = call @chk(iv, 12)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_set_cursor(h, 2, 0, 1)\n    c = call @chk(r, 3)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_feed(h, &PASTE, 12)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 5)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 6)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_feed(h, &RSZ, 10)\n    !r\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 3)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+8 as u32\n    c = call @chk(iv, 80)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+12 as u32\n    c = call @chk(iv, 24)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_feed(h, &RSZB, 12)\n    !r\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    !r\n    iv = load ev+8 as u32\n    c = call @chk(iv, 512)\n    cnt = add cnt, c\n    !c\n    !iv\n    iv = load ev+12 as u32\n    c = call @chk(iv, 256)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_feed(h, &RSZ0, 8)\n    !r\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    !r\n    iv = load ev+0 as u32\n    c = call @chk(iv, 0)\n    cnt = add cnt, c\n    !c\n    !iv\n    r = call @sa_std_tui_destroy(h)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_destroy(h)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !r\n    r = call @sa_std_tui_poll_event(h, 0, &ev)\n    c = call @chk(r, 2)\n    cnt = add cnt, c\n    !c\n    !r\n    !h\n    !defc\n    !np\n    !slot\n    !slot2\n    !buf\n    !olen\n    !ev\n    ok = eq cnt, 88\n    !cnt\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 
 let gate_src =
   prog "@extern sa_net_udp_join_multicast_v4(handle: u64) -> i32\n@main() -> i32:\nL_E:\n    r = call @sa_net_udp_join_multicast_v4(0)\n    !r\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n"
@@ -44822,6 +44944,466 @@ L_N:\n\
     !ok\n\
     call @sa_print_bytes(&ERR_MSG, 4)\n\
     return 1\n"
+
+(* SIGPIPE (komodo relay 62469 item 1): startup ignores SIGPIPE so
+   writing to a pipe with no readers returns EPIPE instead of
+   killing the program; spawn children reset SIGPIPE to SIG_DFL
+   before exec (ignored dispositions survive exec, external
+   programs must keep the normal disposition). *)
+(* Object/runtime separate compilation (komodo relay 63146,
+   docs/OBJECT_MODE.md): unit objects carry only their own
+   functions (bare-name alias + sa_f_ definition) and read-only
+   constants; externs and heap helpers stay undefined; one runtime
+   object provides _start, builtin globals and state.  The worker
+   entry lives in unit A while sa_task_spawn lives in the runtime,
+   which also covers the dropped text-bounds check. *)
+let test_object_mode () =
+  let contains hay needle =
+    let hn = String.length hay and nn = String.length needle in
+    let rec go i =
+      i + nn <= hn && (String.sub hay i nn = needle || go (i + 1))
+    in
+    nn = 0 || go 0
+  in
+  let unit_a =
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
+    ^ "@extern helper(x: i64) -> i64\n"
+    ^ "@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32\n"
+    ^ "@const OK_MSG = utf8:\"ok\\n\"\n"
+    ^ "@const ERR_MSG = utf8:\"err\\n\"\n"
+    ^ "@const W_VT = vtable { call = @worker }\n"
+    ^ "@worker(arg: ptr) -> void:\nL_E:\n"
+    ^ "    v = load arg+0 as i64\n    v2 = add v, 42\n"
+    ^ "    store arg+0, v2 as i64\n    !v\n    !v2\n    !arg\n    return\n"
+    ^ "@ffi_wrapper main() -> i32:\nL_E:\n"
+    ^ "    r = call @helper(40)\n    ok = eq r, 42\n    !r\n"
+    ^ "    cell = alloc 8\n    store cell+0, 0 as i64\n"
+    ^ "    vt = &W_VT\n    fncell = load vt+0 as ptr\n    !vt\n"
+    ^ "    raw = *fncell\n    !fncell\n    entry = assume_safe raw\n    !raw\n"
+    ^ "    slot = alloc 8\n"
+    ^ "    st = call @sa_task_spawn(*entry, cell, &slot)\n"
+    ^ "    !entry\n    !slot\n"
+    ^ "    v = load cell+0 as i64\n    !cell\n"
+    ^ "    ok2 = eq v, 42\n    !v\n    ok3 = eq st, 0\n    !st\n"
+    ^ "    both = and ok, ok2\n    !ok\n    !ok2\n"
+    ^ "    all = and both, ok3\n    !both\n    !ok3\n"
+    ^ "    br all -> L_Y, L_N\nL_Y:\n    !all\n"
+    ^ "    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !all\n"
+    ^ "    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  let unit_b =
+    "@helper(x: i64) -> i64:\nL_E:\n    r = add x, 2\n    !x\n    return r\n"
+  in
+  let runtime_src =
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
+    ^ "@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32\n"
+    ^ "@extern sys_exit(code: i32) -> void\n"
+  in
+  (try
+     let dir =
+       let b = Filename.temp_file "objmode" "" in
+       (try Sys.remove b with _ -> ());
+       Unix.mkdir b 0o755;
+       b
+     in
+     let emit name mode src =
+       let m = Compile.load_source ~filename:"<test>" src in
+       ignore (Compile.verify m);
+       let asm = Emit_asm.emit_asm ~mode m in
+       let spath = Filename.concat dir (name ^ ".s") in
+       let oc = open_out spath in
+       output_string oc asm;
+       close_out oc;
+       (asm, spath)
+     in
+     let (a_asm, a_s) = emit "a" Emit_asm.Object unit_a in
+     let (_b_asm, b_s) = emit "b" Emit_asm.Object unit_b in
+     let (rt_asm, rt_s) = emit "rt" Emit_asm.Runtime runtime_src in
+     report "object mode unit has no prelude"
+       (not (contains a_asm "_start:")
+        && not (contains a_asm "sa_heap:")
+        && not (contains a_asm "exits 99")
+        && contains a_asm "call helper"
+        && contains a_asm "call sa_heap_alloc")
+       "object unit carries runtime material";
+     report "runtime mode exports builtin globals"
+       (contains rt_asm ".globl sa_task_spawn"
+        && contains rt_asm ".globl sa_heap_alloc"
+        && contains rt_asm ".globl sys_exit"
+        && contains rt_asm "_start:")
+       "runtime missing globals";
+     let prog = Filename.concat dir "prog" in
+     let code =
+       Sys.command
+         (Printf.sprintf
+            "as -o %s/a.o %s && as -o %s/b.o %s && as -o %s/rt.o %s \
+             && ld -o %s %s/a.o %s/b.o %s/rt.o"
+            dir a_s dir b_s dir rt_s prog dir dir dir)
+     in
+     if code <> 0 then failwith "as/ld failed for object mode units";
+     let out = Filename.concat dir "out" in
+     let code =
+       Sys.command (Printf.sprintf "%s > %s" prog out)
+     in
+     let ic = open_in out in
+     let got = really_input_string ic (in_channel_length ic) in
+     close_in ic;
+     report "object mode cross-unit link and run"
+       (code = 0 && got = "ok\n")
+       (Printf.sprintf "code %d out %S" code got);
+     let code =
+       Sys.command
+         (Printf.sprintf "ld -o %s/prog2 %s/a.o %s/rt.o 2>/dev/null"
+            dir dir dir)
+     in
+     report "object mode missing unit fails at link" (code <> 0)
+       "link without helper unit unexpectedly succeeded"
+     ;
+     (* dynamic runtime object links the same static units *)
+     let m = Compile.load_source ~filename:"<test>" runtime_src in
+     ignore (Compile.verify m);
+     let rt_dyn_s = Filename.concat dir "rt_dyn.s" in
+     let oc = open_out rt_dyn_s in
+     output_string oc
+       (Emit_asm.emit_asm ~link:Emit_asm.Dynamic ~mode:Emit_asm.Runtime m);
+     close_out oc;
+     let prog_dyn = Filename.concat dir "prog_dyn" in
+     let code =
+       Sys.command
+         (Printf.sprintf
+            "as -o %s/rt_dyn.o %s && ld -pie \
+             --dynamic-linker /lib64/ld-linux-x86-64.so.2 \
+             -o %s %s/a.o %s/b.o %s/rt_dyn.o -lc 2>/dev/null"
+            dir rt_dyn_s prog_dyn dir dir dir)
+     in
+     let out_dyn = Filename.concat dir "out_dyn" in
+     let run_code =
+       if code = 0 then
+         Sys.command (Printf.sprintf "%s > %s" prog_dyn out_dyn)
+       else -1
+     in
+     let got_dyn =
+       if run_code = 0 then begin
+         let ic = open_in out_dyn in
+         let g = really_input_string ic (in_channel_length ic) in
+         close_in ic;
+         g
+       end else ""
+     in
+     report "object mode dynamic runtime link and run"
+       (code = 0 && run_code = 0 && got_dyn = "ok\n")
+       (Printf.sprintf "ld %d run %d out %S" code run_code got_dyn);
+     let dup_src =
+       "@foo(x: i64) -> i64:\nL_E:\n    return x\n"
+       ^ "@sa_f_foo(x: i64) -> i64:\nL_E:\n    return x\n"
+     in
+     let dup_rejected =
+       try
+         let m = Compile.load_source ~filename:"<test>" dup_src in
+         ignore (Compile.verify m);
+         ignore (Emit_asm.emit_asm ~mode:Emit_asm.Object m);
+         false
+       with Emit_asm.Emit_error _ -> true
+     in
+     report "object mode alias collision rejected" dup_rejected
+       "foo + sa_f_foo emitted without error";
+     let dyn_rejected =
+       try
+         let m = Compile.load_source ~filename:"<test>" unit_b in
+         ignore (Compile.verify m);
+         ignore
+           (Emit_asm.emit_asm ~link:Emit_asm.Dynamic
+              ~mode:Emit_asm.Object m);
+         false
+       with Emit_asm.Emit_error _ -> true
+     in
+     report "object mode dynamic rejected" dyn_rejected
+       "--object --link=dynamic emitted without error";
+     let test_src =
+       "@test \"t\"() -> i32:\nL_E:\n    return 0\n"
+       ^ "@helper(x: i64) -> i64:\nL_E:\n    return x\n"
+     in
+     let m = Compile.load_source ~filename:"<test>" test_src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm ~mode:Emit_asm.Object m in
+     report "object mode suppresses test functions"
+       (not (contains asm "_sa_test_") && contains asm "sa_f_helper:")
+       "test function leaked into object"
+   with e ->
+     report "object mode cross-unit link and run" false
+       (Printexc.to_string e))
+
+(* Direct .o U1: Obj_parse ADT + shape classification over the
+   object-mode subset.  Every directive/operand form the object
+   emitter produces parses; anything outside is a whole-unit
+   fallback, never a crash or partial success. *)
+let test_obj_parse () =
+  let sample =
+    "# generated by ocaml-sci (sa build-asm) -- do not edit\n"
+    ^ "    .intel_syntax noprefix\n    .text\n"
+    ^ "    .globl sa_f_fib\n    .type sa_f_fib, @function\n"
+    ^ "sa_f_fib:\n    push rbp\n    mov rbp, rsp\n    sub rsp, 64\n"
+    ^ "    mov [rbp-8], rdi\n.Lfib_L_ENTRY:\n"
+    ^ "    mov rax, [rbp + 16]\n    cmp rax, 2\n    jge .Lfib_L_REC\n"
+    ^ "    lea rdi, [rip + sa_const_OK_MSG]\n"
+    ^ "    mov rcx, [rax + rax*8]\n"
+    ^ "    mov edx, dword ptr [rbx + 4]\n"
+    ^ "    mov byte ptr [rax], 1\n"
+    ^ "    sete al\n    movzx rax, al\n"
+    ^ "    lock cmpxchg [rcx], rdx\n"
+    ^ "    rep movsb\n"
+    ^ "    mov rax, -9223372036854775808\n"
+    ^ "    call sa_f_fib\n    call rax\n    leave\n    ret\n"
+    ^ "    .globl fib\n    .type fib, @function\n    .set fib, sa_f_fib\n"
+    ^ "    .section .rodata\n    .p2align 3\n"
+    ^ "sa_const_OK_MSG:\n    .ascii \"ok\\012\"\n    .byte 0\n"
+    ^ "sa_const_BIG:\n    .ascii \"x\"\n    .fill 10, 1, 65\n"
+    ^ "    .section .data.rel.ro\nsa_const_VT:\n    .quad sa_f_fib\n"
+    ^ "    .quad -1\n"
+    ^ "    .section .note.GNU-stack,\"\",@progbits\n"
+  in
+  (match Obj_parse.shape_stats sample with
+   | Ok st ->
+       let has k = Hashtbl.mem st.Obj_parse.st_shapes k in
+       report "obj parse sample shapes"
+         (st.Obj_parse.st_insts = 20
+          && has "mov:m[rbp+disp],r64"
+          && has "mov:r64,m[rbp+disp]"
+          && has "lea:r64,m[rip+label]"
+          && has "mov:r64,m[reg+reg*scale]"
+          && has "mov:r32,m32[reg+disp]"
+          && has "mov:m8[reg+disp],imm"
+          && has "lock cmpxchg:m[reg+disp],r64"
+          && has "rep movsb:"
+          && has "call:label" && has "call:r64")
+         "shape histogram mismatch"
+   | Error fb ->
+       report "obj parse sample shapes" false
+         (Printf.sprintf "fallback line %d: %s" fb.Obj_parse.fb_line
+            fb.Obj_parse.fb_why));
+  (* disp / imm values preserved exactly for the encoder *)
+  (match Obj_parse.parse sample with
+   | Ok items ->
+       let imm_ok =
+         List.exists
+           (function
+             | Obj_parse.Inst { mnem = "mov";
+                                ops = [ Obj_parse.Reg _;
+                                        Obj_parse.Imm v ]; _ } ->
+                 v = Int64.min_int
+             | _ -> false)
+           items
+       in
+       let ascii_ok =
+         List.exists
+           (function
+             | Obj_parse.Directive (Obj_parse.D_ascii s) -> s = "ok\n"
+             | _ -> false)
+           items
+       in
+       report "obj parse preserves imm and ascii" (imm_ok && ascii_ok)
+         "min_int imm or octal ascii lost"
+   | Error fb ->
+       report "obj parse preserves imm and ascii" false fb.Obj_parse.fb_why);
+  (* mutation: unknown mnemonic / directive / operand all fall back *)
+  let falls_back s =
+    match Obj_parse.shape_stats s with Error _ -> true | Ok _ -> false
+  in
+  report "obj parse fallback on unknown forms"
+    (falls_back "    vaddpd ymm0, ymm1, ymm2\n"
+     && falls_back "    .cfi_startproc\n"
+     && falls_back "    mov rax, [gs:0]\n"
+     && falls_back "    mov rax, %rdi\n")
+    "out-of-subset line parsed as ok";
+  (* real object emission parses end to end *)
+  let src =
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
+    ^ "@const OK_MSG = utf8:\"ok\\n\"\n"
+    ^ "@const W_VT = vtable { call = @helper }\n"
+    ^ "@helper(x: i64) -> i64:\nL_E:\n    r = add x, 2\n    !x\n"
+    ^ "    return r\n"
+    ^ "@ffi_wrapper main() -> i32:\nL_E:\n"
+    ^ "    cell = alloc 16\n    store cell+0, 1.5 as f64\n"
+    ^ "    v = load cell+0 as f64\n    w = fadd v, 2.5\n    !v\n"
+    ^ "    i = fptosi w\n    !w\n    !cell\n"
+    ^ "    call @sa_print_bytes(&OK_MSG, 3)\n    return i\n"
+  in
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm ~mode:Emit_asm.Object m in
+     (match Obj_parse.shape_stats asm with
+      | Ok st ->
+          report "obj parse real object emission"
+            (st.Obj_parse.st_insts > 20) "too few insts parsed"
+      | Error fb ->
+          report "obj parse real object emission" false
+            (Printf.sprintf "fallback line %d %s: %s" fb.Obj_parse.fb_line
+               fb.Obj_parse.fb_why fb.Obj_parse.fb_text))
+   with e ->
+     report "obj parse real object emission" false (Printexc.to_string e))
+
+let test_sigpipe_asm () =
+  let build_bin name src =
+    let m = Compile.load_source ~filename:"<test>" src in
+    ignore (Compile.verify m);
+    let dir =
+      let b = Filename.temp_file "sigpipe" "" in
+      (try Sys.remove b with _ -> ());
+      Unix.mkdir b 0o755;
+      b
+    in
+    let spath = Filename.concat dir (name ^ ".s") in
+    let opath = Filename.concat dir (name ^ ".o") in
+    let bpath = Filename.concat dir name in
+    let oc = open_out spath in
+    output_string oc (Emit_asm.emit_asm m);
+    close_out oc;
+    let code =
+      Sys.command
+        (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+    in
+    if code <> 0 then failwith ("as/ld failed for " ^ name);
+    bpath
+  in
+  (try
+     let bin =
+       build_bin "hello"
+         (prelude
+          ^ "@main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
+     in
+     let (rd, wr) = Unix.pipe () in
+     Unix.close rd;
+     (match Unix.fork () with
+      | 0 ->
+          (* the OCaml test host ignores SIGPIPE and ignored
+             dispositions survive exec; reset to default so only
+             the SA runtime startup can save the child *)
+          Sys.set_signal Sys.sigpipe Sys.Signal_default;
+          Unix.dup2 wr Unix.stdout;
+          Unix.close wr;
+          (try Unix.execv bin [| bin |] with _ -> ());
+          exit 127
+      | pid ->
+          Unix.close wr;
+          let (_, status) = Unix.waitpid [] pid in
+          report "sigpipe default at startup asm"
+            (status = Unix.WSIGNALED Sys.sigpipe)
+            (match status with
+             | Unix.WEXITED c -> Printf.sprintf "exited %d" c
+             | Unix.WSIGNALED sg -> Printf.sprintf "signaled %d" sg
+             | Unix.WSTOPPED sg -> Printf.sprintf "stopped %d" sg))
+   with e ->
+     report "sigpipe default at startup asm" false (Printexc.to_string e));
+  (try
+     let bin =
+       build_bin "hello2"
+         (prelude
+          ^ "@main() -> i32:\nL_E:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n")
+     in
+     let (rd, wr) = Unix.pipe () in
+     Unix.close rd;
+     (match Unix.fork () with
+      | 0 ->
+          (* inherited ignore (host OCaml ignores SIGPIPE) must
+             survive: runtime no longer touches disposition *)
+          Unix.dup2 wr Unix.stdout;
+          Unix.close wr;
+          (try Unix.execv bin [| bin |] with _ -> ());
+          exit 127
+      | pid ->
+          Unix.close wr;
+          let (_, status) = Unix.waitpid [] pid in
+          report "sigpipe inherited ignore asm"
+            (status = Unix.WEXITED 0)
+            (match status with
+             | Unix.WEXITED c -> Printf.sprintf "exited %d" c
+             | Unix.WSIGNALED sg -> Printf.sprintf "signaled %d" sg
+             | Unix.WSTOPPED sg -> Printf.sprintf "stopped %d" sg))
+   with e ->
+     report "sigpipe inherited ignore asm" false (Printexc.to_string e));
+  (try
+     (* exit_group: main returns 3 while a worker spins forever;
+        syscall 60 would leave the worker and hang to timeout *)
+     let src =
+       "@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n"
+       ^ "@extern sa_thr_yield() -> i32\n"
+       ^ "@const WORKER_VT = vtable { call = @worker }\n"
+       ^ "@worker(&blk: ptr) -> u64:\nL_E:\n    !blk\nL_SPIN:\n    y = call @sa_thr_yield()\n    !y\n    jmp L_SPIN\n"
+       ^ "@ffi_wrapper spawn_thr(&blk: ptr, &slot: ptr) -> i32:\nL_E:\n"
+       ^ "    vt = &WORKER_VT\n    fn = load vt+0 as ptr\n    safe = assume_safe fn\n"
+       ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
+       ^ "    !safe\n    !fn\n    !vt\n    !blk\n    !slot\n    return c\n"
+       ^ "@main() -> i32:\nL_E:\n    blk = alloc 8\n    slot = alloc 8\n"
+       ^ "    c = call @spawn_thr(&blk, &slot)\n    !c\n    !blk\n    !slot\n    return 3\n"
+     in
+     let bin = build_bin "exitgroup" src in
+     let code = Sys.command (Printf.sprintf "timeout 10 %s" bin) in
+     report "exit_group main return asm" (code = 3)
+       (Printf.sprintf "code=%d" code)
+   with e ->
+     report "exit_group main return asm" false (Printexc.to_string e));
+  (try
+     let src =
+       prog
+         "@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32\n\
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32\n\
+@const SHB = utf8:\"/bin/sh\"\n\
+@const DASHC = utf8:\"-c\"\n\
+@const SCRIPT = utf8:\"kill -PIPE $$\"\n\
+@ffi_wrapper main() -> i32:\n\
+L_E:\n\
+    slot = alloc 16\n\
+    slot2 = alloc 16\n\
+    argv = alloc 48\n\
+    store argv+0, &SHB as ptr\n\
+    store argv+8, 7 as u64\n\
+    store argv+16, &DASHC as ptr\n\
+    store argv+24, 2 as u64\n\
+    store argv+32, &SCRIPT as ptr\n\
+    store argv+40, 13 as u64\n\
+    v = call @sa_std_process_spawn(&argv, 3, &slot)\n\
+    ok1 = eq v, 0\n\
+    !v\n\
+    h = load slot+0 as u64\n\
+    v2 = call @sa_std_process_wait(h, &slot2)\n\
+    ok2 = eq v2, 0\n\
+    !v2\n\
+    !h\n\
+    code = load slot2+0 as i32\n\
+    ok3 = eq code, 141\n\
+    !code\n\
+    !argv\n\
+    !slot2\n\
+    !slot\n\
+    a1 = and ok1, ok2\n\
+    all = and a1, ok3\n\
+    !a1\n\
+    br all -> L_Y, L_N\n\
+L_Y:\n\
+    !all\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+L_N:\n\
+    !all\n\
+    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    return 1\n"
+     in
+     let bin = build_bin "spawnpipe" src in
+     let outpath = bin ^ ".out" in
+     let code = Sys.command (Printf.sprintf "%s > %s" bin outpath) in
+     let out =
+       try
+         let ic = open_in outpath in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "sigpipe reset in spawn child asm"
+       (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     report "sigpipe reset in spawn child asm" false (Printexc.to_string e))
 
 (* ------------------------------------------------------------------ *)
 (* 6. ASM end-to-end (when as/ld are available)                       *)
@@ -45279,6 +45861,21 @@ let test_asm_e2e () =
              !st\n\
              !c\n\
              !arr\n\
+             st = call @sa_json_object_get_bool(root, &K_N, 0, &slot)\n\
+             c = call @chk(st, 3)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
+             st = call @sa_json_object_get_i64(root, &K_N, 0, &slot)\n\
+             c = call @chk(st, 3)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
+             st = call @sa_json_object_get_f64(root, &K_N, 0, &slot)\n\
+             c = call @chk(st, 3)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
              st = call @sa_json_free(root)\n\
              c = call @chk(st, 0)\n\
              cnt = add cnt, c\n\
@@ -45286,7 +45883,7 @@ let test_asm_e2e () =
              !c\n\
              !root\n\
              !slot\n\
-             ok = eq cnt, 22\n\
+             ok = eq cnt, 25\n\
              !cnt\n\
              br ok -> L_Y, L_N\n\
          L_Y:\n\
@@ -45818,6 +46415,175 @@ let test_asm_e2e () =
              return 1\n\
          ",
          0, "{\n  \"name\": \"bear\",\n  \"n\": 42,\n  \"f\": 1.5,\n  \"arr\": [\n    1,\n    \"x\",\n    true,\n    null\n  ],\n  \"node\": {\n    \"a\": -7\n  }\n}");
+        ("chanselect",
+         prelude ^
+         "@extern sa_chan_make(capacity: u32, &out_handle: ptr) -> i32\n\
+         @extern sa_chan_send(handle: u64, *value: ptr) -> i32\n\
+         @extern sa_chan_select(*cases: ptr, *ops: ptr, *slots: ptr, count: u64, has_default: u32, timeout_ns: i64, &out_index: ptr, &out_closed: ptr) -> i32\n\
+         @extern sa_task_yield() -> i32\n\
+         @extern sa_time_instant_ns() -> u64\n\
+         @chk(v: i64, want: i64) -> i64:\n\
+         L_E:\n\
+             ok = eq v, want\n\
+             !v\n\
+             !want\n\
+             br ok -> L_Y, L_N\n\
+         L_Y:\n\
+             !ok\n\
+             return 1\n\
+         L_N:\n\
+             !ok\n\
+             return 0\n\
+         @ffi_wrapper main() -> i32:\n\
+         L_E:\n\
+             cnt = 0 as i64\n\
+             slot = alloc 8\n\
+             cases = alloc 8\n\
+             ops = alloc 8\n\
+             slots = alloc 16\n\
+             idx = alloc 8\n\
+             closed = alloc 8\n\
+             val = alloc 16\n\
+             st = call @sa_chan_make(4, &slot)\n\
+             c = call @chk(st, 0)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
+             ch = load slot+0 as u64\n\
+             store cases+0, ch as u64\n\
+             store ops+0, 0 as u32\n\
+             store closed+0, 99 as u64\n\
+             st = call @sa_chan_select(*cases, *ops, *slots, 1, 1, 16000000, &idx, &closed)\n\
+             c = call @chk(st, 0)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
+             v = load idx+0 as i64\n\
+             c = call @chk(v, -1)\n\
+             cnt = add cnt, c\n\
+             !v\n\
+             !c\n\
+             v = load closed+0 as i64\n\
+             c = call @chk(v, 0)\n\
+             cnt = add cnt, c\n\
+             !v\n\
+             !c\n\
+             st = call @sa_chan_select(*cases, *ops, *slots, 1, 0, 0, &idx, &closed)\n\
+             c = call @chk(st, 0)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
+             v = load idx+0 as i64\n\
+             c = call @chk(v, -2)\n\
+             cnt = add cnt, c\n\
+             !v\n\
+             !c\n\
+             t0 = call @sa_time_instant_ns()\n\
+             st = call @sa_chan_select(*cases, *ops, *slots, 1, 0, 50000000, &idx, &closed)\n\
+             t1 = call @sa_time_instant_ns()\n\
+             el = sub t1, t0\n\
+             !t0\n\
+             !t1\n\
+             c = call @chk(st, 0)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
+             v = load idx+0 as i64\n\
+             c = call @chk(v, -2)\n\
+             cnt = add cnt, c\n\
+             !v\n\
+             !c\n\
+             ge1 = uge el, 40000000\n\
+             c = call @chk(ge1, 1)\n\
+             cnt = add cnt, c\n\
+             !ge1\n\
+             !c\n\
+             lt1 = lt el, 2000000000\n\
+             c = call @chk(lt1, 1)\n\
+             cnt = add cnt, c\n\
+             !lt1\n\
+             !c\n\
+             !el\n\
+             t0 = call @sa_time_instant_ns()\n\
+             st = call @sa_chan_select(*cases, *ops, *slots, 1, 0, -1, &idx, &closed)\n\
+             t1 = call @sa_time_instant_ns()\n\
+             el = sub t1, t0\n\
+             !t0\n\
+             !t1\n\
+             c = call @chk(st, 1073741824)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
+             ge1 = uge el, 500000\n\
+             c = call @chk(ge1, 1)\n\
+             cnt = add cnt, c\n\
+             !ge1\n\
+             !c\n\
+             !el\n\
+             store val+0, 42 as i64\n\
+             store val+8, 7 as i64\n\
+             st = call @sa_chan_send(ch, *val)\n\
+             c = call @chk(st, 0)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
+             st = call @sa_chan_select(*cases, *ops, *slots, 1, 0, 0, &idx, &closed)\n\
+             c = call @chk(st, 0)\n\
+             cnt = add cnt, c\n\
+             !st\n\
+             !c\n\
+             v = load idx+0 as i64\n\
+             c = call @chk(v, 0)\n\
+             cnt = add cnt, c\n\
+             !v\n\
+             !c\n\
+             v = load slots+0 as i64\n\
+             c = call @chk(v, 42)\n\
+             cnt = add cnt, c\n\
+             !v\n\
+             !c\n\
+             t0 = call @sa_time_instant_ns()\n\
+             i = 0 as i64\n\
+         L_YL:\n\
+             st = call @sa_task_yield()\n\
+             !st\n\
+             i = add i, 1\n\
+             more = lt i, 200\n\
+             br more -> L_YL, L_YD\n\
+         L_YD:\n\
+             !more\n\
+             !i\n\
+             t1 = call @sa_time_instant_ns()\n\
+             el = sub t1, t0\n\
+             !t0\n\
+             !t1\n\
+             ge1 = uge el, 10000000\n\
+             c = call @chk(ge1, 1)\n\
+             cnt = add cnt, c\n\
+             !ge1\n\
+             !c\n\
+             !el\n\
+             !ch\n\
+             !slot\n\
+             !cases\n\
+             !ops\n\
+             !slots\n\
+             !idx\n\
+             !closed\n\
+             !val\n\
+             ok = eq cnt, 17\n\
+             !cnt\n\
+             br ok -> L_OK, L_BAD\n\
+         L_OK:\n\
+             !ok\n\
+             call @sa_print_bytes(&OK_MSG, 3)\n\
+             return 0\n\
+         L_BAD:\n\
+             !ok\n\
+             call @sa_print_bytes(&ERR_MSG, 4)\n\
+             return 1\n\
+         ",
+         0, "ok\n");
         ("syncchan",
          prelude ^
          "@extern sa_chan_make(capacity: u32, &out_handle: ptr) -> i32\n\
@@ -125735,6 +126501,222 @@ let test_compress_recycling () =
        (Printf.sprintf "code=%d out=[%s]" build out)
    with e -> report "compress recycling asm" false (Printexc.to_string e))
 
+(* multipart bump migration: builder descriptors (.Lmp_alloc_desc)
+   and the parsed body copy (.Lmp_alloc_raw) allocate via the core
+   allocator.  Append-grow frees the superseded descriptor,
+   builder_free frees an unfinished body (but not a finished one:
+   ownership moved to the buffer handle), buffer_free and
+   multipart_free really release, parse failure releases its copy.
+   ASM churn: three 10000-iteration phases over a 30000-byte field /
+   part body; each phase's live block is a 32KiB class, so any one
+   of append-grow, buffer_free, unfinished builder_free or
+   multipart_free failing to recycle exceeds the 256MiB arena.
+   Double buffer_free / buffer_free(0) checks are ASM-only (interp
+   returns 2 for a repeated buffer free; ASM keeps its historical
+   0/2 split with heap_free validation).  The repeated
+   multipart_free -> 2 check holds on both routes. *)
+let test_multipart_recycling () =
+  let big = String.make 30000 'A' in
+  let phead = "--Bb\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\n" in
+  let pfoot = "\r\n--Bb--\r\n" in
+  let plen = String.length phead + 30000 + String.length pfoot in
+  let pbody_src =
+    "--Bb\\r\\nContent-Disposition: form-data; name=\\\"f\\\"\\r\\n\\r\\n"
+    ^ big ^ "\\r\\n--Bb--\\r\\n"
+  in
+  let src n extra =
+    prelude
+    ^ "@const BIG = utf8:\"" ^ big ^ "\"\n"
+    ^ "@const PBODY = utf8:\"" ^ pbody_src ^ "\"\n"
+    ^ "@const FNAME = utf8:\"f\"\n\
+       @const CT = utf8:\"multipart/form-data; boundary=Bb\"\n\
+       @extern sa_std_multipart_builder_new(&out: ptr) -> i32\n\
+       @extern sa_std_multipart_builder_free(h: u64) -> i32\n\
+       @extern sa_std_multipart_builder_add_field(h: u64, &name: ptr, nlen: u64, &val: ptr, vlen: u64) -> i32\n\
+       @extern sa_std_multipart_builder_finish(h: u64, &out: ptr) -> i32\n\
+       @extern sa_std_multipart_buffer_data(h: u64) -> &ptr\n\
+       @extern sa_std_multipart_buffer_len(h: u64) -> u64\n\
+       @extern sa_std_multipart_buffer_free(h: u64) -> i32\n\
+       @extern sa_std_multipart_parse(&body: ptr, body_len: u64, &ct: ptr, ct_len: u64, &out: ptr) -> i32\n\
+       @extern sa_std_multipart_free(h: u64) -> i32\n\
+       @extern sa_std_multipart_count(h: u64) -> u64\n\
+       @extern sa_std_multipart_part_body(h: u64, idx: u64, &out_ptr: ptr, &out_len: ptr) -> i32\n\
+       @firstb(&p: ptr) -> i64:\n\
+       L_E:\n\
+       \032\032\032\032b = load p+0 as u8\n\
+       \032\032\032\032return b\n\
+       @ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n\
+       \032\032\032\032slot = stack_alloc 8\n\
+       \032\032\032\032store slot+0, 0 as u64\n\
+       \032\032\032\032bslot = alloc 8\n\
+       \032\032\032\032bufslot = alloc 8\n\
+       \032\032\032\032pslot = alloc 8\n\
+       \032\032\032\032olen = alloc 8\n\
+       \032\032\032\032bptr = alloc 8\n\
+       \032\032\032\032jmp L_HA\n\
+       L_HA:\n\
+       \032\032\032\032i = load slot+0 as u64\n"
+    ^ Printf.sprintf "       done = uge i, %d\n" n
+    ^ "       br done -> L_RB, L_BA\n\
+       L_BA:\n\
+       \032\032\032\032st1 = call @sa_std_multipart_builder_new(&bslot)\n\
+       \032\032\032\032b = load bslot+0 as u64\n\
+       \032\032\032\032st2 = call @sa_std_multipart_builder_add_field(b, &FNAME, 1, &BIG, 30000)\n\
+       \032\032\032\032st3 = call @sa_std_multipart_builder_finish(b, &bufslot)\n\
+       \032\032\032\032h = load bufslot+0 as u64\n\
+       \032\032\032\032bl = call @sa_std_multipart_buffer_len(h)\n\
+       \032\032\032\032bd = call @sa_std_multipart_buffer_data(h)\n\
+       \032\032\032\032b1 = call @firstb(&bd)\n\
+       \032\032\032\032!bd\n\
+       \032\032\032\032bf = call @sa_std_multipart_builder_free(b)\n\
+       \032\032\032\032bl2 = call @sa_std_multipart_buffer_len(h)\n\
+       \032\032\032\032f1 = call @sa_std_multipart_buffer_free(h)\n"
+    ^ (if extra then
+         "       f2 = call @sa_std_multipart_buffer_free(h)\n\
+          \032\032\032\032f3 = call @sa_std_multipart_buffer_free(0)\n\
+          \032\032\032\032okx1 = eq f2, 0\n\
+          \032\032\032\032okx2 = eq f3, 2\n\
+          \032\032\032\032okx = and okx1, okx2\n"
+       else "       okx = eq f1, 0\n")
+    ^ "       ok1 = eq st1, 0\n\
+       \032\032\032\032ok2 = eq st2, 0\n\
+       \032\032\032\032ok3 = eq st3, 0\n\
+       \032\032\032\032ok4 = gt bl, 30000\n\
+       \032\032\032\032ok5 = lt bl, 30200\n\
+       \032\032\032\032ok6 = eq b1, 45\n\
+       \032\032\032\032ok7 = eq bf, 0\n\
+       \032\032\032\032ok8 = eq bl2, bl\n\
+       \032\032\032\032ok9 = eq f1, 0\n\
+       \032\032\032\032a1 = and ok1, ok2\n\
+       \032\032\032\032a2 = and ok3, ok4\n\
+       \032\032\032\032a3 = and ok5, ok6\n\
+       \032\032\032\032a4 = and ok7, ok8\n\
+       \032\032\032\032a5 = and ok9, okx\n\
+       \032\032\032\032a6 = and a1, a2\n\
+       \032\032\032\032a7 = and a3, a4\n\
+       \032\032\032\032a8 = and a5, a6\n\
+       \032\032\032\032all = and a7, a8\n\
+       \032\032\032\032br all -> L_OKA, L_ERR\n\
+       L_OKA:\n\
+       \032\032\032\032i2 = add i, 1\n\
+       \032\032\032\032store slot+0, i2 as u64\n\
+       \032\032\032\032jmp L_HA\n\
+       L_RB:\n\
+       \032\032\032\032store slot+0, 0 as u64\n\
+       \032\032\032\032jmp L_HB\n\
+       L_HB:\n\
+       \032\032\032\032j = load slot+0 as u64\n"
+    ^ Printf.sprintf "       doneb = uge j, %d\n" n
+    ^ "       br doneb -> L_RC, L_BB\n\
+       L_BB:\n\
+       \032\032\032\032sb1 = call @sa_std_multipart_builder_new(&bslot)\n\
+       \032\032\032\032bb = load bslot+0 as u64\n\
+       \032\032\032\032sb2 = call @sa_std_multipart_builder_add_field(bb, &FNAME, 1, &BIG, 30000)\n\
+       \032\032\032\032sb3 = call @sa_std_multipart_builder_free(bb)\n\
+       \032\032\032\032ob1 = eq sb1, 0\n\
+       \032\032\032\032ob2 = eq sb2, 0\n\
+       \032\032\032\032ob3 = eq sb3, 0\n\
+       \032\032\032\032ab1 = and ob1, ob2\n\
+       \032\032\032\032allb = and ab1, ob3\n\
+       \032\032\032\032br allb -> L_OKB, L_ERR\n\
+       L_OKB:\n\
+       \032\032\032\032j2 = add j, 1\n\
+       \032\032\032\032store slot+0, j2 as u64\n\
+       \032\032\032\032jmp L_HB\n\
+       L_RC:\n\
+       \032\032\032\032store slot+0, 0 as u64\n\
+       \032\032\032\032jmp L_HC\n\
+       L_HC:\n\
+       \032\032\032\032k = load slot+0 as u64\n"
+    ^ Printf.sprintf "       donec = uge k, %d\n" n
+    ^ "       br donec -> L_M, L_BC\n\
+       L_BC:\n"
+    ^ Printf.sprintf
+        "       sc1 = call @sa_std_multipart_parse(&PBODY, %d, &CT, 32, &pslot)\n"
+        plen
+    ^ "       ph = load pslot+0 as u64\n\
+       \032\032\032\032cnt = call @sa_std_multipart_count(ph)\n\
+       \032\032\032\032sc2 = call @sa_std_multipart_part_body(ph, 0, &bptr, &olen)\n\
+       \032\032\032\032ol = load olen+0 as u64\n\
+       \032\032\032\032sc3 = call @sa_std_multipart_free(ph)\n\
+       \032\032\032\032sc4 = call @sa_std_multipart_free(ph)\n\
+       \032\032\032\032oc1 = eq sc1, 0\n\
+       \032\032\032\032oc2 = eq cnt, 1\n\
+       \032\032\032\032oc3 = eq sc2, 0\n\
+       \032\032\032\032oc4 = eq ol, 30000\n\
+       \032\032\032\032oc5 = eq sc3, 0\n\
+       \032\032\032\032oc6 = eq sc4, 2\n\
+       \032\032\032\032ac1 = and oc1, oc2\n\
+       \032\032\032\032ac2 = and oc3, oc4\n\
+       \032\032\032\032ac3 = and oc5, oc6\n\
+       \032\032\032\032ac4 = and ac1, ac2\n\
+       \032\032\032\032allc = and ac3, ac4\n\
+       \032\032\032\032br allc -> L_OKC, L_ERR\n\
+       L_OKC:\n\
+       \032\032\032\032k2 = add k, 1\n\
+       \032\032\032\032store slot+0, k2 as u64\n\
+       \032\032\032\032jmp L_HC\n\
+       L_M:\n\
+       \032\032\032\032!bslot
+\
+       \032\032\032\032!bufslot
+\
+       \032\032\032\032!pslot
+\
+       \032\032\032\032!olen
+\
+       \032\032\032\032!bptr
+\
+       \032\032\032\032call @sa_print_bytes(&OK_MSG, 3)\n\
+       \032\032\032\032return 0\n\
+       L_ERR:\n\
+       \032\032\032\032!bslot
+\
+       \032\032\032\032!bufslot
+\
+       \032\032\032\032!pslot
+\
+       \032\032\032\032!olen
+\
+       \032\032\032\032!bptr
+\
+       \032\032\032\032call @sa_print_bytes(&ERR_MSG, 4)\n\
+       \032\032\032\032return 1\n"
+  in
+  expect_run "multipart recycling interp" (src 50 false) 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" (src 10000 true) in
+     ignore (Compile.verify m);
+     let dir =
+       let b = Filename.temp_file "mpasm" "" in
+       (try Sys.remove b with _ -> ());
+       Unix.mkdir b 0o755;
+       b
+     in
+     let spath = Filename.concat dir "h.s" in
+     let opath = Filename.concat dir "h.o" in
+     let bpath = Filename.concat dir "h" in
+     let outpath = Filename.concat dir "out" in
+     let oc = open_out spath in
+     output_string oc (Emit_asm.emit_asm m);
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s"
+            opath spath bpath opath bpath outpath)
+     in
+     let out =
+       try
+         let ic = open_in outpath in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "multipart recycling asm" (build = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" build out)
+   with e -> report "multipart recycling asm" false (Printexc.to_string e))
+
 (* Allocator hardening probes (audit 60658): meta state table +
    safe-linking + whole-class zeroing.  ASM-only: the interp block
    model has no freelist to poison and frees whole blocks. *)
@@ -125856,7 +126838,39 @@ let test_heap_meta_hardening () =
        \        c = call @chk(v, 999)\n\
        \        cnt = add cnt, c\n\
        \        call @free(rq)\n\
-       \        ok = eq cnt, 16\n\
+       \        sp = call @malloc(65)\n\
+       \        store sp+0, 111 as u64\n\
+       \        store sp+64, 222 as u64\n\
+       \        sq = call @realloc(sp, 128)\n\
+       \        e = eq sq, sp\n\
+       \        c = call @chk(e, 1)\n\
+       \        cnt = add cnt, c\n\
+       \        v = load sq+64 as u64\n\
+       \        c = call @chk(v, 222)\n\
+       \        cnt = add cnt, c\n\
+       \        v = load sq+100 as u64\n\
+       \        c = call @chk(v, 0)\n\
+       \        cnt = add cnt, c\n\
+       \        store sq+100, 777 as u64\n\
+       \        sr = call @realloc(sq, 65)\n\
+       \        e = eq sr, sq\n\
+       \        c = call @chk(e, 1)\n\
+       \        cnt = add cnt, c\n\
+       \        ss = call @realloc(sr, 128)\n\
+       \        e = eq ss, sr\n\
+       \        c = call @chk(e, 1)\n\
+       \        cnt = add cnt, c\n\
+       \        v = load ss+100 as u64\n\
+       \        c = call @chk(v, 0)\n\
+       \        cnt = add cnt, c\n\
+       \        call @free(ss)\n\
+       \        tp = call @malloc(32)\n\
+       \        tq = call @realloc(tp, 1)\n\
+       \        e = eq tq, tp\n\
+       \        c = call @chk(e, 1)\n\
+       \        cnt = add cnt, c\n\
+       \        call @free(tq)\n\
+       \        ok = eq cnt, 23\n\
        \        br ok -> L_OK, L_ERR\n\
        L_OK:\n\
        \        call @sa_print_bytes(&OK_MSG, 3)\n\
@@ -222536,6 +223550,1967 @@ L_N:
         L_X:\n    !c\n    w = zext x as u64\n\
         \    !x\n    !i\n    !p\n    !w\n    return 0\n")
 
+let test_atomic_lowering () =
+  let src = prelude ^
+    "@main() -> i32:\nL_E:\n\
+    \    p = alloc 32\n\
+    \    store p+0, -5 as i8\n\
+    \    old, okv = cmpxchg p+0, -5, 7 as i8 seq_cst seq_cst\n\
+    \    old2, ok2 = cmpxchg p+0, -5, 9 as i8 seq_cst seq_cst\n\
+    \    store p+8, 5 as i32\n\
+    \    a = atomic_rmw_add p+8, 3 as i32 seq_cst\n\
+    \    v1 = atomic_load p+8 as i32 seq_cst\n\
+    \    b = atomic_rmw_sub p+8, 10 as i32 seq_cst\n\
+    \    v2 = atomic_load p+8 as i32 seq_cst\n\
+    \    store p+16, 240 as u8\n\
+    \    c = atomic_rmw_and p+16, 60 as u8 seq_cst\n\
+    \    v3 = atomic_load p+16 as u8 seq_cst\n\
+    \    store p+24, -3 as i16\n\
+    \    d = atomic_rmw_min p+24, 200 as i16 seq_cst\n\
+    \    v4 = atomic_load p+24 as i16 seq_cst\n\
+    \    e = atomic_rmw_xchg p+24, 100 as i16 seq_cst\n\
+    \    v5 = atomic_load p+24 as i16 seq_cst\n\
+    \    atomic_store p+8, 42 as i32 seq_cst\n\
+    \    fence seq_cst\n\
+    \    v6 = atomic_load p+8 as i32 seq_cst\n\
+    \    t = add old, okv\n\
+    \    t = add t, old2\n\
+    \    t = add t, ok2\n\
+    \    t = add t, a\n\
+    \    t = add t, v1\n\
+    \    t = add t, b\n\
+    \    t = add t, v2\n\
+    \    t = add t, c\n\
+    \    t = add t, v3\n\
+    \    t = add t, d\n\
+    \    t = add t, v4\n\
+    \    t = add t, e\n\
+    \    t = add t, v5\n\
+    \    t = add t, v6\n\
+    \    good = eq t, 443\n\
+    \    !old\n    !okv\n    !old2\n    !ok2\n    !a\n    !v1\n    !b\n    !v2\n\
+    \    !c\n    !v3\n    !d\n    !v4\n    !e\n    !v5\n    !v6\n    !t\n    !p\n\
+    \    br good -> L_Y, L_N\n\
+     L_Y:\n    !good\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !good\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "atomic lowering narrow interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let has sub = Util.contains asm sub in
+     report "atomic lowering lock forms asm text"
+       (has "lock cmpxchg byte ptr" && has "lock xadd dword ptr"
+        && has "lock cmpxchg word ptr" && has "xchg dword ptr"
+        && has "xchg word ptr" && has "mfence")
+       "missing lock/xchg form";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_atomic_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "atomic.s" in
+     let opath = Filename.concat dir "atomic.o" in
+     let bpath = Filename.concat dir "atomic" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "atomic lowering narrow asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "atomic lowering asm" false (Printexc.to_string e))
+
+
+
+let test_peephole () =
+  let main_segment asm =
+    let find sub from =
+      let n = String.length asm and m = String.length sub in
+      let rec go i =
+        if i + m > n then -1
+        else if String.sub asm i m = sub then i else go (i + 1)
+      in go from
+    in
+    let a = find "sa_f_main:" 0 in
+    let b = if a < 0 then -1 else find ".Lmain_ret:" a in
+    if a < 0 || b < 0 then "" else String.sub asm a (b - a)
+  in
+  let src = prelude ^
+    "@main() -> i32:\nL_E:\n\
+    \    i = 0 as i64\n    sum = 0 as i64\n\
+     L_LOOP:\n\
+    \    t = mul i, 3\n    t = add t, 7\n    sum = add sum, t\n    !t\n\
+    \    i = add i, 1\n    more = lt i, 1000\n    br more -> L_LOOP, L_DONE\n\
+     L_DONE:\n\
+    \    !more\n    !i\n    ok = eq sum, 1505500\n    !sum\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "peephole loop interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let seg = main_segment asm in
+     let has sub = Util.contains seg sub in
+     report "peephole cmp+br fusion asm text"
+       (has "cmp rax, 1000" && has "jl .Lmain_L_LOOP"
+        && has "lea rax, [rax + rax*2]" && has "add rax, 7"
+        && not (has "setl") && not (has "test rax, rax"))
+       "fusion/imm folding missing";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_peep_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "peep.s" in
+     let opath = Filename.concat dir "peep.o" in
+     let bpath = Filename.concat dir "peep" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "peephole loop asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "peephole asm" false (Printexc.to_string e));
+  (* counter-example: condition used as a value must materialize *)
+  let src2 = prelude ^
+    "@main() -> i32:\nL_E:\n\
+    \    x = 5 as i64\n    c = lt x, 10\n    d = add c, 1\n    !x\n\
+    \    br c -> L_Y, L_N\n\
+     L_Y:\n    !c\n    ok = eq d, 2\n    !d\n    br ok -> L_OK, L_N\n\
+     L_OK:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  (* regression: compare cond branched on twice (string_of_int
+     neg flag) must materialize; fusion eliding the slot store
+     made the second Br read garbage and negated positives *)
+  let src3 = prelude ^
+    "@main() -> i32:\nL_E:\n\
+    \    x = 9 as i64\n    neg = slt x, 0\n    br neg -> L_BAD, L_P1\n\
+     L_P1:\n    br neg -> L_BAD, L_P2\n\
+     L_P2:\n    !x\n    !neg\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_BAD:\n    !x\n    !neg\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "peephole cond-twice interp" src3 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src3 in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_peep3_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "peep3.s" in
+     let opath = Filename.concat dir "peep3.o" in
+     let bpath = Filename.concat dir "peep3" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "peephole cond-twice asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "peephole cond-twice asm" false (Printexc.to_string e));
+  (* strength reduction: pow2 div/rem/mul, signed trunc semantics *)
+  let src4 = prelude ^
+    "@main() -> i32:\nL_E:\n\
+    \    a = -9 as i64\n    q = sdiv a, 8\n    r = srem a, 8\n\
+    \    b = -8 as i64\n    q2 = sdiv b, 8\n    r2 = srem b, 8\n\
+    \    c = 100 as i64\n    u = udiv c, 4\n    v = urem c, 32\n\
+    \    m = mul q, 8\n    n = mul c, 3\n\
+    \    ok1 = eq q, -1\n    ok2 = eq r, -1\n    ok3 = eq q2, -1\n\
+    \    ok4 = eq r2, 0\n    ok5 = eq u, 25\n    ok6 = eq v, 4\n\
+    \    ok7 = eq m, -8\n    ok8 = eq n, 300\n\
+    \    s1 = and ok1, ok2\n    s2 = and ok3, ok4\n    s3 = and ok5, ok6\n\
+    \    s4 = and ok7, ok8\n    s5 = and s1, s2\n    s6 = and s3, s4\n\
+    \    ok = and s5, s6\n\
+    \    !a\n    !q\n    !r\n    !b\n    !q2\n    !r2\n    !c\n    !u\n    !v\n    !m\n    !n\n\
+    \    !ok1\n    !ok2\n    !ok3\n    !ok4\n    !ok5\n    !ok6\n    !ok7\n    !ok8\n\
+    \    !s1\n    !s2\n    !s3\n    !s4\n    !s5\n    !s6\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "strength pow2 interp" src4 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src4 in
+     ignore (Compile.verify m);
+     (* all-constant input: disable constprop so the strength
+        reduction emission shapes remain observable *)
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     let seg = main_segment asm in
+     report "strength pow2 asm text"
+       (not (Util.contains seg "idiv") && not (Util.contains seg "div rcx")
+        && Util.contains seg "sar rax, 3" && Util.contains seg "shl rax, 3")
+       "pow2 strength reduction missing";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_str_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "str.s" in
+     let opath = Filename.concat dir "str.o" in
+     let bpath = Filename.concat dir "str" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "strength pow2 asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "strength pow2 asm" false (Printexc.to_string e));
+  expect_run "peephole cond-value interp" src2 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src2 in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let seg = main_segment (Emit_asm.emit_asm m) in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     report "peephole cond-value not fused asm text"
+       (Util.contains seg "setl") "setcc materialization missing"
+   with e -> report "peephole cond-value asm" false (Printexc.to_string e))
+
+
+let test_perf_quick () =
+  let src = prelude ^
+    "@extern sa_modstate_slot(key: u64) -> &ptr\n\
+     @extern sa_modstate_get_u64(key: u64) -> u64\n\
+     @extern sa_modstate_set_u64(key: u64, value: u64) -> i32\n\
+     @extern sa_signal_watch(sig: i32) -> i32\n\
+     @extern sa_signal_pending() -> u64\n\
+     @extern sa_signal_pending_peek() -> u64\n\
+     @extern sa_unix_kill(pid: i32, sig: i32) -> i32\n\
+     @extern sa_std_process_id() -> u32\n\
+     @extern memcpy(&dst: ptr, &src: ptr, n: u64) -> &ptr\n\
+     @extern memmove(&dst: ptr, &src: ptr, n: u64) -> &ptr\n\
+     @extern memset(&dst: ptr, v: i32, n: u64) -> &ptr\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_E:\n    ok = eq v, want\n    !v\n    !want\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    return 1\n\
+     L_N:\n    !ok\n    return 0\n\
+     @main() -> i32:\n\
+     L_E:\n\
+    \    cnt = 0 as i64\n    buf = alloc 256\n    buf2 = alloc 256\n\
+    \    slot = call @sa_modstate_slot(777)\n\
+    \    v = load slot+0 as u64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    store slot+0, 42 as u64\n\
+    \    v = call @sa_modstate_get_u64(777)\n    c = call @chk(v, 42)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    slot2 = call @sa_modstate_slot(777)\n\
+    \    same = eq slot, slot2\n    c = call @chk(same, 1)\n    cnt = add cnt, c\n    !c\n    !same\n    !slot2\n\
+    \    r = call @sa_modstate_set_u64(777, 7)\n    !r\n\
+    \    v = load slot+0 as u64\n    c = call @chk(v, 7)\n    cnt = add cnt, c\n    !c\n    !v\n    !slot\n\
+    \    me = call @sa_std_process_id()\n\
+    \    r = call @sa_signal_watch(10)\n    !r\n\
+    \    r = call @sa_unix_kill(me, 10)\n    !r\n    !me\n\
+    \    p = call @sa_signal_pending_peek()\n    c = call @chk(p, 512)\n    cnt = add cnt, c\n    !c\n    !p\n\
+    \    p = call @sa_signal_pending_peek()\n    c = call @chk(p, 512)\n    cnt = add cnt, c\n    !c\n    !p\n\
+    \    p = call @sa_signal_pending()\n    c = call @chk(p, 512)\n    cnt = add cnt, c\n    !c\n    !p\n\
+    \    p = call @sa_signal_pending_peek()\n    c = call @chk(p, 0)\n    cnt = add cnt, c\n    !c\n    !p\n\
+    \    r = call @memset(&buf, 65, 100)\n    !r\n\
+    \    v = load buf+0 as u8\n    c = call @chk(v, 65)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    v = load buf+99 as u8\n    c = call @chk(v, 65)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    r = call @memcpy(&buf2, &buf, 100)\n    !r\n\
+    \    v = load buf2+50 as u8\n    c = call @chk(v, 65)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    store buf+0, 1 as u8\n    store buf+1, 2 as u8\n    store buf+2, 3 as u8\n    store buf+3, 4 as u8\n\
+    \    p2 = add buf, 1\n\
+    \    r = call @memmove(&p2, &buf, 3)\n    !r\n    !p2\n\
+    \    v = load buf+1 as u8\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    v = load buf+3 as u8\n    c = call @chk(v, 3)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    !buf\n    !buf2\n\
+    \    ok = eq cnt, 13\n    !cnt\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "perf quick interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_pq_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "pq.s" in
+     let opath = Filename.concat dir "pq.o" in
+     let bpath = Filename.concat dir "pq" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "perf quick asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "perf quick asm" false (Printexc.to_string e))
+
+let test_inline_asm () =
+  let src = prelude ^
+    "@addmul(a: i64, b: i64) -> i64:\n\
+     L_E:\n    t = add a, b\n    u = mul t, 3\n    !t\n    !a\n    !b\n\
+     \    c = gt u, 100\n    br c -> L_BIG, L_SMALL\n\
+     L_BIG:\n    !c\n    return u\n\
+     L_SMALL:\n    !c\n    v = add u, 1\n    !u\n    return v\n\
+     @main() -> i32:\n\
+     L_E:\n\
+    \    i = 0 as i64\n    sum = 0 as i64\n\
+     L_LOOP:\n\
+    \    r = call @addmul(i, 2)\n    sum = add sum, r\n    !r\n\
+    \    i = add i, 1\n    more = lt i, 10\n    br more -> L_LOOP, L_DONE\n\
+     L_DONE:\n\
+    \    !more\n    !i\n    ok = eq sum, 205\n    !sum\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "inline leaf interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let plan = Inline_asm.prepare m in
+     report "inline leaf whitelist" (Inline_asm.is_inlineable plan "addmul")
+       "addmul not inlineable";
+     let asm = Emit_asm.emit_asm m in
+     report "inline leaf asm text"
+       (not (Util.contains asm "call sa_f_addmul"))
+       "call to leaf remains";
+     Unix.putenv "SA_NO_INLINE" "1";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "inline leaf SA_NO_INLINE"
+       (Util.contains asm_off "call sa_f_addmul")
+       "SA_NO_INLINE did not restore call";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_inl_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "inl.s" in
+     let opath = Filename.concat dir "inl.o" in
+     let bpath = Filename.concat dir "inl" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "inline leaf asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "inline leaf asm" false (Printexc.to_string e))
+
+let test_inline_single_call () =
+  let src = prelude ^
+    "@leaf(a: i64) -> i64:\n\
+     L_E:\n    t = add a, 1\n    !a\n    return t\n\
+     @wrap(a: i64) -> i64:\n\
+     L_E:\n    b = add a, 10\n    !a\n    r = call @leaf(b)\n    !b\n    return r\n\
+     @twocall(a: i64) -> i64:\n\
+     L_E:\n    r = call @leaf(a)\n    s = call @leaf(r)\n    !r\n    !a\n    return s\n\
+     @fallg(a: i64) -> i64!:\n\
+     L_E:\n    !a\n    return 3\n\
+     @fallwrap(a: i64) -> i64:\n\
+     L_E:\n    r = call @fallg(a)\n    v = ? r\n    !a\n    return v\n\
+     @mismatch(a: i64) -> u32:\n\
+     L_E:\n    r = call @leaf(a)\n    !a\n    return r\n\
+     @main() -> i32:\n\
+     L_E:\n    r = call @wrap(31)\n    ok = eq r, 42\n    !r\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "inline single-call interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let plan = Inline_asm.prepare m in
+     report "inline single-call whitelist"
+       (Inline_asm.is_inlineable plan "wrap") "wrap not inlineable";
+     report "inline single-call two-call rejected"
+       (not (Inline_asm.is_inlineable plan "twocall")) "twocall inlineable";
+     report "inline single-call fallible rejected"
+       (not (Inline_asm.is_inlineable plan "fallwrap")) "fallwrap inlineable";
+     report "inline single-call mismatch rejected"
+       (not (Inline_asm.is_inlineable plan "mismatch")) "mismatch inlineable";
+     let asm = Emit_asm.emit_asm m in
+     report "inline single-call asm text"
+       (not (Util.contains asm "call sa_f_wrap")
+        && Util.contains asm "call sa_f_leaf")
+       "wrap call remains or inner call lost";
+     Unix.putenv "SA_INLINE_SINGLE_CALL" "0";
+     let plan_off = Inline_asm.prepare m in
+     let off = Inline_asm.is_inlineable plan_off "wrap" in
+     Unix.putenv "SA_INLINE_SINGLE_CALL" "1";
+     report "inline single-call switch" (not off) "switch did not disable"
+   with e ->
+     Unix.putenv "SA_INLINE_SINGLE_CALL" "1";
+     report "inline single-call asm" false (Printexc.to_string e))
+
+let test_constprop_asm () =
+  let src = prelude ^
+    "@main() -> i32:\n\
+     L_E:\n    limit = 10000000 as i64\n    mask = 1023 as i64\n\
+     \    step = add 2, 3\n    i = 0 as i64\n    sum = 0 as i64\n\
+     L_LOOP:\n    x = and i, mask\n    y = mul x, step\n    !x\n\
+     \    sum = add sum, y\n    !y\n    i = add i, 1\n\
+     \    more = lt i, limit\n    br more -> L_LOOP, L_DONE\n\
+     L_DONE:\n    !more\n    !i\n    !limit\n    !mask\n    !step\n\
+     \    ok = gt sum, 0\n    !sum\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "constprop interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "constprop imm operands"
+       (Util.contains asm "and rax, 1023"
+        && Util.contains asm "cmp rax, 10000000")
+       "entry constants not propagated as immediates";
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     report "constprop switch"
+       (not (Util.contains asm_off "cmp rax, 10000000"))
+       "SA_NO_CONSTPROP did not restore slot load"
+   with e ->
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     report "constprop asm" false (Printexc.to_string e))
+
+let test_unix_proc () =
+  let src = prelude ^
+    "@extern sa_unix_fork() -> i32\n\
+     @extern sa_unix_execve(&path: ptr, path_len: u64, &argv: ptr, argv_len: u64, &envp: ptr, envp_len: u64) -> i32\n\
+     @extern sa_unix_waitpid(pid: i32, &out: ptr, options: i32) -> i32\n\
+     @extern sa_unix_kill(pid: i32, sig: i32) -> i32\n\
+     @extern sa_unix_setsid() -> i32\n\
+     @extern sa_unix_getpgid(pid: i32) -> i32\n\
+     @extern sa_unix_exit(code: i32) -> void\n\
+     @extern sa_std_process_id() -> u32\n\
+     @extern sa_time_sleep_ms(ms: u64) -> i32\n\
+     @const TRUEP = utf8:\"/bin/true\"\n\
+     @extern sa_std_process_exec_command_ext(&argv: ptr, argv_len: u64, &cwd: ptr, cwd_len: u64, has_cwd: u32, &arg0: ptr, arg0_len: u64, has_arg0: u32, process_group: i32, has_process_group: u32, setsid: u32, uid: u32, has_uid: u32, gid: u32, has_gid: u32, &groups: ptr, groups_len: u64, has_groups: u32, &chroot: ptr, chroot_len: u64, has_chroot: u32) -> i32\n\
+     @const SHB = utf8:\"/bin/sh\"\n\
+     @const DASHC = utf8:\"-c\"\n\
+     @const KPIPE = utf8:\"kill -PIPE $$\"\n\
+     @const NOPEP = utf8:\"/nonexistent/sa-nope\"\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_E:\n    ok = eq v, want\n    !v\n    !want\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    return 1\n\
+     L_N:\n    !ok\n    return 0\n\
+     @main() -> i32:\n\
+     L_E:\n\
+    \    cnt = 0 as i64\n    st = alloc 8\n    argv = alloc 16\n    np = 0 as ptr\n\
+    \    pid = call @sa_unix_fork()\n    isc = eq pid, 0\n    br isc -> L_C1, L_P1\n\
+     L_C1:\n    !isc\n    !pid\n    !np\n    !argv\n    !st\n    !cnt\n    call @sa_unix_exit(42)\n    return 99\n\
+     L_P1:\n    !isc\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    c = call @chk(w, pid)\n    cnt = add cnt, c\n    !c\n    !w\n\
+    \    v = load st+0 as i32\n    c = call @chk(v, 10752)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    c = call @chk(w, -10)\n    cnt = add cnt, c\n    !c\n    !w\n    !pid\n\
+    \    store argv+0, &TRUEP as ptr\n    store argv+8, 9 as u64\n\
+    \    pid = call @sa_unix_fork()\n    isc = eq pid, 0\n    br isc -> L_C2, L_P2\n\
+     L_C2:\n    !isc\n    !pid\n    !cnt\n    r = call @sa_unix_execve(&TRUEP, 9, &argv, 1, &np, 0)\n    !r\n    !np\n    !argv\n    !st\n    call @sa_unix_exit(44)\n    return 99\n\
+     L_P2:\n    !isc\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    !w\n    !pid\n\
+    \    v = load st+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    store argv+0, &NOPEP as ptr\n    store argv+8, 20 as u64\n\
+    \    pid = call @sa_unix_fork()\n    isc = eq pid, 0\n    br isc -> L_C3, L_P3\n\
+     L_C3:\n    !isc\n    !pid\n    !cnt\n    r = call @sa_unix_execve(&NOPEP, 20, &argv, 1, &np, 0)\n\
+    \    good = eq r, -2\n    !r\n    !np\n    !argv\n    !st\n    br good -> L_C3Y, L_C3N\n\
+     L_C3Y:\n    !good\n    call @sa_unix_exit(43)\n    return 99\n\
+     L_C3N:\n    !good\n    call @sa_unix_exit(44)\n    return 99\n\
+     L_P3:\n    !isc\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    !w\n    !pid\n\
+    \    v = load st+0 as i32\n    c = call @chk(v, 11008)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    pid = call @sa_unix_fork()\n    isc = eq pid, 0\n    br isc -> L_C4, L_P4\n\
+     L_C4:\n    !isc\n    !pid\n    !cnt\n    !np\n    !argv\n    !st\n\
+    \    r = call @sa_time_sleep_ms(5000)\n    !r\n    call @sa_unix_exit(0)\n    return 99\n\
+     L_P4:\n    !isc\n\
+    \    r = call @sa_unix_kill(pid, 0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_unix_kill(pid, 15)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    !w\n\
+    \    v = load st+0 as i32\n    c = call @chk(v, 15)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    r = call @sa_unix_kill(pid, 0)\n    c = call @chk(r, -3)\n    cnt = add cnt, c\n    !c\n    !r\n    !pid\n\
+    \    pid = call @sa_unix_fork()\n    isc = eq pid, 0\n    br isc -> L_C5, L_P5\n\
+     L_C5:\n    !isc\n    !pid\n    !cnt\n    !np\n    !argv\n    !st\n\
+    \    sid = call @sa_unix_setsid()\n    me = call @sa_std_process_id()\n\
+    \    good = eq sid, me\n    !sid\n    !me\n    br good -> L_C5Y, L_C5N\n\
+     L_C5Y:\n    !good\n    call @sa_unix_exit(0)\n    return 99\n\
+     L_C5N:\n    !good\n    call @sa_unix_exit(45)\n    return 99\n\
+     L_P5:\n    !isc\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    !w\n    !pid\n\
+    \    v = load st+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    pg = call @sa_unix_getpgid(0)\n    pos = sgt pg, 0\n    !pg\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n\
+    \    w = call @sa_unix_waitpid(-1, &st, 4)\n    c = call @chk(w, -22)\n    cnt = add cnt, c\n    !c\n    !w\n\
+    \    store argv+0, &SHB as ptr\n    store argv+8, 7 as u64\n\
+    \    argv2 = alloc 48\n\
+    \    store argv2+0, &SHB as ptr\n    store argv2+8, 7 as u64\n\
+    \    store argv2+16, &DASHC as ptr\n    store argv2+24, 2 as u64\n\
+    \    store argv2+32, &KPIPE as ptr\n    store argv2+40, 13 as u64\n\
+    \    pid = call @sa_unix_fork()\n\
+    \    isc = eq pid, 0\n    br isc -> L_C6, L_P6\n\
+     L_C6:\n    !isc\n    !pid\n    !cnt\n\
+    \    r = call @sa_std_process_exec_command_ext(&argv2, 3, &np, 0, 0, &np, 0, 0, 0, 0, 0, 0, 0, 0, 0, &np, 0, 0, &np, 0, 0)\n\
+    \    good = eq r, 141\n    !r\n    !np\n    !argv\n    !argv2\n    !st\n\
+    \    br good -> L_C6Y, L_C6N\n\
+     L_C6Y:\n    !good\n    call @sa_unix_exit(46)\n    return 99\n\
+     L_C6N:\n    !good\n    call @sa_unix_exit(47)\n    return 99\n\
+     L_P6:\n    !isc\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    !w\n    !pid\n\
+    \    v = load st+0 as i32\n\
+    \    a = eq v, 13\n    b = eq v, 11776\n    good = or a, b\n\
+    \    !a\n    !b\n    !v\n\
+    \    c = call @chk(good, 1)\n    cnt = add cnt, c\n    !c\n    !good\n\
+    \    !np\n    !argv\n    !argv2\n    !st\n    ok = eq cnt, 13\n    !cnt\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "unix proc interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_unix_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "unix.s" in
+     let opath = Filename.concat dir "unix.o" in
+     let bpath = Filename.concat dir "unix" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "unix proc asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "unix proc asm" false (Printexc.to_string e))
+
+
+(* bidi stdin (muse relay 62903): child stdin must be the pipe read
+   end, parent keeps write end as out_stdin; exec failure must
+   surface as status 3 (ENOENT) on both routes, not a live handle
+   to a dead 127 child. *)
+let test_bidi () =
+  let src = prelude ^
+    "@extern sa_std_process_spawn_bidi(&argv: ptr, argv_len: u64, &out_process: ptr, &out_stdin: ptr, &out_stdout: ptr, &out_stderr: ptr) -> i32\n\
+     @extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32\n\
+     @extern sa_fs_file_write_all(file: u64, &buf: ptr, len: u64) -> i32\n\
+     @extern sa_std_fs_file_read(file: u64, &buf: ptr, cap: u64, &out_read: ptr) -> i32\n\
+     @extern sa_fs_file_close(file: u64) -> i32\n\
+     @const CATP = utf8:\"/bin/cat\"\n\
+     @const NOPEP = utf8:\"/nonexistent/sa-nope\"\n\
+     @const MSG = utf8:\"hello-bidi\\n\"\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_E:\n    ok = eq v, want\n    !v\n    !want\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    return 1\n\
+     L_N:\n    !ok\n    return 0\n\
+     @main() -> i32:\n\
+     L_E:\n\
+    \    cnt = 0 as i64\n    argv = alloc 16\n    hp = alloc 8\n    hi = alloc 8\n    ho = alloc 8\n    he = alloc 8\n    buf = alloc 64\n    nr = alloc 8\n    st = alloc 8\n\
+    \    store argv+0, &CATP as ptr\n    store argv+8, 8 as u64\n\
+    \    r = call @sa_std_process_spawn_bidi(&argv, 1, &hp, &hi, &ho, &he)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    inh = load hi+0 as u64\n    outh = load ho+0 as u64\n    errh = load he+0 as u64\n    ph = load hp+0 as u64\n\
+    \    r = call @sa_fs_file_write_all(inh, &MSG, 11)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    !inh\n\
+    \    r = call @sa_fs_file_close(inh)\n    !r\n\
+    \    r = call @sa_std_fs_file_read(outh, &buf, 64, &nr)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    v = load nr+0 as u64\n    c = call @chk(v, 11)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    b0 = load buf+0 as u8\n    c = call @chk(b0, 104)\n    cnt = add cnt, c\n    !c\n    !b0\n\
+    \    b10 = load buf+10 as u8\n    c = call @chk(b10, 10)\n    cnt = add cnt, c\n    !c\n    !b10\n\
+    \    r = call @sa_std_fs_file_read(outh, &buf, 64, &nr)\n    !r\n\
+    \    v = load nr+0 as u64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n    !outh\n\
+    \    r = call @sa_std_process_wait(ph, &st)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    !ph\n\
+    \    v = load st+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    store argv+0, &NOPEP as ptr\n    store argv+8, 20 as u64\n\
+    \    r = call @sa_std_process_spawn_bidi(&argv, 1, &hp, &hi, &ho, &he)\n\
+    \    c = call @chk(r, 3)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    !errh\n    !argv\n    !hp\n    !hi\n    !ho\n    !he\n    !buf\n    !nr\n    !st\n\
+    \    ok = eq cnt, 10\n    !cnt\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "bidi interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_bidi_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "bidi.s" in
+     let opath = Filename.concat dir "bidi.o" in
+     let bpath = Filename.concat dir "bidi" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "bidi asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "bidi asm" false (Printexc.to_string e))
+
+(* sa_ioctl (komodo 62841/62879): whitelisted terminal requests,
+   TCGETS/TCSETS kernel termios on a pty master fd. *)
+let test_ioctl () =
+  let src = prelude ^
+    "@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u16, rows: u16, &out_handle: ptr) -> i32\n\
+     @extern sa_pty_master_fd(handle: u64, &out_fd: ptr) -> i32\n\
+     @extern sa_pty_close(handle: u64) -> i32\n\
+     @extern sa_ioctl(fd: i32, request: u64, &buf: ptr) -> i32\n\
+     @const CAT = utf8:\"/bin/cat\"\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_E:\n    ok = eq v, want\n    !v\n    !want\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    return 1\n\
+     L_N:\n    !ok\n    return 0\n\
+     @main() -> i32:\n\
+     L_E:\n\
+    \    cnt = 0 as i64\n    argv = alloc 16\n    slot = alloc 8\n    tio = alloc 64\n    np = 0 as ptr\n\
+    \    store argv+0, &CAT as ptr\n    store argv+8, 8 as u64\n\
+    \    r = call @sa_pty_spawn(&CAT, 8, &argv, 1, 111, 33, &slot)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    h = load slot+0 as u64\n\
+    \    r = call @sa_pty_master_fd(h, &slot)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    fd = load slot+0 as i32\n\
+    \    r = call @sa_ioctl(fd, 21505, &tio)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    lf = load tio+12 as u32\n    echo = and lf, 8\n\
+    \    c = call @chk(echo, 8)\n    cnt = add cnt, c\n    !c\n    !echo\n\
+    \    lf2 = sub lf, 8\n    store tio+12, lf2 as u32\n    !lf\n    !lf2\n\
+    \    r = call @sa_ioctl(fd, 21506, &tio)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_ioctl(fd, 21505, &tio)\n    !r\n\
+    \    lf = load tio+12 as u32\n    echo = and lf, 8\n\
+    \    c = call @chk(echo, 0)\n    cnt = add cnt, c\n    !c\n    !echo\n    !lf\n\
+    \    r = call @sa_ioctl(fd, 21523, &tio)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    v = load tio+0 as u16\n    c = call @chk(v, 33)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    v = load tio+2 as u16\n    c = call @chk(v, 111)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    r = call @sa_ioctl(fd, 21515, &np)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_ioctl(fd, 39321, &tio)\n\
+    \    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_ioctl(fd, 21505, &np)\n\
+    \    c = call @chk(r, -14)\n    cnt = add cnt, c\n    !c\n    !r\n    !np\n\
+    \    r = call @sa_ioctl(9999, 21505, &tio)\n\
+    \    c = call @chk(r, -9)\n    cnt = add cnt, c\n    !c\n    !r\n    !fd\n\
+    \    r = call @sa_pty_close(h)\n    !r\n    !h\n    !argv\n    !slot\n    !tio\n\
+    \    ok = eq cnt, 13\n    !cnt\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "ioctl interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_ioctl_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "ioctl.s" in
+     let opath = Filename.concat dir "ioctl.o" in
+     let bpath = Filename.concat dir "ioctl" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "ioctl asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "ioctl asm" false (Printexc.to_string e))
+
+(* sa_unix_spawn (komodo 62469 item 3): stdio fds, envp, cwd,
+   setsid/pgid, exec failure -errno via xerr with child reaped. *)
+let test_unix_spawn () =
+  let src = prelude ^
+    "@extern sa_unix_spawn(&path: ptr, path_len: u64, &argv: ptr, argv_len: u64, &envp: ptr, envp_len: u64, &cfg: ptr) -> i32\n\
+     @extern sa_unix_waitpid(pid: i32, &out: ptr, options: i32) -> i32\n\
+     @extern sa_std_fs_open_write(&path: ptr, path_len: u64, trunc: u32, &out: ptr) -> i32\n\
+     @extern sa_std_fs_open_read(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+     @extern sa_std_fd_as_raw(handle: u64, &out: ptr) -> i32\n\
+     @extern sa_fd_read(fd: i32, &buf: ptr, cap: i64) -> i64\n\
+     @extern sa_fd_close(fd: i32) -> i64\n\
+     @extern sa_last_errno() -> i32\n\
+     @const TRUEP = utf8:\"/bin/true\"\n\
+     @const SHP = utf8:\"/bin/sh\"\n\
+     @const DASHC = utf8:\"-c\"\n\
+     @const SCRIPT = utf8:\"echo $SA_MARK; pwd\"\n\
+     @const MARK = utf8:\"SA_MARK=mark42\"\n\
+     @const NOPEP = utf8:\"/nonexistent/sa-nope\"\n\
+     @const OUTP = utf8:\"bear_spawn_out.txt\"\n\
+     @const ROOTP = utf8:\"/\"\n\
+     @const TRUEN = utf8:\"true\"\n\
+     @const PATHENV = utf8:\"PATH=/nonexistent:/bin\"\n\
+     @const PATHBAD = utf8:\"PATH=/nonexistent\"\n\
+     @const FDSCRIPT = utf8:\"for d in /proc/self/fd/*; do echo $d; done\"\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_E:\n    ok = eq v, want\n    !v\n    !want\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    return 1\n\
+     L_N:\n    !ok\n    return 0\n\
+     @main() -> i32:\n\
+     L_E:\n\
+    \    cnt = 0 as i64\n    st = alloc 8\n    argv = alloc 48\n    envp = alloc 16\n    cfg = alloc 64\n    slot = alloc 8\n    buf = alloc 64\n    np = 0 as ptr\n\
+    \    store argv+0, &TRUEP as ptr\n    store argv+8, 9 as u64\n\
+    \    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &np)\n\
+    \    pos = sgt pid, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    c = call @chk(w, pid)\n    cnt = add cnt, c\n    !c\n    !w\n    !pid\n\
+    \    v = load st+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    store argv+0, &NOPEP as ptr\n    store argv+8, 20 as u64\n\
+    \    pid = call @sa_unix_spawn(&NOPEP, 20, &argv, 1, &np, 0, &np)\n\
+    \    c = call @chk(pid, -2)\n    cnt = add cnt, c\n    !c\n    !pid\n\
+    \    en = call @sa_last_errno()\n    c = call @chk(en, 2)\n    cnt = add cnt, c\n    !c\n    !en\n\
+    \    r = call @sa_std_fs_open_write(&OUTP, 18, 1, &slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    h = load slot+0 as u64\n\
+    \    r = call @sa_std_fd_as_raw(h, &slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    !h\n\
+    \    fd = load slot+0 as i32\n\
+    \    store cfg+0, -2 as i32\n    store cfg+4, fd as i32\n    store cfg+8, -2 as i32\n    store cfg+12, 0 as u32\n\
+    \    store cfg+16, &ROOTP as ptr\n    store cfg+24, 1 as u64\n    store cfg+32, 0 as i32\n\
+    \    store argv+0, &SHP as ptr\n    store argv+8, 7 as u64\n\
+    \    store argv+16, &DASHC as ptr\n    store argv+24, 2 as u64\n\
+    \    store argv+32, &SCRIPT as ptr\n    store argv+40, 18 as u64\n\
+    \    store envp+0, &MARK as ptr\n    store envp+8, 14 as u64\n\
+    \    pid = call @sa_unix_spawn(&SHP, 7, &argv, 3, &envp, 1, &cfg)\n\
+    \    pos = sgt pid, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    !w\n    !pid\n\
+    \    v = load st+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    r = call @sa_fd_close(fd)\n    !r\n    !fd\n\
+    \    r = call @sa_std_fs_open_read(&OUTP, 18, &slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    h = load slot+0 as u64\n\
+    \    r = call @sa_std_fd_as_raw(h, &slot)\n    !r\n    !h\n\
+    \    fd = load slot+0 as i32\n\
+    \    n = call @sa_fd_read(fd, &buf, 64)\n\
+    \    c = call @chk(n, 9)\n    cnt = add cnt, c\n    !c\n    !n\n\
+    \    b0 = load buf+0 as u8\n    c = call @chk(b0, 109)\n    cnt = add cnt, c\n    !c\n    !b0\n\
+    \    b6 = load buf+6 as u8\n    c = call @chk(b6, 10)\n    cnt = add cnt, c\n    !c\n    !b6\n\
+    \    b7 = load buf+7 as u8\n    c = call @chk(b7, 47)\n    cnt = add cnt, c\n    !c\n    !b7\n\
+    \    r = call @sa_fd_close(fd)\n    !r\n    !fd\n\
+    \    store cfg+0, -1 as i32\n    store cfg+4, -1 as i32\n    store cfg+8, -1 as i32\n    store cfg+12, 1 as u32\n\
+    \    store cfg+16, 0 as u64\n    store cfg+24, 0 as u64\n    store cfg+32, 0 as i32\n\
+    \    store argv+0, &TRUEP as ptr\n    store argv+8, 9 as u64\n\
+    \    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &cfg)\n\
+    \    pos = sgt pid, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    !w\n    !pid\n\
+    \    store cfg+12, 0 as u32\n    store cfg+32, -1 as i32\n\
+    \    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &cfg)\n\
+    \    pos = sgt pid, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    !w\n    !pid\n\
+    \    store cfg+4, 9999 as i32\n    store cfg+32, 0 as i32\n\
+    \    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &cfg)\n\
+    \    c = call @chk(pid, -9)\n    cnt = add cnt, c\n    !c\n    !pid\n\
+    \    store cfg+4, -1 as i32\n    store cfg+12, 16 as u32\n\
+    \    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &cfg)\n\
+    \    c = call @chk(pid, -22)\n    cnt = add cnt, c\n    !c\n    !pid\n\
+    \    store cfg+12, 1 as u32\n    store cfg+32, 5 as i32\n\
+    \    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &cfg)\n\
+    \    c = call @chk(pid, -22)\n    cnt = add cnt, c\n    !c\n    !pid\n\
+    \    store cfg+0, -1 as i32
+    store cfg+4, -1 as i32
+    store cfg+8, -1 as i32
+    store cfg+12, 8 as u32
+    store cfg+16, 0 as u64
+    store cfg+24, 0 as u64
+    store cfg+32, 0 as i32
+    store argv+0, &TRUEN as ptr
+    store argv+8, 4 as u64
+    store envp+0, &PATHENV as ptr
+    store envp+8, 22 as u64
+    pid = call @sa_unix_spawn(&TRUEN, 4, &argv, 1, &envp, 1, &cfg)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    w = call @sa_unix_waitpid(pid, &st, 0)
+    c = call @chk(w, pid)
+    cnt = add cnt, c
+    !c
+    !w
+    !pid
+    v = load st+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store envp+0, &PATHBAD as ptr
+    store envp+8, 17 as u64
+    pid = call @sa_unix_spawn(&TRUEN, 4, &argv, 1, &envp, 1, &cfg)
+    c = call @chk(pid, -2)
+    cnt = add cnt, c
+    !c
+    !pid
+    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &envp, 1, &cfg)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    w = call @sa_unix_waitpid(pid, &st, 0)
+    !w
+    !pid
+    r = call @sa_std_fs_open_write(&OUTP, 18, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h = load slot+0 as u64
+    r = call @sa_std_fd_as_raw(h, &slot)
+    !r
+    !h
+    fd = load slot+0 as i32
+    store cfg+0, -2 as i32
+    store cfg+4, fd as i32
+    store cfg+8, -2 as i32
+    store cfg+12, 4 as u32
+    store argv+0, &SHP as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &FDSCRIPT as ptr
+    store argv+40, 42 as u64
+    pid = call @sa_unix_spawn(&SHP, 7, &argv, 3, &np, 0, &cfg)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    w = call @sa_unix_waitpid(pid, &st, 0)
+    c = call @chk(w, pid)
+    cnt = add cnt, c
+    !c
+    !w
+    !pid
+    r = call @sa_fd_close(fd)
+    !r
+    !fd
+    r = call @sa_std_fs_open_read(&OUTP, 18, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h = load slot+0 as u64
+    r = call @sa_std_fd_as_raw(h, &slot)
+    !r
+    !h
+    fd = load slot+0 as i32
+    n = call @sa_fd_read(fd, &buf, 64)
+    c = call @chk(n, 64)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_fd_close(fd)
+    !r
+    !fd
+    \    !np\n    !argv\n    !envp\n    !cfg\n    !slot\n    !buf\n    !st\n\
+    \    ok = eq cnt, 29\n    !cnt\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "unix spawn interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_spawn_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "spawn.s" in
+     let opath = Filename.concat dir "spawn.o" in
+     let bpath = Filename.concat dir "spawn" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "unix spawn asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "unix spawn asm" false (Printexc.to_string e))
+
+(* sa_unix_lockf + net errno slot (komodo 62841 items 6/7):
+   POSIX record lock conflict across fork; EADDRINUSE must land
+   in sa_last_errno on both routes, not just status 6. *)
+(* descriptor basics (komodo 62841 item 8): pipe/dup2/fcntl/
+   umask/stat family + mkfifo not-chdir, dual route. *)
+let test_unix_fdstat () =
+  let src = prelude ^
+    "@extern sa_pipe(&out: ptr, flags: i32) -> i32\n\
+     @extern sa_dup2(oldfd: i32, newfd: i32, flags: i32) -> i32\n\
+     @extern sa_fcntl(fd: i32, cmd: i32, arg: i64) -> i32\n\
+     @extern sa_umask(mask: i32) -> i32\n\
+     @extern sa_stat(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+     @extern sa_lstat(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+     @extern sa_fstat(fd: i32, &out: ptr) -> i32\n\
+     @extern sa_access(&path: ptr, path_len: u64, mode: i32) -> i32\n\
+     @extern sa_chmod(&path: ptr, path_len: u64, mode: i32) -> i32\n\
+     @extern sa_fchmod(fd: i32, mode: i32) -> i32\n\
+     @extern sa_fd_read(fd: i32, &buf: ptr, cap: i64) -> i64\n\
+     @extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64\n\
+     @extern sa_fd_close(fd: i32) -> i64\n\
+     @extern sa_last_errno() -> i32\n\
+     @extern sa_std_fs_open_write(&path: ptr, path_len: u64, trunc: u32, &out: ptr) -> i32\n\
+     @extern sa_std_fs_open_read(&path: ptr, path_len: u64, &out: ptr) -> i32\n\
+     @extern sa_std_fd_as_raw(handle: u64, &out: ptr) -> i32\n\
+     @extern sa_fs_mkfifo(&path: ptr, path_len: u64, mode: u32) -> i32\n\
+     @extern sa_fs_remove_file(&path: ptr, path_len: u64) -> i32\n\
+     @const ABC = utf8:\"abc\"\n\
+     @const FP = utf8:\"bear_fdstat.txt\"\n\
+     @const FIFOP = utf8:\"bear_fdstat_fifo\"\n\
+     @const NOPE = utf8:\"bear_fdstat_nope_xyz\"\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_E:\n    ok = eq v, want\n    !v\n    !want\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    return 1\n\
+     L_N:\n    !ok\n    return 0\n\
+     @main() -> i32:\n\
+     L_E:\n\
+    \    cnt = 0 as i64\n    fds = alloc 8\n    buf = alloc 64\n    stb = alloc 144\n    stb2 = alloc 144\n    slot = alloc 8\n    np = 0 as ptr\n\
+    \    r = call @sa_pipe(&fds, 526336)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    rfd = load fds+0 as i32\n    wfd = load fds+4 as i32\n\
+    \    pos = sge rfd, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n\
+    \    ne = ne rfd, wfd\n    c = call @chk(ne, 1)\n    cnt = add cnt, c\n    !c\n    !ne\n\
+    \    r = call @sa_fcntl(rfd, 1, 0)\n\
+    \    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_fcntl(wfd, 1, 0)\n\
+    \    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_fcntl(rfd, 3, 0)\n    fl = and r, 2048\n    !r\n\
+    \    c = call @chk(fl, 2048)\n    cnt = add cnt, c\n    !c\n    !fl\n\
+    \    n = call @sa_fd_write(wfd, &ABC, 3)\n\
+    \    c = call @chk(n, 3)\n    cnt = add cnt, c\n    !c\n    !n\n\
+    \    n = call @sa_fd_read(rfd, &buf, 64)\n\
+    \    c = call @chk(n, 3)\n    cnt = add cnt, c\n    !c\n    !n\n\
+    \    b0 = load buf+0 as u8\n\
+    \    c = call @chk(b0, 97)\n    cnt = add cnt, c\n    !c\n    !b0\n\
+    \    n = call @sa_fd_read(rfd, &buf, 64)\n\
+    \    c = call @chk(n, -1)\n    cnt = add cnt, c\n    !c\n    !n\n\
+    \    en = call @sa_last_errno()\n\
+    \    c = call @chk(en, 11)\n    cnt = add cnt, c\n    !c\n    !en\n\
+    \    n = call @sa_fd_write(rfd, &ABC, 3)\n    \    c = call @chk(n, -1)\n    cnt = add cnt, c\n    !c\n    !n\n    \    en = call @sa_last_errno()\n    \    c = call @chk(en, 9)\n    cnt = add cnt, c\n    !c\n    !en\n    \    n = call @sa_fd_read(wfd, &buf, 64)\n    \    c = call @chk(n, -1)\n    cnt = add cnt, c\n    !c\n    !n\n    \    en = call @sa_last_errno()\n    \    c = call @chk(en, 9)\n    cnt = add cnt, c\n    !c\n    !en\n    \    r = call @sa_dup2(wfd, 40, 0)\n\
+    \    c = call @chk(r, 40)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_dup2(40, 40, 524288)\n\
+    \    c = call @chk(r, 40)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_fcntl(40, 1, 0)\n\
+    \    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_fd_close(40)\n    !r\n\
+    \    r = call @sa_fcntl(rfd, 1030, 50)\n\
+    \    pos = sge r, 50\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n\
+    \    dfd = r\n\
+    \    r = call @sa_fcntl(dfd, 1, 0)\n\
+    \    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_fd_close(dfd)\n    !r\n    !dfd\n\
+    \    r = call @sa_fcntl(rfd, 999, 0)\n\
+    \    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_fcntl(9999, 1, 0)\n\
+    \    c = call @chk(r, -9)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    store fds+0, 77 as i32\n\
+    \    r = call @sa_pipe(&fds, 1)\n\
+    \    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    v = load fds+0 as i32\n\
+    \    c = call @chk(v, -1)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    r = call @sa_fd_close(rfd)\n    !r\n    !rfd\n\
+    \    r = call @sa_fd_close(wfd)\n    !r\n    !wfd\n\
+    \    old = call @sa_umask(63)\n\
+    \    r = call @sa_umask(old)\n    !old\n\
+    \    c = call @chk(r, 63)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_std_fs_open_write(&FP, 15, 1, &slot)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    h = load slot+0 as u64\n\
+    \    r = call @sa_std_fd_as_raw(h, &slot)\n    !r\n    !h\n\
+    \    fd = load slot+0 as i32\n\
+    \    n = call @sa_fd_write(fd, &ABC, 3)\n    !n\n\
+    \    r = call @sa_fstat(fd, &stb)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    sz = load stb+48 as i64\n\
+    \    c = call @chk(sz, 3)\n    cnt = add cnt, c\n    !c\n    !sz\n\
+    \    ino = load stb+8 as i64\n\
+    \    r = call @sa_fd_close(fd)\n    !r\n    !fd\n\
+    \    r = call @sa_stat(&FP, 15, &stb2)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    ino2 = load stb2+8 as i64\n\
+    \    c = call @chk(ino2, ino)\n    cnt = add cnt, c\n    !c\n    !ino2\n    !ino\n\
+    \    mode = load stb2+24 as u32\n    kind = and mode, 61440\n    !mode\n\
+    \    c = call @chk(kind, 32768)\n    cnt = add cnt, c\n    !c\n    !kind\n\
+    \    r = call @sa_lstat(&FP, 15, &stb2)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_stat(&NOPE, 20, &stb2)\n\
+    \    c = call @chk(r, -2)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    en = call @sa_last_errno()\n\
+    \    c = call @chk(en, 2)\n    cnt = add cnt, c\n    !c\n    !en\n\
+    \    r = call @sa_fstat(9999, &stb2)\n\
+    \    c = call @chk(r, -9)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_stat(&FP, 15, &np)\n\
+    \    c = call @chk(r, -14)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_fs_remove_file(&FIFOP, 16)\n    !r\n\
+    \    r = call @sa_fs_mkfifo(&FIFOP, 16, 384)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_lstat(&FIFOP, 16, &stb2)\n    !r\n\
+    \    mode = load stb2+24 as u32\n    kind = and mode, 61440\n    !mode\n\
+    \    c = call @chk(kind, 4096)\n    cnt = add cnt, c\n    !c\n    !kind\n\
+    \    r = call @sa_fs_remove_file(&FIFOP, 16)\n    !r\n\
+    \    r = call @sa_access(&FP, 15, 0)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_access(&FP, 15, 4)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_access(&FP, 15, 1)\n\
+    \    c = call @chk(r, -13)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_access(&NOPE, 20, 0)\n\
+    \    c = call @chk(r, -2)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_access(&FP, 15, 8)\n\
+    \    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_chmod(&FP, 15, 384)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_stat(&FP, 15, &stb2)\n    !r\n\
+    \    mode = load stb2+24 as u32\n    perm = and mode, 511\n    !mode\n\
+    \    c = call @chk(perm, 384)\n    cnt = add cnt, c\n    !c\n    !perm\n\
+    \    r = call @sa_chmod(&NOPE, 20, 384)\n\
+    \    c = call @chk(r, -2)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_fchmod(9999, 384)\n\
+    \    c = call @chk(r, -9)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_std_fs_open_read(&FP, 15, &slot)\n    !r\n\
+    \    h = load slot+0 as u64\n\
+    \    r = call @sa_std_fd_as_raw(h, &slot)\n    !r\n    !h\n\
+    \    fd = load slot+0 as i32\n\
+    \    r = call @sa_fchmod(fd, 420)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_fd_close(fd)\n    !r\n    !fd\n\
+    \    r = call @sa_stat(&FP, 15, &stb2)\n    !r\n\
+    \    mode = load stb2+24 as u32\n    perm = and mode, 511\n    !mode\n\
+    \    c = call @chk(perm, 420)\n    cnt = add cnt, c\n    !c\n    !perm\n\
+    \    r = call @sa_fs_remove_file(&FP, 15)\n    !r\n\
+    \    !np\n    !fds\n    !buf\n    !stb\n    !stb2\n    !slot\n\
+    \    ok = eq cnt, 49\n    !cnt\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "unix fdstat interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_fdstat_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "fdstat.s" in
+     let opath = Filename.concat dir "fdstat.o" in
+     let bpath = Filename.concat dir "fdstat" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && cd %s && timeout 20 %s > %s.out"
+          opath spath bpath opath dir bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "unix fdstat asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "unix fdstat asm" false (Printexc.to_string e))
+
+let test_unix_lockf () =
+  let src = prelude ^
+    "@extern sa_unix_lockf(fd: i32, cmd: i32, len: i64) -> i32\n\
+     @extern sa_unix_fork() -> i32\n\
+     @extern sa_unix_waitpid(pid: i32, &out: ptr, options: i32) -> i32\n\
+     @extern sa_unix_exit(code: i32) -> void\n\
+     @extern sa_std_fs_open_write(&path: ptr, path_len: u64, trunc: u32, &out: ptr) -> i32\n\
+     @extern sa_std_fd_as_raw(handle: u64, &out: ptr) -> i32\n\
+     @extern sa_std_net_tcp_listen(&host: ptr, host_len: u64, port: u32, &out_handle: ptr, &out_bound_port: ptr) -> i32\n\
+     @extern sa_last_errno() -> i32\n\
+     @const LOCKP = utf8:\"bear_lockf.txt\"\n\
+     @const HOST = utf8:\"127.0.0.1\"\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_E:\n    ok = eq v, want\n    !v\n    !want\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    return 1\n\
+     L_N:\n    !ok\n    return 0\n\
+     @main() -> i32:\n\
+     L_E:\n\
+    \    cnt = 0 as i64\n    st = alloc 8\n    slot = alloc 8\n    slot2 = alloc 8\n\
+    \    r = call @sa_std_fs_open_write(&LOCKP, 14, 1, &slot)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    h = load slot+0 as u64\n\
+    \    r = call @sa_std_fd_as_raw(h, &slot)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n    !h\n\
+    \    fd = load slot+0 as i32\n\
+    \    r = call @sa_unix_lockf(fd, 2, 0)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    pid = call @sa_unix_fork()\n\
+    \    isc = eq pid, 0\n    br isc -> L_C1, L_P1\n\
+     L_C1:\n    !isc\n    !pid\n    !cnt\n    !st\n    !slot\n    !slot2\n\
+    \    r = call @sa_unix_lockf(fd, 2, 0)\n\
+    \    a = eq r, -11\n    b = eq r, -13\n    good = or a, b\n    !a\n    !b\n    !r\n\
+    \    r = call @sa_unix_lockf(fd, 3, 0)\n\
+    \    c2 = eq r, -13\n    good = and good, c2\n    !c2\n    !r\n    !fd\n\
+    \    br good -> L_C1Y, L_C1N\n\
+     L_C1Y:\n    !good\n    call @sa_unix_exit(50)\n    return 99\n\
+     L_C1N:\n    !good\n    call @sa_unix_exit(51)\n    return 99\n\
+     L_P1:\n    !isc\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n\
+    \    c = call @chk(w, pid)\n    cnt = add cnt, c\n    !c\n    !w\n    !pid\n\
+    \    v = load st+0 as i32\n    c = call @chk(v, 12800)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    r = call @sa_unix_lockf(fd, 0, 0)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    pid = call @sa_unix_fork()\n\
+    \    isc = eq pid, 0\n    br isc -> L_C2, L_P2\n\
+     L_C2:\n    !isc\n    !pid\n    !cnt\n    !st\n    !slot\n    !slot2\n\
+    \    r = call @sa_unix_lockf(fd, 2, 0)\n\
+    \    good = eq r, 0\n    !r\n    !fd\n\
+    \    br good -> L_C2Y, L_C2N\n\
+     L_C2Y:\n    !good\n    call @sa_unix_exit(0)\n    return 99\n\
+     L_C2N:\n    !good\n    call @sa_unix_exit(52)\n    return 99\n\
+     L_P2:\n    !isc\n    !fd\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    !w\n    !pid\n\
+    \    v = load st+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    r = call @sa_unix_lockf(fd, 9, 0)\n\
+    \    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n    !fd\n\
+    \    r = call @sa_unix_lockf(9999, 2, 0)\n\
+    \    c = call @chk(r, -9)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_std_net_tcp_listen(&HOST, 9, 0, &slot, &slot2)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    port = load slot2+0 as i64\n\
+    \    pos = sgt port, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n\
+    \    r = call @sa_std_net_tcp_listen(&HOST, 9, port, &slot, &slot2)\n\
+    \    c = call @chk(r, 6)\n    cnt = add cnt, c\n    !c\n    !r\n    !port\n\
+    \    en = call @sa_last_errno()\n\
+    \    c = call @chk(en, 98)\n    cnt = add cnt, c\n    !c\n    !en\n\
+    \    !slot\n    !slot2\n    !st\n\
+    \    ok = eq cnt, 13\n    !cnt\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "unix lockf interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_lockf_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "lockf.s" in
+     let opath = Filename.concat dir "lockf.o" in
+     let bpath = Filename.concat dir "lockf" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "unix lockf asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "unix lockf asm" false (Printexc.to_string e))
+
+let test_signal () =
+  let src = prelude ^
+    "@extern sa_signal_watch(sig: i32) -> i32\n\
+     @extern sa_signal_pending() -> u64\n\
+     @extern sa_signal_ignore(sig: i32) -> i32\n\
+     @extern sa_signal_default(sig: i32) -> i32\n\
+     @extern sa_alarm(ms: u64) -> i32\n\
+     @extern sa_sigprocmask(how: i32, set: u64, &old: ptr) -> i32\n\
+     @extern sa_sigpending(&out: ptr) -> i32\n\
+     @extern sa_unix_kill(pid: i32, sig: i32) -> i32\n\
+     @extern sa_unix_fork() -> i32\n\
+     @extern sa_unix_waitpid(pid: i32, &out: ptr, options: i32) -> i32\n\
+     @extern sa_unix_exit(code: i32) -> void\n\
+     @extern sa_std_process_id() -> u32\n\
+     @extern sa_term_epoll_create(flags: u32, &out_handle: ptr) -> i32\n\
+     @extern sa_term_epoll_wait(epoll: u64, &events: ptr, max_events: u64, timeout_ms: i32, &out_count: ptr) -> i32\n\
+     @extern sa_term_epoll_close(handle: u64) -> i32\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_E:\n    ok = eq v, want\n    !v\n    !want\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    return 1\n\
+     L_N:\n    !ok\n    return 0\n\
+     @main() -> i32:\n\
+     L_E:\n\
+    \    cnt = 0 as i64\n    slot = alloc 16\n    evbuf = alloc 64\n    st = alloc 8\n\
+    \    me = call @sa_std_process_id()\n\
+    \    r = call @sa_signal_watch(10)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_signal_watch(9)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_signal_watch(65)\n    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_unix_kill(me, 10)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    p = call @sa_signal_pending()\n    c = call @chk(p, 512)\n    cnt = add cnt, c\n    !c\n    !p\n\
+    \    p = call @sa_signal_pending()\n    c = call @chk(p, 0)\n    cnt = add cnt, c\n    !c\n    !p\n\
+    \    r = call @sa_signal_ignore(15)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_unix_kill(me, 15)\n    !r\n\
+    \    p = call @sa_signal_pending()\n    c = call @chk(p, 0)\n    cnt = add cnt, c\n    !c\n    !p\n\
+    \    r = call @sa_term_epoll_create(0, &slot)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    ep = load slot+0 as u64\n\
+    \    r = call @sa_signal_watch(14)\n    !r\n\
+    \    r = call @sa_alarm(100)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_term_epoll_wait(ep, &evbuf, 4, 5000, &slot)\n\
+    \    c = call @chk(r, 4)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    p = call @sa_signal_pending()\n    c = call @chk(p, 8192)\n    cnt = add cnt, c\n    !c\n    !p\n\
+    \    r = call @sa_alarm(0)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_term_epoll_close(ep)\n    !r\n    !ep\n\
+    \    np = 0 as ptr\n\
+    \    r = call @sa_sigprocmask(0, 512, &slot)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    v = load slot+0 as u64\n    bit = and v, 512\n    !v\n\
+    \    c = call @chk(bit, 0)\n    cnt = add cnt, c\n    !c\n    !bit\n\
+    \    r = call @sa_unix_kill(me, 10)\n    !r\n\
+    \    r = call @sa_sigpending(&slot)\n    !r\n\
+    \    v = load slot+0 as u64\n    bit = and v, 512\n    !v\n\
+    \    c = call @chk(bit, 512)\n    cnt = add cnt, c\n    !c\n    !bit\n\
+    \    p = call @sa_signal_pending()\n\
+    \    c = call @chk(p, 0)\n    cnt = add cnt, c\n    !c\n    !p\n\
+    \    r = call @sa_sigpending(&slot)\n    !r\n\
+    \    v = load slot+0 as u64\n    bit = and v, 512\n    !v\n\
+    \    c = call @chk(bit, 512)\n    cnt = add cnt, c\n    !c\n    !bit\n\
+    \    r = call @sa_sigprocmask(1, 512, &slot)\n\
+    \    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    v = load slot+0 as u64\n    bit = and v, 512\n    !v\n\
+    \    c = call @chk(bit, 512)\n    cnt = add cnt, c\n    !c\n    !bit\n\
+    \    p = call @sa_signal_pending()\n\
+    \    c = call @chk(p, 512)\n    cnt = add cnt, c\n    !c\n    !p\n\
+    \    r = call @sa_sigprocmask(3, 512, &slot)\n\
+    \    c = call @chk(r, -22)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    r = call @sa_sigpending(&np)\n\
+    \    c = call @chk(r, -14)\n    cnt = add cnt, c\n    !c\n    !r\n\
+    \    !np\n\
+    \    pid = call @sa_unix_fork()\n\
+    \    isc = eq pid, 0\n    br isc -> L_C1, L_P1\n\
+     L_C1:\n    !isc\n    !pid\n    !cnt\n    !me\n    !slot\n    !evbuf\n    !st\n\
+    \    r = call @sa_signal_default(10)\n    !r\n\
+    \    me2 = call @sa_std_process_id()\n\
+    \    r = call @sa_unix_kill(me2, 10)\n    !r\n    !me2\n\
+    \    call @sa_unix_exit(44)\n    return 99\n\
+     L_P1:\n    !isc\n    !me\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    !w\n    !pid\n\
+    \    v = load st+0 as i32\n\
+    \    a = eq v, 10\n    b = eq v, 11264\n    good = or a, b\n\
+    \    !a\n    !b\n    !v\n\
+    \    c = call @chk(good, 1)\n    cnt = add cnt, c\n    !c\n    !good\n\
+    \    r = call @sa_signal_default(10)\n    !r\n\
+    \    r = call @sa_signal_default(14)\n    !r\n\
+    \    r = call @sa_signal_default(15)\n    !r\n\
+    \    !slot\n    !evbuf\n    !st\n    ok = eq cnt, 24\n    !cnt\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "signal interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_signal_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "signal.s" in
+     let opath = Filename.concat dir "signal.o" in
+     let bpath = Filename.concat dir "signal" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "signal asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "signal asm" false (Printexc.to_string e))
+
+
+let test_itimer () =
+  let src = prelude ^ {|@extern sa_setitimer(which: i64, interval_ns: i64, value_ns: i64, &old_interval: ptr, &old_value: ptr) -> i64
+@extern sa_getitimer(which: i64, &interval: ptr, &value: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    oi = alloc 8
+    ov = alloc 8
+    gi = alloc 8
+    gv = alloc 8
+    r = call @sa_setitimer(0, 0, 0, &oi, &ov)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_getitimer(0, &gi, &gv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load gi+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load gv+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_setitimer(0, 1500000000, 60000000000, &oi, &ov)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load oi+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ov+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_getitimer(0, &gi, &gv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load gi+0 as i64
+    c = call @chk(v, 1500000000)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load gv+0 as i64
+    a = gt v, 59000000000
+    b = lt v, 60010000000
+    good = and a, b
+    !a
+    !b
+    !v
+    c = call @chk(good, 1)
+    cnt = add cnt, c
+    !c
+    !good
+    r = call @sa_setitimer(0, 0, 0, &oi, &ov)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load oi+0 as i64
+    c = call @chk(v, 1500000000)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ov+0 as i64
+    a = gt v, 59000000000
+    b = lt v, 60010000000
+    good = and a, b
+    !a
+    !b
+    !v
+    c = call @chk(good, 1)
+    cnt = add cnt, c
+    !c
+    !good
+    r = call @sa_getitimer(0, &gi, &gv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load gi+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load gv+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_setitimer(1, 2000000000, 60000000000, &oi, &ov)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_getitimer(1, &gi, &gv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load gi+0 as i64
+    c = call @chk(v, 2000000000)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load gv+0 as i64
+    a = gt v, 59000000000
+    b = lt v, 60010000000
+    good = and a, b
+    !a
+    !b
+    !v
+    c = call @chk(good, 1)
+    cnt = add cnt, c
+    !c
+    !good
+    r = call @sa_setitimer(1, 0, 0, &oi, &ov)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_setitimer(2, 0, 60000000000, &oi, &ov)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_getitimer(2, &gi, &gv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load gi+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load gv+0 as i64
+    a = gt v, 59000000000
+    b = lt v, 60010000000
+    good = and a, b
+    !a
+    !b
+    !v
+    c = call @chk(good, 1)
+    cnt = add cnt, c
+    !c
+    !good
+    r = call @sa_setitimer(2, 0, 0, &oi, &ov)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_setitimer(0, 1500999, 2500000999, &oi, &ov)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_getitimer(0, &gi, &gv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load gi+0 as i64
+    c = call @chk(v, 1500000)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load gv+0 as i64
+    a = gt v, 2400000000
+    b = lt v, 2500001000
+    good = and a, b
+    !a
+    !b
+    !v
+    c = call @chk(good, 1)
+    cnt = add cnt, c
+    !c
+    !good
+    r = call @sa_setitimer(0, 0, 0, &oi, &ov)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load oi+0 as i64
+    c = call @chk(v, 1500000)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_setitimer(3, 0, 0, &oi, &ov)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_setitimer(-1, 0, 0, &oi, &ov)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_setitimer(0, -1, 0, &oi, &ov)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_setitimer(0, 0, -5, &oi, &ov)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_getitimer(3, &gi, &gv)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_getitimer(-1, &gi, &gv)
+    c = call @chk(r, -22)
+    cnt = add cnt, c
+    !c
+    !r
+    np = 0 as ptr
+    r = call @sa_getitimer(0, &np, &gv)
+    c = call @chk(r, -14)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_getitimer(0, &gi, &np)
+    c = call @chk(r, -14)
+    cnt = add cnt, c
+    !c
+    !r
+    !np
+    !oi
+    !ov
+    !gi
+    !gv
+    ok = eq cnt, 40
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|} in
+  expect_run "itimer interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_itimer_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "itimer.s" in
+     let opath = Filename.concat dir "itimer.o" in
+     let bpath = Filename.concat dir "itimer" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "itimer asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "itimer asm" false (Printexc.to_string e))
+
+let test_thr_s1 () =
+  let src = prelude ^
+    "@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n\
+     @extern sa_thr_join(handle: u64, &out: ptr) -> i32\n\
+     @extern sa_thr_detach(handle: u64) -> i32\n\
+     @extern sa_thr_self_id() -> u64\n\
+     @extern sa_thr_yield() -> i32\n\
+     @extern sa_thr_tls_get() -> u64\n\
+     @extern sa_thr_tls_set(v: u64) -> i32\n\
+     @extern sa_fd_close(fd: i32) -> i32\n\
+     @extern sa_last_errno() -> i32\n\
+     @const WORKER_VT = vtable { call = @worker }\n\
+     @worker(&blk: ptr) -> u64:\nL_E:\n\
+    \    r = call @sa_thr_tls_set(777)\n\
+    \    !r\n\
+    \    i = 0 as i64\n\
+     L_LOOP:\n\
+    \    old = atomic_rmw_add blk+0, 1 as u64 seq_cst\n\
+    \    !old\n\
+    \    i = add i, 1\n\
+    \    more = lt i, 10000\n\
+    \    br more -> L_LOOP, L_DONE\n\
+     L_DONE:\n\
+    \    !more\n    !i\n\
+    \    tv = call @sa_thr_tls_get()\n\
+    \    store blk+8, tv as u64\n    !tv\n\
+    \    bad = call @sa_fd_close(-1)\n    !bad\n\
+    \    en = call @sa_last_errno()\n\
+    \    store blk+16, en as u64\n    !en\n\
+    \    tid = call @sa_thr_self_id()\n\
+    \    store blk+24, tid as u64\n    !tid\n\
+    \    !blk\n\
+    \    return 42\n\
+     @ffi_wrapper spawn_thr(&blk: ptr, &slot: ptr, stack: u64) -> i32:\nL_E:\n\
+    \    vt = &WORKER_VT\n\
+    \    fn = load vt+0 as ptr\n\
+    \    safe = assume_safe fn\n\
+    \    c = call @sa_thr_create(*safe, blk, stack, &slot)\n\
+    \    !safe\n    !fn\n    !vt\n    !blk\n    !slot\n    !stack\n\
+    \    return c\n\
+     @main() -> i32:\nL_E:\n\
+    \    blk = alloc 32\n\
+    \    store blk+0, 0 as u64\n\
+    \    r = call @sa_thr_tls_set(111)\n    !r\n\
+    \    badm = call @sa_fd_close(-1)\n    !badm\n\
+    \    slot1 = alloc 8\n    slot2 = alloc 8\n    slot3 = alloc 8\n\
+    \    res1 = alloc 8\n    res2 = alloc 8\n\
+    \    c1 = call @spawn_thr(&blk, &slot1, 0)\n\
+    \    c2 = call @spawn_thr(&blk, &slot2, 65536)\n\
+    \    h1 = load slot1+0 as u64\n\
+    \    h2 = load slot2+0 as u64\n\
+    \    j1 = call @sa_thr_join(h1, &res1)\n\
+    \    j2 = call @sa_thr_join(h2, &res2)\n\
+    \    j1b = call @sa_thr_join(h1, &res1)\n\
+    \    d1b = call @sa_thr_detach(h1)\n\
+    \    c3 = call @spawn_thr(&blk, &slot3, 0)\n\
+    \    h3 = load slot3+0 as u64\n\
+    \    d3 = call @sa_thr_detach(h3)\n\
+    \    d3b = call @sa_thr_detach(h3)\n\
+    \    spins = 0 as i64\n\
+     L_WAIT:\n\
+    \    cnt = atomic_load blk+0 as u64 seq_cst\n\
+    \    done = eq cnt, 30000\n\
+    \    spins = add spins, 1\n\
+    \    over = gt spins, 10000000\n\
+    \    stop = or done, over\n\
+    \    br stop -> L_WAITED, L_YIELD\n\
+     L_YIELD:\n\
+    \    !stop\n    !over\n    !done\n    !cnt\n\
+    \    y = call @sa_thr_yield()\n    !y\n\
+    \    jmp L_WAIT\n\
+     L_WAITED:\n\
+    \    !stop\n    !over\n\
+    \    v1 = load res1+0 as u64\n\
+    \    v2 = load res2+0 as u64\n\
+    \    tls_seen = load blk+8 as u64\n\
+    \    errno_seen = load blk+16 as u64\n\
+    \    tid_seen = load blk+24 as u64\n\
+    \    main_tls = call @sa_thr_tls_get()\n\
+    \    main_errno = call @sa_last_errno()\n\
+    \    main_tid = call @sa_thr_self_id()\n\
+    \    t = add c1, c2\n\
+    \    t = add t, j1\n\
+    \    t = add t, j2\n\
+    \    t = add t, c3\n\
+    \    t = add t, d3\n\
+    \    t = sub t, j1b\n\
+    \    t = sub t, d1b\n\
+    \    t = sub t, d3b\n\
+    \    t = add t, v1\n\
+    \    t = add t, v2\n\
+    \    t = add t, cnt\n\
+    \    t = add t, tls_seen\n\
+    \    t = add t, errno_seen\n\
+    \    t = add t, main_tls\n\
+    \    t = add t, main_errno\n\
+    \    tid_ok = gt tid_seen, 0\n\
+    \    mtid_ok = gt main_tid, 0\n\
+    \    t = add t, tid_ok\n\
+    \    t = add t, mtid_ok\n\
+    \    good = eq t, 31058\n\
+    \    !c1\n    !c2\n    !j1\n    !j2\n    !j1b\n    !d1b\n    !c3\n    !d3\n    !d3b\n\
+    \    !h1\n    !h2\n    !h3\n    !v1\n    !v2\n    !cnt\n    !done\n    !spins\n\
+    \    !tls_seen\n    !errno_seen\n    !tid_seen\n    !main_tls\n    !main_errno\n\
+    \    !main_tid\n    !tid_ok\n    !mtid_ok\n    !t\n\
+    \    !blk\n    !slot1\n    !slot2\n    !slot3\n    !res1\n    !res2\n\
+    \    br good -> L_Y, L_N\n\
+     L_Y:\n    !good\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !good\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "sa_thr s1 interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_thr_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "thr.s" in
+     let opath = Filename.concat dir "thr.o" in
+     let bpath = Filename.concat dir "thr" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "sa_thr s1 asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "sa_thr s1 asm" false (Printexc.to_string e))
+
+
+let test_thr_s2 () =
+  let externs =
+    "@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n\
+     @extern sa_thr_join(handle: u64, &out: ptr) -> i32\n\
+     @extern sa_thr_self_id() -> u64\n\
+     @extern sa_thr_mutex_init(&m: ptr) -> i32\n\
+     @extern sa_thr_mutex_lock(&m: ptr) -> i32\n\
+     @extern sa_thr_mutex_try_lock(&m: ptr) -> i32\n\
+     @extern sa_thr_mutex_unlock(&m: ptr) -> i32\n\
+     @extern sa_thr_mutex_owner(&m: ptr) -> u64\n\
+     @extern sa_thr_cond_init(&c: ptr) -> i32\n\
+     @extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32\n\
+     @extern sa_thr_cond_signal(&c: ptr) -> i32\n\
+     @extern sa_thr_cond_broadcast(&c: ptr) -> i32\n"
+  in
+  let spawn =
+    "     @ffi_wrapper spawn_thr(&blk: ptr, &slot: ptr, stack: u64) -> i32:\nL_E:\n\
+    \    vt = &WORKER_VT\n\
+    \    fn = load vt+0 as ptr\n\
+    \    safe = assume_safe fn\n\
+    \    c = call @sa_thr_create(*safe, blk, stack, &slot)\n\
+    \    !safe\n    !fn\n    !vt\n    !blk\n    !slot\n    !stack\n\
+    \    return c\n"
+  in
+  let src = prelude ^ externs ^
+    "     @const WORKER_VT = vtable { call = @worker }\n\
+     @worker(&blk: ptr) -> u64:\nL_E:\n\
+    \    mtx = ptr_add blk, 32\n\
+    \    cnd = ptr_add blk, 64\n\
+    \    i = 0 as i64\n\
+     L_LOOP:\n\
+    \    r = call @sa_thr_mutex_lock(&mtx)\n    !r\n\
+    \    v = load blk+0 as u64\n\
+    \    v = add v, 1\n\
+    \    store blk+0, v as u64\n    !v\n\
+    \    r = call @sa_thr_mutex_unlock(&mtx)\n    !r\n\
+    \    i = add i, 1\n\
+    \    more = lt i, 10000\n\
+    \    br more -> L_LOOP, L_DONE\n\
+     L_DONE:\n\
+    \    !more\n    !i\n\
+    \    r = call @sa_thr_mutex_lock(&mtx)\n    !r\n\
+    \    w = call @sa_thr_cond_wait(&cnd, &mtx, 50)\n\
+    \    store blk+96, w as i64\n    !w\n\
+    \    r = call @sa_thr_mutex_unlock(&mtx)\n    !r\n\
+    \    !mtx\n    !cnd\n    !blk\n\
+    \    return 7\n" ^ spawn ^
+    "     @main() -> i32:\nL_E:\n\
+    \    blk = alloc 128\n\
+    \    store blk+0, 0 as u64\n\
+    \    mtx = ptr_add blk, 32\n\
+    \    cnd = ptr_add blk, 64\n\
+    \    r1 = call @sa_thr_mutex_init(&mtx)\n\
+    \    r2 = call @sa_thr_cond_init(&cnd)\n\
+    \    r3 = call @sa_thr_mutex_lock(&mtx)\n\
+    \    try1 = call @sa_thr_mutex_try_lock(&mtx)\n\
+    \    own1 = call @sa_thr_mutex_owner(&mtx)\n\
+    \    mtid = call @sa_thr_self_id()\n\
+    \    own_ok = eq own1, mtid\n\
+    \    r4 = call @sa_thr_mutex_unlock(&mtx)\n\
+    \    own0 = call @sa_thr_mutex_owner(&mtx)\n\
+    \    slot1 = alloc 8\n    slot2 = alloc 8\n\
+    \    res1 = alloc 8\n    res2 = alloc 8\n\
+    \    c1 = call @spawn_thr(&blk, &slot1, 0)\n\
+    \    c2 = call @spawn_thr(&blk, &slot2, 0)\n\
+    \    h1 = load slot1+0 as u64\n\
+    \    h2 = load slot2+0 as u64\n\
+    \    j1 = call @sa_thr_join(h1, &res1)\n\
+    \    j2 = call @sa_thr_join(h2, &res2)\n\
+    \    sig = call @sa_thr_cond_signal(&cnd)\n\
+    \    bcast = call @sa_thr_cond_broadcast(&cnd)\n\
+    \    cnt = load blk+0 as u64\n\
+    \    wres = load blk+96 as i64\n\
+    \    v1 = load res1+0 as u64\n\
+    \    v2 = load res2+0 as u64\n\
+    \    t = add r1, r2\n\
+    \    t = add t, r3\n\
+    \    t = sub t, try1\n\
+    \    t = add t, own_ok\n\
+    \    t = add t, r4\n\
+    \    t = add t, own0\n\
+    \    t = add t, c1\n\
+    \    t = add t, c2\n\
+    \    t = add t, j1\n\
+    \    t = add t, j2\n\
+    \    t = add t, sig\n\
+    \    t = add t, bcast\n\
+    \    t = add t, cnt\n\
+    \    t = sub t, wres\n\
+    \    t = add t, v1\n\
+    \    t = add t, v2\n\
+    \    good = eq t, 20141\n\
+    \    !r1\n    !r2\n    !r3\n    !try1\n    !own1\n    !mtid\n    !own_ok\n    !r4\n\
+    \    !own0\n    !c1\n    !c2\n    !h1\n    !h2\n    !j1\n    !j2\n    !sig\n    !bcast\n\
+    \    !cnt\n    !wres\n    !v1\n    !v2\n    !t\n    !mtx\n    !cnd\n    !blk\n\
+    \    !slot1\n    !slot2\n    !res1\n    !res2\n\
+    \    br good -> L_Y, L_N\n\
+     L_Y:\n    !good\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !good\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "sa_thr s2 mutex cond interp" src 0 "ok\n";
+  let asm_run name src =
+    try
+      let m = Compile.load_source ~filename:"<test>" src in
+      ignore (Compile.verify m);
+      let asm = Emit_asm.emit_asm m in
+      let dir =
+        let base = Filename.temp_file "ocaml_sci_thr2_" "" in
+        (try Sys.remove base with _ -> ());
+        Unix.mkdir base 0o755; base
+      in
+      let spath = Filename.concat dir "thr.s" in
+      let opath = Filename.concat dir "thr.o" in
+      let bpath = Filename.concat dir "thr" in
+      let oc = open_out spath in output_string oc asm; close_out oc;
+      let code = Sys.command
+        (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+           opath spath bpath opath bpath bpath) in
+      let out =
+        try let ic = open_in (bpath ^ ".out") in
+          let s = really_input_string ic (in_channel_length ic) in
+          close_in ic; s
+        with _ -> ""
+      in
+      report name (code = 0 && out = "ok\n")
+        (Printf.sprintf "code=%d out=[%s]" code out)
+    with e -> report name false (Printexc.to_string e)
+  in
+  asm_run "sa_thr s2 mutex cond asm" src;
+  let pingpong = prelude ^ externs ^
+    "     @const WORKER_VT = vtable { call = @worker }\n\
+     @worker(&blk: ptr) -> u64:\nL_E:\n\
+    \    mtx = ptr_add blk, 32\n\
+    \    cnd = ptr_add blk, 64\n\
+    \    r = call @sa_thr_mutex_lock(&mtx)\n    !r\n\
+     L_WAIT:\n\
+    \    pred = load blk+0 as u64\n\
+    \    ready = eq pred, 1\n\
+    \    br ready -> L_GO, L_SLEEP\n\
+     L_SLEEP:\n\
+    \    !ready\n    !pred\n\
+    \    w = call @sa_thr_cond_wait(&cnd, &mtx, -1)\n    !w\n\
+    \    jmp L_WAIT\n\
+     L_GO:\n\
+    \    !ready\n    !pred\n\
+    \    store blk+0, 2 as u64\n\
+    \    r = call @sa_thr_cond_signal(&cnd)\n    !r\n\
+    \    r = call @sa_thr_mutex_unlock(&mtx)\n    !r\n\
+    \    !mtx\n    !cnd\n    !blk\n\
+    \    return 9\n" ^ spawn ^
+    "     @main() -> i32:\nL_E:\n\
+    \    blk = alloc 128\n\
+    \    store blk+0, 0 as u64\n\
+    \    mtx = ptr_add blk, 32\n\
+    \    cnd = ptr_add blk, 64\n\
+    \    r = call @sa_thr_mutex_init(&mtx)\n    !r\n\
+    \    r = call @sa_thr_cond_init(&cnd)\n    !r\n\
+    \    slot = alloc 8\n    res = alloc 8\n\
+    \    c = call @spawn_thr(&blk, &slot, 0)\n    !c\n\
+    \    h = load slot+0 as u64\n\
+    \    r = call @sa_thr_mutex_lock(&mtx)\n    !r\n\
+    \    store blk+0, 1 as u64\n\
+    \    r = call @sa_thr_cond_signal(&cnd)\n    !r\n\
+    \    r = call @sa_thr_mutex_unlock(&mtx)\n    !r\n\
+    \    r = call @sa_thr_mutex_lock(&mtx)\n    !r\n\
+     L_WAIT:\n\
+    \    pred = load blk+0 as u64\n\
+    \    done = eq pred, 2\n\
+    \    br done -> L_GO, L_SLEEP\n\
+     L_SLEEP:\n\
+    \    !done\n    !pred\n\
+    \    w = call @sa_thr_cond_wait(&cnd, &mtx, -1)\n    !w\n\
+    \    jmp L_WAIT\n\
+     L_GO:\n\
+    \    !done\n    !pred\n\
+    \    r = call @sa_thr_mutex_unlock(&mtx)\n    !r\n\
+    \    j = call @sa_thr_join(h, &res)\n    !j\n\
+    \    v = load res+0 as u64\n\
+    \    good = eq v, 9\n\
+    \    !v\n    !h\n    !mtx\n    !cnd\n    !blk\n    !slot\n    !res\n\
+    \    br good -> L_Y, L_N\n\
+     L_Y:\n    !good\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !good\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  asm_run "sa_thr s2 cond pingpong asm" pingpong
+
+
 let () =
   test_emit_c ();
   test_tui_pty ();
@@ -222604,6 +225579,27 @@ let () =
   Compile.set_fn_size_limit Compile.default_fn_size_limit;
   Compile.set_fn_size_limit 1_000_000; test_db_boundary ();
   Compile.set_fn_size_limit Compile.default_fn_size_limit;
+  test_atomic_lowering ();
+  test_peephole ();
+  test_perf_quick ();
+  test_inline_asm ();
+  test_inline_single_call ();
+  test_constprop_asm ();
+  test_unix_proc ();
+  test_bidi ();
+  test_ioctl ();
+  test_unix_spawn ();
+  test_unix_fdstat ();
+  test_unix_lockf ();
+  test_signal ();
+  test_itimer ();
+  test_thr_s1 ();
+  test_thr_s2 ();
+  test_sigpipe_asm ();
+  test_object_mode ();
+  test_obj_parse ();
+  test_pg ();
+  test_mysql ();
   test_ws_frag ();
   test_http2_client ();
   test_http_retry ();
@@ -222641,6 +225637,7 @@ let () =
   test_handle_fakes_recycling ();
   test_fmt_b64_recycling ();
   test_compress_recycling ();
+  test_multipart_recycling ();
   test_heap_meta_hardening ();
   test_cons_heap ();
   test_arena_alloc ();
