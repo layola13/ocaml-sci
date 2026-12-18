@@ -43,6 +43,10 @@ function addConn(sock, paths = {}) {
   sock.on("end", () => { c.eof = true; c.graceful = true; wake(c); });
   sock.on("error", (e) => { c.err = e; c.eof = true; wake(c); });
   sock.on("close", () => { c.eof = true; wake(c); });
+  // Paused until first read/poll so a later tls_upgrade/
+  // tls_accept sees the raw stream from byte 0 (ClientHello
+  // must not land in c.buf; node TLSSocket cannot take it back)
+  sock.pause();
   return id;
 }
 function waitFor(c, pred, timeoutMs) {
@@ -220,7 +224,7 @@ async function handle(req) {
       const s = { srv, queue: [], waiters: [], err: null,
                   path: req.path ?? null };
       servers.set(id, s);
-      srv.on("connection", (sock) => { s.queue.push(sock); wake(s); });
+      srv.on("connection", (sock) => { sock.pause(); s.queue.push(sock); wake(s); });
       srv.on("error", (e) => { s.err = e; wake(s); });
       await new Promise((resolve, reject) => {
         srv.once("error", reject);
@@ -265,6 +269,7 @@ async function handle(req) {
     case "read": case "peek": {
       const c = conns.get(req.id);
       if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
+      c.sock.resume();
       const ok = await waitFor(c, () => c.buf.length > 0 || c.eof, req.timeoutMs);
       if (!ok && c.buf.length === 0 && !c.eof) return { timeout: true, data: "", eof: false };
       const n = Math.min(req.max, c.buf.length);
@@ -323,6 +328,7 @@ async function handle(req) {
     case "poll": {
       const c = conns.get(req.id);
       if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
+      c.sock.resume();
       const readable = () => c.buf.length > 0 || c.eof;
       if ((req.interests & 1) && !readable())
         await waitFor(c, readable, req.timeoutMs);
@@ -421,6 +427,8 @@ async function handle(req) {
         }
         return ev & it.interests;
       };
+      for (const it of req.items)
+        if (it.kind === "conn") conns.get(it.id)?.sock.resume();
       const deadline = req.timeoutMs < 0 ? Infinity : Date.now() + req.timeoutMs;
       while (true) {
         const events = req.items.map(readyOf);
@@ -485,9 +493,6 @@ async function handle(req) {
       if (req.op === "tls_accept") {
         const c = conns.get(req.id);
         if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
-        if (c.buf.length > 0)
-          throw Object.assign(new Error("buffered plaintext before tls accept"),
-                              { code: "EIO" });
         conns.delete(req.id);
         const ctxOpts = { cert: req.cert, key: req.key };
         if (req.alpn && req.alpn.length) ctxOpts.ALPNProtocols = req.alpn;
@@ -498,8 +503,29 @@ async function handle(req) {
           ctxOpts.rejectUnauthorized = false;
           if (ca.length) ctxOpts.ca = ca;
         }
-        sock = new tls.TLSSocket(c.sock,
-          { isServer: true, secureContext: tls.createSecureContext(ctxOpts) });
+        // node TLSSocket server wrap over an accepted socket does
+        // not handshake (verified); proxy through an ephemeral
+        // internal tls server instead, piping raw bytes both ways
+        // (buffered ClientHello first).
+        sock = await new Promise((resolve, reject) => {
+          const inner = tls.createServer(ctxOpts, (ts) => {
+            inner.close();
+            ts.__secure = true;
+            resolve(ts);
+          });
+          inner.once("error", reject);
+          inner.listen(0, "127.0.0.1", () => {
+            const up = net.connect(inner.address().port, "127.0.0.1",
+              () => {
+                if (c.buf.length) up.write(c.buf);
+                c.sock.removeAllListeners("data");
+                c.sock.pipe(up);
+                up.pipe(c.sock);
+                c.sock.resume();
+              });
+            up.on("error", () => {});
+          });
+        });
       } else {
         if (req.servername) opts.servername = req.servername;
         if (req.verifyHost && req.verifyHost !== req.servername)
@@ -508,25 +534,30 @@ async function handle(req) {
         if (req.op === "tls_upgrade") {
           const c = conns.get(req.id);
           if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
-          if (c.buf.length > 0)
-            throw Object.assign(new Error("buffered plaintext before start_tls"),
-                                { code: "EIO" });
+          if (c.buf.length > 0) { c.sock.pause(); c.sock.unshift(c.buf); }
           conns.delete(req.id);
           opts.socket = c.sock;
           sock = tls.connect(opts);
+          c.sock.resume();
         } else {
           opts.host = req.host;
           opts.port = req.port;
           sock = tls.connect(opts);
         }
       }
-      await new Promise((resolve, reject) => {
+      if (!sock.__secure) await new Promise((resolve, reject) => {
         const t = setTimeout(() => { sock.destroy();
           reject(Object.assign(new Error("tls handshake timeout"),
                                { code: "ETIMEDOUT" })); }, req.timeoutMs);
         sock.once("secureConnect", () => { clearTimeout(t); resolve(); });
         sock.once("error", (e) => { clearTimeout(t); reject(e); });
       });
+      if (req.op === "tls_accept" && req.requestCert &&
+          (!sock.authorized || !sock.getPeerCertificate()?.raw)) {
+        sock.destroy();
+        throw Object.assign(new Error("client cert verify failed"),
+                            { code: "TLS_VERIFY" });
+      }
       if (req.verifySelfSigned) {
         const cert = sock.getPeerCertificate();
         const now = Date.now();

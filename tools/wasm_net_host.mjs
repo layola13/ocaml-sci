@@ -14,6 +14,7 @@
 import { createHash, randomBytes, X509Certificate } from "node:crypto";
 import { existsSync, readSync } from "node:fs";
 import { hostname, networkInterfaces } from "node:os";
+import { createSecureContext } from "node:tls";
 import { CHUNK, BLOCK_CAP_MS, rpc } from "./wasm_net_bridge.mjs";
 
 
@@ -4162,6 +4163,190 @@ export function makeNetEnv(H) {
       if (out === 0n) return -22n;
       storeU64(out, 0n);
       return h === 0n ? -22n : -1n;
+    },
+  });
+
+  // server ctx/session tables
+  const tlsServerCtxs = new Map();
+  const tlsServerSessions = new Map();
+  const pemBlocks = (pem, label) => {
+    const re = new RegExp(
+      `-----BEGIN ${label}-----([\\s\\S]*?)-----END ${label}-----`, "g");
+    const out = [];
+    let m;
+    while ((m = re.exec(pem)) !== null) {
+      const body = m[1].replace(/\s+/g, "");
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body) || body.length % 4 !== 0)
+        return null;
+      out.push(`-----BEGIN ${label}-----\n${m[1].trim()}\n` +
+               `-----END ${label}-----\n`);
+    }
+    return out;
+  };
+  const keyBlock = (pem) => {
+    for (const label of ["PRIVATE KEY", "RSA PRIVATE KEY",
+                         "EC PRIVATE KEY"]) {
+      const blocks = pemBlocks(pem, label);
+      if (blocks === null) return null;
+      if (blocks.length) return blocks[0];
+    }
+    return "";
+  };
+  const tlsCtxCreate = (memory) => (aPtr, aLen, bPtr, bLen, out) => {
+    if (out === 0n) return -22n;
+    storeU64(out, 0n);
+    const l0 = Number(aLen), l1 = Number(bLen);
+    if (aPtr === 0n || bPtr === 0n || l0 < 0 || l1 < 0) return -22n;
+    const a = memStr(aPtr, aLen), b = memStr(bPtr, bLen);
+    let certPem, keyPem;
+    if (memory) {
+      certPem = a; keyPem = b;
+    } else {
+      if (l0 >= 4096 || l1 >= 4096) return -22n;
+      certPem = tlsReadFile(a);
+      keyPem = tlsReadFile(b);
+      if (certPem === null || keyPem === null) return -5n;
+    }
+    const pemErr = memory ? -22n : -5n;
+    const certs = pemBlocks(certPem, "CERTIFICATE");
+    if (certs === null || certs.length === 0) return pemErr;
+    const key = keyBlock(keyPem);
+    if (key === null || key === "") return pemErr;
+    // files: first cert only, key match deferred to accept;
+    // memory: full chain, key checked now (node secure context)
+    const cert = memory ? certs.join("") : certs[0];
+    if (memory) {
+      try {
+        createSecureContext({ cert, key });
+      } catch { return -5n; }
+    } else {
+      // still reject unparseable DER/key material at create
+      try { new X509Certificate(certs[0]); } catch { return -5n; }
+    }
+    const h = allocHandle();
+    tlsServerCtxs.set(h, { cert, key, alpn: [], requireCert: false,
+                           caPem: null, minV: 0, maxV: 0 });
+    storeU64(out, BigInt(h));
+    return 0n;
+  };
+  Object.assign(env, {
+    sa_std_tls_server_supported: tlsSupported,
+    sa_std_tls_server_status_json: tlsStatusJson("server",
+      '{"module":"tls_server","backend":"native-ocaml",' +
+      '"supported":true,"protocolMachine":true}'),
+    ...tlsBufferTrio("server"),
+    sa_std_tls_server_ctx_create: tlsCtxCreate(false),
+    sa_std_tls_server_ctx_create_memory: tlsCtxCreate(true),
+    sa_std_tls_server_ctx_free(h) {
+      if (h === 0n) return 0n;
+      return tlsServerCtxs.delete(Number(h)) ? 0n : -22n;
+    },
+    sa_std_tls_server_ctx_set_alpn(h, ptr, len) {
+      const ctx = tlsServerCtxs.get(Number(h));
+      if (!ctx) return -22n;
+      if (Number(len) < 0 || ptr === 0n) return -22n;
+      const csv = Number(len) === 0 ? "" : memStr(ptr, len);
+      if (csv === "") { ctx.alpn = []; return 0n; }
+      const pieces = csv.split(",").map((p) => p.replace(/^[ \t]+|[ \t]+$/g, ""));
+      if (pieces.some((p) => p === "" || Buffer.byteLength(p) > 255))
+        return -22n;
+      ctx.alpn = pieces;
+      return 0n;
+    },
+    sa_std_tls_server_ctx_require_client_cert(h, ptr, len) {
+      const ctx = tlsServerCtxs.get(Number(h));
+      if (!ctx) return -22n;
+      const n = Number(len);
+      if (n < 0) return -22n;
+      let pem;
+      if (n === 0) {
+        pem = ["/etc/ssl/certs/ca-certificates.crt",
+               "/etc/pki/tls/certs/ca-bundle.crt",
+               "/etc/ssl/cert.pem", "/etc/pki/tls/cert.pem"]
+          .map(tlsReadFile).find((p) => p !== null) ?? null;
+        if (pem === null) return -5n;
+      } else {
+        if (ptr === 0n || n >= 4096) return -22n;
+        pem = tlsReadFile(memStr(ptr, len));
+        if (pem === null) return -5n;
+      }
+      const blocks = pemBlocks(pem, "CERTIFICATE");
+      if (blocks === null || blocks.length === 0) return -5n;
+      const anchors = blocks.filter((b) => {
+        try { new X509Certificate(b); return true; } catch { return false; }
+      });
+      if (anchors.length === 0) return -5n;
+      ctx.caPem = pem;
+      ctx.requireCert = true;
+      return 0n;
+    },
+    sa_std_tls_server_ctx_set_version_bounds(h, mn, mx) {
+      const ctx = tlsServerCtxs.get(Number(h));
+      if (!ctx) return -22n;
+      const valid = (v) => v === 0 || v === 2 || v === 3;
+      if (!valid(Number(mn))) return -22n;
+      ctx.minV = Number(mn);
+      if (!valid(Number(mx))) return -22n;
+      ctx.maxV = Number(mx);
+      return 0n;
+    },
+    sa_std_tls_server_accept(h, fd, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const ctx = tlsServerCtxs.get(Number(h));
+      if (!ctx) return -22n;
+      const fdInt = Number(fd);
+      if (fdInt < 0) return -22n;
+      // interp bounds excluding TLS 1.3 fail -1 at accept
+      if (ctx.maxV === 2) return -1n;
+      const s = streams.get(fdInt) ?? rawFds.get(fdInt);
+      if (!s || s.id === undefined) return -5n;
+      streams.delete(fdInt);
+      rawFds.delete(fdInt);
+      const r = rpc({ op: "tls_accept", id: s.id, cert: ctx.cert,
+                      key: ctx.key, alpn: ctx.alpn,
+                      requestCert: ctx.requireCert,
+                      caPems: ctx.caPem ? [ctx.caPem] : [],
+                      useSystemRoots: false,
+                      minVersion: ctx.minV === 3 ? "TLSv1.3" : undefined,
+                      maxVersion: ctx.maxV === 3 ? "TLSv1.3" : undefined },
+                    15000);
+      if (r.error) return tlsErrCode(r.error);
+      const sh = allocHandle();
+      tlsServerSessions.set(sh, { id: r.id, dead: false,
+        protocol: r.protocol, cipher: r.cipher, alpn: r.alpn,
+        certs: ctx.requireCert ? r.certs : [], verifyResult: 0 });
+      storeU64(out, BigInt(sh));
+      return 0n;
+    },
+    sa_std_tls_server_read: tlsReadWrite("server", true),
+    sa_std_tls_server_write: tlsReadWrite("server", false),
+    sa_std_tls_server_close: tlsCloseConn(tlsServerSessions),
+    sa_std_tls_server_negotiated_json(h, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const s = tlsServerSessions.get(Number(h));
+      if (!s) return -22n;
+      storeU64(out, BigInt(probeAlloc("tls_server",
+                                      negotiatedJson(s, false))));
+      return 0n;
+    },
+    sa_std_tls_server_peer_cert_chain_json(h, out) {
+      if (out === 0n) return -22n;
+      storeU64(out, 0n);
+      const s = tlsServerSessions.get(Number(h));
+      if (!s) return -22n;
+      storeU64(out, BigInt(probeAlloc("tls_server",
+                                      peerChainJson(s.certs))));
+      return 0n;
+    },
+    sa_std_tls_server_session_verify_result(h, out) {
+      if (out === 0n) return -22n;
+      storeU32(out, 0);
+      const s = tlsServerSessions.get(Number(h));
+      if (!s) return -22n;
+      storeU32(out, s.verifyResult);
+      return 0n;
     },
   });
   return env;
