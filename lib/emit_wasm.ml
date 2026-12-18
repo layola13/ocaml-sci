@@ -932,7 +932,7 @@ let emit_alloc_gen ctx b dst size size_slot =
        i64_const b 15L; byte b 0x7c;
        i64_const b (-16L); byte b 0x83;
        set_local b ctx.tmp_local);
-  i64_const b 0L; set_reg ctx b dst;
+  (* unit 33: dst = 0 deferred until the fast path misses *)
   (* unit 27 fast path: exact-fit head block (the alloc/release
      churn pattern) pops without the search loop / split checks *)
   global_get b 1;
@@ -949,6 +949,7 @@ let emit_alloc_gen ctx b dst size size_slot =
   byte b 0x0c; uleb_int b 2 (* br done *);
   byte b 0x0b; (* end if exact fit *)
   byte b 0x0b; (* end if freehead *)
+  i64_const b 0L; set_reg ctx b dst;
   i64_const b 0L; set_local b prev;
   (* block search_done / loop search: first fit over the
      address-ordered free list *)
@@ -1028,7 +1029,9 @@ let emit_release ctx b r =
   and blk = ctx.aux_local + 2 and nxt = ctx.aux_local + 4
   and sz = ctx.aux_local + 5 in
   byte b 0x02; byte b 0x40; (* block done *)
-  emit_reg_as ctx b r WI64; byte b 0x50; byte b 0x0d; uleb_int b 0;
+  (* unit 33: no separate r == 0 check -- r < 16 wraps blk to a
+     huge unsigned value the heap-top check rejects, and
+     16 <= r < heap_base + 16 fails the heap-base check *)
   emit_reg_as ctx b r WI64; i64_const b 16L; byte b 0x7d; set_local b blk;
   get_local b blk; i64_const b (Int64.of_int ctx.lay.heap_base);
   byte b 0x54 (* lt_u *); byte b 0x0d; uleb_int b 0;
@@ -1053,7 +1056,7 @@ let emit_release ctx b r =
      coalesce checks *)
   global_get b 1; byte b 0x50 (* eqz *);
   byte b 0x04; byte b 0x40;
-  store_i64_at b blk 0 (fun () -> get_local b sz);
+  (* unit 33: size word already holds sz, only the link changes *)
   store_i64_at b blk 8 (fun () -> i64_const b 0L);
   get_local b blk; global_set b 1;
   byte b 0x0c; uleb_int b 1 (* br done *);
