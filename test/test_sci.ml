@@ -78466,6 +78466,281 @@ let corpus2_src =
     \    call @sa_print_bytes(&ERR_MSG, 4)\n\
     \    return 1\n"
 
+(* process stream raw-fd roundtrip: child stdout/stderr handles
+   hand out a stable raw fd (synthetic in JS, where the pipe end
+   lives in the python3 supervisor) that into_raw/from_raw/
+   dup_raw/close_raw rewrap onto the same pipe *)
+let procfd_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const TRUEB = utf8:"true"
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_process_spawn_stream(&argv: ptr, argv_len: u64, &out_proc: ptr, &out_stdout: ptr, &out_stderr: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_std_process_close(handle: u64) -> i32
+@extern sa_std_fd_as_raw(handle: u64, &out_fd: ptr) -> i32
+@extern sa_std_fd_into_raw(handle: u64, &out_fd: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i32, &out_handle: ptr) -> i32
+@extern sa_std_fd_dup_raw(fd: i32, &out_handle: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i32) -> i32
+@extern sa_fs_file_read(file: u64, &buf: ptr, cap: u64) -> i32
+@extern sa_fs_file_close(file: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = ne v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    argv = alloc 32
+    s1 = alloc 16
+    s2 = alloc 16
+    s3 = alloc 16
+    slot = alloc 16
+    buf = alloc 64
+    store argv+0, &TRUEB as ptr
+    store argv+8, 4 as u64
+    v = call @sa_std_process_spawn_stream(&argv, 1, &s1, &s2, &s3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    hp = load s1+0 as u64
+    ho = load s2+0 as u64
+    he = load s3+0 as u64
+    v = call @sa_std_fd_as_raw(ho, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    fd1 = load slot+0 as i32
+    c = call @chkne(fd1, -1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_fd_as_raw(ho, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    fd2 = load slot+0 as i32
+    c = call @chk(fd2, fd1)
+    cnt = add cnt, c
+    !c
+    !fd2
+    v = call @sa_std_fd_into_raw(ho, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    fd3 = load slot+0 as i32
+    c = call @chk(fd3, fd1)
+    cnt = add cnt, c
+    !c
+    !fd3
+    v = call @sa_std_fd_from_raw(fd1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    ho2 = load slot+0 as u64
+    c = call @chkne(ho2, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_fd_as_raw(ho2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    fd4 = load slot+0 as i32
+    c = call @chk(fd4, fd1)
+    cnt = add cnt, c
+    !c
+    !fd4
+    !fd1
+    v = call @sa_std_fd_as_raw(he, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    fde = load slot+0 as i32
+    c = call @chkne(fde, -1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_fd_dup_raw(fde, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    hd = load slot+0 as u64
+    c = call @chkne(hd, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_file_close(hd)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !hd
+    v = call @sa_std_process_wait(hp, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    code = load slot+0 as i32
+    c = call @chk(code, 0)
+    cnt = add cnt, c
+    !c
+    !code
+    v = call @sa_fs_file_close(ho2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !ho2
+    v = call @sa_std_fd_close_raw(fde)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !fde
+    v = call @sa_fs_file_read(he, &buf, 64)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_file_close(he)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !he
+    !ho
+    v = call @sa_std_process_close(hp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !hp
+    !argv
+    !s1
+    !s2
+    !s3
+    !slot
+    !buf
+    done = eq cnt, 23
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+(* BigInt value model: wide literals (529: 2^53+1), 64-bit
+   arithmetic/hash mixing past 2^53, u64 load/store roundtrip,
+   unsigned div/rem/cmp on u64max, fmt_i64 of a wide value *)
+let corpus3_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const WANT = utf8:"-3520439933403132911"
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64(val: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    x = 9007199254740993 as i64
+    y = sub x, 9007199254740992
+    c = call @chk(y, 1)
+    cnt = add cnt, c
+    !c
+    !y
+    h = 1469598103934665603 as i64
+    h = xor h, 44
+    h = mul h, 1099511628211
+    h = xor h, 55
+    h = mul h, 1099511628211
+    h = xor h, 66
+    h = mul h, 1099511628211
+    buf = alloc 64
+    store buf+0, h as i64
+    h2 = load buf+0 as i64
+    c = call @chk(h2, h)
+    cnt = add cnt, c
+    !c
+    !h2
+    fb = call @sa_fmt_i64(h, 10)
+    fp = call @sa_fmt_buffer_data(fb)
+    fl = call @sa_fmt_buffer_len(fb)
+    c = call @chk(fl, 19)
+    cnt = add cnt, c
+    !c
+    b0 = load fp+0 as u8
+    c = call @chk(b0, 50)
+    cnt = add cnt, c
+    !c
+    !b0
+    b19 = load fp+18 as u8
+    c = call @chk(b19, 48)
+    cnt = add cnt, c
+    !c
+    !b19
+    !fb
+    !fp
+    !fl
+    !h
+    m = -1 as u64
+    store buf+8, m as u64
+    m2 = load buf+8 as u64
+    c = call @chk(m2, -1)
+    cnt = add cnt, c
+    !c
+    r = urem m2, 2
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    q = udiv m2, 3
+    c = call @chk(q, 6148914691236517205)
+    cnt = add cnt, c
+    !c
+    !q
+    u = ugt m2, 9223372036854775807
+    c = call @chk(u, 1)
+    cnt = add cnt, c
+    !c
+    !u
+    !m
+    !m2
+    !x
+    !buf
+    done = eq cnt, 9
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let test_js_e2e () =
   let have_node =
     Sys.command "command -v node >/dev/null 2>&1" = 0
@@ -88514,6 +88789,8 @@ L_N:\n\
         ("httpclientvar", httpclientvar_src);
         ("corpus1", corpus1_src);
         ("corpus2", corpus2_src);
+        ("procfd", procfd_src);
+        ("corpus3", corpus3_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in

@@ -10,9 +10,15 @@
    - One JS function per SA function with a body.  Labels become
      blocks of a [while]/[switch] state machine, so [jmp]/[br] keep
      their exact IR meaning without restructuring control flow.
-   - Registers are JS locals.  Scalar values are JS numbers: i64/u64
-     are exact up to 2^53 (disclosed limit of this first segment;
-     wider exactness needs a BigInt value model).
+   - Registers are JS locals.  Narrow scalars, pointers and floats
+     are JS numbers; 64-bit integer values (i64/u64 op results,
+     loads and wide literals) are JS BigInts, signed-held, so
+     64-bit arithmetic is exact over the full range.  Boundaries
+     convert: extern arguments go through [__num] (exactness past
+     2^53 is lost only where an extern helper itself works in
+     Number; [sa_fmt_i64]/[sa_fmt_u64] take the BigInt raw),
+     narrow stores/truncations return Number, comparisons accept
+     either representation ([__eq] family).
    - Pointers are offsets into a 16 MiB linear memory ([Uint8Array]
      + [DataView], little-endian).  [@const] blobs and text literals
      are interned into it at startup; [alloc]/[stack_alloc] bump it
@@ -1251,8 +1257,13 @@ let runtime = {js|
 const __mem = new Uint8Array(16 * 1024 * 1024);
 const __dv = new DataView(__mem.buffer);
 let __heap = 1024;
+function __num(v) { return typeof v === "bigint" ? Number(v) : v; }
+function __truncn(v) { return Math.trunc(__num(v)); }
+function __bigret(v) {
+  return typeof v === "number" ? BigInt(__truncn(v)) : v;
+}
 let __alloc = function (n) {
-  n = Math.max(8, (Math.trunc(n) + 7) & ~7);
+  n = Math.max(8, (__truncn(__num(n)) + 7) & ~7);
   const p = __heap;
   __heap += n;
   if (__heap > __mem.length) throw new Error("sa-js: out of memory");
@@ -1265,17 +1276,20 @@ function __intern(bytes) {
 }
 const __decoder = new TextDecoder();
 function __print(ptr, len) {
+  ptr = __truncn(__num(ptr)); len = __truncn(__num(len));
   if (typeof process !== "undefined" && process.stdout)
     process.stdout.write(Buffer.from(__mem.subarray(ptr, ptr + len)));
   else console.log(__decoder.decode(__mem.subarray(ptr, ptr + len)));
 }
 function __exit(code) {
+  code = __truncn(__num(code));
   if (typeof process !== "undefined" && process.exit) process.exit(code | 0);
   throw new Error("sa-js: exit " + code);
 }
 function __panic(code, msg) {
+  code = __truncn(__num(code));
   const e = new Error("sa-js: panic " + code + (msg ? ": " + msg : ""));
-  e.__sa_panic_code = Math.trunc(code);
+  e.__sa_panic_code = code;
   e.__sa_panic_msg = msg || "panic";
   throw e;
 }
@@ -1296,50 +1310,81 @@ function __run_main() {
 }
 let __fns = [];
 function __call_indirect(fn, args) {
-  const f = __fns[fn - 1];
+  const f = __fns[__truncn(__num(fn)) - 1];
   if (!f) throw new Error("sa-js: call_indirect target is not a function pointer");
   return f(...args);
 }
-function __sdiv(a, b) { if (b === 0) __panic(100, "division by zero"); return Math.trunc(a / b); }
+function __sdiv(a, b) { if (b === 0) __panic(100, "division by zero"); return __truncn(a / b); }
 function __srem(a, b) { if (b === 0) __panic(100, "division by zero"); return a % b; }
-function __u(a) { return a < 0 ? a + 18446744073709551616 : a; }
-/* Unsigned 64-bit ops go through BigInt on the signed-held value:
-   __u(-1) rounds to 2^64 as a double, losing the low bits (388:
-   u64max rem 2 is 1, not 0).  Results are exact to 2^53. */
-function __u64(a) { return BigInt.asUintN(64, BigInt(Math.trunc(a))); }
-function __udiv(a, b) { if (b === 0) __panic(100, "division by zero"); return Number(__u64(a) / __u64(b)); }
-function __urem(a, b) { if (b === 0) __panic(100, "division by zero"); return Number(__u64(a) % __u64(b)); }
+function __u(a) { return Number(__u64(a)); }
+/* Unsigned 64-bit ops reinterpret the signed-held BigInt:
+   u64max is -1n, rem 2 is 1 (388). */
+function __i64(a) {
+  return typeof a === "bigint" ? a : BigInt(__truncn(a));
+}
+function __u64(a) { return BigInt.asUintN(64, __i64(a)); }
+function __udiv(a, b) { if (__i64(b) === 0n) __panic(100, "division by zero"); return BigInt.asIntN(64, __u64(a) / __u64(b)); }
+function __urem(a, b) { if (__i64(b) === 0n) __panic(100, "division by zero"); return BigInt.asIntN(64, __u64(a) % __u64(b)); }
 function __ucmp(a, b) { const x = __u64(a), y = __u64(b); return x < y ? -1 : x > y ? 1 : 0; }
-function __lshr64(a, s) { return Number(BigInt.asIntN(64, __u64(a) >> BigInt(Math.trunc(s) & 63))); }
-function __band(a, b) { return Number(BigInt(Math.trunc(a)) & BigInt(Math.trunc(b))); }
-function __bor(a, b) { return Number(BigInt(Math.trunc(a)) | BigInt(Math.trunc(b))); }
-function __bxor(a, b) { return Number(BigInt(Math.trunc(a)) ^ BigInt(Math.trunc(b))); }
-function __bnot(a) { return Number(~BigInt(Math.trunc(a))); }
-/* 64-bit integer arithmetic wraps in BigInt before Number():
+function __lshr64(a, s) { return BigInt.asIntN(64, __u64(a) >> BigInt(__truncn(__num(s)) & 63)); }
+function __band(a, b) { return __i64(a) & __i64(b); }
+function __bor(a, b) { return __i64(a) | __i64(b); }
+function __bxor(a, b) { return __i64(a) ^ __i64(b); }
+function __bnot(a) { return ~__i64(a); }
+function __eq(a, b) {
+  return (typeof a === "bigint" || typeof b === "bigint"
+    ? __i64(a) === __i64(b) : a === b) ? 1 : 0;
+}
+function __ne(a, b) { return __eq(a, b) ? 0 : 1; }
+function __slt(a, b) {
+  return (typeof a === "bigint" || typeof b === "bigint"
+    ? __i64(a) < __i64(b) : a < b) ? 1 : 0;
+}
+function __sle(a, b) {
+  return (typeof a === "bigint" || typeof b === "bigint"
+    ? __i64(a) <= __i64(b) : a <= b) ? 1 : 0;
+}
+function __sgt(a, b) {
+  return (typeof a === "bigint" || typeof b === "bigint"
+    ? __i64(a) > __i64(b) : a > b) ? 1 : 0;
+}
+function __sge(a, b) {
+  return (typeof a === "bigint" || typeof b === "bigint"
+    ? __i64(a) >= __i64(b) : a >= b) ? 1 : 0;
+}
+function __f64v(a) { return typeof a === "bigint" ? Number(a) : a; }
+function __fptosi64(a) {
+  if (Number.isNaN(a)) return 0n;
+  if (a === Infinity) return 9223372036854775807n;
+  if (a === -Infinity) return -9223372036854775808n;
+  return BigInt.asIntN(64, BigInt(__truncn(a)));
+}
+/* 64-bit integer arithmetic is BigInt throughout, signed-held:
    plain double ops lose the low bits once the exact result
    passes 2^53 (hash write: (seed ^ 1) * prime in double made
-   true/false hashes collide; wrapping first keeps the prime
-   delta visible at double spacing).  Results are signed-held
-   and exact to 2^53, the disclosed value-model limit. */
-function __i64(a) { return BigInt(Math.trunc(a)); }
-function __w64(x) { return Number(BigInt.asIntN(64, x)); }
+   true/false hashes collide).  Operands may still arrive as
+   Number (narrow registers, small literals, extern returns);
+   [__i64] normalizes either representation. */
+function __w64(x) { return BigInt.asIntN(64, x); }
 function __add64(a, b) { return __w64(__i64(a) + __i64(b)); }
 function __sub64(a, b) { return __w64(__i64(a) - __i64(b)); }
 function __mul64(a, b) { return __w64(__i64(a) * __i64(b)); }
 function __neg64(a) { return __w64(-__i64(a)); }
-function __shl64(a, s) { return __w64(__i64(a) << BigInt(Math.trunc(s) & 63)); }
-function __ashr64(a, s) { return Number(__i64(a) >> BigInt(Math.trunc(s) & 63)); }
-function __sdiv64(a, b) { if (b === 0) __panic(100, "division by zero"); return __w64(__i64(a) / __i64(b)); }
-function __srem64(a, b) { if (b === 0) __panic(100, "division by zero"); return __w64(__i64(a) % __i64(b)); }
+function __shl64(a, s) { return __w64(__i64(a) << BigInt(__truncn(__num(s)) & 63)); }
+function __ashr64(a, s) { return __i64(a) >> BigInt(__truncn(__num(s)) & 63); }
+function __sdiv64(a, b) { if (__i64(b) === 0n) __panic(100, "division by zero"); return __w64(__i64(a) / __i64(b)); }
+function __srem64(a, b) { if (__i64(b) === 0n) __panic(100, "division by zero"); return __w64(__i64(a) % __i64(b)); }
 function __trunc(v, bits) {
   if (bits >= 64) return v;
+  if (typeof v === "bigint") return Number(BigInt.asUintN(bits, v));
   const m = 2 ** bits;
-  let x = Math.trunc(v) % m;
+  let x = __truncn(v) % m;
   if (x < 0) x += m;
   return x;
 }
 function __sext(v, bits) {
   if (bits >= 64) return v;
+  if (typeof v === "bigint") return Number(BigInt.asIntN(bits, v));
   const x = __trunc(v, bits);
   return x >= 2 ** (bits - 1) ? x - 2 ** bits : x;
 }
@@ -1353,8 +1398,8 @@ function __bitcast_f2i(v, srcBits, dstBits, signed) {
   /* 64-bit pattern: mask/sign-convert in BigInt before Number(),
      which would round the raw pattern (all-ones NaN 404 became
      2**64, low bits of narrow targets were lost).  A 64-bit
-     target is signed-held for both i64 and u64 (u64max = -1,
-     the load model), exact inside the 2^53 value limit. */
+     target is signed-held for both i64 and u64 (u64max = -1n,
+     the load model). */
   __bc_dv.setFloat64(0, v, true);
   let b = __bc_dv.getBigUint64(0, true);
   if (dstBits < 64) {
@@ -1362,14 +1407,14 @@ function __bitcast_f2i(v, srcBits, dstBits, signed) {
     const x = Number(b);
     return signed ? __sext(x, dstBits) : x;
   }
-  return Number(BigInt.asIntN(64, b));
+  return BigInt.asIntN(64, b);
 }
 function __bitcast_i2f32(v) {
   __bc_dv.setUint32(0, __trunc(v, 32), true);
   return __bc_dv.getFloat32(0, true);
 }
 function __bitcast_i2f64(v) {
-  __bc_dv.setBigUint64(0, BigInt.asUintN(64, BigInt(Math.trunc(v))), true);
+  __bc_dv.setBigUint64(0, BigInt.asUintN(64, __i64(v)), true);
   return __bc_dv.getFloat64(0, true);
 }
 /* mmap/munmap/mprotect + sys_write_file/sys_read_file mirror the
@@ -1379,7 +1424,7 @@ function __bitcast_i2f64(v) {
    count or -1; sys_read_file reads the whole file into a fresh
    buffer with the length via the out slot, null on any failure. */
 function __mmap(fd, len) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return 0;
   return __alloc(Math.max(1, len));
 }
@@ -1387,10 +1432,10 @@ function __sys_write_file(pathPtr, pathLen, dataPtr, dataLen) {
   const fs = __node_fs();
   if (!fs) return -1;
   try {
-    const path = __latin1(__mem.subarray(pathPtr, pathPtr + Math.trunc(pathLen)));
+    const path = __latin1(__mem.subarray(pathPtr, pathPtr + __truncn(pathLen)));
     fs.writeFileSync(path,
-      Buffer.from(__mem.subarray(dataPtr, dataPtr + Math.trunc(dataLen))));
-    return Math.trunc(dataLen);
+      Buffer.from(__mem.subarray(dataPtr, dataPtr + __truncn(dataLen))));
+    return __truncn(dataLen);
   } catch (e) { return -1; }
 }
 function __sys_read_file(pathPtr, pathLen, lenSlot) {
@@ -1398,7 +1443,7 @@ function __sys_read_file(pathPtr, pathLen, lenSlot) {
   const fs = __node_fs();
   if (!fs) return 0;
   try {
-    const path = __latin1(__mem.subarray(pathPtr, pathPtr + Math.trunc(pathLen)));
+    const path = __latin1(__mem.subarray(pathPtr, pathPtr + __truncn(pathLen)));
     const data = fs.readFileSync(path);
     const p = __alloc(Math.max(1, data.length));
     __mem.set(data, p);
@@ -1407,6 +1452,7 @@ function __sys_read_file(pathPtr, pathLen, lenSlot) {
   } catch (e) { return 0; }
 }
 function __load(ptr, ty) {
+  ptr = __truncn(__num(ptr));
   switch (ty) {
     case "i1": case "i8": return __dv.getInt8(ptr);
     case "u8": return __dv.getUint8(ptr);
@@ -1414,24 +1460,29 @@ function __load(ptr, ty) {
     case "u16": return __dv.getUint16(ptr, true);
     case "i32": return __dv.getInt32(ptr, true);
     case "u32": return __dv.getUint32(ptr, true);
-    case "i64": return Number(__dv.getBigInt64(ptr, true));
+    case "i64": return __dv.getBigInt64(ptr, true);
     /* u64 loads are signed-held like the interpreter's int64
-       values (u64max loads as -1, 388); unsigned ops reinterpret
-       via __u64/__ucmp.  Pointers are small offsets either way. */
-    case "u64": case "ptr": return Number(__dv.getBigInt64(ptr, true));
+       values (u64max loads as -1n, 388); unsigned ops reinterpret
+       via __u64/__ucmp.  Pointers stay Number offsets. */
+    case "u64": return __dv.getBigInt64(ptr, true);
+    case "ptr": return Number(__dv.getBigInt64(ptr, true));
     case "f32": return __dv.getFloat32(ptr, true);
     case "f64": return __dv.getFloat64(ptr, true);
     default: throw new Error("sa-js: load of unsupported type " + ty);
   }
 }
 function __store(ptr, ty, v) {
+  ptr = __truncn(__num(ptr));
   switch (ty) {
-    case "i1": case "i8": case "u8": __dv.setUint8(ptr, v); return;
-    case "i16": case "u16": __dv.setUint16(ptr, v, true); return;
-    case "i32": case "u32": __dv.setUint32(ptr, v, true); return;
-    case "i64": __dv.setBigInt64(ptr, BigInt(Math.trunc(v)), true); return;
+    case "i1": case "i8": case "u8":
+      __dv.setUint8(ptr, __trunc(v, 8)); return;
+    case "i16": case "u16":
+      __dv.setUint16(ptr, __trunc(v, 16), true); return;
+    case "i32": case "u32":
+      __dv.setUint32(ptr, __trunc(v, 32), true); return;
+    case "i64": __dv.setBigInt64(ptr, __i64(v), true); return;
     case "u64": case "ptr":
-      __dv.setBigUint64(ptr, BigInt.asUintN(64, BigInt(Math.trunc(v))), true);
+      __dv.setBigUint64(ptr, BigInt.asUintN(64, __i64(v)), true);
       return;
     case "f32": __dv.setFloat32(ptr, v, true); return;
     case "f64": __dv.setFloat64(ptr, v, true); return;
@@ -1440,19 +1491,21 @@ function __store(ptr, ty, v) {
 }
 const __alloc_sizes = new Map();
 const __alloc0 = __alloc;
-__alloc = function (n) { const p = __alloc0(n); __alloc_sizes.set(p, Math.max(8, (Math.trunc(n) + 7) & ~7)); return p; };
+__alloc = function (n) { const p = __alloc0(n); __alloc_sizes.set(p, Math.max(8, (__truncn(__num(n)) + 7) & ~7)); return p; };
 function __malloc(n) {
+  n = __truncn(__num(n));
   if (n < 0) __panic(107, "malloc size negative");
   const p = __alloc(Math.max(1, n));
-  __mem.fill(0, p, p + Math.max(0, Math.trunc(n)));
+  __mem.fill(0, p, p + Math.max(0, n));
   return p;
 }
 function __realloc(ptr, n) {
+  ptr = __truncn(__num(ptr)); n = __truncn(__num(n));
   if (n < 0) __panic(1704, "realloc size negative");
   const p = __malloc(Math.max(1, n));
   if (ptr) {
     const old = __alloc_sizes.get(ptr) || 0;
-    __mem.copyWithin(p, ptr, ptr + Math.min(old, Math.trunc(n)));
+    __mem.copyWithin(p, ptr, ptr + Math.min(old, n));
   }
   return p;
 }
@@ -1462,11 +1515,11 @@ function __memcmp(a, b, n) {
 }
 function __strlen(ptr) { let n = 0; while (__mem[ptr + n]) n++; return n; }
 function __checked(op, a, b) {
-  const x = BigInt(Math.trunc(a)), y = BigInt(Math.trunc(b));
+  const x = __i64(a), y = __i64(b);
   const r = op === 0 ? x + y : op === 1 ? x - y : x * y;
   if (r > 9223372036854775807n || r < -9223372036854775808n)
     __panic(9001, "arithmetic overflow");
-  return Number(r);
+  return r;
 }
 function __frexp(x, expPtr) {
   if (x === 0 || !Number.isFinite(x)) { __store(expPtr, "i32", 0); return x; }
@@ -1497,20 +1550,20 @@ function __fmt_data(h) {
 function __fmt_len(h) { const b = __fmt_buffers.get(h); return b ? b.length : 0; }
 function __fmt_free(h) { __fmt_ptrs.delete(h); __fmt_buffers.delete(h); return 0; }
 function __fmt_i64(v, base) {
-  const x = BigInt(Math.trunc(v));
+  const x = __i64(v);
   if (base === 16) return BigInt.asUintN(64, x).toString(16);
   if (base === 8) return BigInt.asUintN(64, x).toString(8);
   return x.toString();
 }
 function __fmt_u64(v, base) {
-  const x = BigInt.asUintN(64, BigInt(Math.trunc(v)));
+  const x = BigInt.asUintN(64, __i64(v));
   return base === 16 ? x.toString(16) : x.toString();
 }
 function __fmt_f64(v, prec) {
   if (Number.isNaN(v)) return "nan";
   if (v === Infinity) return "inf";
   if (v === -Infinity) return "-inf";
-  return v.toFixed(Math.max(0, Math.min(100, Math.trunc(prec))));
+  return v.toFixed(Math.max(0, Math.min(100, __truncn(prec))));
 }
 function __fmt_f64_shortest(v) {
   if (Number.isNaN(v)) return "nan";
@@ -1546,14 +1599,14 @@ function __fmt_f64_shortest(v) {
 }
 function __fmt_into(bytes, out, cap, lenPtr) {
   __store(lenPtr, "u64", bytes.length);
-  const n = Math.min(Math.trunc(cap), bytes.length);
+  const n = Math.min(__truncn(cap), bytes.length);
   if (n > 0) __mem.set(bytes.subarray(0, n), out);
   return 0;
 }
 function __bytes(ptr, len) {
-  len = Math.trunc(len);
+  len = __truncn(__num(len));
   if (len <= 0) return new Uint8Array(0);
-  ptr = Math.trunc(ptr);
+  ptr = __truncn(__num(ptr));
   if (ptr < 0 || ptr + len > __mem.length)
     throw new Error("sa-js: string pointer out of bounds");
   return __mem.slice(ptr, ptr + len);
@@ -1636,7 +1689,7 @@ function __str_utf8_char_at(ptr, len, cidx, out) {
   __store(out, "u64", 0);
   try {
     const s = __bytes(ptr, len);
-    cidx = Math.trunc(cidx);
+    cidx = __truncn(cidx);
     let i = 0, cur = 0;
     while (i < s.length) {
       const r = __utf8_scalar(s, i);
@@ -1652,7 +1705,7 @@ function __str_utf8_char_at_byte(ptr, len, bidx, outCp, outW) {
   __store(outW, "u64", 0);
   try {
     const s = __bytes(ptr, len);
-    bidx = Math.trunc(bidx);
+    bidx = __truncn(bidx);
     if (bidx < 0) throw new Error("negative byte index");
     const r = __utf8_scalar(s, bidx);
     if (r) {
@@ -1668,7 +1721,7 @@ function __str_utf8_lossy_next(ptr, len, bidx, outCp, outW) {
   __store(outW, "u64", 0);
   try {
     const s = __bytes(ptr, len);
-    bidx = Math.trunc(bidx);
+    bidx = __truncn(bidx);
     if (bidx < 0) throw new Error("negative byte index");
     if (bidx >= s.length) return 1;
     const r = __utf8_scalar(s, bidx);
@@ -1687,7 +1740,7 @@ function __str_utf8_char_range_at(ptr, len, cidx, outStart, outW) {
   __store(outW, "u64", 0);
   try {
     const s = __bytes(ptr, len);
-    cidx = Math.trunc(cidx);
+    cidx = __truncn(cidx);
     let i = 0, cur = 0;
     while (i < s.length) {
       const r = __utf8_scalar(s, i);
@@ -1741,11 +1794,11 @@ function __index_of(hay, ndl, from, fold) {
 function __str_index_of(hp, hl, np, nl, from, fold) {
   try {
     return __index_of(__bytes(hp, hl), __bytes(np, nl),
-                      Math.trunc(from), fold);
+                      __truncn(from), fold);
   } catch (e) { return -1; }
 }
 function __str_index_rel(hp, hl, np, nl, from, fold) {
-  from = Math.trunc(from); hl = Math.trunc(hl);
+  from = __truncn(from); hl = __truncn(hl);
   if (from > hl) return -1;
   try {
     const r = __index_of(__bytes(hp, hl), __bytes(np, nl), from, fold);
@@ -1755,7 +1808,7 @@ function __str_index_rel(hp, hl, np, nl, from, fold) {
 function __str_last_index_of(hp, hl, np, nl, from) {
   try {
     const hay = __bytes(hp, hl), ndl = __bytes(np, nl);
-    const start = Math.min(Math.trunc(from), hay.length);
+    const start = Math.min(__truncn(from), hay.length);
     if (ndl.length === 0) return start;
     if (ndl.length > hay.length) return -1;
     for (let i = Math.min(start, hay.length - ndl.length); i >= 0; i--) {
@@ -1770,19 +1823,19 @@ function __str_last_index_of(hp, hl, np, nl, from) {
 function __str_last_byte(hp, hl, from, byte) {
   try {
     const hay = __bytes(hp, hl);
-    byte = Math.trunc(byte) & 0xff;
-    const end = Math.min(Math.trunc(from), hay.length);
+    byte = __truncn(byte) & 0xff;
+    const end = Math.min(__truncn(from), hay.length);
     for (let i = end - 1; i >= 0; i--) if (hay[i] === byte) return i;
     return -1;
   } catch (e) { return -1; }
 }
 function __str_index_byte(hp, hl, from, byte) {
-  from = Math.trunc(from); hl = Math.trunc(hl);
+  from = __truncn(from); hl = __truncn(hl);
   if (from > hl) return -1;
   try {
     if (from < 0) throw new Error("negative from");
     const hay = __bytes(hp, hl);
-    byte = Math.trunc(byte) & 0xff;
+    byte = __truncn(byte) & 0xff;
     for (let i = from; i < hay.length; i++)
       if (hay[i] === byte) return i - from;
     return -1;
@@ -1826,7 +1879,7 @@ function __str_case(ptr, len, upper) {
 function __str_repeat(ptr, len, count) {
   try {
     const s = __bytes(ptr, len);
-    count = Math.trunc(count);
+    count = __truncn(count);
     if (count <= 0 || s.length === 0) return __fmt_new(new Uint8Array(0));
     const out = new Uint8Array(s.length * count);
     for (let i = 0; i < count; i++) out.set(s, i * s.length);
@@ -1836,7 +1889,7 @@ function __str_repeat(ptr, len, count) {
 function __str_pad(ptr, len, target, pp, pl, atStart) {
   try {
     const s = __bytes(ptr, len), pad = __bytes(pp, pl);
-    target = Math.trunc(target);
+    target = __truncn(target);
     if (target <= s.length || pad.length === 0) return __fmt_new(s);
     const fillLen = target - s.length;
     const fill = new Uint8Array(fillLen);
@@ -1881,7 +1934,7 @@ function __str_replace(hp, hl, np, nl, rp, rl, all) {
 function __str_code_point_at(ptr, len, idx) {
   try {
     const s = __bytes(ptr, len);
-    idx = Math.trunc(idx);
+    idx = __truncn(idx);
     if (idx < 0 || idx >= s.length) return -1;
     return s[idx];
   } catch (e) { return -1; }
@@ -1897,7 +1950,7 @@ function __utf8_encode(cp) {
                          0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)]);
 }
 function __str_from_code_point(code) {
-  code = Math.trunc(code);
+  code = __truncn(code);
   const cp = code < 0 || code > 0x10ffff ||
              (code >= 0xd800 && code <= 0xdfff) ? 0xfffd : code;
   return __fmt_new(__utf8_encode(cp));
@@ -1954,10 +2007,10 @@ function __parse_float(ptr, len) {
   } catch (e) { return 0; }
 }
 function __unicode_normalize(ptr, len, form, out, cap) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len <= 0) return 0;
   const bytes = __bytes(ptr, len);
-  form = Math.trunc(form);
+  form = __truncn(form);
   if (form < 0 || form > 3)
     __panic(1402, "sa_unicode_normalize: invalid form code");
   let s;
@@ -1968,8 +2021,8 @@ function __unicode_normalize(ptr, len, form, out, cap) {
   }
   const encoded = __encoder.encode(
     s.normalize(["NFC", "NFD", "NFKC", "NFKD"][form]));
-  if (Math.trunc(cap) >= encoded.length && Math.trunc(out) !== 0)
-    __mem.set(encoded, Math.trunc(out));
+  if (__truncn(cap) >= encoded.length && __truncn(out) !== 0)
+    __mem.set(encoded, __truncn(out));
   return encoded.length;
 }
 const __bytes_buffers = new Map();
@@ -1980,43 +2033,43 @@ function __bytes_buffer_new() {
   return h;
 }
 function __bytes_buffer_append(h, ptr, len) {
-  const cur = __bytes_buffers.get(Math.trunc(h));
+  const cur = __bytes_buffers.get(__truncn(h));
   if (cur === undefined) return 2;
   try {
-    __bytes_buffers.set(Math.trunc(h),
+    __bytes_buffers.set(__truncn(h),
                         __concat_bytes([cur, __bytes(ptr, len)]));
     return 0;
   } catch (e) { return 1; }
 }
 function __bytes_buffer_append_byte(h, b) {
-  const cur = __bytes_buffers.get(Math.trunc(h));
+  const cur = __bytes_buffers.get(__truncn(h));
   if (cur === undefined) return 2;
-  __bytes_buffers.set(Math.trunc(h),
-                      __concat_bytes([cur, new Uint8Array([Math.trunc(b) & 0xff])]));
+  __bytes_buffers.set(__truncn(h),
+                      __concat_bytes([cur, new Uint8Array([__truncn(b) & 0xff])]));
   return 0;
 }
 function __bytes_buffer_data(h) {
-  const cur = __bytes_buffers.get(Math.trunc(h));
+  const cur = __bytes_buffers.get(__truncn(h));
   return cur && cur.length > 0 ? __intern(cur) : 0;
 }
 function __bytes_buffer_len(h) {
-  const cur = __bytes_buffers.get(Math.trunc(h));
+  const cur = __bytes_buffers.get(__truncn(h));
   return cur ? cur.length : 0;
 }
 function __bytes_buffer_clear(h) {
-  if (!__bytes_buffers.has(Math.trunc(h))) return 2;
-  __bytes_buffers.set(Math.trunc(h), new Uint8Array(0));
+  if (!__bytes_buffers.has(__truncn(h))) return 2;
+  __bytes_buffers.set(__truncn(h), new Uint8Array(0));
   return 0;
 }
 function __bytes_buffer_free(h) {
-  return __bytes_buffers.delete(Math.trunc(h)) ? 0 : 2;
+  return __bytes_buffers.delete(__truncn(h)) ? 0 : 2;
 }
 let __last_error = 0;
 function __finish(c) { __last_error = c; return c; }
 function __fmt_write_to(h, wh) {
-  let b = __fmt_buffers.get(Math.trunc(h));
+  let b = __fmt_buffers.get(__truncn(h));
   if (!b) return 2;
-  const p = __fmt_ptrs.get(Math.trunc(h));
+  const p = __fmt_ptrs.get(__truncn(h));
   if (p !== undefined) b = __mem.subarray(p, p + b.length);
   if (wh === 1 || wh === 2) {
     const stream = (typeof process !== "undefined")
@@ -2030,7 +2083,7 @@ function __fmt_write_to(h, wh) {
 function __fdiv(a, b) { return Math.floor(a / b); }
 function __fmod(a, b) { return a - Math.floor(a / b) * b; }
 function __civil(ms) {
-  ms = Math.trunc(ms);
+  ms = __truncn(ms);
   let days = __fdiv(ms, 86400000);
   let dayMs = __fmod(ms, 86400000);
   if (dayMs < 0) { dayMs += 86400000; days -= 1; }
@@ -2175,11 +2228,11 @@ function __time_parse_iso(ptr, len, out) {
   return __finish(0);
 }
 function __time_set_field(ms, field, value) {
-  ms = Math.trunc(ms); value = Math.trunc(value);
+  ms = __truncn(ms); value = __truncn(value);
   const c = __civil(ms);
   let y = c[0], mo = c[1], d = c[2];
   let tod = c[3] * 3600000 + c[4] * 60000 + c[5] * 1000 + c[6];
-  switch (Math.trunc(field)) {
+  switch (__truncn(field)) {
     case 0: y = value; break;
     case 1: {
       const tm = c[0] * 12 + value;
@@ -2217,7 +2270,7 @@ function __time_format_utc(ms, fmtId) {
     const str = String(v);
     return str.length >= 4 ? str : "0".repeat(4 - str.length) + str;
   };
-  switch (Math.trunc(fmtId)) {
+  switch (__truncn(fmtId)) {
     case 0:
       return wd + " " + mon + " " + p2(c[2]) + " " + p4(c[0]) + " "
         + p2(c[3]) + ":" + p2(c[4]) + ":" + p2(c[5])
@@ -2271,7 +2324,7 @@ function __time_utc_now(out) {
   return __finish(0);
 }
 function __time_buffer_free(h) {
-  return __finish(__fmt_buffers.delete(Math.trunc(h)) ? 0 : 2);
+  return __finish(__fmt_buffers.delete(__truncn(h)) ? 0 : 2);
 }
 const __env_overrides = new Map();
 function __env_base() {
@@ -2468,7 +2521,7 @@ function __env_xdg_dirs(key, dflt) {
   return __fmt_text(v !== null && v !== "" ? v : dflt);
 }
 function __env_buffer_free(h) {
-  __fmt_buffers.delete(Math.trunc(h));
+  __fmt_buffers.delete(__truncn(h));
   return 0;
 }
 let __fs = undefined;
@@ -2500,11 +2553,11 @@ function __io_stream_write(h, bytes) {
   } else console.log(__decoder.decode(bytes));
 }
 function __io_write(h, ptr, len, outPtr, all) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const data = __bytes(ptr, len);
   if (h < 1 || h > 3) return 2;
   __io_stream_write(h, data);
-  if (!all && outPtr >= 0) __store(outPtr, "u64", Math.trunc(len));
+  if (!all && outPtr >= 0) __store(outPtr, "u64", __truncn(len));
   return 0;
 }
 function __io_read_some(cap) {
@@ -2516,17 +2569,17 @@ function __io_read_some(cap) {
   return buf.subarray(0, n);
 }
 function __io_read(h, ptr, cap, outPtr) {
-  if (Math.trunc(h) !== 1) return 2;
-  cap = Math.trunc(cap);
+  if (__truncn(h) !== 1) return 2;
+  cap = __truncn(cap);
   if (cap < 0) throw new Error("sa-js: sa_io_read negative capacity");
   const data = cap === 0 ? new Uint8Array(0) : __io_read_some(cap);
-  if (data.length > 0) __mem.set(data, Math.trunc(ptr));
+  if (data.length > 0) __mem.set(data, __truncn(ptr));
   if (outPtr >= 0) __store(outPtr, "u64", data.length);
   return 0;
 }
 function __io_read_exact(h, ptr, len) {
-  if (Math.trunc(h) !== 1) return 2;
-  len = Math.trunc(len);
+  if (__truncn(h) !== 1) return 2;
+  len = __truncn(len);
   const parts = [];
   let got = 0;
   while (got < len) {
@@ -2535,13 +2588,13 @@ function __io_read_exact(h, ptr, len) {
     parts.push(data);
     got += data.length;
   }
-  let off = Math.trunc(ptr);
+  let off = __truncn(ptr);
   for (const p of parts) { __mem.set(p, off); off += p.length; }
   return 0;
 }
 function __io_read_line(h, maxb, outPtr) {
-  if (Math.trunc(h) !== 1) return 2;
-  maxb = Math.trunc(maxb);
+  if (__truncn(h) !== 1) return 2;
+  maxb = __truncn(maxb);
   const parts = [];
   let total = 0;
   while (total < maxb) {
@@ -2555,28 +2608,28 @@ function __io_read_line(h, maxb, outPtr) {
   return 0;
 }
 function __io_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   return h >= 1 && h <= 3 ? 0 : 2;
 }
 function __io_writev_all(h, base, count, stride) {
-  h = Math.trunc(h); count = Math.trunc(count); stride = Math.trunc(stride);
+  h = __truncn(h); count = __truncn(count); stride = __truncn(stride);
   if (h < 1 || h > 3 || stride < 16) return 2;
   for (let i = 0; i < count; i++) {
-    const off = Math.trunc(base) + i * stride;
+    const off = __truncn(base) + i * stride;
     const pv = __load(off, "ptr");
-    const len = __load(off + 8, "u64");
+    const len = __num(__load(off + 8, "u64"));
     if (h === 2 || h === 3) __io_stream_write(h, __bytes(pv, len));
   }
   return 0;
 }
 function __io_writev_pairs(h, base, baseLen, pairs, count) {
-  h = Math.trunc(h); baseLen = Math.trunc(baseLen); count = Math.trunc(count);
+  h = __truncn(h); baseLen = __truncn(baseLen); count = __truncn(count);
   if (h < 1 || h > 3) return 6;
   try {
     const data = __bytes(base, baseLen);
     for (let i = 0; i < count; i++) {
-      let lo = __load(Math.trunc(pairs) + i * 16, "i64");
-      let hi = __load(Math.trunc(pairs) + i * 16 + 8, "i64");
+      let lo = __num(__load(__truncn(pairs) + i * 16, "i64"));
+      let hi = __num(__load(__truncn(pairs) + i * 16 + 8, "i64"));
       lo = Math.max(0, lo);
       hi = Math.min(baseLen, hi);
       if (lo < hi && (h === 2 || h === 3))
@@ -2588,7 +2641,8 @@ function __io_writev_pairs(h, base, baseLen, pairs, count) {
 function __fallible_wrap(v) { return Array.isArray(v) ? v : [0, v]; }
 function __exit_code(v) {
   if (Array.isArray(v)) return v[0] !== 0 ? v[0] : __exit_code(v[1]);
-  return typeof v === "number" ? v : 0;
+  return typeof v === "bigint" ? Number(v)
+    : typeof v === "number" ? v : 0;
 }
 const __fs_files = new Map();
 const __fs_metas = new Map();
@@ -2612,7 +2666,7 @@ function __fs_err(e) {
 function __fs_path(ptr, len) { return __decoder.decode(__bytes(ptr, len)); }
 function __fs_file_open(ptr, len, flags) {
   const fs = __fs_need();
-  flags = Math.trunc(flags);
+  flags = __truncn(flags);
   const read = (flags & 1) !== 0;
   const write = (flags & 2) !== 0;
   const append = (flags & 16) !== 0;
@@ -2640,9 +2694,9 @@ function __fs_file_create(ptr, len) {
   } catch (e) { return __fs_err(e); }
 }
 function __fs_file_close(h) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
-  __fs_files.delete(Math.trunc(h));
+  __fs_files.delete(__truncn(h));
   if (e.proc) { __proc_stream_close_entry(e); return 0; }
   if (e.netId !== undefined) { __net_cmd("close " + e.netId); return 0; }
   __fd_pos.delete(e.fd);
@@ -2650,34 +2704,34 @@ function __fs_file_close(h) {
   return 0;
 }
 function __fs_file_read(h, ptr, cap) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc) return __proc_stream_read(e, ptr, cap, -1, false);
   if (e.netId !== undefined) {
-    cap = Math.trunc(cap);
+    cap = __truncn(cap);
     if (cap <= 0) return 0;
     const data = __net_entry_read(e.netId, cap);
     if (data === null) return 6;
     if (data.length > 0) {
-      try { __mem.set(data, Math.trunc(ptr)); } catch (err) { return 6; }
+      try { __mem.set(data, __truncn(ptr)); } catch (err) { return 6; }
     }
     return 0;
   }
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap <= 0) return 0;
   try {
     const buf = Buffer.alloc(cap);
     const n = __fs_need().readSync(e.fd, buf, 0, cap, e.pos);
-    if (n > 0) { __mem.set(buf.subarray(0, n), Math.trunc(ptr)); e.pos += n; }
+    if (n > 0) { __mem.set(buf.subarray(0, n), __truncn(ptr)); e.pos += n; }
     return 0;
   } catch (err) { return __fs_err(err); }
 }
 function __fs_file_read_exact(h, ptr, len) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc) return __proc_stream_read_exact(e, ptr, len);
   if (e.netId !== undefined) {
-    len = Math.trunc(len);
+    len = __truncn(len);
     if (len < 0) return 6;
     const buf = Buffer.alloc(len);
     let got = 0;
@@ -2688,11 +2742,11 @@ function __fs_file_read_exact(h, ptr, len) {
       got += data.length;
     }
     if (len > 0) {
-      try { __mem.set(buf, Math.trunc(ptr)); } catch (err) { return 6; }
+      try { __mem.set(buf, __truncn(ptr)); } catch (err) { return 6; }
     }
     return 0;
   }
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return 6;
   try {
     const buf = Buffer.alloc(len);
@@ -2702,23 +2756,23 @@ function __fs_file_read_exact(h, ptr, len) {
       if (n <= 0) return 6;
       got += n;
     }
-    if (len > 0) __mem.set(buf, Math.trunc(ptr));
+    if (len > 0) __mem.set(buf, __truncn(ptr));
     e.pos += len;
     return 0;
   } catch (err) { return 6; }
 }
 function __fs_file_write(h, ptr, len) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc) return __proc_stream_write(e, ptr, len, -1, false);
   if (e.netId !== undefined) {
-    len = Math.trunc(len);
+    len = __truncn(len);
     if (len < 0) return 6;
     let data;
     try { data = __bytes(ptr, len); } catch (err) { return 6; }
     return __net_entry_write_all(e.netId, data) === null ? 6 : 0;
   }
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return 6;
   try {
     const data = __bytes(ptr, len);
@@ -2735,26 +2789,26 @@ function __fs_file_write(h, ptr, len) {
   } catch (err) { return 6; }
 }
 function __fs_file_sync(h) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc || e.netId !== undefined) return 6;
   try { __fs_need().fsyncSync(e.fd); return 0; } catch (err) { return 6; }
 }
 function __fs_file_truncate(h, size) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.path === "") return 6;
-  try { __fs_need().truncateSync(e.path, Math.trunc(size)); return 0; }
+  try { __fs_need().truncateSync(e.path, __truncn(size)); return 0; }
   catch (err) { return __fs_err(err); }
 }
 function __fs_file_seek(h, whence, offset) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc || e.netId !== undefined) {
-    whence = Math.trunc(whence);
+    whence = __truncn(whence);
     return whence >= 0 && whence <= 2 ? 6 : 1;
   }
-  whence = Math.trunc(whence); offset = Math.trunc(offset);
+  whence = __truncn(whence); offset = __truncn(offset);
   let base;
   if (whence === 0) base = 0;
   else if (whence === 1) base = e.pos;
@@ -2824,7 +2878,7 @@ function __ns_nsec(ns) {
   return Number(r < 0n ? r + 1000000000n : r);
 }
 function __fs_meta_field(h, field) {
-  const m = __fs_metas.get(Math.trunc(h));
+  const m = __fs_metas.get(__truncn(h));
   if (!m) return 0;
   switch (field) {
     case "is_file": return m.isFile ? 1 : 0;
@@ -2857,12 +2911,12 @@ function __fs_meta_field(h, field) {
   }
 }
 function __fs_metadata_free(h) {
-  __fs_metas.delete(Math.trunc(h));
+  __fs_metas.delete(__truncn(h));
   return 0;
 }
 function __fs_read_capped(ptr, len, maxb) {
   const fs = __fs_need();
-  maxb = Math.trunc(maxb);
+  maxb = __truncn(maxb);
   const fd = fs.openSync(__fs_path(ptr, len), fs.constants.O_RDONLY, 0);
   try {
     const parts = [];
@@ -2884,7 +2938,7 @@ function __fs_read_capped(ptr, len, maxb) {
 function __fs_read_file(ptr, len, maxb, kind) {
   try {
     const content = __fs_read_capped(ptr, len, maxb);
-    if (content.length > Math.trunc(maxb)) return [6, 0];
+    if (content.length > __truncn(maxb)) return [6, 0];
     if (kind === 1) {
       try { new TextDecoder("utf-8", { fatal: true }).decode(content); }
       catch (e) { return [1, 0]; }
@@ -2943,7 +2997,7 @@ function __fs_read_file_view(ptr, len, maxb, outPtr, outLen) {
   __store(outLen, "u64", 0);
   try {
     const content = __fs_read_capped(ptr, len, maxb);
-    if (content.length > Math.trunc(maxb)) return 6;
+    if (content.length > __truncn(maxb)) return 6;
     __store(outPtr, "ptr", __intern(content));
     __store(outLen, "u64", content.length);
     return 0;
@@ -3000,7 +3054,7 @@ function __fs_json_escape_bytes(name) {
   return Uint8Array.from(out);
 }
 function __fs_dir_json_bytes(ptr, len, maxe) {
-  const d = __fs_dir_names(ptr, len, Math.trunc(maxe));
+  const d = __fs_dir_names(ptr, len, __truncn(maxe));
   const parts = [__encoder.encode("{\"entries\":[")];
   d.names.forEach(function (n, i) {
     const st = __fs_entry_stat(d.path, n);
@@ -3024,7 +3078,7 @@ function __fs_read_dir_json(ptr, len, maxe) {
 }
 function __fs_read_dir_entries(ptr, len, maxe) {
   try {
-    const d = __fs_dir_names(ptr, len, Math.trunc(maxe));
+    const d = __fs_dir_names(ptr, len, __truncn(maxe));
     const entries = d.names.map(function (n) {
       const st = __fs_entry_stat(d.path, n);
       return { name: Uint8Array.from(n), kind: st.kind, ino: st.ino };
@@ -3035,13 +3089,13 @@ function __fs_read_dir_entries(ptr, len, maxe) {
   } catch (e) { return [__fs_err(e), 0]; }
 }
 function __fs_dir_entries_len(h) {
-  const es = __fs_entries.get(Math.trunc(h));
+  const es = __fs_entries.get(__truncn(h));
   return es ? es.length : 0;
 }
 function __fs_dir_entries_entry(eh, idx, nameSlot, lenSlot, kindSlot) {
-  const es = __fs_entries.get(Math.trunc(eh));
+  const es = __fs_entries.get(__truncn(eh));
   if (!es) return 2;
-  idx = Math.trunc(idx);
+  idx = __truncn(idx);
   if (idx < 0 || idx >= es.length) return 3;
   const e = es[idx];
   __store(nameSlot, "ptr", __intern(e.name));
@@ -3050,13 +3104,13 @@ function __fs_dir_entries_entry(eh, idx, nameSlot, lenSlot, kindSlot) {
   return 0;
 }
 function __fs_dir_entries_free(h) {
-  __fs_entries.delete(Math.trunc(h));
+  __fs_entries.delete(__truncn(h));
   return 0;
 }
 function __fs_dir_entries_bulk(h, out, cap) {
-  cap = Math.trunc(cap);
-  if (cap <= 0 || Math.trunc(out) === 0) return 0;
-  const es = __fs_entries.get(Math.trunc(h));
+  cap = __truncn(cap);
+  if (cap <= 0 || __truncn(out) === 0) return 0;
+  const es = __fs_entries.get(__truncn(h));
   if (!es) return 0;
   const n = Math.min(cap, es.length);
   for (let i = 0; i < n; i++) {
@@ -3068,12 +3122,12 @@ function __fs_dir_entries_bulk(h, out, cap) {
     __store(rec, "ptr", str);
     __store(rec + 8, "u64", e.kind === 2 ? 1 : 0);
     __store(rec + 16, "i64", e.kind);
-    __store(Math.trunc(out) + i * 8, "ptr", rec);
+    __store(__truncn(out) + i * 8, "ptr", rec);
   }
   return n;
 }
 function __fs_dir_entry_field(h, field) {
-  const es = __fs_entries.get(Math.trunc(h));
+  const es = __fs_entries.get(__truncn(h));
   if (!es || es.length === 0) return 0;
   const e = es[0];
   if (field === 0) return __intern(e.name);
@@ -3096,9 +3150,9 @@ function __std_fs_read_dir_entries(ptr, len, maxe, out) {
   return 0;
 }
 function __std_fs_dir_entries_get(eh, idx, out) {
-  const es = __fs_entries.get(Math.trunc(eh));
+  const es = __fs_entries.get(__truncn(eh));
   if (!es) return 2;
-  idx = Math.trunc(idx);
+  idx = __truncn(idx);
   if (idx < 0 || idx >= es.length) return 3;
   const h = __fs_next++;
   __fs_entries.set(h, [es[idx]]);
@@ -3158,14 +3212,14 @@ function __fs_mkdir_p_buf(path, mode) {
 }
 function __fs_make_dir(ptr, len, mode) {
   try {
-    __fs_mkdir_p_buf(__fs_path_buf(ptr, len), Math.trunc(mode) >>> 0);
+    __fs_mkdir_p_buf(__fs_path_buf(ptr, len), __truncn(mode) >>> 0);
     return 0;
   } catch (e) { return __fs_err(e); }
 }
 function __fs_create_dir(ptr, len, mode) {
   try {
     __fs_need().mkdirSync(__fs_path_buf(ptr, len),
-      { mode: Math.trunc(mode) >>> 0 });
+      { mode: __truncn(mode) >>> 0 });
     return 0;
   } catch (e) { return __fs_err(e); }
 }
@@ -3210,15 +3264,15 @@ function __fs_copy_file(fromPtr, fromLen, toPtr, toLen) {
 function __fs_set_permissions(ptr, len, mode) {
   try {
     __fs_need().chmodSync(__fs_path_buf(ptr, len),
-      Math.trunc(mode) & 0o7777);
+      __truncn(mode) & 0o7777);
     return 0;
   } catch (e) { return __fs_err(e); }
 }
 function __fs_set_times_ms(ptr, len, accessedMs, modifiedMs) {
   const fs = __fs_need();
   const p = __fs_path_buf(ptr, len);
-  accessedMs = Math.trunc(accessedMs);
-  modifiedMs = Math.trunc(modifiedMs);
+  accessedMs = __truncn(accessedMs);
+  modifiedMs = __truncn(modifiedMs);
   if (accessedMs >= 0 && modifiedMs >= 0) {
     try {
       fs.utimesSync(p, accessedMs / 1000, modifiedMs / 1000);
@@ -3277,19 +3331,19 @@ function __fs_chown(ptr, len, uid, gid, hasUid, hasGid) {
      truncate to uid_t/gid_t as the C cast there does. */
   try {
     __fs_need().chownSync(__fs_path_buf(ptr, len),
-      hasUid ? (Math.trunc(uid) === -1 ? -1 : Math.trunc(uid) >>> 0) : -1,
-      hasGid ? (Math.trunc(gid) === -1 ? -1 : Math.trunc(gid) >>> 0) : -1);
+      hasUid ? (__truncn(uid) === -1 ? -1 : __truncn(uid) >>> 0) : -1,
+      hasGid ? (__truncn(gid) === -1 ? -1 : __truncn(gid) >>> 0) : -1);
     return 0;
   } catch (e) { return __fs_err(e); }
 }
 function __fs_fchown(h, uid, gid, hasUid, hasGid) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc) return __proc_stream_dead(e) ? 2 : 0;
   try {
     __fs_need().fchownSync(e.fd,
-      hasUid ? (Math.trunc(uid) === -1 ? -1 : Math.trunc(uid) >>> 0) : -1,
-      hasGid ? (Math.trunc(gid) === -1 ? -1 : Math.trunc(gid) >>> 0) : -1);
+      hasUid ? (__truncn(uid) === -1 ? -1 : __truncn(uid) >>> 0) : -1,
+      hasGid ? (__truncn(gid) === -1 ? -1 : __truncn(gid) >>> 0) : -1);
     return 0;
   } catch (err) { return __fs_err(err); }
 }
@@ -3326,7 +3380,7 @@ function __fs_mkfifo(ptr, len, mode) {
       "sa-js: sa_fs_mkfifo needs node child_process (no fs.mkfifoSync)");
   const umask = (typeof process !== "undefined" && process.umask)
     ? process.umask() : 0;
-  const eff = (Math.trunc(mode) & 0o7777) & ~umask;
+  const eff = (__truncn(mode) & 0o7777) & ~umask;
   try {
     cp.execFileSync("mkfifo",
       ["-m", (eff & 0o777).toString(8), "--", __fs_path(ptr, len)],
@@ -3357,7 +3411,7 @@ function __fs_watch_create(out) {
 function __std_fs_open(ptr, len, flags, cmode, custom, out) {
   __store(out, "u64", 0);
   const fs = __fs_need();
-  flags = Math.trunc(flags); custom = Math.trunc(custom);
+  flags = __truncn(flags); custom = __truncn(custom);
   const read = (flags & 1) !== 0;
   const write = (flags & 2) !== 0;
   const append = (flags & 16) !== 0;
@@ -3382,7 +3436,7 @@ function __std_fs_open(ptr, len, flags, cmode, custom, out) {
         const e = new Error("ENOTDIR"); e.code = "ENOTDIR"; throw e;
       }
     }
-    const fd = fs.openSync(path, fl, Math.trunc(cmode) & 0o7777);
+    const fd = fs.openSync(path, fl, __truncn(cmode) & 0o7777);
     const h = __fs_next++;
     __fs_files.set(h, { fd: fd, path: path, pos: 0, append: append });
     __store(out, "u64", h);
@@ -3406,7 +3460,7 @@ function __std_fs_open_write(ptr, len, trunc, out) {
   const fs = __fs_need();
   const c = fs.constants;
   let fl = c.O_RDWR | c.O_CREAT;
-  if (Math.trunc(trunc) !== 0) fl |= c.O_TRUNC;
+  if (__truncn(trunc) !== 0) fl |= c.O_TRUNC;
   try {
     const path = __fs_path(ptr, len);
     const fd = fs.openSync(path, fl, 0o666);
@@ -3418,7 +3472,7 @@ function __std_fs_open_write(ptr, len, trunc, out) {
 }
 function __std_fs_file_from_raw_fd(fdnum, out) {
   __store(out, "u64", 0);
-  fdnum = Math.trunc(fdnum);
+  fdnum = __truncn(fdnum);
   if (fdnum < 0) return 1;
   const h = __fs_next++;
   if (__net_synth.has(fdnum)) {
@@ -3431,40 +3485,40 @@ function __std_fs_file_from_raw_fd(fdnum, out) {
   return 0;
 }
 function __std_fs_file_read(h, ptr, cap, out) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc) return __proc_stream_read(e, ptr, cap, out, true);
   if (e.netId !== undefined) {
-    cap = Math.trunc(cap);
+    cap = __truncn(cap);
     let n = 0;
     if (cap > 0) {
       const data = __net_entry_read(e.netId, cap);
       if (data === null) return 6;
       n = data.length;
       if (n > 0) {
-        try { __mem.set(data, Math.trunc(ptr)); } catch (err) { return 6; }
+        try { __mem.set(data, __truncn(ptr)); } catch (err) { return 6; }
       }
     }
     if (out >= 0) __store(out, "u64", n);
     return 0;
   }
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   try {
     let n = 0;
     if (cap > 0) {
       const buf = Buffer.alloc(cap);
       n = __fs_need().readSync(e.fd, buf, 0, cap, e.raw ? null : e.pos);
-      if (n > 0) { __mem.set(buf.subarray(0, n), Math.trunc(ptr)); e.pos += n; }
+      if (n > 0) { __mem.set(buf.subarray(0, n), __truncn(ptr)); e.pos += n; }
     }
     if (out >= 0) __store(out, "u64", n);
     return 0;
   } catch (err) { return 6; }
 }
 function __std_fs_file_read_at(h, ptr, cap, offset, out) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc || e.netId !== undefined) return 6;
-  cap = Math.trunc(cap); offset = Math.trunc(offset);
+  cap = __truncn(cap); offset = __truncn(offset);
   /* Interpreter lseeks to offset first (negative fails 6, position
      untouched), reads, restores. */
   if (offset < 0) return 6;
@@ -3473,17 +3527,17 @@ function __std_fs_file_read_at(h, ptr, cap, offset, out) {
     if (cap > 0) {
       const buf = Buffer.alloc(cap);
       n = __fs_need().readSync(e.fd, buf, 0, cap, offset);
-      if (n > 0) __mem.set(buf.subarray(0, n), Math.trunc(ptr));
+      if (n > 0) __mem.set(buf.subarray(0, n), __truncn(ptr));
     }
     if (out >= 0) __store(out, "u64", n);
     return 0;
   } catch (err) { return 6; }
 }
 function __std_fs_file_read_exact_at(h, ptr, len, offset) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc || e.netId !== undefined) return 6;
-  len = Math.trunc(len); offset = Math.trunc(offset);
+  len = __truncn(len); offset = __truncn(offset);
   if (offset < 0) return 6;
   if (len < 0) { e.pos = offset; return 6; }
   try {
@@ -3494,16 +3548,16 @@ function __std_fs_file_read_exact_at(h, ptr, len, offset) {
       if (n <= 0) { e.pos = offset + got; return 6; }
       got += n;
     }
-    if (len > 0) __mem.set(buf, Math.trunc(ptr));
+    if (len > 0) __mem.set(buf, __truncn(ptr));
     return 0;
   } catch (err) { return 6; }
 }
 function __std_fs_file_write(h, ptr, len, out) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc) return __proc_stream_write(e, ptr, len, out, true);
   if (e.netId !== undefined) {
-    len = Math.trunc(len);
+    len = __truncn(len);
     let n = 0;
     if (len > 0) {
       let data;
@@ -3514,7 +3568,7 @@ function __std_fs_file_write(h, ptr, len, out) {
     if (out >= 0) __store(out, "u64", n);
     return 0;
   }
-  len = Math.trunc(len);
+  len = __truncn(len);
   try {
     let n = 0;
     if (len > 0) {
@@ -3529,10 +3583,10 @@ function __std_fs_file_write(h, ptr, len, out) {
   } catch (err) { return 6; }
 }
 function __std_fs_file_write_at(h, ptr, len, offset, out) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc || e.netId !== undefined) return 6;
-  len = Math.trunc(len); offset = Math.trunc(offset);
+  len = __truncn(len); offset = __truncn(offset);
   if (offset < 0) return 6;
   try {
     let n = 0;
@@ -3545,10 +3599,10 @@ function __std_fs_file_write_at(h, ptr, len, offset, out) {
   } catch (err) { e.pos = offset; return 6; }
 }
 function __std_fs_file_write_all_at(h, ptr, len, offset) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc || e.netId !== undefined) return 6;
-  len = Math.trunc(len); offset = Math.trunc(offset);
+  len = __truncn(len); offset = __truncn(offset);
   if (offset < 0) return 6;
   let sent = 0;
   try {
@@ -3565,13 +3619,13 @@ function __std_fs_file_write_all_at(h, ptr, len, offset) {
   } catch (err) { e.pos = offset + sent; return 6; }
 }
 function __std_fs_file_seek(h, whence, offset, out) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc || e.netId !== undefined) {
-    whence = Math.trunc(whence);
+    whence = __truncn(whence);
     return whence >= 0 && whence <= 2 ? 6 : 1;
   }
-  whence = Math.trunc(whence); offset = Math.trunc(offset);
+  whence = __truncn(whence); offset = __truncn(offset);
   let base;
   if (whence === 0) base = 0;
   else if (whence === 1) base = e.pos;
@@ -3596,7 +3650,7 @@ function __std_fs_file_seek(h, whence, offset, out) {
   return 0;
 }
 function __std_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   /* interpreter order: net streams, net listeners, net
      udp sockets, then fs files */
   if (__net_streams.has(h)) {
@@ -3917,7 +3971,7 @@ function __jparse_doc(s) {
 }
 function __json_parse(ptr, len) {
   try {
-    if (Math.trunc(len) < 0) return 0;
+    if (__truncn(len) < 0) return 0;
     const v = __jparse_doc(__bytes(ptr, len));
     if (v === null) return 0;
     const h = __fs_next++;
@@ -3926,19 +3980,19 @@ function __json_parse(ptr, len) {
   } catch (e) { return 0; }
 }
 function __json_kind(h) {
-  const v = __json_nodes.get(Math.trunc(h));
+  const v = __json_nodes.get(__truncn(h));
   return v === undefined ? 4294967295 : v.k;
 }
 function __json_get(is_obj, h, a1, a2, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u64", 0);
-  const v = __json_nodes.get(Math.trunc(h));
+  const v = __json_nodes.get(__truncn(h));
   if (v === undefined) return 2;
   if (is_obj) {
     if (v.k !== 7) return 2;
     try {
-      if (Math.trunc(a2) === 0) return 1;
-      if (Math.trunc(a2) < 0) return 1;
+      if (__truncn(a2) === 0) return 1;
+      if (__truncn(a2) < 0) return 1;
       const child = __jfind(v, __bytes(a1, a2));
       if (child === null) return 3;
       const nh = __fs_next++;
@@ -3948,7 +4002,7 @@ function __json_get(is_obj, h, a1, a2, out) {
     } catch (e) { return 1; }
   }
   if (v.k !== 6) return 2;
-  const idx = Math.trunc(a1);
+  const idx = __truncn(a1);
   if (idx < 0 || idx >= v.a.length) return 3;
   const nh = __fs_next++;
   __json_nodes.set(nh, v.a[idx]);
@@ -3956,25 +4010,25 @@ function __json_get(is_obj, h, a1, a2, out) {
   return 0;
 }
 function __json_key_at(h, idx, out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   __store(out_ptr, "u64", 0);
   __store(out_len, "u64", 0);
-  const v = __json_nodes.get(Math.trunc(h));
+  const v = __json_nodes.get(__truncn(h));
   if (v === undefined || v.k !== 7) return 2;
-  const j = Math.trunc(idx);
+  const j = __truncn(idx);
   if (j < 0 || j >= v.o.length) return 3;
   __store(out_ptr, "u64", __intern(v.o[j][0]));
   __store(out_len, "u64", v.o[j][0].length);
   return 0;
 }
 function __json_get_string(h, kptr, klen, out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   __store(out_ptr, "u64", 0);
   __store(out_len, "u64", 0);
   try {
-    if (Math.trunc(klen) === 0 || Math.trunc(klen) < 0) return 1;
+    if (__truncn(klen) === 0 || __truncn(klen) < 0) return 1;
     const key = __bytes(kptr, klen);
-    const v = __json_nodes.get(Math.trunc(h));
+    const v = __json_nodes.get(__truncn(h));
     if (v === undefined || v.k !== 7) return 2;
     const child = __jfind(v, key);
     if (child === null) return 3;
@@ -3990,16 +4044,16 @@ function __jchild(is_obj, root, kptr, klen) {
   if (!is_obj) return root;
   if (root.k !== 7) return null;
   try {
-    if (Math.trunc(klen) === 0 || Math.trunc(klen) < 0) return null;
+    if (__truncn(klen) === 0 || __truncn(klen) < 0) return null;
     return __jfind(root, __bytes(kptr, klen));
   } catch (e) { return null; }
 }
 function __json_as(is_obj, which, h, kptr, klen, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   if (which === 0) __store(out, "u8", 0);
   else if (which === 1) __store(out, "u64", 0);
   else __store(out, "f64", 0);
-  const root = __json_nodes.get(Math.trunc(h));
+  const root = __json_nodes.get(__truncn(h));
   if (root === undefined) return 2;
   const c = __jchild(is_obj, root, kptr, klen);
   if (c === null) return is_obj && root.k === 7 ? 3 : 2;
@@ -4021,7 +4075,7 @@ function __json_as(is_obj, which, h, kptr, klen, out) {
           iv < -9223372036854775808n)) iv = null;
     }
     if (iv === null) return 1;
-    __dv.setBigInt64(Math.trunc(out), iv, true);
+    __dv.setBigInt64(__truncn(out), iv, true);
     return 0;
   }
   let fv = null;
@@ -4038,12 +4092,12 @@ function __json_as(is_obj, which, h, kptr, klen, out) {
 function __jmake(which, a, b) {
   const v = __jval(which === 0 ? 5 : which === 1 ? 2 : which === 2 ? 3 :
                      which === 3 ? 1 : which === 4 ? 0 : -1);
-  if (which === 0) { if (Math.trunc(b) < 0) throw new Error("neg len"); v.s = __bytes(a, b); }
-  else if (which === 1) v.i = BigInt(Math.trunc(a));
+  if (which === 0) { if (__truncn(b) < 0) throw new Error("neg len"); v.s = __bytes(a, b); }
+  else if (which === 1) v.i = BigInt(__truncn(a));
   else if (which === 2) v.f = a;
-  else if (which === 3) v.b = Math.trunc(a) !== 0;
+  else if (which === 3) v.b = __truncn(a) !== 0;
   else if (which === 5) {
-    const cv = __json_nodes.get(Math.trunc(a));
+    const cv = __json_nodes.get(__truncn(a));
     if (cv === undefined) return null;
     return __jclone(cv);
   }
@@ -4051,9 +4105,9 @@ function __jmake(which, a, b) {
 }
 function __json_set(which, h, kptr, klen, a, b) {
   try {
-    if (Math.trunc(klen) === 0 || Math.trunc(klen) < 0) return 1;
+    if (__truncn(klen) === 0 || __truncn(klen) < 0) return 1;
     const key = __bytes(kptr, klen);
-    const root = __json_nodes.get(Math.trunc(h));
+    const root = __json_nodes.get(__truncn(h));
     if (root === undefined || root.k !== 7) return 2;
     const child = __jmake(which, a, b);
     if (child === null) return 2;
@@ -4065,9 +4119,9 @@ function __json_set(which, h, kptr, klen, a, b) {
 }
 function __json_remove(h, kptr, klen) {
   try {
-    if (Math.trunc(klen) === 0 || Math.trunc(klen) < 0) return 1;
+    if (__truncn(klen) === 0 || __truncn(klen) < 0) return 1;
     const key = __bytes(kptr, klen);
-    const root = __json_nodes.get(Math.trunc(h));
+    const root = __json_nodes.get(__truncn(h));
     if (root === undefined || root.k !== 7) return 2;
     for (let j = 0; j < root.o.length; j++)
       if (__jkey_eq(root.o[j][0], key)) { root.o.splice(j, 1); return 0; }
@@ -4076,7 +4130,7 @@ function __json_remove(h, kptr, klen) {
 }
 function __json_push(which, h, a, b) {
   try {
-    const root = __json_nodes.get(Math.trunc(h));
+    const root = __json_nodes.get(__truncn(h));
     if (root === undefined || root.k !== 6) return 2;
     const child = __jmake(which, a, b);
     if (child === null) return 2;
@@ -4085,24 +4139,24 @@ function __json_push(which, h, a, b) {
   } catch (e) { return 1; }
 }
 function __json_string_ptr(h) {
-  const v = __json_nodes.get(Math.trunc(h));
+  const v = __json_nodes.get(__truncn(h));
   return v !== undefined && (v.k === 5 || v.k === 4) ? __intern(v.s) : 0;
 }
 function __json_string_len(h) {
-  const v = __json_nodes.get(Math.trunc(h));
+  const v = __json_nodes.get(__truncn(h));
   return v !== undefined && (v.k === 5 || v.k === 4) ? v.s.length : 0;
 }
 function __json_value_count(h, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u64", 0);
-  const v = __json_nodes.get(Math.trunc(h));
+  const v = __json_nodes.get(__truncn(h));
   if (v === undefined) return 2;
   if (v.k === 6) { __store(out, "u64", v.a.length); return 0; }
   if (v.k === 7) { __store(out, "u64", v.o.length); return 0; }
   return 1;
 }
 function __json_free(h) {
-  return __json_nodes.delete(Math.trunc(h)) ? 0 : 2;
+  return __json_nodes.delete(__truncn(h)) ? 0 : 2;
 }
 function __jf64_text(v) {
   if (!Number.isFinite(v)) return null;
@@ -4188,9 +4242,9 @@ function __jstringify(out, v) {
   return false;
 }
 function __json_stringify(h, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u64", 0);
-  const v = __json_nodes.get(Math.trunc(h));
+  const v = __json_nodes.get(__truncn(h));
   if (v === undefined) return 2;
   const bytes = [];
   if (!__jstringify(bytes, v)) return 1;
@@ -4200,15 +4254,15 @@ function __json_stringify(h, out) {
   return 0;
 }
 function __json_buffer_data(h) {
-  const b = __json_buffers.get(Math.trunc(h));
+  const b = __json_buffers.get(__truncn(h));
   return b === undefined ? 0 : __intern(b);
 }
 function __json_buffer_len(h) {
-  const b = __json_buffers.get(Math.trunc(h));
+  const b = __json_buffers.get(__truncn(h));
   return b === undefined ? 0 : b.length;
 }
 function __json_buffer_free(h) {
-  return __json_buffers.delete(Math.trunc(h)) ? 0 : 2;
+  return __json_buffers.delete(__truncn(h)) ? 0 : 2;
 }
 const __json_writers = new Map();
 function __jw_indent(ws) {
@@ -4334,28 +4388,28 @@ function __jw_value_text(w, which, a, b) {
   try {
     if (which === 0) {
       const out = [];
-      __jw_push_text(out, Math.trunc(a) !== 0 ? "true" : "false");
+      __jw_push_text(out, __truncn(a) !== 0 ? "true" : "false");
       return out;
     }
     if (which === 1) {
       const out = [];
-      __jw_push_text(out, BigInt(Math.trunc(a)).toString());
+      __jw_push_text(out, BigInt(__truncn(a)).toString());
       return out;
     }
     if (which === 2) return __jw_f64_text(w, a);
     if (which === 4) { const out = []; __jw_push_text(out, "null"); return out; }
     if (which === 3) {
-      if (Math.trunc(b) < 0) return null;
+      if (__truncn(b) < 0) return null;
       return __jw_string_text(w, __bytes(a, b));
     }
-    const v = __json_nodes.get(Math.trunc(a));
+    const v = __json_nodes.get(__truncn(a));
     if (v === undefined) return null;
     const out = [];
     return __jw_pretty(w, out, v, w.stack.length) ? out : null;
   } catch (e) { return null; }
 }
 function __jw_of(h) {
-  const w = __json_writers.get(Math.trunc(h));
+  const w = __json_writers.get(__truncn(h));
   return w !== undefined && w.result === 0 ? w : null;
 }
 function __jw_sep(w) {
@@ -4389,14 +4443,14 @@ function __jw_object_field(w, key) {
   return true;
 }
 function __json_writer_new(ws, emit_null, str_arr, esc, nonport, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u64", 0);
-  ws = Math.trunc(ws);
+  ws = __truncn(ws);
   if (ws < 0 || ws > 6) return 1;
   const h = __fs_next++;
   __json_writers.set(h, {
-    buf: [], ws: ws, esc: Math.trunc(esc) !== 0,
-    nonport: Math.trunc(nonport) !== 0, strArr: Math.trunc(str_arr) !== 0,
+    buf: [], ws: ws, esc: __truncn(esc) !== 0,
+    nonport: __truncn(nonport) !== 0, strArr: __truncn(str_arr) !== 0,
     stack: [], counts: [], started: false, complete: false,
     pending: false, result: 0
   });
@@ -4448,7 +4502,7 @@ function __json_writer_object_field(h, kptr, klen) {
   if (w === null) return 2;
   if (w.complete && w.stack.length === 0) return 1;
   try {
-    if (Math.trunc(klen) < 0) return 1;
+    if (__truncn(klen) < 0) return 1;
     return __jw_object_field(w, __bytes(kptr, klen)) ? 0 : 1;
   } catch (e) { return 1; }
 }
@@ -4457,7 +4511,7 @@ function __json_writer_field(h, which, kptr, klen, a, b) {
   if (w === null) return 2;
   if (w.complete && w.stack.length === 0) return 1;
   try {
-    if (Math.trunc(klen) < 0) return 1;
+    if (__truncn(klen) < 0) return 1;
     const key = __bytes(kptr, klen);
     const t = __jw_value_text(w, which, a, b);
     if (t === null) return 1;
@@ -4478,9 +4532,9 @@ function __jw_finish_internal(w) {
   return bh;
 }
 function __json_writer_finish(h, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u64", 0);
-  const w = __json_writers.get(Math.trunc(h));
+  const w = __json_writers.get(__truncn(h));
   if (w === undefined) return 2;
   const bh = __jw_finish_internal(w);
   if (bh === null) return 1;
@@ -4488,13 +4542,13 @@ function __json_writer_finish(h, out) {
   return 0;
 }
 function __json_writer_finish_buffer(h) {
-  const w = __json_writers.get(Math.trunc(h));
+  const w = __json_writers.get(__truncn(h));
   if (w === undefined) return 0;
   const bh = __jw_finish_internal(w);
   return bh === null ? 0 : bh;
 }
 function __json_writer_free(h) {
-  return __json_writers.delete(Math.trunc(h)) ? 0 : 2;
+  return __json_writers.delete(__truncn(h)) ? 0 : 2;
 }
 const __json_scanners = new Map();
 const __json_streams = new Map();
@@ -4629,7 +4683,7 @@ function __jscan_token(s, start, ended) {
   return [-1, null, i, 2];
 }
 function __json_scanner_new(out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u64", 0);
   const h = __fs_next++;
   __json_scanners.set(h,
@@ -4638,11 +4692,11 @@ function __json_scanner_new(out) {
   return 0;
 }
 function __json_scanner_feed(h, ptr, len) {
-  const sc = __json_scanners.get(Math.trunc(h));
+  const sc = __json_scanners.get(__truncn(h));
   if (sc === undefined) return 2;
   if (sc.ended) return 1;
   try {
-    if (Math.trunc(len) > 0 && Math.trunc(ptr) === 0) return 1;
+    if (__truncn(len) > 0 && __truncn(ptr) === 0) return 1;
     const add = __bytes(ptr, len);
     if (add.length > 0) {
       const text = new Uint8Array(sc.text.length + add.length);
@@ -4654,18 +4708,18 @@ function __json_scanner_feed(h, ptr, len) {
   } catch (e) { return 1; }
 }
 function __json_scanner_end_input(h) {
-  const sc = __json_scanners.get(Math.trunc(h));
+  const sc = __json_scanners.get(__truncn(h));
   if (sc === undefined) return 2;
   sc.ended = true;
   return 0;
 }
 function __json_scanner_next(h, tok) {
-  if (Math.trunc(tok) === 0) return 1;
-  tok = Math.trunc(tok);
+  if (__truncn(tok) === 0) return 1;
+  tok = __truncn(tok);
   __store(tok, "u32", 4294967295);
   __store(tok + 8, "ptr", 0);
   __store(tok + 16, "u64", 0);
-  const sc = __json_scanners.get(Math.trunc(h));
+  const sc = __json_scanners.get(__truncn(h));
   if (sc === undefined) return 2;
   const r = __jscan_token(sc.text, sc.pos, sc.ended);
   if (r[3] === 1) return 9;
@@ -4680,11 +4734,11 @@ function __json_scanner_next(h, tok) {
   return 0;
 }
 function __json_scanner_free(h) {
-  return __json_scanners.delete(Math.trunc(h)) ? 0 : 2;
+  return __json_scanners.delete(__truncn(h)) ? 0 : 2;
 }
 function __json_stream_new(ptr, len) {
   try {
-    if (Math.trunc(len) > 0 && Math.trunc(ptr) === 0) return 0;
+    if (__truncn(len) > 0 && __truncn(ptr) === 0) return 0;
     const text = __bytes(ptr, len);
     const h = __fs_next++;
     __json_streams.set(h, { text: text, pos: 0, slice: null, ended: true });
@@ -4692,7 +4746,7 @@ function __json_stream_new(ptr, len) {
   } catch (e) { return 0; }
 }
 function __json_stream_next(h) {
-  const sc = __json_streams.get(Math.trunc(h));
+  const sc = __json_streams.get(__truncn(h));
   if (sc === undefined) return 4294967295;
   const r = __jscan_token(sc.text, sc.pos, true);
   if (r[3] !== 0) return 4294967295;
@@ -4701,15 +4755,15 @@ function __json_stream_next(h) {
   return r[0];
 }
 function __json_stream_get_slice_ptr(h) {
-  const sc = __json_streams.get(Math.trunc(h));
+  const sc = __json_streams.get(__truncn(h));
   return sc !== undefined && sc.slice !== null ? __intern(sc.slice) : 0;
 }
 function __json_stream_get_slice_len(h) {
-  const sc = __json_streams.get(Math.trunc(h));
+  const sc = __json_streams.get(__truncn(h));
   return sc !== undefined && sc.slice !== null ? sc.slice.length : 0;
 }
 function __json_stream_free(h) {
-  return __json_streams.delete(Math.trunc(h)) ? 0 : 2;
+  return __json_streams.delete(__truncn(h)) ? 0 : 2;
 }
 const __regexes = new Map();
 const __regex_matches = new Map();
@@ -5225,17 +5279,17 @@ function __rx_build_split(prog, text, limit) {
   return pieces;
 }
 function __rx_text(ptr, len) {
-  if (Math.trunc(len) > 0 && Math.trunc(ptr) === 0) return null;
+  if (__truncn(len) > 0 && __truncn(ptr) === 0) return null;
   const text = __bytes(ptr, len);
   return text.includes(0) ? null : text;
 }
 function __regex_compile(ptr, len, flags) {
   try {
-    if (Math.trunc(len) > 0 && Math.trunc(ptr) === 0) return 0;
+    if (__truncn(len) > 0 && __truncn(ptr) === 0) return 0;
     let pat = __bytes(ptr, len);
     const zi = pat.indexOf(0);
     if (zi >= 0) pat = pat.subarray(0, zi);
-    const cflags = Math.trunc(flags);
+    const cflags = __truncn(flags);
     const parsed = __rx_parse(pat, (cflags & 1) !== 0, (cflags & 4) !== 0);
     const prog = __rx_compile_ast(parsed[0], parsed[1],
       (cflags & 2) !== 0, (cflags & 4) !== 0);
@@ -5245,7 +5299,7 @@ function __regex_compile(ptr, len, flags) {
   } catch (e) { return 0; }
 }
 function __regex_match(re, ptr, len) {
-  const prog = __regexes.get(Math.trunc(re));
+  const prog = __regexes.get(__truncn(re));
   if (prog === undefined) return 0;
   try {
     const text = __rx_text(ptr, len);
@@ -5259,8 +5313,8 @@ function __regex_match(re, ptr, len) {
   } catch (e) { return 0; }
 }
 function __regex_group(re, idx, what) {
-  const md = __regex_matches.get(Math.trunc(re));
-  const gi = Math.trunc(idx);
+  const md = __regex_matches.get(__truncn(re));
+  const gi = __truncn(idx);
   if (md === undefined || gi < 0 || gi >= md.groups.length) return 0;
   const g = md.groups[gi];
   if (g === null) return 0;
@@ -5269,11 +5323,11 @@ function __regex_group(re, idx, what) {
   return g[0];
 }
 function __regex_group_count(re) {
-  const prog = __regexes.get(Math.trunc(re));
+  const prog = __regexes.get(__truncn(re));
   return prog === undefined ? 0 : prog.ngroups + 1;
 }
 function __regex_match_all(re, ptr, len) {
-  const prog = __regexes.get(Math.trunc(re));
+  const prog = __regexes.get(__truncn(re));
   if (prog === undefined) return 0;
   try {
     const text = __rx_text(ptr, len);
@@ -5284,23 +5338,23 @@ function __regex_match_all(re, ptr, len) {
   } catch (e) { return 0; }
 }
 function __regex_match_list_count(l) {
-  const ld = __regex_lists.get(Math.trunc(l));
+  const ld = __regex_lists.get(__truncn(l));
   return ld === undefined ? 0 : ld.matches.length;
 }
 function __regex_match_list_at(l, idx) {
-  const ld = __regex_lists.get(Math.trunc(l));
-  const i = Math.trunc(idx);
+  const ld = __regex_lists.get(__truncn(l));
+  const i = __truncn(idx);
   if (ld === undefined || i < 0 || i >= ld.matches.length) return 0;
   const h = __fs_next++;
   __regex_matches.set(h, { text: ld.text, groups: ld.matches[i] });
   return h;
 }
 function __regex_replace(re, ptr, len, rptr, rlen, global) {
-  const prog = __regexes.get(Math.trunc(re));
+  const prog = __regexes.get(__truncn(re));
   if (prog === undefined) return 0;
   try {
-    if ((Math.trunc(len) > 0 && Math.trunc(ptr) === 0) ||
-        (Math.trunc(rlen) > 0 && Math.trunc(rptr) === 0)) return 0;
+    if ((__truncn(len) > 0 && __truncn(ptr) === 0) ||
+        (__truncn(rlen) > 0 && __truncn(rptr) === 0)) return 0;
     const text = __bytes(ptr, len);
     if (text.includes(0)) return 0;
     const repl = __bytes(rptr, rlen);
@@ -5311,32 +5365,32 @@ function __regex_replace(re, ptr, len, rptr, rlen, global) {
   } catch (e) { return 0; }
 }
 function __regex_buffer_data(b) {
-  const buf = __regex_buffers.get(Math.trunc(b));
+  const buf = __regex_buffers.get(__truncn(b));
   return buf === undefined ? 0 : __intern(buf);
 }
 function __regex_buffer_len(b) {
-  const buf = __regex_buffers.get(Math.trunc(b));
+  const buf = __regex_buffers.get(__truncn(b));
   return buf === undefined ? 0 : buf.length;
 }
 function __regex_split(re, ptr, len, limit) {
-  const prog = __regexes.get(Math.trunc(re));
+  const prog = __regexes.get(__truncn(re));
   if (prog === undefined) return 0;
   try {
     const text = __rx_text(ptr, len);
     if (text === null) return 0;
     const h = __fs_next++;
     __regex_splits.set(h,
-      { text: text, pieces: __rx_build_split(prog, text, Math.trunc(limit)) });
+      { text: text, pieces: __rx_build_split(prog, text, __truncn(limit)) });
     return h;
   } catch (e) { return 0; }
 }
 function __regex_split_count(l) {
-  const sd = __regex_splits.get(Math.trunc(l));
+  const sd = __regex_splits.get(__truncn(l));
   return sd === undefined ? 0 : sd.pieces.length;
 }
 function __regex_split_piece(l, idx, what) {
-  const sd = __regex_splits.get(Math.trunc(l));
-  const i = Math.trunc(idx);
+  const sd = __regex_splits.get(__truncn(l));
+  const i = __truncn(idx);
   if (sd === undefined || i < 0 || i >= sd.pieces.length) return 0;
   const piece = sd.pieces[i];
   if (piece === null) return 0;
@@ -5348,7 +5402,7 @@ const __idmaps = new Map();
 const __idsets = new Map();
 const __globals_u64 = new Map();
 const __globals_bytes = new Map();
-function __id_key(k) { return BigInt(Math.trunc(k)).toString(); }
+function __id_key(k) { return BigInt(__truncn(k)).toString(); }
 function __bytes_key(bytes) {
   let s = "";
   for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
@@ -5367,13 +5421,13 @@ function __idset_new(out) {
   return 0;
 }
 function __idmap_of(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 1;
   const m = __idmaps.get(h);
   return m === undefined ? 3 : m;
 }
 function __idset_of(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 1;
   const m = __idsets.get(h);
   return m === undefined ? 3 : m;
@@ -5384,17 +5438,17 @@ function __idmap_set(is_u64, h, key, a, b) {
   let v;
   if (is_u64) {
     v = new Uint8Array(8);
-    new DataView(v.buffer).setBigInt64(0, BigInt(Math.trunc(a)), true);
+    new DataView(v.buffer).setBigInt64(0, BigInt(__truncn(a)), true);
   } else v = __bytes(a, b);
   m.set(__id_key(key), v);
   return 0;
 }
 function __copy_out(v, buf, cap, out_len) {
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   __store(out_len, "u64", v.length);
   const to_copy = Math.min(cap, v.length);
-  if (to_copy > 0 && Math.trunc(buf) !== 0)
-    __mem.set(v.subarray(0, to_copy), Math.trunc(buf));
+  if (to_copy > 0 && __truncn(buf) !== 0)
+    __mem.set(v.subarray(0, to_copy), __truncn(buf));
   return cap < v.length ? 9 : 0;
 }
 function __idmap_get(h, key, buf, cap, out_len) {
@@ -5413,7 +5467,7 @@ function __idmap_get_u64(h, key, out) {
   const v = m.get(__id_key(key));
   if (v === undefined) return 3;
   if (v.length !== 8) return 1;
-  __dv.setBigInt64(Math.trunc(out),
+  __dv.setBigInt64(__truncn(out),
     new DataView(v.buffer, v.byteOffset, 8).getBigInt64(0, true), true);
   return 0;
 }
@@ -5473,21 +5527,21 @@ function __global_u64_add(nptr, nlen, delta, out) {
   const key = __bytes_key(__bytes(nptr, nlen));
   const cur = __globals_u64.get(key);
   const nv = BigInt.asIntN(64,
-    (cur === undefined ? 0n : cur) + BigInt(Math.trunc(delta)));
+    (cur === undefined ? 0n : cur) + BigInt(__truncn(delta)));
   __globals_u64.set(key, nv);
-  __dv.setBigUint64(Math.trunc(out), BigInt.asUintN(64, nv), true);
+  __dv.setBigUint64(__truncn(out), BigInt.asUintN(64, nv), true);
   return 0;
 }
 function __global_u64_set(nptr, nlen, value) {
   const key = __bytes_key(__bytes(nptr, nlen));
-  __globals_u64.set(key, BigInt.asIntN(64, BigInt(Math.trunc(value))));
+  __globals_u64.set(key, BigInt.asIntN(64, BigInt(__truncn(value))));
   return 0;
 }
 function __global_u64_set_once(nptr, nlen, value, out) {
   const key = __bytes_key(__bytes(nptr, nlen));
   const already = __globals_u64.has(key);
   if (!already)
-    __globals_u64.set(key, BigInt.asIntN(64, BigInt(Math.trunc(value))));
+    __globals_u64.set(key, BigInt.asIntN(64, BigInt(__truncn(value))));
   __store(out, "u64", already ? 1 : 0);
   return 0;
 }
@@ -5512,7 +5566,7 @@ function __global_u64_get(nptr, nlen, out) {
     __store(out, "u64", 0);
     return 3;
   }
-  __dv.setBigUint64(Math.trunc(out), BigInt.asUintN(64, cur), true);
+  __dv.setBigUint64(__truncn(out), BigInt.asUintN(64, cur), true);
   return 0;
 }
 const __toml_docs = new Map();
@@ -6387,8 +6441,8 @@ function __toml_out_str(out_ptr, out_len, bytes) {
 }
 function __toml_parse(ptr, len) {
   __toml_err = "";
-  len = Math.trunc(len);
-  if ((len > 0 && Math.trunc(ptr) === 0) || len < 0) {
+  len = __truncn(len);
+  if ((len > 0 && __truncn(ptr) === 0) || len < 0) {
     __toml_err = "toml: invalid argument (null bytes)";
     return 0;
   }
@@ -6406,7 +6460,7 @@ function __toml_new() {
   return __toml_register(root);
 }
 function __toml_last_error(out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   if (__toml_err === "") {
     __store(out_ptr, "u64", 0);
     __store(out_len, "u64", 0);
@@ -6416,13 +6470,13 @@ function __toml_last_error(out_ptr, out_len) {
   return 0;
 }
 function __toml_path_arg(ptr, len) {
-  if (Math.trunc(len) > 0 && Math.trunc(ptr) === 0) return null;
+  if (__truncn(len) > 0 && __truncn(ptr) === 0) return null;
   return __bytes(ptr, len);
 }
 function __toml_kind(h, pptr, plen, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u32", 0);
-  const doc = __toml_docs.get(Math.trunc(h));
+  const doc = __toml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __toml_path_arg(pptr, plen);
@@ -6438,10 +6492,10 @@ function __toml_kind(h, pptr, plen, out) {
   } catch (e) { return 1; }
 }
 function __toml_get_str(which, h, pptr, plen, out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   __store(out_ptr, "u64", 0);
   __store(out_len, "u64", 0);
-  const doc = __toml_docs.get(Math.trunc(h));
+  const doc = __toml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __toml_path_arg(pptr, plen);
@@ -6454,11 +6508,11 @@ function __toml_get_str(which, h, pptr, plen, out_ptr, out_len) {
   } catch (e) { return 1; }
 }
 function __toml_get_num(which, h, pptr, plen, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   if (which === 1) __store(out, "f64", 0);
   else if (which === 2) __store(out, "u32", 0);
   else __store(out, "u64", 0);
-  const doc = __toml_docs.get(Math.trunc(h));
+  const doc = __toml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __toml_path_arg(pptr, plen);
@@ -6471,7 +6525,7 @@ function __toml_get_num(which, h, pptr, plen, out) {
     if (v === null) return 3;
     if (which === 0) {
       if (v.k !== 2) return 1;
-      __dv.setBigInt64(Math.trunc(out), v.i, true);
+      __dv.setBigInt64(__truncn(out), v.i, true);
       return 0;
     }
     if (which === 1) {
@@ -6496,14 +6550,14 @@ function __toml_get_num(which, h, pptr, plen, out) {
 }
 function __toml_array_get(which, h, pptr, plen, idx, out, out_len) {
   if (which === 0) {
-    if (Math.trunc(out) === 0 || Math.trunc(out_len) === 0) return 1;
+    if (__truncn(out) === 0 || __truncn(out_len) === 0) return 1;
     __store(out, "u64", 0);
     __store(out_len, "u64", 0);
   } else {
-    if (Math.trunc(out) === 0) return 1;
+    if (__truncn(out) === 0) return 1;
     __store(out, "i64", 0);
   }
-  const doc = __toml_docs.get(Math.trunc(h));
+  const doc = __toml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __toml_path_arg(pptr, plen);
@@ -6511,7 +6565,7 @@ function __toml_array_get(which, h, pptr, plen, idx, out, out_len) {
     const v = __toml_resolve(doc.root, path);
     if (v === null) return 3;
     if (v.k !== 6) return 1;
-    const i = Math.trunc(idx);
+    const i = __truncn(idx);
     if (i < 0 || i >= v.a.length) return 3;
     const item = v.a[i];
     if (which === 0) {
@@ -6520,15 +6574,15 @@ function __toml_array_get(which, h, pptr, plen, idx, out, out_len) {
       return 0;
     }
     if (item.k !== 2) return 1;
-    __dv.setBigInt64(Math.trunc(out), item.i, true);
+    __dv.setBigInt64(__truncn(out), item.i, true);
     return 0;
   } catch (e) { return 1; }
 }
 function __toml_table_key_at(h, pptr, plen, idx, out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   __store(out_ptr, "u64", 0);
   __store(out_len, "u64", 0);
-  const doc = __toml_docs.get(Math.trunc(h));
+  const doc = __toml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __toml_path_arg(pptr, plen);
@@ -6540,19 +6594,19 @@ function __toml_table_key_at(h, pptr, plen, idx, out_ptr, out_len) {
       if (v !== null && v.k === 7) table = v;
       else return v !== null ? 1 : 3;
     }
-    const i = Math.trunc(idx);
+    const i = __truncn(idx);
     if (i < 0 || i >= table.o.length) return 3;
     __toml_out_str(out_ptr, out_len, table.o[i][0]);
     return 0;
   } catch (e) { return 1; }
 }
 function __toml_set_str(which, is_set, h, pptr, plen, vptr, vlen) {
-  const doc = __toml_docs.get(Math.trunc(h));
+  const doc = __toml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __toml_path_arg(pptr, plen);
     if (path === null) return 1;
-    if (Math.trunc(vlen) > 0 && Math.trunc(vptr) === 0) return 1;
+    if (__truncn(vlen) > 0 && __truncn(vptr) === 0) return 1;
     const raw = __bytes(vptr, vlen);
     const v = __tval(which);
     v.s = raw;
@@ -6561,7 +6615,7 @@ function __toml_set_str(which, is_set, h, pptr, plen, vptr, vlen) {
   } catch (e) { return 1; }
 }
 function __toml_set_num(which, is_set, h, pptr, plen, val) {
-  const doc = __toml_docs.get(Math.trunc(h));
+  const doc = __toml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __toml_path_arg(pptr, plen);
@@ -6569,20 +6623,20 @@ function __toml_set_num(which, is_set, h, pptr, plen, val) {
     let v;
     if (which === 0) {
       v = __tval(2);
-      v.i = BigInt(Math.trunc(val));
+      v.i = BigInt(__truncn(val));
     } else if (which === 1) {
       v = __tval(3);
       v.f = val;
     } else {
       v = __tval(4);
-      v.b = (Math.trunc(val) >>> 0) !== 0;
+      v.b = (__truncn(val) >>> 0) !== 0;
     }
     return is_set ? __toml_set_value(doc, path, v)
                   : __toml_push_value(doc, path, v, false);
   } catch (e) { return 1; }
 }
 function __toml_set_table(is_push, h, pptr, plen) {
-  const doc = __toml_docs.get(Math.trunc(h));
+  const doc = __toml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __toml_path_arg(pptr, plen);
@@ -6614,7 +6668,7 @@ function __toml_set_table(is_push, h, pptr, plen) {
   } catch (e) { return 1; }
 }
 function __toml_remove(h, pptr, plen) {
-  const doc = __toml_docs.get(Math.trunc(h));
+  const doc = __toml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __toml_path_arg(pptr, plen);
@@ -6623,10 +6677,10 @@ function __toml_remove(h, pptr, plen) {
   } catch (e) { return 1; }
 }
 function __toml_stringify(h, out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   __store(out_ptr, "u64", 0);
   __store(out_len, "u64", 0);
-  const doc = __toml_docs.get(Math.trunc(h));
+  const doc = __toml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   const bytes = __toml_stringify_doc(doc);
   doc.ser = bytes;
@@ -8227,8 +8281,8 @@ function __yaml_out_str(out_ptr, out_len, s) {
 }
 function __yaml_parse(ptr, len, index) {
   __yaml_err = "";
-  len = Math.trunc(len);
-  if (len < 0 || (len > 0 && Math.trunc(ptr) === 0)) {
+  len = __truncn(len);
+  if (len < 0 || (len > 0 && __truncn(ptr) === 0)) {
     __yaml_err = "yaml: invalid argument (null bytes)";
     return 0;
   }
@@ -8244,10 +8298,10 @@ function __yaml_parse(ptr, len, index) {
 }
 function __yaml_count(ptr, len, out) {
   __yaml_err = "";
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u64", 0);
-  len = Math.trunc(len);
-  if (len < 0 || (len > 0 && Math.trunc(ptr) === 0)) return 1;
+  len = __truncn(len);
+  if (len < 0 || (len > 0 && __truncn(ptr) === 0)) return 1;
   try {
     const n = __yaml_count_documents(__y_latin1(__bytes(ptr, len)));
     __store(out, "u64", n);
@@ -8262,7 +8316,7 @@ function __yaml_new() {
   return __yaml_register(__yval(7));
 }
 function __yaml_last_error(out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   if (__yaml_err === "") {
     __store(out_ptr, "u64", 0);
     __store(out_len, "u64", 0);
@@ -8272,14 +8326,14 @@ function __yaml_last_error(out_ptr, out_len) {
   return 0;
 }
 function __yaml_path_arg(ptr, len) {
-  len = Math.trunc(len);
-  if (len < 0 || (len > 0 && Math.trunc(ptr) === 0)) return null;
+  len = __truncn(len);
+  if (len < 0 || (len > 0 && __truncn(ptr) === 0)) return null;
   return __y_latin1(__bytes(ptr, len));
 }
 function __yaml_kind(h, pptr, plen, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u32", 0);
-  const doc = __yaml_docs.get(Math.trunc(h));
+  const doc = __yaml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __yaml_path_arg(pptr, plen);
@@ -8291,10 +8345,10 @@ function __yaml_kind(h, pptr, plen, out) {
   } catch (e) { return 1; }
 }
 function __yaml_get_string(h, pptr, plen, out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   __store(out_ptr, "u64", 0);
   __store(out_len, "u64", 0);
-  const doc = __yaml_docs.get(Math.trunc(h));
+  const doc = __yaml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __yaml_path_arg(pptr, plen);
@@ -8307,11 +8361,11 @@ function __yaml_get_string(h, pptr, plen, out_ptr, out_len) {
   } catch (e) { return 1; }
 }
 function __yaml_get_num(which, h, pptr, plen, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   if (which === 1) __store(out, "f64", 0);
   else if (which === 2) __store(out, "u32", 0);
   else __store(out, "u64", 0);
-  const doc = __yaml_docs.get(Math.trunc(h));
+  const doc = __yaml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __yaml_path_arg(pptr, plen);
@@ -8320,7 +8374,7 @@ function __yaml_get_num(which, h, pptr, plen, out) {
     if (v === null) return 3;
     if (which === 0) {
       if (v.k !== 3) return 1;
-      __dv.setBigInt64(Math.trunc(out), v.i, true);
+      __dv.setBigInt64(__truncn(out), v.i, true);
       return 0;
     }
     if (which === 1) {
@@ -8344,10 +8398,10 @@ function __yaml_get_num(which, h, pptr, plen, out) {
   } catch (e) { return 1; }
 }
 function __yaml_array_get_string(h, pptr, plen, idx, out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   __store(out_ptr, "u64", 0);
   __store(out_len, "u64", 0);
-  const doc = __yaml_docs.get(Math.trunc(h));
+  const doc = __yaml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __yaml_path_arg(pptr, plen);
@@ -8355,7 +8409,7 @@ function __yaml_array_get_string(h, pptr, plen, idx, out_ptr, out_len) {
     const v = __yaml_resolve(doc.root, path);
     if (v === null) return 3;
     if (v.k !== 6) return 1;
-    const i = Math.trunc(idx);
+    const i = __truncn(idx);
     if (i < 0 || i >= v.a.length) return 3;
     const item = v.a[i];
     if (item.k !== 5) return 1;
@@ -8364,10 +8418,10 @@ function __yaml_array_get_string(h, pptr, plen, idx, out_ptr, out_len) {
   } catch (e) { return 1; }
 }
 function __yaml_table_key_at(h, pptr, plen, idx, out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   __store(out_ptr, "u64", 0);
   __store(out_len, "u64", 0);
-  const doc = __yaml_docs.get(Math.trunc(h));
+  const doc = __yaml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __yaml_path_arg(pptr, plen);
@@ -8375,16 +8429,16 @@ function __yaml_table_key_at(h, pptr, plen, idx, out_ptr, out_len) {
     const v = __yaml_resolve(doc.root, path);
     if (v === null) return 3;
     if (v.k !== 7) return 1;
-    const i = Math.trunc(idx);
+    const i = __truncn(idx);
     if (i < 0 || i >= v.o.length) return 3;
     __yaml_out_str(out_ptr, out_len, v.o[i][0]);
     return 0;
   } catch (e) { return 1; }
 }
 function __yaml_array_get_i64(h, pptr, plen, idx, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "i64", 0);
-  const doc = __yaml_docs.get(Math.trunc(h));
+  const doc = __yaml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __yaml_path_arg(pptr, plen);
@@ -8392,29 +8446,29 @@ function __yaml_array_get_i64(h, pptr, plen, idx, out) {
     const v = __yaml_resolve(doc.root, path);
     if (v === null) return 3;
     if (v.k !== 6) return 1;
-    const i = Math.trunc(idx);
+    const i = __truncn(idx);
     if (i < 0 || i >= v.a.length) return 3;
     const item = v.a[i];
     if (item.k !== 3) return 1;
-    __dv.setBigInt64(Math.trunc(out), item.i, true);
+    __dv.setBigInt64(__truncn(out), item.i, true);
     return 0;
   } catch (e) { return 1; }
 }
 function __yaml_set_str(is_set, h, pptr, plen, vptr, vlen) {
-  const doc = __yaml_docs.get(Math.trunc(h));
+  const doc = __yaml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __yaml_path_arg(pptr, plen);
     if (path === null) return 1;
-    vlen = Math.trunc(vlen);
-    if (vlen < 0 || (vlen > 0 && Math.trunc(vptr) === 0)) return 1;
+    vlen = __truncn(vlen);
+    if (vlen < 0 || (vlen > 0 && __truncn(vptr) === 0)) return 1;
     const v = __y_string(__y_latin1(__bytes(vptr, vlen)));
     return is_set ? __yaml_set_value(doc, path, v)
                   : __yaml_push_value(doc, path, v);
   } catch (e) { return 1; }
 }
 function __yaml_set_num(which, is_set, h, pptr, plen, val) {
-  const doc = __yaml_docs.get(Math.trunc(h));
+  const doc = __yaml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __yaml_path_arg(pptr, plen);
@@ -8422,20 +8476,20 @@ function __yaml_set_num(which, is_set, h, pptr, plen, val) {
     let v;
     if (which === 0) {
       v = __yval(3);
-      v.i = BigInt(Math.trunc(val));
+      v.i = BigInt(__truncn(val));
     } else if (which === 1) {
       v = __yval(4);
       v.f = val;
     } else {
       v = __yval(2);
-      v.b = (Math.trunc(val) >>> 0) !== 0;
+      v.b = (__truncn(val) >>> 0) !== 0;
     }
     return is_set ? __yaml_set_value(doc, path, v)
                   : __yaml_push_value(doc, path, v);
   } catch (e) { return 1; }
 }
 function __yaml_set_kind(kind, is_set, h, pptr, plen) {
-  const doc = __yaml_docs.get(Math.trunc(h));
+  const doc = __yaml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __yaml_path_arg(pptr, plen);
@@ -8446,7 +8500,7 @@ function __yaml_set_kind(kind, is_set, h, pptr, plen) {
   } catch (e) { return 1; }
 }
 function __yaml_remove(h, pptr, plen) {
-  const doc = __yaml_docs.get(Math.trunc(h));
+  const doc = __yaml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   try {
     const path = __yaml_path_arg(pptr, plen);
@@ -8455,10 +8509,10 @@ function __yaml_remove(h, pptr, plen) {
   } catch (e) { return 1; }
 }
 function __yaml_stringify(is_json, h, out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   __store(out_ptr, "u64", 0);
   __store(out_len, "u64", 0);
-  const doc = __yaml_docs.get(Math.trunc(h));
+  const doc = __yaml_docs.get(__truncn(h));
   if (doc === undefined) return 2;
   if (!is_json) {
     const text = __yaml_stringify_doc(doc);
@@ -8546,23 +8600,23 @@ function __ck_normalize_domain(s) {
 }
 function __ck_days_from_civil(y0, m, d) {
   const y = m <= 2 ? y0 - 1 : y0;
-  const era = Math.trunc((y >= 0 ? y : y - 399) / 400);
+  const era = __truncn((y >= 0 ? y : y - 399) / 400);
   const yoe = y - era * 400;
   const mp = m > 2 ? m - 3 : m + 9;
-  const doy = Math.trunc((153 * mp + 2) / 5) + d - 1;
-  const doe = yoe * 365 + Math.trunc(yoe / 4) + doy - Math.trunc(yoe / 100);
+  const doy = __truncn((153 * mp + 2) / 5) + d - 1;
+  const doe = yoe * 365 + __truncn(yoe / 4) + doy - __truncn(yoe / 100);
   return era * 146097 + doe - 719468;
 }
 function __ck_civil_from_days(z0) {
   const z = z0 + 719468;
-  const era = Math.trunc((z >= 0 ? z : z - 146096) / 146097);
+  const era = __truncn((z >= 0 ? z : z - 146096) / 146097);
   const doe = z - era * 146097;
-  const yoe = Math.trunc((doe - Math.trunc(doe / 1460) +
-    Math.trunc(doe / 36524) - Math.trunc(doe / 146096)) / 365);
+  const yoe = __truncn((doe - __truncn(doe / 1460) +
+    __truncn(doe / 36524) - __truncn(doe / 146096)) / 365);
   const y = yoe + era * 400;
-  const doy = doe - (365 * yoe + Math.trunc(yoe / 4) - Math.trunc(yoe / 100));
-  const mp = Math.trunc((5 * doy + 2) / 153);
-  const d = doy - Math.trunc((153 * mp + 2) / 5) + 1;
+  const doy = doe - (365 * yoe + __truncn(yoe / 4) - __truncn(yoe / 100));
+  const mp = __truncn((5 * doy + 2) / 153);
+  const d = doy - __truncn((153 * mp + 2) / 5) + 1;
   const m = mp < 10 ? mp + 3 : mp - 9;
   return [m <= 2 ? y + 1 : y, m, d];
 }
@@ -8646,16 +8700,16 @@ const __ck_mfull = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul",
   "Aug", "Sep", "Oct", "Nov", "Dec"];
 function __ck_pad2(v) { return (v < 10 ? "0" : "") + v; }
 function __ck_format_imf(unix) {
-  unix = Math.trunc(unix);
-  const days = unix >= 0 ? Math.trunc(unix / 86400)
-                          : Math.trunc((unix - 86399) / 86400);
+  unix = __truncn(unix);
+  const days = unix >= 0 ? __truncn(unix / 86400)
+                          : __truncn((unix - 86399) / 86400);
   let rem = unix - days * 86400;
   const c = __ck_civil_from_days(days);
   let wd = (days + 4) % 7;
   if (wd < 0) wd += 7;
-  const hh = Math.trunc(rem / 3600);
+  const hh = __truncn(rem / 3600);
   rem -= hh * 3600;
-  const mi = Math.trunc(rem / 60);
+  const mi = __truncn(rem / 60);
   const sec = rem - mi * 60;
   const ys = c[0] >= 0 && c[0] <= 9999
     ? String(c[0]).padStart(4, "0") : String(c[0]);
@@ -8747,7 +8801,7 @@ function __ck_serialize(c, pair_only) {
     if (c.expires !== null)
       out += "; Expires=" + __ck_format_imf(c.expires);
     if (c.max_age !== null)
-      out += "; Max-Age=" + BigInt(Math.trunc(c.max_age)).toString();
+      out += "; Max-Age=" + BigInt(__truncn(c.max_age)).toString();
     if (c.secure) out += "; Secure";
     if (c.http_only) out += "; HttpOnly";
     if (c.same_site === 1) out += "; SameSite=Lax";
@@ -8792,7 +8846,7 @@ function __ck_register(c) {
   return h;
 }
 function __ck_out_string(out_ptr, out_len, v) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   __store(out_ptr, "u64", 0);
   __store(out_len, "u64", 0);
   if (v === null) return 3;
@@ -8801,7 +8855,7 @@ function __ck_out_string(out_ptr, out_len, v) {
   return 0;
 }
 function __cookie_last_error(out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   if (__cookie_err === "") {
     __store(out_ptr, "u64", 0);
     __store(out_len, "u64", 0);
@@ -8813,8 +8867,8 @@ function __cookie_last_error(out_ptr, out_len) {
 }
 function __cookie_parse(ptr, len) {
   __cookie_err = "";
-  len = Math.trunc(len);
-  if (len > 0 && Math.trunc(ptr) === 0) {
+  len = __truncn(len);
+  if (len > 0 && __truncn(ptr) === 0) {
     __cookie_err = "cookie: null bytes with nonzero length";
     return 0;
   }
@@ -8832,9 +8886,9 @@ function __cookie_parse(ptr, len) {
 }
 function __cookie_new(nptr, nlen, vptr, vlen) {
   __cookie_err = "";
-  nlen = Math.trunc(nlen); vlen = Math.trunc(vlen);
-  if ((nlen > 0 && Math.trunc(nptr) === 0) ||
-      (vlen > 0 && Math.trunc(vptr) === 0)) return 0;
+  nlen = __truncn(nlen); vlen = __truncn(vlen);
+  if ((nlen > 0 && __truncn(nptr) === 0) ||
+      (vlen > 0 && __truncn(vptr) === 0)) return 0;
   try {
     const name = __ck_str(nptr, nlen);
     const value = __ck_str(vptr, vlen);
@@ -8850,7 +8904,7 @@ function __cookie_new(nptr, nlen, vptr, vlen) {
   } catch (e) { return 0; }
 }
 function __cookie_get_str(which, h, out_ptr, out_len) {
-  const c = __cookies.get(Math.trunc(h));
+  const c = __cookies.get(__truncn(h));
   if (c === undefined) return 2;
   let v;
   if (which === 0) v = c.name;
@@ -8862,9 +8916,9 @@ function __cookie_get_str(which, h, out_ptr, out_len) {
   return __ck_out_string(out_ptr, out_len, v);
 }
 function __cookie_get_expiry(which, h, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "i64", 0);
-  const c = __cookies.get(Math.trunc(h));
+  const c = __cookies.get(__truncn(h));
   if (c === undefined) return 2;
   const v = which === 0 ? c.expires : c.max_age;
   if (v === null) return 3;
@@ -8872,9 +8926,9 @@ function __cookie_get_expiry(which, h, out) {
   return 0;
 }
 function __cookie_flags(h, o1, o2, o3) {
-  if (Math.trunc(o1) === 0 || Math.trunc(o2) === 0 ||
-      Math.trunc(o3) === 0) return 1;
-  const c = __cookies.get(Math.trunc(h));
+  if (__truncn(o1) === 0 || __truncn(o2) === 0 ||
+      __truncn(o3) === 0) return 1;
+  const c = __cookies.get(__truncn(h));
   if (c === undefined) return 2;
   __store(o1, "i32", c.secure ? 1 : 0);
   __store(o2, "i32", c.http_only ? 1 : 0);
@@ -8882,19 +8936,19 @@ function __cookie_flags(h, o1, o2, o3) {
   return 0;
 }
 function __cookie_get_flag(which, h, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "i32", 0);
-  const c = __cookies.get(Math.trunc(h));
+  const c = __cookies.get(__truncn(h));
   if (c === undefined) return 2;
   __store(out, "i32",
     which === 0 ? c.same_site : (c.host_only ? 1 : 0));
   return 0;
 }
 function __cookie_set_domain(h, ptr, len) {
-  const c = __cookies.get(Math.trunc(h));
+  const c = __cookies.get(__truncn(h));
   if (c === undefined) return 2;
-  len = Math.trunc(len);
-  if (len > 0 && Math.trunc(ptr) === 0) return 1;
+  len = __truncn(len);
+  if (len > 0 && __truncn(ptr) === 0) return 1;
   try {
     const d = __ck_normalize_domain(__ck_str(ptr, len));
     if (d === null) return 1;
@@ -8904,10 +8958,10 @@ function __cookie_set_domain(h, ptr, len) {
   } catch (e) { return 1; }
 }
 function __cookie_set_path(h, ptr, len) {
-  const c = __cookies.get(Math.trunc(h));
+  const c = __cookies.get(__truncn(h));
   if (c === undefined) return 2;
-  len = Math.trunc(len);
-  if (len > 0 && Math.trunc(ptr) === 0) return 1;
+  len = __truncn(len);
+  if (len > 0 && __truncn(ptr) === 0) return 1;
   try {
     const raw = __ck_str(ptr, len);
     let bad = false;
@@ -8919,36 +8973,36 @@ function __cookie_set_path(h, ptr, len) {
   } catch (e) { return 1; }
 }
 function __cookie_set_num(which, h, v) {
-  const c = __cookies.get(Math.trunc(h));
+  const c = __cookies.get(__truncn(h));
   if (c === undefined) return 2;
-  if (which === 0) c.expires = Math.trunc(v);
-  else if (which === 1) c.max_age = Math.trunc(v);
+  if (which === 0) c.expires = __truncn(v);
+  else if (which === 1) c.max_age = __truncn(v);
   else if (which === 2) { c.expires = null; c.max_age = null; }
-  else if (which === 3) c.secure = Math.trunc(v) !== 0;
-  else if (which === 4) c.http_only = Math.trunc(v) !== 0;
-  else if (which === 5) c.partitioned = Math.trunc(v) !== 0;
+  else if (which === 3) c.secure = __truncn(v) !== 0;
+  else if (which === 4) c.http_only = __truncn(v) !== 0;
+  else if (which === 5) c.partitioned = __truncn(v) !== 0;
   else {
-    const mode = Math.trunc(v) >>> 0;
+    const mode = __truncn(v) >>> 0;
     if (mode > 3) return 1;
     c.same_site = mode;
   }
   return 0;
 }
 function __cookie_is_expired(h, now, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "i32", 0);
-  const c = __cookies.get(Math.trunc(h));
+  const c = __cookies.get(__truncn(h));
   if (c === undefined) return 2;
-  if (c.expires !== null && c.expires <= Math.trunc(now))
+  if (c.expires !== null && c.expires <= __truncn(now))
     __store(out, "i32", 1);
   return 0;
 }
 function __cookie_match(which, aptr, alen, bptr, blen, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "i32", 0);
-  alen = Math.trunc(alen); blen = Math.trunc(blen);
-  if ((alen > 0 && Math.trunc(aptr) === 0) ||
-      (blen > 0 && Math.trunc(bptr) === 0)) return 1;
+  alen = __truncn(alen); blen = __truncn(blen);
+  if ((alen > 0 && __truncn(aptr) === 0) ||
+      (blen > 0 && __truncn(bptr) === 0)) return 1;
   try {
     const a = __ck_str(aptr, alen);
     const b = __ck_str(bptr, blen);
@@ -8962,10 +9016,10 @@ function __cookie_match(which, aptr, alen, bptr, blen, out) {
   } catch (e) { return 1; }
 }
 function __cookie_header_count(ptr, len, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u64", 0);
-  len = Math.trunc(len);
-  if (len > 0 && Math.trunc(ptr) === 0) return 1;
+  len = __truncn(len);
+  if (len > 0 && __truncn(ptr) === 0) return 1;
   try {
     const raw = __ck_str(ptr, len);
     const segs = raw.split(";");
@@ -8983,11 +9037,11 @@ function __cookie_header_count(ptr, len, out) {
 }
 function __cookie_header_at(ptr, len, index) {
   __cookie_err = "";
-  len = Math.trunc(len);
-  if (len > 0 && Math.trunc(ptr) === 0) return 0;
+  len = __truncn(len);
+  if (len > 0 && __truncn(ptr) === 0) return 0;
   try {
     const raw = __ck_str(ptr, len);
-    const want = Math.trunc(index);
+    const want = __truncn(index);
     const segs = raw.split(";");
     let idx = 0;
     for (let k = 0; k < segs.length; k++) {
@@ -9180,7 +9234,7 @@ function __ck_jar_save_text(jar) {
       (c.path === null ? "" : c.path) + "\t" +
       __ck_bool_word(c.secure) + "\t" +
       (c.expires === null ? "0"
-                          : BigInt(Math.trunc(c.expires)).toString()) +
+                          : BigInt(__truncn(c.expires)).toString()) +
       "\t" + c.name + "\t" + c.value + "\n";
   }
   return out;
@@ -9270,37 +9324,37 @@ function __ck_parse_netscape(data) {
   return { entries: pending };
 }
 function __ck_jar_store_at(h, url_ptr, url_len, sc_ptr, sc_len, now, out) {
-  if (out !== null && Math.trunc(out) === 0) return 1;
-  const jar = __cookie_jars.get(Math.trunc(h));
+  if (out !== null && __truncn(out) === 0) return 1;
+  const jar = __cookie_jars.get(__truncn(h));
   if (jar === undefined) return 2;
-  url_len = Math.trunc(url_len);
-  sc_len = Math.trunc(sc_len);
-  if ((url_len > 0 && Math.trunc(url_ptr) === 0) ||
-      (sc_len > 0 && Math.trunc(sc_ptr) === 0)) return 1;
+  url_len = __truncn(url_len);
+  sc_len = __truncn(sc_len);
+  if ((url_len > 0 && __truncn(url_ptr) === 0) ||
+      (sc_len > 0 && __truncn(sc_ptr) === 0)) return 1;
   if (url_len < 0 || sc_len < 0) return 1;
   try {
     const url = __ck_split_url(__ck_str(url_ptr, url_len));
     if (url === null) return 1;
     const parsed = __ck_parse_set_cookie(__ck_str(sc_ptr, sc_len));
     if (parsed === null) return 1;
-    const result = __ck_jar_store_parsed(jar, url, parsed, Math.trunc(now));
+    const result = __ck_jar_store_parsed(jar, url, parsed, __truncn(now));
     if (out !== null) __store(out, "i32", result);
     return 0;
   } catch (e) { return 1; }
 }
 function __ck_jar_header_at(h, url_ptr, url_len, now, out_ptr, out_len) {
-  if (Math.trunc(out_ptr) === 0 || Math.trunc(out_len) === 0) return 1;
+  if (__truncn(out_ptr) === 0 || __truncn(out_len) === 0) return 1;
   __store(out_ptr, "u64", 0);
   __store(out_len, "u64", 0);
-  const jar = __cookie_jars.get(Math.trunc(h));
+  const jar = __cookie_jars.get(__truncn(h));
   if (jar === undefined) return 2;
-  url_len = Math.trunc(url_len);
-  if (url_len > 0 && Math.trunc(url_ptr) === 0) return 1;
+  url_len = __truncn(url_len);
+  if (url_len > 0 && __truncn(url_ptr) === 0) return 1;
   if (url_len < 0) return 1;
   try {
     const url = __ck_split_url(__ck_str(url_ptr, url_len));
     if (url === null) return 1;
-    const header = __ck_jar_header_value(jar, url, Math.trunc(now));
+    const header = __ck_jar_header_value(jar, url, __truncn(now));
     if (header === null) return 3;
     return __ck_out_string(out_ptr, out_len, header);
   } catch (e) { return 1; }
@@ -9311,57 +9365,57 @@ function __cookie_jar_new() {
   return h;
 }
 function __cookie_jar_set_policy(h, policy) {
-  const jar = __cookie_jars.get(Math.trunc(h));
+  const jar = __cookie_jars.get(__truncn(h));
   if (jar === undefined) return 2;
-  policy = Math.trunc(policy) >>> 0;
+  policy = __truncn(policy) >>> 0;
   if (policy > 2) return 1;
   jar.policy = policy;
   return 0;
 }
 function __cookie_jar_policy(h, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "i32", 0);
-  const jar = __cookie_jars.get(Math.trunc(h));
+  const jar = __cookie_jars.get(__truncn(h));
   if (jar === undefined) return 2;
   __store(out, "i32", jar.policy);
   return 0;
 }
 function __cookie_jar_count(h, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u64", 0);
-  const jar = __cookie_jars.get(Math.trunc(h));
+  const jar = __cookie_jars.get(__truncn(h));
   if (jar === undefined) return 2;
   __store(out, "u64", jar.entries.length);
   return 0;
 }
 function __cookie_jar_at(h, index) {
-  const jar = __cookie_jars.get(Math.trunc(h));
+  const jar = __cookie_jars.get(__truncn(h));
   if (jar === undefined) return 0;
-  index = Math.trunc(index);
+  index = __truncn(index);
   if (index < 0 || index >= jar.entries.length) return 0;
   const copy = __ck_copy_cookie(jar.entries[index].cookie);
   copy.max_age = null;
   return __ck_register(copy);
 }
 function __cookie_jar_clear(h) {
-  const jar = __cookie_jars.get(Math.trunc(h));
+  const jar = __cookie_jars.get(__truncn(h));
   if (jar === undefined) return 2;
   jar.entries = [];
   return 0;
 }
 function __cookie_jar_evict(h, now, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u64", 0);
-  const jar = __cookie_jars.get(Math.trunc(h));
+  const jar = __cookie_jars.get(__truncn(h));
   if (jar === undefined) return 2;
-  __store(out, "u64", __ck_jar_evict_expired(jar, Math.trunc(now)));
+  __store(out, "u64", __ck_jar_evict_expired(jar, __truncn(now)));
   return 0;
 }
 function __cookie_jar_save(h, ptr, len) {
-  const jar = __cookie_jars.get(Math.trunc(h));
+  const jar = __cookie_jars.get(__truncn(h));
   if (jar === undefined) return 2;
-  len = Math.trunc(len);
-  if (len > 0 && Math.trunc(ptr) === 0) return 1;
+  len = __truncn(len);
+  if (len > 0 && __truncn(ptr) === 0) return 1;
   if (len === 0) return 1;
   try {
     if (len < 0) return 6;
@@ -9372,12 +9426,12 @@ function __cookie_jar_save(h, ptr, len) {
   } catch (e) { return 6; }
 }
 function __cookie_jar_load(h, ptr, len, out) {
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __store(out, "u64", 0);
-  const jar = __cookie_jars.get(Math.trunc(h));
+  const jar = __cookie_jars.get(__truncn(h));
   if (jar === undefined) return 2;
-  len = Math.trunc(len);
-  if (len > 0 && Math.trunc(ptr) === 0) return 1;
+  len = __truncn(len);
+  if (len > 0 && __truncn(ptr) === 0) return 1;
   if (len === 0) return 1;
   try {
     if (len < 0) return 6;
@@ -9398,11 +9452,11 @@ function __cookie_jar_load(h, ptr, len, out) {
 }
 function __cookie_jar_request_header(h, url_ptr, url_len, out_ptr, out_len) {
   return __ck_jar_header_at(h, url_ptr, url_len,
-    Math.trunc(Date.now() / 1000), out_ptr, out_len);
+    __truncn(Date.now() / 1000), out_ptr, out_len);
 }
 function __cookie_jar_store_response(h, url_ptr, url_len, sc_ptr, sc_len) {
   return __ck_jar_store_at(h, url_ptr, url_len, sc_ptr, sc_len,
-    Math.trunc(Date.now() / 1000), null);
+    __truncn(Date.now() / 1000), null);
 }
 const __mp_parsed = new Map();
 const __mp_builders = new Map();
@@ -9522,9 +9576,9 @@ function __mp_escape_quoted(v) {
 }
 function __mp_write_out(value, out, cap, lenPtr) {
   __store(lenPtr, "u64", value.length);
-  if (Math.trunc(cap) < value.length) return 9;
-  if (value.length > 0 && Math.trunc(out) !== 0)
-    __mem.set(__ck_bytes(value), Math.trunc(out));
+  if (__truncn(cap) < value.length) return 9;
+  if (value.length > 0 && __truncn(out) !== 0)
+    __mem.set(__ck_bytes(value), __truncn(out));
   return 0;
 }
 function __mp_parse(bodyPtr, bodyLen, ctPtr, ctLen, out) {
@@ -9543,8 +9597,8 @@ function __mp_parse(bodyPtr, bodyLen, ctPtr, ctLen, out) {
   return 0;
 }
 function __mp_part(h, idx) {
-  const parts = __mp_parsed.get(Math.trunc(h));
-  idx = Math.trunc(idx);
+  const parts = __mp_parsed.get(__truncn(h));
+  idx = __truncn(idx);
   if (!parts || idx < 0 || idx >= parts.length) return null;
   return parts[idx];
 }
@@ -9581,7 +9635,7 @@ function __mp_builder_new(out) {
   return 0;
 }
 function __mp_builder_add_field(h, namePtr, nameLen, valPtr, valLen) {
-  const b = __mp_builders.get(Math.trunc(h));
+  const b = __mp_builders.get(__truncn(h));
   if (!b) return 2;
   if (b.finished) return 1;
   b.body += "--" + b.boundary +
@@ -9592,7 +9646,7 @@ function __mp_builder_add_field(h, namePtr, nameLen, valPtr, valLen) {
 }
 function __mp_builder_add_file(h, namePtr, nameLen, filePtr, fileLen,
     ctPtr, ctLen, dataPtr, dataLen) {
-  const b = __mp_builders.get(Math.trunc(h));
+  const b = __mp_builders.get(__truncn(h));
   if (!b) return 2;
   if (b.finished) return 1;
   b.body += "--" + b.boundary +
@@ -9604,7 +9658,7 @@ function __mp_builder_add_file(h, namePtr, nameLen, filePtr, fileLen,
   return 0;
 }
 function __mp_builder_boundary(kind, h, out, cap, lenPtr) {
-  const b = __mp_builders.get(Math.trunc(h));
+  const b = __mp_builders.get(__truncn(h));
   if (!b) return 2;
   const v = kind === 0 ? b.boundary
     : "multipart/form-data; boundary=" + b.boundary;
@@ -9612,7 +9666,7 @@ function __mp_builder_boundary(kind, h, out, cap, lenPtr) {
 }
 function __mp_builder_finish(h, out) {
   __store(out, "u64", 0);
-  const b = __mp_builders.get(Math.trunc(h));
+  const b = __mp_builders.get(__truncn(h));
   if (!b) return 2;
   if (b.finished) return 1;
   b.finished = true;
@@ -9634,11 +9688,11 @@ function __node_zlib() {
 }
 const __comp_buffers = new Map();
 function __comp_supported(out) {
-  __store(Math.trunc(out), "u32", 1);
+  __store(__truncn(out), "u32", 1);
   return 0;
 }
 function __comp_encode(fmt, ptr, len, out) {
-  fmt = Math.trunc(fmt);
+  fmt = __truncn(fmt);
   if (fmt === 4) return 8;
   if (fmt < 1 || fmt > 3) return 1;
   const data = __bytes(ptr, len);
@@ -9653,11 +9707,11 @@ function __comp_encode(fmt, ptr, len, out) {
   } catch (e) { return 1; }
   const h = __fs_next++;
   __comp_buffers.set(h, new Uint8Array(enc));
-  __store(Math.trunc(out), "u64", h);
+  __store(__truncn(out), "u64", h);
   return 0;
 }
 function __comp_decode(fmt, ptr, len, out) {
-  fmt = Math.trunc(fmt);
+  fmt = __truncn(fmt);
   if (fmt === 4) return 8;
   if (fmt < 1 || fmt > 3) return 1;
   const data = __bytes(ptr, len);
@@ -9672,7 +9726,7 @@ function __comp_decode(fmt, ptr, len, out) {
   } catch (e) { return 1; }
   const h = __fs_next++;
   __comp_buffers.set(h, new Uint8Array(dec));
-  __store(Math.trunc(out), "u64", h);
+  __store(__truncn(out), "u64", h);
   return 0;
 }
 let __crypto = undefined;
@@ -9687,18 +9741,18 @@ function __node_crypto() {
   return __crypto;
 }
 function __crypto_bytes(ptr, len) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len <= 0) return new Uint8Array(0);
-  if (Math.trunc(ptr) === 0) throw new Error("sa-js: null data pointer");
+  if (__truncn(ptr) === 0) throw new Error("sa-js: null data pointer");
   return __bytes(ptr, len);
 }
 function __crypto_write(ptr, bytes) {
-  __mem.set(bytes, Math.trunc(ptr));
+  __mem.set(bytes, __truncn(ptr));
 }
 function __digest(algo, ptr, len, out) {
-  len = Math.trunc(len);
-  if (Math.trunc(out) === 0) return 1;
-  if (len > 0 && Math.trunc(ptr) === 0) return 1;
+  len = __truncn(len);
+  if (__truncn(out) === 0) return 1;
+  if (len > 0 && __truncn(ptr) === 0) return 1;
   const crypto = __node_crypto();
   if (!crypto) throw new Error("sa-js: sa_" + algo + " needs node crypto");
   try {
@@ -9708,10 +9762,10 @@ function __digest(algo, ptr, len, out) {
   } catch (e) { return 1; }
 }
 function __hmac(algo, kptr, klen, mptr, mlen, out) {
-  klen = Math.trunc(klen); mlen = Math.trunc(mlen);
-  if (Math.trunc(out) === 0) return 1;
-  if ((klen > 0 && Math.trunc(kptr) === 0)
-      || (mlen > 0 && Math.trunc(mptr) === 0)) return 1;
+  klen = __truncn(klen); mlen = __truncn(mlen);
+  if (__truncn(out) === 0) return 1;
+  if ((klen > 0 && __truncn(kptr) === 0)
+      || (mlen > 0 && __truncn(mptr) === 0)) return 1;
   const crypto = __node_crypto();
   if (!crypto) throw new Error("sa-js: sa_hmac_" + algo + " needs node crypto");
   try {
@@ -9722,13 +9776,13 @@ function __hmac(algo, kptr, klen, mptr, mlen, out) {
   } catch (e) { return 1; }
 }
 function __hmac_hex(algo, need, kptr, klen, mptr, mlen, out, cap, outlen) {
-  klen = Math.trunc(klen); mlen = Math.trunc(mlen); cap = Math.trunc(cap);
-  if (Math.trunc(outlen) === 0) return 1;
-  __store(Math.trunc(outlen), "u64", need);
+  klen = __truncn(klen); mlen = __truncn(mlen); cap = __truncn(cap);
+  if (__truncn(outlen) === 0) return 1;
+  __store(__truncn(outlen), "u64", need);
   if (cap < need) return 9;
-  if ((klen > 0 && Math.trunc(kptr) === 0)
-      || (mlen > 0 && Math.trunc(mptr) === 0)
-      || Math.trunc(out) === 0) return 1;
+  if ((klen > 0 && __truncn(kptr) === 0)
+      || (mlen > 0 && __truncn(mptr) === 0)
+      || __truncn(out) === 0) return 1;
   const crypto = __node_crypto();
   if (!crypto)
     throw new Error("sa-js: sa_hmac_" + algo + "_hex needs node crypto");
@@ -9740,12 +9794,12 @@ function __hmac_hex(algo, need, kptr, klen, mptr, mlen, out, cap, outlen) {
   } catch (e) { return 1; }
 }
 function __pbkdf2(pptr, plen, sptr, slen, iterations, out, outlen) {
-  plen = Math.trunc(plen); slen = Math.trunc(slen);
-  iterations = Math.trunc(iterations); outlen = Math.trunc(outlen);
+  plen = __truncn(plen); slen = __truncn(slen);
+  iterations = __truncn(iterations); outlen = __truncn(outlen);
   if (iterations < 1 || outlen < 0) return 1;
-  if (outlen > 0 && Math.trunc(out) === 0) return 1;
-  if ((plen > 0 && Math.trunc(pptr) === 0)
-      || (slen > 0 && Math.trunc(sptr) === 0)) return 1;
+  if (outlen > 0 && __truncn(out) === 0) return 1;
+  if ((plen > 0 && __truncn(pptr) === 0)
+      || (slen > 0 && __truncn(sptr) === 0)) return 1;
   const crypto = __node_crypto();
   if (!crypto) throw new Error("sa-js: sa_pbkdf2_hmac_sha256 needs node crypto");
   try {
@@ -9758,13 +9812,13 @@ function __pbkdf2(pptr, plen, sptr, slen, iterations, out, outlen) {
   } catch (e) { return 1; }
 }
 function __hkdf(sptr, slen, iptr, ilen, fptr, flen, out, outlen) {
-  slen = Math.trunc(slen); ilen = Math.trunc(ilen);
-  flen = Math.trunc(flen); outlen = Math.trunc(outlen);
+  slen = __truncn(slen); ilen = __truncn(ilen);
+  flen = __truncn(flen); outlen = __truncn(outlen);
   if (outlen < 0 || outlen > 255 * 32) return 1;
-  if (outlen > 0 && Math.trunc(out) === 0) return 1;
-  if ((slen > 0 && Math.trunc(sptr) === 0)
-      || (ilen > 0 && Math.trunc(iptr) === 0)
-      || (flen > 0 && Math.trunc(fptr) === 0)) return 1;
+  if (outlen > 0 && __truncn(out) === 0) return 1;
+  if ((slen > 0 && __truncn(sptr) === 0)
+      || (ilen > 0 && __truncn(iptr) === 0)
+      || (flen > 0 && __truncn(fptr) === 0)) return 1;
   const crypto = __node_crypto();
   if (!crypto) throw new Error("sa-js: sa_hkdf_sha256 needs node crypto");
   try {
@@ -9778,9 +9832,9 @@ function __hkdf(sptr, slen, iptr, ilen, fptr, flen, out, outlen) {
   } catch (e) { return 1; }
 }
 function __crypto_random(ptr, len) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len === 0) return 0;
-  if (Math.trunc(ptr) === 0) return 1;
+  if (__truncn(ptr) === 0) return 1;
   const crypto = __node_crypto();
   if (!crypto)
     throw new Error("sa-js: sa_crypto_random_bytes needs node crypto");
@@ -9790,16 +9844,16 @@ function __crypto_random(ptr, len) {
   } catch (e) { return 6; }
 }
 function __timing_safe_equal(aptr, alen, bptr, blen, out) {
-  if (Math.trunc(out) === 0) return 1;
-  __store(Math.trunc(out), "u32", 0);
-  alen = Math.trunc(alen); blen = Math.trunc(blen);
+  if (__truncn(out) === 0) return 1;
+  __store(__truncn(out), "u32", 0);
+  alen = __truncn(alen); blen = __truncn(blen);
   try {
     const a = __crypto_bytes(aptr, alen);
     const b = __crypto_bytes(bptr, blen);
     if (alen === blen && a.length === b.length) {
       let diff = 0;
       for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-      if (diff === 0) __store(Math.trunc(out), "u32", 1);
+      if (diff === 0) __store(__truncn(out), "u32", 1);
     }
     return 0;
   } catch (e) { return 1; }
@@ -9807,9 +9861,9 @@ function __timing_safe_equal(aptr, alen, bptr, blen, out) {
 const __b64url_tbl =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 function __b64url_encode(ptr, len, out, cap, outlen) {
-  len = Math.trunc(len);
-  if (len < 0 || (len > 0 && Math.trunc(ptr) === 0)) return 1;
-  if (Math.trunc(outlen) === 0) return 1;
+  len = __truncn(len);
+  if (len < 0 || (len > 0 && __truncn(ptr) === 0)) return 1;
+  if (__truncn(outlen) === 0) return 1;
   try {
     const data = __crypto_bytes(ptr, len);
     let enc = "";
@@ -9833,9 +9887,9 @@ function __b64url_encode(ptr, len, out, cap, outlen) {
         + __b64url_tbl[(b1 & 15) << 2];
     }
     const encb = __encoder.encode(enc);
-    __store(Math.trunc(outlen), "u64", encb.length);
-    if (encb.length > __u(Math.trunc(cap))) return 9;
-    if (Math.trunc(out) === 0) return 1;
+    __store(__truncn(outlen), "u64", encb.length);
+    if (encb.length > __u(__truncn(cap))) return 9;
+    if (__truncn(out) === 0) return 1;
     __crypto_write(out, encb);
     return 0;
   } catch (e) { return 1; }
@@ -9849,18 +9903,18 @@ function __b64url_val(c) {
   return -1;
 }
 function __b64url_decode(ptr, len, out, cap, outlen) {
-  len = Math.trunc(len);
-  if (len < 0 || (len > 0 && Math.trunc(ptr) === 0)) return 1;
+  len = __truncn(len);
+  if (len < 0 || (len > 0 && __truncn(ptr) === 0)) return 1;
   try {
     const raw = __crypto_bytes(ptr, len);
     let n = raw.length;
     while (n > 0 && raw[n - 1] === 61) n--;
-    if (Math.trunc(outlen) === 0) return 1;
+    if (__truncn(outlen) === 0) return 1;
     if (n % 4 === 1) return 1;
     const need = Math.floor(n / 4) * 3 + (n % 4 === 2 ? 1 : n % 4 === 3 ? 2 : 0);
-    __store(Math.trunc(outlen), "u64", need);
-    if (need > __u(Math.trunc(cap))) return 9;
-    if (Math.trunc(out) === 0) return 1;
+    __store(__truncn(outlen), "u64", need);
+    if (need > __u(__truncn(cap))) return 9;
+    if (__truncn(out) === 0) return 1;
     const dec = [];
     let bad = false;
     let i = 0;
@@ -9885,17 +9939,17 @@ function __b64url_decode(ptr, len, out, cap, outlen) {
   } catch (e) { return 1; }
 }
 function __aes_gcm(encrypt, kptr, klen, nonce, aptr, alen, dptr, dlen, out, cap, outlen) {
-  klen = Math.trunc(klen); alen = Math.trunc(alen);
-  dlen = Math.trunc(dlen); cap = Math.trunc(cap);
-  if ((klen > 0 && Math.trunc(kptr) === 0) || Math.trunc(nonce) === 0
-      || alen < 0 || (alen > 0 && Math.trunc(aptr) === 0)
-      || dlen < 0 || (dlen > 0 && Math.trunc(dptr) === 0)
-      || Math.trunc(outlen) === 0) return 1;
+  klen = __truncn(klen); alen = __truncn(alen);
+  dlen = __truncn(dlen); cap = __truncn(cap);
+  if ((klen > 0 && __truncn(kptr) === 0) || __truncn(nonce) === 0
+      || alen < 0 || (alen > 0 && __truncn(aptr) === 0)
+      || dlen < 0 || (dlen > 0 && __truncn(dptr) === 0)
+      || __truncn(outlen) === 0) return 1;
   if (!encrypt && dlen < 16) return 1;
   const olen = encrypt ? dlen + 16 : dlen - 16;
-  __store(Math.trunc(outlen), "u64", olen);
+  __store(__truncn(outlen), "u64", olen);
   if (olen > cap) return 9;
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   if (klen !== 16 && klen !== 32) return 1;
   const crypto = __node_crypto();
   if (!crypto)
@@ -10071,11 +10125,11 @@ function __bcrypt_format(minor, cost, salt, ciphertext) {
     + __bcrypt_encode(salt, 16) + __bcrypt_encode(ciphertext, 23);
 }
 function __bcrypt_hash(pptr, plen, cost, out, cap, outlen) {
-  plen = Math.trunc(plen); cap = Math.trunc(cap);
-  if (Math.trunc(outlen) === 0) return 1;
-  __store(Math.trunc(outlen), "u64", 0);
-  const c = Math.trunc(cost) >>> 0;
-  if (Math.trunc(pptr) === 0 || plen <= 0) return 1;
+  plen = __truncn(plen); cap = __truncn(cap);
+  if (__truncn(outlen) === 0) return 1;
+  __store(__truncn(outlen), "u64", 0);
+  const c = __truncn(cost) >>> 0;
+  if (__truncn(pptr) === 0 || plen <= 0) return 1;
   if (c < 4 || c > 31) return 1;
   let salt;
   const crypto = __node_crypto();
@@ -10089,17 +10143,17 @@ function __bcrypt_hash(pptr, plen, cost, out, cap, outlen) {
   const pw = __crypto_bytes(pptr, plen);
   const text = __bcrypt_format("b", c, salt,
                                __bcrypt_ciphertext(pw, salt, c, false));
-  __store(Math.trunc(outlen), "u64", 60);
+  __store(__truncn(outlen), "u64", 60);
   if (cap < 60) return 9;
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
   __crypto_write(out, __encoder.encode(text));
   return 0;
 }
 function __bcrypt_verify(pptr, plen, hptr, hlen, out) {
-  plen = Math.trunc(plen); hlen = Math.trunc(hlen);
-  if (Math.trunc(out) === 0) return 1;
-  __store(Math.trunc(out), "u32", 0);
-  if (Math.trunc(pptr) === 0 || Math.trunc(hptr) === 0) return 1;
+  plen = __truncn(plen); hlen = __truncn(hlen);
+  if (__truncn(out) === 0) return 1;
+  __store(__truncn(out), "u32", 0);
+  if (__truncn(pptr) === 0 || __truncn(hptr) === 0) return 1;
   const pw = __crypto_bytes(pptr, plen);
   const hashBytes = __crypto_bytes(hptr, hlen);
   let hash = "";
@@ -10122,7 +10176,7 @@ function __bcrypt_verify(pptr, plen, hptr, hlen, out) {
   let diff = 0;
   for (let i = 0; i < 60; i++)
     diff |= candidate.charCodeAt(i) ^ hash.charCodeAt(i);
-  __store(Math.trunc(out), "u32", diff === 0 ? 1 : 0);
+  __store(__truncn(out), "u32", diff === 0 ? 1 : 0);
   return 0;
 }
 function __sig_cat() {
@@ -10480,38 +10534,38 @@ function __ed_verify_bytes(crypto, pk, msg, sig) {
   return true;
 }
 function __ecdsa_p256_verify(pk, msg, mlen, sig, out) {
-  if (Math.trunc(out) === 0) return 1;
-  __store(Math.trunc(out), "u32", 0);
-  mlen = Math.trunc(mlen);
-  if (Math.trunc(pk) === 0 || Math.trunc(sig) === 0 || mlen < 0
-      || (mlen > 0 && Math.trunc(msg) === 0)) return 1;
+  if (__truncn(out) === 0) return 1;
+  __store(__truncn(out), "u32", 0);
+  mlen = __truncn(mlen);
+  if (__truncn(pk) === 0 || __truncn(sig) === 0 || mlen < 0
+      || (mlen > 0 && __truncn(msg) === 0)) return 1;
   const crypto = __sig_crypto("sa_ecdsa_p256_verify");
   try {
     const valid = __p256_verify(__bytes(pk, 64),
       __sha_digest(crypto, "sha256", __bytes(msg, mlen)),
       __bytes(sig, 64));
     if (valid === null) return 1;
-    if (valid) __store(Math.trunc(out), "u32", 1);
+    if (valid) __store(__truncn(out), "u32", 1);
     return 0;
   } catch (e) { return 1; }
 }
 function __ecdsa_p256_verify_prehashed(pk, digest, sig, out) {
-  if (Math.trunc(out) === 0) return 1;
-  __store(Math.trunc(out), "u32", 0);
-  if (Math.trunc(pk) === 0 || Math.trunc(digest) === 0
-      || Math.trunc(sig) === 0) return 1;
+  if (__truncn(out) === 0) return 1;
+  __store(__truncn(out), "u32", 0);
+  if (__truncn(pk) === 0 || __truncn(digest) === 0
+      || __truncn(sig) === 0) return 1;
   try {
     const valid = __p256_verify(__bytes(pk, 64), __bytes(digest, 32),
       __bytes(sig, 64));
     if (valid === null) return 1;
-    if (valid) __store(Math.trunc(out), "u32", 1);
+    if (valid) __store(__truncn(out), "u32", 1);
     return 0;
   } catch (e) { return 1; }
 }
 function __ecdsa_p256_sign(priv, msg, mlen, out) {
-  mlen = Math.trunc(mlen);
-  if (Math.trunc(priv) === 0 || Math.trunc(out) === 0 || mlen < 0
-      || (mlen > 0 && Math.trunc(msg) === 0)) return 1;
+  mlen = __truncn(mlen);
+  if (__truncn(priv) === 0 || __truncn(out) === 0 || mlen < 0
+      || (mlen > 0 && __truncn(msg) === 0)) return 1;
   let privBytes, msgBytes;
   try {
     privBytes = __bytes(priv, 32);
@@ -10528,7 +10582,7 @@ function __ecdsa_p256_sign(priv, msg, mlen, out) {
   } catch (e) { return 1; }
 }
 function __ed25519_public_key(seed, out) {
-  if (Math.trunc(seed) === 0 || Math.trunc(out) === 0) return 1;
+  if (__truncn(seed) === 0 || __truncn(out) === 0) return 1;
   let seedBytes;
   try { seedBytes = __bytes(seed, 32); } catch (e) { return 1; }
   const crypto = __sig_crypto("sa_ed25519_public_key");
@@ -10538,9 +10592,9 @@ function __ed25519_public_key(seed, out) {
   } catch (e) { return 1; }
 }
 function __ed25519_sign(seed, msg, mlen, out) {
-  mlen = Math.trunc(mlen);
-  if (Math.trunc(seed) === 0 || Math.trunc(out) === 0 || mlen < 0
-      || (mlen > 0 && Math.trunc(msg) === 0)) return 1;
+  mlen = __truncn(mlen);
+  if (__truncn(seed) === 0 || __truncn(out) === 0 || mlen < 0
+      || (mlen > 0 && __truncn(msg) === 0)) return 1;
   let seedBytes, msgBytes;
   try {
     seedBytes = __bytes(seed, 32);
@@ -10553,24 +10607,24 @@ function __ed25519_sign(seed, msg, mlen, out) {
   } catch (e) { return 1; }
 }
 function __ed25519_verify(pk, msg, mlen, sig, out) {
-  if (Math.trunc(out) === 0) return 1;
-  __store(Math.trunc(out), "u32", 0);
-  mlen = Math.trunc(mlen);
-  if (Math.trunc(pk) === 0 || Math.trunc(sig) === 0 || mlen < 0
-      || (mlen > 0 && Math.trunc(msg) === 0)) return 1;
+  if (__truncn(out) === 0) return 1;
+  __store(__truncn(out), "u32", 0);
+  mlen = __truncn(mlen);
+  if (__truncn(pk) === 0 || __truncn(sig) === 0 || mlen < 0
+      || (mlen > 0 && __truncn(msg) === 0)) return 1;
   const crypto = __sig_crypto("sa_ed25519_verify");
   try {
     const valid = __ed_verify_bytes(crypto, __bytes(pk, 32),
       __bytes(msg, mlen), __bytes(sig, 64));
     if (valid === null) return 1;
-    if (valid) __store(Math.trunc(out), "u32", 1);
+    if (valid) __store(__truncn(out), "u32", 1);
     return 0;
   } catch (e) { return 1; }
 }
 function __ecdsa_p256_pk_from_spki(der, dlen, out) {
-  if (Math.trunc(out) === 0) return 1;
-  dlen = Math.trunc(dlen);
-  if (dlen < 0 || (dlen > 0 && Math.trunc(der) === 0)) return 1;
+  if (__truncn(out) === 0) return 1;
+  dlen = __truncn(dlen);
+  if (dlen < 0 || (dlen > 0 && __truncn(der) === 0)) return 1;
   try {
     const outer = __der_top(__bytes(der, dlen), 0x30);
     const kids = outer ? __der_children(outer) : null;
@@ -10589,9 +10643,9 @@ function __ecdsa_p256_pk_from_spki(der, dlen, out) {
   } catch (e) { return 1; }
 }
 function __ed25519_pk_from_spki(der, dlen, out) {
-  if (Math.trunc(out) === 0) return 1;
-  dlen = Math.trunc(dlen);
-  if (dlen < 0 || (dlen > 0 && Math.trunc(der) === 0)) return 1;
+  if (__truncn(out) === 0) return 1;
+  dlen = __truncn(dlen);
+  if (dlen < 0 || (dlen > 0 && __truncn(der) === 0)) return 1;
   try {
     const outer = __der_top(__bytes(der, dlen), 0x30);
     const kids = outer ? __der_children(outer) : null;
@@ -10607,9 +10661,9 @@ function __ed25519_pk_from_spki(der, dlen, out) {
   } catch (e) { return 1; }
 }
 function __ed25519_seed_from_pkcs8(der, dlen, out) {
-  if (Math.trunc(out) === 0) return 1;
-  dlen = Math.trunc(dlen);
-  if (dlen < 0 || (dlen > 0 && Math.trunc(der) === 0)) return 1;
+  if (__truncn(out) === 0) return 1;
+  dlen = __truncn(dlen);
+  if (dlen < 0 || (dlen > 0 && __truncn(der) === 0)) return 1;
   try {
     const outer = __der_top(__bytes(der, dlen), 0x30);
     const kids = outer ? __der_children(outer) : null;
@@ -10625,9 +10679,9 @@ function __ed25519_seed_from_pkcs8(der, dlen, out) {
   } catch (e) { return 1; }
 }
 function __ecdsa_sig_der_to_raw(der, dlen, out) {
-  if (Math.trunc(out) === 0) return 1;
-  dlen = Math.trunc(dlen);
-  if (dlen < 0 || (dlen > 0 && Math.trunc(der) === 0)) return 1;
+  if (__truncn(out) === 0) return 1;
+  dlen = __truncn(dlen);
+  if (dlen < 0 || (dlen > 0 && __truncn(der) === 0)) return 1;
   try {
     const raw = __ecdsa_der_to_raw(__bytes(der, dlen));
     if (!raw) return 1;
@@ -10636,15 +10690,15 @@ function __ecdsa_sig_der_to_raw(der, dlen, out) {
   } catch (e) { return 1; }
 }
 function __ecdsa_sig_raw_to_der(raw, out, cap, outlen) {
-  if (Math.trunc(raw) === 0) return 1;
+  if (__truncn(raw) === 0) return 1;
   let der;
   try { der = __ecdsa_raw_to_der(__bytes(raw, 64)); }
   catch (e) { return 1; }
   if (!der) return 1;
-  if (Math.trunc(outlen) === 0) return 1;
-  __store(Math.trunc(outlen), "u64", der.length);
-  if (der.length > Math.trunc(cap)) return 9;
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(outlen) === 0) return 1;
+  __store(__truncn(outlen), "u64", der.length);
+  if (der.length > __truncn(cap)) return 9;
+  if (__truncn(out) === 0) return 1;
   try {
     __crypto_write(out, der);
     return 0;
@@ -10667,10 +10721,10 @@ function __x509_parts(cert) {
   return { validity: kids[3], subject: kids[4], spki: kids[5] };
 }
 function __x509_write_out(out, cap, outlen, data) {
-  if (Math.trunc(outlen) === 0) return 1;
-  __store(Math.trunc(outlen), "u64", data.length);
-  if (data.length > Math.trunc(cap)) return 9;
-  if (Math.trunc(out) === 0) return 1;
+  if (__truncn(outlen) === 0) return 1;
+  __store(__truncn(outlen), "u64", data.length);
+  if (data.length > __truncn(cap)) return 9;
+  if (__truncn(out) === 0) return 1;
   __crypto_write(out, data);
   return 0;
 }
@@ -10697,11 +10751,11 @@ function __x509_subject_cn(subject) {
 }
 function __x509_days_from_civil(y0, m, d) {
   const y = m <= 2 ? y0 - 1 : y0;
-  const era = y >= 0 ? Math.trunc(y / 400) : -Math.trunc((-y + 399) / 400);
+  const era = y >= 0 ? __truncn(y / 400) : -__truncn((-y + 399) / 400);
   const yoe = y - era * 400;
   const mp = m > 2 ? m - 3 : m + 9;
-  const doy = Math.trunc((153 * mp + 2) / 5) + d - 1;
-  const doe = yoe * 365 + Math.trunc(yoe / 4) - Math.trunc(yoe / 100) + doy;
+  const doy = __truncn((153 * mp + 2) / 5) + d - 1;
+  const doe = yoe * 365 + __truncn(yoe / 4) - __truncn(yoe / 100) + doy;
   return era * 146097 + doe - 719468;
 }
 function __x509_parse_uint(b) {
@@ -10744,8 +10798,8 @@ function __x509_parse_time(e) {
     + hh * 3600 + mi * 60 + ss;
 }
 function __x509_field(kind, cert, clen, out, cap, outlen) {
-  clen = Math.trunc(clen);
-  if (clen < 0 || (clen > 0 && Math.trunc(cert) === 0)) return 1;
+  clen = __truncn(clen);
+  if (clen < 0 || (clen > 0 && __truncn(cert) === 0)) return 1;
   try {
     const parts = __x509_parts(__bytes(cert, clen));
     if (!parts) return 1;
@@ -10755,15 +10809,15 @@ function __x509_field(kind, cert, clen, out, cap, outlen) {
     const r = __x509_subject_cn(parts.subject);
     if (r.cn) return __x509_write_out(out, cap, outlen, r.cn);
     if (r.err) return 1;
-    if (Math.trunc(outlen) === 0) return 1;
-    __store(Math.trunc(outlen), "u64", 0);
+    if (__truncn(outlen) === 0) return 1;
+    __store(__truncn(outlen), "u64", 0);
     return 3;
   } catch (e) { return 1; }
 }
 function __x509_public_key(cert, clen, out, cap, outlen, outAlgo) {
-  if (Math.trunc(outAlgo) === 0) return 1;
-  clen = Math.trunc(clen);
-  if (clen < 0 || (clen > 0 && Math.trunc(cert) === 0)) return 1;
+  if (__truncn(outAlgo) === 0) return 1;
+  clen = __truncn(clen);
+  if (clen < 0 || (clen > 0 && __truncn(cert) === 0)) return 1;
   try {
     const parts = __x509_parts(__bytes(cert, clen));
     if (!parts) return 1;
@@ -10779,14 +10833,14 @@ function __x509_public_key(cert, clen, out, cap, outlen, outAlgo) {
     const bits = kids[1];
     if (bits.tag !== 0x03 || bits.content.length === 0
         || bits.content[0] !== 0) return 1;
-    __store(Math.trunc(outAlgo), "u32", algo);
+    __store(__truncn(outAlgo), "u32", algo);
     return __x509_write_out(out, cap, outlen, bits.content.subarray(1));
   } catch (e) { return 1; }
 }
 function __x509_validity(cert, clen, outNb, outNa) {
-  if (Math.trunc(outNb) === 0 || Math.trunc(outNa) === 0) return 1;
-  clen = Math.trunc(clen);
-  if (clen < 0 || (clen > 0 && Math.trunc(cert) === 0)) return 1;
+  if (__truncn(outNb) === 0 || __truncn(outNa) === 0) return 1;
+  clen = __truncn(clen);
+  if (clen < 0 || (clen > 0 && __truncn(cert) === 0)) return 1;
   try {
     const parts = __x509_parts(__bytes(cert, clen));
     if (!parts) return 1;
@@ -10795,8 +10849,8 @@ function __x509_validity(cert, clen, outNb, outNa) {
     const nb = __x509_parse_time(kids[0]);
     const na = __x509_parse_time(kids[1]);
     if (nb === null || na === null) return 1;
-    __store(Math.trunc(outNb), "i64", nb);
-    __store(Math.trunc(outNa), "i64", na);
+    __store(__truncn(outNb), "i64", nb);
+    __store(__truncn(outNa), "i64", na);
     return 0;
   } catch (e) { return 1; }
 }
@@ -10804,7 +10858,7 @@ function __x509_validity(cert, clen, outNb, outNa) {
    for the label, blank and ':' header lines skipped, strict
    multiple-of-4 base64 (negative lengths read as empty). */
 function __pem_decode(pem, pemLen, label, labelLen, out, cap, outlen) {
-  if (Math.trunc(outlen) === 0) return 1;
+  if (__truncn(outlen) === 0) return 1;
   try {
     const latin1 = (ptr, len) => {
       const b = __crypto_bytes(ptr, len);
@@ -10817,10 +10871,10 @@ function __pem_decode(pem, pemLen, label, labelLen, out, cap, outlen) {
     const begin = "-----BEGIN " + lab + "-----";
     const end = "-----END " + lab + "-----";
     const bpos = text.indexOf(begin);
-    if (bpos < 0) { __store(Math.trunc(outlen), "u64", 0); return 3; }
+    if (bpos < 0) { __store(__truncn(outlen), "u64", 0); return 3; }
     const bodyStart = bpos + begin.length;
     const epos = text.indexOf(end, bodyStart);
-    if (epos < 0) { __store(Math.trunc(outlen), "u64", 0); return 3; }
+    if (epos < 0) { __store(__truncn(outlen), "u64", 0); return 3; }
     let b64 = "";
     for (const rawLine of text.slice(bodyStart, epos).split("\n")) {
       const line = rawLine.replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/g, "");
@@ -10833,9 +10887,9 @@ function __pem_decode(pem, pemLen, label, labelLen, out, cap, outlen) {
     for (let i = 0; i < b64.length; i++)
       if (b64.charCodeAt(i) > 255) return 1;
     const decoded = __b64_decode_strict(codes);
-    __store(Math.trunc(outlen), "u64", decoded.length);
-    if (decoded.length > Math.trunc(cap)) return 9;
-    if (Math.trunc(out) === 0) return 1;
+    __store(__truncn(outlen), "u64", decoded.length);
+    if (decoded.length > __truncn(cap)) return 9;
+    if (__truncn(out) === 0) return 1;
     __crypto_write(out, decoded);
     return 0;
   } catch (e) { return 1; }
@@ -10991,15 +11045,15 @@ function __rsa_b64url_dec(raw) {
 }
 function __rsa_pkcs1_verify(key, klen, alg, digest, dlen, sig, slen,
                             outValid) {
-  if (Math.trunc(outValid) === 0) return 1;
-  __store(Math.trunc(outValid), "u32", 0);
-  klen = Math.trunc(klen); dlen = Math.trunc(dlen); slen = Math.trunc(slen);
+  if (__truncn(outValid) === 0) return 1;
+  __store(__truncn(outValid), "u32", 0);
+  klen = __truncn(klen); dlen = __truncn(dlen); slen = __truncn(slen);
   if (klen < 0 || dlen < 0 || slen < 0
-      || (klen > 0 && Math.trunc(key) === 0)
-      || (dlen > 0 && Math.trunc(digest) === 0)
-      || (slen > 0 && Math.trunc(sig) === 0)) return 1;
+      || (klen > 0 && __truncn(key) === 0)
+      || (dlen > 0 && __truncn(digest) === 0)
+      || (slen > 0 && __truncn(sig) === 0)) return 1;
   try {
-    const ha = __rsa_hash_alg(Math.trunc(alg));
+    const ha = __rsa_hash_alg(__truncn(alg));
     if (!ha || dlen !== ha.dlen) return 1;
     const parsed = __rsa_parse_public(__bytes(key, klen));
     if (!parsed) return 1;
@@ -11010,18 +11064,18 @@ function __rsa_pkcs1_verify(key, klen, alg, digest, dlen, sig, slen,
     if (s >= n) return 0;
     const em = __rsa_be(__modpow(s, __bi_be(parsed[1]), n), k);
     if (__rsa_eq(em, __rsa_emsa(k, ha.prefix, __bytes(digest, dlen))))
-      __store(Math.trunc(outValid), "u32", 1);
+      __store(__truncn(outValid), "u32", 1);
     return 0;
   } catch (e) { return 1; }
 }
 function __rsa_pkcs1_sign(key, klen, alg, digest, dlen, out, cap, outlen) {
-  klen = Math.trunc(klen); dlen = Math.trunc(dlen);
+  klen = __truncn(klen); dlen = __truncn(dlen);
   if (klen < 0 || dlen < 0
-      || (klen > 0 && Math.trunc(key) === 0)
-      || (dlen > 0 && Math.trunc(digest) === 0)
-      || Math.trunc(outlen) === 0) return 1;
+      || (klen > 0 && __truncn(key) === 0)
+      || (dlen > 0 && __truncn(digest) === 0)
+      || __truncn(outlen) === 0) return 1;
   try {
-    const ha = __rsa_hash_alg(Math.trunc(alg));
+    const ha = __rsa_hash_alg(__truncn(alg));
     if (!ha || dlen !== ha.dlen) return 1;
     const parsed = __rsa_parse_private(__bytes(key, klen));
     if (!parsed) return 1;
@@ -11035,13 +11089,13 @@ function __rsa_pkcs1_sign(key, klen, alg, digest, dlen, out, cap, outlen) {
 }
 function __rsa_oaep_decrypt(key, klen, label, llen, ct, clen, out, cap,
                             outlen) {
-  if (Math.trunc(outlen) === 0) return 1;
-  __store(Math.trunc(outlen), "u64", 0);
-  klen = Math.trunc(klen); llen = Math.trunc(llen); clen = Math.trunc(clen);
+  if (__truncn(outlen) === 0) return 1;
+  __store(__truncn(outlen), "u64", 0);
+  klen = __truncn(klen); llen = __truncn(llen); clen = __truncn(clen);
   if (klen < 0 || llen < 0 || clen < 0
-      || (klen > 0 && Math.trunc(key) === 0)
-      || (llen > 0 && Math.trunc(label) === 0)
-      || (clen > 0 && Math.trunc(ct) === 0)) return 1;
+      || (klen > 0 && __truncn(key) === 0)
+      || (llen > 0 && __truncn(label) === 0)
+      || (clen > 0 && __truncn(ct) === 0)) return 1;
   const crypto = __sig_crypto("sa_rsa_oaep_sha256_decrypt");
   try {
     const parsed = __rsa_parse_private(__bytes(key, klen));
@@ -11088,10 +11142,10 @@ function __rsa_oaep_decrypt(key, klen, label, llen, ct, clen, out, cap,
 }
 function __rsa_generate_keypair(bits, pubOut, pubCap, pubLen, privOut,
                                 privCap, privLen) {
-  if (Math.trunc(pubLen) === 0 || Math.trunc(privLen) === 0) return 1;
-  __store(Math.trunc(pubLen), "u64", 0);
-  __store(Math.trunc(privLen), "u64", 0);
-  bits = Math.trunc(bits);
+  if (__truncn(pubLen) === 0 || __truncn(privLen) === 0) return 1;
+  __store(__truncn(pubLen), "u64", 0);
+  __store(__truncn(privLen), "u64", 0);
+  bits = __truncn(bits);
   if (bits < 1024 || bits > 4096 || bits % 2 !== 0) return 1;
   const crypto = __sig_crypto("sa_rsa_generate_keypair");
   try {
@@ -11101,22 +11155,22 @@ function __rsa_generate_keypair(bits, pubOut, pubCap, pubLen, privOut,
       kp.publicKey.export({ type: "spki", format: "der" }));
     const pkcs8 = new Uint8Array(
       kp.privateKey.export({ type: "pkcs8", format: "der" }));
-    __store(Math.trunc(pubLen), "u64", spki.length);
-    __store(Math.trunc(privLen), "u64", pkcs8.length);
-    if (spki.length > Math.trunc(pubCap)
-        || pkcs8.length > Math.trunc(privCap)) return 9;
-    if (Math.trunc(pubOut) === 0 || Math.trunc(privOut) === 0) return 1;
+    __store(__truncn(pubLen), "u64", spki.length);
+    __store(__truncn(privLen), "u64", pkcs8.length);
+    if (spki.length > __truncn(pubCap)
+        || pkcs8.length > __truncn(privCap)) return 9;
+    if (__truncn(pubOut) === 0 || __truncn(privOut) === 0) return 1;
     __crypto_write(pubOut, spki);
     __crypto_write(privOut, pkcs8);
     return 0;
   } catch (e) { return 5; }
 }
 function __rsa_jwk_to_spki(nPtr, nLen, ePtr, eLen, out, cap, outlen) {
-  nLen = Math.trunc(nLen); eLen = Math.trunc(eLen);
+  nLen = __truncn(nLen); eLen = __truncn(eLen);
   if (nLen < 0 || eLen < 0
-      || (nLen > 0 && Math.trunc(nPtr) === 0)
-      || (eLen > 0 && Math.trunc(ePtr) === 0)
-      || Math.trunc(outlen) === 0) return 1;
+      || (nLen > 0 && __truncn(nPtr) === 0)
+      || (eLen > 0 && __truncn(ePtr) === 0)
+      || __truncn(outlen) === 0) return 1;
   try {
     const nRaw = __rsa_b64url_dec(__bytes(nPtr, nLen));
     const eRaw = __rsa_b64url_dec(__bytes(ePtr, eLen));
@@ -11134,9 +11188,9 @@ function __rsa_jwk_to_spki(nPtr, nLen, ePtr, eLen, out, cap, outlen) {
   } catch (e) { return 1; }
 }
 function __rsa_spki_to_jwk(der, dlen, out, cap, outlen) {
-  dlen = Math.trunc(dlen);
-  if (dlen < 0 || (dlen > 0 && Math.trunc(der) === 0)
-      || Math.trunc(outlen) === 0) return 1;
+  dlen = __truncn(dlen);
+  if (dlen < 0 || (dlen > 0 && __truncn(der) === 0)
+      || __truncn(outlen) === 0) return 1;
   try {
     const parsed = __rsa_parse_public(__bytes(der, dlen));
     if (!parsed) return 1;
@@ -11156,18 +11210,18 @@ function __rsa_spki_to_jwk(der, dlen, out, cap, outlen) {
    libsecret the interpreter returns exactly these codes. */
 function __keyring_available() { return 0; }
 function __keyring_set(col, colLen, key, keyLen, secret, secretLen) {
-  if (Math.trunc(key) === 0 || Math.trunc(secret) === 0
-      || Math.trunc(keyLen) === 0) return 1;
+  if (__truncn(key) === 0 || __truncn(secret) === 0
+      || __truncn(keyLen) === 0) return 1;
   return 8;
 }
 function __keyring_get(key, keyLen, out, cap, outLen) {
-  if (Math.trunc(outLen) === 0) return 1;
-  __store(Math.trunc(outLen), "u64", 0);
-  if (Math.trunc(key) === 0 || Math.trunc(keyLen) === 0) return 1;
+  if (__truncn(outLen) === 0) return 1;
+  __store(__truncn(outLen), "u64", 0);
+  if (__truncn(key) === 0 || __truncn(keyLen) === 0) return 1;
   return 8;
 }
 function __keyring_remove(key, keyLen) {
-  if (Math.trunc(key) === 0 || Math.trunc(keyLen) === 0) return 1;
+  if (__truncn(key) === 0 || __truncn(keyLen) === 0) return 1;
   return 8;
 }
 /* The last C-stub names (sa_keyring_available_c/set_c/get_c/
@@ -11336,13 +11390,13 @@ function __keyring_available_c() {
   return r && r.status === 1 ? 1 : 0;
 }
 function __keyring_set_c(col, colLen, key, keyLen, secret, secretLen) {
-  if (Math.trunc(key) === 0 || Math.trunc(secret) === 0
-      || Math.trunc(keyLen) === 0) return 1;
+  if (__truncn(key) === 0 || __truncn(secret) === 0
+      || __truncn(keyLen) === 0) return 1;
   if (__keyring_available_c() === 0) return 8;
-  if (Math.trunc(colLen) !== 0 && Math.trunc(col) === 0) return 5;
+  if (__truncn(colLen) !== 0 && __truncn(col) === 0) return 5;
   try {
     const r = __keyring_c_call({ op: "set",
-      collection: Math.trunc(colLen) === 0
+      collection: __truncn(colLen) === 0
         ? Buffer.from("default").toString("base64")
         : __keyring_c_b64(col, colLen),
       key: __keyring_c_b64(key, keyLen),
@@ -11351,9 +11405,9 @@ function __keyring_set_c(col, colLen, key, keyLen, secret, secretLen) {
   } catch (e) { return 6; }
 }
 function __keyring_get_c(key, keyLen, out, cap, outLen) {
-  if (Math.trunc(outLen) === 0) return 1;
-  __store(Math.trunc(outLen), "u64", 0);
-  if (Math.trunc(key) === 0 || Math.trunc(keyLen) === 0) return 1;
+  if (__truncn(outLen) === 0) return 1;
+  __store(__truncn(outLen), "u64", 0);
+  if (__truncn(key) === 0 || __truncn(keyLen) === 0) return 1;
   let r;
   try {
     r = __keyring_c_call({ op: "get",
@@ -11362,14 +11416,14 @@ function __keyring_get_c(key, keyLen, out, cap, outLen) {
   if (!r) return 8;
   if (r.status !== 0) return r.status;
   const secret = Buffer.from(r.secret || "", "base64");
-  __store(Math.trunc(outLen), "u64", secret.length);
-  if (secret.length > Math.trunc(cap)) return 9;
-  if (Math.trunc(out) === 0) return 1;
-  if (secret.length > 0) __mem.set(secret, Math.trunc(out));
+  __store(__truncn(outLen), "u64", secret.length);
+  if (secret.length > __truncn(cap)) return 9;
+  if (__truncn(out) === 0) return 1;
+  if (secret.length > 0) __mem.set(secret, __truncn(out));
   return 0;
 }
 function __keyring_remove_c(key, keyLen) {
-  if (Math.trunc(key) === 0 || Math.trunc(keyLen) === 0) return 1;
+  if (__truncn(key) === 0 || __truncn(keyLen) === 0) return 1;
   try {
     const r = __keyring_c_call({ op: "remove",
                                  key: __keyring_c_b64(key, keyLen) });
@@ -11413,8 +11467,8 @@ function __pty_ioctl(mode, fd, req, arg) {
     const cp = __node_cp();
     if (!cp || !cp.spawnSync) return -38;
     const res = cp.spawnSync("python3",
-      ["-c", __PTY_IOCTL_HELPER, mode, String(Math.trunc(fd)),
-       String(Math.trunc(req)), String(Math.trunc(arg))],
+      ["-c", __PTY_IOCTL_HELPER, mode, String(__truncn(fd)),
+       String(__truncn(req)), String(__truncn(arg))],
       { stdio: ["inherit", "inherit", "inherit", "pipe"],
         encoding: "utf8", timeout: 60000 });
     if (res.error || res.status !== 0 || !res.output
@@ -11430,7 +11484,7 @@ function __pty_ioctl(mode, fd, req, arg) {
    (4096 minimum); push/extend past the reservation panic 1215,
    reservation overflow panics 1216. */
 function __growvec_new(elemSize, maxElems) {
-  elemSize = Math.trunc(elemSize); maxElems = Math.trunc(maxElems);
+  elemSize = __truncn(elemSize); maxElems = __truncn(maxElems);
   const effMax = maxElems === 0 ? 1048576 : maxElems;
   /* The interpreter compares against OCaml's 63-bit
      Int64.to_int (Int64.max_int / elem_size), which wraps to -1
@@ -11452,17 +11506,17 @@ function __growvec_new(elemSize, maxElems) {
   __store(gv + 24, "u64", rsv);
   return gv;
 }
-function __growvec_len(gv) { return __load(Math.trunc(gv) + 8, "u64"); }
-function __growvec_reserved(gv) { return __load(Math.trunc(gv) + 24, "u64"); }
-function __growvec_capacity(gv) { return __load(Math.trunc(gv) + 16, "u64"); }
+function __growvec_len(gv) { return __num(__load(__truncn(__num(gv)) + 8, "u64")); }
+function __growvec_reserved(gv) { return __num(__load(__truncn(__num(gv)) + 24, "u64")); }
+function __growvec_capacity(gv) { return __num(__load(__truncn(__num(gv)) + 16, "u64")); }
 function __growvec_is_empty(gv) {
-  return __load(Math.trunc(gv) + 8, "u64") === 0 ? 1 : 0;
+  return __load(__truncn(__num(gv)) + 8, "u64") === 0n ? 1 : 0;
 }
-function __growvec_data_ptr(gv) { return __load(Math.trunc(gv), "ptr"); }
+function __growvec_data_ptr(gv) { return __load(__truncn(gv), "ptr"); }
 function __growvec_push(gv, value, elemSize) {
-  gv = Math.trunc(gv); elemSize = Math.trunc(elemSize);
-  const len = __load(gv + 8, "u64");
-  const cap = __load(gv + 16, "u64");
+  gv = __truncn(gv); elemSize = __truncn(elemSize);
+  const len = __num(__load(gv + 8, "u64"));
+  const cap = __num(__load(gv + 16, "u64"));
   if (len >= cap) __panic(1215, "growvec push exceeds reservation");
   const base = __load(gv, "ptr");
   const ty = elemSize === 1 ? "u8" : elemSize === 2 ? "u16"
@@ -11472,12 +11526,12 @@ function __growvec_push(gv, value, elemSize) {
   return gv;
 }
 function __growvec_extend(gv, slice, elemSize) {
-  gv = Math.trunc(gv); slice = Math.trunc(slice);
-  elemSize = Math.trunc(elemSize);
-  const addLen = __load(slice + 8, "u64");
+  gv = __truncn(gv); slice = __truncn(slice);
+  elemSize = __truncn(elemSize);
+  const addLen = __num(__load(slice + 8, "u64"));
   if (addLen !== 0) {
-    const len = __load(gv + 8, "u64");
-    const cap = __load(gv + 16, "u64");
+    const len = __num(__load(gv + 8, "u64"));
+    const cap = __num(__load(gv + 16, "u64"));
     /* Interpreter: len > Int64.to_int Int64.max_int - add_len,
        and Int64.to_int Int64.max_int is -1 in OCaml's 63-bit
        int, so any nonzero add_len panics 1216 there; mirror. */
@@ -11518,8 +11572,8 @@ function __growvec_free(gv) { return 0; }
    default case stores index -1, and no ready case without
    a default returns 1073741824. */
 function __assert_eq(actual, expected, code) {
-  if (Math.trunc(actual) !== Math.trunc(expected))
-    __panic(Math.trunc(code), "assert_eq");
+  if (__truncn(actual) !== __truncn(expected))
+    __panic(__truncn(code), "assert_eq");
   return 0;
 }
 function __b64_encode(bytes) {
@@ -11539,14 +11593,14 @@ function __b64_encode(bytes) {
   return out;
 }
 function __deno_btoa(ptr, len) {
-  len = Math.trunc(len);
-  if (len > 0 && Math.trunc(ptr) === 0)
+  len = __truncn(len);
+  if (len > 0 && __truncn(ptr) === 0)
     throw new Error("sa-js: sa_deno_btoa null pointer");
   return __fmt_text(__b64_encode(__bytes(ptr, len)));
 }
 function __deno_atob(ptr, len) {
-  len = Math.trunc(len);
-  if (len > 0 && Math.trunc(ptr) === 0)
+  len = __truncn(len);
+  if (len > 0 && __truncn(ptr) === 0)
     throw new Error("sa-js: sa_deno_atob null pointer");
   try { return __fmt_new(__b64_decode_strict(__bytes(ptr, len))); }
   catch (e) { return 0; }
@@ -11568,8 +11622,8 @@ function __deno_random_uuid() {
   } catch (e) { return 0; }
 }
 function __b64dec(ptr, len, out) {
-  len = Math.trunc(len);
-  if (len > 0 && Math.trunc(ptr) === 0)
+  len = __truncn(len);
+  if (len > 0 && __truncn(ptr) === 0)
     throw new Error("sa-js: sa_b64dec null pointer");
   const data = __bytes(ptr, len);
   const val = function (c) {
@@ -11595,15 +11649,15 @@ function __b64dec(ptr, len, out) {
   if (nch === 2) bytes.push((acc >> 4) & 255);
   else if (nch === 3)
     bytes.push((acc >> 10) & 255, (acc >> 2) & 255);
-  if (Math.trunc(out) !== 0 && bytes.length > 0)
-    __mem.set(Uint8Array.from(bytes), Math.trunc(out));
+  if (__truncn(out) !== 0 && bytes.length > 0)
+    __mem.set(Uint8Array.from(bytes), __truncn(out));
   return bytes.length;
 }
 function __hexdec(ptr, len, out) {
   try {
-    len = Math.trunc(len);
-    if (len > 0 && Math.trunc(ptr) === 0) return 0;
-    if (len > 0 && Math.trunc(out) === 0) return 0;
+    len = __truncn(len);
+    if (len > 0 && __truncn(ptr) === 0) return 0;
+    if (len > 0 && __truncn(out) === 0) return 0;
     const data = __bytes(ptr, len);
     const nib = function (c) {
       if (c >= 48 && c <= 57) return c - 48;
@@ -11618,15 +11672,15 @@ function __hexdec(ptr, len, out) {
       bytes.push((hi << 4) | lo);
     }
     if (bytes.length > 0)
-      __mem.set(Uint8Array.from(bytes), Math.trunc(out));
+      __mem.set(Uint8Array.from(bytes), __truncn(out));
     return bytes.length;
   } catch (e) { return 0; }
 }
 function __esc_html(ptr, len, out) {
   try {
-    len = Math.trunc(len);
-    if (len > 0 && Math.trunc(ptr) === 0) return 0;
-    if (len > 0 && Math.trunc(out) === 0) return 0;
+    len = __truncn(len);
+    if (len > 0 && __truncn(ptr) === 0) return 0;
+    if (len > 0 && __truncn(out) === 0) return 0;
     const data = __bytes(ptr, len);
     const parts = [];
     let total = 0;
@@ -11641,7 +11695,7 @@ function __esc_html(ptr, len, out) {
       } else { parts.push(Uint8Array.of(c)); total += 1; }
     }
     if (total > 0) {
-      let p = Math.trunc(out);
+      let p = __truncn(out);
       for (const b of parts) { __mem.set(b, p); p += b.length; }
     }
     return total;
@@ -11660,12 +11714,12 @@ function __chan_make(cap, out) {
   const h = __next_handle++;
   __chans.set(h, []);
   __chan_closed.delete(h);
-  __chan_caps.set(h, Math.trunc(cap));
-  __store(Math.trunc(out), "u64", h);
+  __chan_caps.set(h, __truncn(cap));
+  __store(__truncn(out), "u64", h);
   return 0;
 }
 function __chan_send(h, vp) {
-  h = Math.trunc(h); vp = Math.trunc(vp);
+  h = __truncn(h); vp = __truncn(vp);
   if (__chan_closed.has(h))
     __panic(109, "sa_task: send on closed channel");
   const v = __load(vp, "u64");
@@ -11674,7 +11728,7 @@ function __chan_send(h, vp) {
   return 0;
 }
 function __chan_recv(h, outv, outc) {
-  h = Math.trunc(h); outv = Math.trunc(outv); outc = Math.trunc(outc);
+  h = __truncn(h); outv = __truncn(outv); outc = __truncn(outc);
   const q = __chan_of(h);
   if (q.length === 0) {
     __store(outv, "u64", 0);
@@ -11689,19 +11743,19 @@ function __chan_recv(h, outv, outc) {
   return 0;
 }
 function __chan_len(h, out) {
-  const q = __chans.get(Math.trunc(h));
+  const q = __chans.get(__truncn(h));
   if (!q) return 3;
-  __store(Math.trunc(out), "u64", q.length);
+  __store(__truncn(out), "u64", q.length);
   return 0;
 }
 function __chan_cap(h, out) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (!__chan_caps.has(h)) return 3;
-  __store(Math.trunc(out), "u64", __chan_caps.get(h));
+  __store(__truncn(out), "u64", __chan_caps.get(h));
   return 0;
 }
 function __chan_destroy(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 1;
   if (!__chans.has(h)) return 3;
   __chans.delete(h);
@@ -11710,7 +11764,7 @@ function __chan_destroy(h) {
   return 0;
 }
 function __chan_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 1;
   if (!__chans.has(h)) return 3;
   __chan_closed.add(h);
@@ -11718,11 +11772,11 @@ function __chan_close(h) {
 }
 function __chan_select(cases, ops, slots, count, hasDefault, unused,
                        outIndex, outClosed) {
-  cases = Math.trunc(cases); ops = Math.trunc(ops);
-  slots = Math.trunc(slots); count = Math.trunc(count);
+  cases = __truncn(cases); ops = __truncn(ops);
+  slots = __truncn(slots); count = __truncn(count);
   let chosen = -1;
   for (let i = 0; i < count; i++) {
-    const ch = Math.trunc(__load(cases + i * 8, "u64"));
+    const ch = __truncn(__num(__load(cases + i * 8, "u64")));
     const op = __load(ops + i * 4, "u32");
     const q = __chan_of(ch);
     if (op === 0) {
@@ -11742,12 +11796,12 @@ function __chan_select(cases, ops, slots, count, hasDefault, unused,
     }
   }
   if (chosen >= 0) {
-    __store(Math.trunc(outIndex), "i64", chosen);
-    __store(Math.trunc(outClosed), "u64", 0);
+    __store(__truncn(outIndex), "i64", chosen);
+    __store(__truncn(outClosed), "u64", 0);
     return 0;
   }
-  if (Math.trunc(hasDefault) !== 0) {
-    __store(Math.trunc(outIndex), "i64", -1);
+  if (__truncn(hasDefault) !== 0) {
+    __store(__truncn(outIndex), "i64", -1);
     return 0;
   }
   return 1073741824;
@@ -11788,55 +11842,55 @@ const __waitgroups = new Map();
 function __sync_mutex_new(out) {
   const h = __next_handle++;
   __mutexes.set(h, false);
-  __store(Math.trunc(out), "u64", h);
+  __store(__truncn(out), "u64", h);
   return 0;
 }
 function __sync_mutex_lock(h) {
-  __mutexes.set(Math.trunc(h), true);
+  __mutexes.set(__truncn(h), true);
   return 0;
 }
 function __sync_mutex_unlock(h) {
-  __mutexes.set(Math.trunc(h), false);
+  __mutexes.set(__truncn(h), false);
   return 0;
 }
 function __sync_mutex_try_lock(h, out) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (__mutexes.get(h)) {
-    __store(Math.trunc(out), "u32", 0);
+    __store(__truncn(out), "u32", 0);
     return 0;
   }
   __mutexes.set(h, true);
-  __store(Math.trunc(out), "u32", 1);
+  __store(__truncn(out), "u32", 1);
   return 0;
 }
 function __sync_rwlock_new(out) {
   const h = __next_handle++;
   __rwlocks.set(h, 0);
-  __store(Math.trunc(out), "u64", h);
+  __store(__truncn(out), "u64", h);
   return 0;
 }
 function __sync_rwlock_rlock(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (!__rwlocks.has(h)) return 3;
   const r = __rwlocks.get(h);
   if (r >= 0) __rwlocks.set(h, r + 1);
   return 0;
 }
 function __sync_rwlock_runlock(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (!__rwlocks.has(h)) return 3;
   const r = __rwlocks.get(h);
   if (r > 0) __rwlocks.set(h, r - 1);
   return 0;
 }
 function __sync_rwlock_lock(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (!__rwlocks.has(h)) return 3;
   __rwlocks.set(h, -1);
   return 0;
 }
 function __sync_rwlock_unlock(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (!__rwlocks.has(h)) return 3;
   __rwlocks.set(h, 0);
   return 0;
@@ -11844,15 +11898,15 @@ function __sync_rwlock_unlock(h) {
 function __sync_once_new(out) {
   const h = __next_handle++;
   __onces.set(h, false);
-  __store(Math.trunc(out), "u64", h);
+  __store(__truncn(out), "u64", h);
   return 0;
 }
 function __sync_once_do(h, entry, arg) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (!__onces.has(h)) return 3;
   if (__onces.get(h)) return 0;
   __onces.set(h, true);
-  const f = __fns[Math.trunc(entry) - 1];
+  const f = __fns[__truncn(entry) - 1];
   if (!f) return 2;
   f(arg);
   return 0;
@@ -11860,24 +11914,24 @@ function __sync_once_do(h, entry, arg) {
 function __sync_waitgroup_new(out) {
   const h = __next_handle++;
   __waitgroups.set(h, 0);
-  __store(Math.trunc(out), "u64", h);
+  __store(__truncn(out), "u64", h);
   return 0;
 }
 function __sync_waitgroup_add(h, delta) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const cur = __waitgroups.has(h) ? __waitgroups.get(h) : 0;
-  __waitgroups.set(h, Math.max(0, cur + Math.trunc(delta)));
+  __waitgroups.set(h, Math.max(0, cur + __truncn(delta)));
   return 0;
 }
 function __sync_waitgroup_done(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (__waitgroups.has(h))
     __waitgroups.set(h, Math.max(0, __waitgroups.get(h) - 1));
   return 0;
 }
 function __sync_waitgroup_wait(h) { return 0; }
 function __sync_destroy(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 1;
   if (__mutexes.has(h) || __rwlocks.has(h) || __onces.has(h)
       || __waitgroups.has(h)) {
@@ -11890,14 +11944,14 @@ function __sync_destroy(h) {
   return 3;
 }
 function __mfind_u8(hay, hlen, ndl, nlen) {
-  hlen = Math.trunc(hlen);
-  nlen = Math.trunc(nlen);
+  hlen = __truncn(hlen);
+  nlen = __truncn(nlen);
   try {
-    if (hlen > 0 && Math.trunc(hay) === 0) return hlen;
+    if (hlen > 0 && __truncn(hay) === 0) return hlen;
     const h = __bytes(hay, hlen);
     if (nlen === 0) return 0;
     if (nlen > h.length) return h.length;
-    if (nlen > 0 && Math.trunc(ndl) === 0) return h.length;
+    if (nlen > 0 && __truncn(ndl) === 0) return h.length;
     const n = __bytes(ndl, nlen);
     if (n.length === 0) return 0;
     for (let i = 0; i + n.length <= h.length; i++) {
@@ -11910,10 +11964,10 @@ function __mfind_u8(hay, hlen, ndl, nlen) {
   } catch (e) { return hlen; }
 }
 function __mfind_u32(data, cnt, needle) {
-  cnt = Math.trunc(cnt);
-  needle = Math.trunc(needle) >>> 0;
+  cnt = __truncn(cnt);
+  needle = __truncn(needle) >>> 0;
   try {
-    if (cnt > 0 && Math.trunc(data) === 0) return cnt;
+    if (cnt > 0 && __truncn(data) === 0) return cnt;
     const bytes = __bytes(data, cnt * 4);
     for (let i = 0; i < cnt; i++) {
       const w = (bytes[i * 4] | (bytes[i * 4 + 1] << 8)
@@ -11950,24 +12004,24 @@ function __mfind_u32(data, cnt, needle) {
    sa_time_* sleeps. */
 const __tasks_done = new Set();
 function __task_spawn(entry, arg, out) {
-  const f = __fns[Math.trunc(entry) - 1];
+  const f = __fns[__truncn(entry) - 1];
   if (!f) return 2;
   const h = __next_handle++;
-  __store(Math.trunc(out), "u64", h);
+  __store(__truncn(out), "u64", h);
   f(arg);
   __tasks_done.add(h);
   return 0;
 }
 function __task_detach(h) {
-  return __tasks_done.delete(Math.trunc(h)) ? 0 : 2;
+  return __tasks_done.delete(__truncn(h)) ? 0 : 2;
 }
 function __task_store_zero(out) {
-  __store(Math.trunc(out), "u64", 0);
+  __store(__truncn(out), "u64", 0);
   return 0;
 }
 function __task_monitor(h, out) {
-  h = Math.trunc(h);
-  out = Math.trunc(out);
+  h = __truncn(h);
+  out = __truncn(out);
   if (__tasks_done.has(h)) {
     const ch = __next_handle++;
     __chans.set(ch, [[h, 0]]);
@@ -11979,8 +12033,8 @@ function __task_monitor(h, out) {
   return 2;
 }
 function __task_net_wait(h, interest, timeout, out) {
-  __store(Math.trunc(out), "u32", 0);
-  interest = Math.trunc(interest);
+  __store(__truncn(out), "u32", 0);
+  interest = __truncn(interest);
   if (interest === 0 || (interest & ~7) !== 0) return 1;
   return 2;
 }
@@ -12035,18 +12089,18 @@ const __ee_listeners = new Map();
 const __str_handles = new Map();
 let __td_scalars = [];
 function __store_out(out, ty, v) {
-  out = Math.trunc(out);
+  out = __truncn(__num(out));
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, ty, v);
 }
 function __thread_local_supported(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u32", 1);
   return 0;
 }
 function __thread_local_slot(key) {
-  key = Math.trunc(key);
+  key = __truncn(key);
   let p = __tl_cells.get(key);
   if (p === undefined) {
     p = __alloc(8);
@@ -12060,28 +12114,29 @@ function __thread_current_id() {
     ? process.pid : 1;
 }
 function __thread_pthread_t(h, out) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   __store_out(out, "u64", h);
   return h === 0 ? 2 : 0;
 }
 function __entry_result(r) {
   if (Array.isArray(r)) r = r[1];
-  return typeof r === "number" ? Math.trunc(r) : 0;
+  return typeof r === "bigint" ? Number(r)
+    : typeof r === "number" ? __truncn(r) : 0;
 }
 function __pthread_spawn(entry, arg) {
-  const f = __fns[Math.trunc(entry) - 1];
+  const f = __fns[__truncn(entry) - 1];
   const result = f ? __entry_result(f(arg)) : 0;
   const h = __next_handle++;
   __thread_results.set(h, result);
   return h;
 }
 function __pthread_spawn_detached(entry, arg) {
-  const f = __fns[Math.trunc(entry) - 1];
+  const f = __fns[__truncn(entry) - 1];
   if (f) f(arg);
   return 0;
 }
 function __thread_raw_join(raw, out, hasOut) {
-  raw = Math.trunc(raw);
+  raw = __truncn(raw);
   if (hasOut) __store_out(out, "u32", 0);
   if (raw === 0) return 2;
   if (!__thread_results.has(raw)) return 2;
@@ -12095,32 +12150,32 @@ function __coop_take_result(out) {
   return 1;
 }
 function __coop_run_main(entry, arg) {
-  const f = __fns[Math.trunc(entry) - 1];
+  const f = __fns[__truncn(entry) - 1];
   if (f) f(arg);
   return 0;
 }
 function __modstate_get(key) {
-  const v = __modstate.get(Math.trunc(key));
+  const v = __modstate.get(__truncn(key));
   return v === undefined ? 0 : v;
 }
 function __modstate_set(key, v) {
-  __modstate.set(Math.trunc(key), Math.trunc(v));
+  __modstate.set(__truncn(key), __truncn(v));
   return 0;
 }
 function __test_debug_i64(ptr, len, v) {
   try {
-    len = Math.trunc(len);
-    if (len > 0 && Math.trunc(ptr) === 0)
+    len = __truncn(len);
+    if (len > 0 && __truncn(ptr) === 0)
       throw new Error("sa-js: expected pointer");
     const name = __decoder.decode(__bytes(ptr, len));
-    __td_scalars.unshift([name, Math.trunc(v)]);
+    __td_scalars.unshift([name, __truncn(v)]);
     if (__td_scalars.length > 16) __td_scalars.length = 16;
   } catch (e) { /* swallowed, as in the interpreter */ }
   return 0;
 }
 function __event_name(ptr, len) {
-  len = Math.trunc(len);
-  if (len > 0 && Math.trunc(ptr) === 0)
+  len = __truncn(len);
+  if (len > 0 && __truncn(ptr) === 0)
     throw new Error("sa-js: expected pointer");
   const b = __bytes(ptr, len);
   let s = "";
@@ -12135,16 +12190,16 @@ function __ee_new() {
   return h;
 }
 function __ee_on(self, ptr, len, cb) {
-  self = Math.trunc(self);
+  self = __truncn(self);
   const ev = __event_name(ptr, len);
   let cur = __ee_listeners.get(self);
   if (!cur) { cur = []; __ee_listeners.set(self, cur); }
-  cur.unshift([ev, Math.trunc(cb)]);
+  cur.unshift([ev, __truncn(cb)]);
   return self;
 }
 function __ee_emit(self, ptr, len, arg) {
   const ev = __event_name(ptr, len);
-  const listeners = __ee_listeners.get(Math.trunc(self)) || [];
+  const listeners = __ee_listeners.get(__truncn(self)) || [];
   let fired = 0;
   for (const pair of listeners) {
     if (pair[0] !== ev) continue;
@@ -12157,7 +12212,7 @@ function __ee_emit(self, ptr, len, arg) {
 }
 function __js_make_callback(entry) {
   const h = __next_handle++;
-  __cb_handles.set(h, Math.trunc(entry));
+  __cb_handles.set(h, __truncn(entry));
   return h;
 }
 function __js_callback_poll(outFn, outFlag, outArg) {
@@ -12169,7 +12224,7 @@ function __js_callback_poll(outFn, outFlag, outArg) {
   return 1;
 }
 function __js_value_release(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   __str_handles.delete(h);
   __ee_listeners.delete(h);
   __cb_handles.delete(h);
@@ -12241,19 +12296,19 @@ function __npm_parallelism() {
   return 1;
 }
 function __npm_bytes(ptr, len) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len <= 0) return new Uint8Array(0);
-  if (Math.trunc(ptr) === 0)
+  if (__truncn(ptr) === 0)
     throw new Error("sa-js: expected pointer");
   return __bytes(ptr, len);
 }
 function __npm_isabs(ptr, len) {
-  if (Math.trunc(len) <= 0) return 0;
+  if (__truncn(len) <= 0) return 0;
   return __npm_bytes(ptr, 1)[0] === 47 ? 1 : 0;
 }
 function __npm_iseq(a, alen, b, blen) {
-  alen = Math.trunc(alen);
-  blen = Math.trunc(blen);
+  alen = __truncn(alen);
+  blen = __truncn(blen);
   if (alen !== blen) return 0;
   const x = __npm_bytes(a, alen);
   const y = __npm_bytes(b, blen);
@@ -12291,12 +12346,12 @@ function __os_user_info() {
   return h;
 }
 function __ui_username(self, buf, cap, outLen) {
-  const uname = __str_handles.has(Math.trunc(self))
-    ? __str_handles.get(Math.trunc(self)) : "user";
+  const uname = __str_handles.has(__truncn(self))
+    ? __str_handles.get(__truncn(self)) : "user";
   const bytes = __encoder.encode(uname);
   __store_out(outLen, "u64", bytes.length);
-  if (Math.trunc(cap) < bytes.length) return 1;
-  if (Math.trunc(buf) > 0) __mem.set(bytes, Math.trunc(buf));
+  if (__truncn(cap) < bytes.length) return 1;
+  if (__truncn(buf) > 0) __mem.set(bytes, __truncn(buf));
   return 0;
 }
 /* Term/fd/pidfd surfaces (sa_term_*, sa_std_fd_*,
@@ -12417,9 +12472,17 @@ function __alloc_fd_entry(fd, src) {
   return h;
 }
 function __fd_dup_raw(fdnum, out) {
-  fdnum = Math.trunc(fdnum);
-  __store(Math.trunc(out), "u64", 0);
+  fdnum = __truncn(__num(fdnum));
+  __store(__truncn(__num(out)), "u64", 0);
   if (fdnum < 0) return 2;
+  if (__proc_synth.has(fdnum)) {
+    const rec = __proc_synth.get(fdnum);
+    const probe = { proc: rec.st, which: rec.which };
+    if (__proc_stream_dead(probe)) return 6;
+    __store(__truncn(__num(out)), "u64",
+      __proc_stream_alloc(rec.st, rec.which, false));
+    return 0;
+  }
   if (__net_synth.has(fdnum)) {
     const resp = __net_cmd("dup " + __net_synth.get(fdnum));
     if (!resp || !resp.startsWith("ok ")) return 6;
@@ -12427,44 +12490,60 @@ function __fd_dup_raw(fdnum, out) {
     const h = __fs_next++;
     __fs_files.set(h, { fd: __net_synth_fd(id2), netId: id2,
                         path: "", pos: 0, append: false });
-    __store(Math.trunc(out), "u64", h);
+    __store(__truncn(out), "u64", h);
     return 0;
   }
   if (__pidfds.has(fdnum) || __procs.has(fdnum)) {
     const ph = __pidfds.has(fdnum) ? __pidfds.get(fdnum) : fdnum;
     const pf = __fs_next++;
     __pidfds.set(pf, ph);
-    __store(Math.trunc(out), "u64", pf);
+    __store(__truncn(out), "u64", pf);
     return 0;
   }
   const src = __entry_for_fd(fdnum);
   const fd2 = __dup_fd(fdnum);
   if (fd2 < 0) return 6;
-  __store(Math.trunc(out), "u64", __alloc_fd_entry(fd2, src));
+  __store(__truncn(out), "u64", __alloc_fd_entry(fd2, src));
   return 0;
 }
 function __fd_from_raw(fdnum, out) {
-  fdnum = Math.trunc(fdnum);
-  __store(Math.trunc(out), "u64", 0);
+  fdnum = __truncn(__num(fdnum));
+  __store(__truncn(__num(out)), "u64", 0);
   if (fdnum < 0) return 2;
+  if (__proc_synth.has(fdnum)) {
+    const rec = __proc_synth.get(fdnum);
+    let orig = false;
+    const owned = rec.rawOwned;
+    if (owned) {
+      rec.rawOwned = false;
+      orig = rec.origPending;
+      rec.origPending = false;
+    }
+    const h = __proc_stream_alloc(rec.st, rec.which, orig);
+    /* owned raw transfer keeps the ref count; a borrowed
+       rewrap of the pipe adds one */
+    if (owned) rec.st.streamRefs[rec.which]--;
+    __store(__truncn(__num(out)), "u64", h);
+    return 0;
+  }
   if (__net_synth.has(fdnum)) {
     const h = __fs_next++;
     __fs_files.set(h, { fd: fdnum, netId: __net_synth.get(fdnum),
                         path: "", pos: 0, append: false });
-    __store(Math.trunc(out), "u64", h);
+    __store(__truncn(out), "u64", h);
     return 0;
   }
   const h = __alloc_fd_entry(fdnum, __entry_for_fd(fdnum));
   if (__pidfds.has(fdnum)) __pidfds.set(h, __pidfds.get(fdnum));
   else if (__procs.has(fdnum)) __pidfds.set(h, fdnum);
-  __store(Math.trunc(out), "u64", h);
+  __store(__truncn(out), "u64", h);
   return 0;
 }
 function __fd_raw_common(h, out, remove) {
-  h = Math.trunc(h);
-  __store(Math.trunc(out), "i32", -1);
+  h = __truncn(h);
+  __store(__truncn(out), "i32", -1);
   if (__pidfds.has(h)) {
-    __store(Math.trunc(out), "i32", __pidfds.get(h));
+    __store(__truncn(out), "i32", __pidfds.get(h));
     return 0;
   }
   const e = __fs_files.get(h);
@@ -12474,9 +12553,16 @@ function __fd_raw_common(h, out, remove) {
       __net_streams.delete(h);
       __net_listeners.delete(h);
       __net_udps.delete(h);
-      if (e.netId === undefined) __fd_pos.set(e.fd, { pos: e.pos });
+      if (e.proc) {
+        const rec = __proc_synth.get(e.fd);
+        if (rec) {
+          rec.rawOwned = true;
+          if (e.orig) rec.origPending = true;
+        }
+      } else if (e.netId === undefined)
+        __fd_pos.set(e.fd, { pos: e.pos });
     }
-    __store(Math.trunc(out), "i32", e.fd);
+    __store(__truncn(out), "i32", e.fd);
     return 0;
   }
   for (const table of [__net_streams, __net_listeners, __net_udps]) {
@@ -12488,7 +12574,7 @@ function __fd_raw_common(h, out, remove) {
         __net_listeners.delete(h);
         __net_udps.delete(h);
       }
-      __store(Math.trunc(out), "i32",
+      __store(__truncn(out), "i32",
               typeof entry === "number"
                 ? __net_synth_fd(entry) : entry.raw);
       return 0;
@@ -12497,8 +12583,24 @@ function __fd_raw_common(h, out, remove) {
   return 2;
 }
 function __fd_close_raw(fdnum) {
-  fdnum = Math.trunc(fdnum);
+  fdnum = __truncn(__num(fdnum));
   if (fdnum < 0) return 1;
+  if (__proc_synth.has(fdnum)) {
+    const rec = __proc_synth.get(fdnum);
+    const st = rec.st;
+    if (rec.rawOwned) {
+      rec.rawOwned = false;
+      __proc_stream_close_entry(
+        { proc: st, which: rec.which, orig: rec.origPending });
+      rec.origPending = false;
+    } else if (rec.which !== 2 && !st.pipesClosed && st.sess
+               && !st.synthDead[rec.which]) {
+      st.synthDead[rec.which] = true;
+      st.origClosed[rec.which] = true;
+      __proc_cmd(st, "closefd " + rec.which);
+    }
+    return 0;
+  }
   if (__net_synth.has(fdnum)) {
     __net_cmd("close " + __net_synth.get(fdnum));
     return 0;
@@ -12509,18 +12611,18 @@ function __fd_close_raw(fdnum) {
   return 0;
 }
 function __fd_is_terminal(h, out) {
-  const e = __fs_files.get(Math.trunc(h));
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
-  __store(Math.trunc(out), "u64", __isatty(e.fd) ? 1 : 0);
+  __store(__truncn(out), "u64", __isatty(e.fd) ? 1 : 0);
   return 0;
 }
 function __fd_dup(h, out) {
-  __store(Math.trunc(out), "u64", 0);
-  const e = __fs_files.get(Math.trunc(h));
+  __store(__truncn(out), "u64", 0);
+  const e = __fs_files.get(__truncn(h));
   if (!e) {
     for (const table of [__net_streams, __net_listeners, __net_udps]) {
-      if (table.has(Math.trunc(h))) {
-        const entry = table.get(Math.trunc(h));
+      if (table.has(__truncn(h))) {
+        const entry = table.get(__truncn(h));
         if (typeof entry === "number") {
           const resp = __net_cmd("dup " + entry);
           if (!resp || !resp.startsWith("ok ")) return 6;
@@ -12528,12 +12630,12 @@ function __fd_dup(h, out) {
           const h2 = __fs_next++;
           __fs_files.set(h2, { fd: __net_synth_fd(id2), netId: id2,
                                path: "", pos: 0, append: false });
-          __store(Math.trunc(out), "u64", h2);
+          __store(__truncn(out), "u64", h2);
           return 0;
         }
         const fd2 = __dup_fd(entry.raw);
         if (fd2 < 0) return 6;
-        __store(Math.trunc(out), "u64", __alloc_fd_entry(fd2, null));
+        __store(__truncn(out), "u64", __alloc_fd_entry(fd2, null));
         return 0;
       }
     }
@@ -12546,22 +12648,22 @@ function __fd_dup(h, out) {
     const h2 = __fs_next++;
     __fs_files.set(h2, { fd: __net_synth_fd(id2), netId: id2,
                          path: "", pos: 0, append: false });
-    __store(Math.trunc(out), "u64", h2);
+    __store(__truncn(out), "u64", h2);
     return 0;
   }
   if (e.proc) {
     if (__proc_stream_dead(e)) return 6;
-    __store(Math.trunc(out), "u64",
+    __store(__truncn(out), "u64",
       __proc_stream_alloc(e.proc, e.which));
     return 0;
   }
   const fd2 = __dup_fd(e.fd);
   if (fd2 < 0) return 6;
-  __store(Math.trunc(out), "u64", __alloc_fd_entry(fd2, e));
+  __store(__truncn(out), "u64", __alloc_fd_entry(fd2, e));
   return 0;
 }
 function __term_fd(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 1) return 0;
   if (h === 2) return 1;
   if (h === 3) return 2;
@@ -12569,8 +12671,8 @@ function __term_fd(h) {
   return e ? e.fd : -1;
 }
 function __term_raw_enter(h, out) {
-  if (Math.trunc(out) === 0) return 1;
-  __store(Math.trunc(out), "u64", 0);
+  if (__truncn(out) === 0) return 1;
+  __store(__truncn(out), "u64", 0);
   const fd = __term_fd(h);
   if (fd < 0) return 2;
   const fs = __node_fs();
@@ -12584,13 +12686,13 @@ function __term_raw_enter(h, out) {
     try { process.stdin.setRawMode(true); } catch (e) { return 6; }
     const s = __next_handle++;
     __term_sessions.set(s, fd);
-    __store(Math.trunc(out), "u64", s);
+    __store(__truncn(out), "u64", s);
     return 0;
   }
   return 6;
 }
 function __term_raw_leave(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (!__term_sessions.has(h)) return 2;
   const fd = __term_sessions.get(h);
   __term_sessions.delete(h);
@@ -12612,7 +12714,7 @@ function __ocaml_int_env(name, dflt) {
   return m[1] === "-" ? -n : n;
 }
 function __term_winsize(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
   const fd = __term_fd(h);
@@ -12623,19 +12725,19 @@ function __term_winsize(h, out) {
   return 0;
 }
 function __term_epoll_create(flags, out) {
-  if (Math.trunc(out) === 0) return 1;
-  __store(Math.trunc(out), "u64", 0);
-  if ((Math.trunc(flags) & ~524288) !== 0) return 1;
+  if (__truncn(out) === 0) return 1;
+  __store(__truncn(out), "u64", 0);
+  if ((__truncn(flags) & ~524288) !== 0) return 1;
   const h = __next_handle++;
   __epolls.set(h, new Map());
-  __store(Math.trunc(out), "u64", h);
+  __store(__truncn(out), "u64", h);
   return 0;
 }
 function __term_epoll_ctl(ep, op, target, events, data) {
-  ep = Math.trunc(ep);
-  op = Math.trunc(op);
-  target = Math.trunc(target);
-  events = Math.trunc(events);
+  ep = __truncn(ep);
+  op = __truncn(op);
+  target = __truncn(target);
+  events = __truncn(events);
   if (op < 1 || op > 3) return 1;
   if (op !== 2 && events === 0) return 1;
   const tbl = __epolls.get(ep);
@@ -12713,12 +12815,12 @@ function __select_ready(rdFds, wrFds, timeoutMs) {
   return { r: parse(m[1]), w: parse(m[2]) };
 }
 function __term_epoll_wait(ep, outEvents, maxEvents, timeoutMs, outCount) {
-  ep = Math.trunc(ep);
-  outEvents = Math.trunc(outEvents);
-  maxEvents = Math.trunc(maxEvents);
-  timeoutMs = Math.trunc(timeoutMs);
-  if (outEvents === 0 || Math.trunc(outCount) === 0) return 1;
-  __store(Math.trunc(outCount), "u64", 0);
+  ep = __truncn(ep);
+  outEvents = __truncn(outEvents);
+  maxEvents = __truncn(maxEvents);
+  timeoutMs = __truncn(timeoutMs);
+  if (outEvents === 0 || __truncn(outCount) === 0) return 1;
+  __store(__truncn(outCount), "u64", 0);
   if (maxEvents <= 0) return 1;
   const tbl = __epolls.get(ep);
   if (!tbl) return 2;
@@ -12741,11 +12843,11 @@ function __term_epoll_wait(ep, outEvents, maxEvents, timeoutMs, outCount) {
     __store(base + 4, "u32", 0);
     __store(base + 8, "u64", r.data);
   });
-  __store(Math.trunc(outCount), "u64", capped.length);
+  __store(__truncn(outCount), "u64", capped.length);
   return 0;
 }
 function __term_epoll_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (!__epolls.has(h)) return 2;
   __epolls.delete(h);
   return 0;
@@ -12800,7 +12902,7 @@ function __tui_cells(n, make) {
   for (let i = 0; i < n; i++) a[i] = make();
   return a;
 }
-function __tui_session(h) { return __tuis.get(Math.trunc(h)) || null; }
+function __tui_session(h) { return __tuis.get(__truncn(h)) || null; }
 function __tui_valid_size(cols, rows) {
   return cols >= 1 && cols <= 512 && rows >= 1 && rows <= 256;
 }
@@ -12837,16 +12939,16 @@ function __tui_leave(s) {
   return rc;
 }
 function __tui_supported(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u32", 15);
   return 0;
 }
 function __tui_create(cols, rows, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  cols = Math.trunc(cols); rows = Math.trunc(rows);
+  cols = __truncn(cols); rows = __truncn(rows);
   if (!__tui_valid_size(cols, rows)) return 1;
   if (__tuis.size >= 16) return 5;
   const h = __next_handle++;
@@ -12860,7 +12962,7 @@ function __tui_create(cols, rows, out) {
   return 0;
 }
 function __tui_destroy(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const s = __tuis.get(h);
   if (!s) return 2;
   __tuis.delete(h);
@@ -12892,7 +12994,7 @@ function __tui_leave_h(h) {
 function __tui_resize(h, cols, rows) {
   const s = __tui_session(h);
   if (!s) return 2;
-  cols = Math.trunc(cols); rows = Math.trunc(rows);
+  cols = __truncn(cols); rows = __truncn(rows);
   if (!__tui_valid_size(cols, rows)) return 1;
   const cur = __tui_cells(cols * rows, __tui_default_cell);
   const w = Math.min(cols, s.cols), hh = Math.min(rows, s.rows);
@@ -12906,7 +13008,7 @@ function __tui_resize(h, cols, rows) {
 function __tui_size(h, outCols, outRows) {
   const s = __tui_session(h);
   if (!s) return 2;
-  outCols = Math.trunc(outCols); outRows = Math.trunc(outRows);
+  outCols = __truncn(outCols); outRows = __truncn(outRows);
   if (outCols === 0 || outRows === 0) return 1;
   __store(outCols, "u64", s.cols);
   __store(outRows, "u64", s.rows);
@@ -12931,11 +13033,11 @@ function __tui_set_cell_inner(s, x, y, cp, fg, bg, attrs) {
   s.cur[y * s.cols + x] = [cp, fg, bg, attrs & 127];
   return 0;
 }
-function __tui_u32(v) { return Math.trunc(v) >>> 0; }
+function __tui_u32(v) { return __truncn(v) >>> 0; }
 function __tui_set_cell(h, x, y, cp, fg, bg, attrs) {
   const s = __tui_session(h);
   if (!s) return 2;
-  x = Math.trunc(x); y = Math.trunc(y);
+  x = __truncn(x); y = __truncn(y);
   if (x < 0 || x >= s.cols || y < 0 || y >= s.rows) return 3;
   return __tui_set_cell_inner(s, x, y, __tui_u32(cp), __tui_u32(fg),
                                __tui_u32(bg), __tui_u32(attrs));
@@ -12958,13 +13060,13 @@ function __tui_utf8_decode(bytes, i) {
 function __tui_write_text(h, x, y, text, len, fg, bg, attrs, outWritten) {
   const s = __tui_session(h);
   if (!s) return 2;
-  outWritten = Math.trunc(outWritten);
+  outWritten = __truncn(outWritten);
   if (outWritten === 0) return 1;
   __store(outWritten, "u64", 0);
-  x = Math.trunc(x); y = Math.trunc(y); len = Math.trunc(len);
+  x = __truncn(x); y = __truncn(y); len = __truncn(len);
   if (x < 0 || x >= s.cols || y < 0 || y >= s.rows) return 3;
   if (len < 0 || len > 1048576) return 1;
-  if (len > 0 && Math.trunc(text) === 0) return 1;
+  if (len > 0 && __truncn(text) === 0) return 1;
   const bytes = __bytes(text, len);
   fg = __tui_u32(fg); bg = __tui_u32(bg); attrs = __tui_u32(attrs);
   let cx = x, cy = y, written = 0, i = 0, stop = false;
@@ -13035,15 +13137,15 @@ function __tui_render_bytes(s, commit) {
 function __tui_render(h, out, cap, outLen) {
   const s = __tui_session(h);
   if (!s) return 2;
-  outLen = Math.trunc(outLen);
+  outLen = __truncn(outLen);
   if (outLen === 0) return 1;
   const bytes = __tui_render_bytes(s, false);
   __store(outLen, "u64", bytes.length);
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap < 0 || cap < bytes.length) return 9;
-  if (bytes.length > 0 && Math.trunc(out) === 0) return 1;
+  if (bytes.length > 0 && __truncn(out) === 0) return 1;
   __tui_render_bytes(s, true);
-  if (bytes.length > 0) __mem.set(bytes, Math.trunc(out));
+  if (bytes.length > 0) __mem.set(bytes, __truncn(out));
   return 0;
 }
 function __tui_flush(h) {
@@ -13055,9 +13157,9 @@ function __tui_flush(h) {
 function __tui_feed(h, bytesPtr, len) {
   const s = __tui_session(h);
   if (!s) return 2;
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0 || len > 1048576) return 1;
-  if (len > 0 && Math.trunc(bytesPtr) === 0) return 1;
+  if (len > 0 && __truncn(bytesPtr) === 0) return 1;
   if (s.queue.length + len > 4096) return 5;
   const add = __bytes(bytesPtr, len);
   const q = new Uint8Array(s.queue.length + add.length);
@@ -13185,9 +13287,9 @@ function __tui_parse_queue(s) {
 function __tui_poll_event(h, timeoutMs, out) {
   const s = __tui_session(h);
   if (!s) return 2;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
-  let timeout = Math.trunc(timeoutMs);
+  let timeout = __truncn(timeoutMs);
   if (timeout > 2147483647) timeout = 2147483647;
   else if (timeout < -2147483648) timeout = -1;
   const deadline = timeout < 0 ? null : Date.now() + timeout;
@@ -13298,8 +13400,8 @@ const __netx = { init: false, cap: 0, reactors: 0,
                  slots: new Map(), queue: [],
                  nextSlot: 1 };
 function __netx_init(cap, reactors) {
-  cap = Math.trunc(cap);
-  reactors = Math.trunc(reactors);
+  cap = __truncn(cap);
+  reactors = __truncn(reactors);
   if (cap === 0 || reactors === 0 || __netx.init
       || cap > 4294967295 || cap < 0) return 1;
   __netx.init = true;
@@ -13315,8 +13417,8 @@ function __netx_init(cap, reactors) {
 function __netx_listen(hostPtr, hostLen, port) {
   if (!__netx.init) return 2;
   if (__netx.listened) return 1;
-  hostPtr = Math.trunc(hostPtr);
-  hostLen = Math.trunc(hostLen);
+  hostPtr = __truncn(hostPtr);
+  hostLen = __truncn(hostLen);
   if (hostLen < 0 || (hostLen > 0 && hostPtr === 0))
     return 1;
   let hostBytes;
@@ -13328,7 +13430,7 @@ function __netx_listen(hostPtr, hostLen, port) {
   }
   const resp = __net_cmd("listen 4 "
     + __pty_b64(hostBytes) + " "
-    + (Math.trunc(port) & 0xFFFF) + " 0 128");
+    + (__truncn(port) & 0xFFFF) + " 0 128");
   if (!resp || !resp.startsWith("ok ")) return 7;
   __netx.listener = parseInt(resp.split(" ")[1], 10);
   __netx.listened = true;
@@ -13385,9 +13487,9 @@ function __netx_classify(slot, buf) {
   return [3, 5, 0, buf, new Uint8Array(0)];
 }
 function __netx_recv_ticket(reactor, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
-  reactor = Math.trunc(reactor);
+  reactor = __truncn(reactor);
   if (!__netx.init || reactor < 0
       || reactor >= __netx.reactors) return 2;
   for (;;) {
@@ -13469,8 +13571,8 @@ function __netx_recv_ticket(reactor, out) {
   }
 }
 function __netx_send_slots(slots, msg, mlen) {
-  msg = Math.trunc(msg);
-  mlen = Math.trunc(mlen);
+  msg = __truncn(msg);
+  mlen = __truncn(mlen);
   if (mlen < 0 || (mlen > 0 && msg === 0)) return 1;
   const data = mlen === 0
     ? new Uint8Array(0) : __bytes(msg, mlen);
@@ -13493,20 +13595,20 @@ function __netx_send_slots(slots, msg, mlen) {
   return bad ? 2 : 0;
 }
 function __netx_push_outbound(reactor, slot, msg, len) {
-  reactor = Math.trunc(reactor);
+  reactor = __truncn(reactor);
   if (!__netx.init || reactor < 0
       || reactor >= __netx.reactors) return 2;
   return __netx_send_slots(
-    [Math.trunc(slot)], msg, len);
+    [__truncn(slot)], msg, len);
 }
 function __netx_broadcast(reactor, idsPtr, n, msg, len) {
-  reactor = Math.trunc(reactor);
+  reactor = __truncn(reactor);
   if (!__netx.init || reactor < 0
       || reactor >= __netx.reactors) return 2;
-  n = Math.trunc(n);
+  n = __truncn(n);
   const slots = [];
   if (n > 0) {
-    idsPtr = Math.trunc(idsPtr);
+    idsPtr = __truncn(idsPtr);
     for (let i = 0; i < n; i++)
       slots.push(__load(idsPtr + 4 * i, "u32"));
   }
@@ -13514,7 +13616,7 @@ function __netx_broadcast(reactor, idsPtr, n, msg, len) {
 }
 function __netx_close_slot(slot) {
   if (!__netx.init) return 2;
-  slot = Math.trunc(slot);
+  slot = __truncn(slot);
   const s = __netx.slots.get(slot);
   if (!s) return 2;
   __netx.slots.delete(slot);
@@ -13551,27 +13653,28 @@ function __netx_shutdown() {
    takes an out slot and stores a fmt buffer handle
    like sa_std_net_interface_addresses_json, and
    monotonic_ns reports CLOCK_MONOTONIC nanoseconds
-   (exact only to 2^53).  sa_host_is_bun reports 1
+   as a Number (exact only to 2^53, wrapped BigInt at
+   the call site like other i64 extern returns).  sa_host_is_bun reports 1
    only under a Bun host, 0 under node like the
    interpreter.  None of the family touches
    sa_std_last_error. */
 function __ws_bytes(ptr, len) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) throw new Error("sa-js: negative length");
   if (len === 0) return new Uint8Array(0);
-  if (Math.trunc(ptr) === 0) throw new Error("sa-js: null data pointer");
+  if (__truncn(ptr) === 0) throw new Error("sa-js: null data pointer");
   return __bytes(ptr, len);
 }
 function __ws_store(ptr, ty, v) {
-  if (Math.trunc(ptr) === 0) throw new Error("sa-js: null out pointer");
-  __store(Math.trunc(ptr), ty, v);
+  if (__truncn(ptr) === 0) throw new Error("sa-js: null out pointer");
+  __store(__truncn(ptr), ty, v);
 }
 function __ws_accept_key(kp, klen, out, cap, outLen) {
-  if (Math.trunc(outLen) === 0) return 1;
-  __store(Math.trunc(outLen), "u64", 0);
-  if (Math.trunc(cap) < 28) return 9;
+  if (__truncn(outLen) === 0) return 1;
+  __store(__truncn(outLen), "u64", 0);
+  if (__truncn(cap) < 28) return 9;
   try {
-    const key = __ws_bytes(kp, Math.max(Math.trunc(klen), 0));
+    const key = __ws_bytes(kp, Math.max(__truncn(klen), 0));
     const crypto = __node_crypto();
     if (!crypto) return 1;
     const guid = __encoder.encode("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
@@ -13580,8 +13683,8 @@ function __ws_accept_key(kp, klen, out, cap, outLen) {
     both.set(guid, key.length);
     const digest = crypto.createHash("sha1").update(both).digest();
     const accept = __encoder.encode(__b64_encode(new Uint8Array(digest)));
-    if (Math.trunc(out) !== 0) __mem.set(accept, Math.trunc(out));
-    __store(Math.trunc(outLen), "u64", accept.length);
+    if (__truncn(out) !== 0) __mem.set(accept, __truncn(out));
+    __store(__truncn(outLen), "u64", accept.length);
     return 0;
   } catch (e) { return 1; }
 }
@@ -13624,7 +13727,7 @@ function __ws_frame_parse(dp, dlen, finP, opP, maskedP, offP, lenP,
     __ws_store(offP, "u64", pstart);
     __ws_store(lenP, "u64", plen);
     __ws_store(frameLenP, "u64", pstart + plen);
-    if (Math.trunc(maskP) !== 0) __mem.set(mask, Math.trunc(maskP));
+    if (__truncn(maskP) !== 0) __mem.set(mask, __truncn(maskP));
     return 0;
   } catch (e) { return 9; }
 }
@@ -13635,28 +13738,28 @@ function __ws_unmask(ptr, plen, maskP) {
     const out = new Uint8Array(payload.length);
     for (let i = 0; i < payload.length; i++)
       out[i] = payload[i] ^ mask[i % 4];
-    if (out.length > 0) __mem.set(out, Math.trunc(ptr));
+    if (out.length > 0) __mem.set(out, __truncn(ptr));
     return 0;
   } catch (e) { return 1; }
 }
 function __ws_frame_build(opcode, fin, pp, plen, maskP, hasMask,
                           out, cap, outLen) {
-  if (Math.trunc(outLen) === 0) return 1;
-  __store(Math.trunc(outLen), "u64", 0);
+  if (__truncn(outLen) === 0) return 1;
+  __store(__truncn(outLen), "u64", 0);
   try {
     const payload = __ws_bytes(pp, plen);
     plen = payload.length;
-    const mask = hasMask && Math.trunc(maskP) !== 0
+    const mask = hasMask && __truncn(maskP) !== 0
       ? __ws_bytes(maskP, 4) : null;
     const masked = mask !== null;
     const headerLen = 1 + (plen < 126 ? 1 : plen <= 0xffff ? 3 : 9)
       + (masked ? 4 : 0);
     const total = headerLen + plen;
-    if (total > Math.trunc(cap)) return 9;
+    if (total > __truncn(cap)) return 9;
     const buf = new Uint8Array(total);
     let p = 0;
-    buf[p++] = (Math.trunc(fin) !== 0 ? 0x80 : 0)
-      | (Math.trunc(opcode) & 0x0f);
+    buf[p++] = (__truncn(fin) !== 0 ? 0x80 : 0)
+      | (__truncn(opcode) & 0x0f);
     const mbit = masked ? 0x80 : 0;
     if (plen < 126) buf[p++] = mbit | plen;
     else if (plen <= 0xffff) {
@@ -13675,8 +13778,8 @@ function __ws_frame_build(opcode, fin, pp, plen, maskP, hasMask,
       for (let i = 0; i < plen; i++)
         buf[p + i] = payload[i] ^ mask[i % 4];
     } else buf.set(payload, p);
-    if (Math.trunc(out) !== 0) __mem.set(buf, Math.trunc(out));
-    __store(Math.trunc(outLen), "u64", total);
+    if (__truncn(out) !== 0) __mem.set(buf, __truncn(out));
+    __store(__truncn(outLen), "u64", total);
     return 0;
   } catch (e) { return 1; }
 }
@@ -13739,45 +13842,45 @@ function __url_parse(up, ulen, sOut, sCap, sLen, hOut, hCap, hLen,
     }
     if (!valid || host === "") return 1;
     function copyOut(src, out, cap, lenP) {
-      if (Math.trunc(lenP) !== 0) __store(Math.trunc(lenP), "u64", 0);
-      if (Math.trunc(out) !== 0) {
+      if (__truncn(lenP) !== 0) __store(__truncn(lenP), "u64", 0);
+      if (__truncn(out) !== 0) {
         if (cap >= 0 && src.length > cap) return false;
         const bytes = new Uint8Array(src.length);
         for (let i = 0; i < src.length; i++)
           bytes[i] = src.charCodeAt(i) & 0xff;
-        __mem.set(bytes, Math.trunc(out));
+        __mem.set(bytes, __truncn(out));
       }
-      if (Math.trunc(lenP) !== 0)
-        __store(Math.trunc(lenP), "u64", src.length);
+      if (__truncn(lenP) !== 0)
+        __store(__truncn(lenP), "u64", src.length);
       return true;
     }
     if (!copyOut(scheme, sOut, sCap, sLen)) return 9;
     if (!copyOut(host, hOut, hCap, hLen)) return 9;
     if (!copyOut(path, pOut, pCap, pLen)) return 9;
-    if (Math.trunc(portP) !== 0) __store(Math.trunc(portP), "u32", port);
+    if (__truncn(portP) !== 0) __store(__truncn(portP), "u32", port);
     return 0;
   } catch (e) { return 1; }
 }
 function __std_read(h, ptr, cap, out) {
-  if (Math.trunc(out) === 0) return 1;
-  __store(Math.trunc(out), "u64", 0);
-  const e = __fs_files.get(Math.trunc(h));
+  if (__truncn(out) === 0) return 1;
+  __store(__truncn(out), "u64", 0);
+  const e = __fs_files.get(__truncn(h));
   if (!e) return 2;
   if (e.proc || e.netId !== undefined)
     return __std_fs_file_read(h, ptr, cap, out);
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   try {
     let n = 0;
     if (cap > 0) {
       const buf = Buffer.alloc(cap);
       n = __fs_need().readSync(e.fd, buf, 0, cap, e.raw ? null : e.pos);
       if (n > 0) {
-        if (Math.trunc(ptr) !== 0)
-          __mem.set(buf.subarray(0, n), Math.trunc(ptr));
+        if (__truncn(ptr) !== 0)
+          __mem.set(buf.subarray(0, n), __truncn(ptr));
         e.pos += n;
       }
     }
-    __store(Math.trunc(out), "u64", n);
+    __store(__truncn(out), "u64", n);
     return 0;
   } catch (err) { return __fs_err(err); }
 }
@@ -13811,7 +13914,7 @@ function __if_nametoindex(ptr, len) {
   } catch (e) { return 0; }
 }
 function __pidfd_proc(pf) {
-  pf = Math.trunc(pf);
+  pf = __truncn(pf);
   if (!__pidfds.has(pf)) return null;
   return __procs.get(__pidfds.get(pf)) || null;
 }
@@ -14163,14 +14266,14 @@ function __proc_cstr(bytes) {
   return z < 0 ? bytes : bytes.subarray(0, z);
 }
 function __proc_parse_argv(argv, alen) {
-  argv = Math.trunc(argv);
-  alen = Math.trunc(alen);
+  argv = __truncn(argv);
+  alen = __truncn(alen);
   if (alen <= 0) return [];
   if (argv === 0) throw new Error("sa-js: argv is null");
   const out = [];
   for (let i = 0; i < alen; i++) {
-    const sp = Math.trunc(__load(argv + i * 16, "ptr"));
-    const slen = Math.trunc(__load(argv + i * 16 + 8, "i64"));
+    const sp = __truncn(__num(__load(argv + i * 16, "ptr")));
+    const slen = __truncn(__num(__load(argv + i * 16 + 8, "i64")));
     if (slen <= 0) { out.push(new Uint8Array(0)); continue; }
     if (sp === 0) throw new Error("sa-js: argv entry is null");
     out.push(__proc_cstr(__bytes(sp, slen)));
@@ -14178,9 +14281,9 @@ function __proc_parse_argv(argv, alen) {
   return out;
 }
 function __proc_parse_cwd(cwdPtr, cwdLen) {
-  cwdLen = Math.trunc(cwdLen);
+  cwdLen = __truncn(cwdLen);
   if (cwdLen <= 0) return new Uint8Array(0);
-  if (Math.trunc(cwdPtr) === 0)
+  if (__truncn(cwdPtr) === 0)
     throw new Error("sa-js: cwd is null");
   return __proc_cstr(__bytes(cwdPtr, cwdLen));
 }
@@ -14207,6 +14310,8 @@ function __proc_spawn_core(argvB, cwdB, hasCwd, mode, opts) {
   if (sock.unref) sock.unref();
   const st = { pid: 0, pgid: -1, pidfd: -1, status: -1, mode: mode,
                pipesClosed: false, streamRefs: [0, 0, 0],
+               synthFds: [-1, -1, -1],
+               synthDead: [false, false, false],
                origClosed: [false, false, false],
                sess: { child: child, fd: fd, buf: "" } };
   const resp = __proc_cmd(st, opts
@@ -14260,10 +14365,23 @@ function __proc_spawn(argv, alen, cwdPtr, cwdLen, hasCwd, mode, out, runWait) {
   __store_out(out, "u64", r.h);
   return 0;
 }
+const __proc_synth = new Map();
+let __proc_synth_next = 2097152;
+function __proc_synth_fd(st, which) {
+  let fd = st.synthFds[which];
+  if (fd < 0) {
+    fd = __proc_synth_next++;
+    st.synthFds[which] = fd;
+    __proc_synth.set(fd, { st: st, which: which,
+                           rawOwned: false, origPending: false });
+  }
+  return fd;
+}
 function __proc_stream_alloc(st, which, orig) {
   const h = __fs_next++;
   st.streamRefs[which]++;
-  __fs_files.set(h, { fd: -1, path: "", pos: 0, append: false,
+  __fs_files.set(h, { fd: __proc_synth_fd(st, which), path: "",
+                      pos: 0, append: false,
                       raw: true, proc: st, which: which,
                       orig: !!orig });
   return h;
@@ -14335,13 +14453,13 @@ function __proc_exec_capture(argv, alen, cwdPtr, cwdLen, hasCwd,
   return 0;
 }
 function __proc_parse_groups(gptr, gcount) {
-  gcount = Math.trunc(gcount);
+  gcount = __truncn(gcount);
   if (gcount <= 0) return [];
-  gptr = Math.trunc(gptr);
+  gptr = __truncn(gptr);
   if (gptr === 0) throw new Error("sa-js: groups is null");
   const out = [];
   for (let i = 0; i < gcount; i++)
-    out.push(Math.trunc(__load(gptr + i * 4, "u32")) >>> 0);
+    out.push(__truncn(__num(__load(gptr + i * 4, "u32"))) >>> 0);
   return out;
 }
 function __proc_command_ext(kind, variant, ...a) {
@@ -14364,32 +14482,32 @@ function __proc_command_ext(kind, variant, ...a) {
                  chroot: null, pidfd: false };
   let cwdB = null, hasCwd = false;
   try {
-    if (Math.trunc(a[4]) !== 0) {
+    if (__truncn(a[4]) !== 0) {
       hasCwd = true;
       cwdB = __proc_parse_cwd(a[2], a[3]);
     }
-    if (Math.trunc(a[7]) !== 0)
+    if (__truncn(a[7]) !== 0)
       opts.arg0 = __proc_parse_cwd(a[5], a[6]);
-    if (Math.trunc(a[9]) !== 0)
-      opts.pgid = Math.trunc(a[8]);
-    opts.setsid = Math.trunc(a[10]) !== 0;
+    if (__truncn(a[9]) !== 0)
+      opts.pgid = __truncn(a[8]);
+    opts.setsid = __truncn(a[10]) !== 0;
     if (variant === 1) {
-      opts.pidfd = Math.trunc(a[11]) !== 0;
+      opts.pidfd = __truncn(a[11]) !== 0;
     } else if (variant === 2) {
-      if (Math.trunc(a[12]) !== 0) opts.uid = Math.trunc(a[11]);
-      if (Math.trunc(a[14]) !== 0) opts.gid = Math.trunc(a[13]);
+      if (__truncn(a[12]) !== 0) opts.uid = __truncn(a[11]);
+      if (__truncn(a[14]) !== 0) opts.gid = __truncn(a[13]);
     } else if (variant === 3) {
-      if (Math.trunc(a[13]) !== 0)
+      if (__truncn(a[13]) !== 0)
         opts.groups = __proc_parse_groups(a[11], a[12]);
     } else if (variant === 4) {
-      if (Math.trunc(a[13]) !== 0)
+      if (__truncn(a[13]) !== 0)
         opts.chroot = __proc_parse_cwd(a[11], a[12]);
     } else if (variant === 5) {
-      if (Math.trunc(a[12]) !== 0) opts.uid = Math.trunc(a[11]);
-      if (Math.trunc(a[14]) !== 0) opts.gid = Math.trunc(a[13]);
-      if (Math.trunc(a[17]) !== 0)
+      if (__truncn(a[12]) !== 0) opts.uid = __truncn(a[11]);
+      if (__truncn(a[14]) !== 0) opts.gid = __truncn(a[13]);
+      if (__truncn(a[17]) !== 0)
         opts.groups = __proc_parse_groups(a[15], a[16]);
-      if (Math.trunc(a[20]) !== 0)
+      if (__truncn(a[20]) !== 0)
         opts.chroot = __proc_parse_cwd(a[18], a[19]);
     }
   } catch (e) { return 6; }
@@ -14420,10 +14538,11 @@ function __proc_command_ext(kind, variant, ...a) {
   return 0;
 }
 function __proc_stream_dead(e) {
-  return e.which === 2 || e.proc.pipesClosed || !e.proc.sess;
+  return e.which === 2 || e.proc.pipesClosed || !e.proc.sess
+    || e.proc.synthDead[e.which];
 }
 function __proc_stream_read(e, ptr, cap, out, stdForm) {
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap > 0 && !__proc_stream_dead(e)) {
     const resp = __proc_cmd(e.proc,
       "read " + e.which + " " + Math.min(cap, 65536));
@@ -14431,25 +14550,25 @@ function __proc_stream_read(e, ptr, cap, out, stdForm) {
     const parts = resp.split(" ");
     const data = Buffer.from(parts[2] || "", "base64");
     const n = parseInt(parts[1], 10) || 0;
-    if (data.length > 0 && Math.trunc(ptr) !== 0) {
-      try { __mem.set(data, Math.trunc(ptr)); }
+    if (data.length > 0 && __truncn(ptr) !== 0) {
+      try { __mem.set(data, __truncn(ptr)); }
       catch (err) { return 6; }
     }
     if (stdForm) {
-      if (Math.trunc(out) === 0) return 6;
+      if (__truncn(out) === 0) return 6;
       if (out > 0) __store(out, "u64", n);
     }
     return 0;
   }
   if (cap > 0) return stdForm ? 6 : 2;
   if (stdForm) {
-    if (Math.trunc(out) === 0) return 6;
+    if (__truncn(out) === 0) return 6;
     if (out > 0) __store(out, "u64", 0);
   }
   return 0;
 }
 function __proc_stream_read_exact(e, ptr, len) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return 6;
   const chunks = [];
   let got = 0;
@@ -14464,18 +14583,18 @@ function __proc_stream_read_exact(e, ptr, len) {
     chunks.push(Buffer.from(parts[2] || "", "base64"));
     got += n;
   }
-  if (len > 0 && Math.trunc(ptr) !== 0) {
-    try { __mem.set(Buffer.concat(chunks, got), Math.trunc(ptr)); }
+  if (len > 0 && __truncn(ptr) !== 0) {
+    try { __mem.set(Buffer.concat(chunks, got), __truncn(ptr)); }
     catch (err) { return 6; }
   }
   return 0;
 }
 function __proc_stream_write(e, ptr, len, out, stdForm) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return 6;
   if (len === 0) {
     if (stdForm) {
-      if (Math.trunc(out) === 0) return 6;
+      if (__truncn(out) === 0) return 6;
       if (out > 0) __store(out, "u64", 0);
     }
     return 0;
@@ -14486,11 +14605,13 @@ function __proc_stream_close_entry(e) {
   const st = e.proc;
   if (e.orig) st.origClosed[e.which] = true;
   if (--st.streamRefs[e.which] <= 0 && e.which !== 2
-      && !st.pipesClosed && st.sess)
+      && !st.pipesClosed && st.sess) {
+    st.synthDead[e.which] = true;
     __proc_cmd(st, "closefd " + e.which);
+  }
 }
 function __proc_exit_code(raw) {
-  raw = Math.trunc(raw);
+  raw = __truncn(raw);
   const lo = raw & 0x7F;
   if (lo === 0) return (raw >> 8) & 0xFF;
   if (lo === 0x7F) return (raw & 0xFF) === 0x7F ? 130 : 127;
@@ -14512,7 +14633,7 @@ function __proc_wait_common(st, rawMode, out) {
   return 0;
 }
 function __proc_wait(h, out, rawMode) {
-  const st = __procs.get(Math.trunc(h));
+  const st = __procs.get(__truncn(h));
   if (!st) return 2;
   return __proc_wait_common(st, rawMode, out);
 }
@@ -14535,7 +14656,7 @@ function __proc_try_wait_common(st, rawMode, ready, out) {
   return 0;
 }
 function __proc_try_wait(h, ready, out, rawMode) {
-  const st = __procs.get(Math.trunc(h));
+  const st = __procs.get(__truncn(h));
   if (!st) return 2;
   return __proc_try_wait_common(st, rawMode, ready, out);
 }
@@ -14546,7 +14667,7 @@ const __OCAML_SIG = { "-1": 6, "-2": 14, "-3": 8, "-4": 1, "-5": 4,
   "-22": 7, "-23": 29, "-24": 31, "-25": 5, "-26": 23,
   "-27": 24, "-28": 25 };
 function __proc_signal(st, signum) {
-  signum = Math.trunc(signum);
+  signum = __truncn(signum);
   const osSig = signum < 0 ? __OCAML_SIG[String(signum)] : signum;
   if (osSig === undefined) return 1;
   try {
@@ -14559,7 +14680,7 @@ function __proc_signal(st, signum) {
   }
 }
 function __proc_kill(h) {
-  const st = __procs.get(Math.trunc(h));
+  const st = __procs.get(__truncn(h));
   if (!st) return 2;
   const rc = __proc_signal(st, 9);
   if (rc !== 0 && rc !== 6) return rc;
@@ -14567,15 +14688,15 @@ function __proc_kill(h) {
   return 0;
 }
 function __proc_send_signal(h, signum) {
-  const st = __procs.get(Math.trunc(h));
+  const st = __procs.get(__truncn(h));
   if (!st) return 2;
   return __proc_signal(st, signum);
 }
 function __proc_group_signal(h, signum, killGroup) {
-  const st = __procs.get(Math.trunc(h));
+  const st = __procs.get(__truncn(h));
   if (!st) return 2;
   if (st.pgid < 0) return 2;
-  signum = Math.trunc(signum);
+  signum = __truncn(signum);
   const osSig = signum < 0 ? __OCAML_SIG[String(signum)] : signum;
   if (osSig === undefined) return 1;
   try {
@@ -14594,14 +14715,14 @@ function __proc_group_signal(h, signum, killGroup) {
 }
 function __proc_child_id(h, out) {
   __store_out(out, "u32", 0);
-  const st = __procs.get(Math.trunc(h));
+  const st = __procs.get(__truncn(h));
   if (!st) return 2;
   __store_out(out, "u32", st.pid);
   return 0;
 }
 function __proc_pidfd(h, out, into) {
   __store_out(out, "u64", 0);
-  h = Math.trunc(h);
+  h = __truncn(h);
   const st = __procs.get(h);
   if (!st) return 2;
   let pf = st.pidfd;
@@ -14630,10 +14751,10 @@ function __pidfd_try_wait(pf, ready, out, rawMode) {
   return __proc_try_wait_common(st, rawMode, ready, out);
 }
 function __proc_read_pipe(h, which, buf, cap, out) {
-  const st = __procs.get(Math.trunc(h));
+  const st = __procs.get(__truncn(h));
   if (!st) return 2;
   if (st.mode < 1) return 2;
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap <= 0) {
     try { __store_out(out, "u64", 0); } catch (e) { return 6; }
     return 0;
@@ -14644,14 +14765,14 @@ function __proc_read_pipe(h, which, buf, cap, out) {
   const parts = resp.split(" ");
   const data = Buffer.from(parts[2] || "", "base64");
   try {
-    if (data.length > 0 && Math.trunc(buf) !== 0)
-      __mem.set(data, Math.trunc(buf));
+    if (data.length > 0 && __truncn(buf) !== 0)
+      __mem.set(data, __truncn(buf));
     __store_out(out, "u64", parseInt(parts[1], 10) || 0);
   } catch (e) { return 6; }
   return 0;
 }
 function __proc_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (__pidfds.has(h)) {
     __pidfds.delete(h);
     return 0;
@@ -14671,17 +14792,17 @@ function __proc_close(h) {
 }
 function __proc_abort() { __panic(134, "abort"); return 0; }
 function __proc_status_signal(raw) {
-  raw = Math.trunc(raw);
+  raw = __truncn(raw);
   const lo = raw & 0x7F;
   return lo !== 0 && lo !== 0x7F ? lo : -1;
 }
 function __proc_status_core(raw) {
-  raw = Math.trunc(raw);
+  raw = __truncn(raw);
   const lo = raw & 0x7F;
   return lo !== 0 && lo !== 0x7F && (raw & 0x80) !== 0 ? 1 : 0;
 }
 function __proc_status_stopped(raw) {
-  raw = Math.trunc(raw);
+  raw = __truncn(raw);
   return (raw & 0xFF) === 0x7F ? (raw >> 8) & 0xFF : -1;
 }
 /* PTY sessions (sa_pty_*) and net ascii address codecs
@@ -14906,21 +15027,21 @@ function __pty_b64(bytes) {
     : Buffer.from(bytes).toString("base64");
 }
 function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  file = Math.trunc(file);
-  argv = Math.trunc(argv);
-  fileLen = Math.trunc(fileLen);
-  argvLen = Math.trunc(argvLen);
+  file = __truncn(file);
+  argv = __truncn(argv);
+  fileLen = __truncn(fileLen);
+  argvLen = __truncn(argvLen);
   if (file === 0 || fileLen <= 0 || argv === 0 || argvLen <= 0)
     return 1;
   const entries = [];
   try {
     for (let i = 0; i < argvLen; i++) {
       const sp = __load(argv + i * 16, "ptr");
-      const slen = __load(argv + i * 16 + 8, "i64");
-      if (Math.trunc(sp) === 0 || slen < 0) return 1;
+      const slen = __num(__load(argv + i * 16 + 8, "i64"));
+      if (__truncn(sp) === 0 || slen < 0) return 1;
       entries.push([sp, slen]);
     }
   } catch (e) { return 1; }
@@ -14947,8 +15068,8 @@ function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, out) {
   if (sock.unref) sock.unref();
   const sess = { child: child, fd: fd, pid: 0, buf: "" };
   const resp = __pty_cmd(sess,
-    "spawn " + (Math.trunc(cols) & 0xFFFF) + " "
-    + (Math.trunc(rows) & 0xFFFF) + " " + __pty_b64(fileB) + " "
+    "spawn " + (__truncn(cols) & 0xFFFF) + " "
+    + (__truncn(rows) & 0xFFFF) + " " + __pty_b64(fileB) + " "
     + argvB.map(__pty_b64).join(" "));
   if (!resp || !resp.startsWith("ok ")) {
     try { child.kill(); } catch (e) {}
@@ -14961,14 +15082,14 @@ function __pty_spawn(file, fileLen, argv, argvLen, cols, rows, out) {
   return 0;
 }
 function __pty_read(h, buf, cap, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return 1;
-  const sess = __ptys.get(Math.trunc(h));
+  const sess = __ptys.get(__truncn(h));
   if (!sess) return 2;
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap <= 0) return 0;
   const resp = __pty_cmd(sess, "read " + Math.min(cap, 65536));
   if (!resp || resp === "err") return 6;
@@ -14980,14 +15101,14 @@ function __pty_read(h, buf, cap, out) {
   return 0;
 }
 function __pty_write(h, buf, len, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return 1;
-  const sess = __ptys.get(Math.trunc(h));
+  const sess = __ptys.get(__truncn(h));
   if (!sess) return 2;
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return 6;
   if (len === 0) return 0;
   let data;
@@ -14999,29 +15120,29 @@ function __pty_write(h, buf, len, out) {
   return parts[0] === "ok" ? 0 : 6;
 }
 function __pty_poll(h, timeoutMs, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u32", 0);
-  const sess = __ptys.get(Math.trunc(h));
+  const sess = __ptys.get(__truncn(h));
   if (!sess) return 2;
-  const resp = __pty_cmd(sess, "poll " + (Math.trunc(timeoutMs) | 0));
+  const resp = __pty_cmd(sess, "poll " + (__truncn(timeoutMs) | 0));
   if (!resp || resp === "err") return 6;
   __store(out, "u32", parseInt(resp.split(" ")[1], 10));
   return 0;
 }
 function __pty_resize(h, cols, rows) {
-  const sess = __ptys.get(Math.trunc(h));
+  const sess = __ptys.get(__truncn(h));
   if (!sess) return 2;
   const resp = __pty_cmd(sess,
-    "resize " + (Math.trunc(cols) & 0xFFFF) + " "
-    + (Math.trunc(rows) & 0xFFFF));
+    "resize " + (__truncn(cols) & 0xFFFF) + " "
+    + (__truncn(rows) & 0xFFFF));
   return resp === "ok" ? 0 : 6;
 }
 function __pty_winsize(h, outCols, outRows) {
-  outCols = Math.trunc(outCols);
-  outRows = Math.trunc(outRows);
+  outCols = __truncn(outCols);
+  outRows = __truncn(outRows);
   if (outCols === 0 || outRows === 0) return 1;
-  const sess = __ptys.get(Math.trunc(h));
+  const sess = __ptys.get(__truncn(h));
   if (!sess) return 2;
   const resp = __pty_cmd(sess, "winsize");
   if (!resp || resp === "err") return 6;
@@ -15031,27 +15152,27 @@ function __pty_winsize(h, outCols, outRows) {
   return 0;
 }
 function __pty_pid(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "i32", 0);
-  const sess = __ptys.get(Math.trunc(h));
+  const sess = __ptys.get(__truncn(h));
   if (!sess) return 2;
   __store(out, "i32", sess.pid);
   return 0;
 }
 function __pty_kill(h, sig) {
-  const sess = __ptys.get(Math.trunc(h));
+  const sess = __ptys.get(__truncn(h));
   if (!sess) return 2;
-  const resp = __pty_cmd(sess, "kill " + (Math.trunc(sig) >>> 0));
+  const resp = __pty_cmd(sess, "kill " + (__truncn(sig) >>> 0));
   return resp === "ok" ? 0 : 6;
 }
 function __pty_try_wait(h, outReady, outCode) {
-  outReady = Math.trunc(outReady);
-  outCode = Math.trunc(outCode);
+  outReady = __truncn(outReady);
+  outCode = __truncn(outCode);
   if (outReady === 0 || outCode === 0) return 1;
   __store(outReady, "u32", 0);
   __store(outCode, "i32", 0);
-  const sess = __ptys.get(Math.trunc(h));
+  const sess = __ptys.get(__truncn(h));
   if (!sess) return 2;
   const resp = __pty_cmd(sess, "trywait");
   if (!resp || resp === "err") return 6;
@@ -15061,7 +15182,7 @@ function __pty_try_wait(h, outReady, outCode) {
   return 0;
 }
 function __pty_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const sess = __ptys.get(h);
   if (!sess) return 2;
   __ptys.delete(h);
@@ -15219,12 +15340,12 @@ function __format_ipv6(bytes16) {
   return left + "::" + right;
 }
 function __net_ascii_parse(kind, ptr, len, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 0;
   const size = kind === 0 ? 4 : kind === 1 ? 16 : kind === 2 ? 8 : 32;
   __mem.fill(0, out, out + size);
-  ptr = Math.trunc(ptr);
-  len = Math.trunc(len);
+  ptr = __truncn(ptr);
+  len = __truncn(len);
   if (ptr === 0 && len > 0) return 0;
   let text;
   try { text = __latin1(__bytes(ptr, len)); }
@@ -15276,11 +15397,11 @@ function __net_ascii_parse(kind, ptr, len, out) {
   return 1;
 }
 function __net_ascii_format(kind, addr, buf, cap, outLen) {
-  outLen = Math.trunc(outLen);
+  outLen = __truncn(outLen);
   if (outLen === 0) return 0;
   __store(outLen, "u64", 0);
-  addr = Math.trunc(addr);
-  buf = Math.trunc(buf);
+  addr = __truncn(addr);
+  buf = __truncn(buf);
   if (addr === 0 || buf === 0) return 0;
   const need = kind === 0 ? 4 : kind === 2 ? 6 : 16;
   const bytes = __bytes(addr, need);
@@ -15302,7 +15423,7 @@ function __net_ascii_format(kind, addr, buf, cap, outLen) {
     text = "[" + __format_ipv6(bytes)
       + (scope !== 0 ? "%" + scope : "") + "]:" + port;
   }
-  const capN = Math.trunc(cap) < 0 ? Infinity : Math.trunc(cap);
+  const capN = __truncn(cap) < 0 ? Infinity : __truncn(cap);
   const enc = __encoder.encode(text);
   if (enc.length > capN) {
     if (capN > 0) __mem.set(enc.subarray(0, capN), buf);
@@ -15397,7 +15518,7 @@ function __net_resolve(hostBytes, port) {
   return b4 ? { ip: b4, port: port, v6: false, scope: 0 } : null;
 }
 function __net_addr_get(h) {
-  const na = __net_addrs.get(Math.trunc(h));
+  const na = __net_addrs.get(__truncn(h));
   if (!na) { __last_error = 2; return null; }
   return na;
 }
@@ -15422,7 +15543,7 @@ function __net_addr_scope_id(h) {
   return na && na.v6 ? na.scope : 0;
 }
 function __net_addr_free(h) {
-  if (__net_addrs.delete(Math.trunc(h))) {
+  if (__net_addrs.delete(__truncn(h))) {
     __last_error = 0;
     return [0, 0];
   }
@@ -15430,13 +15551,13 @@ function __net_addr_free(h) {
   return [2, 0];
 }
 function __net_addr_format(h, buf, cap, outLen) {
-  outLen = Math.trunc(outLen);
+  outLen = __truncn(outLen);
   if (outLen === 0) return __finish(1);
   __store(outLen, "u64", 0);
-  buf = Math.trunc(buf);
-  cap = Math.trunc(cap);
+  buf = __truncn(buf);
+  cap = __truncn(cap);
   if (buf === 0 && cap !== 0) return __finish(1);
-  const na = __net_addrs.get(Math.trunc(h));
+  const na = __net_addrs.get(__truncn(h));
   if (!na) return __finish(2);
   const text = na.v6
     ? "[" + __net_host_text(na) + "]:" + na.port
@@ -15448,13 +15569,13 @@ function __net_addr_format(h, buf, cap, outLen) {
   return __finish(0);
 }
 function __net_to_addr(hostPtr, hostLen, port, out, list) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
-  port = Math.trunc(port);
+  port = __truncn(port);
   if (port < 0 || port > 65535) return 1;
-  hostPtr = Math.trunc(hostPtr);
-  hostLen = Math.trunc(hostLen);
+  hostPtr = __truncn(hostPtr);
+  hostLen = __truncn(hostLen);
   if (hostPtr === 0 && hostLen > 0) return 6;
   let hostBytes;
   try { hostBytes = __bytes(hostPtr, hostLen); }
@@ -15485,10 +15606,10 @@ function __net_to_addr(hostPtr, hostLen, port, out, list) {
   return 0;
 }
 function __net_addr_list_next(lh, outHas, outHandle) {
-  const lst = __net_addr_lists.get(Math.trunc(lh));
+  const lst = __net_addr_lists.get(__truncn(lh));
   if (!lst) return 2;
-  outHas = Math.trunc(outHas);
-  outHandle = Math.trunc(outHandle);
+  outHas = __truncn(outHas);
+  outHandle = __truncn(outHandle);
   if (outHas === 0 || outHandle === 0)
     throw new Error("sa-js: store to non-pointer");
   if (lst.idx >= lst.addrs.length) {
@@ -15502,21 +15623,21 @@ function __net_addr_list_next(lh, outHas, outHandle) {
   return 0;
 }
 function __net_addr_list_remaining(lh, out) {
-  const lst = __net_addr_lists.get(Math.trunc(lh));
+  const lst = __net_addr_lists.get(__truncn(lh));
   if (!lst) return 2;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", lst.addrs.length - lst.idx);
   return 0;
 }
 function __net_addr_list_reset(lh) {
-  const lst = __net_addr_lists.get(Math.trunc(lh));
+  const lst = __net_addr_lists.get(__truncn(lh));
   if (!lst) return 2;
   lst.idx = 0;
   return 0;
 }
 function __net_addr_list_free(lh) {
-  __net_addr_lists.delete(Math.trunc(lh));
+  __net_addr_lists.delete(__truncn(lh));
   return 0;
 }
 /* Net unix address handles (sa_net_unix_addr_* plus the
@@ -15533,11 +15654,11 @@ function __net_addr_list_free(lh) {
    the family touches sa_std_last_error. */
 const __net_unix_addrs = new Map();
 function __net_unix_from(ptr, len, out, abstract) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
-  ptr = Math.trunc(ptr);
-  len = Math.trunc(len);
+  ptr = __truncn(ptr);
+  len = __truncn(len);
   if (ptr === 0 && len > 0) return 6;
   let bytes;
   try { bytes = __bytes(ptr, len); }
@@ -15549,23 +15670,23 @@ function __net_unix_from(ptr, len, out, abstract) {
   return 0;
 }
 function __net_unix_kind(h) {
-  const e = __net_unix_addrs.get(Math.trunc(h));
+  const e = __net_unix_addrs.get(__truncn(h));
   return e ? e.kind : 0;
 }
 function __net_unix_is_unnamed(h) {
-  const e = __net_unix_addrs.get(Math.trunc(h));
+  const e = __net_unix_addrs.get(__truncn(h));
   return !e || e.kind === 0 ? 1 : 0;
 }
 function __net_unix_ptr(h, kind) {
-  const e = __net_unix_addrs.get(Math.trunc(h));
+  const e = __net_unix_addrs.get(__truncn(h));
   return e && e.kind === kind ? __intern(e.bytes) : 0;
 }
 function __net_unix_len(h, kind) {
-  const e = __net_unix_addrs.get(Math.trunc(h));
+  const e = __net_unix_addrs.get(__truncn(h));
   return e && e.kind === kind ? e.bytes.length : 0;
 }
 function __net_unix_free(h) {
-  return __net_unix_addrs.delete(Math.trunc(h)) ? [0, 0] : [2, 0];
+  return __net_unix_addrs.delete(__truncn(h)) ? [0, 0] : [2, 0];
 }
 /* Net tcp core (sa_std_net_tcp_listen/accept/accept_addr/
    connect, sa_std_net_tcp_stream_read/write,
@@ -16752,17 +16873,17 @@ function __net_na_from(fam, ipB64, port) {
   return { ip: b4 || new Uint8Array(4), port: port, v6: false, scope: 0 };
 }
 function __net_tcp_open(hostPtr, hostLen, port, out, outPort, listen) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
   if (listen) {
-    outPort = Math.trunc(outPort);
+    outPort = __truncn(outPort);
     if (outPort === 0) throw new Error("sa-js: store to non-pointer");
     __store(outPort, "u32", 0);
   }
-  port = Math.trunc(port);
-  hostPtr = Math.trunc(hostPtr);
-  hostLen = Math.trunc(hostLen);
+  port = __truncn(port);
+  hostPtr = __truncn(hostPtr);
+  hostLen = __truncn(hostLen);
   if (hostPtr === 0 && hostLen > 0) return 6;
   let hostBytes;
   try { hostBytes = __bytes(hostPtr, hostLen); }
@@ -16788,15 +16909,15 @@ function __net_tcp_open(hostPtr, hostLen, port, out, outPort, listen) {
   return 0;
 }
 function __net_tcp_accept(lh, out, addrOut) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
   if (addrOut >= 0) {
-    addrOut = Math.trunc(addrOut);
+    addrOut = __truncn(addrOut);
     if (addrOut === 0) throw new Error("sa-js: store to non-pointer");
     __store(addrOut, "u64", 0);
   }
-  const id = __net_listeners.get(Math.trunc(lh));
+  const id = __net_listeners.get(__truncn(lh));
   if (id === undefined) return 2;
   if (typeof id !== "number") {
     /* raw fd listener: accept on a bad fd is EBADF (2),
@@ -16823,10 +16944,10 @@ function __net_tcp_accept(lh, out, addrOut) {
   return 0;
 }
 function __net_tcp_addr(table, h, out, which) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
-  const id = table.get(Math.trunc(h));
+  const id = table.get(__truncn(h));
   if (id === undefined) return 2;
   if (typeof id !== "number") return 6;
   const resp = __net_cmd("addr " + id + " " + which);
@@ -16838,10 +16959,10 @@ function __net_tcp_addr(table, h, out, which) {
   return 0;
 }
 function __net_tcp_read(sh, buf, cap, out) {
-  const id = __net_streams.get(Math.trunc(sh));
+  const id = __net_streams.get(__truncn(sh));
   if (id === undefined) return 2;
-  cap = Math.trunc(cap);
-  out = Math.trunc(out);
+  cap = __truncn(cap);
+  out = __truncn(out);
   if (cap <= 0) {
     if (out === 0) return 6;
     __store(out, "u64", 0);
@@ -16849,7 +16970,7 @@ function __net_tcp_read(sh, buf, cap, out) {
   }
   const data = __net_entry_read(id, cap);
   if (data === null) return 6;
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf !== 0 && data.length > 0) {
     try { __mem.set(data, buf); } catch (e) { return 6; }
   }
@@ -16858,17 +16979,17 @@ function __net_tcp_read(sh, buf, cap, out) {
   return 0;
 }
 function __net_tcp_write(sh, buf, len, out) {
-  const id = __net_streams.get(Math.trunc(sh));
+  const id = __net_streams.get(__truncn(sh));
   if (id === undefined) return 2;
-  len = Math.trunc(len);
-  out = Math.trunc(out);
+  len = __truncn(len);
+  out = __truncn(out);
   if (len < 0) return 6;
   if (len === 0) {
     if (out === 0) return 6;
     __store(out, "u64", 0);
     return 0;
   }
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return 6;
   let data;
   try { data = __bytes(buf, len); } catch (e) { return 6; }
@@ -16911,12 +17032,12 @@ function __net_tcp_write(sh, buf, len, out) {
 function __net_na_wire(na) {
   const ipText = __net_host_text(na).split("%")[0];
   return (na.v6 ? 6 : 4) + " " + __pty_b64(__encoder.encode(ipText))
-    + " " + (Math.trunc(na.port) & 0xFFFF)
+    + " " + (__truncn(na.port) & 0xFFFF)
     + " " + ((na.scope || 0) >>> 0);
 }
 function __net_udp_resolve(hostPtr, hostLen, port) {
-  hostPtr = Math.trunc(hostPtr);
-  hostLen = Math.trunc(hostLen);
+  hostPtr = __truncn(hostPtr);
+  hostLen = __truncn(hostLen);
   if (hostLen <= 0) return __net_resolve(new Uint8Array(0), port);
   if (hostPtr === 0) return null;
   let hostBytes;
@@ -16925,12 +17046,12 @@ function __net_udp_resolve(hostPtr, hostLen, port) {
   return __net_resolve(hostBytes, port);
 }
 function __net_udp_bind(hostPtr, hostLen, port, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
-  port = Math.trunc(port);
-  hostPtr = Math.trunc(hostPtr);
-  hostLen = Math.trunc(hostLen);
+  port = __truncn(port);
+  hostPtr = __truncn(hostPtr);
+  hostLen = __truncn(hostLen);
   let na;
   if (hostLen <= 0) {
     na = { ip: new Uint8Array(4), port: port, v6: false, scope: 0 };
@@ -16964,35 +17085,35 @@ function __net_udp_connect_na(id, na) {
   return resp && resp.startsWith("ok") ? 0 : 6;
 }
 function __net_udp_connect(sh, hostPtr, hostLen, port) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return 2;
-  const na = __net_udp_resolve(hostPtr, hostLen, Math.trunc(port));
+  const na = __net_udp_resolve(hostPtr, hostLen, __truncn(port));
   if (!na) return 6;
   return __net_udp_connect_na(id, na);
 }
 function __net_udp_connect_addr(sh, ah) {
-  const id = __net_udps.get(Math.trunc(sh));
-  const na = __net_addrs.get(Math.trunc(ah));
+  const id = __net_udps.get(__truncn(sh));
+  const na = __net_addrs.get(__truncn(ah));
   if (id === undefined || !na) return 2;
   return __net_udp_connect_na(id, na);
 }
 function __net_udp_payload(buf, len) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return null;
   if (len === 0) return new Uint8Array(0);
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return null;
   try { return __bytes(buf, len); } catch (e) { return null; }
 }
 function __net_udp_send_resp(resp, out) {
   if (!resp || !resp.startsWith("ok ")) return 6;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 6;
   __store(out, "u64", parseInt(resp.split(" ")[1], 10));
   return 0;
 }
 function __net_udp_send(sh, buf, len, out) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return 2;
   if (typeof id !== "number") return 6;
   const data = __net_udp_payload(buf, len);
@@ -17001,9 +17122,9 @@ function __net_udp_send(sh, buf, len, out) {
                                        + __pty_b64(data)), out);
 }
 function __net_udp_send_to(sh, buf, len, hostPtr, hostLen, port, out) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return 2;
-  const na = __net_udp_resolve(hostPtr, hostLen, Math.trunc(port));
+  const na = __net_udp_resolve(hostPtr, hostLen, __truncn(port));
   if (!na) return 6;
   if (typeof id !== "number") return 6;
   const wire = __net_na_wire(na);
@@ -17014,8 +17135,8 @@ function __net_udp_send_to(sh, buf, len, hostPtr, hostLen, port, out) {
     __net_cmd("usendto " + id + " " + wire + " " + __pty_b64(data)), out);
 }
 function __net_udp_send_to_addr(sh, buf, len, ah, out) {
-  const id = __net_udps.get(Math.trunc(sh));
-  const na = __net_addrs.get(Math.trunc(ah));
+  const id = __net_udps.get(__truncn(sh));
+  const na = __net_addrs.get(__truncn(ah));
   if (id === undefined || !na) return 2;
   if (typeof id !== "number") return 6;
   const wire = __net_na_wire(na);
@@ -17027,17 +17148,17 @@ function __net_udp_send_to_addr(sh, buf, len, ah, out) {
 }
 function __net_udp_recv_copy(parts, buf) {
   const data = Buffer.from(parts[2] || "", "base64");
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (data.length > 0 && buf !== 0) {
     try { __mem.set(data, buf); } catch (e) { return false; }
   }
   return true;
 }
 function __net_udp_recv(sh, buf, cap, out) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return 2;
-  cap = Math.trunc(cap);
-  out = Math.trunc(out);
+  cap = __truncn(cap);
+  out = __truncn(out);
   if (cap <= 0) {
     if (out === 0) return 6;
     __store(out, "u64", 0);
@@ -17047,7 +17168,7 @@ function __net_udp_recv(sh, buf, cap, out) {
     /* from_raw_fd file entry: recv is fs_read_into */
     const data = __net_entry_read(id, cap);
     if (data === null) return 6;
-    buf = Math.trunc(buf);
+    buf = __truncn(buf);
     if (buf !== 0 && data.length > 0) {
       try { __mem.set(data, buf); } catch (e) { return 6; }
     }
@@ -17064,22 +17185,22 @@ function __net_udp_recv(sh, buf, cap, out) {
   return 0;
 }
 function __net_udp_recv_from(sh, buf, cap, out, addrOut) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return 2;
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap < 0) return 6;
   if (typeof id !== "number") return 6;
   const resp = __net_cmd("urecvfrom " + id + " " + cap);
   if (!resp || !resp.startsWith("ok ")) return 6;
   const parts = resp.split(" ");
   if (!__net_udp_recv_copy(parts, buf)) return 6;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 6;
   __store(out, "u64", parseInt(parts[1], 10));
   const na = __net_na_from(parseInt(parts[3], 10), parts[4],
                            parseInt(parts[5], 10));
   const ah = __net_alloc_addr(na);
-  addrOut = Math.trunc(addrOut);
+  addrOut = __truncn(addrOut);
   if (addrOut === 0) return 6;
   __store(addrOut, "u64", ah);
   return 0;
@@ -17121,9 +17242,9 @@ function __net_udp_recv_from(sh, buf, cap, out, addrOut) {
    python3 supervisor; without python3 the creating
    calls fail where the interpreter would succeed. */
 function __legacy_host_bytes(ptr, len) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len <= 0) return new Uint8Array(0);
-  ptr = Math.trunc(ptr);
+  ptr = __truncn(ptr);
   if (ptr === 0) return null;
   try { return __bytes(ptr, len); } catch (e) { return null; }
 }
@@ -17136,7 +17257,7 @@ function __legacy_na(ptr, len, port, wildcard) {
   return __net_resolve(hb, port);
 }
 function __legacy_tcp_open(ptr, len, port, listen) {
-  port = Math.trunc(port);
+  port = __truncn(port);
   const na = __legacy_na(ptr, len, port, listen);
   if (!na) return [6, 0];
   const wire = __net_na_wire(na);
@@ -17149,7 +17270,7 @@ function __legacy_tcp_open(ptr, len, port, listen) {
   return [0, h];
 }
 function __legacy_tcp_accept(lh) {
-  const id = __net_listeners.get(Math.trunc(lh));
+  const id = __net_listeners.get(__truncn(lh));
   if (id === undefined) return [2, 0];
   if (typeof id !== "number") {
     const fs = __node_fs();
@@ -17166,7 +17287,7 @@ function __legacy_tcp_accept(lh) {
   return [0, h];
 }
 function __legacy_addr_pair(table, h, which) {
-  const id = table.get(Math.trunc(h));
+  const id = table.get(__truncn(h));
   if (id === undefined) return [2, 0];
   if (typeof id !== "number") return [6, 0];
   const resp = __net_cmd("addr " + id + " " + which);
@@ -17181,7 +17302,7 @@ function __legacy_addr_handle(table, h, which) {
   return r[0] === 0 ? r[1] : r[0];
 }
 function __legacy_close_pair(table, h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const id = table.get(h);
   if (id === undefined) return [2, 0];
   table.delete(h);
@@ -17189,16 +17310,16 @@ function __legacy_close_pair(table, h) {
   return [0, 0];
 }
 function __legacy_copy(buf, data) {
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf !== 0 && data.length > 0) {
     try { __mem.set(data, buf); } catch (e) { return false; }
   }
   return true;
 }
 function __legacy_tcp_read(sh, buf, cap) {
-  const id = __net_streams.get(Math.trunc(sh));
+  const id = __net_streams.get(__truncn(sh));
   if (id === undefined) return [2, 0];
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap <= 0) return [0, 0];
   const data = __net_entry_read(id, cap);
   if (data === null) return [6, 0];
@@ -17206,20 +17327,20 @@ function __legacy_tcp_read(sh, buf, cap) {
   return [0, data.length];
 }
 function __legacy_tcp_write_all(sh, buf, len) {
-  const id = __net_streams.get(Math.trunc(sh));
+  const id = __net_streams.get(__truncn(sh));
   if (id === undefined) return [2, 0];
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len <= 0) return [0, 0];
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return [6, 0];
   let data;
   try { data = __bytes(buf, len); } catch (e) { return [6, 0]; }
   return __net_entry_write_all(id, data) === null ? [6, 0] : [0, 0];
 }
 function __legacy_tcp_read_exact(sh, buf, len) {
-  const id = __net_streams.get(Math.trunc(sh));
+  const id = __net_streams.get(__truncn(sh));
   if (id === undefined) return [2, 0];
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return [6, 0];
   if (len === 0) return [0, 0];
   const acc = new Uint8Array(len);
@@ -17234,9 +17355,9 @@ function __legacy_tcp_read_exact(sh, buf, len) {
   return [0, 0];
 }
 function __legacy_tcp_peek(sh, buf, cap) {
-  const id = __net_streams.get(Math.trunc(sh));
+  const id = __net_streams.get(__truncn(sh));
   if (id === undefined) return -2;
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap < 0) return -6;
   if (typeof id !== "number") return -6;
   if (cap === 0) {
@@ -17254,12 +17375,12 @@ function __legacy_tcp_peek(sh, buf, cap) {
   return parseInt(parts[1], 10);
 }
 function __legacy_tcp_write(sh, buf, len) {
-  const id = __net_streams.get(Math.trunc(sh));
+  const id = __net_streams.get(__truncn(sh));
   if (id === undefined) return -2;
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return -6;
   if (len === 0) return 0;
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return -6;
   let data;
   try { data = __bytes(buf, len); } catch (e) { return -6; }
@@ -17267,20 +17388,20 @@ function __legacy_tcp_write(sh, buf, len) {
   return n === null ? -6 : n;
 }
 function __legacy_tcp_shutdown(sh, how) {
-  const id = __net_streams.get(Math.trunc(sh));
+  const id = __net_streams.get(__truncn(sh));
   if (id === undefined) return 2;
   if (typeof id !== "number") return 6;
-  how = Math.trunc(how);
+  how = __truncn(how);
   const sd = how === 0 ? 0 : how === 1 ? 1 : 2;
   const resp = __net_cmd("xshutdown " + id + " " + sd);
   return resp && resp.startsWith("ok") ? 0 : 6;
 }
 function __legacy_opt_set(table, h, key, v) {
-  if (!table.has(Math.trunc(h))) return 2;
+  if (!table.has(__truncn(h))) return 2;
   return __net_opt_set(h, key, v);
 }
 function __legacy_udp_bind(ptr, len, port) {
-  port = Math.trunc(port);
+  port = __truncn(port);
   const na = __legacy_na(ptr, len, port, true);
   if (!na) return 6;
   const wire = __net_na_wire(na);
@@ -17292,9 +17413,9 @@ function __legacy_udp_bind(ptr, len, port) {
   return h;
 }
 function __legacy_udp_connect(sh, ptr, len, port) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return 2;
-  const na = __legacy_na(ptr, len, Math.trunc(port), false);
+  const na = __legacy_na(ptr, len, __truncn(port), false);
   if (!na) return 6;
   if (typeof id !== "number") return 6;
   const wire = __net_na_wire(na);
@@ -17303,15 +17424,15 @@ function __legacy_udp_connect(sh, ptr, len, port) {
   return resp && resp.startsWith("ok") ? 0 : 6;
 }
 function __legacy_udp_payload(buf, len) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return null;
   if (len === 0) return new Uint8Array(0);
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return null;
   try { return __bytes(buf, len); } catch (e) { return null; }
 }
 function __legacy_udp_send(sh, buf, len) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return -2;
   const data = __legacy_udp_payload(buf, len);
   if (data === null) return -6;
@@ -17321,9 +17442,9 @@ function __legacy_udp_send(sh, buf, len) {
   return parseInt(resp.split(" ")[1], 10);
 }
 function __legacy_udp_send_to(sh, buf, len, ptr, hlen, port) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return -2;
-  const na = __legacy_na(ptr, hlen, Math.trunc(port), false);
+  const na = __legacy_na(ptr, hlen, __truncn(port), false);
   if (!na) return -6;
   const data = __legacy_udp_payload(buf, len);
   if (data === null) return -6;
@@ -17336,9 +17457,9 @@ function __legacy_udp_send_to(sh, buf, len, ptr, hlen, port) {
   return parseInt(resp.split(" ")[1], 10);
 }
 function __legacy_udp_recv_from(sh, buf, cap, outAddr, peek) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return -2;
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap < 0) return -6;
   if (typeof id !== "number") return -6;
   const resp = __net_cmd((peek ? "upeekfrom " : "urecvfrom ")
@@ -17347,7 +17468,7 @@ function __legacy_udp_recv_from(sh, buf, cap, outAddr, peek) {
   const parts = resp.split(" ");
   const data = Buffer.from(parts[2] || "", "base64");
   if (!__legacy_copy(buf, data)) return -6;
-  outAddr = Math.trunc(outAddr);
+  outAddr = __truncn(outAddr);
   if (outAddr !== 0) {
     const na = __net_na_from(parseInt(parts[3], 10), parts[4],
                              parseInt(parts[5], 10));
@@ -17357,7 +17478,7 @@ function __legacy_udp_recv_from(sh, buf, cap, outAddr, peek) {
   return parseInt(parts[1], 10);
 }
 function __legacy_udp_member(sh) {
-  return __net_udps.has(Math.trunc(sh)) ? 0 : 2;
+  return __net_udps.has(__truncn(sh)) ? 0 : 2;
 }
 /* TLS client core (sa_std_tls_client_supported,
    config_new/free/set_server_name/add_ca_file/
@@ -17458,13 +17579,13 @@ function __tls_pem_validate(pem) {
   }
 }
 function __tls_supported(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u32", 1);
   return 0;
 }
 function __tls_config_new(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
   const h = __fs_next++;
@@ -17474,15 +17595,15 @@ function __tls_config_new(out) {
   return 0;
 }
 function __tls_config_free(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h !== 0) __tls_cfgs.delete(h);
   return 0;
 }
 function __tls_cfg_text(h, ptr, len, apply) {
-  const cfg = __tls_cfgs.get(Math.trunc(h));
+  const cfg = __tls_cfgs.get(__truncn(h));
   if (!cfg) return -22;
-  ptr = Math.trunc(ptr);
-  len = Math.trunc(len);
+  ptr = __truncn(ptr);
+  len = __truncn(len);
   return apply(cfg, ptr, len);
 }
 function __tls_config_set_server_name(h, ptr, len) {
@@ -17517,9 +17638,9 @@ function __tls_config_add_ca_memory(h, ptr, len) {
   });
 }
 function __tls_config_set_flag(h, v, key) {
-  const cfg = __tls_cfgs.get(Math.trunc(h));
+  const cfg = __tls_cfgs.get(__truncn(h));
   if (!cfg) return -22;
-  cfg[key] = Math.trunc(v) !== 0;
+  cfg[key] = __truncn(v) !== 0;
   return 0;
 }
 function __tls_effective(host, cfgH) {
@@ -17550,22 +17671,22 @@ function __tls_wire_args(eff) {
         ? __pty_b64(__encoder.encode(eff.caPem)) : "-");
 }
 function __tls_connect(hostPtr, hostLen, port, cfgH, out, startFd) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  hostPtr = Math.trunc(hostPtr);
-  hostLen = Math.trunc(hostLen);
+  hostPtr = __truncn(hostPtr);
+  hostLen = __truncn(hostLen);
   if (hostLen <= 0 || hostPtr === 0) return -22;
   let host;
   try { host = __latin1(__bytes(hostPtr, hostLen)); }
   catch (e) { return -5; }
-  cfgH = Math.trunc(cfgH);
+  cfgH = __truncn(cfgH);
   const eff = __tls_effective(host, cfgH);
   if (!eff) return -22;
   let resp;
   let startId = -1;
   if (startFd !== null) {
-    startFd = Math.trunc(startFd);
+    startFd = __truncn(startFd);
     if (startFd < 0) return -22;
     const id = __net_synth.get(startFd);
     if (id === undefined) return -22;
@@ -17579,7 +17700,7 @@ function __tls_connect(hostPtr, hostLen, port, cfgH, out, startFd) {
       return -5;
     }
   } else {
-    port = Math.trunc(port);
+    port = __truncn(port);
     if (port <= 0 || port > 65535) return -22;
     resp = __net_cmd("tlsconnect "
       + __pty_b64(__encoder.encode(host)) + " " + port + " "
@@ -17613,15 +17734,15 @@ function __tls_connect(hostPtr, hostLen, port, cfgH, out, startFd) {
   return 0;
 }
 function __tls_read(h, buf, cap, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const conn = __tls_conns.get(Math.trunc(h));
+  const conn = __tls_conns.get(__truncn(h));
   if (!conn) return -22;
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return -22;
   if (conn.dead) return 0;
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap < 0) return -22;
   if (cap === 0) return 0;
   const resp = __net_cmd("tlsread " + conn.id + " " + cap);
@@ -17640,15 +17761,15 @@ function __tls_read(h, buf, cap, out) {
   return 0;
 }
 function __tls_write(h, buf, len, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const conn = __tls_conns.get(Math.trunc(h));
+  const conn = __tls_conns.get(__truncn(h));
   if (!conn) return -22;
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return -22;
   if (conn.dead) return 0;
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return -22;
   let data;
   try { data = len === 0 ? new Uint8Array(0) : __bytes(buf, len); }
@@ -17664,7 +17785,7 @@ function __tls_write(h, buf, len, out) {
   return 0;
 }
 function __tls_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 0;
   const conn = __tls_conns.get(h);
   if (!conn) return -22;
@@ -17673,8 +17794,8 @@ function __tls_close(h) {
   return 0;
 }
 function __tls_add_ca_file(ptr, len) {
-  ptr = Math.trunc(ptr);
-  len = Math.trunc(len);
+  ptr = __truncn(ptr);
+  len = __truncn(len);
   if (ptr === 0 || len <= 0) return -22;
   let path;
   try { path = __latin1(__bytes(ptr, len)); }
@@ -17690,13 +17811,13 @@ function __tls_add_ca_file(ptr, len) {
   return 0;
 }
 function __tls_peer_cert_json(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  return Math.trunc(h) === 0 ? -22 : -1;
+  return __truncn(h) === 0 ? -22 : -1;
 }
 function __tls_status_json(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
   const h = __fs_next++;
@@ -17707,15 +17828,15 @@ function __tls_status_json(out) {
   return 0;
 }
 function __tls_buffer_data(h) {
-  const text = __tls_probe.get(Math.trunc(h));
+  const text = __tls_probe.get(__truncn(h));
   return text === undefined ? 0 : __intern(__encoder.encode(text));
 }
 function __tls_buffer_len(h) {
-  const text = __tls_probe.get(Math.trunc(h));
+  const text = __tls_probe.get(__truncn(h));
   return text === undefined ? 0 : text.length;
 }
 function __tls_buffer_free(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 0;
   if (!__tls_probe.has(h)) return -22;
   __tls_probe.delete(h);
@@ -18499,13 +18620,13 @@ function __shaped_ja4(info) {
 }
 function __tls_shaped_connect(hostPtr, hostLen, port, profPtr,
                               profLen, out, startFd) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  hostPtr = Math.trunc(hostPtr);
-  hostLen = Math.trunc(hostLen);
-  profPtr = Math.trunc(profPtr);
-  profLen = Math.trunc(profLen);
+  hostPtr = __truncn(hostPtr);
+  hostLen = __truncn(hostLen);
+  profPtr = __truncn(profPtr);
+  profLen = __truncn(profLen);
   if (hostPtr === 0 || hostLen <= 0 || profLen < 0
       || (profPtr === 0 && profLen > 0)) return -22;
   let host, profile;
@@ -18539,7 +18660,7 @@ function __tls_shaped_connect(hostPtr, hostLen, port, profPtr,
     Buffer.from(JSON.stringify(spec), "latin1"));
   let resp, id;
   if (startFd !== null) {
-    startFd = Math.trunc(startFd);
+    startFd = __truncn(startFd);
     if (startFd < 0) return -22;
     if (__net_streams.has(startFd)) {
       id = __net_streams.get(startFd);
@@ -18556,7 +18677,7 @@ function __tls_shaped_connect(hostPtr, hostLen, port, profPtr,
       return -5;
     }
   } else {
-    port = Math.trunc(port);
+    port = __truncn(port);
     if (port <= 0 || port > 65535) return -22;
     resp = __net_cmd("tlsshaped "
       + __pty_b64(Buffer.from(host, "latin1")) + " " + port
@@ -18585,7 +18706,7 @@ function __tls_shaped_connect(hostPtr, hostLen, port, profPtr,
   return 0;
 }
 function __tls_shaped_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 0;
   const conn = __tls_conns.get(h);
   if (!conn) return -22;
@@ -18601,10 +18722,10 @@ function __tls_shaped_probe_new(out, bytes) {
   return 0;
 }
 function __tls_shaped_negotiated_json(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const conn = __tls_conns.get(Math.trunc(h));
+  const conn = __tls_conns.get(__truncn(h));
   if (!conn) return -22;
   const cipher = conn.cipher === "TLS_AES_256_GCM_SHA384"
       || conn.cipher === "TLS_CHACHA20_POLY1305_SHA256"
@@ -18616,25 +18737,25 @@ function __tls_shaped_negotiated_json(h, out) {
     out, Buffer.from(text, "latin1"));
 }
 function __tls_shaped_peer_cert_chain_json(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const conn = __tls_conns.get(Math.trunc(h));
+  const conn = __tls_conns.get(__truncn(h));
   if (!conn) return -22;
   return __tls_shaped_probe_new(out, Buffer.from(
     __tlssrv_peer_chain(conn.peer || null), "latin1"));
 }
 function __tls_shaped_session_blob(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  if (!__tls_conns.has(Math.trunc(h))) return -22;
+  if (!__tls_conns.has(__truncn(h))) return -22;
   return -1;
 }
 function __tls_shaped_hello(h, out, cap, outLen, kind) {
-  outLen = Math.trunc(outLen);
+  outLen = __truncn(outLen);
   if (outLen === 0) return -22;
-  const conn = __tls_conns.get(Math.trunc(h));
+  const conn = __tls_conns.get(__truncn(h));
   if (!conn || !conn.hello) return -22;
   let text;
   try {
@@ -18644,8 +18765,8 @@ function __tls_shaped_hello(h, out, cap, outLen, kind) {
       : kind === 1 ? __shaped_ja3_string(conn.hello)
       : __shaped_ja4(conn.hello);
   } catch (e) { return -22; }
-  cap = Math.trunc(cap);
-  out = Math.trunc(out);
+  cap = __truncn(cap);
+  out = __truncn(out);
   if (cap < 0) return -22;
   if (cap > 0 && out === 0) return -22;
   __store(outLen, "u64", text.length);
@@ -18654,15 +18775,15 @@ function __tls_shaped_hello(h, out, cap, outLen, kind) {
   return cap > 0 && cap < text.length ? 9 : 0;
 }
 function __tls_shaped_buffer_data(h) {
-  const bytes = __tls_shaped_probe.get(Math.trunc(h));
+  const bytes = __tls_shaped_probe.get(__truncn(h));
   return bytes === undefined ? 0 : __intern(bytes);
 }
 function __tls_shaped_buffer_len(h) {
-  const bytes = __tls_shaped_probe.get(Math.trunc(h));
+  const bytes = __tls_shaped_probe.get(__truncn(h));
   return bytes === undefined ? 0 : bytes.length;
 }
 function __tls_shaped_buffer_free(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 0;
   if (!__tls_shaped_probe.has(h)) return -22;
   __tls_shaped_probe.delete(h);
@@ -18714,19 +18835,19 @@ const __tlssrv_ctxs = new Map();
 const __tlssrv_sessions = new Map();
 const __tlssrv_probe = new Map();
 function __tlssrv_supported(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u32", 1);
   return 0;
 }
 function __tlssrv_ctx_create(aPtr, aLen, bPtr, bLen, out, files) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  aPtr = Math.trunc(aPtr);
-  bPtr = Math.trunc(bPtr);
-  aLen = Math.trunc(aLen);
-  bLen = Math.trunc(bLen);
+  aPtr = __truncn(aPtr);
+  bPtr = __truncn(bPtr);
+  aLen = __truncn(aLen);
+  bLen = __truncn(bLen);
   if (aPtr === 0 || bPtr === 0 || aLen < 0 || bLen < 0) return -22;
   let a, b;
   try {
@@ -18761,18 +18882,18 @@ function __tlssrv_ctx_create(aPtr, aLen, bPtr, bLen, out, files) {
   return 0;
 }
 function __tlssrv_ctx_free(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 0;
   if (!__tlssrv_ctxs.has(h)) return -22;
   __tlssrv_ctxs.delete(h);
   return 0;
 }
 function __tlssrv_ctx_set_alpn(h, ptr, len) {
-  const ctx = __tlssrv_ctxs.get(Math.trunc(h));
+  const ctx = __tlssrv_ctxs.get(__truncn(h));
   if (!ctx) return -22;
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return -22;
-  ptr = Math.trunc(ptr);
+  ptr = __truncn(ptr);
   if (ptr === 0) return -22;
   let text;
   try { text = len === 0 ? "" : __latin1(__bytes(ptr, len)); }
@@ -18787,9 +18908,9 @@ function __tlssrv_ctx_set_alpn(h, ptr, len) {
   return 0;
 }
 function __tlssrv_ctx_require_client_cert(h, ptr, len) {
-  const ctx = __tlssrv_ctxs.get(Math.trunc(h));
+  const ctx = __tlssrv_ctxs.get(__truncn(h));
   if (!ctx) return -22;
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return -22;
   const fs = __node_fs();
   if (len === 0) {
@@ -18808,7 +18929,7 @@ function __tlssrv_ctx_require_client_cert(h, ptr, len) {
     }
     return -5;
   }
-  ptr = Math.trunc(ptr);
+  ptr = __truncn(ptr);
   if (ptr === 0 || len >= 4096) return -22;
   let path;
   try { path = __latin1(__bytes(ptr, len)); }
@@ -18823,10 +18944,10 @@ function __tlssrv_ctx_require_client_cert(h, ptr, len) {
   return 0;
 }
 function __tlssrv_ctx_set_version_bounds(h, mn, mx) {
-  const ctx = __tlssrv_ctxs.get(Math.trunc(h));
+  const ctx = __tlssrv_ctxs.get(__truncn(h));
   if (!ctx) return -22;
-  mn = Math.trunc(mn);
-  mx = Math.trunc(mx);
+  mn = __truncn(mn);
+  mx = __truncn(mx);
   const valid = function (v) { return v === 0 || v === 2 || v === 3; };
   if (!valid(mn)) return -22;
   ctx.minV = mn;
@@ -18850,12 +18971,12 @@ function __tlssrv_json_escape(s) {
   return out;
 }
 function __tlssrv_accept(ctxH, fd, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const ctx = __tlssrv_ctxs.get(Math.trunc(ctxH));
+  const ctx = __tlssrv_ctxs.get(__truncn(ctxH));
   if (!ctx) return -22;
-  fd = Math.trunc(fd);
+  fd = __truncn(fd);
   if (fd < 0) return -22;
   let id;
   if (__net_streams.has(fd)) {
@@ -18897,14 +19018,14 @@ function __tlssrv_accept(ctxH, fd, out) {
   return 0;
 }
 function __tlssrv_read(h, buf, cap, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const sess = __tlssrv_sessions.get(Math.trunc(h));
+  const sess = __tlssrv_sessions.get(__truncn(h));
   if (!sess) return -22;
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return -22;
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap < 0) return -22;
   if (cap === 0 || sess.dead) return -5;
   const resp = __net_cmd("tlsread " + sess.id + " " + cap);
@@ -18919,14 +19040,14 @@ function __tlssrv_read(h, buf, cap, out) {
   return 0;
 }
 function __tlssrv_write(h, buf, len, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const sess = __tlssrv_sessions.get(Math.trunc(h));
+  const sess = __tlssrv_sessions.get(__truncn(h));
   if (!sess) return -22;
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return -22;
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return -22;
   if (len === 0) return -5;
   let data;
@@ -18942,7 +19063,7 @@ function __tlssrv_write(h, buf, len, out) {
   return 0;
 }
 function __tlssrv_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 0;
   const sess = __tlssrv_sessions.get(h);
   if (!sess) return -22;
@@ -19197,32 +19318,32 @@ function __tlssrv_peer_chain(peer) {
   } catch (e) { return defensive; }
 }
 function __tlssrv_negotiated_json(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const sess = __tlssrv_sessions.get(Math.trunc(h));
+  const sess = __tlssrv_sessions.get(__truncn(h));
   if (!sess) return -22;
   return __tlssrv_probe_new(out, __encoder.encode(sess.negotiated));
 }
 function __tlssrv_peer_cert_chain_json(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const sess = __tlssrv_sessions.get(Math.trunc(h));
+  const sess = __tlssrv_sessions.get(__truncn(h));
   if (!sess) return -22;
   return __tlssrv_probe_new(out,
     __encoder.encode(__tlssrv_peer_chain(sess.peer)));
 }
 function __tlssrv_session_verify_result(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u32", 0);
-  if (!__tlssrv_sessions.has(Math.trunc(h))) return -22;
+  if (!__tlssrv_sessions.has(__truncn(h))) return -22;
   __store(out, "u32", 0);
   return 0;
 }
 function __tlssrv_status_json(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
   return __tlssrv_probe_new(out, __encoder.encode(
@@ -19230,15 +19351,15 @@ function __tlssrv_status_json(out) {
     + "\"supported\":true,\"protocolMachine\":true}"));
 }
 function __tlssrv_buffer_data(h) {
-  const bytes = __tlssrv_probe.get(Math.trunc(h));
+  const bytes = __tlssrv_probe.get(__truncn(h));
   return bytes === undefined ? 0 : __intern(bytes);
 }
 function __tlssrv_buffer_len(h) {
-  const bytes = __tlssrv_probe.get(Math.trunc(h));
+  const bytes = __tlssrv_probe.get(__truncn(h));
   return bytes === undefined ? 0 : bytes.length;
 }
 function __tlssrv_buffer_free(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 0;
   if (!__tlssrv_probe.has(h)) return -22;
   __tlssrv_probe.delete(h);
@@ -19285,19 +19406,19 @@ const __dtls_ctxs = new Map();
 const __dtls_sessions = new Map();
 const __dtls_probe = new Map();
 function __dtls_supported(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u32", 1);
   return 0;
 }
 function __dtls_ctx_create(certPtr, certLen, keyPtr, keyLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  certPtr = Math.trunc(certPtr);
-  keyPtr = Math.trunc(keyPtr);
-  certLen = Math.trunc(certLen);
-  keyLen = Math.trunc(keyLen);
+  certPtr = __truncn(certPtr);
+  keyPtr = __truncn(keyPtr);
+  certLen = __truncn(certLen);
+  keyLen = __truncn(keyLen);
   if (certPtr === 0 || keyPtr === 0 || certLen < 0 || keyLen < 0
       || certLen >= 4096 || keyLen >= 4096) return -22;
   let certPath, keyPath;
@@ -19329,19 +19450,19 @@ function __dtls_ctx_create(certPtr, certLen, keyPtr, keyLen, out) {
   return 0;
 }
 function __dtls_ctx_free(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 0;
   if (!__dtls_ctxs.has(h)) return -22;
   __dtls_ctxs.delete(h);
   return 0;
 }
 function __dtls_accept(ctxH, fd, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const ctx = __dtls_ctxs.get(Math.trunc(ctxH));
+  const ctx = __dtls_ctxs.get(__truncn(ctxH));
   if (!ctx) return -22;
-  fd = Math.trunc(fd);
+  fd = __truncn(fd);
   if (fd < 0) return -22;
   if (ctx.broken) return -5;
   let id;
@@ -19361,14 +19482,14 @@ function __dtls_accept(ctxH, fd, out) {
   return 0;
 }
 function __dtls_read(h, buf, cap, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const sess = __dtls_sessions.get(Math.trunc(h));
+  const sess = __dtls_sessions.get(__truncn(h));
   if (!sess) return -22;
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return -22;
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap < 0) return -22;
   if (cap === 0 || sess.dead) return -5;
   const resp = __net_cmd("dtlsread " + sess.id + " " + cap);
@@ -19383,14 +19504,14 @@ function __dtls_read(h, buf, cap, out) {
   return 0;
 }
 function __dtls_write(h, buf, len, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const sess = __dtls_sessions.get(Math.trunc(h));
+  const sess = __dtls_sessions.get(__truncn(h));
   if (!sess) return -22;
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf === 0) return -22;
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return -22;
   if (len === 0) return -5;
   let data;
@@ -19406,7 +19527,7 @@ function __dtls_write(h, buf, len, out) {
   return 0;
 }
 function __dtls_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 0;
   const sess = __dtls_sessions.get(h);
   if (!sess) return -22;
@@ -19415,7 +19536,7 @@ function __dtls_close(h) {
   return 0;
 }
 function __dtls_status_json(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
   const h = __fs_next++;
@@ -19426,15 +19547,15 @@ function __dtls_status_json(out) {
   return 0;
 }
 function __dtls_buffer_data(h) {
-  const bytes = __dtls_probe.get(Math.trunc(h));
+  const bytes = __dtls_probe.get(__truncn(h));
   return bytes === undefined ? 0 : __intern(bytes);
 }
 function __dtls_buffer_len(h) {
-  const bytes = __dtls_probe.get(Math.trunc(h));
+  const bytes = __dtls_probe.get(__truncn(h));
   return bytes === undefined ? 0 : bytes.length;
 }
 function __dtls_buffer_free(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 0;
   if (!__dtls_probe.has(h)) return -22;
   __dtls_probe.delete(h);
@@ -19467,76 +19588,76 @@ function __dtls_buffer_free(h) {
    touches sa_std_last_error. */
 const __quic_probe = new Map();
 function __quic_supported(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u32", 0);
   return 0;
 }
 function __quic_create(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
   return -1;
 }
 function __quic_destroy(h) {
-  return Math.trunc(h) === 0 ? 0 : -22;
+  return __truncn(h) === 0 ? 0 : -22;
 }
 function __quic_server_accept(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
   return -22;
 }
 function __quic_server_listen(ep, port) {
-  ep = Math.trunc(ep);
-  port = Math.trunc(port);
+  ep = __truncn(ep);
+  port = __truncn(port);
   if (ep === 0 || port === 0 || port < 0 || port > 65535)
     return -22;
   return -1;
 }
 function __quic_conn_poll(conn) {
-  return Math.trunc(conn) === 0 ? -22 : -1;
+  return __truncn(conn) === 0 ? -22 : -1;
 }
 function __quic_stream_open(conn, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "i64", -1);
-  return Math.trunc(conn) === 0 ? -22 : -1;
+  return __truncn(conn) === 0 ? -22 : -1;
 }
 function __quic_stream_write(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
   return -22;
 }
 function __quic_stream_read(conn, outRead, outFin, isQuic) {
-  outRead = Math.trunc(outRead);
+  outRead = __truncn(outRead);
   if (outRead === 0) return -22;
   __store(outRead, "u64", 0);
-  outFin = Math.trunc(outFin);
+  outFin = __truncn(outFin);
   if (outFin !== 0) __store(outFin, "u32", 0);
-  if (Math.trunc(conn) === 0) return -22;
+  if (__truncn(conn) === 0) return -22;
   return isQuic ? -11 : -22;
 }
 function __http3_session_bind(sess, conn) {
-  if (Math.trunc(sess) === 0 || Math.trunc(conn) === 0)
+  if (__truncn(sess) === 0 || __truncn(conn) === 0)
     return -22;
   return -1;
 }
 function __http3_submit(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "i64", -1);
   return -22;
 }
 function __http3_response_status(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u32", 0);
   return -22;
 }
 function __quic_json(out, text) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
   const h = __fs_next++;
@@ -19545,15 +19666,15 @@ function __quic_json(out, text) {
   return 0;
 }
 function __quic_buffer_data(h) {
-  const bytes = __quic_probe.get(Math.trunc(h));
+  const bytes = __quic_probe.get(__truncn(h));
   return bytes === undefined ? 0 : __intern(bytes);
 }
 function __quic_buffer_len(h) {
-  const bytes = __quic_probe.get(Math.trunc(h));
+  const bytes = __quic_probe.get(__truncn(h));
   return bytes === undefined ? 0 : bytes.length;
 }
 function __quic_buffer_free(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 0;
   if (!__quic_probe.has(h)) return -22;
   __quic_probe.delete(h);
@@ -19575,13 +19696,13 @@ function __quic_buffer_free(h) {
 const __http2_probe = new Map();
 const __ws_client_probe = new Map();
 function __http2_supported(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u32", 1);
   return 0;
 }
 function __h2ws_json(map, out, text) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
   const h = __fs_next++;
@@ -19590,21 +19711,21 @@ function __h2ws_json(map, out, text) {
   return 0;
 }
 function __http2_version_json(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
   return -22;
 }
 function __h2ws_buffer_data(map, h) {
-  const bytes = map.get(Math.trunc(h));
+  const bytes = map.get(__truncn(h));
   return bytes === undefined ? 0 : __intern(bytes);
 }
 function __h2ws_buffer_len(map, h) {
-  const bytes = map.get(Math.trunc(h));
+  const bytes = map.get(__truncn(h));
   return bytes === undefined ? 0 : bytes.length;
 }
 function __h2ws_buffer_free(map, h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (h === 0) return 0;
   if (!map.has(h)) return -22;
   map.delete(h);
@@ -19749,13 +19870,13 @@ function __h2_unpack_settings(buf) {
   return "{" + fields.join(",") + "}";
 }
 function __http2_get_packed(ptr, len, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  len = Math.trunc(len);
+  len = __truncn(len);
   let json;
   if (len < 0) json = new Uint8Array([0]);
-  else if (Math.trunc(ptr) === 0 || len === 0) json = new Uint8Array(0);
+  else if (__truncn(ptr) === 0 || len === 0) json = new Uint8Array(0);
   else {
     try { json = __bytes(ptr, len); } catch (e) { return -22; }
   }
@@ -19765,11 +19886,11 @@ function __http2_get_packed(ptr, len, out) {
   return 0;
 }
 function __http2_get_unpacked(ptr, len, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  len = Math.trunc(len);
-  if (Math.trunc(ptr) === 0 || len < 0 || len % 6 !== 0) return -22;
+  len = __truncn(len);
+  if (__truncn(ptr) === 0 || len < 0 || len % 6 !== 0) return -22;
   let buf;
   try { buf = len === 0 ? new Uint8Array(0) : __bytes(ptr, len); }
   catch (e) { return -22; }
@@ -19778,15 +19899,15 @@ function __http2_get_unpacked(ptr, len, out) {
   return 0;
 }
 function __http2_handshake(inPtr, inLen, sPtr, sLen, outBytes, outJson) {
-  outBytes = Math.trunc(outBytes);
+  outBytes = __truncn(outBytes);
   if (outBytes === 0) return -22;
   __store(outBytes, "u64", 0);
-  outJson = Math.trunc(outJson);
+  outJson = __truncn(outJson);
   if (outJson === 0) return -22;
   __store(outJson, "u64", 0);
-  inLen = Math.trunc(inLen);
+  inLen = __truncn(inLen);
   const preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
-  if (Math.trunc(inPtr) === 0 || inLen < 0
+  if (__truncn(inPtr) === 0 || inLen < 0
       || inLen < preface.length + 9) return -22;
   let input;
   try { input = __bytes(inPtr, inLen); } catch (e) { return -22; }
@@ -19801,10 +19922,10 @@ function __http2_handshake(inPtr, inLen, sPtr, sLen, outBytes, outJson) {
       || fs + 9 + flen > inLen) return -22;
   const clientJson = __h2_unpack_settings(
     input.subarray(fs + 9, fs + 9 + flen));
-  sLen = Math.trunc(sLen);
+  sLen = __truncn(sLen);
   let sjson;
   if (sLen < 0) sjson = new Uint8Array([0]);
-  else if (Math.trunc(sPtr) === 0 || sLen === 0) sjson = new Uint8Array(0);
+  else if (__truncn(sPtr) === 0 || sLen === 0) sjson = new Uint8Array(0);
   else {
     try { sjson = __bytes(sPtr, sLen); } catch (e) { return -22; }
   }
@@ -19998,26 +20119,26 @@ function __h2_parse_url(url) {
 }
 function __http2_client_request(withSettings, urlPtr, urlLen, mPtr, mLen,
                                 bPtr, bLen, sPtr, sLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
   function registerText(text) {
     return __http2_register(__encoder.encode(text));
   }
   function strArg(ptr, len) {
-    len = Math.trunc(len);
+    len = __truncn(len);
     if (len < 0) throw new Error("h2 arg");
     if (len === 0) return new Uint8Array(0);
-    if (Math.trunc(ptr) === 0) throw new Error("h2 arg");
+    if (__truncn(ptr) === 0) throw new Error("h2 arg");
     return __bytes(ptr, len);
   }
-  if (Math.trunc(urlPtr) === 0) return -22;
+  if (__truncn(urlPtr) === 0) return -22;
   let sockId = null;
   try {
     const url = __latin1(strArg(urlPtr, urlLen));
-    const method = Math.trunc(mPtr) === 0
+    const method = __truncn(mPtr) === 0
       ? __encoder.encode("GET") : strArg(mPtr, mLen);
-    const body = Math.trunc(bPtr) === 0
+    const body = __truncn(bPtr) === 0
       ? new Uint8Array(0) : strArg(bPtr, bLen);
     const parsed = __h2_parse_url(url);
     if (parsed === null) return registerText("{\"error\":\"url\"}");
@@ -20286,28 +20407,28 @@ function __net_synth_fd(id) {
   return fd;
 }
 function __net_opt_set(h, key, v) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   let m = __net_opts.get(h);
   if (!m) { m = new Map(); __net_opts.set(h, m); }
-  m.set(key, Math.trunc(v));
+  m.set(key, __truncn(v));
   return 0;
 }
 function __net_opt_get(h, key, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
-  const m = __net_opts.get(Math.trunc(h));
+  const m = __net_opts.get(__truncn(h));
   __store(out, "u64", m && m.has(key) ? m.get(key) : 0);
   return 0;
 }
 function __net_listener_take_error(lh, out) {
-  if (!__net_listeners.has(Math.trunc(lh))) return 2;
-  out = Math.trunc(out);
+  if (!__net_listeners.has(__truncn(lh))) return 2;
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
   return 0;
 }
 function __net_stream_take_error(sh, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
   return 0;
@@ -20363,7 +20484,7 @@ function __net_connect_timeout_na(na, timeoutNs, out) {
   const wire = __net_na_wire(na);
   if (wire === null) return 3;
   const resp = __net_cmd("connect_timeout " + wire + " "
-                         + Math.trunc(timeoutNs));
+                         + __truncn(timeoutNs));
   if (!resp || !resp.startsWith("ok ")) return 3;
   const h = __fs_next++;
   __net_streams.set(h, parseInt(resp.split(" ")[1], 10));
@@ -20371,14 +20492,14 @@ function __net_connect_timeout_na(na, timeoutNs, out) {
   return 0;
 }
 function __net_tcp_connect_timeout(hostPtr, hostLen, port, timeoutNs, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
-  port = Math.trunc(port);
+  port = __truncn(port);
   if (port > 65535) return 1;
-  if (Math.trunc(timeoutNs) === 0) return 1;
-  hostPtr = Math.trunc(hostPtr);
-  hostLen = Math.trunc(hostLen);
+  if (__truncn(timeoutNs) === 0) return 1;
+  hostPtr = __truncn(hostPtr);
+  hostLen = __truncn(hostLen);
   let hostBytes;
   if (hostLen <= 0) hostBytes = new Uint8Array(0);
   else {
@@ -20391,19 +20512,19 @@ function __net_tcp_connect_timeout(hostPtr, hostLen, port, timeoutNs, out) {
   return __net_connect_timeout_na(na, timeoutNs, out);
 }
 function __net_tcp_connect_timeout_addr(ah, timeoutNs, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
-  if (Math.trunc(timeoutNs) === 0) return 1;
-  const na = __net_addrs.get(Math.trunc(ah));
+  if (__truncn(timeoutNs) === 0) return 1;
+  const na = __net_addrs.get(__truncn(ah));
   if (!na) return 2;
   return __net_connect_timeout_na(na, timeoutNs, out);
 }
 function __net_tcp_peek(sh, buf, cap, out) {
-  const entry = __net_streams.get(Math.trunc(sh));
+  const entry = __net_streams.get(__truncn(sh));
   if (entry === undefined) return 2;
-  cap = Math.trunc(cap);
-  out = Math.trunc(out);
+  cap = __truncn(cap);
+  out = __truncn(out);
   if (cap < 0) return 6;
   if (cap === 0) {
     if (out === 0) return 6;
@@ -20415,7 +20536,7 @@ function __net_tcp_peek(sh, buf, cap, out) {
   if (!resp || !resp.startsWith("ok ")) return 6;
   const parts = resp.split(" ");
   const data = Buffer.from(parts[2] || "", "base64");
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (buf !== 0 && data.length > 0) {
     try { __mem.set(data, buf); } catch (e) { return 6; }
   }
@@ -20424,28 +20545,28 @@ function __net_tcp_peek(sh, buf, cap, out) {
   return 0;
 }
 function __net_tcp_read_vectored(sh, iovs, count, out) {
-  count = Math.trunc(count);
-  out = Math.trunc(out);
+  count = __truncn(count);
+  out = __truncn(out);
   if (count === 0) {
     if (out === 0) throw new Error("sa-js: store to non-pointer");
     __store(out, "u64", 0);
     return 1;
   }
-  const entry = __net_streams.get(Math.trunc(sh));
+  const entry = __net_streams.get(__truncn(sh));
   if (entry === undefined) return 2;
   if (count < 0) {
     if (out === 0) return 6;
     __store(out, "u64", 0);
     return 0;
   }
-  iovs = Math.trunc(iovs);
+  iovs = __truncn(iovs);
   if (iovs === 0) return 6;
   let total = 0;
   for (let i = 0; i < count; i++) {
     let buf, blen;
     try {
-      buf = Math.trunc(__load(iovs + i * 16, "ptr"));
-      blen = Math.trunc(__load(iovs + i * 16 + 8, "i64"));
+      buf = __truncn(__num(__load(iovs + i * 16, "ptr")));
+      blen = __truncn(__num(__load(iovs + i * 16 + 8, "i64")));
     } catch (e) { return 6; }
     if (blen <= 0) continue;
     const data = __net_entry_read(entry, blen);
@@ -20461,28 +20582,28 @@ function __net_tcp_read_vectored(sh, iovs, count, out) {
   return 0;
 }
 function __net_tcp_write_vectored(sh, iovs, count, out) {
-  count = Math.trunc(count);
-  out = Math.trunc(out);
+  count = __truncn(count);
+  out = __truncn(out);
   if (count === 0) {
     if (out === 0) throw new Error("sa-js: store to non-pointer");
     __store(out, "u64", 0);
     return 1;
   }
-  const entry = __net_streams.get(Math.trunc(sh));
+  const entry = __net_streams.get(__truncn(sh));
   if (entry === undefined) return 2;
   if (count < 0) {
     if (out === 0) return 6;
     __store(out, "u64", 0);
     return 0;
   }
-  iovs = Math.trunc(iovs);
+  iovs = __truncn(iovs);
   if (iovs === 0) return 6;
   let total = 0;
   for (let i = 0; i < count; i++) {
     let buf, blen;
     try {
-      buf = Math.trunc(__load(iovs + i * 16, "ptr"));
-      blen = Math.trunc(__load(iovs + i * 16 + 8, "i64"));
+      buf = __truncn(__num(__load(iovs + i * 16, "ptr")));
+      blen = __truncn(__num(__load(iovs + i * 16 + 8, "i64")));
     } catch (e) { return 6; }
     if (blen <= 0) continue;
     if (buf === 0) return 6;
@@ -20497,10 +20618,10 @@ function __net_tcp_write_vectored(sh, iovs, count, out) {
   return 0;
 }
 function __net_tcp_try_clone(table, h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
-  const entry = table.get(Math.trunc(h));
+  const entry = table.get(__truncn(h));
   if (entry === undefined) return 2;
   let entry2;
   if (typeof entry === "number") {
@@ -20542,10 +20663,10 @@ function __net_raw_entry(fdnum) {
   return { raw: fdnum, posRef: posRef, isFile: isFile, append: append };
 }
 function __net_tcp_from_raw_fd(table, fdnum, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
-  fdnum = Math.trunc(fdnum);
+  fdnum = __truncn(fdnum);
   if (fdnum < 0) return 2;
   const entry = __net_synth.has(fdnum)
     ? __net_synth.get(fdnum) : __net_raw_entry(fdnum);
@@ -20569,9 +20690,9 @@ function __set_nonblock_fd(fd, enabled) {
   } catch (e) { return false; }
 }
 function __net_set_nonblocking(table, h, enabled) {
-  const entry = table.get(Math.trunc(h));
+  const entry = table.get(__truncn(h));
   if (entry === undefined) return 2;
-  const en = Math.trunc(enabled) !== 0;
+  const en = __truncn(enabled) !== 0;
   if (typeof entry === "number") {
     const resp = __net_cmd("nonblock " + entry + " " + (en ? 1 : 0));
     return resp && resp.startsWith("ok") ? 0 : 6;
@@ -20579,15 +20700,15 @@ function __net_set_nonblocking(table, h, enabled) {
   return __set_nonblock_fd(entry.raw, en) ? 0 : 6;
 }
 function __net_tcp_send_file(sh, fh, offset, count, outSent, outOffset) {
-  outSent = Math.trunc(outSent);
+  outSent = __truncn(outSent);
   if (outSent === 0) return 1;
   __store(outSent, "u64", 0);
-  offset = Math.trunc(offset);
-  count = Math.trunc(count);
-  outOffset = Math.trunc(outOffset);
+  offset = __truncn(offset);
+  count = __truncn(count);
+  outOffset = __truncn(outOffset);
   if (outOffset !== 0) __store(outOffset, "u64", offset);
-  const entry = __net_streams.get(Math.trunc(sh));
-  const e = __fs_files.get(Math.trunc(fh));
+  const entry = __net_streams.get(__truncn(sh));
+  const e = __fs_files.get(__truncn(fh));
   if (entry === undefined || !e) return 2;
   let sent = 0;
   const finish = function (code) {
@@ -20678,24 +20799,24 @@ function __net_tcp_send_file(sh, fh, offset, count, outSent, outOffset) {
    Without python3 supervisor-socket operations are 6
    where the interpreter would succeed. */
 function __net_opt_get_u32(h, key, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
-  const m = __net_opts.get(Math.trunc(h));
+  const m = __net_opts.get(__truncn(h));
   __store(out, "u32", m && m.has(key) ? m.get(key) : 0);
   return 0;
 }
 function __net_udp_take_error(sh, out) {
-  if (!__net_udps.has(Math.trunc(sh))) return 2;
-  out = Math.trunc(out);
+  if (!__net_udps.has(__truncn(sh))) return 2;
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
   return 0;
 }
 function __net_udp_peek(sh, buf, cap, out, from, addrOut) {
-  const entry = __net_udps.get(Math.trunc(sh));
+  const entry = __net_udps.get(__truncn(sh));
   if (entry === undefined) return 2;
-  cap = Math.trunc(cap);
-  out = Math.trunc(out);
+  cap = __truncn(cap);
+  out = __truncn(out);
   if (typeof entry !== "number") return 6;
   if (cap < 0) return 6;
   /* cap 0 still waits for a datagram (Linux recv with
@@ -20712,7 +20833,7 @@ function __net_udp_peek(sh, buf, cap, out, from, addrOut) {
     const na = __net_na_from(parseInt(parts[3], 10), parts[4],
                              parseInt(parts[5], 10));
     const ah = __net_alloc_addr(na);
-    addrOut = Math.trunc(addrOut);
+    addrOut = __truncn(addrOut);
     if (addrOut === 0) return 6;
     __store(addrOut, "u64", ah);
   }
@@ -20720,26 +20841,26 @@ function __net_udp_peek(sh, buf, cap, out, from, addrOut) {
 }
 function __net_iovec(iovs, i) {
   try {
-    return [Math.trunc(__load(iovs + i * 16, "ptr")),
-            Math.trunc(__load(iovs + i * 16 + 8, "i64"))];
+    return [__truncn(__num(__load(iovs + i * 16, "ptr"))),
+            __truncn(__num(__load(iovs + i * 16 + 8, "i64")))];
   } catch (e) { return null; }
 }
 function __net_udp_send_vectored(sh, iovs, count, out) {
-  count = Math.trunc(count);
-  out = Math.trunc(out);
+  count = __truncn(count);
+  out = __truncn(out);
   if (count === 0) {
     if (out === 0) throw new Error("sa-js: store to non-pointer");
     __store(out, "u64", 0);
     return 1;
   }
-  const entry = __net_udps.get(Math.trunc(sh));
+  const entry = __net_udps.get(__truncn(sh));
   if (entry === undefined) return 2;
   if (count < 0) {
     if (out === 0) return 6;
     __store(out, "u64", 0);
     return 0;
   }
-  iovs = Math.trunc(iovs);
+  iovs = __truncn(iovs);
   if (iovs === 0) return 6;
   let total = 0;
   for (let i = 0; i < count; i++) {
@@ -20759,16 +20880,16 @@ function __net_udp_send_vectored(sh, iovs, count, out) {
 }
 function __net_udp_send_to_vectored(sh, iovs, count, hostPtr,
                                     hostLen, port, out) {
-  count = Math.trunc(count);
-  out = Math.trunc(out);
+  count = __truncn(count);
+  out = __truncn(out);
   if (count === 0) {
     if (out === 0) throw new Error("sa-js: store to non-pointer");
     __store(out, "u64", 0);
     return 1;
   }
-  const entry = __net_udps.get(Math.trunc(sh));
+  const entry = __net_udps.get(__truncn(sh));
   if (entry === undefined) return 2;
-  const na = __net_udp_resolve(hostPtr, hostLen, Math.trunc(port));
+  const na = __net_udp_resolve(hostPtr, hostLen, __truncn(port));
   if (!na) return 6;
   if (count < 0) {
     if (out === 0) return 6;
@@ -20778,7 +20899,7 @@ function __net_udp_send_to_vectored(sh, iovs, count, hostPtr,
   if (typeof entry !== "number") return 6;
   const wire = __net_na_wire(na);
   if (wire === null) return 6;
-  iovs = Math.trunc(iovs);
+  iovs = __truncn(iovs);
   if (iovs === 0) return 6;
   let total = 0;
   for (let i = 0; i < count; i++) {
@@ -20800,14 +20921,14 @@ function __net_udp_send_to_vectored(sh, iovs, count, hostPtr,
   return 0;
 }
 function __net_udp_recv_from_vectored(sh, iovs, count, out, addrOut) {
-  count = Math.trunc(count);
-  out = Math.trunc(out);
+  count = __truncn(count);
+  out = __truncn(out);
   if (count === 0) {
     if (out === 0) throw new Error("sa-js: store to non-pointer");
     __store(out, "u64", 0);
     return 1;
   }
-  const entry = __net_udps.get(Math.trunc(sh));
+  const entry = __net_udps.get(__truncn(sh));
   if (entry === undefined) return 2;
   if (count < 0) {
     if (out === 0) return 6;
@@ -20815,7 +20936,7 @@ function __net_udp_recv_from_vectored(sh, iovs, count, out, addrOut) {
     return 0;
   }
   if (typeof entry !== "number") return 6;
-  iovs = Math.trunc(iovs);
+  iovs = __truncn(iovs);
   if (iovs === 0) return 6;
   let total = 0;
   let peer = null;
@@ -20837,30 +20958,30 @@ function __net_udp_recv_from_vectored(sh, iovs, count, out, addrOut) {
   const na = __net_na_from(parseInt(peer[3], 10), peer[4],
                            parseInt(peer[5], 10));
   const ah = __net_alloc_addr(na);
-  addrOut = Math.trunc(addrOut);
+  addrOut = __truncn(addrOut);
   if (addrOut === 0) return 6;
   __store(addrOut, "u64", ah);
   return 0;
 }
 function __net_udp_recv_msg(sh, buf, cap, outLen, outPeer, outLocal,
                             arg6, arg7, arg8) {
-  outLen = Math.trunc(outLen);
+  outLen = __truncn(outLen);
   if (outLen === 0) return 1;
   __store(outLen, "u64", 0);
-  arg6 = Math.trunc(arg6);
-  arg7 = Math.trunc(arg7);
-  arg8 = Math.trunc(arg8);
+  arg6 = __truncn(arg6);
+  arg7 = __truncn(arg7);
+  arg8 = __truncn(arg8);
   if (arg6 !== 0) __store(arg6, "u32", 0);
   if (arg7 !== 0) __store(arg7, "u64", 0);
   if (arg8 !== 0) __store(arg8, "u32", 0);
-  const entry = __net_udps.get(Math.trunc(sh));
+  const entry = __net_udps.get(__truncn(sh));
   if (entry === undefined) return 2;
   if (typeof entry !== "number") return 6;
   const resp = __net_cmd("upeekfrom " + entry + " 70000");
   if (!resp || !resp.startsWith("ok ")) return 6;
   const parts = resp.split(" ");
   const pn = parseInt(parts[1], 10);
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap < 0) return 6;
   const flags = pn > cap ? 8 : 0;
   let n = 0;
@@ -20872,13 +20993,13 @@ function __net_udp_recv_msg(sh, buf, cap, outLen, outPeer, outLocal,
     n = parseInt(parts2[1], 10);
   }
   __store(outLen, "u64", n);
-  outPeer = Math.trunc(outPeer);
+  outPeer = __truncn(outPeer);
   if (outPeer !== 0) {
     const na = __net_na_from(parseInt(parts[3], 10), parts[4],
                              parseInt(parts[5], 10));
     __store(outPeer, "u64", __net_alloc_addr(na));
   }
-  outLocal = Math.trunc(outLocal);
+  outLocal = __truncn(outLocal);
   if (outLocal !== 0) {
     const resp3 = __net_cmd("addr " + entry + " 0");
     if (!resp3 || !resp3.startsWith("ok ")) return 6;
@@ -20892,22 +21013,22 @@ function __net_udp_recv_msg(sh, buf, cap, outLen, outPeer, outLocal,
 }
 function __net_udp_recv_multi(sh, buf, bufCap, slot, maxMsgs,
                               outCount, lens, addrs) {
-  outCount = Math.trunc(outCount);
+  outCount = __truncn(outCount);
   if (outCount === 0) return 1;
   __store(outCount, "u64", 0);
-  lens = Math.trunc(lens);
+  lens = __truncn(lens);
   if (lens === 0) return 1;
-  maxMsgs = Math.trunc(maxMsgs);
-  slot = Math.trunc(slot);
-  bufCap = Math.trunc(bufCap);
+  maxMsgs = __truncn(maxMsgs);
+  slot = __truncn(slot);
+  bufCap = __truncn(bufCap);
   if (maxMsgs <= 0 || maxMsgs > 64) return 1;
   if (slot <= 0) return 1;
   if (bufCap < slot * maxMsgs) return 1;
-  const entry = __net_udps.get(Math.trunc(sh));
+  const entry = __net_udps.get(__truncn(sh));
   if (entry === undefined) return 2;
   if (typeof entry !== "number") return 6;
-  buf = Math.trunc(buf);
-  addrs = Math.trunc(addrs);
+  buf = __truncn(buf);
+  addrs = __truncn(addrs);
   let count = 0;
   while (count < maxMsgs) {
     const resp = __net_cmd((count === 0 ? "urecvfrom " : "urecvfromnb ")
@@ -20936,7 +21057,7 @@ function __net_udp_recv_multi(sh, buf, bufCap, slot, maxMsgs,
   return 0;
 }
 function __net_udp_set_mif4(sh, ptr) {
-  ptr = Math.trunc(ptr);
+  ptr = __truncn(ptr);
   if (ptr === 0) return 6;
   let bytes;
   try { bytes = __bytes(ptr, 4); } catch (e) { return 6; }
@@ -20945,9 +21066,9 @@ function __net_udp_set_mif4(sh, ptr) {
   return __net_opt_set(sh, "mif4", packed);
 }
 function __net_udp_mif4(sh, ptr) {
-  const m = __net_opts.get(Math.trunc(sh));
+  const m = __net_opts.get(__truncn(sh));
   const v = m && m.has("mif4") ? m.get("mif4") : 0;
-  ptr = Math.trunc(ptr);
+  ptr = __truncn(ptr);
   if (ptr !== 0) {
     try {
       __mem.set([v & 255, (v >> 8) & 255, (v >> 16) & 255,
@@ -21010,8 +21131,8 @@ function __net_udp_mif4(sh, ptr) {
    python3 the creating calls report 6 where the
    interpreter would succeed. */
 function __net_unix_sa_path(ptr, len) {
-  ptr = Math.trunc(ptr);
-  len = Math.trunc(len);
+  ptr = __truncn(ptr);
+  len = __truncn(len);
   if (ptr === 0 && len > 0) return null;
   try { return __bytes(ptr, len); } catch (e) { return null; }
 }
@@ -21019,7 +21140,7 @@ function __net_unix_sa_bad(sa) {
   return sa.indexOf(0) > 0;
 }
 function __net_unix_addr_sa(ah) {
-  const e = __net_unix_addrs.get(Math.trunc(ah));
+  const e = __net_unix_addrs.get(__truncn(ah));
   if (!e) return null;
   if (e.kind === 2) {
     const b = new Uint8Array(e.bytes.length + 1);
@@ -21035,7 +21156,7 @@ function __net_unix_alloc_sa(bytes) {
   return h;
 }
 function __net_unix_zero_out(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
   return out;
@@ -21076,7 +21197,7 @@ function __net_unix_connect_addr(ah, out) {
 function __net_unix_accept(lh, out, addrOut) {
   out = __net_unix_zero_out(out);
   if (addrOut >= 0) addrOut = __net_unix_zero_out(addrOut);
-  const id = __net_listeners.get(Math.trunc(lh));
+  const id = __net_listeners.get(__truncn(lh));
   if (id === undefined) return 2;
   if (typeof id !== "number") {
     const fs = __node_fs();
@@ -21114,7 +21235,7 @@ function __net_unix_pair(table, type, out1, out2) {
 }
 function __net_unix_addr(table, h, out, which) {
   out = __net_unix_zero_out(out);
-  const id = table.get(Math.trunc(h));
+  const id = table.get(__truncn(h));
   if (id === undefined) return 2;
   if (typeof id !== "number") return 6;
   const resp = __net_cmd("xaddr " + id + " " + which);
@@ -21124,16 +21245,16 @@ function __net_unix_addr(table, h, out, which) {
   return 0;
 }
 function __net_unix_peer_cred(h, pidOut, uidOut, gidOut) {
-  pidOut = Math.trunc(pidOut);
+  pidOut = __truncn(pidOut);
   if (pidOut === 0) throw new Error("sa-js: store to non-pointer");
   __store(pidOut, "u64",
           typeof process !== "undefined" ? process.pid : 0);
-  uidOut = Math.trunc(uidOut);
+  uidOut = __truncn(uidOut);
   if (uidOut === 0) throw new Error("sa-js: store to non-pointer");
   __store(uidOut, "u64",
           typeof process !== "undefined" && process.getuid
             ? process.getuid() : 0);
-  gidOut = Math.trunc(gidOut);
+  gidOut = __truncn(gidOut);
   if (gidOut === 0) throw new Error("sa-js: store to non-pointer");
   __store(gidOut, "u64",
           typeof process !== "undefined" && process.getgid
@@ -21176,35 +21297,35 @@ function __net_unix_dgram_connect_sa(id, sa) {
   return 0;
 }
 function __net_unix_dgram_connect(sh, ptr, len) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return 2;
   const sa = __net_unix_sa_path(ptr, len);
   if (sa === null) return 6;
   return __net_unix_dgram_connect_sa(id, sa);
 }
 function __net_unix_dgram_connect_addr(sh, ah) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   const sa = __net_unix_addr_sa(ah);
   if (id === undefined || sa === null) return 2;
   return __net_unix_dgram_connect_sa(id, sa);
 }
 function __net_unix_dgram_shutdown(sh, how) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return 2;
   if (typeof id !== "number") return 6;
-  how = Math.trunc(how);
+  how = __truncn(how);
   const sd = how === 0 ? 0 : how === 1 ? 1 : 2;
   const resp = __net_cmd("xshutdown " + id + " " + sd);
   return resp && resp.startsWith("ok") ? 0 : 6;
 }
 function __net_unix_dgram_send_sa(id, buf, len, sa, out) {
   if (__net_unix_sa_bad(sa)) return 6;
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len < 0) return 6;
   let data;
   if (len === 0) data = new Uint8Array(0);
   else {
-    buf = Math.trunc(buf);
+    buf = __truncn(buf);
     if (buf === 0) return 6;
     try { data = __bytes(buf, len); } catch (e) { return 6; }
   }
@@ -21212,28 +21333,28 @@ function __net_unix_dgram_send_sa(id, buf, len, sa, out) {
   const resp = __net_cmd("xsendto " + id + " " + __pty_b64(sa)
                          + " " + __pty_b64(data));
   if (!resp || !resp.startsWith("ok ")) return 6;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 6;
   __store(out, "u64", parseInt(resp.split(" ")[1], 10));
   return 0;
 }
 function __net_unix_dgram_send_to(sh, buf, len, ptr, plen, out) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return 2;
   const sa = __net_unix_sa_path(ptr, plen);
   if (sa === null) return 6;
   return __net_unix_dgram_send_sa(id, buf, len, sa, out);
 }
 function __net_unix_dgram_send_to_addr(sh, buf, len, ah, out) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   const sa = __net_unix_addr_sa(ah);
   if (id === undefined || sa === null) return 2;
   return __net_unix_dgram_send_sa(id, buf, len, sa, out);
 }
 function __net_unix_dgram_recv_from(sh, buf, cap, out, addrOut, peek) {
-  const id = __net_udps.get(Math.trunc(sh));
+  const id = __net_udps.get(__truncn(sh));
   if (id === undefined) return 2;
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap < 0) return 6;
   if (typeof id !== "number") return 6;
   const resp = __net_cmd("xrecvfrom " + id + " " + cap
@@ -21241,16 +21362,16 @@ function __net_unix_dgram_recv_from(sh, buf, cap, out, addrOut, peek) {
   if (!resp || !resp.startsWith("ok ")) return 6;
   const parts = resp.split(" ");
   const data = Buffer.from(parts[2] || "", "base64");
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (data.length > 0 && buf !== 0) {
     try { __mem.set(data, buf); } catch (e) { return 6; }
   }
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 6;
   __store(out, "u64", parseInt(parts[1], 10));
   const peer = Buffer.from(parts[3] || "", "base64");
   const ah = __net_unix_alloc_sa(peer);
-  addrOut = Math.trunc(addrOut);
+  addrOut = __truncn(addrOut);
   if (addrOut === 0) return 6;
   __store(addrOut, "u64", ah);
   return 0;
@@ -21262,7 +21383,7 @@ function __argv() {
 function __sys_argv(idx) {
   const a = __argv();
   if (idx < 0 || idx >= a.length) return 0;
-  return __intern(__encoder.encode(a[Math.trunc(idx)]));
+  return __intern(__encoder.encode(a[__truncn(idx)]));
 }
 /* Http client/request construction core (sa_http_client_new,
    _with_profile/_with_proxy/_with_profile_proxy, req_new,
@@ -21278,9 +21399,9 @@ const __http_clients = new Map();
 const __http_reqs = new Map();
 const __http_ca_files = [];
 function __http_bytes(ptr, len) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (len <= 0) return new Uint8Array(0);
-  ptr = Math.trunc(ptr);
+  ptr = __truncn(ptr);
   if (ptr === 0) throw new Error("sa-js: expected pointer");
   return __bytes(ptr, len);
 }
@@ -21292,7 +21413,7 @@ function __http_latin1(bytes) {
   return out;
 }
 function __http_store_out(out, h) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", h);
 }
@@ -21331,24 +21452,24 @@ function __http_proxy_ok(bytes) {
   return host !== "";
 }
 function __http_client_new(out) {
-  if (Math.trunc(out) === 0) return 2;
+  if (__truncn(out) === 0) return 2;
   return __http_make_client(null, out);
 }
 function __http_client_new_profile(ptr, len, out) {
-  if (Math.trunc(ptr) === 0 || Math.trunc(out) === 0) return 2;
+  if (__truncn(ptr) === 0 || __truncn(out) === 0) return 2;
   const profile = __http_bytes(ptr, len);
   if (profile.length === 0 || !__http_profile_ok(profile)) return 2;
   return __http_make_client(null, out);
 }
 function __http_client_new_proxy(ptr, len, out) {
-  if (Math.trunc(ptr) === 0 || Math.trunc(out) === 0) return 2;
+  if (__truncn(ptr) === 0 || __truncn(out) === 0) return 2;
   const purl = __http_bytes(ptr, len);
   if (purl.length === 0 || !__http_proxy_ok(purl)) return 2;
   return __http_make_client(purl, out);
 }
 function __http_client_new_profile_proxy(pptr, plen, xptr, xlen, out) {
-  if (Math.trunc(pptr) === 0 || Math.trunc(xptr) === 0
-      || Math.trunc(out) === 0) return 2;
+  if (__truncn(pptr) === 0 || __truncn(xptr) === 0
+      || __truncn(out) === 0) return 2;
   const profile = __http_bytes(pptr, plen);
   const purl = __http_bytes(xptr, xlen);
   if (profile.length === 0 || purl.length === 0
@@ -21366,19 +21487,19 @@ function __http_make_req(client, method, url, out) {
   return 0;
 }
 function __http_req_new(client, method, urlPtr, urlLen, out) {
-  client = Math.trunc(client);
-  method = Math.trunc(method);
+  client = __truncn(client);
+  method = __truncn(method);
   if (!__http_clients.has(client) || method < 1 || method > 9) return 2;
   const url = __http_bytes(urlPtr, urlLen);
   return __http_make_req(client, method, url, out);
 }
 function __http_req_new_joined(client, method, tPtr, tLen, pPtr, pLen,
                                preserve, out) {
-  client = Math.trunc(client);
-  method = Math.trunc(method);
+  client = __truncn(client);
+  method = __truncn(method);
   if (!__http_clients.has(client) || method < 1 || method > 9
-      || Math.trunc(tPtr) === 0 || Math.trunc(pPtr) === 0
-      || Math.trunc(out) === 0) return 2;
+      || __truncn(tPtr) === 0 || __truncn(pPtr) === 0
+      || __truncn(out) === 0) return 2;
   const target = __http_latin1(__http_bytes(tPtr, tLen));
   const path = __http_latin1(__http_bytes(pPtr, pLen));
   const tlen = target.length;
@@ -21398,7 +21519,7 @@ function __http_req_new_joined(client, method, tPtr, tLen, pPtr, pLen,
   }
   const origin = target.substring(0, originLen);
   let url;
-  if (Math.trunc(preserve) === 0) {
+  if (__truncn(preserve) === 0) {
     url = path.length > 0 && path[0] === "/"
       ? origin + path : origin + "/" + path;
   } else {
@@ -21422,9 +21543,9 @@ function __http_req_new_joined(client, method, tPtr, tLen, pPtr, pLen,
   return __http_make_req(client, method, urlBytes, out);
 }
 function __http_req_add_openai_auth(h, keyPtr, keyLen) {
-  const req = __http_reqs.get(Math.trunc(h));
+  const req = __http_reqs.get(__truncn(h));
   if (!req) return 2;
-  if (Math.trunc(keyPtr) === 0) return 2;
+  if (__truncn(keyPtr) === 0) return 2;
   const key = __http_bytes(keyPtr, keyLen);
   if (key.length > 0) {
     const auth = new Uint8Array(7 + key.length);
@@ -21436,7 +21557,7 @@ function __http_req_add_openai_auth(h, keyPtr, keyLen) {
   return 0;
 }
 function __http_req_add_header(h, kPtr, kLen, vPtr, vLen) {
-  const req = __http_reqs.get(Math.trunc(h));
+  const req = __http_reqs.get(__truncn(h));
   if (!req) return 2;
   const key = __http_bytes(kPtr, kLen);
   const value = __http_bytes(vPtr, vLen);
@@ -21444,23 +21565,23 @@ function __http_req_add_header(h, kPtr, kLen, vPtr, vLen) {
   return 0;
 }
 function __http_req_set_body(h, bPtr, bLen) {
-  const req = __http_reqs.get(Math.trunc(h));
+  const req = __http_reqs.get(__truncn(h));
   if (!req) return 2;
   req.body = __http_bytes(bPtr, bLen);
   return 0;
 }
 function __http_client_free(h) {
-  return __http_clients.delete(Math.trunc(h)) ? 0 : 2;
+  return __http_clients.delete(__truncn(h)) ? 0 : 2;
 }
 function __http_req_free(h) {
-  return __http_reqs.delete(Math.trunc(h)) ? 0 : 2;
+  return __http_reqs.delete(__truncn(h)) ? 0 : 2;
 }
 function __http_client_new_v2(caPtr, caLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u64", 0);
-  caLen = Math.trunc(caLen);
-  if (caLen > 0 && Math.trunc(caPtr) === 0) return 5;
+  caLen = __truncn(caLen);
+  if (caLen > 0 && __truncn(caPtr) === 0) return 5;
   if (caLen > 0) {
     const caPath = __decoder.decode(__http_bytes(caPtr, caLen));
     let exists = false;
@@ -21474,24 +21595,24 @@ function __http_client_new_v2(caPtr, caLen, out) {
   return __http_make_client(null, out);
 }
 function __http_req_new_v2(client, method, urlPtr, urlLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u64", 0);
-  client = Math.trunc(client);
-  method = Math.trunc(method);
-  urlLen = Math.trunc(urlLen);
+  client = __truncn(client);
+  method = __truncn(method);
+  urlLen = __truncn(urlLen);
   if (!__http_clients.has(client) || method < 1 || method > 9
-      || urlLen <= 0 || Math.trunc(urlPtr) === 0) return 5;
+      || urlLen <= 0 || __truncn(urlPtr) === 0) return 5;
   const url = __http_bytes(urlPtr, urlLen);
   return __http_make_req(client, method, url, out);
 }
 function __http_req_add_header_v2(h, kPtr, kLen, vPtr, vLen) {
-  const req = __http_reqs.get(Math.trunc(h));
+  const req = __http_reqs.get(__truncn(h));
   if (!req) return 5;
-  kLen = Math.trunc(kLen);
-  vLen = Math.trunc(vLen);
-  if ((kLen > 0 && Math.trunc(kPtr) === 0)
-      || (vLen > 0 && Math.trunc(vPtr) === 0)) return 5;
+  kLen = __truncn(kLen);
+  vLen = __truncn(vLen);
+  if ((kLen > 0 && __truncn(kPtr) === 0)
+      || (vLen > 0 && __truncn(vPtr) === 0)) return 5;
   const key = kLen === 0 ? new Uint8Array(0) : __http_bytes(kPtr, kLen);
   const value = vLen === 0 ? new Uint8Array(0) : __http_bytes(vPtr, vLen);
   let nameOk = key.length > 0;
@@ -21503,24 +21624,24 @@ function __http_req_add_header_v2(h, kPtr, kLen, vPtr, vLen) {
   return 0;
 }
 function __http_req_set_body_v2(h, bPtr, bLen) {
-  const req = __http_reqs.get(Math.trunc(h));
+  const req = __http_reqs.get(__truncn(h));
   if (!req) return 5;
-  bLen = Math.trunc(bLen);
-  if (bLen > 0 && Math.trunc(bPtr) === 0) return 5;
+  bLen = __truncn(bLen);
+  if (bLen > 0 && __truncn(bPtr) === 0) return 5;
   req.body = bLen === 0 ? new Uint8Array(0) : __http_bytes(bPtr, bLen);
   return 0;
 }
 function __http_req_set_timeout_v2(h, ms) {
-  const req = __http_reqs.get(Math.trunc(h));
+  const req = __http_reqs.get(__truncn(h));
   if (!req) return 5;
-  req.timeout = Math.trunc(ms);
+  req.timeout = __truncn(ms);
   return 0;
 }
 function __http_req_set_max_v2(h, maxBytes) {
-  const req = __http_reqs.get(Math.trunc(h));
+  const req = __http_reqs.get(__truncn(h));
   if (!req) return 5;
-  if (Math.trunc(maxBytes) <= 0) return 5;
-  req.max = Math.trunc(maxBytes);
+  if (__truncn(maxBytes) <= 0) return 5;
+  req.max = __truncn(maxBytes);
   return 0;
 }
 
@@ -21854,7 +21975,7 @@ function __http_do(req) {
   }
 }
 function __http_req_send(h, out) {
-  const req = __http_reqs.get(Math.trunc(h));
+  const req = __http_reqs.get(__truncn(h));
   if (!req) return 2;
   try {
     const resp = __http_do(req);
@@ -21867,10 +21988,10 @@ function __http_req_send(h, out) {
   }
 }
 function __http_req_send_v2(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u64", 0);
-  const req = __http_reqs.get(Math.trunc(h));
+  const req = __http_reqs.get(__truncn(h));
   if (!req) return 5;
   try {
     const resp = __http_do_once(req);
@@ -21884,28 +22005,28 @@ function __http_req_send_v2(h, out) {
   }
 }
 function __http_resp_status(h) {
-  const r = __http_resps.get(Math.trunc(h));
+  const r = __http_resps.get(__truncn(h));
   return r ? r.status : 0;
 }
 function __http_resp_body_ptr(h) {
-  const r = __http_resps.get(Math.trunc(h));
+  const r = __http_resps.get(__truncn(h));
   return r ? __intern(r.body) : 0;
 }
 function __http_resp_body_len(h) {
-  const r = __http_resps.get(Math.trunc(h));
+  const r = __http_resps.get(__truncn(h));
   return r ? r.body.length : 0;
 }
 function __http_resp_body_slice(h, outPtr, outLen) {
-  if (Math.trunc(outPtr) === 0 || Math.trunc(outLen) === 0) return 2;
-  const r = __http_resps.get(Math.trunc(h));
+  if (__truncn(outPtr) === 0 || __truncn(outLen) === 0) return 2;
+  const r = __http_resps.get(__truncn(h));
   if (!r) return 2;
-  __store(Math.trunc(outPtr), "ptr", __intern(r.body));
-  __store(Math.trunc(outLen), "u64", r.body.length);
+  __store(__truncn(outPtr), "ptr", __intern(r.body));
+  __store(__truncn(outLen), "u64", r.body.length);
   return 0;
 }
 function __http_resp_get_header(h, kPtr, kLen, outPtr, outLen) {
   const key = __http_latin1(__http_bytes(kPtr, kLen));
-  const r = __http_resps.get(Math.trunc(h));
+  const r = __http_resps.get(__truncn(h));
   if (!r) return 2;
   const v = __http_lookup(r.headers, key);
   if (v === null) return 2;
@@ -21914,30 +22035,30 @@ function __http_resp_get_header(h, kPtr, kLen, outPtr, outLen) {
   return 0;
 }
 function __http_resp_header_count(h) {
-  const r = __http_resps.get(Math.trunc(h));
+  const r = __http_resps.get(__truncn(h));
   return r ? r.headers.length : 0;
 }
 function __http_resp_header_at(h, index, namePtr, nameLen, valPtr, valLen) {
-  if (Math.trunc(namePtr) === 0 || Math.trunc(nameLen) === 0
-      || Math.trunc(valPtr) === 0 || Math.trunc(valLen) === 0)
+  if (__truncn(namePtr) === 0 || __truncn(nameLen) === 0
+      || __truncn(valPtr) === 0 || __truncn(valLen) === 0)
     return 2;
-  const r = __http_resps.get(Math.trunc(h));
-  index = Math.trunc(index);
+  const r = __http_resps.get(__truncn(h));
+  index = __truncn(index);
   if (!r || index < 0 || index >= r.headers.length) return 2;
   const pair = r.headers[index];
-  __store(Math.trunc(namePtr), "ptr",
+  __store(__truncn(namePtr), "ptr",
           __intern(__http_latin1_bytes(pair[0])));
-  __store(Math.trunc(nameLen), "u64", pair[0].length);
-  __store(Math.trunc(valPtr), "ptr",
+  __store(__truncn(nameLen), "u64", pair[0].length);
+  __store(__truncn(valPtr), "ptr",
           __intern(__http_latin1_bytes(pair[1])));
-  __store(Math.trunc(valLen), "u64", pair[1].length);
+  __store(__truncn(valLen), "u64", pair[1].length);
   return 0;
 }
 function __http_resp_free(h) {
-  return __http_resps.delete(Math.trunc(h)) ? 0 : 2;
+  return __http_resps.delete(__truncn(h)) ? 0 : 2;
 }
 function __http_resp_body_reader(h, out) {
-  const r = __http_resps.get(Math.trunc(h));
+  const r = __http_resps.get(__truncn(h));
   if (!r) return 2;
   const rh = __next_handle++;
   __http_readers.set(rh, { resp: r, pos: 0 });
@@ -21945,14 +22066,14 @@ function __http_resp_body_reader(h, out) {
   return 0;
 }
 function __http_resp_read_chunk(h, buf, cap, outLen) {
-  const reader = __http_readers.get(Math.trunc(h));
+  const reader = __http_readers.get(__truncn(h));
   if (!reader) return 2;
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   const body = reader.resp.body;
   const avail = Math.max(0, body.length - reader.pos);
   const n = Math.min(cap, avail);
   if (n > 0) {
-    buf = Math.trunc(buf);
+    buf = __truncn(buf);
     if (buf !== 0) __mem.set(body.subarray(reader.pos, reader.pos + n), buf);
     reader.pos += n;
   }
@@ -21960,15 +22081,15 @@ function __http_resp_read_chunk(h, buf, cap, outLen) {
   return 0;
 }
 function __http_body_reader_free(h) {
-  return __http_readers.delete(Math.trunc(h)) ? 0 : 2;
+  return __http_readers.delete(__truncn(h)) ? 0 : 2;
 }
 function __http_fetch_bytes(urlPtr, urlLen, buf, cap, outLen) {
-  outLen = Math.trunc(outLen);
+  outLen = __truncn(outLen);
   if (outLen === 0) return 1;
   __store(outLen, "u64", 0);
-  urlLen = Math.trunc(urlLen);
-  cap = Math.trunc(cap);
-  if (Math.trunc(urlPtr) === 0 || urlLen <= 0 || urlLen > 8192)
+  urlLen = __truncn(urlLen);
+  cap = __truncn(cap);
+  if (__truncn(urlPtr) === 0 || urlLen <= 0 || urlLen > 8192)
     return 1;
   const urlBytes = __http_bytes(urlPtr, urlLen);
   const url = __http_latin1(urlBytes);
@@ -21982,9 +22103,9 @@ function __http_fetch_bytes(urlPtr, urlLen, buf, cap, outLen) {
     });
     __store(outLen, "u64", resp.body.length);
     if (resp.body.length > cap) return 9;
-    if (resp.body.length > 0 && Math.trunc(buf) === 0) return 1;
+    if (resp.body.length > 0 && __truncn(buf) === 0) return 1;
     if (resp.body.length > 0)
-      __mem.set(resp.body, Math.trunc(buf));
+      __mem.set(resp.body, __truncn(buf));
     return 0;
   } catch (e) {
     return 6;
@@ -22057,9 +22178,9 @@ function __http_fetch_bytes(urlPtr, urlLen, buf, cap, outLen) {
 const __http_async_ops = new Map();
 const __http_sse = new Map();
 function __http_req_send_async(h, out) {
-  const req = __http_reqs.get(Math.trunc(h));
+  const req = __http_reqs.get(__truncn(h));
   if (!req) return 2;
-  if (Math.trunc(out) === 0) return 2;
+  if (__truncn(out) === 0) return 2;
   let result = null;
   try {
     const resp = __http_do(req);
@@ -22073,28 +22194,28 @@ function __http_req_send_async(h, out) {
   return 0;
 }
 function __http_async_poll(h, out) {
-  out = Math.trunc(out);
-  if (out === 0 || !__http_async_ops.has(Math.trunc(h))) return 2;
+  out = __truncn(out);
+  if (out === 0 || !__http_async_ops.has(__truncn(h))) return 2;
   __store(out, "u8", 1);
   return 0;
 }
 function __http_async_take(h, out) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const result = __http_async_ops.get(h);
   if (result === undefined || result === null) return 2;
-  if (Math.trunc(out) === 0) return 2;
+  if (__truncn(out) === 0) return 2;
   __http_async_ops.set(h, null);
   __http_store_out(out, result);
   return 0;
 }
 function __http_async_free(h) {
-  return __http_async_ops.delete(Math.trunc(h)) ? 0 : 2;
+  return __http_async_ops.delete(__truncn(h)) ? 0 : 2;
 }
 function __http_req_send_async_v2(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u64", 0);
-  const req = __http_reqs.get(Math.trunc(h));
+  const req = __http_reqs.get(__truncn(h));
   if (!req) return 5;
   let result = null;
   try {
@@ -22111,18 +22232,18 @@ function __http_req_send_async_v2(h, out) {
   return 0;
 }
 function __http_async_poll_v2(h, timeoutMs, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u8", 0);
-  if (!__http_async_ops.has(Math.trunc(h))) return 5;
+  if (!__http_async_ops.has(__truncn(h))) return 5;
   __store(out, "u8", 1);
   return 0;
 }
 function __http_async_take_v2(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u64", 0);
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (!__http_async_ops.has(h)) return 5;
   const result = __http_async_ops.get(h);
   if (result === null) return 6;
@@ -22131,22 +22252,22 @@ function __http_async_take_v2(h, out) {
   return 0;
 }
 function __http_async_cancel_v2(h) {
-  return __http_async_ops.has(Math.trunc(h)) ? 0 : 5;
+  return __http_async_ops.has(__truncn(h)) ? 0 : 5;
 }
 function __http_async_free_v2(h) {
-  return __http_async_ops.delete(Math.trunc(h)) ? 0 : 5;
+  return __http_async_ops.delete(__truncn(h)) ? 0 : 5;
 }
 function __http_sse_req(urlPtr, urlLen, bodyPtr, bodyLen, keyPtr, keyLen) {
   const url = __http_bytes(urlPtr, urlLen);
-  bodyLen = Math.trunc(bodyLen);
-  const body = (bodyLen === 0 || Math.trunc(bodyPtr) === 0)
+  bodyLen = __truncn(bodyLen);
+  const body = (bodyLen === 0 || __truncn(bodyPtr) === 0)
     ? new Uint8Array(0) : __http_bytes(bodyPtr, bodyLen);
   const headers = [
     [__encoder.encode("Accept"), __encoder.encode("text/event-stream")],
     [__encoder.encode("Content-Type"),
      __encoder.encode("application/json")]
   ];
-  if (Math.trunc(keyPtr) !== 0) {
+  if (__truncn(keyPtr) !== 0) {
     const key = __http_bytes(keyPtr, keyLen);
     const auth = new Uint8Array(7 + key.length);
     auth.set(__encoder.encode("Bearer "), 0);
@@ -22158,7 +22279,7 @@ function __http_sse_req(urlPtr, urlLen, bodyPtr, bodyLen, keyPtr, keyLen) {
 }
 function __http_sse_post(urlPtr, urlLen, bodyPtr, bodyLen,
                          keyPtr, keyLen, out) {
-  if (Math.trunc(out) === 0 || Math.trunc(urlPtr) === 0) return 1;
+  if (__truncn(out) === 0 || __truncn(urlPtr) === 0) return 1;
   const req = __http_sse_req(urlPtr, urlLen, bodyPtr, bodyLen,
                              keyPtr, keyLen);
   let status = 0;
@@ -22176,35 +22297,35 @@ function __http_sse_post(urlPtr, urlLen, bodyPtr, bodyLen,
   return 0;
 }
 function __http_sse_read(h, buf, cap, outLen) {
-  const entry = __http_sse.get(Math.trunc(h));
+  const entry = __http_sse.get(__truncn(h));
   if (!entry) return 1;
-  if (Math.trunc(buf) === 0 || Math.trunc(outLen) === 0) return 1;
-  __store(Math.trunc(outLen), "u64", 0);
-  cap = Math.trunc(cap);
+  if (__truncn(buf) === 0 || __truncn(outLen) === 0) return 1;
+  __store(__truncn(outLen), "u64", 0);
+  cap = __truncn(cap);
   if (cap <= 0) return 0;
   const avail = Math.max(0, entry.body.length - entry.pos);
   const n = Math.min(cap, avail);
   if (n > 0) {
     __mem.set(entry.body.subarray(entry.pos, entry.pos + n),
-              Math.trunc(buf));
+              __truncn(buf));
     entry.pos += n;
   }
-  __store(Math.trunc(outLen), "u64", n);
+  __store(__truncn(outLen), "u64", n);
   return 0;
 }
 function __http_sse_poll(h, out) {
-  const entry = __http_sse.get(Math.trunc(h));
+  const entry = __http_sse.get(__truncn(h));
   if (!entry) return 1;
-  if (Math.trunc(out) === 0) return 1;
-  __store(Math.trunc(out), "u8", entry.failed ? 2 : 1);
+  if (__truncn(out) === 0) return 1;
+  __store(__truncn(out), "u8", entry.failed ? 2 : 1);
   return 0;
 }
 function __http_sse_status(h) {
-  const entry = __http_sse.get(Math.trunc(h));
+  const entry = __http_sse.get(__truncn(h));
   return entry ? entry.status : 0;
 }
 function __http_sse_free(h) {
-  return __http_sse.delete(Math.trunc(h)) ? 0 : 1;
+  return __http_sse.delete(__truncn(h)) ? 0 : 1;
 }
 function __http_stdout_bytes(bytes) {
   const fs = __node_fs();
@@ -22219,26 +22340,26 @@ function __http_sse_turn(ex, urlPtr, urlLen, bodyPtr, bodyLen,
                          keyPtr, keyLen, apiMode,
                          textPtr, textLen, callsPtr, callsLen,
                          usagePtr, usageLen, reasonPtr, reasonLen) {
-  if (Math.trunc(textPtr) === 0 || Math.trunc(textLen) === 0
-      || Math.trunc(callsPtr) === 0 || Math.trunc(callsLen) === 0)
+  if (__truncn(textPtr) === 0 || __truncn(textLen) === 0
+      || __truncn(callsPtr) === 0 || __truncn(callsLen) === 0)
     return 2;
-  __store(Math.trunc(textPtr), "u64", 0);
-  __store(Math.trunc(textLen), "u64", 0);
-  __store(Math.trunc(callsPtr), "u64", 0);
-  __store(Math.trunc(callsLen), "u64", 0);
-  const usagePair = ex && Math.trunc(usagePtr) !== 0
-    && Math.trunc(usageLen) !== 0;
-  const reasonPair = ex && Math.trunc(reasonPtr) !== 0
-    && Math.trunc(reasonLen) !== 0;
+  __store(__truncn(textPtr), "u64", 0);
+  __store(__truncn(textLen), "u64", 0);
+  __store(__truncn(callsPtr), "u64", 0);
+  __store(__truncn(callsLen), "u64", 0);
+  const usagePair = ex && __truncn(usagePtr) !== 0
+    && __truncn(usageLen) !== 0;
+  const reasonPair = ex && __truncn(reasonPtr) !== 0
+    && __truncn(reasonLen) !== 0;
   if (usagePair) {
-    __store(Math.trunc(usagePtr), "u64", 0);
-    __store(Math.trunc(usageLen), "u64", 0);
+    __store(__truncn(usagePtr), "u64", 0);
+    __store(__truncn(usageLen), "u64", 0);
   }
   if (reasonPair) {
-    __store(Math.trunc(reasonPtr), "u64", 0);
-    __store(Math.trunc(reasonLen), "u64", 0);
+    __store(__truncn(reasonPtr), "u64", 0);
+    __store(__truncn(reasonLen), "u64", 0);
   }
-  if (Math.trunc(urlPtr) === 0) return 2;
+  if (__truncn(urlPtr) === 0) return 2;
   const req = __http_sse_req(urlPtr, urlLen, bodyPtr, bodyLen,
                              keyPtr, keyLen);
   let resp;
@@ -22313,7 +22434,7 @@ function __http_sse_turn(ex, urlPtr, urlLen, bodyPtr, bodyLen,
     captureUsage(payload);
     const root = __jparse_doc(__http_latin1_bytes(payload));
     if (root === null) return;
-    if (Math.trunc(apiMode) === 0) {
+    if (__truncn(apiMode) === 0) {
       const type = jstr(jget(root, "type"));
       if (type === "response.output_text.delta") {
         const ds = jstr(jget(root, "delta"));
@@ -22440,21 +22561,21 @@ function __http_sse_turn(ex, urlPtr, urlLen, bodyPtr, bodyLen,
       + "\",\"name\":\"" + escape(call[1])
       + "\",\"args\":\"" + escape(call[2]) + "\"}";
   }).join(",") + "]";
-  __store(Math.trunc(textPtr), "ptr",
+  __store(__truncn(textPtr), "ptr",
           __intern(__http_latin1_bytes(text)));
-  __store(Math.trunc(textLen), "u64", text.length);
-  __store(Math.trunc(callsPtr), "ptr",
+  __store(__truncn(textLen), "u64", text.length);
+  __store(__truncn(callsPtr), "ptr",
           __intern(__http_latin1_bytes(callsJson)));
-  __store(Math.trunc(callsLen), "u64", callsJson.length);
+  __store(__truncn(callsLen), "u64", callsJson.length);
   if (usagePair) {
-    __store(Math.trunc(usagePtr), "ptr",
+    __store(__truncn(usagePtr), "ptr",
             __intern(__http_latin1_bytes(usage)));
-    __store(Math.trunc(usageLen), "u64", usage.length);
+    __store(__truncn(usageLen), "u64", usage.length);
   }
   if (reasonPair) {
-    __store(Math.trunc(reasonPtr), "ptr",
+    __store(__truncn(reasonPtr), "ptr",
             __intern(__http_latin1_bytes(reasoning)));
-    __store(Math.trunc(reasonLen), "u64", reasoning.length);
+    __store(__truncn(reasonLen), "u64", reasoning.length);
   }
   return calls.length > 0 ? 1 : 0;
 }
@@ -22652,21 +22773,21 @@ function __http_ws_connect(urlBytes, headers, unixPath) {
   }
 }
 function __http_ws_connect_v1(client, urlPtr, urlLen, out) {
-  if (!__http_clients.has(Math.trunc(client))
-      || Math.trunc(urlPtr) === 0 || Math.trunc(out) === 0)
+  if (!__http_clients.has(__truncn(client))
+      || __truncn(urlPtr) === 0 || __truncn(out) === 0)
     return 2;
-  __store(Math.trunc(out), "u64", 0);
+  __store(__truncn(out), "u64", 0);
   const h = __http_ws_connect(__http_bytes(urlPtr, urlLen), [], null);
   if (h === null) return 2;
-  __store(Math.trunc(out), "u64", h);
+  __store(__truncn(out), "u64", h);
   return 0;
 }
 function __http_ws_connect_v2(client, urlPtr, urlLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u64", 0);
-  if (!__http_clients.has(Math.trunc(client))
-      || Math.trunc(urlPtr) === 0)
+  if (!__http_clients.has(__truncn(client))
+      || __truncn(urlPtr) === 0)
     return 5;
   const h = __http_ws_connect(__http_bytes(urlPtr, urlLen), [], null);
   if (h === null) return 6;
@@ -22675,14 +22796,14 @@ function __http_ws_connect_v2(client, urlPtr, urlLen, out) {
 }
 function __http_ws_connect_unix_v2(client, pathPtr, pathLen,
                                    urlPtr, urlLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u64", 0);
-  pathLen = Math.trunc(pathLen);
-  urlLen = Math.trunc(urlLen);
-  if (!__http_clients.has(Math.trunc(client))
-      || Math.trunc(pathPtr) === 0 || pathLen <= 0
-      || Math.trunc(urlPtr) === 0 || urlLen <= 0)
+  pathLen = __truncn(pathLen);
+  urlLen = __truncn(urlLen);
+  if (!__http_clients.has(__truncn(client))
+      || __truncn(pathPtr) === 0 || pathLen <= 0
+      || __truncn(urlPtr) === 0 || urlLen <= 0)
     return 5;
   const h = __http_ws_connect(__http_bytes(urlPtr, urlLen), [],
                               __http_bytes(pathPtr, pathLen));
@@ -22691,10 +22812,10 @@ function __http_ws_connect_unix_v2(client, pathPtr, pathLen,
   return 0;
 }
 function __http_ws_req_connect_v2(reqH, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u64", 0);
-  const req = __http_reqs.get(Math.trunc(reqH));
+  const req = __http_reqs.get(__truncn(reqH));
   if (!req) return 5;
   const h = __http_ws_connect(req.url, req.headers.slice().reverse(),
                               null);
@@ -22703,13 +22824,13 @@ function __http_ws_req_connect_v2(reqH, out) {
   return 0;
 }
 function __http_ws_req_connect_unix_v2(reqH, pathPtr, pathLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u64", 0);
-  const req = __http_reqs.get(Math.trunc(reqH));
+  const req = __http_reqs.get(__truncn(reqH));
   if (!req) return 5;
-  pathLen = Math.trunc(pathLen);
-  if (Math.trunc(pathPtr) === 0 || pathLen <= 0) return 5;
+  pathLen = __truncn(pathLen);
+  if (__truncn(pathPtr) === 0 || pathLen <= 0) return 5;
   const h = __http_ws_connect(req.url, req.headers.slice().reverse(),
                               __http_bytes(pathPtr, pathLen));
   if (h === null) return 6;
@@ -22744,11 +22865,11 @@ function __http_ws_send_frame(entry, opcode, payload) {
   return __net_entry_write_all(entry.id, wire) !== null;
 }
 function __http_ws_write(h, opcode, dataPtr, dataLen) {
-  const entry = __http_ws.get(Math.trunc(h));
+  const entry = __http_ws.get(__truncn(h));
   if (!entry) return 2;
   try {
-    opcode = Math.trunc(opcode) & 0x0F;
-    dataLen = Math.trunc(dataLen);
+    opcode = __truncn(opcode) & 0x0F;
+    dataLen = __truncn(dataLen);
     if (dataLen < 0) return 2;
     const payload = dataLen === 0
       ? new Uint8Array(0) : __http_bytes(dataPtr, dataLen);
@@ -22756,17 +22877,17 @@ function __http_ws_write(h, opcode, dataPtr, dataLen) {
   } catch (e) { return 2; }
 }
 function __http_ws_write_v2(h, opcode, dataPtr, dataLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u64", 0);
-  const entry = __http_ws.get(Math.trunc(h));
+  const entry = __http_ws.get(__truncn(h));
   if (!entry) return 5;
-  opcode = Math.trunc(opcode);
-  dataLen = Math.trunc(dataLen);
+  opcode = __truncn(opcode);
+  dataLen = __truncn(dataLen);
   if (opcode !== 1 && opcode !== 2 && opcode !== 9 && opcode !== 10)
     return 5;
   if ((opcode === 9 || opcode === 10) && dataLen > 125) return 4;
-  if (dataLen > 0 && Math.trunc(dataPtr) === 0) return 5;
+  if (dataLen > 0 && __truncn(dataPtr) === 0) return 5;
   if (dataLen < 0) return 6;
   try {
     const payload = dataLen === 0
@@ -22777,12 +22898,12 @@ function __http_ws_write_v2(h, opcode, dataPtr, dataLen, out) {
   } catch (e) { return 6; }
 }
 function __http_ws_read(h, maxLen, outOp, outPtr, outLen, v2) {
-  const entry = __http_ws.get(Math.trunc(h));
+  const entry = __http_ws.get(__truncn(h));
   if (!entry) return v2 ? 5 : 2;
-  if (Math.trunc(outOp) === 0 || Math.trunc(outPtr) === 0
-      || Math.trunc(outLen) === 0)
+  if (__truncn(outOp) === 0 || __truncn(outPtr) === 0
+      || __truncn(outLen) === 0)
     return v2 ? 5 : 2;
-  maxLen = Math.trunc(maxLen);
+  maxLen = __truncn(maxLen);
   const readExact = function (n) {
     while (entry.buf.length < n) {
       const chunk = __net_entry_read(entry.id, 8192);
@@ -22798,13 +22919,13 @@ function __http_ws_read(h, maxLen, outOp, outPtr, outLen, v2) {
     return out;
   };
   const deliver = function (op, data) {
-    __store(Math.trunc(outOp), "u8", op);
+    __store(__truncn(outOp), "u8", op);
     if (data.length === 0) {
-      __store(Math.trunc(outPtr), "ptr", 0);
-      __store(Math.trunc(outLen), "u64", 0);
+      __store(__truncn(outPtr), "ptr", 0);
+      __store(__truncn(outLen), "u64", 0);
     } else {
-      __store(Math.trunc(outPtr), "ptr", __intern(data));
-      __store(Math.trunc(outLen), "u64", data.length);
+      __store(__truncn(outPtr), "ptr", __intern(data));
+      __store(__truncn(outLen), "u64", data.length);
     }
     return 0;
   };
@@ -22867,13 +22988,13 @@ function __http_ws_read(h, maxLen, outOp, outPtr, outLen, v2) {
   } catch (e) { return v2 ? 6 : 2; }
 }
 function __http_ws_poll_v2(h, interests, timeoutMs, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u32", 0);
-  const entry = __http_ws.get(Math.trunc(h));
+  const entry = __http_ws.get(__truncn(h));
   if (!entry) return 5;
-  interests = Math.trunc(interests);
-  timeoutMs = Math.trunc(timeoutMs);
+  interests = __truncn(interests);
+  timeoutMs = __truncn(timeoutMs);
   const wantRead = (interests & 1) !== 0;
   const wantWrite = (interests & 2) !== 0;
   const buffered = entry.buf.length > 0;
@@ -22895,16 +23016,16 @@ function __http_ws_poll_v2(h, interests, timeoutMs, out) {
   return events === 0 && timeoutMs > 0 ? 3 : 0;
 }
 function __http_ws_close_v2(h, code, reasonPtr, reasonLen) {
-  const entry = __http_ws.get(Math.trunc(h));
+  const entry = __http_ws.get(__truncn(h));
   if (!entry) return 5;
-  code = Math.trunc(code);
-  reasonLen = Math.trunc(reasonLen);
+  code = __truncn(code);
+  reasonLen = __truncn(reasonLen);
   if (reasonLen > 123) return 4;
   if (!((code >= 1000 && code <= 1014 && code !== 1004
          && code !== 1005 && code !== 1006)
         || (code >= 3000 && code <= 4999)))
     return 5;
-  if (reasonLen > 0 && Math.trunc(reasonPtr) === 0) return 5;
+  if (reasonLen > 0 && __truncn(reasonPtr) === 0) return 5;
   if (reasonLen < -2) return 6;
   try {
     const reason = reasonLen <= 0
@@ -22918,7 +23039,7 @@ function __http_ws_close_v2(h, code, reasonPtr, reasonLen) {
   } catch (e) { return 6; }
 }
 function __http_ws_free(h, v2) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const entry = __http_ws.get(h);
   if (!entry) return v2 ? 5 : 2;
   __http_ws.delete(h);
@@ -22964,17 +23085,17 @@ function __http_ws_free(h, v2) {
    supervisor; without python3 connects fail -5 where
    the interpreter would succeed. */
 function __ws_client_supported(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u32", 1);
   return 0;
 }
 function __ws_client_connect(urlPtr, urlLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  urlLen = Math.trunc(urlLen);
-  if (urlLen <= 0 || Math.trunc(urlPtr) === 0) return -22;
+  urlLen = __truncn(urlLen);
+  if (urlLen <= 0 || __truncn(urlPtr) === 0) return -22;
   let urlBytes;
   try { urlBytes = __http_bytes(urlPtr, urlLen); }
   catch (e) { return -5; }
@@ -22987,8 +23108,8 @@ function __ws_client_connect(urlPtr, urlLen, out) {
   return 0;
 }
 function __ws_client_add_ca_file(ptr, len) {
-  ptr = Math.trunc(ptr);
-  len = Math.trunc(len);
+  ptr = __truncn(ptr);
+  len = __truncn(len);
   if (len <= 0 || ptr === 0) return -22;
   let path;
   try { path = __latin1(__bytes(ptr, len)); }
@@ -22999,10 +23120,10 @@ function __ws_client_add_ca_file(ptr, len) {
   return 0;
 }
 function __ws_client_send(h, opcode, dataPtr, dataLen) {
-  const entry = __http_ws.get(Math.trunc(h));
+  const entry = __http_ws.get(__truncn(h));
   if (!entry) return -22;
-  dataLen = Math.trunc(dataLen);
-  if (dataLen < 0 || (dataLen > 0 && Math.trunc(dataPtr) === 0))
+  dataLen = __truncn(dataLen);
+  if (dataLen < 0 || (dataLen > 0 && __truncn(dataPtr) === 0))
     return -22;
   if (opcode === 9 && dataLen > 125) return -22;
   try {
@@ -23012,12 +23133,12 @@ function __ws_client_send(h, opcode, dataPtr, dataLen) {
   } catch (e) { return -5; }
 }
 function __ws_client_recv(h, outOp, outBuf) {
-  outOp = Math.trunc(outOp);
-  outBuf = Math.trunc(outBuf);
+  outOp = __truncn(outOp);
+  outBuf = __truncn(outBuf);
   if (outOp === 0 || outBuf === 0) return -22;
   __store(outOp, "u32", 0);
   __store(outBuf, "u64", 0);
-  const entry = __http_ws.get(Math.trunc(h));
+  const entry = __http_ws.get(__truncn(h));
   if (!entry) return -22;
   const readExact = function (n) {
     while (entry.buf.length < n) {
@@ -23097,11 +23218,11 @@ function __ws_client_recv(h, outOp, outBuf) {
   } catch (e) { return -5; }
 }
 function __ws_client_close(h, code, reasonPtr, reasonLen) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const entry = __http_ws.get(h);
   if (!entry) return -22;
-  code = Math.trunc(code) & 0xFFFF;
-  reasonLen = Math.trunc(reasonLen);
+  code = __truncn(code) & 0xFFFF;
+  reasonLen = __truncn(reasonLen);
   try {
     const reason = reasonLen <= 0
       ? new Uint8Array(0) : __http_bytes(reasonPtr, reasonLen);
@@ -23190,14 +23311,14 @@ const __my_conns = new Map();
 const __my_stmts = new Map();
 const __my_results = new Map();
 function __my_slice(ptr, len) {
-  ptr = Math.trunc(ptr);
-  len = Math.trunc(len);
+  ptr = __truncn(ptr);
+  len = __truncn(len);
   if (len < 0 || (len > 0 && ptr === 0)) return null;
   try { return __bytes(ptr, len); } catch (e) { return null; }
 }
 function __my_out_str(bytes, ptr, lenPtr) {
-  ptr = Math.trunc(ptr);
-  lenPtr = Math.trunc(lenPtr);
+  ptr = __truncn(ptr);
+  lenPtr = __truncn(lenPtr);
   if (ptr === 0 || lenPtr === 0) return -22;
   __store(ptr, "ptr", __intern(bytes));
   __store(lenPtr, "u64", bytes.length);
@@ -23577,17 +23698,17 @@ function __my_auth_token(plugin, password, salt) {
   return out;
 }
 function __my_supported(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u32", 1);
   return 0;
 }
 function __my_connect(hostPtr, hostLen, port, userPtr, userLen,
                       pwPtr, pwLen, dbPtr, dbLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  port = Math.trunc(port);
+  port = __truncn(port);
   const host = __my_slice(hostPtr, hostLen);
   const user = __my_slice(userPtr, userLen);
   const password = __my_slice(pwPtr, pwLen);
@@ -23743,7 +23864,7 @@ function __my_connect(hostPtr, hostLen, port, userPtr, userLen,
   }
 }
 function __my_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const c = __my_conns.get(h);
   if (!c) return -22;
   if (!c.dead && c.id !== null) {
@@ -23759,7 +23880,7 @@ function __my_close(h) {
   return 0;
 }
 function __my_ping(h) {
-  const c = __my_conns.get(Math.trunc(h));
+  const c = __my_conns.get(__truncn(h));
   if (!c) return -22;
   if (c.dead) return -102;
   __my_clear_error(c);
@@ -23782,10 +23903,10 @@ function __my_ping(h) {
   }
 }
 function __my_query(h, sqlPtr, sqlLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  h = Math.trunc(h);
+  h = __truncn(h);
   const c = __my_conns.get(h);
   if (!c) return -22;
   if (c.dead) return -102;
@@ -23806,10 +23927,10 @@ function __my_query(h, sqlPtr, sqlLen, out) {
   }
 }
 function __my_prepare(h, sqlPtr, sqlLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  h = Math.trunc(h);
+  h = __truncn(h);
   const c = __my_conns.get(h);
   if (!c) return -22;
   if (c.dead) return -102;
@@ -23864,15 +23985,15 @@ function __my_prepare(h, sqlPtr, sqlLen, out) {
   }
 }
 function __my_stmt_bind(h, idx, kind, v, ptr, len) {
-  const st = __my_stmts.get(Math.trunc(h));
+  const st = __my_stmts.get(__truncn(h));
   if (!st) return -22;
-  idx = Math.trunc(idx);
+  idx = __truncn(idx);
   if (idx < 0 || idx >= st.binds.length) return -22;
   let binding;
   if (kind === 0) binding = { k: 0 };
-  else if (kind === 1) binding = { k: 1, v: BigInt(Math.trunc(v)) };
+  else if (kind === 1) binding = { k: 1, v: BigInt(__truncn(v)) };
   else if (kind === 2)
-    binding = { k: 2, v: BigInt.asUintN(64, BigInt(Math.trunc(v))) };
+    binding = { k: 2, v: BigInt.asUintN(64, BigInt(__truncn(v))) };
   else if (kind === 3) binding = { k: 3, v: v };
   else {
     const s = __my_slice(ptr, len);
@@ -23883,14 +24004,14 @@ function __my_stmt_bind(h, idx, kind, v, ptr, len) {
   return 0;
 }
 function __my_stmt_param_count(h) {
-  const st = __my_stmts.get(Math.trunc(h));
+  const st = __my_stmts.get(__truncn(h));
   return st ? st.binds.length : 0;
 }
 function __my_stmt_execute(h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   __store(out, "u64", 0);
-  const st = __my_stmts.get(Math.trunc(h));
+  const st = __my_stmts.get(__truncn(h));
   if (!st) return -22;
   const c = __my_conns.get(st.conn);
   if (!c) return -22;
@@ -23936,7 +24057,7 @@ function __my_stmt_execute(h, out) {
   }
 }
 function __my_stmt_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const st = __my_stmts.get(h);
   if (!st) return -22;
   const c = __my_conns.get(st.conn);
@@ -23952,28 +24073,28 @@ function __my_stmt_close(h) {
   return 0;
 }
 function __my_errno(h) {
-  const c = __my_conns.get(Math.trunc(h));
+  const c = __my_conns.get(__truncn(h));
   return c ? c.errno : 0;
 }
 function __my_conn_str(h, which, ptr, lenPtr) {
-  const c = __my_conns.get(Math.trunc(h));
+  const c = __my_conns.get(__truncn(h));
   if (!c) return -22;
   const bytes = which === 0 ? __encoder.encode(c.sqlstate)
     : which === 1 ? c.errmsg : c.version;
   return __my_out_str(bytes, ptr, lenPtr);
 }
 function __my_connection_id(h) {
-  const c = __my_conns.get(Math.trunc(h));
+  const c = __my_conns.get(__truncn(h));
   return c ? c.connId : 0;
 }
 function __my_result_free(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (!__my_results.has(h)) return -22;
   __my_results.delete(h);
   return 0;
 }
 function __my_result_num(h, which) {
-  const r = __my_results.get(Math.trunc(h));
+  const r = __my_results.get(__truncn(h));
   if (!r) return which === 2 ? 4294967295 : 0;
   if (which === 0) return r.hasSet ? 1 : 0;
   if (which === 1) return r.cols.length;
@@ -23983,23 +24104,23 @@ function __my_result_num(h, which) {
   return r.warnings;
 }
 function __my_result_column_name(h, idx, ptr, lenPtr) {
-  const r = __my_results.get(Math.trunc(h));
+  const r = __my_results.get(__truncn(h));
   if (!r) return -22;
-  idx = Math.trunc(idx);
+  idx = __truncn(idx);
   if (idx < 0 || idx >= r.cols.length) return -22;
   return __my_out_str(r.cols[idx][0], ptr, lenPtr);
 }
 function __my_result_column_type(h, idx) {
-  const r = __my_results.get(Math.trunc(h));
+  const r = __my_results.get(__truncn(h));
   if (!r) return 4294967295;
-  idx = Math.trunc(idx);
+  idx = __truncn(idx);
   if (idx < 0 || idx >= r.cols.length) return 4294967295;
   return r.cols[idx][1];
 }
 function __my_result_next(h, out) {
-  const r = __my_results.get(Math.trunc(h));
+  const r = __my_results.get(__truncn(h));
   if (!r) return -22;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return -22;
   if (r.cursor >= r.rows.length) return 0;
   __store(out, "u64", r.cursor);
@@ -24007,14 +24128,14 @@ function __my_result_next(h, out) {
   return 1;
 }
 function __my_result_value(h, row, col, outPtr, outLen, outNull) {
-  const r = __my_results.get(Math.trunc(h));
+  const r = __my_results.get(__truncn(h));
   if (!r) return -22;
-  outPtr = Math.trunc(outPtr);
-  outLen = Math.trunc(outLen);
-  outNull = Math.trunc(outNull);
+  outPtr = __truncn(outPtr);
+  outLen = __truncn(outLen);
+  outNull = __truncn(outNull);
   if (outPtr === 0 || outLen === 0 || outNull === 0) return -22;
-  row = Math.trunc(row);
-  col = Math.trunc(col);
+  row = __truncn(row);
+  col = __truncn(col);
   if (row < 0 || row >= r.rows.length) return -22;
   const rowv = r.rows[row];
   if (col < 0 || col >= rowv.length) return -22;
@@ -24237,9 +24358,9 @@ function __pg_drain(c, collect) {
   }
 }
 function __pg_copy_out(text, out, cap, outLen) {
-  out = Math.trunc(out);
-  cap = Math.trunc(cap);
-  outLen = Math.trunc(outLen);
+  out = __truncn(out);
+  cap = __truncn(cap);
+  outLen = __truncn(outLen);
   if (outLen !== 0) __store(outLen, "u64", text.length);
   if (text.length > cap) return 9;
   if (text.length === 0) return 0;
@@ -24398,11 +24519,11 @@ function __pg_authenticate(c, user, password) {
 function __pg_connect(hostPtr, hostLen, port, userPtr, userLen,
                       pwPtr, pwLen, dbPtr, dbLen, timeoutMs,
                       sslMode, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  port = Math.trunc(port);
-  if (Math.trunc(sslMode) !== 0) return 8;
+  port = __truncn(port);
+  if (__truncn(sslMode) !== 0) return 8;
   const host = __my_slice(hostPtr, hostLen);
   const user = __my_slice(userPtr, userLen);
   const password = __my_slice(pwPtr, pwLen);
@@ -24415,7 +24536,7 @@ function __pg_connect(hostPtr, hostLen, port, userPtr, userLen,
       || database.includes(0) || port < 0 || port > 65535)
     return 1;
   const effPort = port === 0 ? 5432 : port;
-  const t = Math.trunc(timeoutMs);
+  const t = __truncn(timeoutMs);
   const effTimeout = t === 0 ? 10000 : t;
   const c = { id: null, dead: false, buf: new Uint8Array(0),
               txn: 73, version: new Uint8Array(0), fields: [],
@@ -24486,7 +24607,7 @@ function __pg_connect(hostPtr, hostLen, port, userPtr, userLen,
   }
 }
 function __pg_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const c = __pg_conns.get(h);
   if (!c) return 2;
   __pg_conns.delete(h);
@@ -24499,37 +24620,37 @@ function __pg_close(h) {
   return 0;
 }
 function __pg_server_version(h, out, cap, outLen) {
-  const c = __pg_conns.get(Math.trunc(h));
+  const c = __pg_conns.get(__truncn(h));
   if (!c) return 2;
   return __pg_copy_out(c.version, out, cap, outLen);
 }
 function __pg_txn_status(h, out) {
-  const c = __pg_conns.get(Math.trunc(h));
+  const c = __pg_conns.get(__truncn(h));
   if (!c) return 2;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u32",
     c.txn === 73 ? 0 : c.txn === 84 ? 1 : c.txn === 69 ? 2 : 3);
   return 0;
 }
 function __pg_last_sqlstate(h, out) {
-  const c = __pg_conns.get(Math.trunc(h));
+  const c = __pg_conns.get(__truncn(h));
   if (!c) return 2;
   if (!c.err) return 3;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   const s = c.err.code.length === 5 ? c.err.code : "00000";
   __mem.set(__encoder.encode(s), out);
   return 0;
 }
 function __pg_last_error(h, detail, out, cap, outLen) {
-  const c = __pg_conns.get(Math.trunc(h));
+  const c = __pg_conns.get(__truncn(h));
   if (!c) return 2;
   if (!c.err) return 3;
   return __pg_copy_out(detail ? c.err.det : c.err.msg, out, cap, outLen);
 }
 function __pg_exec(h, sqlPtr, sqlLen) {
-  const c = __pg_conns.get(Math.trunc(h));
+  const c = __pg_conns.get(__truncn(h));
   if (!c) return 2;
   if (c.dead) return 7;
   const sql = __my_slice(sqlPtr, sqlLen);
@@ -24546,10 +24667,10 @@ function __pg_exec(h, sqlPtr, sqlLen) {
   }
 }
 function __pg_prepare(h, sqlPtr, sqlLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  h = Math.trunc(h);
+  h = __truncn(h);
   const c = __pg_conns.get(h);
   if (!c) return 2;
   if (c.dead) return 7;
@@ -24605,15 +24726,15 @@ function __pg_prepare(h, sqlPtr, sqlLen, out) {
   }
 }
 function __pg_stmt_param_count(stmt, out) {
-  const st = __pg_stmts.get(Math.trunc(stmt));
+  const st = __pg_stmts.get(__truncn(stmt));
   if (!st) return 2;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", st.binds.length);
   return 0;
 }
 function __pg_stmt_free(stmt) {
-  stmt = Math.trunc(stmt);
+  stmt = __truncn(stmt);
   const st = __pg_stmts.get(stmt);
   if (!st) return 2;
   __pg_stmts.delete(stmt);
@@ -24632,9 +24753,9 @@ function __pg_stmt_free(stmt) {
   return 0;
 }
 function __pg_bind(stmt, index, kind, v, ptr, len) {
-  const st = __pg_stmts.get(Math.trunc(stmt));
+  const st = __pg_stmts.get(__truncn(stmt));
   if (!st) return 2;
-  index = Math.trunc(index);
+  index = __truncn(index);
   if (index < 1 || index > st.binds.length) return 1;
   let value;
   if (kind === 0) value = null;
@@ -24643,17 +24764,17 @@ function __pg_bind(stmt, index, kind, v, ptr, len) {
     if (s === null) return 1;
     value = s;
   } else if (kind === 2)
-    value = __encoder.encode(String(Math.trunc(v)));
+    value = __encoder.encode(String(__truncn(v)));
   else if (kind === 3) value = __encoder.encode(__my_g17(v));
-  else value = __encoder.encode(Math.trunc(v) !== 0 ? "t" : "f");
+  else value = __encoder.encode(__truncn(v) !== 0 ? "t" : "f");
   st.binds[index - 1] = value;
   return 0;
 }
 function __pg_execute(h, stmt) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const c = __pg_conns.get(h);
   if (!c) return 2;
-  const st = __pg_stmts.get(Math.trunc(stmt));
+  const st = __pg_stmts.get(__truncn(stmt));
   if (!st) return 2;
   if (st.conn !== h) return 1;
   if (c.dead) return 7;
@@ -24692,13 +24813,13 @@ function __pg_execute(h, stmt) {
   }
 }
 function __pg_result_conn(h) {
-  const c = __pg_conns.get(Math.trunc(h));
+  const c = __pg_conns.get(__truncn(h));
   return c && c.hasResult ? c : null;
 }
 function __pg_result_num(h, which, out) {
   const c = __pg_result_conn(h);
   if (!c) return 3;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", which === 0 ? c.rows.length : c.fields.length);
   return 0;
@@ -24706,16 +24827,16 @@ function __pg_result_num(h, which, out) {
 function __pg_col_name(h, col, out, cap, outLen) {
   const c = __pg_result_conn(h);
   if (!c) return 3;
-  col = Math.trunc(col);
+  col = __truncn(col);
   if (col < 0 || col >= c.fields.length) return 1;
   return __pg_copy_out(c.fields[col][0], out, cap, outLen);
 }
 function __pg_col_type_oid(h, col, out) {
   const c = __pg_result_conn(h);
   if (!c) return 3;
-  col = Math.trunc(col);
+  col = __truncn(col);
   if (col < 0 || col >= c.fields.length) return 1;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u32", c.fields[col][1]);
   return 0;
@@ -24729,9 +24850,9 @@ function __pg_cell(c, row, col) {
 function __pg_cell_is_null_len(h, row, col, isNull, out) {
   const c = __pg_result_conn(h);
   if (!c) return 3;
-  const cell = __pg_cell(c, Math.trunc(row), Math.trunc(col));
+  const cell = __pg_cell(c, __truncn(row), __truncn(col));
   if (cell === undefined) return 1;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   if (isNull) __store(out, "u32", cell === null ? 1 : 0);
   else __store(out, "u64", cell === null ? 0 : cell.length);
@@ -24740,7 +24861,7 @@ function __pg_cell_is_null_len(h, row, col, isNull, out) {
 function __pg_cell_copy(h, row, col, out, cap, outLen) {
   const c = __pg_result_conn(h);
   if (!c) return 3;
-  const cell = __pg_cell(c, Math.trunc(row), Math.trunc(col));
+  const cell = __pg_cell(c, __truncn(row), __truncn(col));
   if (cell === undefined) return 1;
   if (cell === null) return 3;
   return __pg_copy_out(cell, out, cap, outLen);
@@ -24786,10 +24907,10 @@ function __pg_parse_f64(s) {
 function __pg_cell_typed(h, row, col, which, out) {
   const c = __pg_result_conn(h);
   if (!c) return 3;
-  const cell = __pg_cell(c, Math.trunc(row), Math.trunc(col));
+  const cell = __pg_cell(c, __truncn(row), __truncn(col));
   if (cell === undefined) return 1;
   if (cell === null) return 3;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   const t = __latin1(cell).trim();
   if (which === 0) {
@@ -24810,7 +24931,7 @@ function __pg_cell_typed(h, row, col, which, out) {
 function __pg_rows_affected(h, out) {
   const c = __pg_result_conn(h);
   if (!c) return 3;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   const tag = c.tag.trim();
   const n = tag.length;
@@ -24877,33 +24998,33 @@ function __pg_rows_affected(h, out) {
    sa_std_last_error. */
 const __net_sockopt_bytes = new Map();
 function __net_sockopt_key(h, level, opt) {
-  return Math.trunc(h) + "|" + Math.trunc(level) + "|" + Math.trunc(opt);
+  return __truncn(h) + "|" + __truncn(level) + "|" + __truncn(opt);
 }
 function __net_setsockopt(h, level, opt, ptr, vlen) {
-  vlen = Math.trunc(vlen);
+  vlen = __truncn(vlen);
   let data;
   try {
-    if (vlen > 0 && Math.trunc(ptr) === 0) return 6;
+    if (vlen > 0 && __truncn(ptr) === 0) return 6;
     data = __bytes(ptr, vlen);
   } catch (e) { return 6; }
   __net_sockopt_bytes.set(__net_sockopt_key(h, level, opt), data);
-  let m = __net_opts.get(Math.trunc(h));
-  if (!m) { m = new Map(); __net_opts.set(Math.trunc(h), m); }
-  m.set(Math.trunc(level) + ":" + Math.trunc(opt), 0);
+  let m = __net_opts.get(__truncn(h));
+  if (!m) { m = new Map(); __net_opts.set(__truncn(h), m); }
+  m.set(__truncn(level) + ":" + __truncn(opt), 0);
   return 0;
 }
 function __net_getsockopt(h, level, opt, buf, cap, outLen) {
   const data = __net_sockopt_bytes.get(__net_sockopt_key(h, level, opt))
     || new Uint8Array(0);
-  const n = Math.min(Math.trunc(cap), data.length);
-  if (n > 0 && Math.trunc(buf) !== 0) __mem.set(data.subarray(0, n), Math.trunc(buf));
-  outLen = Math.trunc(outLen);
+  const n = Math.min(__truncn(cap), data.length);
+  if (n > 0 && __truncn(buf) !== 0) __mem.set(data.subarray(0, n), __truncn(buf));
+  outLen = __truncn(outLen);
   if (outLen === 0) throw new Error("sa-js: store to non-pointer");
   __store(outLen, "u64", data.length);
   return 0;
 }
 function __net_setsockopt_int(h, level, opt, v) {
-  const x = Math.trunc(v);
+  const x = __truncn(v);
   __net_sockopt_bytes.set(__net_sockopt_key(h, level, opt),
     new Uint8Array([x & 0xFF, (x >> 8) & 0xFF,
                     (x >> 16) & 0xFF, (x >> 24) & 0xFF]));
@@ -24913,30 +25034,30 @@ function __net_getsockopt_int(h, level, opt, out) {
   const d = __net_sockopt_bytes.get(__net_sockopt_key(h, level, opt));
   const v = d && d.length >= 4
     ? (d[0] | (d[1] << 8) | (d[2] << 16) | (d[3] << 24)) : 0;
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "i32", v);
   return 0;
 }
 function __net_hash_hex(algo, need, ptr, len, buf, cap, outLen) {
-  outLen = Math.trunc(outLen);
+  outLen = __truncn(outLen);
   if (outLen === 0) throw new Error("sa-js: store to non-pointer");
   __store(outLen, "u64", 0);
-  if (Math.trunc(cap) < need) return 9;
+  if (__truncn(cap) < need) return 9;
   const crypto = __node_crypto();
   if (!crypto) throw new Error("sa-js: net hash needs node crypto");
   try {
-    len = Math.trunc(len);
-    if (len > 0 && Math.trunc(ptr) === 0) return 6;
+    len = __truncn(len);
+    if (len > 0 && __truncn(ptr) === 0) return 6;
     const hex = crypto.createHash(algo)
       .update(__bytes(ptr, len)).digest("hex").slice(0, need);
-    if (Math.trunc(buf) !== 0) __mem.set(__encoder.encode(hex), Math.trunc(buf));
+    if (__truncn(buf) !== 0) __mem.set(__encoder.encode(hex), __truncn(buf));
     __store(outLen, "u64", need);
     return 0;
   } catch (e) { return 6; }
 }
 function __net_error_from_status(c) {
-  switch (Math.trunc(c)) {
+  switch (__truncn(c)) {
     case 0: return 0; case 1: return 10; case 2: return 11;
     case 3: return 12; case 4: return 8; case 5: return 13;
     case 6: return 14; case 7: return 15; case 8: return 9;
@@ -24944,7 +25065,7 @@ function __net_error_from_status(c) {
   }
 }
 function __net_error_from_posix(c) {
-  switch (Math.trunc(c)) {
+  switch (__truncn(c)) {
     case 0: return 0;
     case 1: case 13: return 8;
     case 2: case 20: return 12;
@@ -24975,7 +25096,7 @@ function __net_error_from_posix(c) {
   }
 }
 function __net_error_from_wsa(c) {
-  switch (Math.trunc(c)) {
+  switch (__truncn(c)) {
     case 0: return 0;
     case 10004: return 24;
     case 10013: return 8;
@@ -25010,20 +25131,20 @@ const __NET_ERROR_NAMES = ["ok", "unknown", "dns", "connection_refused",
   "broken_pipe", "already_exists", "interrupted", "unexpected_eof",
   "invalid_data", "network_down", "write_zero"];
 function __net_error_code_name(code, buf, cap, outLen) {
-  code = Math.trunc(code);
-  cap = Math.trunc(cap);
+  code = __truncn(code);
+  cap = __truncn(cap);
   const name = code >= 0 && code < __NET_ERROR_NAMES.length
     ? __NET_ERROR_NAMES[code] : "unknown";
-  if (Math.trunc(outLen) !== 0) __store(Math.trunc(outLen), "u64", name.length);
+  if (__truncn(outLen) !== 0) __store(__truncn(outLen), "u64", name.length);
   if (cap === 0) return 0;
-  if (Math.trunc(buf) === 0) return 1;
+  if (__truncn(buf) === 0) return 1;
   if (cap < 0) throw new Error("sa-js: negative cap");
   const cl = Math.min(cap, name.length);
-  __mem.set(__encoder.encode(name.slice(0, cl)), Math.trunc(buf));
+  __mem.set(__encoder.encode(name.slice(0, cl)), __truncn(buf));
   return cl !== name.length ? 9 : 0;
 }
 function __net_hostname(buf, cap, outLen) {
-  outLen = Math.trunc(outLen);
+  outLen = __truncn(outLen);
   if (outLen === 0) throw new Error("sa-js: store to non-pointer");
   __store(outLen, "u64", 0);
   let name = "";
@@ -25035,13 +25156,13 @@ function __net_hostname(buf, cap, outLen) {
     if (os) name = os.hostname();
   } catch (e) { name = ""; }
   const enc = __encoder.encode(name);
-  if (enc.length > Math.trunc(cap)) return 9;
-  if (Math.trunc(buf) !== 0) __mem.set(enc, Math.trunc(buf));
+  if (enc.length > __truncn(cap)) return 9;
+  if (__truncn(buf) !== 0) __mem.set(enc, __truncn(buf));
   __store(outLen, "u64", enc.length);
   return 0;
 }
 function __net_ifaddrs_json(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
   const cp = __node_cp();
@@ -25108,8 +25229,8 @@ function __net_ifaddrs_json(out) {
   return 0;
 }
 function __net_addr_reverse_lookup(h, buf, cap, outLen) {
-  if (Math.trunc(outLen) === 0) return __finish(1);
-  const na = __net_addrs.get(Math.trunc(h));
+  if (__truncn(outLen) === 0) return __finish(1);
+  const na = __net_addrs.get(__truncn(h));
   if (!na) return __finish(2);
   /* the interpreter's Unix.gethostbyaddr rejects inet6
      addresses, so a v6 addr always fails 6 there */
@@ -25129,13 +25250,13 @@ function __net_addr_reverse_lookup(h, buf, cap, outLen) {
       || res.stdout === "")
     return __finish(6);
   const enc = __encoder.encode(res.stdout);
-  __store(Math.trunc(outLen), "u64", enc.length);
-  if (enc.length > Math.trunc(cap)) return __finish(9);
-  if (Math.trunc(buf) !== 0) __mem.set(enc, Math.trunc(buf));
+  __store(__truncn(outLen), "u64", enc.length);
+  if (enc.length > __truncn(cap)) return __finish(9);
+  if (__truncn(buf) !== 0) __mem.set(enc, __truncn(buf));
   return __finish(0);
 }
 function __net_poll_resolve(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const e = __fs_files.get(h);
   if (e) {
     if (e.netId !== undefined) return { id: e.netId };
@@ -25150,22 +25271,22 @@ function __net_poll_resolve(h) {
   return null;
 }
 function __net_poll_wait(handles, interests, count, timeoutMs, masks, outCount) {
-  count = Math.trunc(count);
-  timeoutMs = Math.trunc(timeoutMs);
-  if (Math.trunc(outCount) === 0) return 1;
-  __store(Math.trunc(outCount), "u64", 0);
+  count = __truncn(count);
+  timeoutMs = __truncn(timeoutMs);
+  if (__truncn(outCount) === 0) return 1;
+  __store(__truncn(outCount), "u64", 0);
   if (count < 0 || count > 4096) return 1;
   if (count === 0) {
     __select_fallback([], [], timeoutMs);
     return 0;
   }
-  if (Math.trunc(handles) === 0 || Math.trunc(interests) === 0
-      || Math.trunc(masks) === 0)
+  if (__truncn(handles) === 0 || __truncn(interests) === 0
+      || __truncn(masks) === 0)
     return 1;
   const entries = [];
   for (let i = 0; i < count; i++) {
-    const hv = __load(Math.trunc(handles) + i * 8, "u64");
-    const iv = __load(Math.trunc(interests) + i * 4, "u32");
+    const hv = __load(__truncn(handles) + i * 8, "u64");
+    const iv = __load(__truncn(interests) + i * 4, "u32");
     const r = __net_poll_resolve(hv);
     if (!r) return 2;
     r.interest = iv;
@@ -25229,18 +25350,18 @@ function __net_poll_wait(handles, interests, count, timeoutMs, masks, outCount) 
   let ready = 0;
   result.forEach(function (m, i) {
     if (m !== 0) ready++;
-    __store(Math.trunc(masks) + i * 4, "u32", m);
+    __store(__truncn(masks) + i * 4, "u32", m);
   });
-  __store(Math.trunc(outCount), "u64", ready);
+  __store(__truncn(outCount), "u64", ready);
   return 0;
 }
 function __net_raw_socket(dom, typ, proto, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   __store(out, "u64", 0);
-  dom = Math.trunc(dom);
-  typ = Math.trunc(typ);
-  proto = Math.trunc(proto);
+  dom = __truncn(dom);
+  typ = __truncn(typ);
+  proto = __truncn(proto);
   if (!(dom === 2 || dom === 10)) return 1;
   if (!(typ === 3 || typ === 2)) return 1;
   if (proto < 0 || proto > 255) return 1;
@@ -26424,28 +26545,28 @@ function __ssh_register_buffer(bytes) {
   return h;
 }
 function __ssh_supported(out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u32", 3);
   return 0;
 }
 function __ssh_buffer_data(h) {
-  const b = __ssh_buffers.get(Math.trunc(h));
+  const b = __ssh_buffers.get(__truncn(h));
   return b ? __intern(b) : 0;
 }
 function __ssh_buffer_len(h) {
-  const b = __ssh_buffers.get(Math.trunc(h));
+  const b = __ssh_buffers.get(__truncn(h));
   return b ? b.length : 0;
 }
 function __ssh_buffer_free(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (!__ssh_buffers.has(h)) return 2;
   __ssh_buffers.delete(h);
   return 0;
 }
 function __ssh_str_arg(ptr, len, cap) {
-  ptr = Math.trunc(ptr);
-  len = Math.trunc(len);
+  ptr = __truncn(ptr);
+  len = __truncn(len);
   if (ptr === 0 || len < 0 || len > cap) return null;
   try { return __bytes(ptr, len); } catch (e) { return null; }
 }
@@ -26461,12 +26582,12 @@ function __ssh_dial(hostBytes, port) {
   return id;
 }
 function __ssh_client_connect(hostPtr, hostLen, port, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  hostPtr = Math.trunc(hostPtr);
-  hostLen = Math.trunc(hostLen);
-  port = Math.trunc(port);
+  hostPtr = __truncn(hostPtr);
+  hostLen = __truncn(hostLen);
+  port = __truncn(port);
   if (hostPtr === 0 || hostLen < 0 || hostLen > 65536
       || port < 1 || port > 65535) return 1;
   let host;
@@ -26486,14 +26607,14 @@ function __ssh_client_connect(hostPtr, hostLen, port, out) {
   return 0;
 }
 function __ssh_server_listen(addrPtr, addrLen, port, hkPtr, hkLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  addrPtr = Math.trunc(addrPtr);
-  addrLen = Math.trunc(addrLen);
-  hkPtr = Math.trunc(hkPtr);
-  hkLen = Math.trunc(hkLen);
-  port = Math.trunc(port);
+  addrPtr = __truncn(addrPtr);
+  addrLen = __truncn(addrLen);
+  hkPtr = __truncn(hkPtr);
+  hkLen = __truncn(hkLen);
+  port = __truncn(port);
   if (hkPtr === 0 || addrLen < 0 || addrLen > 65536
       || hkLen < 0 || hkLen > 65536
       || port < 0 || port > 65535
@@ -26529,10 +26650,10 @@ function __ssh_server_listen(addrPtr, addrLen, port, hkPtr, hkLen, out) {
   return 0;
 }
 function __ssh_server_accept(bindH, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  const bind = __ssh_binds.get(Math.trunc(bindH));
+  const bind = __ssh_binds.get(__truncn(bindH));
   if (!bind) return 2;
   const resp = __net_cmd("accept " + bind.id);
   if (!resp || !resp.startsWith("ok ")) return 7;
@@ -26553,10 +26674,10 @@ function __ssh_server_accept(bindH, out) {
   return 0;
 }
 function __ssh_server_channel_accept(sessH, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  const ss = __ssh_server_sessions.get(Math.trunc(sessH));
+  const ss = __ssh_server_sessions.get(__truncn(sessH));
   if (!ss) return 2;
   try {
     if (!ss.authed) __ssh_throw(6);
@@ -26569,7 +26690,7 @@ function __ssh_server_channel_accept(sessH, out) {
   } catch (e) { return e && e.ssh ? 6 : 6; }
 }
 function __ssh_client_op(name, args) {
-  const h = Math.trunc(args[0]);
+  const h = __truncn(args[0]);
   const client = __ssh_sessions.get(h);
   if (!client) return 2;
   const s = client.sess;
@@ -26579,9 +26700,9 @@ function __ssh_client_op(name, args) {
   };
   try {
     if (name === "fingerprint") {
-      const out = Math.trunc(args[1]);
-      const cap = Math.trunc(args[2]);
-      const outLen = Math.trunc(args[3]);
+      const out = __truncn(args[1]);
+      const cap = __truncn(args[2]);
+      const outLen = __truncn(args[3]);
       if (outLen === 0) return 1;
       if (!s.hostKeyBlob) return 6;
       const fp = __encoder.encode(
@@ -26619,10 +26740,10 @@ function __ssh_client_op(name, args) {
       return 0;
     }
     if (name === "exec") {
-      if (Math.trunc(args[1]) === 0) return 1;
-      const outStdout = Math.trunc(args[3]);
-      const outStderr = Math.trunc(args[4]);
-      const outExit = Math.trunc(args[5]);
+      if (__truncn(args[1]) === 0) return 1;
+      const outStdout = __truncn(args[3]);
+      const outStderr = __truncn(args[4]);
+      const outExit = __truncn(args[5]);
       if (outStdout === 0 || outStderr === 0 || outExit === 0)
         return 1;
       __store(outStdout, "u64", 0);
@@ -26642,7 +26763,7 @@ function __ssh_client_op(name, args) {
       return 0;
     }
     if (name === "sftp_read") {
-      const out = Math.trunc(args[3]);
+      const out = __truncn(args[3]);
       if (out === 0) return 1;
       __store(out, "u64", 0);
       const path = __ssh_str_arg(args[1], args[2], 65536);
@@ -26664,8 +26785,8 @@ function __ssh_client_op(name, args) {
       return 0;
     }
     if (name === "sftp_stat") {
-      if (Math.trunc(args[1]) === 0 || Math.trunc(args[3]) === 0
-          || Math.trunc(args[4]) === 0) return 1;
+      if (__truncn(args[1]) === 0 || __truncn(args[3]) === 0
+          || __truncn(args[4]) === 0) return 1;
       const path = __ssh_str_arg(args[1], args[2], 65536);
       if (!path) return 1;
       let sf;
@@ -26674,8 +26795,8 @@ function __ssh_client_op(name, args) {
       try {
         res = __ssh_sftp_stat(sf, path);
       } catch (e) { return 3; }
-      __dv.setBigInt64(Math.trunc(args[3]), res[0], true);
-      __store(Math.trunc(args[4]), "u32", res[1] ? 1 : 0);
+      __dv.setBigInt64(__truncn(args[3]), res[0], true);
+      __store(__truncn(args[4]), "u32", res[1] ? 1 : 0);
       return 0;
     }
     /* session_close */
@@ -26687,7 +26808,7 @@ function __ssh_client_op(name, args) {
   }
 }
 function __ssh_server_bind_close(h) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const bind = __ssh_binds.get(h);
   if (!bind) return 2;
   __ssh_binds.delete(h);
@@ -26786,24 +26907,24 @@ function __ssh_server_auth_next_inner(ss) {
   }
 }
 function __ssh_server_op(name, args) {
-  const h = Math.trunc(args[0]);
+  const h = __truncn(args[0]);
   const ss = __ssh_server_sessions.get(h);
   if (!ss) return 2;
   try {
     if (name === "auth_next") {
-      if (Math.trunc(args[1]) === 0 || Math.trunc(args[2]) === 0
-          || Math.trunc(args[3]) === 0 || Math.trunc(args[4]) === 0)
+      if (__truncn(args[1]) === 0 || __truncn(args[2]) === 0
+          || __truncn(args[3]) === 0 || __truncn(args[4]) === 0)
         return 1;
       let pa;
       try {
         pa = __ssh_server_auth_next_inner(ss);
       } catch (e) { return e && e.ssh ? e.ssh : 6; }
-      __store(Math.trunc(args[1]), "u32", pa.kind);
-      __store(Math.trunc(args[2]), "u64",
+      __store(__truncn(args[1]), "u32", pa.kind);
+      __store(__truncn(args[2]), "u64",
               __ssh_register_buffer(pa.user));
-      __store(Math.trunc(args[3]), "u64",
+      __store(__truncn(args[3]), "u64",
               __ssh_register_buffer(pa.secret));
-      __store(Math.trunc(args[4]), "i32", pa.state);
+      __store(__truncn(args[4]), "i32", pa.state);
       return 0;
     }
     if (name === "auth_accept") {
@@ -26830,9 +26951,9 @@ function __ssh_server_op(name, args) {
       return 0;
     }
     if (name === "channel_exec") {
-      if (Math.trunc(args[1]) === 0 || Math.trunc(args[2]) === 0)
+      if (__truncn(args[1]) === 0 || __truncn(args[2]) === 0)
         return 1;
-      __store(Math.trunc(args[2]), "u64", 0);
+      __store(__truncn(args[2]), "u64", 0);
       if (!ss.channel) return 1;
       const ch = ss.channel;
       let pumped = 0;
@@ -26845,8 +26966,8 @@ function __ssh_server_op(name, args) {
             if (want)
               __ssh_send_packet(ss.sess,
                                 __ssh_build(99, [__ssh_u32b(ch.peerId)]));
-            __store(Math.trunc(args[1]), "u32", 1);
-            __store(Math.trunc(args[2]), "u64",
+            __store(__truncn(args[1]), "u32", 1);
+            __store(__truncn(args[2]), "u64",
                     __ssh_register_buffer(command));
             return 0;
           }
@@ -26854,7 +26975,7 @@ function __ssh_server_op(name, args) {
             if (want)
               __ssh_send_packet(ss.sess,
                                 __ssh_build(99, [__ssh_u32b(ch.peerId)]));
-            __store(Math.trunc(args[1]), "u32", 2);
+            __store(__truncn(args[1]), "u32", 2);
             return 0;
           }
           if (want)
@@ -26875,28 +26996,28 @@ function __ssh_server_op(name, args) {
   }
 }
 function __ssh_channel_op(name, args) {
-  const h = Math.trunc(args[0]);
+  const h = __truncn(args[0]);
   const ch = __ssh_channels.get(h);
   if (!ch) return 2;
   try {
     if (name === "write") {
-      if (Math.trunc(args[2]) === 0 || Math.trunc(args[4]) === 0)
+      if (__truncn(args[2]) === 0 || __truncn(args[4]) === 0)
         return 1;
-      const len = Math.trunc(args[3]);
+      const len = __truncn(args[3]);
       if (len < 0 || len > 64 * 1024 * 1024) return 1;
       let data;
-      try { data = __bytes(Math.trunc(args[2]), len); }
+      try { data = __bytes(__truncn(args[2]), len); }
       catch (e) { return 1; }
       try {
-        __ssh_channel_write_data(ch, data, Math.trunc(args[1]) === 1);
+        __ssh_channel_write_data(ch, data, __truncn(args[1]) === 1);
       } catch (e) { return 6; }
-      __store(Math.trunc(args[4]), "u64", data.length);
+      __store(__truncn(args[4]), "u64", data.length);
       return 0;
     }
     if (name === "read") {
-      if (Math.trunc(args[2]) === 0 || Math.trunc(args[4]) === 0)
+      if (__truncn(args[2]) === 0 || __truncn(args[4]) === 0)
         return 1;
-      const cap = Math.trunc(args[3]);
+      const cap = __truncn(args[3]);
       if (cap < 0 || cap > 64 * 1024 * 1024) return 1;
       let data;
       try {
@@ -26923,8 +27044,8 @@ function __ssh_channel_op(name, args) {
           }
         }
       } catch (e) { return 6; }
-      if (data.length > 0) __mem.set(data, Math.trunc(args[2]));
-      __store(Math.trunc(args[4]), "u64", data.length);
+      if (data.length > 0) __mem.set(data, __truncn(args[2]));
+      __store(__truncn(args[4]), "u64", data.length);
       return 0;
     }
     if (name === "send_exit") {
@@ -26932,7 +27053,7 @@ function __ssh_channel_op(name, args) {
         __ssh_send_packet(ch.sess, __ssh_build(98, [
           __ssh_u32b(ch.peerId), __ssh_str("exit-status"),
           new Uint8Array([0]),
-          __ssh_u32b(Math.trunc(args[1]) >>> 0)]));
+          __ssh_u32b(__truncn(args[1]) >>> 0)]));
       } catch (e) { return 6; }
       return 0;
     }
@@ -27384,7 +27505,7 @@ function __ts_valid_name(bytes) {
    unsigned 64-bit value, so a negative JS number is
    huge and fails every bound below. */
 function __ts_len_bad(len, max) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   return len < 0 || len > max;
 }
 function __ts_available() {
@@ -27392,7 +27513,7 @@ function __ts_available() {
   return p ? parseInt(p[1], 10) : 0;
 }
 function __ts_new_handle(cmd, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
   const p = __ts_cmd(cmd);
@@ -27402,21 +27523,21 @@ function __ts_new_handle(cmd, out) {
   return status;
 }
 function __ts_set_language(h, namePtr, nameLen) {
-  namePtr = Math.trunc(namePtr);
-  if (namePtr === 0 || __ts_len_bad(nameLen, 64) || Math.trunc(nameLen) === 0)
+  namePtr = __truncn(namePtr);
+  if (namePtr === 0 || __ts_len_bad(nameLen, 64) || __truncn(nameLen) === 0)
     return 1;
   const name = __bytes(namePtr, nameLen);
   if (!__ts_valid_name(name)) return 1;
-  const p = __ts_cmd("set_language " + Math.trunc(h) + " " + __pty_b64(name));
+  const p = __ts_cmd("set_language " + __truncn(h) + " " + __pty_b64(name));
   return p ? parseInt(p[1], 10) : 8;
 }
 function __ts_parse(h, srcPtr, srcLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  srcPtr = Math.trunc(srcPtr);
+  srcPtr = __truncn(srcPtr);
   if (srcPtr === 0 || __ts_len_bad(srcLen, 4294967295)) return 1;
-  const p = __ts_cmd("parse " + Math.trunc(h) + " "
+  const p = __ts_cmd("parse " + __truncn(h) + " "
     + __pty_b64(__bytes(srcPtr, srcLen)));
   if (!p) return 8;
   const status = parseInt(p[1], 10);
@@ -27424,33 +27545,33 @@ function __ts_parse(h, srcPtr, srcLen, out) {
   return status;
 }
 function __ts_parse_incremental(h, oldTree, srcPtr, srcLen, out) {
-  if (Math.trunc(oldTree) === 0) return 1;
-  out = Math.trunc(out);
+  if (__truncn(oldTree) === 0) return 1;
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  srcPtr = Math.trunc(srcPtr);
+  srcPtr = __truncn(srcPtr);
   if (srcPtr === 0 || __ts_len_bad(srcLen, 4294967295)) return 1;
-  const p = __ts_cmd("parse_inc " + Math.trunc(h) + " "
-    + Math.trunc(oldTree) + " " + __pty_b64(__bytes(srcPtr, srcLen)));
+  const p = __ts_cmd("parse_inc " + __truncn(h) + " "
+    + __truncn(oldTree) + " " + __pty_b64(__bytes(srcPtr, srcLen)));
   if (!p) return 8;
   const status = parseInt(p[1], 10);
   if (status === 0) __store(out, "u64", parseInt(p[2], 10));
   return status;
 }
 function __ts_query_new(langPtr, langLen, srcPtr, srcLen, out, errOff, errKind) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  errOff = Math.trunc(errOff);
-  errKind = Math.trunc(errKind);
+  errOff = __truncn(errOff);
+  errKind = __truncn(errKind);
   if (errOff !== 0) __store(errOff, "u32", 0);
   if (errKind !== 0) __store(errKind, "u32", 0);
-  langPtr = Math.trunc(langPtr);
-  if (langPtr === 0 || __ts_len_bad(langLen, 64) || Math.trunc(langLen) === 0)
+  langPtr = __truncn(langPtr);
+  if (langPtr === 0 || __ts_len_bad(langLen, 64) || __truncn(langLen) === 0)
     return 1;
   const name = __bytes(langPtr, langLen);
   if (!__ts_valid_name(name)) return 1;
-  srcPtr = Math.trunc(srcPtr);
+  srcPtr = __truncn(srcPtr);
   if (srcPtr === 0 || __ts_len_bad(srcLen, 4294967295)) return 1;
   const p = __ts_cmd("query_new " + __pty_b64(name) + " "
     + __pty_b64(__bytes(srcPtr, srcLen)));
@@ -27462,10 +27583,10 @@ function __ts_query_new(langPtr, langLen, srcPtr, srcLen, out, errOff, errKind) 
   return status;
 }
 function __ts_handle_out(cmd, h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  const p = __ts_cmd(cmd + " " + Math.trunc(h));
+  const p = __ts_cmd(cmd + " " + __truncn(h));
   if (!p) return 2;
   const status = parseInt(p[1], 10);
   const handle = parseInt(p[2], 10);
@@ -27473,22 +27594,22 @@ function __ts_handle_out(cmd, h, out) {
   return status;
 }
 function __ts_u32_out(cmd, h, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u32", 0);
-  const p = __ts_cmd(cmd + " " + Math.trunc(h));
+  const p = __ts_cmd(cmd + " " + __truncn(h));
   if (!p) return 2;
   const status = parseInt(p[1], 10);
   if (status === 0) __store(out, "u32", parseInt(p[2], 10));
   return status;
 }
 function __ts_pair_out(cmd, h, out1, out2) {
-  out1 = Math.trunc(out1);
-  out2 = Math.trunc(out2);
+  out1 = __truncn(out1);
+  out2 = __truncn(out2);
   if (out1 === 0 || out2 === 0) return 1;
   __store(out1, "u32", 0);
   __store(out2, "u32", 0);
-  const p = __ts_cmd(cmd + " " + Math.trunc(h));
+  const p = __ts_cmd(cmd + " " + __truncn(h));
   if (!p) return 2;
   const status = parseInt(p[1], 10);
   if (status === 0) {
@@ -27498,11 +27619,11 @@ function __ts_pair_out(cmd, h, out1, out2) {
   return status;
 }
 function __ts_node_child(h, index, named, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  const p = __ts_cmd("node_child " + Math.trunc(h) + " "
-    + (Math.trunc(index) >>> 0) + " " + (Math.trunc(named) >>> 0));
+  const p = __ts_cmd("node_child " + __truncn(h) + " "
+    + (__truncn(index) >>> 0) + " " + (__truncn(named) >>> 0));
   if (!p) return 2;
   const status = parseInt(p[1], 10);
   const handle = parseInt(p[2], 10);
@@ -27510,14 +27631,14 @@ function __ts_node_child(h, index, named, out) {
   return status;
 }
 function __ts_node_child_by_field(h, fieldPtr, fieldLen, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 1;
   __store(out, "u64", 0);
-  fieldPtr = Math.trunc(fieldPtr);
+  fieldPtr = __truncn(fieldPtr);
   if (fieldPtr === 0 || __ts_len_bad(fieldLen, 64)
-      || Math.trunc(fieldLen) === 0)
+      || __truncn(fieldLen) === 0)
     return 1;
-  const p = __ts_cmd("node_child_by_field " + Math.trunc(h) + " "
+  const p = __ts_cmd("node_child_by_field " + __truncn(h) + " "
     + __pty_b64(__bytes(fieldPtr, fieldLen)));
   if (!p) return 2;
   const status = parseInt(p[1], 10);
@@ -27526,14 +27647,14 @@ function __ts_node_child_by_field(h, fieldPtr, fieldLen, out) {
   return status;
 }
 function __ts_next_match(cursor, outHas, outPattern, outCaptures) {
-  outHas = Math.trunc(outHas);
-  outPattern = Math.trunc(outPattern);
-  outCaptures = Math.trunc(outCaptures);
+  outHas = __truncn(outHas);
+  outPattern = __truncn(outPattern);
+  outCaptures = __truncn(outCaptures);
   if (outHas === 0 || outPattern === 0 || outCaptures === 0) return 1;
   __store(outHas, "u32", 0);
   __store(outPattern, "u32", 0);
   __store(outCaptures, "u32", 0);
-  const p = __ts_cmd("query_next_match " + Math.trunc(cursor));
+  const p = __ts_cmd("query_next_match " + __truncn(cursor));
   if (!p) return 2;
   const status = parseInt(p[1], 10);
   if (status === 0) {
@@ -27544,13 +27665,13 @@ function __ts_next_match(cursor, outHas, outPattern, outCaptures) {
   return status;
 }
 function __ts_match_capture(cursor, index, outNode, outCapture) {
-  outNode = Math.trunc(outNode);
-  outCapture = Math.trunc(outCapture);
+  outNode = __truncn(outNode);
+  outCapture = __truncn(outCapture);
   if (outNode === 0 || outCapture === 0) return 1;
   __store(outNode, "u64", 0);
   __store(outCapture, "u32", 0);
-  const p = __ts_cmd("query_match_capture " + Math.trunc(cursor) + " "
-    + (Math.trunc(index) >>> 0));
+  const p = __ts_cmd("query_match_capture " + __truncn(cursor) + " "
+    + (__truncn(index) >>> 0));
   if (!p) return 2;
   const status = parseInt(p[1], 10);
   const handle = parseInt(p[2], 10);
@@ -27565,14 +27686,14 @@ function __ts_match_capture(cursor, index, outNode, outCapture) {
    (unsigned) is 9 with the buffer untouched, a null
    buffer with nonempty text is 1. */
 function __ts_copy_out(text, buf, cap, outLen) {
-  outLen = Math.trunc(outLen);
+  outLen = __truncn(outLen);
   if (outLen === 0) return 1;
-  cap = Math.trunc(cap);
+  cap = __truncn(cap);
   if (cap >= 0 && text.length > cap) {
     __store(outLen, "u64", text.length);
     return 9;
   }
-  buf = Math.trunc(buf);
+  buf = __truncn(buf);
   if (text.length > 0 && buf === 0) {
     __store(outLen, "u64", text.length);
     return 1;
@@ -27582,7 +27703,7 @@ function __ts_copy_out(text, buf, cap, outLen) {
   return 0;
 }
 function __ts_text(cmd, h, buf, cap, outLen) {
-  const p = __ts_cmd(cmd + " " + Math.trunc(h));
+  const p = __ts_cmd(cmd + " " + __truncn(h));
   if (!p) return 2;
   const status = parseInt(p[1], 10);
   if (status !== 0) return status;
@@ -27591,8 +27712,8 @@ function __ts_text(cmd, h, buf, cap, outLen) {
   return __ts_copy_out(text, buf, cap, outLen);
 }
 function __ts_capture_name(h, index, buf, cap, outLen) {
-  const p = __ts_cmd("query_capture_name " + Math.trunc(h) + " "
-    + (Math.trunc(index) >>> 0));
+  const p = __ts_cmd("query_capture_name " + __truncn(h) + " "
+    + (__truncn(index) >>> 0));
   if (!p) return 2;
   const status = parseInt(p[1], 10);
   if (status !== 0) return status;
@@ -27601,19 +27722,19 @@ function __ts_capture_name(h, index, buf, cap, outLen) {
   return __ts_copy_out(text, buf, cap, outLen);
 }
 function __ts_simple(cmd, a, b, c) {
-  let line = cmd + " " + Math.trunc(a);
-  if (b !== undefined) line += " " + Math.trunc(b);
-  if (c !== undefined) line += " " + Math.trunc(c);
+  let line = cmd + " " + __truncn(a);
+  if (b !== undefined) line += " " + __truncn(b);
+  if (c !== undefined) line += " " + __truncn(c);
   const p = __ts_cmd(line);
   return p ? parseInt(p[1], 10) : 2;
 }
 function __ts_tree_edit(h, a, b, c, d, e, f, g, i, j) {
-  const p = __ts_cmd("tree_edit " + Math.trunc(h)
-    + " " + (Math.trunc(a) >>> 0) + " " + (Math.trunc(b) >>> 0)
-    + " " + (Math.trunc(c) >>> 0) + " " + (Math.trunc(d) >>> 0)
-    + " " + (Math.trunc(e) >>> 0) + " " + (Math.trunc(f) >>> 0)
-    + " " + (Math.trunc(g) >>> 0) + " " + (Math.trunc(i) >>> 0)
-    + " " + (Math.trunc(j) >>> 0));
+  const p = __ts_cmd("tree_edit " + __truncn(h)
+    + " " + (__truncn(a) >>> 0) + " " + (__truncn(b) >>> 0)
+    + " " + (__truncn(c) >>> 0) + " " + (__truncn(d) >>> 0)
+    + " " + (__truncn(e) >>> 0) + " " + (__truncn(f) >>> 0)
+    + " " + (__truncn(g) >>> 0) + " " + (__truncn(i) >>> 0)
+    + " " + (__truncn(j) >>> 0));
   return p ? parseInt(p[1], 10) : 2;
 }
 
@@ -27712,7 +27833,7 @@ function __hsrv_reason(status) {
   }
 }
 function __hsrv_new(out, v2) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (v2 && out === 0) return 5;
   const h = __next_handle++;
   __hsrv_servers.set(h, { id: null, maxBody: 2097152, stopped: false });
@@ -27721,12 +27842,12 @@ function __hsrv_new(out, v2) {
   return 0;
 }
 function __hsrv_start(h, hostPtr, hostLen, port, v2) {
-  hostPtr = Math.trunc(hostPtr);
-  hostLen = Math.trunc(hostLen);
+  hostPtr = __truncn(hostPtr);
+  hostLen = __truncn(hostLen);
   const hostBytes = hostLen <= 0 ? new Uint8Array(0)
     : __http_bytes(hostPtr, hostLen);
   if (v2 && (hostLen === 0 || hostPtr === 0)) return 5;
-  const srv = __hsrv_servers.get(Math.trunc(h));
+  const srv = __hsrv_servers.get(__truncn(h));
   if (!srv) return v2 ? 5 : 2;
   const host = __http_latin1(hostBytes);
   let ip = null;
@@ -27739,7 +27860,7 @@ function __hsrv_start(h, hostPtr, hostLen, port, v2) {
   if (!ip) return v2 ? 6 : 2;
   const resp = __net_cmd("listen 4 "
     + __pty_b64(__encoder.encode(ip)) + " "
-    + (Math.trunc(port) & 0xFFFF) + " 0 16");
+    + (__truncn(port) & 0xFFFF) + " 0 16");
   if (!resp || !resp.startsWith("ok ")) return v2 ? 6 : 2;
   srv.id = parseInt(resp.split(" ")[1], 10);
   return 0;
@@ -27812,12 +27933,12 @@ function __hsrv_accept_conn(srv) {
 }
 function __hsrv_accept(h, timeoutMs, out, mode) {
   const v2 = mode !== 0;
-  out = Math.trunc(out);
-  timeoutMs = Math.trunc(timeoutMs);
+  out = __truncn(out);
+  timeoutMs = __truncn(timeoutMs);
   if (v2 && out === 0) return 5;
   if (mode === 2 && timeoutMs === 0) return 5;
   if (v2) __store(out, "u64", 0);
-  const srv = __hsrv_servers.get(Math.trunc(h));
+  const srv = __hsrv_servers.get(__truncn(h));
   if (!srv || srv.id === null) return v2 ? 5 : 2;
   if (v2) {
     const wait = mode === 2 ? 0 : timeoutMs;
@@ -27840,11 +27961,11 @@ function __hsrv_accept(h, timeoutMs, out, mode) {
   }
 }
 function __hsrv_req_slice(h, outPtr, outLen, pick) {
-  const r = __hsrv_reqs.get(Math.trunc(h));
+  const r = __hsrv_reqs.get(__truncn(h));
   if (!r) return 2;
   const bytes = pick(r);
-  outPtr = Math.trunc(outPtr);
-  outLen = Math.trunc(outLen);
+  outPtr = __truncn(outPtr);
+  outLen = __truncn(outLen);
   if (outPtr === 0 || outLen === 0)
     throw new Error("sa-js: store to non-pointer");
   __store(outPtr, "ptr", __intern(bytes));
@@ -27852,12 +27973,12 @@ function __hsrv_req_slice(h, outPtr, outLen, pick) {
   return 0;
 }
 function __hsrv_req_target(h, outPtr, outLen, query) {
-  outPtr = Math.trunc(outPtr);
-  outLen = Math.trunc(outLen);
+  outPtr = __truncn(outPtr);
+  outLen = __truncn(outLen);
   if (outPtr === 0 || outLen === 0) return 5;
   __store(outPtr, "u64", 0);
   __store(outLen, "u64", 0);
-  const r = __hsrv_reqs.get(Math.trunc(h));
+  const r = __hsrv_reqs.get(__truncn(h));
   if (!r) return 5;
   let v = r.target;
   if (query) {
@@ -27871,12 +27992,12 @@ function __hsrv_req_target(h, outPtr, outLen, query) {
 }
 function __hsrv_req_header(h, kPtr, kLen, outPtr, outLen) {
   const key = __http_latin1(__http_bytes(kPtr, kLen));
-  const r = __hsrv_reqs.get(Math.trunc(h));
+  const r = __hsrv_reqs.get(__truncn(h));
   if (!r) return 2;
   const v = __http_lookup(r.headers, key);
   if (v === null) return 2;
-  outPtr = Math.trunc(outPtr);
-  outLen = Math.trunc(outLen);
+  outPtr = __truncn(outPtr);
+  outLen = __truncn(outLen);
   if (outPtr === 0 || outLen === 0)
     throw new Error("sa-js: store to non-pointer");
   const bytes = __http_latin1_bytes(v);
@@ -27885,7 +28006,7 @@ function __hsrv_req_header(h, kPtr, kLen, outPtr, outLen) {
   return 0;
 }
 function __hsrv_req_free(h, v2) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (__hsrv_reqs.has(h)) {
     __hsrv_reqs.delete(h);
     return 0;
@@ -27893,11 +28014,11 @@ function __hsrv_req_free(h, v2) {
   return v2 ? 5 : 2;
 }
 function __hsrv_resp_new(reqH, status, out, chunked, v2) {
-  status = Math.trunc(status);
-  out = Math.trunc(out);
+  status = __truncn(status);
+  out = __truncn(out);
   if (v2 && (status < 100 || status > 599 || out === 0)) return 5;
   if (v2) __store(out, "u64", 0);
-  const r = __hsrv_reqs.get(Math.trunc(reqH));
+  const r = __hsrv_reqs.get(__truncn(reqH));
   if (!r) return v2 ? 5 : 2;
   const rh = __next_handle++;
   __hsrv_resps.set(rh, {
@@ -27909,12 +28030,12 @@ function __hsrv_resp_new(reqH, status, out, chunked, v2) {
   return 0;
 }
 function __hsrv_resp_add_header(h, nPtr, nLen, vPtr, vLen) {
-  nLen = Math.trunc(nLen);
-  vLen = Math.trunc(vLen);
-  if (nLen === 0 || Math.trunc(nPtr) === 0
-      || (vLen > 0 && Math.trunc(vPtr) === 0))
+  nLen = __truncn(nLen);
+  vLen = __truncn(vLen);
+  if (nLen === 0 || __truncn(nPtr) === 0
+      || (vLen > 0 && __truncn(vPtr) === 0))
     return 5;
-  const r = __hsrv_resps.get(Math.trunc(h));
+  const r = __hsrv_resps.get(__truncn(h));
   if (!r) return 5;
   if (r.sent || r.ended) return 2;
   const hn = __http_latin1(__http_bytes(nPtr, nLen));
@@ -27950,11 +28071,11 @@ function __hsrv_close_conn(r) {
   __net_cmd("close " + r.id);
 }
 function __hsrv_resp_send_head(h, clen) {
-  const r = __hsrv_resps.get(Math.trunc(h));
+  const r = __hsrv_resps.get(__truncn(h));
   if (!r) return 5;
   if (r.ended || r.sent) return 2;
   const head = __hsrv_head(r,
-    "Content-Length: " + Math.trunc(clen) + "\r\n");
+    "Content-Length: " + __truncn(clen) + "\r\n");
   if (__net_entry_write_all(r.id, head) === null) return 6;
   r.sent = true;
   r.ended = true;
@@ -27962,16 +28083,16 @@ function __hsrv_resp_send_head(h, clen) {
   return 0;
 }
 function __hsrv_resp_set_ct(h, ptr, len) {
-  const r = __hsrv_resps.get(Math.trunc(h));
+  const r = __hsrv_resps.get(__truncn(h));
   if (!r) return 2;
   r.ct = __http_latin1(__http_bytes(ptr, len));
   return 0;
 }
 function __hsrv_resp_stream_write(h, ptr, len, v2) {
-  len = Math.trunc(len);
+  len = __truncn(len);
   if (v2 && len > 16777216) return 4;
-  if (v2 && len > 0 && Math.trunc(ptr) === 0) return 5;
-  const r = __hsrv_resps.get(Math.trunc(h));
+  if (v2 && len > 0 && __truncn(ptr) === 0) return 5;
+  const r = __hsrv_resps.get(__truncn(h));
   if (!r) return v2 ? 5 : 2;
   if (r.ended) return 2;
   if (len > 0) {
@@ -27984,7 +28105,7 @@ function __hsrv_resp_stream_write(h, ptr, len, v2) {
   return 0;
 }
 function __hsrv_resp_stream_flush(h, v2) {
-  const r = __hsrv_resps.get(Math.trunc(h));
+  const r = __hsrv_resps.get(__truncn(h));
   if (!r) return v2 ? 5 : 2;
   if (r.ended) return 2;
   if (!r.sent) {
@@ -28006,7 +28127,7 @@ function __hsrv_resp_stream_flush(h, v2) {
   return 0;
 }
 function __hsrv_resp_stream_end(h, v2) {
-  const r = __hsrv_resps.get(Math.trunc(h));
+  const r = __hsrv_resps.get(__truncn(h));
   if (!r) return v2 ? 5 : 2;
   if (r.ended) return 2;
   if (!r.sent) {
@@ -28037,11 +28158,11 @@ function __hsrv_resp_stream_end(h, v2) {
   return 0;
 }
 function __hsrv_resp_send(h, ptr, len, v2) {
-  const r = __hsrv_resps.get(Math.trunc(h));
+  const r = __hsrv_resps.get(__truncn(h));
   if (!r) return v2 ? 5 : 2;
   if (r.ended) return 2;
-  len = Math.trunc(len);
-  if (len > 0 && Math.trunc(ptr) === 0) return 2;
+  len = __truncn(len);
+  if (len > 0 && __truncn(ptr) === 0) return 2;
   const body = len > 0 ? __http_bytes(ptr, len) : new Uint8Array(0);
   const head = __hsrv_head(r,
     "Content-Length: " + body.length + "\r\n");
@@ -28052,7 +28173,7 @@ function __hsrv_resp_send(h, ptr, len, v2) {
   return 0;
 }
 function __hsrv_resp_free(h, v2) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   if (__hsrv_resps.has(h)) {
     __hsrv_resps.delete(h);
     return 0;
@@ -28060,10 +28181,10 @@ function __hsrv_resp_free(h, v2) {
   return v2 ? 5 : 2;
 }
 function __hsrv_hist_reset(h) {
-  return __hsrv_servers.has(Math.trunc(h)) ? 0 : 5;
+  return __hsrv_servers.has(__truncn(h)) ? 0 : 5;
 }
 function __hsrv_free(h, v2) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const srv = __hsrv_servers.get(h);
   if (!srv) return v2 ? 5 : 2;
   __hsrv_servers.delete(h);
@@ -28071,26 +28192,26 @@ function __hsrv_free(h, v2) {
   return 0;
 }
 function __hsrv_set_max_body(h, maxBytes) {
-  const srv = __hsrv_servers.get(Math.trunc(h));
+  const srv = __hsrv_servers.get(__truncn(h));
   if (!srv) return 2;
-  maxBytes = Math.trunc(maxBytes);
+  maxBytes = __truncn(maxBytes);
   if (maxBytes <= 0 || maxBytes > 1073741824) return 2;
   srv.maxBody = maxBytes;
   return 0;
 }
 function __hsrv_stop_serving(h) {
-  const srv = __hsrv_servers.get(Math.trunc(h));
+  const srv = __hsrv_servers.get(__truncn(h));
   if (!srv) return 2;
   srv.stopped = true;
   if (srv.id !== null) __net_cmd("xshutdown " + srv.id + " 2");
   return 0;
 }
 function __hsrv_serve_threaded(h, handler, ctx, maxRequests) {
-  const srv = __hsrv_servers.get(Math.trunc(h));
-  const fn = __fns[Math.trunc(handler) - 1];
+  const srv = __hsrv_servers.get(__truncn(h));
+  const fn = __fns[__truncn(handler) - 1];
   if (!srv || !fn) return 2;
   if (srv.id === null) return 2;
-  maxRequests = Math.trunc(maxRequests);
+  maxRequests = __truncn(maxRequests);
   let served = 0;
   let failed = false;
   while (!failed && !srv.stopped
@@ -28106,14 +28227,14 @@ function __hsrv_serve_threaded(h, handler, ctx, maxRequests) {
   return failed ? 2 : 0;
 }
 function __hsrv_req_peer_addr(h, buf, cap, outLen, outPort) {
-  outLen = Math.trunc(outLen);
-  outPort = Math.trunc(outPort);
-  cap = Math.trunc(cap);
+  outLen = __truncn(outLen);
+  outPort = __truncn(outPort);
+  cap = __truncn(cap);
   if (outLen === 0 || outPort === 0) return 5;
   __store(outLen, "u64", 0);
   __store(outPort, "u32", 0);
-  if (cap > 0 && Math.trunc(buf) === 0) return 5;
-  const r = __hsrv_reqs.get(Math.trunc(h));
+  if (cap > 0 && __truncn(buf) === 0) return 5;
+  const r = __hsrv_reqs.get(__truncn(h));
   if (!r) return 5;
   const resp = __net_cmd("addr " + r.id + " 1");
   if (!resp || !resp.startsWith("ok ")) return 6;
@@ -28125,20 +28246,20 @@ function __hsrv_req_peer_addr(h, buf, cap, outLen, outPort) {
   __store(outLen, "u64", bytes.length);
   if (cap < bytes.length) return 4;
   if (bytes.length > 0) {
-    try { __mem.set(bytes, Math.trunc(buf)); }
+    try { __mem.set(bytes, __truncn(buf)); }
     catch (e) { return 6; }
   }
   return 0;
 }
 function __hsrv_resp_send_file(h, fileFd, offset, count, outSent) {
-  outSent = Math.trunc(outSent);
+  outSent = __truncn(outSent);
   if (outSent === 0) return 5;
   __store(outSent, "u64", 0);
-  fileFd = Math.trunc(fileFd);
-  offset = Math.trunc(offset);
-  count = Math.trunc(count);
+  fileFd = __truncn(fileFd);
+  offset = __truncn(offset);
+  count = __truncn(count);
   if (fileFd < 0 || fileFd > 2147483647) return 5;
-  const r = __hsrv_resps.get(Math.trunc(h));
+  const r = __hsrv_resps.get(__truncn(h));
   if (!r) return 5;
   if (r.ended || r.sent) return 2;
   const fs = __node_fs();
@@ -28192,11 +28313,11 @@ function __hsrv_ws_key_ok(key) {
   return bytes === 16;
 }
 function __hsrv_ws_upgrade(reqH, out, v2) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   const fail = v2 ? 5 : 2;
   if (out === 0) return fail;
   if (v2) __store(out, "u64", 0);
-  const r = __hsrv_reqs.get(Math.trunc(reqH));
+  const r = __hsrv_reqs.get(__truncn(reqH));
   if (!r) return fail;
   const get = function (name) {
     const v = __http_lookup(r.headers, name);
@@ -28225,7 +28346,7 @@ function __hsrv_ws_upgrade(reqH, out, v2) {
     + accept + "\r\n\r\n");
   if (__net_entry_write_all(r.id, wire) === null)
     return v2 ? 6 : 2;
-  __hsrv_reqs.delete(Math.trunc(reqH));
+  __hsrv_reqs.delete(__truncn(reqH));
   const wh = __next_handle++;
   __hsrv_ws.set(wh, {
     id: r.id, buf: new Uint8Array(0), closed: false
@@ -28257,9 +28378,9 @@ function __hsrv_ws_send_frame(entry, opcode, payload) {
   return __net_entry_write_all(entry.id, wire) !== null;
 }
 function __hsrv_ws_read(h, maxLen, outOp, outPtr, outLen, v2) {
-  outOp = Math.trunc(outOp);
-  outPtr = Math.trunc(outPtr);
-  outLen = Math.trunc(outLen);
+  outOp = __truncn(outOp);
+  outPtr = __truncn(outPtr);
+  outLen = __truncn(outLen);
   if (outOp === 0 || outPtr === 0 || outLen === 0)
     return v2 ? 5 : 2;
   if (v2) {
@@ -28267,10 +28388,10 @@ function __hsrv_ws_read(h, maxLen, outOp, outPtr, outLen, v2) {
     __store(outPtr, "u64", 0);
     __store(outLen, "u64", 0);
   }
-  const entry = __hsrv_ws.get(Math.trunc(h));
+  const entry = __hsrv_ws.get(__truncn(h));
   if (!entry) return v2 ? 5 : 2;
   if (entry.closed) return 2;
-  maxLen = Math.min(Math.trunc(maxLen), 16 * 1024 * 1024);
+  maxLen = Math.min(__truncn(maxLen), 16 * 1024 * 1024);
   const readExact = function (n) {
     while (entry.buf.length < n) {
       const chunk = __net_entry_read(entry.id, 8192);
@@ -28365,39 +28486,39 @@ function __hsrv_ws_read(h, maxLen, outOp, outPtr, outLen, v2) {
   }
 }
 function __hsrv_ws_write(h, opcode, dataPtr, dataLen, out, v2) {
-  dataLen = Math.trunc(dataLen);
+  dataLen = __truncn(dataLen);
   if (v2) {
-    out = Math.trunc(out);
+    out = __truncn(out);
     if (out === 0) return 5;
     __store(out, "u64", 0);
     if (dataLen > 16 * 1024 * 1024) return 4;
   }
-  if (dataLen > 0 && Math.trunc(dataPtr) === 0)
+  if (dataLen > 0 && __truncn(dataPtr) === 0)
     return v2 ? 5 : 2;
-  const entry = __hsrv_ws.get(Math.trunc(h));
+  const entry = __hsrv_ws.get(__truncn(h));
   if (!entry) return v2 ? 5 : 2;
   if (entry.closed) return 2;
   if (dataLen < 0) return v2 ? 6 : 2;
   const payload = dataLen === 0
     ? new Uint8Array(0) : __http_bytes(dataPtr, dataLen);
-  if (!__hsrv_ws_send_frame(entry, Math.trunc(opcode) & 0x0F,
+  if (!__hsrv_ws_send_frame(entry, __truncn(opcode) & 0x0F,
                             payload))
     return v2 ? 6 : 2;
   if (v2) __store(out, "u64", dataLen);
   return 0;
 }
 function __hsrv_ws_poll_v2(h, interests, timeoutMs, out) {
-  out = Math.trunc(out);
+  out = __truncn(out);
   if (out === 0) return 5;
   __store(out, "u32", 0);
-  const entry = __hsrv_ws.get(Math.trunc(h));
+  const entry = __hsrv_ws.get(__truncn(h));
   if (!entry) return 5;
   if (entry.closed) {
     __store(out, "u32", 4);
     return 2;
   }
-  interests = Math.trunc(interests);
-  timeoutMs = Math.trunc(timeoutMs);
+  interests = __truncn(interests);
+  timeoutMs = __truncn(timeoutMs);
   if (interests === 0 || (interests & ~3) !== 0) return 5;
   if ((interests & 1) !== 0 && entry.buf.length > 0) {
     let events = 1;
@@ -28420,11 +28541,11 @@ function __hsrv_ws_poll_v2(h, interests, timeoutMs, out) {
   return 0;
 }
 function __hsrv_ws_close_v2(h, code, reasonPtr, reasonLen) {
-  code = Math.trunc(code);
-  reasonLen = Math.trunc(reasonLen);
+  code = __truncn(code);
+  reasonLen = __truncn(reasonLen);
   if (reasonLen > 123) return 4;
-  if (reasonLen > 0 && Math.trunc(reasonPtr) === 0) return 5;
-  const entry = __hsrv_ws.get(Math.trunc(h));
+  if (reasonLen > 0 && __truncn(reasonPtr) === 0) return 5;
+  const entry = __hsrv_ws.get(__truncn(h));
   if (!entry) return 5;
   if (entry.closed) return 2;
   const codeOk = (code >= 1000 && code <= 1014 && code !== 1004
@@ -28442,7 +28563,7 @@ function __hsrv_ws_close_v2(h, code, reasonPtr, reasonLen) {
   return 0;
 }
 function __hsrv_ws_free(h, v2) {
-  h = Math.trunc(h);
+  h = __truncn(h);
   const entry = __hsrv_ws.get(h);
   if (!entry) return v2 ? 5 : 2;
   __hsrv_ws.delete(h);
@@ -28482,7 +28603,10 @@ let value_js ctx = function
       (match Hashtbl.find_opt ctx.const_addr name with
        | Some e -> e
        | None -> raise (Emit_error ("build-js: unknown @const '" ^ name ^ "'")))
-  | Imm n | Imm_u n -> Int64.to_string n
+  | Imm n | Imm_u n ->
+      if n > 9007199254740991L || n < -9007199254740991L then
+        Printf.sprintf "(%Ldn)" n
+      else Int64.to_string n
   | Float_lit f ->
       if Float.is_nan f then "NaN"
       else if Float.is_infinite f then (if f > 0.0 then "Infinity" else "-Infinity")
@@ -28552,7 +28676,8 @@ let op_js ctx dst op a b c target_ty =
         (* mask to the source width first (347: i32 -1 lshr 0 is
            4294967295, not 2^64-1) *)
         if lhs_bits < 64 then
-          Printf.sprintf "Math.floor(__trunc(%s, %d) / 2 ** (%s & 63))"
+          Printf.sprintf
+            "Math.floor(__trunc(%s, %d) / 2 ** (__num(%s) & 63))"
             a lhs_bits (b ())
         else
           Printf.sprintf "__lshr64(%s, %s)" a (b ())
@@ -28561,26 +28686,27 @@ let op_js ctx dst op a b c target_ty =
     | Op_shr ->
         if unsigned_lhs then
           if lhs_bits < 64 then
-            Printf.sprintf "Math.floor(__trunc(%s, %d) / 2 ** (%s & 63))"
+            Printf.sprintf
+              "Math.floor(__trunc(%s, %d) / 2 ** (__num(%s) & 63))"
               a lhs_bits (b ())
           else
             Printf.sprintf "__lshr64(%s, %s)" a (b ())
         else
           trunc (Printf.sprintf "__ashr64(%s, %s)" a (b ()))
-    | Op_eq -> Printf.sprintf "(%s === %s ? 1 : 0)" a (b ())
-    | Op_ne -> Printf.sprintf "(%s !== %s ? 1 : 0)" a (b ())
-    | Op_slt -> Printf.sprintf "(%s < %s ? 1 : 0)" a (b ())
+    | Op_eq -> Printf.sprintf "__eq(%s, %s)" a (b ())
+    | Op_ne -> Printf.sprintf "__ne(%s, %s)" a (b ())
+    | Op_slt -> Printf.sprintf "__slt(%s, %s)" a (b ())
     | Op_lt ->
         if unsigned_lhs then
           Printf.sprintf "(__ucmp(%s, %s) < 0 ? 1 : 0)" a (b ())
-        else Printf.sprintf "(%s < %s ? 1 : 0)" a (b ())
-    | Op_sle -> Printf.sprintf "(%s <= %s ? 1 : 0)" a (b ())
-    | Op_sgt -> Printf.sprintf "(%s > %s ? 1 : 0)" a (b ())
+        else Printf.sprintf "__slt(%s, %s)" a (b ())
+    | Op_sle -> Printf.sprintf "__sle(%s, %s)" a (b ())
+    | Op_sgt -> Printf.sprintf "__sgt(%s, %s)" a (b ())
     | Op_gt ->
         if unsigned_lhs then
           Printf.sprintf "(__ucmp(%s, %s) > 0 ? 1 : 0)" a (b ())
-        else Printf.sprintf "(%s > %s ? 1 : 0)" a (b ())
-    | Op_sge -> Printf.sprintf "(%s >= %s ? 1 : 0)" a (b ())
+        else Printf.sprintf "__sgt(%s, %s)" a (b ())
+    | Op_sge -> Printf.sprintf "__sge(%s, %s)" a (b ())
     | Op_ult -> Printf.sprintf "(__ucmp(%s, %s) < 0 ? 1 : 0)" a (b ())
     | Op_ule -> Printf.sprintf "(__ucmp(%s, %s) <= 0 ? 1 : 0)" a (b ())
     | Op_ugt -> Printf.sprintf "(__ucmp(%s, %s) > 0 ? 1 : 0)" a (b ())
@@ -28610,12 +28736,13 @@ let op_js ctx dst op a b c target_ty =
         if lhs_bits < 64 then Printf.sprintf "__trunc(%s, %d)" a lhs_bits
         else a
     | Op_sext -> Printf.sprintf "__sext(%s, %d)" a bits
-    | Op_fptosi -> trunc (Printf.sprintf "Math.trunc(%s)" a)
+    | Op_fptosi -> trunc (Printf.sprintf "__fptosi64(%s)" a)
     | Op_sitofp | Op_uitofp ->
         (* f32 targets round to float32 (400); uitofp of a
            negative-held u64 goes through __u (388 class) *)
         let v =
-          if op = Op_uitofp then Printf.sprintf "__u(%s)" a else a
+          if op = Op_uitofp then Printf.sprintf "__u(%s)" a
+          else Printf.sprintf "__f64v(%s)" a
         in
         if target_ty = Some F32 then Printf.sprintf "Math.fround(%s)" v
         else v
@@ -28668,9 +28795,19 @@ let unsupported body =
 
 let call_js ctx dst func args =
   let argv = List.map (fun a -> value_js ctx a.aval) args in
+  (* Extern helpers work in Number (Math.trunc and friends throw
+     on BigInt), so 64-bit register values convert at this
+     boundary; [sa_fmt_i64]/[sa_fmt_u64] are the exception, their
+     value argument stays raw so wide values format exactly. *)
+  let argv_num =
+    List.map (fun v -> Printf.sprintf "__num(%s)" v) argv
+  in
   let arg i =
     match List.nth_opt argv i with
-    | Some v -> v
+    | Some v ->
+        if i = 0 && (func = "sa_fmt_i64" || func = "sa_fmt_u64")
+        then v
+        else Printf.sprintf "__num(%s)" v
     | None ->
         raise (Emit_error ("build-js: call to " ^ func ^ " missing argument"))
   in
@@ -28703,12 +28840,21 @@ let call_js ctx dst func args =
     | Some s -> s.return_fallible
     | None -> false
   in
+  let ret_wide =
+    match find_sig ctx.m func with
+    | Some s -> s.return_ty = I64 || s.return_ty = U64
+    | None -> false
+  in
   let assign e =
     let e =
       if native_fallible && not declared_fallible then
-        Printf.sprintf "(%s)[1]" e
+        let e = Printf.sprintf "(%s)[1]" e in
+        if ret_wide then Printf.sprintf "__bigret(%s)" e else e
       else if declared_fallible && not native_fallible then
-        Printf.sprintf "[0, %s]" e
+        if ret_wide then Printf.sprintf "[0, __bigret(%s)]" e
+        else Printf.sprintf "[0, %s]" e
+      else if ret_wide && not declared_fallible then
+        Printf.sprintf "__bigret(%s)" e
       else e
     in
     match dst with
@@ -28984,7 +29130,7 @@ let call_js ctx dst func args =
              (Printf.sprintf "__fmt_write_to(%s, %s)" (arg 0) (arg 1))
        | "sa_std_last_error" -> assign "__last_error"
        | "sa_time_instant_ns" ->
-           assign "Math.trunc(performance.now() * 1000000)"
+           assign "__truncn(performance.now() * 1000000)"
        | "sa_time_unix_s" -> assign "Math.floor(Date.now() / 1000)"
        | "sa_time_unix_ms" -> assign "Date.now()"
        | "sa_time_unix_ns" -> assign "Date.now() * 1000000"
@@ -29216,21 +29362,21 @@ let call_js ctx dst func args =
              (Printf.sprintf "__fs_read_file_view(%s, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
        | "sa_fs_read_buffer_data" ->
-           assign (Printf.sprintf "__fmt_data(Math.trunc(%s))" (arg 0))
+           assign (Printf.sprintf "__fmt_data(__truncn(%s))" (arg 0))
        | "sa_fs_read_buffer_len" ->
-           assign (Printf.sprintf "__fmt_len(Math.trunc(%s))" (arg 0))
+           assign (Printf.sprintf "__fmt_len(__truncn(%s))" (arg 0))
        | "sa_fs_read_buffer_free" ->
-           assign (Printf.sprintf "__fmt_free(Math.trunc(%s))" (arg 0))
+           assign (Printf.sprintf "__fmt_free(__truncn(%s))" (arg 0))
        | "sa_fs_read_dir_json" ->
            assign
              (Printf.sprintf "__fs_read_dir_json(%s, %s, %s)" (arg 0)
                 (arg 1) (arg 2))
        | "sa_fs_dir_buffer_data" ->
-           assign (Printf.sprintf "__fmt_data(Math.trunc(%s))" (arg 0))
+           assign (Printf.sprintf "__fmt_data(__truncn(%s))" (arg 0))
        | "sa_fs_dir_buffer_len" ->
-           assign (Printf.sprintf "__fmt_len(Math.trunc(%s))" (arg 0))
+           assign (Printf.sprintf "__fmt_len(__truncn(%s))" (arg 0))
        | "sa_fs_dir_buffer_free" ->
-           assign (Printf.sprintf "__fmt_free(Math.trunc(%s))" (arg 0))
+           assign (Printf.sprintf "__fmt_free(__truncn(%s))" (arg 0))
        | "sa_fs_read_dir_entries" ->
            assign
              (Printf.sprintf "__fs_read_dir_entries(%s, %s, %s)" (arg 0)
@@ -29658,12 +29804,12 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__regex_group_count(%s)" (arg 0))
        | "sa_regex_free" ->
            assign
-             (Printf.sprintf "(__regexes.delete(Math.trunc(%s)) ? 0 : 2)"
+             (Printf.sprintf "(__regexes.delete(__truncn(%s)) ? 0 : 2)"
                 (arg 0))
        | "sa_regex_match_free" ->
            assign
              (Printf.sprintf
-                "(__regex_matches.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+                "(__regex_matches.delete(__truncn(%s)) ? 0 : 2)" (arg 0))
        | "sa_regex_match_all" ->
            assign
              (Printf.sprintf "__regex_match_all(%s, %s, %s)" (arg 0)
@@ -29677,7 +29823,7 @@ let call_js ctx dst func args =
        | "sa_regex_match_list_free" ->
            assign
              (Printf.sprintf
-                "(__regex_lists.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+                "(__regex_lists.delete(__truncn(%s)) ? 0 : 2)" (arg 0))
        | "sa_regex_replace" ->
            assign
              (Printf.sprintf "__regex_replace(%s, %s, %s, %s, %s, false)"
@@ -29693,7 +29839,7 @@ let call_js ctx dst func args =
        | "sa_regex_buffer_free" ->
            assign
              (Printf.sprintf
-                "(__regex_buffers.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+                "(__regex_buffers.delete(__truncn(%s)) ? 0 : 2)" (arg 0))
        | "sa_regex_split" ->
            assign
              (Printf.sprintf "__regex_split(%s, %s, %s, %s)" (arg 0)
@@ -29711,13 +29857,13 @@ let call_js ctx dst func args =
        | "sa_regex_split_free" ->
            assign
              (Printf.sprintf
-                "(__regex_splits.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+                "(__regex_splits.delete(__truncn(%s)) ? 0 : 2)" (arg 0))
        | "sa_idmap_new" ->
            assign
              (Printf.sprintf "__idmap_new(%s)" (arg 0))
        | "sa_idmap_free" ->
            assign
-             (Printf.sprintf "(Math.trunc(%s) === 0 ? 1 : __idmaps.delete(Math.trunc(%s)) ? 0 : 3)" (arg 0) (arg 0))
+             (Printf.sprintf "(__truncn(%s) === 0 ? 1 : __idmaps.delete(__truncn(%s)) ? 0 : 3)" (arg 0) (arg 0))
        | "sa_idmap_set" ->
            assign
              (Printf.sprintf "__idmap_set(false, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
@@ -29747,7 +29893,7 @@ let call_js ctx dst func args =
              (Printf.sprintf "__idset_new(%s)" (arg 0))
        | "sa_idset_free" ->
            assign
-             (Printf.sprintf "(Math.trunc(%s) === 0 ? 1 : __idsets.delete(Math.trunc(%s)) ? 0 : 3)" (arg 0) (arg 0))
+             (Printf.sprintf "(__truncn(%s) === 0 ? 1 : __idsets.delete(__truncn(%s)) ? 0 : 3)" (arg 0) (arg 0))
        | "sa_idset_add" ->
            assign
              (Printf.sprintf "__idset_add(%s, %s)" (arg 0) (arg 1))
@@ -29788,7 +29934,7 @@ let call_js ctx dst func args =
            assign "__toml_new()"
        | "sa_toml_free" ->
            assign
-             (Printf.sprintf "(__toml_docs.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+             (Printf.sprintf "(__toml_docs.delete(__truncn(%s)) ? 0 : 2)" (arg 0))
        | "sa_toml_last_error" ->
            assign
              (Printf.sprintf "__toml_last_error(%s, %s)" (arg 0) (arg 1))
@@ -29872,14 +30018,14 @@ let call_js ctx dst func args =
              (Printf.sprintf "__yaml_parse(%s, %s, null)" (arg 0) (arg 1))
        | "sa_yaml_parse_at" ->
            assign
-             (Printf.sprintf "__yaml_parse(%s, %s, Math.trunc(%s))"
+             (Printf.sprintf "__yaml_parse(%s, %s, __truncn(%s))"
                 (arg 0) (arg 1) (arg 2))
        | "sa_yaml_count_documents" ->
            assign
              (Printf.sprintf "__yaml_count(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
        | "sa_yaml_free" ->
            assign
-             (Printf.sprintf "(__yaml_docs.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+             (Printf.sprintf "(__yaml_docs.delete(__truncn(%s)) ? 0 : 2)" (arg 0))
        | "sa_yaml_last_error" ->
            assign
              (Printf.sprintf "__yaml_last_error(%s, %s)" (arg 0) (arg 1))
@@ -29992,7 +30138,7 @@ let call_js ctx dst func args =
              (Printf.sprintf "__cookie_last_error(%s, %s)" (arg 0) (arg 1))
        | "sa_cookie_free" ->
            assign
-             (Printf.sprintf "(__cookies.delete(Math.trunc(%s)) ? 0 : 2)"
+             (Printf.sprintf "(__cookies.delete(__truncn(%s)) ? 0 : 2)"
                 (arg 0))
        | "sa_cookie_new" ->
            assign
@@ -30093,7 +30239,7 @@ let call_js ctx dst func args =
            assign "__cookie_jar_new()"
        | "sa_cookie_jar_free" ->
            assign
-             (Printf.sprintf "(__cookie_jars.delete(Math.trunc(%s)) ? 0 : 2)"
+             (Printf.sprintf "(__cookie_jars.delete(__truncn(%s)) ? 0 : 2)"
                 (arg 0))
        | "sa_cookie_jar_set_policy" ->
            assign
@@ -30148,13 +30294,13 @@ let call_js ctx dst func args =
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
        | "sa_std_multipart_free" ->
            assign
-             (Printf.sprintf "(__mp_parsed.delete(Math.trunc(%s)) ? 0 : 2)"
+             (Printf.sprintf "(__mp_parsed.delete(__truncn(%s)) ? 0 : 2)"
                 (arg 0))
        | "sa_std_multipart_count" ->
            assign
              (Printf.sprintf
-                "(__mp_parsed.has(Math.trunc(%s)) \
-                 ? __mp_parsed.get(Math.trunc(%s)).length : 0)"
+                "(__mp_parsed.has(__truncn(%s)) \
+                 ? __mp_parsed.get(__truncn(%s)).length : 0)"
                 (arg 0) (arg 0))
        | "sa_std_multipart_part_name" ->
            assign
@@ -30182,7 +30328,7 @@ let call_js ctx dst func args =
        | "sa_std_multipart_builder_free" ->
            assign
              (Printf.sprintf
-                "(__mp_builders.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+                "(__mp_builders.delete(__truncn(%s)) ? 0 : 2)" (arg 0))
        | "sa_std_multipart_builder_add_field" ->
            assign
              (Printf.sprintf
@@ -30208,20 +30354,20 @@ let call_js ctx dst func args =
        | "sa_std_multipart_buffer_data" ->
            assign
              (Printf.sprintf
-                "(__mp_buffers.has(Math.trunc(%s)) \
-                 ? __intern(__ck_bytes(__mp_buffers.get(Math.trunc(%s)))) \
+                "(__mp_buffers.has(__truncn(%s)) \
+                 ? __intern(__ck_bytes(__mp_buffers.get(__truncn(%s)))) \
                  : 0)"
                 (arg 0) (arg 0))
        | "sa_std_multipart_buffer_len" ->
            assign
              (Printf.sprintf
-                "(__mp_buffers.has(Math.trunc(%s)) \
-                 ? __mp_buffers.get(Math.trunc(%s)).length : 0)"
+                "(__mp_buffers.has(__truncn(%s)) \
+                 ? __mp_buffers.get(__truncn(%s)).length : 0)"
                 (arg 0) (arg 0))
        | "sa_std_multipart_buffer_free" ->
            assign
              (Printf.sprintf
-                "(__mp_buffers.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+                "(__mp_buffers.delete(__truncn(%s)) ? 0 : 2)" (arg 0))
        | "sa_std_compress_supported" ->
            assign (Printf.sprintf "__comp_supported(%s)" (arg 0))
        | "sa_std_compress_encode" ->
@@ -30235,20 +30381,20 @@ let call_js ctx dst func args =
        | "sa_std_compress_buffer_data" ->
            assign
              (Printf.sprintf
-                "(__comp_buffers.has(Math.trunc(%s)) \
-                 ? __intern(__comp_buffers.get(Math.trunc(%s))) \
+                "(__comp_buffers.has(__truncn(%s)) \
+                 ? __intern(__comp_buffers.get(__truncn(%s))) \
                  : 0)"
                 (arg 0) (arg 0))
        | "sa_std_compress_buffer_len" ->
            assign
              (Printf.sprintf
-                "(__comp_buffers.has(Math.trunc(%s)) \
-                 ? __comp_buffers.get(Math.trunc(%s)).length : 0)"
+                "(__comp_buffers.has(__truncn(%s)) \
+                 ? __comp_buffers.get(__truncn(%s)).length : 0)"
                 (arg 0) (arg 0))
        | "sa_std_compress_buffer_free" ->
            assign
              (Printf.sprintf
-                "(__comp_buffers.delete(Math.trunc(%s)) ? 0 : 2)" (arg 0))
+                "(__comp_buffers.delete(__truncn(%s)) ? 0 : 2)" (arg 0))
        | "sa_md5" | "sa_sha1" | "sa_sha256" | "sa_sha384" | "sa_sha512" ->
            assign
              (Printf.sprintf "__digest(%s, %s, %s, %s)"
@@ -30671,67 +30817,67 @@ let call_js ctx dst func args =
        | "sa_std_process_exec_command_ext" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"exec\", 5, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_run_command_ext" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"run\", 0, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_spawn_command_ext" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"spawn\", 0, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_spawn_stream_command_ext" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"stream\", 0, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_run_command_ext_pidfd" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"run\", 1, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_spawn_command_ext_pidfd" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"spawn\", 1, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_spawn_stream_command_ext_pidfd" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"stream\", 1, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_run_command_ext_uid_gid" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"run\", 2, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_spawn_command_ext_uid_gid" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"spawn\", 2, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_spawn_stream_command_ext_uid_gid" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"stream\", 2, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_run_command_ext_groups" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"run\", 3, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_spawn_command_ext_groups" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"spawn\", 3, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_spawn_stream_command_ext_groups" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"stream\", 3, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_run_command_ext_chroot" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"run\", 4, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_spawn_command_ext_chroot" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"spawn\", 4, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_spawn_stream_command_ext_chroot" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"stream\", 4, %s)"
-                (String.concat ", " argv))
+                (String.concat ", " argv_num))
        | "sa_std_process_child_id" ->
            assign
              (Printf.sprintf "__proc_child_id(%s, %s)"
@@ -30797,7 +30943,7 @@ let call_js ctx dst func args =
              (Printf.sprintf "__proc_status_stopped(%s)" (arg 0))
        | "sa_std_process_exit_status_continued" ->
            assign
-             (Printf.sprintf "(Math.trunc(%s) === 65535 ? 1 : 0)"
+             (Printf.sprintf "(__truncn(%s) === 65535 ? 1 : 0)"
                 (arg 0))
        | "sa_std_process_id" ->
            assign "(typeof process !== \"undefined\" ? process.pid : 0)"
@@ -33045,14 +33191,14 @@ let inst_js ctx jump body =
        false)
   | Load { dst; base; offset; ty; is_take = _ } ->
       (Printf.sprintf
-         "%s = Array.isArray(%s) ? (%Ld === 0 ? %s[0] : %Ld === 8 ? %s[1] : 0)           : __load(%s + %Ld, %s);"
+         "%s = Array.isArray(%s) ? (%Ld === 0 ? %s[0] : %Ld === 8 ? %s[1] : 0)           : __load(__num(%s) + %Ld, %s);"
          (reg_name dst) (reg_name base) offset (reg_name base) offset
          (reg_name base) (reg_name base) offset
          (js_string (prim_type_name ty)),
        false)
   | Store { base; offset; value; ty } ->
       let ty = match ty with Some t -> t | None -> I64 in
-      (Printf.sprintf "__store(%s + %Ld, %s, %s);"
+      (Printf.sprintf "__store(__num(%s) + %Ld, %s, %s);"
          (reg_name base) offset (js_string (prim_type_name ty))
          (value_js ctx value),
        false)
@@ -33067,7 +33213,7 @@ let inst_js ctx jump body =
   | Op { dst; op; a; b; c; target_ty } ->
       (op_js ctx dst op a b c target_ty, false)
   | Ptr_add { dst; base; off } ->
-      (Printf.sprintf "%s = %s + %s;"
+      (Printf.sprintf "%s = __num(%s) + __num(%s);"
          (reg_name dst) (reg_name base) (value_js ctx off),
        false)
   | Jmp label -> (jump label, true)
@@ -33111,7 +33257,7 @@ let inst_js ctx jump body =
       (match (msg, len) with
        | Some mv, Some lv ->
            (Printf.sprintf
-              "__panic(%s, __decoder.decode(__mem.subarray(%s, %s + %s)));"
+              "__panic(%s, __decoder.decode(__mem.subarray(__num(%s), __num(%s) + __num(%s))));"
               (value_js ctx code) (value_js ctx mv) (value_js ctx mv)
               (value_js ctx lv),
             true)
@@ -33126,25 +33272,26 @@ let inst_js ctx jump body =
   | Assume_borrow { dst; src; mut = _ } ->
       (Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src), false)
   | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-      (Printf.sprintf "__mem.copyWithin(%s, %s, %s + %s);"
+      (Printf.sprintf
+         "__mem.copyWithin(__num(%s), __num(%s), __num(%s) + __num(%s));"
          (value_js ctx dst) (value_js ctx src) (value_js ctx src)
          (value_js ctx n),
        false)
   | Memset { dst; val_byte; n } ->
-      (Printf.sprintf "__mem.fill(%s, %s, %s + %s);"
+      (Printf.sprintf "__mem.fill(__num(%s), __num(%s), __num(%s) + __num(%s));"
          (value_js ctx val_byte) (value_js ctx dst) (value_js ctx dst)
          (value_js ctx n),
        false)
   | Atomic_load { dst; base; offset; ty; ordering = _ } ->
       (* single-threaded JS: atomics are plain memory ops, as in
          the interpreter (108/109/363 corpus class) *)
-      (Printf.sprintf "%s = __load(%s + %Ld, %s);"
+      (Printf.sprintf "%s = __load(__num(%s) + %Ld, %s);"
          (reg_name dst) (reg_name base) offset
          (js_string (prim_type_name ty)),
        false)
   | Atomic_store { base; offset; value; ordering = _; ty } ->
       let ty = match ty with Some t -> t | None -> I64 in
-      (Printf.sprintf "__store(%s + %Ld, %s, %s);"
+      (Printf.sprintf "__store(__num(%s) + %Ld, %s, %s);"
          (reg_name base) offset (js_string (prim_type_name ty))
          (value_js ctx value),
        false)
@@ -33158,8 +33305,8 @@ let inst_js ctx jump body =
         else Printf.sprintf "__ucmp(__cur, %s) === 0" (value_js ctx expected)
       in
       (Printf.sprintf
-         "{ const __cur = __load(%s + %Ld, %s); %s = __cur; \
-          if (%s) { __store(%s + %Ld, %s, %s);%s }%s }"
+         "{ const __cur = __load(__num(%s) + %Ld, %s); %s = __cur; \
+          if (%s) { __store(__num(%s) + %Ld, %s, %s);%s }%s }"
          (reg_name base) offset (js_string (prim_type_name ty))
          (reg_name dst) cmp (reg_name base) offset
          (js_string (prim_type_name ty)) (value_js ctx new_value)
@@ -33175,22 +33322,22 @@ let inst_js ctx jump body =
       let y = value_js ctx value in
       let nv =
         match rmw_op with
-        | Rmw_add -> Printf.sprintf "(__cur + %s)" y
-        | Rmw_sub -> Printf.sprintf "(__cur - %s)" y
+        | Rmw_add -> Printf.sprintf "__add64(__cur, %s)" y
+        | Rmw_sub -> Printf.sprintf "__sub64(__cur, %s)" y
         | Rmw_and -> Printf.sprintf "__band(__cur, %s)" y
         | Rmw_or -> Printf.sprintf "__bor(__cur, %s)" y
         | Rmw_xor -> Printf.sprintf "__bxor(__cur, %s)" y
         | Rmw_xchg -> y
-        | Rmw_min -> Printf.sprintf "(__cur < %s ? __cur : %s)" y y
-        | Rmw_max -> Printf.sprintf "(__cur > %s ? __cur : %s)" y y
+        | Rmw_min -> Printf.sprintf "(__slt(__cur, %s) ? __cur : %s)" y y
+        | Rmw_max -> Printf.sprintf "(__sgt(__cur, %s) ? __cur : %s)" y y
         | Rmw_umin ->
             Printf.sprintf "(__ucmp(__cur, %s) < 0 ? __cur : %s)" y y
         | Rmw_umax ->
             Printf.sprintf "(__ucmp(__cur, %s) > 0 ? __cur : %s)" y y
       in
       (Printf.sprintf
-         "{ const __cur = __load(%s + %Ld, %s); \
-          __store(%s + %Ld, %s, %s); %s = __cur; }"
+         "{ const __cur = __load(__num(%s) + %Ld, %s); \
+          __store(__num(%s) + %Ld, %s, %s); %s = __cur; }"
          (reg_name base) offset (js_string (prim_type_name ty))
          (reg_name base) offset (js_string (prim_type_name ty)) nv
          (reg_name dst),
@@ -33441,8 +33588,8 @@ let emit_js ?(test_mode = false) m ~format =
   ignore (value_js ctx (Text_lit "\n"));
   emit ctx
     "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
-     // Values are JS numbers (i64/u64 exact to 2^53); pointers are\n\
-     // offsets into a 16 MiB linear memory.\n\"use strict\";\n";
+     // Narrow values/pointers are JS numbers, i64/u64 are BigInt;\n\
+     // pointers are offsets into a 16 MiB linear memory.\n\"use strict\";\n";
   emit ctx runtime;
   List.iter
     (fun c ->
