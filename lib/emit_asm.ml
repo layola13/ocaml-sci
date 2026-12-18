@@ -615,7 +615,10 @@ let emit_function m fsig texts =
     max 16 (((raw + 15) / 16) * 16)
   in
   (* per-register type inference for alias-op signedness (div/rem/
-     gt/lt/shr follow the lhs type, as in sci's interpreter) *)
+     gt/lt/shr follow the lhs type, as in sci's interpreter) and
+     zext/shr source width; ordinary-op results widen like the
+     interpreter frame_ty (unsigned -> u64, else i64) so a u8 add
+     result is not masked back to 8 bits by a later zext *)
   let reg_ty : (string, prim_type) Hashtbl.t = Hashtbl.create 32 in
   let fallible_payload : (string, prim_type) Hashtbl.t = Hashtbl.create 8 in
   let set_ty n t = Hashtbl.replace reg_ty n t in
@@ -656,7 +659,10 @@ let emit_function m fsig texts =
           else if op_is_compare op then I1
           else if op_is_conversion op then
             (match target_ty with Some t -> t | None -> value_ty_of a)
-          else value_ty_of a
+          else
+            (match value_ty_of a with
+             | U8 | U16 | U32 | U64 -> U64
+             | _ -> I64)
         in
         set_ty dst rt
     | Ptr_add { dst; _ } -> set_ty dst Ptr
