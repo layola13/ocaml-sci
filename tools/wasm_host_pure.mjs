@@ -6317,5 +6317,13 @@ export function makePureEnv(H) {
     sa_hmac_sha1: hmacRaw("sha1"),
     sa_hmac_sha1_hex: hmacHex("sha1", 40),
   });
+
+  // ---- hmac_sha256 family (unit 66b; interp sa_hmac_sha256*) ----
+  // Same shape as hmac_sha1: raw 32B, _hex 64B lower hex,
+  // out_len stored before cap -> 9 and null checks.
+  Object.assign(env, {
+    sa_hmac_sha256: hmacRaw("sha256"),
+    sa_hmac_sha256_hex: hmacHex("sha256", 64),
+  });
   return env;
 }
