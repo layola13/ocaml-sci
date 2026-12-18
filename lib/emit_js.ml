@@ -13974,7 +13974,7 @@ const __net_listeners = new Map();
 const __net_streams = new Map();
 const __net_udps = new Map();
 const __NET_HELPER = [
-  "import base64,errno,os,select,socket,ssl,subprocess,tempfile",
+  "import base64,errno,json,os,select,socket,ssl,struct,subprocess,tempfile",
   "def send(s):",
   "    data=(s+'\\n').encode()",
   "    while data:",
@@ -14058,6 +14058,298 @@ const __NET_HELPER = [
   "    cafiles=unb64(parts[base+2]).decode().split(chr(10)) if parts[base+2]!='-' else []",
   "    capem=unb64(parts[base+3])",
   "    return sni,mode,cafiles,capem",
+  "class ShapedErr(Exception):",
+  "    def __init__(self,code):",
+  "        self.code=code",
+  "_shaped_lib=[None]",
+  "def shaped_lib():",
+  "    if _shaped_lib[0] is not None:",
+  "        return _shaped_lib[0]",
+  "    import ctypes,ctypes.util",
+  "    lib=ctypes.CDLL(ctypes.util.find_library('ssl') or 'libssl.so.3')",
+  "    cry=ctypes.CDLL(ctypes.util.find_library('crypto') or 'libcrypto.so.3')",
+  "    VP=ctypes.c_void_p",
+  "    def sig(f,rest,args):",
+  "        f.restype=rest; f.argtypes=args",
+  "    sig(lib.TLS_client_method,VP,[])",
+  "    sig(lib.SSL_CTX_new,VP,[VP])",
+  "    sig(lib.SSL_CTX_ctrl,ctypes.c_long,[VP,ctypes.c_int,ctypes.c_long,VP])",
+  "    sig(lib.SSL_ctrl,ctypes.c_long,[VP,ctypes.c_int,ctypes.c_long,VP])",
+  "    sig(lib.SSL_CTX_set_ciphersuites,ctypes.c_int,[VP,ctypes.c_char_p])",
+  "    sig(lib.SSL_CTX_set_alpn_protos,ctypes.c_int,[VP,VP,ctypes.c_uint])",
+  "    sig(lib.SSL_CTX_set_verify,None,[VP,ctypes.c_int,VP])",
+  "    sig(lib.SSL_CTX_load_verify_locations,ctypes.c_int,[VP,ctypes.c_char_p,ctypes.c_char_p])",
+  "    sig(lib.SSL_CTX_set_default_verify_paths,ctypes.c_int,[VP])",
+  "    sig(lib.SSL_CTX_use_certificate_chain_file,ctypes.c_int,[VP,ctypes.c_char_p])",
+  "    sig(lib.SSL_CTX_use_PrivateKey_file,ctypes.c_int,[VP,ctypes.c_char_p,ctypes.c_int])",
+  "    sig(lib.SSL_CTX_check_private_key,ctypes.c_int,[VP])",
+  "    sig(lib.SSL_new,VP,[VP])",
+  "    sig(lib.SSL_set_fd,ctypes.c_int,[VP,ctypes.c_int])",
+  "    sig(lib.SSL_connect,ctypes.c_int,[VP])",
+  "    sig(lib.SSL_read,ctypes.c_int,[VP,VP,ctypes.c_int])",
+  "    sig(lib.SSL_write,ctypes.c_int,[VP,VP,ctypes.c_int])",
+  "    sig(lib.SSL_shutdown,ctypes.c_int,[VP])",
+  "    sig(lib.SSL_get_error,ctypes.c_int,[VP,ctypes.c_int])",
+  "    sig(lib.SSL_get_verify_result,ctypes.c_long,[VP])",
+  "    sig(lib.SSL_get1_peer_certificate,VP,[VP])",
+  "    sig(lib.SSL_get_current_cipher,VP,[VP])",
+  "    sig(lib.SSL_CIPHER_get_name,ctypes.c_char_p,[VP])",
+  "    sig(lib.SSL_get0_alpn_selected,None,[VP,ctypes.POINTER(VP),ctypes.POINTER(ctypes.c_uint)])",
+  "    sig(lib.SSL_free,None,[VP])",
+  "    sig(lib.SSL_CTX_free,None,[VP])",
+  "    sig(cry.i2d_X509,ctypes.c_int,[VP,ctypes.POINTER(VP)])",
+  "    sig(cry.X509_free,None,[VP])",
+  "    sig(cry.CRYPTO_free,None,[VP,VP,ctypes.c_int])",
+  "    sig(cry.ERR_peek_error,ctypes.c_ulong,[])",
+  "    sig(cry.ERR_reason_error_string,ctypes.c_char_p,[ctypes.c_ulong])",
+  "    sig(cry.ERR_clear_error,None,[])",
+  "    _shaped_lib[0]=(lib,cry,ctypes)",
+  "    return _shaped_lib[0]",
+  "class ShapedConn:",
+  "    def __init__(self,sock,ctx,sslobj):",
+  "        self.sock=sock; self.ctx=ctx; self.ssl=sslobj; self.closed=False",
+  "    def recv(self,n,flags=0):",
+  "        if n<=0:",
+  "            return b''",
+  "        lib,cry,ctypes=shaped_lib()",
+  "        buf=ctypes.create_string_buffer(n)",
+  "        r=lib.SSL_read(self.ssl,buf,n)",
+  "        if r>0:",
+  "            return buf.raw[:r]",
+  "        if lib.SSL_get_error(self.ssl,r)==6:",
+  "            raise ssl.SSLZeroReturnError('close notify')",
+  "        reason=cry.ERR_reason_error_string(cry.ERR_peek_error()) or b''",
+  "        if b'alert' in reason.lower():",
+  "            cry.ERR_clear_error()",
+  "            raise ssl.SSLZeroReturnError('alert')",
+  "        raise OSError('ssl read failed')",
+  "    def sendall(self,data):",
+  "        lib,cry,ctypes=shaped_lib()",
+  "        off=0",
+  "        while off<len(data):",
+  "            r=lib.SSL_write(self.ssl,data[off:],len(data)-off)",
+  "            if r<=0:",
+  "                raise OSError('ssl write failed')",
+  "            off+=r",
+  "    def settimeout(self,t):",
+  "        self.sock.setblocking(True)",
+  "        if t is None:",
+  "            tv=struct.pack('ll',0,0)",
+  "        else:",
+  "            tv=struct.pack('ll',int(t),int((t-int(t))*1000000))",
+  "        self.sock.setsockopt(socket.SOL_SOCKET,socket.SO_RCVTIMEO,tv)",
+  "        self.sock.setsockopt(socket.SOL_SOCKET,socket.SO_SNDTIMEO,tv)",
+  "    def unwrap(self):",
+  "        lib,cry,ctypes=shaped_lib()",
+  "        return lib.SSL_shutdown(self.ssl)",
+  "    def close(self):",
+  "        if self.closed:",
+  "            return",
+  "        self.closed=True",
+  "        lib,cry,ctypes=shaped_lib()",
+  "        try:",
+  "            lib.SSL_free(self.ssl)",
+  "        except Exception:",
+  "            pass",
+  "        try:",
+  "            lib.SSL_CTX_free(self.ctx)",
+  "        except Exception:",
+  "            pass",
+  "        try:",
+  "            self.sock.close()",
+  "        except Exception:",
+  "            pass",
+  "    def getpeername(self):",
+  "        return self.sock.getpeername()",
+  "    def getsockname(self):",
+  "        return self.sock.getsockname()",
+  "    def fileno(self):",
+  "        return self.sock.fileno()",
+  "def shaped_pem_certs(pem):",
+  "    out=[];pos=0",
+  "    begin=b'-----BEGIN CERTIFICATE-----'",
+  "    end=b'-----END CERTIFICATE-----'",
+  "    alpha=b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/='",
+  "    while True:",
+  "        i=pem.find(begin,pos)",
+  "        if i<0:",
+  "            break",
+  "        start=i+len(begin)",
+  "        j=pem.find(end,start)",
+  "        if j<0:",
+  "            break",
+  "        body=bytes(c for c in pem[start:j] if c in alpha)",
+  "        pos=j+len(end)",
+  "        if len(body)%4!=0:",
+  "            continue",
+  "        ok=True;der=b''",
+  "        for g in range(0,len(body),4):",
+  "            grp=body[g:g+4]",
+  "            if grp[0]==61 or grp[1]==61:",
+  "                ok=False;break",
+  "            try:",
+  "                raw=base64.b64decode(grp.replace(b'=',b'A'))",
+  "            except Exception:",
+  "                ok=False;break",
+  "            if grp[2]==61:",
+  "                raw=raw[:1]",
+  "            elif grp[3]==61:",
+  "                raw=raw[:2]",
+  "            der+=raw",
+  "        if ok:",
+  "            out.append(der)",
+  "    return out",
+  "def shaped_ca_filtered(pem,err):",
+  "    kept=[d for d in shaped_pem_certs(pem)",
+  "          if d and ossl_ok(['x509','-inform','DER','-noout'],d)]",
+  "    if not kept:",
+  "        raise ShapedErr(err)",
+  "    return b''.join(pem_wrap(b'CERTIFICATE',d) for d in kept)",
+  "def shaped_name_match(pat,host):",
+  "    pat=pat.lower();host=host.lower()",
+  "    if pat.startswith('*.'):",
+  "        suffix=pat[1:]",
+  "        return (len(host)>len(suffix) and host.endswith(suffix)",
+  "                and '.' not in host[:len(host)-len(suffix)])",
+  "    return pat==host",
+  "def shaped_host_ok(peer,spec):",
+  "    if not peer:",
+  "        return False",
+  "    pem=ssl.DER_cert_to_PEM_cert(peer)",
+  "    fd,path=tempfile.mkstemp()",
+  "    try:",
+  "        os.write(fd,pem.encode());os.close(fd)",
+  "        info=ssl._ssl._test_decode_cert(path)",
+  "    except Exception:",
+  "        return False",
+  "    finally:",
+  "        try:",
+  "            os.unlink(path)",
+  "        except OSError:",
+  "            pass",
+  "    san=info.get('subjectAltName',())",
+  "    if spec.get('verify_ip'):",
+  "        return spec['verify_ip'] in [v for k,v in san if k=='IP Address']",
+  "    host=spec.get('verify_host') or ''",
+  "    dns=[v for k,v in san if k=='DNS']",
+  "    if dns:",
+  "        return any(shaped_name_match(p,host) for p in dns)",
+  "    cns=[v for rdn in info.get('subject',()) for k,v in rdn",
+  "         if k=='commonName']",
+  "    return bool(cns) and shaped_name_match(cns[-1],host)",
+  "def shaped_tmp(data,paths):",
+  "    fd,path=tempfile.mkstemp()",
+  "    os.write(fd,data);os.close(fd);paths.append(path)",
+  "    return path",
+  "def shaped_wrap(sock,spec):",
+  "    lib,cry,ctypes=shaped_lib()",
+  "    ctx=lib.SSL_CTX_new(lib.TLS_client_method())",
+  "    if not ctx:",
+  "        raise ShapedErr(-5)",
+  "    sslobj=None;paths=[]",
+  "    try:",
+  "        lib.SSL_CTX_ctrl(ctx,123,0x0304,None)",
+  "        lib.SSL_CTX_ctrl(ctx,124,0x0304,None)",
+  "        if spec.get('suites'):",
+  "            lib.SSL_CTX_set_ciphersuites(",
+  "                ctx,':'.join(spec['suites']).encode())",
+  "        for code,key in ((92,'groups'),(98,'sigalgs')):",
+  "            kept=[]",
+  "            for nm in spec.get(key) or []:",
+  "                trial=kept+[nm]",
+  "                if lib.SSL_CTX_ctrl(ctx,code,0,",
+  "                                    ':'.join(trial).encode()):",
+  "                    kept=trial",
+  "        if spec.get('alpn'):",
+  "            wire=b''.join(",
+  "                bytes([len(a.encode('latin1'))])+a.encode('latin1')",
+  "                for a in spec['alpn'])",
+  "            lib.SSL_CTX_set_alpn_protos(ctx,wire,len(wire))",
+  "        if spec.get('insecure'):",
+  "            lib.SSL_CTX_set_verify(ctx,0,None)",
+  "        else:",
+  "            lib.SSL_CTX_set_verify(ctx,1,None)",
+  "            if spec.get('ca_mode')=='replace':",
+  "                pem=shaped_ca_filtered(",
+  "                    spec['ca_pem'].encode('latin1'),",
+  "                    spec.get('ca_err',-5))",
+  "                path=shaped_tmp(pem,paths)",
+  "                if not lib.SSL_CTX_load_verify_locations(",
+  "                        ctx,path.encode(),None):",
+  "                    raise ShapedErr(spec.get('ca_err',-5))",
+  "            else:",
+  "                lib.SSL_CTX_set_default_verify_paths(ctx)",
+  "                for gpem in spec.get('global_pems') or []:",
+  "                    try:",
+  "                        pem=shaped_ca_filtered(",
+  "                            gpem.encode('latin1'),-5)",
+  "                    except ShapedErr:",
+  "                        continue",
+  "                    path=shaped_tmp(pem,paths)",
+  "                    lib.SSL_CTX_load_verify_locations(",
+  "                        ctx,path.encode(),None)",
+  "        if spec.get('cert_pem'):",
+  "            cpath=shaped_tmp(spec['cert_pem'].encode('latin1'),paths)",
+  "            kpath=shaped_tmp(spec['key_pem'].encode('latin1'),paths)",
+  "            if not lib.SSL_CTX_use_certificate_chain_file(",
+  "                    ctx,cpath.encode()):",
+  "                raise ShapedErr(-5)",
+  "            if not lib.SSL_CTX_use_PrivateKey_file(",
+  "                    ctx,kpath.encode(),1):",
+  "                raise ShapedErr(-5)",
+  "            if not lib.SSL_CTX_check_private_key(ctx):",
+  "                raise ShapedErr(-5)",
+  "        sslobj=lib.SSL_new(ctx)",
+  "        if not sslobj:",
+  "            raise ShapedErr(-5)",
+  "        if spec.get('sni_send'):",
+  "            lib.SSL_ctrl(sslobj,55,0,spec['sni'].encode('latin1'))",
+  "        conn=ShapedConn(sock,ctx,sslobj)",
+  "        conn.settimeout(15)",
+  "        if not lib.SSL_set_fd(sslobj,sock.fileno()):",
+  "            raise ShapedErr(-5)",
+  "        r=lib.SSL_connect(sslobj)",
+  "        if r!=1:",
+  "            if (not spec.get('insecure')",
+  "                    and lib.SSL_get_verify_result(sslobj)!=0):",
+  "                raise ShapedErr(-100)",
+  "            raise ShapedErr(-5)",
+  "        cipher=lib.SSL_CIPHER_get_name(",
+  "            lib.SSL_get_current_cipher(sslobj)) or b''",
+  "        data=ctypes.c_void_p();ln=ctypes.c_uint()",
+  "        lib.SSL_get0_alpn_selected(sslobj,ctypes.byref(data),",
+  "                                   ctypes.byref(ln))",
+  "        alpn=(ctypes.string_at(data.value,ln.value)",
+  "              if ln.value else b'')",
+  "        peer=b''",
+  "        x=lib.SSL_get1_peer_certificate(sslobj)",
+  "        if x:",
+  "            out=ctypes.c_void_p()",
+  "            n=cry.i2d_X509(x,ctypes.byref(out))",
+  "            if n>0 and out.value:",
+  "                peer=ctypes.string_at(out.value,n)",
+  "                cry.CRYPTO_free(out,None,0)",
+  "            cry.X509_free(x)",
+  "        if not spec.get('insecure') and not shaped_host_ok(peer,spec):",
+  "            raise ShapedErr(-100)",
+  "        return conn,cipher,alpn,peer",
+  "    except BaseException:",
+  "        if sslobj:",
+  "            try:",
+  "                lib.SSL_free(sslobj)",
+  "            except Exception:",
+  "                pass",
+  "        try:",
+  "            lib.SSL_CTX_free(ctx)",
+  "        except Exception:",
+  "            pass",
+  "        raise",
+  "    finally:",
+  "        for path in paths:",
+  "            try:",
+  "                os.unlink(path)",
+  "            except OSError:",
+  "                pass",
   "def b64_strict(s):",
   "    clean=bytes(c for c in s if c not in (32,9,13,10))",
   "    n=len(clean)",
@@ -14233,7 +14525,7 @@ const __NET_HELPER = [
   "        break",
   "    cmd=parts[0]",
   "    try:",
-  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown','poll','tlsstart','tlsread','tlswrite','tlsaccept','tlsclose') and int(parts[1]) not in socks:",
+  "        if cmd in ('accept','read','write','uconnect','usendto','usend','urecvfrom','urecvfromnb','upeekfrom','urecv','addr','peek','nonblock','dup','xaccept','xdconnect','xsendto','xrecvfrom','xaddr','xshutdown','poll','tlsstart','tlsshapedstart','tlsread','tlswrite','tlsaccept','tlsclose') and int(parts[1]) not in socks:",
   "            raise OSError(9,'bad id')",
   "        if cmd=='listen' or cmd=='connect':",
   "            fam=socket.AF_INET6 if parts[1]=='6' else socket.AF_INET",
@@ -14384,7 +14676,10 @@ const __NET_HELPER = [
   "                sock.settimeout(15)",
   "                sock.connect((socket.gethostbyname(host),port))",
   "                ss=tls_wrap(sock,sni,mode,cafiles,capem)",
-  "                send('ok %d'%alloc(ss))",
+  "                cipher=(ss.cipher() or ('',))[0].encode()",
+  "                sel=(ss.selected_alpn_protocol() or '').encode()",
+  "                peer=ss.getpeercert(binary_form=True) or b''",
+  "                send('ok %d %s %s %s'%(alloc(ss),b64(cipher),b64(sel),b64(peer)))",
   "            except ssl.SSLCertVerificationError:",
   "                sock.close(); send('tlserr -100')",
   "            except BaseException:",
@@ -14394,12 +14689,51 @@ const __NET_HELPER = [
   "            sni,mode,cafiles,capem=tls_args(parts,2)",
   "            sock=socks[sid]",
   "            try:",
-  "                socks[sid]=tls_wrap(sock,sni,mode,cafiles,capem)",
-  "                send('ok')",
+  "                ss=tls_wrap(sock,sni,mode,cafiles,capem)",
+  "                socks[sid]=ss",
+  "                cipher=(ss.cipher() or ('',))[0].encode()",
+  "                sel=(ss.selected_alpn_protocol() or '').encode()",
+  "                peer=ss.getpeercert(binary_form=True) or b''",
+  "                send('ok %s %s %s'%(b64(cipher),b64(sel),b64(peer)))",
   "            except ssl.SSLCertVerificationError:",
   "                socks.pop(sid,None); sock.close(); send('tlserr -100')",
   "            except BaseException:",
   "                socks.pop(sid,None); sock.close(); send('tlserr -5')",
+  "        elif cmd=='tlsshaped':",
+  "            host=unb64(parts[1]).decode('latin1'); port=int(parts[2])",
+  "            spec=json.loads(unb64(parts[3]).decode('latin1'))",
+  "            sock=socket.socket(socket.AF_INET,socket.SOCK_STREAM)",
+  "            try:",
+  "                sock.settimeout(15)",
+  "                sock.connect((socket.gethostbyname(host),port))",
+  "                conn,cipher,alpn,peer=shaped_wrap(sock,spec)",
+  "                send('ok %d %s %s %s'%(alloc(conn),b64(cipher),b64(alpn),b64(peer)))",
+  "            except ShapedErr as e:",
+  "                sock.close(); send('tlserr %d'%e.code)",
+  "            except BaseException:",
+  "                sock.close(); send('tlserr -5')",
+  "        elif cmd=='tlsshapedstart':",
+  "            sid=int(parts[1])",
+  "            spec=json.loads(unb64(parts[2]).decode('latin1'))",
+  "            sock=socks[sid]",
+  "            try:",
+  "                conn,cipher,alpn,peer=shaped_wrap(sock,spec)",
+  "                socks[sid]=conn",
+  "                send('ok %s %s %s'%(b64(cipher),b64(alpn),b64(peer)))",
+  "            except ShapedErr as e:",
+  "                socks.pop(sid,None)",
+  "                try:",
+  "                    sock.close()",
+  "                except Exception:",
+  "                    pass",
+  "                send('tlserr %d'%e.code)",
+  "            except BaseException:",
+  "                socks.pop(sid,None)",
+  "                try:",
+  "                    sock.close()",
+  "                except Exception:",
+  "                    pass",
+  "                send('tlserr -5')",
   "        elif cmd=='tlsread':",
   "            try:",
   "                data=socks[int(parts[1])].recv(int(parts[2]))",
@@ -15419,7 +15753,7 @@ function __tls_connect(hostPtr, hostLen, port, cfgH, out, startFd) {
     if (id === undefined) return -22;
     startId = id;
     resp = __net_cmd("tlsstart " + id + " " + __tls_wire_args(eff));
-    if (!resp || resp !== "ok") {
+    if (!resp || !resp.startsWith("ok ")) {
       __net_synth.delete(startFd);
       __net_synth_by_id.delete(id);
       if (resp && resp.startsWith("tlserr "))
@@ -15439,8 +15773,24 @@ function __tls_connect(hostPtr, hostLen, port, cfgH, out, startFd) {
     }
     startId = parseInt(resp.split(" ")[1], 10);
   }
+  const rparts = resp.split(" ");
+  const rbase = startFd !== null ? 1 : 2;
+  const rcipher = rparts[rbase] && rparts[rbase] !== "-"
+    ? __latin1(Buffer.from(rparts[rbase], "base64")) : "";
+  const ralpn = rparts[rbase + 1] && rparts[rbase + 1] !== "-"
+    ? __latin1(Buffer.from(rparts[rbase + 1], "base64")) : "";
+  const rpeer = rparts[rbase + 2] && rparts[rbase + 2] !== "-"
+    ? new Uint8Array(Buffer.from(rparts[rbase + 2], "base64"))
+    : null;
   const h = __fs_next++;
-  __tls_conns.set(h, { id: startId, dead: false });
+  __tls_conns.set(h, {
+    id: startId, dead: false, cipher: rcipher, alpn: ralpn,
+    peer: rpeer,
+    hello: __tls_hello_info(
+      [0x1301, 0x1302, 0x1303], [0x001d],
+      [0x0403, 0x0503, 0x0804, 0x0401, 0x0807, 0x0808],
+      [], false, eff.sni)
+  });
   __store(out, "u64", h);
   return 0;
 }
@@ -15551,6 +15901,953 @@ function __tls_buffer_free(h) {
   if (h === 0) return 0;
   if (!__tls_probe.has(h)) return -22;
   __tls_probe.delete(h);
+  return 0;
+}
+/* TLS shaped core (sa_std_tls_shaped_supported/connect/
+   start_tls/read/write/close/negotiated_json/
+   peer_cert_chain_json/session_blob/hello_ja3/
+   hello_ja3_string/hello_ja4/buffer_data/len/free),
+   mirroring the interpreter: profile descriptor parsed
+   with shaped_profile strictness (unknown keys and
+   wrong types -22, grease -1 before unknown preset,
+   preset/explicit merge, session base64 validated then
+   -1 at connect, version bounds, ALPN wire limits,
+   colon-list name mapping for ciphersuites/groups/
+   sigalgs, ciphers names unvalidated), fault order
+   profile -> client cert/key (-5) -> session (-1) ->
+   versions -> ALPN -> suites/ciphers/groups/sigalgs ->
+   CA anchors (ca_file replaces, missing/junk -5;
+   ca_pem replaces, junk -22; otherwise system plus
+   global CA files, unreadable global -5; anchors are
+   loaded even when insecure) -> port/fd, connections
+   sharing the client family's table and handle counter
+   (shaped read/write/close/accessors work on client
+   handles and vice versa), negotiated_json exact text,
+   session_blob -1 on a known handle, JA3/JA4 computed
+   from the effective profile hello shape (legacy 771,
+   bun BoringSSL cipher/extension order, IP/empty SNI
+   omitted) with cap truncation reporting 9 and the
+   out_len slot untouched on every failure, probe
+   buffers family-scoped to tls_shaped, none of the
+   family touching sa_std_last_error.  The wire
+   connection runs in the python3 net supervisor over
+   libssl via ctypes (TLS1.3 only, ciphersuites/groups/
+   sigalgs/ALPN/SNI applied, client cert chain, manual
+   verify_host matching with the interpreter's wildcard
+   and CN-fallback rules, verification failure -100,
+   close sending close_notify); the actual ClientHello
+   on the wire is OpenSSL's, not the interpreter's
+   native hello, so a server fingerprinting the wire
+   sees OpenSSL while hello_ja3/ja4 report the profile
+   shape, X25519MLKEM768 and ecdsa_sha1 are filtered
+   from the wire groups/sigalgs lists (OpenSSL 3.0
+   rejects them) while still counting in the reported
+   fingerprint, peer_cert_chain_json lists the leaf
+   only, exotic CA/cert acceptance follows OpenSSL,
+   start_tls takes a stream handle or synthetic raw fd
+   (other raw fds -22), and without python3/libssl
+   connect/start_tls report -5. */
+const __tls_shaped_probe = new Map();
+function __shaped_throw(code) {
+  const e = new Error("sa-js: shaped " + code);
+  e.shapedCode = code;
+  throw e;
+}
+const __shaped_tls13_suites =
+  "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384"
+  + ":TLS_CHACHA20_POLY1305_SHA256";
+const __shaped_browser_sigalgs =
+  "ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256"
+  + ":ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384"
+  + ":rsa_pss_rsae_sha512:rsa_pkcs1_sha512";
+function __shaped_default_eff() {
+  return { alpn: [], ciphersuites: null, ciphers: null,
+           groups: null, sigalgs: null, minVersion: null,
+           maxVersion: null, caFile: null, caPem: null,
+           sni: null, verifyHost: null, certFile: null,
+           keyFile: null, insecure: false, session: false,
+           bun: false };
+}
+function __shaped_preset(name) {
+  const eff = __shaped_default_eff();
+  switch (name) {
+    case "chrome":
+      eff.alpn = ["h2", "http/1.1"];
+      eff.ciphersuites = __shaped_tls13_suites;
+      eff.ciphers = "ECDHE-ECDSA-AES128-GCM-SHA256"
+        + ":ECDHE-RSA-AES128-GCM-SHA256"
+        + ":ECDHE-ECDSA-AES256-GCM-SHA384"
+        + ":ECDHE-RSA-AES256-GCM-SHA384"
+        + ":ECDHE-ECDSA-CHACHA20-POLY1305"
+        + ":ECDHE-RSA-CHACHA20-POLY1305"
+        + ":ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA"
+        + ":AES128-GCM-SHA256:AES256-GCM-SHA384"
+        + ":AES128-SHA:AES256-SHA";
+      eff.groups = "X25519:P-256:P-384";
+      eff.sigalgs = __shaped_browser_sigalgs;
+      return eff;
+    case "firefox":
+      eff.alpn = ["h2", "http/1.1"];
+      eff.ciphersuites = __shaped_tls13_suites;
+      eff.ciphers = "ECDHE-ECDSA-AES128-GCM-SHA256"
+        + ":ECDHE-RSA-AES128-GCM-SHA256"
+        + ":ECDHE-ECDSA-CHACHA20-POLY1305"
+        + ":ECDHE-RSA-CHACHA20-POLY1305"
+        + ":ECDHE-ECDSA-AES256-GCM-SHA384"
+        + ":ECDHE-RSA-AES256-GCM-SHA384"
+        + ":ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA"
+        + ":ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA";
+      eff.groups = "X25519:P-256:P-384:P-521:ffdhe2048:ffdhe3072";
+      eff.sigalgs = __shaped_browser_sigalgs;
+      return eff;
+    case "safari":
+      eff.alpn = ["h2", "http/1.1"];
+      eff.ciphersuites = __shaped_tls13_suites;
+      eff.ciphers = "ECDHE-ECDSA-AES256-GCM-SHA384"
+        + ":ECDHE-ECDSA-AES128-GCM-SHA256"
+        + ":ECDHE-RSA-AES256-GCM-SHA384"
+        + ":ECDHE-RSA-AES128-GCM-SHA256"
+        + ":ECDHE-ECDSA-CHACHA20-POLY1305"
+        + ":ECDHE-RSA-CHACHA20-POLY1305"
+        + ":ECDHE-RSA-AES256-SHA:ECDHE-RSA-AES128-SHA"
+        + ":ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA"
+        + ":AES256-GCM-SHA384:AES128-GCM-SHA256"
+        + ":AES256-SHA:AES128-SHA";
+      eff.groups = "X25519:P-256:P-384:P-521";
+      eff.sigalgs = __shaped_browser_sigalgs;
+      return eff;
+    case "go":
+      eff.alpn = [];
+      eff.ciphersuites = __shaped_tls13_suites;
+      eff.ciphers = "ECDHE-ECDSA-AES128-GCM-SHA256"
+        + ":ECDHE-RSA-AES128-GCM-SHA256"
+        + ":ECDHE-ECDSA-AES256-GCM-SHA384"
+        + ":ECDHE-RSA-AES256-GCM-SHA384"
+        + ":ECDHE-ECDSA-CHACHA20-POLY1305"
+        + ":ECDHE-RSA-CHACHA20-POLY1305"
+        + ":ECDHE-RSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA256"
+        + ":ECDHE-RSA-AES128-SHA:ECDHE-ECDSA-AES128-SHA"
+        + ":ECDHE-RSA-AES256-SHA:ECDHE-ECDSA-AES256-SHA";
+      eff.groups = "X25519:P-256:P-384:P-521";
+      eff.sigalgs = "ecdsa_secp256r1_sha256"
+        + ":ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512"
+        + ":rsa_pss_rsae_sha256:rsa_pss_rsae_sha384"
+        + ":rsa_pss_rsae_sha512:rsa_pkcs1_sha256"
+        + ":rsa_pkcs1_sha384:rsa_pkcs1_sha512";
+      return eff;
+    case "bun":
+      eff.alpn = ["http/1.1"];
+      eff.ciphersuites = __shaped_tls13_suites;
+      eff.ciphers = "ECDHE-ECDSA-AES128-GCM-SHA256"
+        + ":ECDHE-RSA-AES128-GCM-SHA256"
+        + ":ECDHE-ECDSA-AES256-GCM-SHA384"
+        + ":ECDHE-RSA-AES256-GCM-SHA384"
+        + ":ECDHE-ECDSA-CHACHA20-POLY1305"
+        + ":ECDHE-RSA-CHACHA20-POLY1305"
+        + ":ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA"
+        + ":ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA"
+        + ":AES128-GCM-SHA256:AES256-GCM-SHA384"
+        + ":AES128-SHA:AES256-SHA";
+      eff.groups = "X25519MLKEM768:X25519:P-256:P-384";
+      eff.sigalgs = "ecdsa_secp256r1_sha256"
+        + ":rsa_pss_rsae_sha256:rsa_pkcs1_sha256"
+        + ":ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384"
+        + ":rsa_pkcs1_sha384:rsa_pss_rsae_sha512"
+        + ":rsa_pkcs1_sha512:ed25519:ecdsa_secp521r1_sha512"
+        + ":rsa_pkcs1_sha1";
+      eff.bun = true;
+      return eff;
+    case "default":
+      return eff;
+    default:
+      return null;
+  }
+}
+/* Strict profile JSON parser, a port of shaped_profile's:
+   grammar-complete, depth cap 128, raw UTF-8 validated,
+   surrogate pairs required, numbers kept uninterpreted.
+   Input is a latin1 byte string; string values come out
+   as latin1 byte strings. */
+function __shaped_parse_json(s) {
+  const n = s.length;
+  let i = 0;
+  const bad = function () { throw new Error("bad json"); };
+  const peek = function () { return i < n ? s[i] : "\0"; };
+  const skipWs = function () {
+    while (i < n && (s[i] === " " || s[i] === "\t"
+                     || s[i] === "\n" || s[i] === "\r")) i++;
+  };
+  const expect = function (c) {
+    if (peek() === c) i++; else bad();
+  };
+  const literal = function (lit, v) {
+    if (s.startsWith(lit, i)) { i += lit.length; return v; }
+    bad();
+  };
+  const addUtf8 = function (buf, cp) {
+    if (cp < 0x80) buf.push(String.fromCharCode(cp));
+    else if (cp < 0x800) {
+      buf.push(String.fromCharCode(0xc0 | (cp >> 6),
+                                   0x80 | (cp & 0x3f)));
+    } else if (cp < 0x10000) {
+      buf.push(String.fromCharCode(0xe0 | (cp >> 12),
+                                   0x80 | ((cp >> 6) & 0x3f),
+                                   0x80 | (cp & 0x3f)));
+    } else {
+      buf.push(String.fromCharCode(0xf0 | (cp >> 18),
+                                   0x80 | ((cp >> 12) & 0x3f),
+                                   0x80 | ((cp >> 6) & 0x3f),
+                                   0x80 | (cp & 0x3f)));
+    }
+  };
+  const copyUtf8 = function (buf) {
+    const b0 = s.charCodeAt(i);
+    const cont = function (k) {
+      if (i + k >= n) bad();
+      const b = s.charCodeAt(i + k);
+      if ((b & 0xc0) !== 0x80) bad();
+      return b & 0x3f;
+    };
+    let len, cp;
+    if (b0 >= 0xc2 && b0 <= 0xdf) {
+      len = 2; cp = ((b0 & 0x1f) << 6) | cont(1);
+    } else if (b0 >= 0xe0 && b0 <= 0xef) {
+      len = 3; cp = ((b0 & 0x0f) << 12) | (cont(1) << 6) | cont(2);
+    } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+      len = 4;
+      cp = ((b0 & 0x07) << 18) | (cont(1) << 12)
+        | (cont(2) << 6) | cont(3);
+    } else bad();
+    if ((len === 3 && cp < 0x800) || (len === 4 && cp < 0x10000)
+        || (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) bad();
+    buf.push(s.slice(i, i + len));
+    i += len;
+  };
+  const parseString = function () {
+    expect("\"");
+    const buf = [];
+    const hex4 = function () {
+      if (i + 4 > n) bad();
+      let v = 0;
+      for (let k = 0; k < 4; k++) {
+        const c = s.charCodeAt(i + k);
+        let d;
+        if (c >= 48 && c <= 57) d = c - 48;
+        else if (c >= 97 && c <= 102) d = c - 87;
+        else if (c >= 65 && c <= 70) d = c - 55;
+        else bad();
+        v = v * 16 + d;
+      }
+      i += 4;
+      return v;
+    };
+    while (true) {
+      if (i >= n) bad();
+      const c = s[i];
+      if (c === "\"") { i++; break; }
+      if (c === "\\") {
+        i++;
+        if (i >= n) bad();
+        const e = s[i];
+        i++;
+        switch (e) {
+          case "\"": buf.push("\""); break;
+          case "\\": buf.push("\\"); break;
+          case "/": buf.push("/"); break;
+          case "b": buf.push("\b"); break;
+          case "f": buf.push("\f"); break;
+          case "n": buf.push("\n"); break;
+          case "r": buf.push("\r"); break;
+          case "t": buf.push("\t"); break;
+          case "u": {
+            const cp = hex4();
+            if (cp >= 0xd800 && cp <= 0xdbff) {
+              if (i + 1 < n && s[i] === "\\" && s[i + 1] === "u") {
+                i += 2;
+                const lo = hex4();
+                if (lo >= 0xdc00 && lo <= 0xdfff)
+                  addUtf8(buf,
+                    0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00));
+                else bad();
+              } else bad();
+            } else if (cp >= 0xdc00 && cp <= 0xdfff) bad();
+            else addUtf8(buf, cp);
+            break;
+          }
+          default: bad();
+        }
+      } else if (s.charCodeAt(i) < 0x20) bad();
+      else if (s.charCodeAt(i) < 0x80) { buf.push(c); i++; }
+      else copyUtf8(buf);
+    }
+    return buf.join("");
+  };
+  const parseNumber = function () {
+    if (peek() === "-") i++;
+    if (peek() === "0") i++;
+    else if (peek() >= "1" && peek() <= "9") {
+      while (peek() >= "0" && peek() <= "9") i++;
+    } else bad();
+    if (peek() === ".") {
+      i++;
+      if (!(peek() >= "0" && peek() <= "9")) bad();
+      while (peek() >= "0" && peek() <= "9") i++;
+    }
+    if (peek() === "e" || peek() === "E") {
+      i++;
+      if (peek() === "+" || peek() === "-") i++;
+      if (!(peek() >= "0" && peek() <= "9")) bad();
+      while (peek() >= "0" && peek() <= "9") i++;
+    }
+    return { t: "num" };
+  };
+  const value = function (depth) {
+    if (depth > 128) bad();
+    skipWs();
+    const c = peek();
+    if (c === "{") {
+      i++;
+      skipWs();
+      const members = [];
+      if (peek() === "}") { i++; return { t: "obj", v: members }; }
+      while (true) {
+        skipWs();
+        const k = parseString();
+        skipWs();
+        expect(":");
+        members.push([k, value(depth + 1)]);
+        skipWs();
+        if (peek() === ",") { i++; continue; }
+        if (peek() === "}") { i++; break; }
+        bad();
+      }
+      return { t: "obj", v: members };
+    }
+    if (c === "[") {
+      i++;
+      skipWs();
+      const elems = [];
+      if (peek() === "]") { i++; return { t: "arr", v: elems }; }
+      while (true) {
+        elems.push(value(depth + 1));
+        skipWs();
+        if (peek() === ",") { i++; continue; }
+        if (peek() === "]") { i++; break; }
+        bad();
+      }
+      return { t: "arr", v: elems };
+    }
+    if (c === "\"") return { t: "str", v: parseString() };
+    if (c === "t") return literal("true", { t: "bool", v: true });
+    if (c === "f") return literal("false", { t: "bool", v: false });
+    if (c === "n") return literal("null", { t: "null" });
+    if (c === "-" || (c >= "0" && c <= "9")) return parseNumber();
+    bad();
+  };
+  try {
+    const v = value(0);
+    skipWs();
+    return i === n ? v : null;
+  } catch (e) {
+    return null;
+  }
+}
+const __shaped_known_keys = [
+  "preset", "alpn", "ciphersuites", "ciphers", "groups",
+  "sigalgs", "min_version", "max_version", "ca_file",
+  "ca_pem", "sni", "verify_host", "cert_file", "key_file",
+  "insecure_skip_verify", "session", "grease"
+];
+function __shaped_decode_session(v) {
+  const kept = v.replace(/[ \t\r\n]/g, "");
+  const m = kept.length;
+  if (m === 0 || m % 4 !== 0) return false;
+  const sextet = function (c) {
+    const k = c.charCodeAt(0);
+    if (k >= 65 && k <= 90) return k - 65;
+    if (k >= 97 && k <= 122) return k - 71;
+    if (k >= 48 && k <= 57) return k + 4;
+    if (c === "+") return 62;
+    if (c === "/") return 63;
+    return -1;
+  };
+  const pad = kept[m - 1] === "="
+    ? (kept[m - 2] === "=" ? 2 : 1) : 0;
+  let outLen = 0;
+  for (let g = 0; g < m; g += 4) {
+    const last = g + 4 === m;
+    for (let k = 0; k < 4; k++) {
+      const c = kept[g + k];
+      if (c === "=") {
+        if (!(last && k >= 4 - pad)) return false;
+      } else if (sextet(c) < 0) return false;
+    }
+    outLen += last ? 3 - pad : 3;
+  }
+  return outLen > 0;
+}
+function __shaped_resolve(doc) {
+  if (doc === "") return __shaped_default_eff();
+  const parsed = __shaped_parse_json(doc);
+  if (!parsed || parsed.t !== "obj") __shaped_throw(-22);
+  const members = parsed.v;
+  for (const kv of members)
+    if (__shaped_known_keys.indexOf(kv[0]) < 0) __shaped_throw(-22);
+  const get = function (k) {
+    let found = null;
+    for (const kv of members) if (kv[0] === k) found = kv[1];
+    return found;
+  };
+  let badType = false;
+  const strOpt = function (k) {
+    const v = get(k);
+    if (v === null || v.t === "null") return null;
+    if (v.t === "str") return v.v;
+    badType = true;
+    return null;
+  };
+  const boolReq = function (k) {
+    const v = get(k);
+    if (v === null) return false;
+    if (v.t === "bool") return v.v;
+    badType = true;
+    return false;
+  };
+  let alpn = null;
+  const alpnV = get("alpn");
+  if (alpnV !== null && alpnV.t !== "null") {
+    if (alpnV.t === "arr") {
+      alpn = alpnV.v.map(function (e) {
+        if (e.t === "str") return e.v;
+        badType = true;
+        return "";
+      });
+    } else badType = true;
+  }
+  const p = {
+    preset: strOpt("preset"), alpn: alpn,
+    ciphersuites: strOpt("ciphersuites"),
+    ciphers: strOpt("ciphers"), groups: strOpt("groups"),
+    sigalgs: strOpt("sigalgs"),
+    minVersion: strOpt("min_version"),
+    maxVersion: strOpt("max_version"),
+    caFile: strOpt("ca_file"), caPem: strOpt("ca_pem"),
+    sni: strOpt("sni"), verifyHost: strOpt("verify_host"),
+    certFile: strOpt("cert_file"), keyFile: strOpt("key_file"),
+    insecure: boolReq("insecure_skip_verify"),
+    session: strOpt("session"), grease: boolReq("grease")
+  };
+  if (badType) __shaped_throw(-22);
+  if (p.grease) __shaped_throw(-1);
+  let eff;
+  if (p.preset === null) eff = __shaped_default_eff();
+  else {
+    eff = __shaped_preset(p.preset);
+    if (eff === null) __shaped_throw(-22);
+  }
+  if (p.alpn !== null) eff.alpn = p.alpn;
+  if (p.ciphersuites !== null) eff.ciphersuites = p.ciphersuites;
+  if (p.ciphers !== null) eff.ciphers = p.ciphers;
+  if (p.groups !== null) eff.groups = p.groups;
+  if (p.sigalgs !== null) eff.sigalgs = p.sigalgs;
+  const versionOk = function (v) {
+    return v === null || v === "1.0" || v === "1.1"
+      || v === "1.2" || v === "1.3";
+  };
+  if (!versionOk(p.minVersion)) __shaped_throw(-22);
+  if (!versionOk(p.maxVersion)) __shaped_throw(-22);
+  if (p.minVersion !== null) eff.minVersion = p.minVersion;
+  if (p.maxVersion !== null) eff.maxVersion = p.maxVersion;
+  if (p.caFile !== null) eff.caFile = p.caFile;
+  if (p.caPem !== null) eff.caPem = p.caPem;
+  if (eff.caFile !== null && eff.caPem !== null) __shaped_throw(-22);
+  if (p.sni === "" || p.verifyHost === "") __shaped_throw(-22);
+  if (p.sni !== null) eff.sni = p.sni;
+  if (p.verifyHost !== null) eff.verifyHost = p.verifyHost;
+  if (p.certFile !== null) eff.certFile = p.certFile;
+  if (p.keyFile !== null) eff.keyFile = p.keyFile;
+  if ((eff.certFile === null) !== (eff.keyFile === null))
+    __shaped_throw(-22);
+  eff.insecure = p.insecure;
+  if (p.session !== null) {
+    if (!__shaped_decode_session(p.session)) __shaped_throw(-22);
+    eff.session = true;
+  }
+  return eff;
+}
+function __shaped_read_file(path) {
+  const fs = __node_fs();
+  if (!fs) return null;
+  try { return __latin1(new Uint8Array(fs.readFileSync(path))); }
+  catch (e) { return null; }
+}
+/* Lenient PEM certificate extraction mirroring the
+   interpreter's tls_pem_certs plus a cert-shape check
+   standing in for tls_parse_cert. */
+function __shaped_pem_has_cert(text) {
+  const begin = "-----BEGIN CERTIFICATE-----";
+  const end = "-----END CERTIFICATE-----";
+  const valOf = function (c) {
+    const k = c.charCodeAt(0);
+    if (k >= 65 && k <= 90) return k - 65;
+    if (k >= 97 && k <= 122) return k - 71;
+    if (k >= 48 && k <= 57) return k + 4;
+    if (c === "+") return 62;
+    if (c === "/") return 63;
+    return -1;
+  };
+  let pos = 0;
+  while (true) {
+    const i = text.indexOf(begin, pos);
+    if (i < 0) return false;
+    const start = i + begin.length;
+    const j = text.indexOf(end, start);
+    if (j < 0) return false;
+    const body = text.slice(start, j)
+      .replace(/[^A-Za-z0-9+/=]/g, "");
+    pos = j + end.length;
+    if (body.length % 4 !== 0) continue;
+    const der = [];
+    let ok = true;
+    for (let g = 0; g < body.length && ok; g += 4) {
+      const c0 = body[g], c1 = body[g + 1];
+      const c2 = body[g + 2], c3 = body[g + 3];
+      const v0 = valOf(c0), v1 = valOf(c1);
+      const v2 = c2 === "=" ? 0 : valOf(c2);
+      const v3 = c3 === "=" ? 0 : valOf(c3);
+      if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) { ok = false; break; }
+      der.push((v0 << 2) | (v1 >> 4));
+      if (c2 !== "=") der.push(((v1 & 15) << 4) | (v2 >> 2));
+      if (c3 !== "=") der.push(((v2 & 3) << 6) | v3);
+    }
+    if (!ok) continue;
+    const bytes = new Uint8Array(der);
+    const outer = __der_top(bytes, 0x30);
+    if (!outer) continue;
+    const kids = __der_children(outer);
+    if (kids && kids.length === 3 && kids[0].tag === 0x30)
+      return true;
+  }
+}
+const __shaped_suite_codes = {
+  "TLS_AES_128_GCM_SHA256": 0x1301,
+  "TLS_AES_256_GCM_SHA384": 0x1302,
+  "TLS_CHACHA20_POLY1305_SHA256": 0x1303
+};
+const __shaped_group_codes = {
+  "X25519MLKEM768": 0x11ec, "x25519": 0x001d, "X25519": 0x001d,
+  "secp256r1": 0x0017, "P-256": 0x0017, "prime256v1": 0x0017,
+  "secp384r1": 0x0018, "P-384": 0x0018,
+  "secp521r1": 0x0019, "P-521": 0x0019,
+  "x448": 0x001e, "X448": 0x001e,
+  "ffdhe2048": 0x0100, "ffdhe3072": 0x0101,
+  "ffdhe4096": 0x0102, "ffdhe6144": 0x0103,
+  "ffdhe8192": 0x0104
+};
+const __shaped_group_wire = {
+  0x11ec: "X25519MLKEM768", 0x001d: "X25519",
+  0x0017: "P-256", 0x0018: "P-384", 0x0019: "P-521",
+  0x001e: "X448", 0x0100: "ffdhe2048", 0x0101: "ffdhe3072",
+  0x0102: "ffdhe4096", 0x0103: "ffdhe6144",
+  0x0104: "ffdhe8192"
+};
+const __shaped_sigalg_codes = {
+  "ecdsa_secp256r1_sha256": 0x0403,
+  "ecdsa_secp384r1_sha384": 0x0503,
+  "ecdsa_secp521r1_sha512": 0x0603,
+  "rsa_pss_rsae_sha256": 0x0804,
+  "rsa_pss_rsae_sha384": 0x0805,
+  "rsa_pss_rsae_sha512": 0x0806,
+  "ed25519": 0x0807, "ed448": 0x0808,
+  "rsa_pss_pss_sha256": 0x0809,
+  "rsa_pss_pss_sha384": 0x080a,
+  "rsa_pss_pss_sha512": 0x080b,
+  "rsa_pkcs1_sha256": 0x0401,
+  "rsa_pkcs1_sha384": 0x0501,
+  "rsa_pkcs1_sha512": 0x0601,
+  "ecdsa_sha1": 0x0203,
+  "rsa_pkcs1_sha1": 0x0201
+};
+function __shaped_is_ipv4(host) {
+  const parts = host.split(".");
+  if (parts.length !== 4) return null;
+  const nums = [];
+  for (const p of parts) {
+    if (p.length === 0 || p.length > 3) return null;
+    if (!/^[+-]?[0-9][0-9_]*$/.test(p)) return null;
+    const v = parseInt(p.replace(/_/g, ""), 10);
+    if (!(v >= 0 && v <= 255)) return null;
+    nums.push(v);
+  }
+  return nums.join(".");
+}
+function __shaped_cfg(host, profile) {
+  const eff = __shaped_resolve(profile);
+  let certPem = null, keyPem = null;
+  if (eff.certFile !== null) {
+    const certText = __shaped_read_file(eff.certFile);
+    const keyText = __shaped_read_file(eff.keyFile);
+    if (certText === null || keyText === null) __shaped_throw(-5);
+    const resp = __net_cmd("tlsctxcheck 0 "
+      + __pty_b64(Buffer.from(certText, "latin1")) + " "
+      + __pty_b64(Buffer.from(keyText, "latin1")));
+    const parts = resp ? resp.split(" ") : [];
+    if (parts[0] !== "ok" || parts.length < 4) __shaped_throw(-5);
+    certPem = __latin1(Buffer.from(parts[1], "base64"));
+    keyPem = __latin1(Buffer.from(parts[2], "base64"));
+  }
+  if (eff.session) __shaped_throw(-1);
+  const versionConst = function (v) {
+    if (v === null) return null;
+    return { "1.0": 0x0301, "1.1": 0x0302,
+             "1.2": 0x0303, "1.3": 0x0304 }[v];
+  };
+  const minV = versionConst(eff.minVersion);
+  const maxV = versionConst(eff.maxVersion);
+  if (minV !== null && maxV !== null && minV > maxV)
+    __shaped_throw(-22);
+  if (maxV !== null && maxV < 0x0304) __shaped_throw(-1);
+  let alpnTotal = 0;
+  for (const a of eff.alpn) {
+    if (a.length === 0 || a.length > 255) __shaped_throw(-22);
+    alpnTotal += 1 + a.length;
+  }
+  if (alpnTotal > 512) __shaped_throw(-22);
+  const colonNames = function (v) {
+    if (v === null) return null;
+    const names = v.split(":").filter(function (x) {
+      return x !== "";
+    });
+    if (names.length === 0) __shaped_throw(-22);
+    return names;
+  };
+  let suiteNames = colonNames(eff.ciphersuites);
+  if (suiteNames === null)
+    suiteNames = ["TLS_AES_128_GCM_SHA256",
+                  "TLS_AES_256_GCM_SHA384",
+                  "TLS_CHACHA20_POLY1305_SHA256"];
+  const suites = suiteNames.map(function (nm) {
+    const code = __shaped_suite_codes[nm];
+    if (code === undefined) __shaped_throw(-22);
+    return code;
+  });
+  colonNames(eff.ciphers);
+  const groupNames = colonNames(eff.groups);
+  const groups = groupNames === null ? [0x001d]
+    : groupNames.map(function (nm) {
+        const code = __shaped_group_codes[nm];
+        if (code === undefined) __shaped_throw(-22);
+        return code;
+      });
+  let sigalgNames = colonNames(eff.sigalgs);
+  if (sigalgNames === null)
+    sigalgNames = ["ecdsa_secp256r1_sha256",
+                   "ecdsa_secp384r1_sha384",
+                   "rsa_pss_rsae_sha256", "rsa_pkcs1_sha256",
+                   "ed25519", "ed448"];
+  const sigalgs = sigalgNames.map(function (nm) {
+    const code = __shaped_sigalg_codes[nm];
+    if (code === undefined) __shaped_throw(-22);
+    return code;
+  });
+  let caMode, caPem = null, caErr = -5, globalPems = [];
+  if (eff.caFile !== null) {
+    const text = __shaped_read_file(eff.caFile);
+    if (text === null) __shaped_throw(-5);
+    if (!__shaped_pem_has_cert(text)) __shaped_throw(-5);
+    caMode = "replace"; caPem = text; caErr = -5;
+  } else if (eff.caPem !== null) {
+    if (!__shaped_pem_has_cert(eff.caPem)) __shaped_throw(-22);
+    caMode = "replace"; caPem = eff.caPem; caErr = -22;
+  } else {
+    caMode = "default";
+    for (const path of __tls_global_ca) {
+      const text = __shaped_read_file(path);
+      if (text === null) __shaped_throw(-5);
+      globalPems.push(text);
+    }
+  }
+  const sni = eff.sni !== null ? eff.sni : host;
+  const verifyHost = eff.verifyHost !== null ? eff.verifyHost : sni;
+  const helloCiphers =
+    eff.bun && eff.ciphersuites === __shaped_tls13_suites
+      ? [0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c,
+         0xc030, 0xcca9, 0xcca8, 0xc009, 0xc013, 0xc00a,
+         0xc014, 0x009c, 0x009d, 0x002f, 0x0035]
+      : suites;
+  return {
+    eff: eff, sni: sni, verifyHost: verifyHost,
+    insecure: eff.insecure, alpn: eff.alpn,
+    suiteNames: suiteNames, suites: suites,
+    groups: groups, sigalgNames: sigalgNames,
+    sigalgs: sigalgs, caMode: caMode, caPem: caPem,
+    caErr: caErr, globalPems: globalPems,
+    certPem: certPem, keyPem: keyPem,
+    hello: __tls_hello_info(helloCiphers, groups, sigalgs,
+                            eff.alpn, eff.bun, sni)
+  };
+}
+function __tls_hello_info(ciphers, groups, sigalgs, alpn,
+                          bun, sni) {
+  const hasSni = sni !== "" && __shaped_is_ipv4(sni) === null;
+  const curves = groups.indexOf(0x001d) >= 0
+    ? groups.slice() : groups.concat([0x001d]);
+  let extensions;
+  if (bun) {
+    extensions = [];
+    if (hasSni) extensions.push(0);
+    extensions.push(23, 65281, 10, 11, 35);
+    if (alpn.length > 0) extensions.push(16);
+    extensions.push(5, 13, 18, 51, 45, 43);
+  } else {
+    extensions = [];
+    if (hasSni) extensions.push(0);
+    if (alpn.length > 0) extensions.push(16);
+    extensions.push(43, 10, 13, 51, 45);
+  }
+  let alpnFirst = 0, alpnLast = 0, seen = false;
+  for (const a of alpn) {
+    if (a.length === 0) continue;
+    if (!seen) { alpnFirst = a.charCodeAt(0); seen = true; }
+    alpnLast = a.charCodeAt(a.length - 1);
+  }
+  return { ciphers: ciphers, extensions: extensions,
+           curves: curves,
+           pointFormats: bun ? [0] : [],
+           sigalgs: sigalgs, hasSni: hasSni,
+           alpnFirst: alpnFirst, alpnLast: alpnLast };
+}
+function __shaped_is_grease(v) {
+  return (v & 0xff) === (v >> 8) && (v & 0x0f) === 0x0a;
+}
+function __shaped_capped(vals, cap, grease) {
+  const out = [];
+  for (const v of vals) {
+    if (grease && __shaped_is_grease(v)) continue;
+    if (out.length < cap) out.push(v);
+  }
+  return out;
+}
+function __shaped_ja3_string(info) {
+  const join = function (vals) { return vals.join("-"); };
+  return "771,"
+    + join(__shaped_capped(info.ciphers, 128, true)) + ","
+    + join(__shaped_capped(info.extensions, 128, true)) + ","
+    + join(__shaped_capped(info.curves, 64, true)) + ","
+    + join(__shaped_capped(info.pointFormats, 32, false));
+}
+function __shaped_hex_digest(algo, text) {
+  const crypto = __node_crypto();
+  if (!crypto) throw new Error("sa-js: shaped needs node crypto");
+  return crypto.createHash(algo)
+    .update(Buffer.from(text, "latin1")).digest("hex");
+}
+function __shaped_ja4(info) {
+  const hex4 = function (v) {
+    return v.toString(16).padStart(4, "0");
+  };
+  const ciphers = __shaped_capped(info.ciphers, 128, true);
+  const extensions = __shaped_capped(info.extensions, 128, true);
+  const sigalgs = __shaped_capped(info.sigalgs, 64, false);
+  const cipherPart = ciphers.length === 0
+    ? "000000000000"
+    : __shaped_hex_digest("sha256",
+        ciphers.slice().sort(function (a, b) { return a - b; })
+          .map(hex4).join(",")).slice(0, 12);
+  const exts = extensions.filter(function (e) {
+    return e !== 0 && e !== 16;
+  });
+  let extPart;
+  if (exts.length === 0 && sigalgs.length === 0)
+    extPart = "000000000000";
+  else {
+    let input = exts.slice().sort(function (a, b) {
+      return a - b;
+    }).map(hex4).join(",");
+    if (sigalgs.length > 0)
+      input += "_" + sigalgs.map(hex4).join(",");
+    extPart = __shaped_hex_digest("sha256", input).slice(0, 12);
+  }
+  const cc = Math.min(ciphers.length, 99);
+  const ec = Math.min(extensions.length, 99);
+  const a = info.alpnFirst !== 0
+    ? String.fromCharCode(info.alpnFirst) : "0";
+  const l = info.alpnLast !== 0
+    ? String.fromCharCode(info.alpnLast) : "0";
+  return "t13" + (info.hasSni ? "d" : "i")
+    + String(cc).padStart(2, "0")
+    + String(ec).padStart(2, "0") + a + l
+    + "_" + cipherPart + "_" + extPart;
+}
+function __tls_shaped_connect(hostPtr, hostLen, port, profPtr,
+                              profLen, out, startFd) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  hostPtr = Math.trunc(hostPtr);
+  hostLen = Math.trunc(hostLen);
+  profPtr = Math.trunc(profPtr);
+  profLen = Math.trunc(profLen);
+  if (hostPtr === 0 || hostLen <= 0 || profLen < 0
+      || (profPtr === 0 && profLen > 0)) return -22;
+  let host, profile;
+  try {
+    host = __latin1(__bytes(hostPtr, hostLen));
+    profile = profLen === 0 ? ""
+      : __latin1(__bytes(profPtr, profLen));
+  } catch (e) { return -5; }
+  let cfg;
+  try { cfg = __shaped_cfg(host, profile); }
+  catch (e) {
+    return e && e.shapedCode !== undefined ? e.shapedCode : -5;
+  }
+  const spec = {
+    sni: cfg.sni,
+    sni_send: cfg.sni !== ""
+      && __shaped_is_ipv4(cfg.sni) === null,
+    verify_host: cfg.verifyHost,
+    verify_ip: __shaped_is_ipv4(cfg.verifyHost),
+    insecure: cfg.insecure,
+    ca_mode: cfg.caMode, ca_pem: cfg.caPem,
+    ca_err: cfg.caErr, global_pems: cfg.globalPems,
+    alpn: cfg.alpn, suites: cfg.suiteNames,
+    groups: cfg.hello.curves.map(function (g) {
+      return __shaped_group_wire[g];
+    }),
+    sigalgs: cfg.sigalgNames,
+    cert_pem: cfg.certPem, key_pem: cfg.keyPem
+  };
+  const specArg = __pty_b64(
+    Buffer.from(JSON.stringify(spec), "latin1"));
+  let resp, id;
+  if (startFd !== null) {
+    startFd = Math.trunc(startFd);
+    if (startFd < 0) return -22;
+    if (__net_streams.has(startFd)) {
+      id = __net_streams.get(startFd);
+      __net_streams.delete(startFd);
+    } else if (__net_synth.has(startFd)) {
+      id = __net_synth.get(startFd);
+      __net_synth.delete(startFd);
+      __net_synth_by_id.delete(id);
+    } else return -22;
+    resp = __net_cmd("tlsshapedstart " + id + " " + specArg);
+    if (!resp || !resp.startsWith("ok ")) {
+      if (resp && resp.startsWith("tlserr "))
+        return parseInt(resp.split(" ")[1], 10);
+      return -5;
+    }
+  } else {
+    port = Math.trunc(port);
+    if (port <= 0 || port > 65535) return -22;
+    resp = __net_cmd("tlsshaped "
+      + __pty_b64(Buffer.from(host, "latin1")) + " " + port
+      + " " + specArg);
+    if (!resp || !resp.startsWith("ok ")) {
+      if (resp && resp.startsWith("tlserr "))
+        return parseInt(resp.split(" ")[1], 10);
+      return -5;
+    }
+    id = parseInt(resp.split(" ")[1], 10);
+  }
+  const parts = resp.split(" ");
+  const base = startFd !== null ? 1 : 2;
+  const cipher = parts[base] && parts[base] !== "-"
+    ? __latin1(Buffer.from(parts[base], "base64")) : "";
+  const alpn = parts[base + 1] && parts[base + 1] !== "-"
+    ? __latin1(Buffer.from(parts[base + 1], "base64")) : "";
+  const peer = parts[base + 2] && parts[base + 2] !== "-"
+    ? new Uint8Array(Buffer.from(parts[base + 2], "base64"))
+    : null;
+  const h = __fs_next++;
+  __tls_conns.set(h, { id: id, dead: false, cipher: cipher,
+                       alpn: alpn, peer: peer,
+                       hello: cfg.hello });
+  __store(out, "u64", h);
+  return 0;
+}
+function __tls_shaped_close(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 0;
+  const conn = __tls_conns.get(h);
+  if (!conn) return -22;
+  __tls_conns.delete(h);
+  __net_cmd(conn.dead ? "close " + conn.id
+                      : "tlsclose " + conn.id);
+  return 0;
+}
+function __tls_shaped_probe_new(out, bytes) {
+  const h = __fs_next++;
+  __tls_shaped_probe.set(h, bytes);
+  __store(out, "u64", h);
+  return 0;
+}
+function __tls_shaped_negotiated_json(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const conn = __tls_conns.get(Math.trunc(h));
+  if (!conn) return -22;
+  const cipher = conn.cipher === "TLS_AES_256_GCM_SHA384"
+      || conn.cipher === "TLS_CHACHA20_POLY1305_SHA256"
+    ? conn.cipher : "TLS_AES_128_GCM_SHA256";
+  const text = "{\"version\":\"TLSv1.3\",\"cipher\":\"" + cipher
+    + "\",\"alpn\":\"" + (conn.alpn || "")
+    + "\",\"session_reused\":false}";
+  return __tls_shaped_probe_new(
+    out, Buffer.from(text, "latin1"));
+}
+function __tls_shaped_peer_cert_chain_json(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const conn = __tls_conns.get(Math.trunc(h));
+  if (!conn) return -22;
+  return __tls_shaped_probe_new(out, Buffer.from(
+    __tlssrv_peer_chain(conn.peer || null), "latin1"));
+}
+function __tls_shaped_session_blob(h, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  if (!__tls_conns.has(Math.trunc(h))) return -22;
+  return -1;
+}
+function __tls_shaped_hello(h, out, cap, outLen, kind) {
+  outLen = Math.trunc(outLen);
+  if (outLen === 0) return -22;
+  const conn = __tls_conns.get(Math.trunc(h));
+  if (!conn || !conn.hello) return -22;
+  let text;
+  try {
+    text = kind === 0
+      ? __shaped_hex_digest("md5",
+          __shaped_ja3_string(conn.hello))
+      : kind === 1 ? __shaped_ja3_string(conn.hello)
+      : __shaped_ja4(conn.hello);
+  } catch (e) { return -22; }
+  cap = Math.trunc(cap);
+  out = Math.trunc(out);
+  if (cap < 0) return -22;
+  if (cap > 0 && out === 0) return -22;
+  __store(outLen, "u64", text.length);
+  const n = Math.min(cap, text.length);
+  if (n > 0) __mem.set(Buffer.from(text, "latin1").subarray(0, n), out);
+  return cap > 0 && cap < text.length ? 9 : 0;
+}
+function __tls_shaped_buffer_data(h) {
+  const bytes = __tls_shaped_probe.get(Math.trunc(h));
+  return bytes === undefined ? 0 : __intern(bytes);
+}
+function __tls_shaped_buffer_len(h) {
+  const bytes = __tls_shaped_probe.get(Math.trunc(h));
+  return bytes === undefined ? 0 : bytes.length;
+}
+function __tls_shaped_buffer_free(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 0;
+  if (!__tls_shaped_probe.has(h)) return -22;
+  __tls_shaped_probe.delete(h);
   return 0;
 }
 /* TLS server core (sa_std_tls_server_supported,
@@ -22441,6 +23738,66 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__tlssrv_buffer_len(%s)" (arg 0))
        | "sa_std_tls_server_buffer_free" ->
            assign (Printf.sprintf "__tlssrv_buffer_free(%s)" (arg 0))
+       | "sa_std_tls_shaped_supported" ->
+           assign (Printf.sprintf "__tls_supported(%s)" (arg 0))
+       | "sa_std_tls_shaped_connect" ->
+           assign
+             (Printf.sprintf
+                "__tls_shaped_connect(%s, %s, %s, %s, %s, %s, null)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5))
+       | "sa_std_tls_shaped_start_tls" ->
+           assign
+             (Printf.sprintf
+                "__tls_shaped_connect(%s, %s, 0, %s, %s, %s, %s)"
+                (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 0))
+       | "sa_std_tls_shaped_read" ->
+           assign
+             (Printf.sprintf "__tls_read(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_tls_shaped_write" ->
+           assign
+             (Printf.sprintf "__tls_write(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_tls_shaped_close" ->
+           assign (Printf.sprintf "__tls_shaped_close(%s)" (arg 0))
+       | "sa_std_tls_shaped_negotiated_json" ->
+           assign
+             (Printf.sprintf
+                "__tls_shaped_negotiated_json(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_tls_shaped_peer_cert_chain_json" ->
+           assign
+             (Printf.sprintf
+                "__tls_shaped_peer_cert_chain_json(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_tls_shaped_session_blob" ->
+           assign
+             (Printf.sprintf "__tls_shaped_session_blob(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_tls_shaped_hello_ja3" ->
+           assign
+             (Printf.sprintf
+                "__tls_shaped_hello(%s, %s, %s, %s, 0)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_tls_shaped_hello_ja3_string" ->
+           assign
+             (Printf.sprintf
+                "__tls_shaped_hello(%s, %s, %s, %s, 1)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_tls_shaped_hello_ja4" ->
+           assign
+             (Printf.sprintf
+                "__tls_shaped_hello(%s, %s, %s, %s, 2)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_std_tls_shaped_buffer_data" ->
+           assign
+             (Printf.sprintf "__tls_shaped_buffer_data(%s)" (arg 0))
+       | "sa_std_tls_shaped_buffer_len" ->
+           assign
+             (Printf.sprintf "__tls_shaped_buffer_len(%s)" (arg 0))
+       | "sa_std_tls_shaped_buffer_free" ->
+           assign
+             (Printf.sprintf "__tls_shaped_buffer_free(%s)" (arg 0))
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"
