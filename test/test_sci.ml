@@ -6636,6 +6636,38 @@ L_E:
     return 0
 |},
          0, "trueX|4\nXXXXX|5\nXXXXX|0\nXXXXX|5\nheXXX|5\nXXXXX|2\n-7XXX|2\nXXXXX|2\nXXXXX|4\n1.50X|4\nXXXXX|3\n1.5XX|3\n");
+        (* div/rem zero panic 100 exit 228 + INT64_MIN/-1 wrap
+           (muse 65008 order 2); expectation verified interp + C *)
+        ("sdiv_zero",
+         "@main() -> i32:\nL_E:\n    q = sdiv 10, 0\n    !q\n    return 0\n",
+         228, "");
+        ("udiv_zero",
+         "@main() -> i32:\nL_E:\n    q = udiv 10, 0\n    !q\n    return 0\n",
+         228, "");
+        ("srem_zero",
+         "@main() -> i32:\nL_E:\n    q = srem 10, 0\n    !q\n    return 0\n",
+         228, "");
+        ("urem_zero",
+         "@main() -> i32:\nL_E:\n    q = urem 10, 0\n    !q\n    return 0\n",
+         228, "");
+        ("div_zero",
+         "@main() -> i32:\nL_E:\n    q = div 10, 0\n    !q\n    return 0\n",
+         228, "");
+        ("rem_zero",
+         "@main() -> i32:\nL_E:\n    q = rem 10, 0\n    !q\n    return 0\n",
+         228, "");
+        ("sdiv_overflow",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    q = sdiv -9223372036854775808, -1\n    ok = eq q, -9223372036854775808\n    !q\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("srem_overflow",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    q = srem -9223372036854775808, -1\n    ok = eq q, 0\n    !q\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
+        ("div_normal",
+         prelude ^
+         "@main() -> i32:\nL_E:\n    a = sdiv -7, 2\n    b = srem -7, 2\n    c = udiv 7, 2\n    d = urem 7, 2\n    e = sdiv 0, -1\n    f = srem 0, -1\n    s1 = eq a, -3\n    s2 = eq b, -1\n    s3 = eq c, 3\n    s4 = eq d, 1\n    s5 = eq e, 0\n    s6 = eq f, 0\n    t1 = add s1, s2\n    t2 = add s3, s4\n    t3 = add s5, s6\n    t4 = add t1, t2\n    tot = add t4, t3\n    ok = eq tot, 6\n    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n    !s1\n    !s2\n    !s3\n    !s4\n    !s5\n    !s6\n    !t1\n    !t2\n    !t3\n    !t4\n    !tot\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n",
+         0, "ok\n");
         ("loop",
          prelude ^
          "@main() -> i32:\nL_E:\n    buf = alloc 4\n    store buf+0, 65 as u8\n    store buf+1, 66 as u8\n    call @sa_print_bytes(&buf, 2)\n    !buf\n    return 0\n",
