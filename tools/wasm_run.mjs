@@ -190,6 +190,21 @@ const envTarget = {
     sa_env_xdg_data_dirs: () =>
       envXdgDirs("XDG_DATA_DIRS", "/usr/local/share/:/usr/share/"),
     sa_env_xdg_config_dirs: () => envXdgDirs("XDG_CONFIG_DIRS", "/etc/xdg"),
+    // env_current family (unit 68a; interp Unix.getcwd /
+    // readlink /proc/self/exe, failure -> empty handle, never
+    // 0). Handles share the fmt table. current_exe names the
+    // host process image (node here, the interp binary under
+    // interp): same shape, different path by construction.
+    sa_env_current_dir() {
+      let s = "";
+      try { s = process.cwd(); } catch { s = ""; }
+      return fmtHandle(s);
+    },
+    sa_env_current_exe() {
+      let s = "";
+      try { s = FS().readlinkSync("/proc/self/exe"); } catch { s = ""; }
+      return fmtHandle(s);
+    },
     // env_buffer trio (unit 63a; interp fmt_buffers table, same
     // Map as fmt_buffer_*/env_xdg handles): data intern ptr or
     // 0 when absent, len 0 when absent, free always 0 (absent,

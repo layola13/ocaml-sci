@@ -1,0 +1,81 @@
+// env_current family (unit 68a): current_dir/current_exe;
+// interp Unix.getcwd / readlink /proc/self/exe, failure ->
+// empty handle (never 0). Handles share the fmt table
+// (env_buffer_len cross-reads). current_exe names the host
+// process image, so only its shape is checked; cwd text is
+// printed and must match across backends run from one cwd.
+@extern sa_print_bytes(msg: ptr, len: u64) -> void
+@extern sa_env_current_dir() -> u64
+@extern sa_env_current_exe() -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_env_buffer_len(h: u64) -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const NL = utf8:"\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = ne v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    h = call @sa_env_current_dir()
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    n = call @sa_fmt_buffer_len(h)
+    c = call @chkne(n, 0)
+    cnt = add cnt, c
+    p = call @sa_fmt_buffer_data(h)
+    b = load p+0 as u8
+    c = call @chk(b, 47)
+    cnt = add cnt, c
+    n2 = call @sa_env_buffer_len(h)
+    c = call @chk(n2, n)
+    cnt = add cnt, c
+    call @sa_print_bytes(p, n)
+    call @sa_print_bytes(&NL, 1)
+    e = call @sa_env_current_exe()
+    c = call @chkne(e, 0)
+    cnt = add cnt, c
+    en = call @sa_fmt_buffer_len(e)
+    c = call @chkne(en, 0)
+    cnt = add cnt, c
+    ep = call @sa_fmt_buffer_data(e)
+    eb = load ep+0 as u8
+    c = call @chk(eb, 47)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    n3 = call @sa_fmt_buffer_len(h)
+    c = call @chk(n3, 0)
+    cnt = add cnt, c
+    r = call @sa_fmt_buffer_free(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 10
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
