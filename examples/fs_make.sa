@@ -1,0 +1,129 @@
+// fs_make family (unit 68d): make_dir/make_dir_mode;
+// interp fs_mkdir_p: '/'-split walk skipping "" and "."
+// (".." attempted, EEXIST swallowed), mkdir each prefix,
+// EEXIST swallowed per level (file prefix passes, next
+// level ENOTDIR -> 6). Empty path/"." no-op 0, null+len>0
+// -> 6. Tree prebuilt externally: /tmp/wasm_fs_make_probe/file.txt rebuilt
+// before each backend run.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fs_make_dir(path: ptr, len: u64) -> i32
+@extern sa_fs_make_dir_mode(path: ptr, len: u64, mode: i64) -> i32
+@extern sa_std_fs_exists(path: ptr, len: u64) -> i32
+@extern sa_fs_metadata(path: ptr, plen: u64) -> i64!
+@extern sa_fs_metadata_mode(h: u64) -> u64
+@extern sa_fs_metadata_free(h: u64) -> u64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const DOTONLY = utf8:"."
+@const SLASHONLY = utf8:"/"
+@const ROOT = utf8:"/tmp/wasm_fs_make_probe"
+@const DEEP = utf8:"/tmp/wasm_fs_make_probe/a/b/c"
+@const A = utf8:"/tmp/wasm_fs_make_probe/a"
+@const AB = utf8:"/tmp/wasm_fs_make_probe/a/b"
+@const FILE = utf8:"/tmp/wasm_fs_make_probe/file.txt"
+@const FILECHILD = utf8:"/tmp/wasm_fs_make_probe/file.txt/sub"
+@const DOT = utf8:"/tmp/wasm_fs_make_probe/x/./y"
+@const XY = utf8:"/tmp/wasm_fs_make_probe/x/y"
+@const DOTDOT = utf8:"/tmp/wasm_fs_make_probe/p/../q"
+@const Q = utf8:"/tmp/wasm_fs_make_probe/q"
+@const SLASHES = utf8:"/tmp/wasm_fs_make_probe//d//e"
+@const DE = utf8:"/tmp/wasm_fs_make_probe/d/e"
+@const MODE = utf8:"/tmp/wasm_fs_make_probe/m700/n700"
+@const M700 = utf8:"/tmp/wasm_fs_make_probe/m700"
+@const REL = utf8:"/tmp/wasm_fs_make_probe/rel"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    r = call @sa_fs_make_dir(&DEEP, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&DEEP, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&AB, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir(&DEEP, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir(&FILE, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir(&FILECHILD, 36)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir(&DOT, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&XY, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir(&DOTDOT, 30)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&Q, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir(&SLASHES, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_std_fs_exists(&DE, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir(&DEEP, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir(&DEEP, neg1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir(&DOTONLY, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir(&SLASHONLY, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir(nullp, 5)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir_mode(&MODE, 33, 448)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&M700, 28)
+    h = ? md
+    mode = call @sa_fs_metadata_mode(h)
+    c = call @chk(mode, 448)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    md = call @sa_fs_metadata(&MODE, 33)
+    h = ? md
+    mode = call @sa_fs_metadata_mode(h)
+    c = call @chk(mode, 448)
+    cnt = add cnt, c
+    fr = call @sa_fs_metadata_free(h)
+    c = call @chk(fr, 0)
+    cnt = add cnt, c
+    r = call @sa_fs_make_dir_mode(&FILECHILD, 36, 448)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    done = eq cnt, 23
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

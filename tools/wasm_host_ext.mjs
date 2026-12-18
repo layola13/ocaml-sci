@@ -1395,6 +1395,39 @@ export function makeExtEnv(H) {
                 Number(BigInt.asIntN(63, BigInt(mode)))),
           };
         })(),
+        // unit 68d: sa_fs_make family; interp fs_mkdir_p walks
+        // '/'-split parts (skipping "" and "." only, ".." is
+        // attempted and its EEXIST swallowed), mkdir each
+        // prefix with mode, EEXIST swallowed at every level
+        // (a file prefix passes, the next level fails
+        // ENOTDIR -> 6). Empty path and "." are no-op 0;
+        // null ptr with len > 0 -> 6.
+        ...(() => {
+          const mkdirP = (path, mode) => {
+            let cur = path.startsWith("/") ? "/" : "";
+            for (const part of path.split("/")) {
+              if (part === "" || part === ".") continue;
+              cur = cur === "" ? part
+                : cur.endsWith("/") ? cur + part : cur + "/" + part;
+              try { FS().mkdirSync(cur, mode & 0o7777); }
+              catch (e) { if (e?.code !== "EEXIST") throw e; }
+            }
+          };
+          const makeDir = (ptr, len, mode) => {
+            try {
+              const n = Number(BigInt.asIntN(63, BigInt(len)));
+              if (ptr === 0n && n > 0) return 6n;
+              mkdirP(n <= 0 ? "" : pathOf(ptr, len), mode);
+              return 0n;
+            } catch (e) { return errCode(e); }
+          };
+          return {
+            sa_fs_make_dir: (ptr, len) => makeDir(ptr, len, 0o777),
+            sa_fs_make_dir_mode: (ptr, len, mode) =>
+              makeDir(ptr, len,
+                Number(BigInt.asIntN(63, BigInt(mode)))),
+          };
+        })(),
         // unit 64a: sa_pty_winsize family. sa_pty_winsize mirrors
         // interp dispatch: both outs validated before the handle
         // (null -> 1), outs not zeroed; the host has no pty table
