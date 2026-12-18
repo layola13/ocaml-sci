@@ -1751,6 +1751,15 @@ export function makeExtEnv(H) {
             sa_pty_ioctl_ptr_int(fd, request, arg) {
               return fdErr(Number(BigInt.asIntN(63, fd)));
             },
+            // unit 72d: sa_pty_close (1-name pick, pty family).
+            // interp dispatch: absent handle -> 2, present ->
+            // remove + close master -> 0. Host has no pty
+            // table yet (spawn family missing, cf. winsize
+            // above), so every handle is absent -> 2, same as
+            // interp without a spawned pty.
+            sa_pty_close(h) {
+              return 2n;
+            },
           };
         })(),
         // unit 72b: sa_term_raw_enter/leave mirror interp

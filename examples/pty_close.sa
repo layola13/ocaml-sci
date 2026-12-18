@@ -1,0 +1,50 @@
+// pty_close (unit 72d, 1-name pick): interp absent handle
+// -> 2; host has no pty table yet (spawn family missing),
+// so every handle is absent -> 2, same as interp without a
+// spawned pty.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_pty_close(h: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+
+    r = call @sa_pty_close(0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pty_close(1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pty_close(999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pty_close(neg1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pty_close(100000)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pty_close(12345)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+
+    done = eq cnt, 6
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
