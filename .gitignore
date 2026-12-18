@@ -16,3 +16,4 @@
 bear_sysfile_test.txt
 !tools/wasm_perf.mjs
 !tools/wasm_host_pure.mjs
+!tools/wasm_net_bridge.mjs

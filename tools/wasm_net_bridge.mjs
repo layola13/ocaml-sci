@@ -1,0 +1,524 @@
+// Socket worker bridge for tools/wasm_net_host.mjs (split out in
+// wasm unit 32 so the core can start the bridge before main runs:
+// worker isolate boot is 70-120ms and overlaps program execution
+// up to the first rpc). Real sockets live in a worker thread; the
+// wasm main thread blocks in Atomics.wait while the worker does
+// async net I/O and answers over a SharedArrayBuffer (half-duplex
+// JSON, payloads base64, chunked at 1 MiB). The worker polls the
+// request flag on a 1 ms interval: Atomics.waitAsync does not wake
+// on notify under Node 24 workers (verified), and a blocking wait
+// would stall its socket events.
+//
+// Blocking ops are capped (default 120 s, WASM_NET_TIMEOUT_MS)
+// where interp would block forever; on cap the bridge is torn
+// down and the op fails loud instead of hanging the host.
+import { Worker } from "node:worker_threads";
+
+export const CHUNK = 1024 * 1024;
+export const BLOCK_CAP_MS = Number(process.env.WASM_NET_TIMEOUT_MS ?? 120000);
+
+const WORKER_SRC = `
+const { workerData } = require("node:worker_threads");
+const net = require("node:net");
+const dgram = require("node:dgram");
+const tls = require("node:tls");
+const dns = require("node:dns");
+const i32 = new Int32Array(workerData.sab);
+const u8 = new Uint8Array(workerData.sab);
+let nextId = 1;
+const conns = new Map();   // id -> {sock, buf, eof, err, waiters:[]}
+const servers = new Map(); // id -> {srv, queue:[], waiters:[], err}
+const udps = new Map();    // id -> {sock, queue:[], waiters:[], peer}
+const addrOf = (a) => a && a.address !== undefined
+  ? { address: a.address, port: a.port, family: a.family } : null;
+function wake(c) { const w = c.waiters.splice(0); for (const f of w) f(); }
+function addConn(sock, paths = {}) {
+  const id = nextId++;
+  const c = { sock, buf: Buffer.alloc(0), eof: false, err: null, waiters: [],
+              localPath: paths.localPath ?? null,
+              peerPath: paths.peerPath ?? null };
+  conns.set(id, c);
+  sock.on("data", (d) => { c.buf = Buffer.concat([c.buf, d]); wake(c); });
+  sock.on("end", () => { c.eof = true; wake(c); });
+  sock.on("error", (e) => { c.err = e; c.eof = true; wake(c); });
+  sock.on("close", () => { c.eof = true; wake(c); });
+  return id;
+}
+function waitFor(c, pred, timeoutMs) {
+  return new Promise((resolve) => {
+    if (pred()) return resolve(true);
+    let timer = null;
+    const check = () => {
+      if (pred()) { if (timer) clearTimeout(timer); resolve(true); }
+      else c.waiters.push(check);
+    };
+    if (timeoutMs >= 0)
+      timer = setTimeout(() => resolve(pred()), timeoutMs);
+    c.waiters.push(check);
+  });
+}
+const errResp = (e) => ({ error: e.code || "EIO", message: String(e.message || e) });
+// Unix datagram: node has no unix dgram and no FFI, so a python3
+// helper subprocess owns those sockets (JSON lines, base64 paths).
+const UDGRAM_PY = \`
+import socket, sys, json, base64, select, os
+socks = {}
+def b64e(b):
+    return base64.b64encode(b).decode() if b is not None else None
+def b64d(s):
+    return base64.b64decode(s) if s is not None else None
+def addr_bytes(a):
+    if a is None: return None
+    if isinstance(a, bytes): return a
+    return os.fsencode(a)
+for line in sys.stdin:
+    req = json.loads(line)
+    op = req["op"]
+    try:
+        if op == "unbound":
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            socks[req["id"]] = s
+            out = {}
+        elif op == "bind":
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            s.bind(b64d(req["path"]))
+            socks[req["id"]] = s
+            out = {}
+        elif op == "pair":
+            a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+            socks[req["left"]] = a
+            socks[req["right"]] = b
+            out = {}
+        elif op == "connect":
+            socks[req["id"]].connect(b64d(req["path"]))
+            out = {}
+        elif op == "send":
+            data = b64d(req["data"])
+            if req.get("path") is not None:
+                n = socks[req["id"]].sendto(data, b64d(req["path"]))
+            else:
+                n = socks[req["id"]].send(data)
+            out = {"n": n}
+        elif op == "recv":
+            s = socks[req["id"]]
+            timeout = req["timeoutMs"] / 1000.0
+            r, _, _ = select.select([s], [], [], timeout)
+            if not r:
+                out = {"timeout": True}
+            else:
+                flags = socket.MSG_PEEK if req.get("peek") else 0
+                data, peer = s.recvfrom(req["max"], flags)
+                out = {"data": b64e(data), "peer": b64e(addr_bytes(peer))}
+        elif op == "recv_multi":
+            s = socks[req["id"]]
+            timeout = req["timeoutMs"] / 1000.0
+            r, _, _ = select.select([s], [], [], timeout)
+            if not r:
+                out = {"timeout": True, "msgs": []}
+            else:
+                msgs = []
+                while len(msgs) < req["maxMsgs"]:
+                    if msgs:
+                        r, _, _ = select.select([s], [], [], 0)
+                        if not r: break
+                    data, peer = s.recvfrom(req["slot"])
+                    msgs.append({"data": b64e(data),
+                                 "peer": b64e(addr_bytes(peer))})
+                out = {"msgs": msgs}
+        elif op == "poll":
+            ids = [it["id"] for it in req["items"]]
+            timeout = req["timeoutMs"] / 1000.0
+            r, w, _ = select.select([socks[i] for i in ids],
+                                    [socks[i] for i in ids], [], timeout)
+            events = []
+            for it in req["items"]:
+                ev = 0
+                if socks[it["id"]] in r: ev |= 1
+                if socks[it["id"]] in w: ev |= 2
+                events.append(ev & it["interests"])
+            out = {"events": events}
+        elif op == "shutdown":
+            how = {0: socket.SHUT_RD, 1: socket.SHUT_WR}.get(
+                req["how"], socket.SHUT_RDWR)
+            socks[req["id"]].shutdown(how)
+            out = {}
+        elif op == "local":
+            out = {"path": b64e(addr_bytes(socks[req["id"]].getsockname()))}
+        elif op == "peer":
+            out = {"path": b64e(addr_bytes(socks[req["id"]].getpeername()))}
+        elif op == "close":
+            s = socks.pop(req["id"], None)
+            if s is not None: s.close()
+            out = {}
+        else:
+            out = {"error": "EINVAL", "message": "unknown udgram op"}
+    except OSError as e:
+        out = {"error": e.errno and __import__("errno").errorcode.get(
+            e.errno, "EIO") or "EIO", "message": str(e)}
+    sys.stdout.write(json.dumps(out) + "\\\\n")
+    sys.stdout.flush()
+\`;
+let udgramProc = null;
+let udgramBuf = "";
+let udgramWaiters = [];
+let udgramChain = Promise.resolve();
+function udgramCall(req) {
+  const run = () => new Promise((resolve, reject) => {
+    if (!udgramProc) {
+      const { spawn } = require("node:child_process");
+      udgramProc = spawn("python3", ["-u", "-c", UDGRAM_PY],
+                         { stdio: ["pipe", "pipe", "inherit"] });
+      udgramProc.stdout.on("data", (d) => {
+        udgramBuf += d.toString("utf8");
+        let idx;
+        while ((idx = udgramBuf.indexOf("\\n")) >= 0) {
+          const line = udgramBuf.slice(0, idx);
+          udgramBuf = udgramBuf.slice(idx + 1);
+          const w = udgramWaiters.shift();
+          if (w) w(JSON.parse(line));
+        }
+      });
+      udgramProc.on("error", (e) => {
+        const w = udgramWaiters.shift();
+        if (w) w({ error: "EIO", message: "python3 helper: " + e.message });
+        udgramProc = null;
+      });
+      udgramProc.on("exit", () => { udgramProc = null; });
+    }
+    udgramWaiters.push(resolve);
+    udgramProc.stdin.write(JSON.stringify(req) + "\\n");
+  });
+  udgramChain = udgramChain.then(run, run);
+  return udgramChain;
+}
+async function handle(req) {
+  switch (req.op) {
+    case "connect": {
+      const sock = req.path
+        ? net.connect(req.path)
+        : req.tls
+          ? tls.connect({ host: req.host, port: req.port,
+                          servername: req.servername || req.host,
+                          rejectUnauthorized: false })
+          : net.connect(req.port, req.host);
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(() => { sock.destroy(); reject(Object.assign(new Error("connect timeout"), { code: "ETIMEDOUT" })); }, req.timeoutMs);
+        sock.once(req.tls ? "secureConnect" : "connect", () => { clearTimeout(t); resolve(); });
+        sock.once("error", (e) => { clearTimeout(t); reject(e); });
+      });
+      const id = addConn(sock, req.path
+        ? { peerPath: req.path } : {});
+      return { id, local: addrOf(sock.localAddress !== undefined
+                 ? { address: sock.localAddress, port: sock.localPort, family: sock.localFamily } : null),
+               peer: addrOf(sock.remoteAddress !== undefined
+                 ? { address: sock.remoteAddress, port: sock.remotePort, family: sock.remoteFamily } : null) };
+    }
+    case "listen": {
+      const srv = net.createServer();
+      const id = nextId++;
+      const s = { srv, queue: [], waiters: [], err: null,
+                  path: req.path ?? null };
+      servers.set(id, s);
+      srv.on("connection", (sock) => { s.queue.push(sock); wake(s); });
+      srv.on("error", (e) => { s.err = e; wake(s); });
+      await new Promise((resolve, reject) => {
+        srv.once("error", reject);
+        if (req.path !== undefined) srv.listen(req.path, resolve);
+        else srv.listen(req.port, req.host, resolve);
+      });
+      return { id, local: addrOf(srv.address()),
+               path: typeof srv.address() === "string"
+                 ? srv.address() : (req.path ?? null) };
+    }
+    case "unix_pair": {
+      const path = "\\0sa-wasm-pair-" + process.pid + "-" + (nextId++);
+      const srv = net.createServer();
+      const accepted = new Promise((resolve) =>
+        srv.once("connection", resolve));
+      await new Promise((resolve, reject) => {
+        srv.once("error", reject);
+        srv.listen(path, resolve);
+      });
+      const cli = net.connect(path);
+      await new Promise((resolve, reject) => {
+        cli.once("connect", resolve);
+        cli.once("error", reject);
+      });
+      const srvSock = await accepted;
+      srv.close();
+      return { left: addConn(cli), right: addConn(srvSock) };
+    }
+    case "accept": {
+      const s = servers.get(req.id);
+      if (!s) throw Object.assign(new Error("bad server"), { code: "EBADF" });
+      const ok = await waitFor(s, () => s.queue.length > 0 || s.err, req.timeoutMs);
+      if (s.err && !s.queue.length) throw s.err;
+      if (!ok || !s.queue.length) return { timeout: true };
+      const sock = s.queue.shift();
+      const id = addConn(sock, s.path ? { localPath: s.path } : {});
+      return { id,
+               local: addrOf({ address: sock.localAddress, port: sock.localPort, family: sock.localFamily }),
+               peer: addrOf({ address: sock.remoteAddress, port: sock.remotePort, family: sock.remoteFamily }),
+               peerPath: null };
+    }
+    case "read": case "peek": {
+      const c = conns.get(req.id);
+      if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
+      const ok = await waitFor(c, () => c.buf.length > 0 || c.eof, req.timeoutMs);
+      if (!ok && c.buf.length === 0 && !c.eof) return { timeout: true, data: "", eof: false };
+      const n = Math.min(req.max, c.buf.length);
+      const data = c.buf.subarray(0, n);
+      if (req.op === "read") c.buf = c.buf.subarray(n);
+      return { data: data.toString("base64"), eof: c.eof && c.buf.length === 0,
+               err: c.err ? c.err.code : null };
+    }
+    case "write": {
+      const c = conns.get(req.id);
+      if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
+      const data = Buffer.from(req.data, "base64");
+      await new Promise((resolve, reject) =>
+        c.sock.write(data, (e) => e ? reject(e) : resolve()));
+      return { n: data.length };
+    }
+    case "close": {
+      const c = conns.get(req.id);
+      if (c) { conns.delete(req.id); c.sock.destroy(); }
+      const s = servers.get(req.id);
+      if (s) { servers.delete(req.id); s.srv.close(); }
+      const u = udps.get(req.id);
+      if (u) { udps.delete(req.id); try { u.sock.close(); } catch {} }
+      return {};
+    }
+    case "shutdown": {
+      const c = conns.get(req.id);
+      if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
+      if (req.how === 1) c.sock.end();
+      else if (req.how === 0) c.sock.pause();
+      else c.sock.destroy();
+      return {};
+    }
+    case "addr": {
+      const c = conns.get(req.id);
+      if (c) return { addr: req.which === "peer"
+        ? addrOf({ address: c.sock.remoteAddress, port: c.sock.remotePort, family: c.sock.remoteFamily })
+        : addrOf({ address: c.sock.localAddress, port: c.sock.localPort, family: c.sock.localFamily }),
+        path: req.which === "peer" ? c.peerPath : c.localPath };
+      const s = servers.get(req.id);
+      if (s) return { addr: addrOf(s.srv.address()),
+                      path: s.path ?? (typeof s.srv.address() === "string"
+                        ? s.srv.address() : null) };
+      const u = udps.get(req.id);
+      if (u) return { addr: addrOf(u.sock.address()) };
+      throw Object.assign(new Error("bad id"), { code: "EBADF" });
+    }
+    case "setopt": {
+      const c = conns.get(req.id);
+      if (c && req.nodelay !== undefined) c.sock.setNoDelay(!!req.nodelay);
+      if (c && req.keepalive !== undefined)
+        c.sock.setKeepAlive(!!req.keepalive, req.keepaliveDelayMs ?? 0);
+      return {};
+    }
+    case "poll": {
+      const c = conns.get(req.id);
+      if (!c) throw Object.assign(new Error("bad conn"), { code: "EBADF" });
+      const readable = () => c.buf.length > 0 || c.eof;
+      if ((req.interests & 1) && !readable())
+        await waitFor(c, readable, req.timeoutMs);
+      let events = 0;
+      if (readable()) events |= 1;
+      if (!c.eof) events |= 2;
+      return { events };
+    }
+    case "udp_bind": {
+      const type = req.host && req.host.includes(":") ? "udp6" : "udp4";
+      const sock = dgram.createSocket(type);
+      const id = nextId++;
+      const u = { sock, queue: [], waiters: [], peer: null };
+      udps.set(id, u);
+      sock.on("message", (msg, rinfo) => {
+        u.queue.push({ data: msg, address: rinfo.address, port: rinfo.port, family: rinfo.family });
+        wake(u);
+      });
+      sock.on("error", () => wake(u));
+      await new Promise((resolve, reject) => {
+        sock.once("error", reject);
+        sock.bind(req.port, req.host || undefined, resolve);
+      });
+      return { id, local: addrOf(sock.address()) };
+    }
+    case "udp_connect": {
+      const u = udps.get(req.id);
+      if (!u) throw Object.assign(new Error("bad udp"), { code: "EBADF" });
+      u.peer = { host: req.host, port: req.port };
+      await new Promise((resolve, reject) =>
+        u.sock.connect(req.port, req.host, (e) => e ? reject(e) : resolve()));
+      return {};
+    }
+    case "udp_send": {
+      const u = udps.get(req.id);
+      if (!u) throw Object.assign(new Error("bad udp"), { code: "EBADF" });
+      const data = Buffer.from(req.data, "base64");
+      await new Promise((resolve, reject) => {
+        const cb = (e) => e ? reject(e) : resolve();
+        if (req.host !== undefined) u.sock.send(data, req.port, req.host, cb);
+        else u.sock.send(data, cb);
+      });
+      return { n: data.length };
+    }
+    case "udp_recv": {
+      const u = udps.get(req.id);
+      if (!u) throw Object.assign(new Error("bad udp"), { code: "EBADF" });
+      const ok = await waitFor(u, () => u.queue.length > 0, req.timeoutMs);
+      if (!ok || !u.queue.length) return { timeout: true, data: "" };
+      const d = req.peek ? u.queue[0] : u.queue.shift();
+      return { data: d.data.subarray(0, req.max).toString("base64"),
+               fullLen: d.data.length,
+               address: d.address, port: d.port, family: d.family };
+    }
+    case "udp_recv_multi": {
+      const u = udps.get(req.id);
+      if (!u) throw Object.assign(new Error("bad udp"), { code: "EBADF" });
+      const ok = await waitFor(u, () => u.queue.length > 0, req.timeoutMs);
+      if (!ok || !u.queue.length) return { timeout: true, msgs: [] };
+      const msgs = [];
+      while (msgs.length < req.maxMsgs && u.queue.length > 0) {
+        const d = u.queue.shift();
+        msgs.push({ data: d.data.subarray(0, req.slot).toString("base64"),
+                    address: d.address, port: d.port, family: d.family });
+      }
+      return { msgs };
+    }
+    case "udp_addr": {
+      const u = udps.get(req.id);
+      if (!u) throw Object.assign(new Error("bad udp"), { code: "EBADF" });
+      if (req.which === "peer") {
+        if (!u.peer) throw Object.assign(new Error("not connected"),
+                                         { code: "ENOTCONN" });
+        return { addr: { address: u.peer.host, port: u.peer.port,
+                         family: u.peer.host.includes(":") ? "IPv6" : "IPv4" } };
+      }
+      return { addr: addrOf(u.sock.address()) };
+    }
+    case "poll_multi": {
+      const readyOf = (it) => {
+        let ev = 0;
+        if (it.kind === "conn") {
+          const c = conns.get(it.id);
+          if (!c) return -1;
+          if (c.buf.length > 0 || c.eof) ev |= 1;
+          if (!c.eof) ev |= 2;
+        } else if (it.kind === "server") {
+          const s = servers.get(it.id);
+          if (!s) return -1;
+          if (s.queue.length > 0 || s.err) ev |= 1;
+        } else if (it.kind === "udp") {
+          const u = udps.get(it.id);
+          if (!u) return -1;
+          if (u.queue.length > 0) ev |= 1;
+          ev |= 2;
+        }
+        return ev & it.interests;
+      };
+      const deadline = req.timeoutMs < 0 ? Infinity : Date.now() + req.timeoutMs;
+      while (true) {
+        const events = req.items.map(readyOf);
+        if (events.some((e) => e < 0))
+          throw Object.assign(new Error("bad poll id"), { code: "EBADF" });
+        if (events.some((e) => e !== 0) || Date.now() >= deadline)
+          return { events };
+        await new Promise((r) => setTimeout(r, 1));
+      }
+    }
+    case "resolve": {
+      const addrs = await new Promise((resolve, reject) =>
+        dns.lookup(req.host, { all: true, verbatim: true },
+                   (e, a) => e ? reject(e) : resolve(a)));
+      return { addrs: addrs.map((a) => ({ address: a.address, family: a.family })) };
+    }
+    case "reverse": {
+      const names = await new Promise((resolve, reject) =>
+        dns.reverse(req.address, (e, n) => e ? reject(e) : resolve(n)));
+      return { name: names[0] ?? null };
+    }
+    case "udgram_unbound": case "udgram_bind": case "udgram_connect":
+    case "udgram_send": case "udgram_recv": case "udgram_shutdown":
+    case "udgram_local": case "udgram_peer": case "udgram_close":
+    case "udgram_poll": case "udgram_recv_multi": {
+      const sub = { ...req, op: req.op.slice("udgram_".length) };
+      if (sub.id === undefined && req.op !== "udgram_poll")
+        sub.id = nextId++;
+      const r = await udgramCall(sub);
+      if (r.error)
+        throw Object.assign(new Error(r.message || r.error),
+                            { code: r.error });
+      return { ...r, id: sub.id };
+    }
+    case "udgram_pair": {
+      const left = nextId++, right = nextId++;
+      const r = await udgramCall({ op: "pair", left, right });
+      if (r.error)
+        throw Object.assign(new Error(r.message || r.error),
+                            { code: r.error });
+      return { left, right };
+    }
+    default:
+      throw Object.assign(new Error("unknown op " + req.op), { code: "EINVAL" });
+  }
+}
+let busy = false;
+setInterval(async () => {
+  if (busy || Atomics.load(i32, 0) !== 1) return;
+  busy = true;
+  const len = Atomics.load(i32, 1);
+  const req = JSON.parse(Buffer.from(u8.slice(64, 64 + len)).toString("utf8"));
+  let resp;
+  try { resp = await handle(req); }
+  catch (e) { resp = errResp(e); }
+  const buf = Buffer.from(JSON.stringify(resp), "utf8");
+  u8.set(buf, 64);
+  Atomics.store(i32, 1, buf.length);
+  Atomics.store(i32, 0, 2);
+  Atomics.notify(i32, 0);
+  busy = false;
+}, 1);
+`;
+
+let bridge = null;
+export function startBridge() {
+  const sab = new SharedArrayBuffer(16 * 1024 * 1024);
+  const worker = new Worker(WORKER_SRC, { eval: true, workerData: { sab } });
+  worker.unref();
+  bridge = { sab, worker, i32: new Int32Array(sab), u8: new Uint8Array(sab), dead: false };
+  return bridge;
+}
+// Synchronous RPC to the socket worker. timeoutMs bounds the worker
+// op; the main-thread wait adds grace, then fails loud.
+export function rpc(req, timeoutMs = BLOCK_CAP_MS) {
+  if (process.env.WASM_NET_DEBUG)
+    console.error("[net rpc]", req.op, req.id ?? "", req.host ?? "", req.port ?? "");
+  const b = bridge ?? startBridge();
+  if (b.dead) return { error: "EIO", message: "net bridge dead (earlier op timed out)" };
+  const payload = Buffer.from(JSON.stringify({ ...req, timeoutMs }), "utf8");
+  if (payload.length > b.u8.length - 64)
+    return { error: "EMSGSIZE", message: "net rpc payload too large" };
+  b.u8.set(payload, 64);
+  Atomics.store(b.i32, 1, payload.length);
+  Atomics.store(b.i32, 0, 1);
+  Atomics.notify(b.i32, 0);
+  const deadline = Date.now() + timeoutMs + 10000;
+  while (Atomics.load(b.i32, 0) !== 2) {
+    Atomics.wait(b.i32, 0, 1, 250);
+    if (Date.now() > deadline) {
+      b.dead = true;
+      b.worker.terminate();
+      throw new Error(`wasm_run net op ${req.op} timed out after ${timeoutMs}ms`);
+    }
+  }
+  const len = Atomics.load(b.i32, 1);
+  const resp = JSON.parse(Buffer.from(b.u8.slice(64, 64 + len)).toString("utf8"));
+  Atomics.store(b.i32, 0, 0);
+  Atomics.notify(b.i32, 0);
+  if (process.env.WASM_NET_DEBUG)
+    console.error("[net resp]", req.op, JSON.stringify(resp).slice(0, 120));
+  return resp;
+}

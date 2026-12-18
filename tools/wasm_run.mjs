@@ -293,8 +293,19 @@ const env = new Proxy(envTarget, {
     };
   },
 });
-const instance = new WebAssembly.Instance(
-  new WebAssembly.Module(bytes), { env });
+const mod = new WebAssembly.Module(bytes);
+// Unit 32: worker isolate boot (70-120ms) is the largest net
+// startup item and cannot shrink; start the bridge before main
+// runs when the module imports net names, so boot overlaps
+// program execution up to the first rpc. The bridge module is
+// small (net host parse stays lazy); worker is unref'd, so a
+// program that never rpcs still exits promptly.
+// WASM_NET_EAGER=0 restores lazy start (A/B measurement).
+if (process.env.WASM_NET_EAGER !== "0" &&
+    WebAssembly.Module.imports(mod).some((i) =>
+      NET_NAME.test(i.name) && !PURE_NAME.test(i.name)))
+  require("./wasm_net_bridge.mjs").startBridge();
+const instance = new WebAssembly.Instance(mod, { env });
 memory = instance.exports.memory;
 heapGlobal = instance.exports.heap ?? null;
 table = instance.exports.table ?? null;
