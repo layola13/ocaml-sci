@@ -1428,6 +1428,61 @@ export function makeExtEnv(H) {
                 Number(BigInt.asIntN(63, BigInt(mode)))),
           };
         })(),
+        // unit 69a: sa_fs_read family; interp open O_RDONLY
+        // then fs_read_all_fd capped at maxb (content is the
+        // first maxb bytes, truncation is success; maxb <= 0
+        // reads nothing but the open still happens, maxb < 0
+        // then fails the length check -> 6). len <= 0 empty
+        // path -> ENOENT 3, null ptr with len > 0 -> 6.
+        // base64 returns fallible [status, fmt handle]; view
+        // zeroes both outs before the attempt, on success
+        // stores a fresh hostAlloc ptr (interp intern cache)
+        // and the content length, returns status.
+        ...(() => {
+          const readCapped = (ptr, len, maxb) => {
+            const n = Number(BigInt.asIntN(63, BigInt(len)));
+            if (ptr === 0n && n > 0) throw { code: "EFAULT_HOST" };
+            const fd = FS().openSync(n <= 0 ? "" : pathOf(ptr, len), "r");
+            try {
+              const cap = Number(BigInt.asIntN(63, BigInt(maxb)));
+              const chunks = [];
+              let total = 0;
+              while (total < cap) {
+                const want = Math.min(8192, cap - total);
+                const buf = Buffer.alloc(want);
+                const got = FS().readSync(fd, buf, 0, want, null);
+                if (got <= 0) break;
+                chunks.push(buf.subarray(0, got));
+                total += got;
+              }
+              return { data: Buffer.concat(chunks), cap };
+            } finally { FS().closeSync(fd); }
+          };
+          return {
+            sa_fs_read_file_base64(ptr, len, maxb) {
+              try {
+                const { data, cap } = readCapped(ptr, len, maxb);
+                if (data.length > cap) return [6n, 0n];
+                return [0n, fmtHandle(data.toString("base64"))];
+              } catch (e) {
+                return [e?.code === "EFAULT_HOST" ? 6n : errCode(e), 0n];
+              }
+            },
+            sa_fs_read_file_view(ptr, len, maxb, outPtr, outLen) {
+              storeU64(outPtr, 0n);
+              storeU64(outLen, 0n);
+              try {
+                const { data, cap } = readCapped(ptr, len, maxb);
+                if (data.length > cap) return 6n;
+                storeU64(outPtr, hostAlloc(data));
+                storeU64(outLen, BigInt(data.length));
+                return 0n;
+              } catch (e) {
+                return e?.code === "EFAULT_HOST" ? 6n : errCode(e);
+              }
+            },
+          };
+        })(),
         // unit 64a: sa_pty_winsize family. sa_pty_winsize mirrors
         // interp dispatch: both outs validated before the handle
         // (null -> 1), outs not zeroed; the host has no pty table
