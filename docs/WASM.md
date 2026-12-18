@@ -457,6 +457,19 @@ f64 2^63 落 i64 最小均镜像 interp；typed getter
 字节等。缺口 469→456。普查仍 1942/1942，
 test_wasm 76/76。详见 RESULT-WASM-UNIT49.md。
 
+单元 50 完整度续：sa_std_dtls 族 11 名全清。
+supported/status_json/buffer/ctx 入 net 宿主；
+accept/read/write/close 由 bridge worker 自研
+DTLS 1.2 server 引擎（tools/wasm_dtls_bridge.cjs，
+node 无 DTLS 栈）：ECDHE P-256+AES-GCM、cookie
+交换、Finished 校验、重放 seq 检查、close_notify
+不关 fd，语义镜像 lib/dtls.ml。dtls_server 31
+检查双路 ok（openssl s_client -dtls1_2 echo）。
+缺口 456→445。普查仍 1942/1942，test_wasm
+76/76。详见 RESULT-WASM-UNIT50.md。MoonBit core
+评估同批收官（RESULT-MOONBIT-EVAL.md）：无代码
+借鉴，设计参照已标未来缺口落点。
+
 ```bash
 dune build -j 2
 ./_build/default/test/test_wasm.exe          # 结构测试 76 项
