@@ -2625,7 +2625,7 @@ let core2_externs =
 let libc_externs =
   [ "malloc"; "realloc"; "free"; "memcpy"; "memmove"; "memset";
     "memcmp"; "strlen"; "printf"; "exit"; "_exit"; "_Exit"; "abort";
-    "calloc"; "putchar"; "fprintf"; "fwrite"; "fflush"; "snprintf";
+    "calloc"; "putchar"; "puts"; "fprintf"; "fwrite"; "fflush"; "snprintf";
     "atoi"; "strtod"; "fopen"; "fclose"; "fread"; "time";
     (* env/os helper calls: getenv/fgets/strchr/strncmp and the
        POSIX getlogin/readlink/getcwd/chdir (guarded includes);
