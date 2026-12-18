@@ -2406,6 +2406,33 @@ export function makeExtEnv(H) {
                 rows: Number(BigInt(rows) & 0xFFFFn) });
               return r && r.status === 0 ? 0n : 6n;
             },
+            // unit 85d: kill+try_wait. interp kill: absent
+            // -> 2, sig u32 masked, kill failure -> 6.
+            // try_wait: either out null -> 1, done u32 / code
+            // i32 zeroed, absent -> 2, running -> 0 done=0,
+            // exited code, signaled 128+sig, stopped raw
+            // status, waitpid error (already reaped) -> 6.
+            sa_pty_kill(h, sig) {
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const r = ptyRpc({ op: "kill", id: p.wid,
+                sig: Number(BigInt(sig) & 0xFFFFFFFFn) });
+              return r && r.status === 0 ? 0n : 6n;
+            },
+            sa_pty_try_wait(h, doneOut, codeOut) {
+              if (doneOut === 0n || codeOut === 0n) return 1n;
+              storeU32(doneOut, 0);
+              storeU32(codeOut, 0);
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const r = ptyRpc({ op: "try_wait", id: p.wid });
+              if (!r || r.status !== 0) return 6n;
+              if (r.done) {
+                storeU32(doneOut, 1);
+                storeU32(codeOut, r.code);
+              }
+              return 0n;
+            },
             sa_pty_winsize(h, colsOut, rowsOut) {
               if (colsOut === 0n || rowsOut === 0n) return 1n;
               const p = ptys.get(hid(h));

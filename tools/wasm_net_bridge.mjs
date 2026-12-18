@@ -453,6 +453,36 @@ for line in sys.stdin:
                             struct.pack("HHHH", req["rows"],
                                         req["cols"], 0, 0))
                 out = {"status": 0}
+        elif op == "kill":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                try:
+                    os.kill(p["pid"], req["sig"])
+                    out = {"status": 0}
+                except OSError:
+                    out = {"status": 6}
+        elif op == "try_wait":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                try:
+                    wpid, st = os.waitpid(p["pid"], os.WNOHANG)
+                except OSError:
+                    out = {"status": 6}
+                else:
+                    if wpid == 0:
+                        out = {"status": 0, "done": 0, "code": 0}
+                    elif os.WIFEXITED(st):
+                        out = {"status": 0, "done": 1,
+                               "code": os.WEXITSTATUS(st)}
+                    elif os.WIFSIGNALED(st):
+                        out = {"status": 0, "done": 1,
+                               "code": 128 + os.WTERMSIG(st)}
+                    else:
+                        out = {"status": 0, "done": 1, "code": st}
         elif op == "winsize":
             p = ptys.get(req["id"])
             if p is None:
