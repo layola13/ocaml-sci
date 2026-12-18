@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-73),
+(* Bounded in-memory sqlite engine (db segment units 5-74),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -699,6 +699,53 @@ type my_result = {
    expression indexes, ASC/DESC, COLLATE, a missing
    name/ON, an empty/duplicate/over-8 column list, ?
    parameters and trailing junk are SQLITE_ERROR.
+   Unit 74 adds column/table constraints in CREATE
+   TABLE: column constraints PRIMARY KEY [ASC|DESC],
+   UNIQUE, NOT NULL, NULL (a no-op that does not cancel
+   NOT NULL) after the type words, in any order, repeats
+   merged; then table constraints PRIMARY KEY(cols) /
+   UNIQUE(cols) after all columns (1-8 columns, repeats
+   allowed, ASC/DESC per column ignored).  Each PRIMARY
+   KEY / UNIQUE is one uniqueness set enforced exactly
+   like a unit-73 UNIQUE index (NULL/NaN rows exempt),
+   at most 8 sets per table (the PK counts as one);
+   sets live in the table registration, not the index
+   registry: they take no index bound or name (the
+   sqlite_ prefix is not reserved), a UNIQUE
+   index on the same columns may stack, and DROP INDEX
+   never lifts a constraint.  A non-rowid PRIMARY KEY
+   does not imply NOT NULL (SQLite historical
+   behaviour, kept): multiple NULLs are allowed unless
+   NOT NULL is declared.  A single-column PRIMARY KEY
+   on a column whose type is exactly the one word
+   INTEGER is a rowid alias (column PRIMARY KEY DESC
+   is not, table PRIMARY KEY(col DESC) still is, as
+   python sqlite3): INSERT of NULL/NaN/an omitted
+   column assigns max+1 in row order (1 when empty,
+   (NULL),(10),(NULL) gives 1,10,11), explicit values
+   must be integers or integral reals (stored as
+   integers), text/blob/non-integral real/Inf is
+   SQLITE_ERROR atomically, declared NOT NULL does
+   not block assignment; UPDATE of the alias column
+   validates the same domain (NULL errors, no
+   assignment, unmatched rows unchecked); assigning
+   past int64 max errors (SQLite picks a random unused
+   rowid; documented deviation).  NOT NULL is enforced
+   on INSERT (explicit/omitted/bound NULL or NaN,
+   INSERT..SELECT source NULL) and UPDATE (matched
+   rows only), atomically, SQLITE_FULL judged first.
+   More than one PRIMARY KEY declaration, an unknown
+   table-constraint column, and over 8 sets error at
+   execution (prepare validates shape only; step
+   executes), and CREATE TABLE IF NOT EXISTS on an
+   existing table skips constraint validation, as
+   SQLite.  DEFAULT, CHECK, FOREIGN KEY, REFERENCES,
+   COLLATE, GENERATED, CONSTRAINT names, ON CONFLICT,
+   AUTOINCREMENT, a type word after a column
+   constraint, PRIMARY without KEY, NOT without NULL,
+   and a table constraint before/among columns are
+   SQLITE_ERROR at parse time (IF NOT EXISTS does not
+   exempt bad shapes).
    No persistence in this slice. *)
 type sqlite_cell =
   | Sq_null
@@ -711,6 +758,12 @@ type sqlite_table = {
   sq_name : string;
   sq_cols : string list;
   mutable sq_rows : sqlite_cell list list;
+  (* unit 74 constraints: per-column NOT NULL flags,
+     uniqueness sets as column-index lists (PRIMARY KEY
+     and UNIQUE, at most 8), rowid-alias column *)
+  sq_notnull : bool list;
+  sq_uniq : int list list;
+  sq_rowid : int option;
 }
 
 (* unit 73 index registry entry: canonical table and
@@ -808,7 +861,13 @@ type sqlite_having =
   (sqlite_having_cond list * bool list) option
 
 type sqlite_parsed =
-  | Sq_create of bool * string * string list
+  (* unit 74: if_not_exists, name, columns, NOT NULL
+     flags, per-column exact-INTEGER type flags,
+     uniqueness sets (column names, kind: 0 UNIQUE,
+     1 PRIMARY KEY, 2 column PRIMARY KEY DESC),
+     PRIMARY KEY declaration count *)
+  | Sq_create of bool * string * string list * bool list
+                 * bool list * (string list * int) list * int
   | Sq_insert of string * string list option * sqlite_value list list
   | Sq_insert_select of string * string list option * string
                         * string list option * sqlite_where
@@ -1249,22 +1308,108 @@ let sq_parse (sql : string) : sqlite_parsed =
       in
       let tname = name () in
       expect_char '(';
-      let rec cols acc =
-        let col = name () in
-        (* consume type/constraint words up to ',' or ')' *)
-        let rec type_words () =
-          match peek () with
-          | Some (',' | ')') -> ()
-          | Some c when is_ident_start c -> ignore (ident ()); type_words ()
-          | _ -> err ()
-        in
-        type_words ();
-        let acc = col :: acc in
-        if accept_char ',' then cols acc
-        else begin expect_char ')'; List.rev acc end
+      (* unit 74: column definitions with optional type
+         words then column constraints, then table
+         constraints PRIMARY KEY(cols) / UNIQUE(cols).
+         Uniqueness sets are staged by column name and
+         resolved at execution, so an unknown
+         table-constraint column, multiple PRIMARY KEY
+         declarations and the 8-set bound are step-time
+         errors (skipped by IF NOT EXISTS on an existing
+         table); bad shapes error here.  At most 64 sets
+         stage (unreachable within 511 bytes). *)
+      let cols_rev = ref [] in
+      let notnull_rev = ref [] in
+      let inttype_rev = ref [] in
+      let sets_rev = ref [] in
+      let pk_count = ref 0 in
+      let seen_table_constr = ref false in
+      let add_set names kind =
+        if List.length !sets_rev >= 64 then err ();
+        sets_rev := (names, kind) :: !sets_rev
       in
-      let cs = cols [] in
-      if List.length cs > 8 then err ();
+      let rec entry () =
+        let w = ident () in
+        let uw = sq_upper w in
+        if uw = "PRIMARY" || uw = "UNIQUE" then begin
+          (* table constraint: only after >= 1 column *)
+          if !cols_rev = [] then err ();
+          seen_table_constr := true;
+          let kind =
+            if uw = "PRIMARY" then begin
+              expect_kw "KEY"; incr pk_count; 1
+            end else 0
+          in
+          expect_char '(';
+          let rec names acc =
+            let c = name () in
+            ignore (accept_kw "ASC" || accept_kw "DESC");
+            let acc = c :: acc in
+            if List.length acc > 8 then err ();
+            if accept_char ',' then names acc
+            else begin expect_char ')'; List.rev acc end
+          in
+          add_set (names []) kind
+        end else if uw = "CHECK" || uw = "FOREIGN"
+                    || uw = "CONSTRAINT" then err ()
+        else begin
+          if !seen_table_constr then err ();
+          if String.length w > 15 then err ();
+          if List.length !cols_rev >= 8 then err ();
+          let notnull = ref false in
+          let type_count = ref 0 in
+          let int_type = ref false in
+          let constr_seen = ref false in
+          let col_pk = ref false in
+          let col_uq = ref false in
+          let rec words () =
+            match peek () with
+            | Some (',' | ')') -> ()
+            | Some c when is_ident_start c ->
+                let tw = ident () in
+                (match sq_upper tw with
+                 | "PRIMARY" ->
+                     expect_kw "KEY";
+                     let desc =
+                       if accept_kw "DESC" then true
+                       else begin ignore (accept_kw "ASC"); false end
+                     in
+                     incr pk_count;
+                     constr_seen := true;
+                     if not !col_pk then begin
+                       col_pk := true;
+                       add_set [ w ] (if desc then 2 else 1)
+                     end
+                 | "UNIQUE" ->
+                     constr_seen := true;
+                     if not !col_uq then begin
+                       col_uq := true; add_set [ w ] 0
+                     end
+                 | "NOT" ->
+                     expect_kw "NULL";
+                     constr_seen := true; notnull := true
+                 | "NULL" -> constr_seen := true
+                 | "DEFAULT" | "CHECK" | "REFERENCES"
+                 | "COLLATE" | "GENERATED" | "CONSTRAINT"
+                 | "FOREIGN" | "AUTOINCREMENT" | "ON" -> err ()
+                 | _ ->
+                     if !constr_seen then err ();
+                     incr type_count;
+                     int_type :=
+                       !type_count = 1 && sq_upper tw = "INTEGER");
+                words ()
+            | _ -> err ()
+          in
+          words ();
+          cols_rev := w :: !cols_rev;
+          notnull_rev := !notnull :: !notnull_rev;
+          inttype_rev := !int_type :: !inttype_rev
+        end;
+        if accept_char ',' then entry ()
+        else expect_char ')'
+      in
+      entry ();
+      let cs = List.rev !cols_rev in
       let seen = Hashtbl.create 4 in
       List.iter
         (fun c ->
@@ -1272,7 +1417,9 @@ let sq_parse (sql : string) : sqlite_parsed =
            if Hashtbl.mem seen u then err ();
            Hashtbl.replace seen u ())
         cs;
-      Sq_create (if_not_exists, tname, cs)
+      Sq_create (if_not_exists, tname, cs,
+                 List.rev !notnull_rev, List.rev !inttype_rev,
+                 List.rev !sets_rev, !pk_count)
       end
     end else if kw = "INSERT" then begin
       ignore (accept_kw "INTO");
@@ -1989,7 +2136,10 @@ let sq_unique_conflict idxs rows =
   pairs rows
 
 (* unit 73: raise Sq_error 1 if rows would violate any
-   UNIQUE index registered on table t *)
+   UNIQUE index registered on table t; unit 74: or any
+   PRIMARY KEY / UNIQUE constraint set of t, or a
+   NOT NULL column of t (NULL/NaN in a NOT NULL column
+   of any row; existing rows already satisfy it) *)
 let sq_check_unique db t rows =
   List.iter
     (fun ix ->
@@ -2003,7 +2153,93 @@ let sq_check_unique db t rows =
          in
          if sq_unique_conflict idxs rows then raise (Sq_error 1)
        end)
-    db.sq_indexes
+    db.sq_indexes;
+  List.iter
+    (fun idxs ->
+       if sq_unique_conflict idxs rows then raise (Sq_error 1))
+    t.sq_uniq;
+  List.iteri
+    (fun i nn ->
+       if nn
+          && List.exists
+               (fun row -> sq_cell_is_null (List.nth row i))
+               rows
+       then raise (Sq_error 1))
+    t.sq_notnull
+
+(* unit 74 rowid-alias cell domain: integers and
+   integral reals (stored as integers); anything else
+   raises Sq_error 1 *)
+let sq_rowid_cell = function
+  | Sq_int _ as c -> c
+  | Sq_real x when x = Float.floor x
+                   && x >= -9223372036854775808.0
+                   && x < 9223372036854775808.0 ->
+      Sq_int (Int64.of_float x)
+  | _ -> raise (Sq_error 1)
+
+let sq_row_set row i v =
+  List.mapi (fun j c -> if j = i then v else c) row
+
+(* unit 74: INSERT rowid assignment over new_rows in
+   order against existing rows: a NULL/NaN alias cell
+   takes max+1 over existing and already-processed
+   rows (1 when none), explicit cells are validated
+   and raise the running max.  Raises Sq_error 1 on a
+   bad explicit cell or assignment past int64 max;
+   the caller has inserted nothing yet. *)
+let sq_rowid_insert t new_rows =
+  match t.sq_rowid with
+  | None -> new_rows
+  | Some i ->
+      let cur =
+        ref
+          (List.fold_left
+             (fun acc row ->
+                match List.nth row i with
+                | Sq_int v ->
+                    (match acc with
+                     | None -> Some v
+                     | Some m -> Some (max m v))
+                | _ -> acc)
+             None t.sq_rows)
+      in
+      List.map
+        (fun row ->
+           let cell = List.nth row i in
+           if sq_cell_is_null cell then begin
+             let v =
+               match !cur with
+               | None -> 1L
+               | Some m ->
+                   if m = Int64.max_int then raise (Sq_error 1);
+                   Int64.add m 1L
+             in
+             cur := Some v;
+             sq_row_set row i (Sq_int v)
+           end else begin
+             let c = sq_rowid_cell cell in
+             (match c with
+              | Sq_int v ->
+                  cur :=
+                    (match !cur with
+                     | None -> Some v
+                     | Some m -> Some (max m v))
+              | _ -> ());
+             sq_row_set row i c
+           end)
+        new_rows
+
+(* unit 74: UPDATE rowid validation/conversion over the
+   computed new rows (unchanged rows already hold
+   integers, so an unmatched WHERE never errors) *)
+let sq_rowid_update t rows =
+  match t.sq_rowid with
+  | None -> rows
+  | Some i ->
+      List.map
+        (fun row -> sq_row_set row i (sq_rowid_cell (List.nth row i)))
+        rows
 
 (* Reference validation shared by prepare/exec/query/step:
    INSERT/SELECT/UPDATE/DELETE need the table (and columns/arity)
@@ -2239,11 +2475,43 @@ let rec sq_validate db = function
 
 (* Execute a non-SELECT statement; returns unit or raises Sq_error. *)
 let sq_execute db binds = function
-  | Sq_create (if_not_exists, tname, cols) ->
+  | Sq_create (if_not_exists, tname, cols, notnull,
+               int_type, sets, pk_count) ->
       (match sq_table_of db tname with
        | Some _ ->
            if not if_not_exists then raise (Sq_error 1)
+           (* unit 74: IF NOT EXISTS on an existing table
+              skips constraint validation, as SQLite *)
        | None ->
+           (* unit 74: validate constraints before
+              registering anything: at most one PRIMARY
+              KEY declaration, at most 8 uniqueness sets,
+              table-constraint columns must exist *)
+           if pk_count > 1 then raise (Sq_error 1);
+           if List.length sets > 8 then raise (Sq_error 1);
+           let col_index c =
+             let rec go i = function
+               | [] -> raise (Sq_error 1)
+               | x :: rest ->
+                   if sq_upper x = sq_upper c then i
+                   else go (i + 1) rest
+             in
+             go 0 cols
+           in
+           let uniq =
+             List.map
+               (fun (names, _) -> List.map col_index names)
+               sets
+           in
+           let rowid =
+             match
+               List.filter (fun (_, kind) -> kind <> 0) sets
+             with
+             | [ ([ c ], 1) ] ->
+                 let i = col_index c in
+                 if List.nth int_type i then Some i else None
+             | _ -> None
+           in
            (* unit 73: a table may not take an index name *)
            if sq_index_of db tname <> None then
              raise (Sq_error 1);
@@ -2251,7 +2519,9 @@ let sq_execute db binds = function
              raise (Sq_error 1);
            db.sq_tables <-
              db.sq_tables
-             @ [ { sq_name = tname; sq_cols = cols; sq_rows = [] } ])
+             @ [ { sq_name = tname; sq_cols = cols; sq_rows = [];
+                   sq_notnull = notnull; sq_uniq = uniq;
+                   sq_rowid = rowid } ])
   | Sq_drop (if_exists, tname) ->
       (match sq_table_of db tname with
        | Some _ ->
@@ -2334,8 +2604,11 @@ let sq_execute db binds = function
              Array.to_list row)
           rows
       in
-      (* unit 73: UNIQUE check over existing + new rows,
-         before appending, so a conflict inserts nothing *)
+      (* unit 74: rowid-alias assignment/validation,
+         then unit 73/74 UNIQUE + NOT NULL check over
+         existing + new rows, before appending, so a
+         conflict inserts nothing *)
+      let new_rows = sq_rowid_insert t new_rows in
       sq_check_unique db t (t.sq_rows @ new_rows);
       t.sq_rows <- t.sq_rows @ new_rows
   | Sq_insert_select (tname, cols, src, src_cols, where) as stmt ->
@@ -2379,8 +2652,11 @@ let sq_execute db binds = function
              Array.to_list row)
           copied
       in
-      (* unit 73: UNIQUE check over existing + new rows,
-         before appending, so a conflict inserts nothing *)
+      (* unit 74: rowid-alias assignment/validation,
+         then unit 73/74 UNIQUE + NOT NULL check over
+         existing + new rows, before appending, so a
+         conflict inserts nothing *)
+      let new_rows = sq_rowid_insert t new_rows in
       sq_check_unique db t (t.sq_rows @ new_rows);
       t.sq_rows <- t.sq_rows @ new_rows
   | Sq_update (tname, sets, where) as stmt ->
@@ -2409,6 +2685,9 @@ let sq_execute db binds = function
              else row)
           t.sq_rows
       in
+      (* unit 74: rowid-alias domain validation, then
+         UNIQUE + NOT NULL check, before assignment *)
+      let new_rows = sq_rowid_update t new_rows in
       sq_check_unique db t new_rows;
       t.sq_rows <- new_rows
   | Sq_delete (tname, where) as stmt ->

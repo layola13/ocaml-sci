@@ -1188,6 +1188,87 @@ ASM 索引登记存各表槽尾部（行区后 12480 起 8 条
 128B 记录：live/unique/列数/名/列下标），随 db
 槽整槽快照入事务、open/close 整槽清零，既有
 符号偏移不动；全局 8 界跨四表计数，
+sqlite 列级/表级约束最小形（单元 74，interp 与 ASM
+同语义，丑小鸭自定方向）：CREATE TABLE 列定义为
+col [类型词...] [列约束...]，列约束只收 PRIMARY
+KEY [ASC|DESC]、UNIQUE、NOT NULL、NULL（NULL 为
+无操作且不撤销已声明的 NOT NULL，同 python
+sqlite3 实测），任意顺序、UNIQUE/NOT NULL/NULL
+重复声明合并；类型词须在列约束之前（约束后出现
+类型词报错 1，同 SQLite）。全部列之后可跟表级
+约束 PRIMARY KEY(col[ ASC|DESC][, ...]) 与
+UNIQUE(col[ ASC|DESC][, ...])（表约束须在全部
+列之后、其后不得再有列定义，同 SQLite；列清单
+1–8 列、重复列允许同 SQLite、未知列在执行时
+报错 1）。唯一性复用单元 73 强制：列/表 PRIMARY
+KEY 与 UNIQUE 各成一个唯一集（同列 PK+UNIQUE
+为两集、表级重复声明各计一集），每表至多 8 个
+唯一集（PK 计一集，恰界可达、超界执行时报错
+1）；唯一集存表自身登记、不物化为索引，不占
+单元 73 的 8 索引界、不占索引名（sqlite_ 前缀
+不保留，用户可自建 sqlite_x 之类索引、DROP
+INDEX 不存在的该类名按不存在报错 1；与 SQLite
+保留 sqlite_ 前缀的偏离为既有口径，名长 ≤15B
+界照常、sqlite_autoindex_t_1 本身即超界），CREATE UNIQUE
+INDEX 与约束同列叠加允许、DROP INDEX 不解除
+约束，DROP TABLE 连带清约束、同名重建为新表
+定义。唯一冲突口径同单元 73：任一集列 NULL/
+NaN 的行互不冲突、非 NULL 等值同既有（int/
+real 数值、text/blob 同类字节），INSERT（单行/
+多行/列清单/INSERT..SELECT）与 UPDATE 整批
+原子、表不变，行界 FULL 13 先于约束判定。
+PK 的 NULL 口径取 SQLite 历史行为（明记非标准
+SQL）：非 rowid 别名 PK 不隐含 NOT NULL，允许多
+行 NULL（复合 PK 任一列 NULL 亦然），要禁 NULL
+须显式 NOT NULL。INTEGER PRIMARY KEY 为 rowid
+别名（界内支持）：单列 PK 且该列类型词恰为单个
+INTEGER（大小写不敏感）时成立，列级 PRIMARY
+KEY DESC 不成立、表级 PRIMARY KEY(col DESC)
+仍成立（同 SQLite 实测），INT/INTEGER ASC 等
+多词类型不成立。别名列 INSERT 时 NULL/NaN/
+缺省列/未绑定参数按行序自动赋值（现存与本批
+已处理行最大值 +1、无行时 1，删最大行后可复用
+最大值 +1，同 SQLite 非 AUTOINCREMENT 口径；
+本批 (NULL),(10),(NULL) 得 1,10,11），显式值须
+整数或整数值 real（2.0 存为整数 2），text/blob/
+非整数 real/Inf 报错 1 整批原子；显式 NOT NULL
+不阻止自动赋值（同 SQLite）。UPDATE 改别名列
+同值域校验（NULL/text/非整数 real 报错 1 整批
+不变，WHERE 不命中则不校验），不自动赋值。
+最大值已为 int64 上限时再自动赋值报错 1（SQLite
+随机取未用值，此为明记偏离）。NOT NULL 强制于
+INSERT（显式 NULL、列清单缺省列、参数绑定
+NULL/NaN/未绑定、INSERT..SELECT 源 NULL）与
+UPDATE（命中行改 NULL/NaN 报错整批不变、未
+命中不报错），多行整批原子。多个 PK（两列
+PK、列 PK+表 PK、两表 PK、同列 PRIMARY KEY
+重复声明）执行时报错 1 且不建表。事务快照含
+约束登记：事务内建/删带约束表随 ROLLBACK 全
+恢复、COMMIT 生效，约束冲突不自动回滚、不
+结束事务，close 未提交回滚同单元 72。路径面：
+exec 成功 0；query_json 对 CREATE TABLE 报错
+1 且 out 槽清零、不生效（非 SELECT 同既有）；
+prepare（门面与 sqlite3_prepare）只校验形，
+多 PK/表约束未知列/唯一集超界在 step 执行时
+报错 1 槽清零，INSERT/UPDATE 的约束冲突亦只
+在 step/step_json 执行时判定（prepare 不查
+绑定值），reset 后按当时状态与绑定重执行；
+CREATE TABLE IF NOT EXISTS 且表已存在时静默
+成功、不校验约束语义（多 PK/未知列/超界均
+跳过，同 SQLite），但界外形在解析时即报错、
+IF NOT EXISTS 不豁免。界外形报错 1 且槽清零、
+不造行：DEFAULT、CHECK（列/表）、FOREIGN KEY、
+REFERENCES、COLLATE、GENERATED、CONSTRAINT 名、
+ON CONFLICT 子句、AUTOINCREMENT、列约束后
+类型词、PRIMARY 无 KEY、NOT 无 NULL、表约束
+空列清单/超 8 列、表约束在列之前或列在其后、
+以 PRIMARY/UNIQUE/CHECK/FOREIGN/CONSTRAINT
+为列名、? 参数、尾随垃圾（WITHOUT ROWID/
+STRICT 亦然）。ASM 约束登记存各表槽尾部索引
+登记之后（+13504：notnull 位图、rowid 列、唯一
+集数、8 集 stride 80 的列下标），随 db 槽整槽
+快照入事务、建/删表清零，既有符号偏移不动；
+解析 staging 于 scratch+1600000，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
