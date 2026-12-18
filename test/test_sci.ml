@@ -17390,7 +17390,7 @@ L_ENTRY:
     !slot
     !slot2
     !buf
-    done = eq cnt, 355
+    done = eq cnt, 345
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -20291,6 +20291,16285 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}
+
+(* dtls server core differential (see the registration
+   comment): 119 checks, exact; the DTLS 1.2 client is
+   a python3/libssl memory-BIO shuttle verifying the
+   generated CA, spawned from the program. *)
+let dtls1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const NL = utf8:"\n"
+@const IP = utf8:"127.0.0.1"
+@const CERTP = utf8:"/tmp/sa-js-dtls1-cert.pem"
+@const KEYP = utf8:"/tmp/sa-js-dtls1-key.pem"
+@const OTHERP = utf8:"/tmp/sa-js-dtls1-other.pem"
+@const OKEYP = utf8:"/tmp/sa-js-dtls1-okey.pem"
+@const JUNKP = utf8:"/tmp/sa-js-dtls1-junk.pem"
+@const MISSP = utf8:"/tmp/sa-js-dtls1-missing.pem"
+@const EMPTY = utf8:""
+@const JUNK = utf8:"not a pem at all"
+@const MSG = utf8:"hello-dtls"
+@const HELLO5 = utf8:"hello"
+@const TAIL5 = utf8:"-dtls"
+@const RESP = utf8:"echo:hello-dtls"
+@const BYE = utf8:"bye"
+@const STATUS = utf8:"{\"module\":\"dtls\",\"backend\":\"native-ocaml\",\"supported\":true,\"protocolMachine\":true}"
+@const OPENSSL = utf8:"openssl"
+@const REQ = utf8:"req"
+@const X509 = utf8:"-x509"
+@const NEWKEY = utf8:"-newkey"
+@const RSA = utf8:"rsa:2048"
+@const KEYOUT = utf8:"-keyout"
+@const OUT = utf8:"-out"
+@const DAYS = utf8:"-days"
+@const D2 = utf8:"2"
+@const NODES = utf8:"-nodes"
+@const SUBJ = utf8:"-subj"
+@const SUBJ_SRV = utf8:"/CN=localhost"
+@const SUBJ_OTH = utf8:"/CN=other"
+@const ADDEXT = utf8:"-addext"
+@const SAN_SRV = utf8:"subjectAltName=DNS:localhost,IP:127.0.0.1"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const CLIENT = utf8:"import ctypes,ctypes.util,socket,select,sys\nlib=ctypes.CDLL(ctypes.util.find_library('ssl') or 'libssl.so.3')\nVP=ctypes.c_void_p\ndef sig(f,r,a):\n    f.restype=r;f.argtypes=a\nsig(lib.DTLS_client_method,VP,[])\nsig(lib.SSL_CTX_new,VP,[VP])\nsig(lib.SSL_CTX_load_verify_locations,ctypes.c_int,[VP,ctypes.c_char_p,ctypes.c_char_p])\nsig(lib.SSL_CTX_set_verify,None,[VP,ctypes.c_int,VP])\nsig(lib.SSL_new,VP,[VP])\nsig(lib.BIO_new,VP,[VP])\nsig(lib.BIO_s_mem,VP,[])\nsig(lib.BIO_read,ctypes.c_int,[VP,VP,ctypes.c_int])\nsig(lib.BIO_write,ctypes.c_int,[VP,VP,ctypes.c_int])\nsig(lib.BIO_ctrl,ctypes.c_long,[VP,ctypes.c_int,ctypes.c_long,VP])\nsig(lib.SSL_set_bio,None,[VP,VP,VP])\nsig(lib.SSL_ctrl,ctypes.c_long,[VP,ctypes.c_int,ctypes.c_long,VP])\nsig(lib.SSL_connect,ctypes.c_int,[VP])\nsig(lib.SSL_read,ctypes.c_int,[VP,VP,ctypes.c_int])\nsig(lib.SSL_write,ctypes.c_int,[VP,VP,ctypes.c_int])\nsig(lib.SSL_shutdown,ctypes.c_int,[VP])\nsig(lib.SSL_get_error,ctypes.c_int,[VP,ctypes.c_int])\nsig(lib.SSL_get_verify_result,ctypes.c_long,[VP])\nctx=lib.SSL_CTX_new(lib.DTLS_client_method())\nif not lib.SSL_CTX_load_verify_locations(ctx,b'/tmp/sa-js-dtls1-cert.pem',None):\n    sys.exit(2)\nlib.SSL_CTX_set_verify(ctx,1,None)\nsock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\nsock.connect(('127.0.0.1',18291))\nsslobj=lib.SSL_new(ctx)\nrbio=lib.BIO_new(lib.BIO_s_mem());wbio=lib.BIO_new(lib.BIO_s_mem())\nlib.BIO_ctrl(rbio,130,-1,None)\nlib.SSL_set_bio(sslobj,rbio,wbio)\nlib.SSL_ctrl(sslobj,55,0,b'localhost')\ndef drain():\n    while True:\n        buf=ctypes.create_string_buffer(65536)\n        n=lib.BIO_read(wbio,buf,65536)\n        if n<=0:\n            break\n        sock.send(buf.raw[:n])\ndef feed(timeout=5):\n    r,_,_=select.select([sock],[],[],timeout)\n    if not r:\n        return False\n    data=sock.recv(65536)\n    if data:\n        lib.BIO_write(rbio,data,len(data))\n    return True\ndef pump(fn):\n    for _ in range(40):\n        r=fn()\n        drain()\n        if r>0:\n            return r\n        if lib.SSL_get_error(sslobj,r) not in (2,3):\n            return r\n        if not feed(2):\n            lib.SSL_ctrl(sslobj,74,0,None)\n            drain()\n    return -1\nif pump(lambda: lib.SSL_connect(sslobj))!=1:\n    sys.exit(3)\nif lib.SSL_get_verify_result(sslobj)!=0:\n    sys.exit(4)\ndef write_all(data):\n    return pump(lambda: lib.SSL_write(sslobj,data,len(data)))\ndef read_exact(n):\n    out=b''\n    while len(out)<n:\n        buf=ctypes.create_string_buffer(4096)\n        r=pump(lambda: lib.SSL_read(sslobj,buf,4096))\n        if r<=0:\n            return out\n        out+=buf.raw[:r]\n    return out\nif write_all(b'hello-dtls')!=10:\n    sys.exit(5)\nif read_exact(15)!=b'echo:hello-dtls':\n    sys.exit(6)\nif write_all(b'bye')!=3:\n    sys.exit(7)\nif read_exact(3)!=b'bye':\n    sys.exit(8)\nlib.SSL_shutdown(sslobj)\ndrain()\nsys.exit(0)"
+@extern sa_std_dtls_supported(&out: ptr) -> i32
+@extern sa_std_dtls_server_ctx_create(&cert: ptr, cert_len: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_std_dtls_server_ctx_free(ctx: u64) -> i32
+@extern sa_std_dtls_server_accept(ctx: u64, fd: i32, &out: ptr) -> i32
+@extern sa_std_dtls_server_read(sess: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_std_dtls_server_write(sess: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_std_dtls_server_close(sess: u64) -> i32
+@extern sa_std_dtls_status_json(&out: ptr) -> i32
+@extern sa_std_dtls_buffer_data(buffer: u64) -> ptr
+@extern sa_std_dtls_buffer_len(buffer: u64) -> u64
+@extern sa_std_dtls_buffer_free(buffer: u64) -> i32
+@extern sa_std_tls_server_buffer_len(buffer: u64) -> u64
+@extern sa_std_tls_server_ctx_free(ctx: u64) -> i32
+@extern sa_std_net_udp_bind(&host: ptr, host_len: u64, port: u32, &out_handle: ptr) -> i32
+@extern sa_std_close(handle: u64) -> i32
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    buf = alloc 512
+    np = 0 as ptr
+    argv = alloc 256
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_std_dtls_supported(&np)
+    c1 = call @chk(v1, -22)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 77 as i64
+    v2 = call @sa_std_dtls_supported(&slot)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as u32
+    c3 = call @chk(v3, 1)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_std_dtls_status_json(&np)
+    c4 = call @chk(v4, -22)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    store slot+0, 77 as i64
+    v5 = call @sa_std_dtls_status_json(&slot)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    bh = load slot+0 as i64
+    c6 = call @chk(bh, 1000000)
+    cnt = add cnt, c6
+    !c6
+    v7 = call @sa_std_dtls_buffer_len(bh)
+    c7 = call @chk(v7, 82)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    bp = call @sa_std_dtls_buffer_data(bh)
+    v8 = call @memcmp(&bp, &STATUS, 82)
+    c8 = call @chk(v8, 0)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    !bp
+    v9 = call @sa_std_tls_server_buffer_len(bh)
+    c9 = call @chk(v9, 0)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = call @sa_std_dtls_buffer_len(424242)
+    c10 = call @chk(v10, 0)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = call @sa_std_dtls_buffer_data(424242)
+    c11 = call @chk(v11, 0)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = call @sa_std_dtls_buffer_free(424242)
+    c12 = call @chk(v12, -22)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_std_dtls_buffer_free(0)
+    c13 = call @chk(v13, 0)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_std_dtls_buffer_free(bh)
+    c14 = call @chk(v14, 0)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_std_dtls_buffer_free(bh)
+    c15 = call @chk(v15, -22)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_std_dtls_buffer_len(bh)
+    c16 = call @chk(v16, 0)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_std_dtls_server_ctx_free(0)
+    c17 = call @chk(v17, 0)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_std_dtls_server_ctx_free(424242)
+    c18 = call @chk(v18, -22)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_std_dtls_server_ctx_free(-1)
+    c19 = call @chk(v19, -22)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    store slot+0, 77 as i64
+    v20 = call @sa_std_dtls_server_accept(424242, 3, &slot)
+    c20 = call @chk(v20, -22)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = load slot+0 as i64
+    c21 = call @chk(v21, 0)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = call @sa_std_dtls_server_accept(424242, 3, &np)
+    c22 = call @chk(v22, -22)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    store slot+0, 77 as i64
+    v23 = call @sa_std_dtls_server_read(424242, &buf, 64, &slot)
+    c23 = call @chk(v23, -22)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = load slot+0 as i64
+    c24 = call @chk(v24, 0)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    store slot+0, 77 as i64
+    v25 = call @sa_std_dtls_server_write(424242, &MSG, 10, &slot)
+    c25 = call @chk(v25, -22)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = load slot+0 as i64
+    c26 = call @chk(v26, 0)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = call @sa_std_dtls_server_read(424242, &buf, 64, &np)
+    c27 = call @chk(v27, -22)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_std_dtls_server_close(0)
+    c28 = call @chk(v28, 0)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    v29 = call @sa_std_dtls_server_close(424242)
+    c29 = call @chk(v29, -22)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    v30 = call @sa_std_dtls_server_close(-1)
+    c30 = call @chk(v30, -22)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    le1 = call @sa_std_last_error()
+    c31 = call @chk(le1, le0)
+    cnt = add cnt, c31
+    !c31
+    !le0
+    !le1
+    !bh
+    store argv+0, &OPENSSL as ptr
+    store argv+8, 7 as u64
+    store argv+16, &REQ as ptr
+    store argv+24, 3 as u64
+    store argv+32, &X509 as ptr
+    store argv+40, 5 as u64
+    store argv+48, &NEWKEY as ptr
+    store argv+56, 7 as u64
+    store argv+64, &RSA as ptr
+    store argv+72, 8 as u64
+    store argv+80, &KEYOUT as ptr
+    store argv+88, 7 as u64
+    store argv+96, &KEYP as ptr
+    store argv+104, 24 as u64
+    store argv+112, &OUT as ptr
+    store argv+120, 4 as u64
+    store argv+128, &CERTP as ptr
+    store argv+136, 25 as u64
+    store argv+144, &DAYS as ptr
+    store argv+152, 5 as u64
+    store argv+160, &D2 as ptr
+    store argv+168, 1 as u64
+    store argv+176, &NODES as ptr
+    store argv+184, 6 as u64
+    store argv+192, &SUBJ as ptr
+    store argv+200, 5 as u64
+    store argv+208, &SUBJ_SRV as ptr
+    store argv+216, 13 as u64
+    store argv+224, &ADDEXT as ptr
+    store argv+232, 7 as u64
+    store argv+240, &SAN_SRV as ptr
+    store argv+248, 41 as u64
+    v32 = call @sa_std_process_spawn(&argv, 16, &slot)
+    c32 = call @chk(v32, 0)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    ph = load slot+0 as i64
+    v33 = call @sa_std_process_wait(ph, &slot)
+    c33 = call @chk(v33, 0)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = load slot+0 as i64
+    c34 = call @chk(v34, 0)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    !ph
+    store argv+0, &OPENSSL as ptr
+    store argv+8, 7 as u64
+    store argv+16, &REQ as ptr
+    store argv+24, 3 as u64
+    store argv+32, &X509 as ptr
+    store argv+40, 5 as u64
+    store argv+48, &NEWKEY as ptr
+    store argv+56, 7 as u64
+    store argv+64, &RSA as ptr
+    store argv+72, 8 as u64
+    store argv+80, &KEYOUT as ptr
+    store argv+88, 7 as u64
+    store argv+96, &OKEYP as ptr
+    store argv+104, 25 as u64
+    store argv+112, &OUT as ptr
+    store argv+120, 4 as u64
+    store argv+128, &OTHERP as ptr
+    store argv+136, 26 as u64
+    store argv+144, &DAYS as ptr
+    store argv+152, 5 as u64
+    store argv+160, &D2 as ptr
+    store argv+168, 1 as u64
+    store argv+176, &NODES as ptr
+    store argv+184, 6 as u64
+    store argv+192, &SUBJ as ptr
+    store argv+200, 5 as u64
+    store argv+208, &SUBJ_OTH as ptr
+    store argv+216, 9 as u64
+    store argv+224, &ADDEXT as ptr
+    store argv+232, 7 as u64
+    store argv+240, &SAN_SRV as ptr
+    store argv+248, 41 as u64
+    v35 = call @sa_std_process_spawn(&argv, 16, &slot)
+    c35 = call @chk(v35, 0)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    ph = load slot+0 as i64
+    v36 = call @sa_std_process_wait(ph, &slot)
+    c36 = call @chk(v36, 0)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = load slot+0 as i64
+    c37 = call @chk(v37, 0)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    !ph
+    v38 = call @sa_fs_write_file(&JUNKP, 25, &JUNK, 16)
+    c38 = call @chk(v38, 0)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    store slot+0, 77 as i64
+    v39 = call @sa_std_dtls_server_ctx_create(&MISSP, 28, &KEYP, 24, &slot)
+    c39 = call @chk(v39, -5)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = load slot+0 as i64
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    store slot+0, 77 as i64
+    v41 = call @sa_std_dtls_server_ctx_create(&CERTP, 25, &MISSP, 28, &slot)
+    c41 = call @chk(v41, -5)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = load slot+0 as i64
+    c42 = call @chk(v42, 0)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    store slot+0, 77 as i64
+    v43 = call @sa_std_dtls_server_ctx_create(&JUNKP, 25, &KEYP, 24, &slot)
+    c43 = call @chk(v43, -5)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = load slot+0 as i64
+    c44 = call @chk(v44, 0)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    store slot+0, 77 as i64
+    v45 = call @sa_std_dtls_server_ctx_create(&CERTP, 25, &JUNKP, 25, &slot)
+    c45 = call @chk(v45, -5)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = load slot+0 as i64
+    c46 = call @chk(v46, 0)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    store slot+0, 77 as i64
+    v47 = call @sa_std_dtls_server_ctx_create(&np, 3, &KEYP, 24, &slot)
+    c47 = call @chk(v47, -22)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = load slot+0 as i64
+    c48 = call @chk(v48, 0)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    store slot+0, 77 as i64
+    v49 = call @sa_std_dtls_server_ctx_create(&CERTP, -1, &KEYP, 24, &slot)
+    c49 = call @chk(v49, -22)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = load slot+0 as i64
+    c50 = call @chk(v50, 0)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    store slot+0, 77 as i64
+    v51 = call @sa_std_dtls_server_ctx_create(&CERTP, 4096, &KEYP, 24, &slot)
+    c51 = call @chk(v51, -22)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = load slot+0 as i64
+    c52 = call @chk(v52, 0)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    store slot+0, 77 as i64
+    v53 = call @sa_std_dtls_server_ctx_create(&CERTP, 25, &KEYP, 4096, &slot)
+    c53 = call @chk(v53, -22)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = load slot+0 as i64
+    c54 = call @chk(v54, 0)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    store slot+0, 77 as i64
+    v55 = call @sa_std_dtls_server_ctx_create(&EMPTY, 0, &KEYP, 24, &slot)
+    c55 = call @chk(v55, -5)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = load slot+0 as i64
+    c56 = call @chk(v56, 0)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = call @sa_std_dtls_server_ctx_create(&CERTP, 25, &KEYP, 24, &np)
+    c57 = call @chk(v57, -22)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    v58 = call @sa_std_dtls_server_ctx_create(&OTHERP, 26, &KEYP, 24, &slot)
+    c58 = call @chk(v58, 0)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    ctxbroken = load slot+0 as i64
+    gb = sgt ctxbroken, 0
+    c59 = call @chk(gb, 1)
+    cnt = add cnt, c59
+    !c59
+    !gb
+    v60 = call @sa_std_dtls_server_ctx_create(&CERTP, 25, &KEYP, 24, &slot)
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    ctx = load slot+0 as i64
+    dctx = sub ctx, ctxbroken
+    c61 = call @chk(dctx, 1)
+    cnt = add cnt, c61
+    !c61
+    !dctx
+    v62 = call @sa_std_tls_server_ctx_free(ctx)
+    c62 = call @chk(v62, -22)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = call @sa_std_dtls_server_ctx_free(424242)
+    c63 = call @chk(v63, -22)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    v64 = call @sa_std_net_udp_bind(&IP, 9, 18291, &slot)
+    c64 = call @chk(v64, 0)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    udp = load slot+0 as i64
+    gu = sgt udp, 0
+    c65 = call @chk(gu, 1)
+    cnt = add cnt, c65
+    !c65
+    !gu
+    store slot+0, 77 as i64
+    v66 = call @sa_std_dtls_server_accept(ctxbroken, udp, &slot)
+    c66 = call @chk(v66, -5)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = load slot+0 as i64
+    c67 = call @chk(v67, 0)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    store slot+0, 77 as i64
+    v68 = call @sa_std_dtls_server_accept(ctx, -1, &slot)
+    c68 = call @chk(v68, -22)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = load slot+0 as i64
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    store slot+0, 77 as i64
+    v70 = call @sa_std_dtls_server_accept(ctx, 424242, &slot)
+    c70 = call @chk(v70, -5)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = load slot+0 as i64
+    c71 = call @chk(v71, 0)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = call @sa_std_dtls_server_accept(ctx, udp, &np)
+    c72 = call @chk(v72, -22)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &CLIENT as ptr
+    store argv+40, 2807 as u64
+    v73 = call @sa_std_process_spawn(&argv, 3, &slot)
+    c73 = call @chk(v73, 0)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    client = load slot+0 as i64
+    v74 = call @sa_std_dtls_server_accept(ctx, udp, &slot)
+    c74 = call @chk(v74, 0)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    sess = load slot+0 as i64
+    dsess = sub sess, client
+    c75 = call @chk(dsess, 1)
+    cnt = add cnt, c75
+    !c75
+    !dsess
+    store slot+0, 77 as i64
+    v76 = call @sa_std_dtls_server_read(sess, &buf, 0, &slot)
+    c76 = call @chk(v76, -5)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    v77 = load slot+0 as i64
+    c77 = call @chk(v77, 0)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    store slot+0, 77 as i64
+    v78 = call @sa_std_dtls_server_write(sess, &MSG, 0, &slot)
+    c78 = call @chk(v78, -5)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = load slot+0 as i64
+    c79 = call @chk(v79, 0)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    store slot+0, 77 as i64
+    v80 = call @sa_std_dtls_server_read(sess, &np, 64, &slot)
+    c80 = call @chk(v80, -22)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = load slot+0 as i64
+    c81 = call @chk(v81, 0)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    store slot+0, 77 as i64
+    v82 = call @sa_std_dtls_server_write(sess, &np, 10, &slot)
+    c82 = call @chk(v82, -22)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    v83 = load slot+0 as i64
+    c83 = call @chk(v83, 0)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    store slot+0, 77 as i64
+    v84 = call @sa_std_dtls_server_read(sess, &buf, -1, &slot)
+    c84 = call @chk(v84, -22)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    v85 = load slot+0 as i64
+    c85 = call @chk(v85, 0)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    store slot+0, 77 as i64
+    v86 = call @sa_std_dtls_server_write(sess, &MSG, -1, &slot)
+    c86 = call @chk(v86, -22)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    v87 = load slot+0 as i64
+    c87 = call @chk(v87, 0)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = call @sa_std_dtls_server_read(sess, &buf, 5, &slot)
+    c88 = call @chk(v88, 0)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    v89 = load slot+0 as i64
+    c89 = call @chk(v89, 5)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    v90 = call @memcmp(&buf, &HELLO5, 5)
+    c90 = call @chk(v90, 0)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = call @sa_std_dtls_server_read(sess, &buf, 64, &slot)
+    c91 = call @chk(v91, 0)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    v92 = load slot+0 as i64
+    c92 = call @chk(v92, 5)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = call @memcmp(&buf, &TAIL5, 5)
+    c93 = call @chk(v93, 0)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    v94 = call @sa_std_dtls_server_write(sess, &RESP, 15, &slot)
+    c94 = call @chk(v94, 0)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    v95 = load slot+0 as i64
+    c95 = call @chk(v95, 15)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    v96 = call @sa_std_dtls_server_read(sess, &buf, 64, &slot)
+    c96 = call @chk(v96, 0)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    v97 = load slot+0 as i64
+    c97 = call @chk(v97, 3)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    v98 = call @memcmp(&buf, &BYE, 3)
+    c98 = call @chk(v98, 0)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = call @sa_std_dtls_server_write(sess, &BYE, 3, &slot)
+    c99 = call @chk(v99, 0)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    v100 = load slot+0 as i64
+    c100 = call @chk(v100, 3)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    store slot+0, 77 as i64
+    v101 = call @sa_std_dtls_server_read(sess, &buf, 64, &slot)
+    c101 = call @chk(v101, -5)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    v102 = load slot+0 as i64
+    c102 = call @chk(v102, 0)
+    cnt = add cnt, c102
+    !c102
+    !v102
+    store slot+0, 77 as i64
+    v103 = call @sa_std_dtls_server_read(sess, &buf, 64, &slot)
+    c103 = call @chk(v103, -5)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = load slot+0 as i64
+    c104 = call @chk(v104, 0)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    store slot+0, 77 as i64
+    v105 = call @sa_std_dtls_server_write(sess, &MSG, 10, &slot)
+    c105 = call @chk(v105, -5)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    v106 = load slot+0 as i64
+    c106 = call @chk(v106, 0)
+    cnt = add cnt, c106
+    !c106
+    !v106
+    v107 = call @sa_std_dtls_server_close(sess)
+    c107 = call @chk(v107, 0)
+    cnt = add cnt, c107
+    !c107
+    !v107
+    v108 = call @sa_std_dtls_server_close(sess)
+    c108 = call @chk(v108, -22)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    v109 = call @sa_std_dtls_server_close(0)
+    c109 = call @chk(v109, 0)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    v110 = call @sa_std_process_wait(client, &slot)
+    c110 = call @chk(v110, 0)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    v111 = load slot+0 as i64
+    c111 = call @chk(v111, 0)
+    cnt = add cnt, c111
+    !c111
+    !v111
+    v112 = call @sa_std_close(udp)
+    c112 = call @chk(v112, 0)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    v113 = call @sa_std_dtls_server_ctx_free(ctx)
+    c113 = call @chk(v113, 0)
+    cnt = add cnt, c113
+    !c113
+    !v113
+    v114 = call @sa_std_dtls_server_ctx_free(ctx)
+    c114 = call @chk(v114, -22)
+    cnt = add cnt, c114
+    !c114
+    !v114
+    v115 = call @sa_std_dtls_server_ctx_free(ctxbroken)
+    c115 = call @chk(v115, 0)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    v116 = call @sa_std_dtls_status_json(&slot)
+    c116 = call @chk(v116, 0)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    bh2 = load slot+0 as i64
+    dbh = sub bh2, sess
+    c117 = call @chk(dbh, 1)
+    cnt = add cnt, c117
+    !c117
+    !dbh
+    v118 = call @sa_std_dtls_buffer_len(bh2)
+    c118 = call @chk(v118, 82)
+    cnt = add cnt, c118
+    !c118
+    !v118
+    v119 = call @sa_std_dtls_buffer_free(bh2)
+    c119 = call @chk(v119, 0)
+    cnt = add cnt, c119
+    !c119
+    !v119
+    !ctx
+    !ctxbroken
+    !udp
+    !sess
+    !client
+    !bh2
+    !argv
+    !np
+    !slot
+    !buf
+    done = eq cnt, 119
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let quic1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const HOST = utf8:"127.0.0.1"
+@const CERT = utf8:"cert.pem"
+@const CAP = utf8:"{\"module\":\"quic\",\"supported\":false,\"ngtcp2\":false,\"nghttp3\":false,\"gnutls\":true,\"openssl\":false,\"alpn\":[\"h3\"],\"protocolMachine\":false,\"reason\":\"libngtcp2, libngtcp2_crypto_gnutls, libgnutls and libnghttp3 are required for QUIC sessions\"}"
+@const CONST = utf8:"{\"cc\":{\"RENO\":\"reno\",\"CUBIC\":\"cubic\",\"BBR\":\"bbr\"},\"DEFAULT_CIPHERS\":\"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256\",\"DEFAULT_GROUPS\":\"X25519:P-256:P-384:P-521\",\"ALPN_H3\":\"h3\",\"STREAM_DIRECTION_BIDIRECTIONAL\":0,\"STREAM_DIRECTION_UNIDIRECTIONAL\":1}"
+@const H3CONST = utf8:"{\"ALPN_H3\":\"h3\",\"RFC_HTTP3\":9114,\"RFC_QPACK\":9204,\"RFC_HTTP_DATAGRAM\":9297,\"RFC_WEBSOCKETS_OVER_HTTP3\":9220}"
+@extern sa_std_quic_supported(&out: ptr) -> i32
+@extern sa_std_http3_supported(&out: ptr) -> i32
+@extern sa_std_quic_capabilities_json(&out: ptr) -> i32
+@extern sa_std_quic_constants_json(&out: ptr) -> i32
+@extern sa_std_http3_constants_json(&out: ptr) -> i32
+@extern sa_std_quic_buffer_data(h: u64) -> ptr
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_std_dtls_buffer_len(h: u64) -> u64
+@extern sa_std_dtls_buffer_free(h: u64) -> i32
+@extern sa_std_quic_endpoint_create(&out_handle: ptr) -> i32
+@extern sa_std_quic_endpoint_destroy(endpoint: u64) -> i32
+@extern sa_std_quic_client_connect(endpoint: u64, &host: ptr, host_len: u64, port: u32, &server_name: ptr, server_name_len: u64, &ca_file: ptr, ca_file_len: u64, &alpn: ptr, alpn_len: u64, &out_conn: ptr) -> i32
+@extern sa_std_quic_server_listen(endpoint: u64, port: u32, &cert_file: ptr, cert_file_len: u64, &key_file: ptr, key_file_len: u64) -> i32
+@extern sa_std_quic_server_poll(endpoint: u64, timeout_ms: u32) -> i32
+@extern sa_std_quic_server_accept(endpoint: u64, &out_conn: ptr) -> i32
+@extern sa_std_quic_conn_poll(conn: u64, timeout_ms: u32) -> i32
+@extern sa_std_quic_conn_handshake_completed(conn: u64, &out_done: ptr) -> i32
+@extern sa_std_quic_conn_close(conn: u64) -> i32
+@extern sa_std_quic_stream_open(conn: u64, &out_stream_id: ptr) -> i32
+@extern sa_std_quic_stream_write(conn: u64, stream_id: i64, &data: ptr, data_len: u64, fin: u32, &out_written: ptr) -> i32
+@extern sa_std_quic_stream_read(conn: u64, stream_id: i64, &out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32
+@extern sa_std_http3_session_create(&out_handle: ptr) -> i32
+@extern sa_std_http3_session_bind(session: u64, quic_conn: u64) -> i32
+@extern sa_std_http3_session_destroy(session: u64) -> i32
+@extern sa_std_http3_submit_request(session: u64, &method: ptr, method_len: u64, &authority: ptr, authority_len: u64, &path: ptr, path_len: u64, &body: ptr, body_len: u64, &out_stream_id: ptr) -> i32
+@extern sa_std_http3_server_next_request(session: u64, &out_stream_id: ptr) -> i32
+@extern sa_std_http3_request_field(session: u64, stream_id: i64, &name: ptr, name_len: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32
+@extern sa_std_http3_submit_response(session: u64, stream_id: i64, status: u32, &body: ptr, body_len: u64) -> i32
+@extern sa_std_http3_response_status(session: u64, stream_id: i64, &out_status: ptr) -> i32
+@extern sa_std_http3_stream_read(session: u64, stream_id: i64, &out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 64
+    np = 0 as ptr
+    neg = sub 0, 1
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_std_quic_supported(&np)
+    c1 = call @chk(v1, -22)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 77 as i64
+    v2 = call @sa_std_quic_supported(&slot)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as u32
+    c3 = call @chk(v3, 0)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_std_http3_supported(&np)
+    c4 = call @chk(v4, -22)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    store slot+0, 77 as i64
+    v5 = call @sa_std_http3_supported(&slot)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = load slot+0 as u32
+    c6 = call @chk(v6, 0)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = call @sa_std_quic_capabilities_json(&np)
+    c7 = call @chk(v7, -22)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    store slot+0, 77 as i64
+    v8 = call @sa_std_quic_capabilities_json(&slot)
+    c8 = call @chk(v8, 0)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    bh = load slot+0 as i64
+    c9 = call @chk(bh, 1000000)
+    cnt = add cnt, c9
+    !c9
+    v10 = call @sa_std_quic_buffer_len(bh)
+    c10 = call @chk(v10, 237)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    bp = call @sa_std_quic_buffer_data(bh)
+    v11 = call @memcmp(&bp, &CAP, 237)
+    c11 = call @chk(v11, 0)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    !bp
+    v12 = call @sa_std_dtls_buffer_len(bh)
+    c12 = call @chk(v12, 0)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_std_dtls_buffer_free(bh)
+    c13 = call @chk(v13, -22)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_std_quic_buffer_len(424242)
+    c14 = call @chk(v14, 0)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_std_quic_buffer_data(424242)
+    c15 = call @chk(v15, 0)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_std_quic_buffer_free(424242)
+    c16 = call @chk(v16, -22)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_std_quic_buffer_free(0)
+    c17 = call @chk(v17, 0)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_std_quic_buffer_len(neg)
+    c18 = call @chk(v18, 0)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_std_quic_buffer_free(neg)
+    c19 = call @chk(v19, -22)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_std_quic_buffer_free(bh)
+    c20 = call @chk(v20, 0)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = call @sa_std_quic_buffer_free(bh)
+    c21 = call @chk(v21, -22)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = call @sa_std_quic_buffer_len(bh)
+    c22 = call @chk(v22, 0)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = call @sa_std_quic_buffer_data(bh)
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    !bh
+    v24 = call @sa_std_quic_constants_json(&np)
+    c24 = call @chk(v24, -22)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    store slot+0, 77 as i64
+    v25 = call @sa_std_quic_constants_json(&slot)
+    c25 = call @chk(v25, 0)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    bh2 = load slot+0 as i64
+    c26 = call @chk(bh2, 1000001)
+    cnt = add cnt, c26
+    !c26
+    v27 = call @sa_std_quic_buffer_len(bh2)
+    c27 = call @chk(v27, 298)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    bp = call @sa_std_quic_buffer_data(bh2)
+    v28 = call @memcmp(&bp, &CONST, 298)
+    c28 = call @chk(v28, 0)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    !bp
+    v29 = call @sa_std_quic_buffer_free(bh2)
+    c29 = call @chk(v29, 0)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    !bh2
+    v30 = call @sa_std_http3_constants_json(&np)
+    c30 = call @chk(v30, -22)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    store slot+0, 77 as i64
+    v31 = call @sa_std_http3_constants_json(&slot)
+    c31 = call @chk(v31, 0)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    bh3 = load slot+0 as i64
+    c32 = call @chk(bh3, 1000002)
+    cnt = add cnt, c32
+    !c32
+    v33 = call @sa_std_quic_buffer_len(bh3)
+    c33 = call @chk(v33, 108)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    bp = call @sa_std_quic_buffer_data(bh3)
+    v34 = call @memcmp(&bp, &H3CONST, 108)
+    c34 = call @chk(v34, 0)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    !bp
+    v35 = call @sa_std_quic_buffer_free(bh3)
+    c35 = call @chk(v35, 0)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    !bh3
+    v36 = call @sa_std_quic_endpoint_create(&np)
+    c36 = call @chk(v36, -22)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    store slot+0, 77 as i64
+    v37 = call @sa_std_quic_endpoint_create(&slot)
+    c37 = call @chk(v37, -1)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    v38 = load slot+0 as i64
+    c38 = call @chk(v38, 0)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    v39 = call @sa_std_quic_endpoint_destroy(0)
+    c39 = call @chk(v39, 0)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = call @sa_std_quic_endpoint_destroy(5)
+    c40 = call @chk(v40, -22)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = call @sa_std_quic_endpoint_destroy(neg)
+    c41 = call @chk(v41, -22)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = call @sa_std_quic_client_connect(0, &HOST, 9, 443, &HOST, 0, &HOST, 0, &HOST, 0, &np)
+    c42 = call @chk(v42, -22)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    store slot+0, 77 as i64
+    v43 = call @sa_std_quic_client_connect(0, &HOST, 9, 443, &HOST, 0, &HOST, 0, &HOST, 0, &slot)
+    c43 = call @chk(v43, -1)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = load slot+0 as i64
+    c44 = call @chk(v44, 0)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    store slot+0, 77 as i64
+    v45 = call @sa_std_quic_client_connect(5, &HOST, 9, 443, &HOST, 0, &HOST, 0, &HOST, 0, &slot)
+    c45 = call @chk(v45, -1)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = load slot+0 as i64
+    c46 = call @chk(v46, 0)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    v47 = call @sa_std_quic_server_listen(0, 443, &CERT, 8, &CERT, 8)
+    c47 = call @chk(v47, -22)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = call @sa_std_quic_server_listen(5, 0, &CERT, 8, &CERT, 8)
+    c48 = call @chk(v48, -22)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = call @sa_std_quic_server_listen(5, 65536, &CERT, 8, &CERT, 8)
+    c49 = call @chk(v49, -22)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = call @sa_std_quic_server_listen(5, neg, &CERT, 8, &CERT, 8)
+    c50 = call @chk(v50, -22)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = call @sa_std_quic_server_listen(5, 443, &CERT, 8, &CERT, 8)
+    c51 = call @chk(v51, -1)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = call @sa_std_quic_server_listen(5, 65535, &CERT, 8, &CERT, 8)
+    c52 = call @chk(v52, -1)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = call @sa_std_quic_server_listen(5, 1, &CERT, 8, &CERT, 8)
+    c53 = call @chk(v53, -1)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_std_quic_server_poll(0, 0)
+    c54 = call @chk(v54, -22)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = call @sa_std_quic_server_poll(5, 0)
+    c55 = call @chk(v55, -22)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = call @sa_std_quic_server_accept(5, &np)
+    c56 = call @chk(v56, -22)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    store slot+0, 77 as i64
+    v57 = call @sa_std_quic_server_accept(0, &slot)
+    c57 = call @chk(v57, -22)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    v58 = load slot+0 as i64
+    c58 = call @chk(v58, 0)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    store slot+0, 77 as i64
+    v59 = call @sa_std_quic_server_accept(5, &slot)
+    c59 = call @chk(v59, -22)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = load slot+0 as i64
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    v61 = call @sa_std_quic_conn_poll(0, 0)
+    c61 = call @chk(v61, -22)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    v62 = call @sa_std_quic_conn_poll(5, 0)
+    c62 = call @chk(v62, -1)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = call @sa_std_quic_conn_poll(neg, 0)
+    c63 = call @chk(v63, -1)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    store slot+0, 77 as i64
+    v64 = call @sa_std_quic_conn_handshake_completed(5, &slot)
+    c64 = call @chk(v64, -22)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    v65 = load slot+0 as i64
+    c65 = call @chk(v65, 77)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = call @sa_std_quic_conn_handshake_completed(0, &np)
+    c66 = call @chk(v66, -22)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = call @sa_std_quic_conn_close(0)
+    c67 = call @chk(v67, 0)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    v68 = call @sa_std_quic_conn_close(5)
+    c68 = call @chk(v68, -22)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_std_quic_stream_open(5, &np)
+    c69 = call @chk(v69, -22)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    store slot+0, 77 as i64
+    v70 = call @sa_std_quic_stream_open(0, &slot)
+    c70 = call @chk(v70, -22)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = load slot+0 as i64
+    c71 = call @chk(v71, -1)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    store slot+0, 77 as i64
+    v72 = call @sa_std_quic_stream_open(5, &slot)
+    c72 = call @chk(v72, -1)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    v73 = load slot+0 as i64
+    c73 = call @chk(v73, -1)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    v74 = call @sa_std_quic_stream_write(5, 0, &buf, 1, 0, &np)
+    c74 = call @chk(v74, -22)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    store slot+0, 77 as i64
+    v75 = call @sa_std_quic_stream_write(5, 0, &buf, 1, 0, &slot)
+    c75 = call @chk(v75, -22)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    v76 = load slot+0 as i64
+    c76 = call @chk(v76, 0)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    store slot+0, 77 as i64
+    v77 = call @sa_std_quic_stream_write(0, 0, &buf, 1, 0, &slot)
+    c77 = call @chk(v77, -22)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    v78 = load slot+0 as i64
+    c78 = call @chk(v78, 0)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = call @sa_std_quic_stream_read(5, 0, &buf, 64, &np, &slot2)
+    c79 = call @chk(v79, -22)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    store slot+0, 77 as i64
+    store slot2+0, 9 as i64
+    v80 = call @sa_std_quic_stream_read(5, 0, &buf, 64, &slot, &slot2)
+    c80 = call @chk(v80, -11)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = load slot+0 as i64
+    c81 = call @chk(v81, 0)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    v82 = load slot2+0 as i64
+    c82 = call @chk(v82, 0)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    store slot+0, 77 as i64
+    store slot2+0, 9 as i64
+    v83 = call @sa_std_quic_stream_read(0, 0, &buf, 64, &slot, &slot2)
+    c83 = call @chk(v83, -22)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    v84 = load slot+0 as i64
+    c84 = call @chk(v84, 0)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    v85 = load slot2+0 as i64
+    c85 = call @chk(v85, 0)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    store slot+0, 77 as i64
+    v86 = call @sa_std_quic_stream_read(5, 0, &buf, 64, &slot, &np)
+    c86 = call @chk(v86, -11)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    v87 = load slot+0 as i64
+    c87 = call @chk(v87, 0)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = call @sa_std_http3_session_create(&np)
+    c88 = call @chk(v88, -22)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    store slot+0, 77 as i64
+    v89 = call @sa_std_http3_session_create(&slot)
+    c89 = call @chk(v89, -1)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    v90 = load slot+0 as i64
+    c90 = call @chk(v90, 0)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = call @sa_std_http3_session_bind(0, 5)
+    c91 = call @chk(v91, -22)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    v92 = call @sa_std_http3_session_bind(5, 0)
+    c92 = call @chk(v92, -22)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = call @sa_std_http3_session_bind(0, 0)
+    c93 = call @chk(v93, -22)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    v94 = call @sa_std_http3_session_bind(5, 6)
+    c94 = call @chk(v94, -1)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    v95 = call @sa_std_http3_session_destroy(0)
+    c95 = call @chk(v95, 0)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    v96 = call @sa_std_http3_session_destroy(5)
+    c96 = call @chk(v96, -22)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    v97 = call @sa_std_http3_submit_request(5, &CERT, 3, &HOST, 9, &CERT, 1, &buf, 0, &np)
+    c97 = call @chk(v97, -22)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    store slot+0, 77 as i64
+    v98 = call @sa_std_http3_submit_request(5, &CERT, 3, &HOST, 9, &CERT, 1, &buf, 0, &slot)
+    c98 = call @chk(v98, -22)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = load slot+0 as i64
+    c99 = call @chk(v99, -1)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    v100 = call @sa_std_http3_server_next_request(5, &np)
+    c100 = call @chk(v100, -22)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    store slot+0, 77 as i64
+    v101 = call @sa_std_http3_server_next_request(5, &slot)
+    c101 = call @chk(v101, -22)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    v102 = load slot+0 as i64
+    c102 = call @chk(v102, -1)
+    cnt = add cnt, c102
+    !c102
+    !v102
+    store slot+0, 77 as i64
+    v103 = call @sa_std_http3_server_next_request(0, &slot)
+    c103 = call @chk(v103, -22)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = load slot+0 as i64
+    c104 = call @chk(v104, -1)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    store slot+0, 77 as i64
+    v105 = call @sa_std_http3_request_field(5, 0, &CERT, 4, &buf, 64, &slot)
+    c105 = call @chk(v105, -22)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    v106 = load slot+0 as i64
+    c106 = call @chk(v106, 77)
+    cnt = add cnt, c106
+    !c106
+    !v106
+    v107 = call @sa_std_http3_submit_response(5, 0, 200, &buf, 0)
+    c107 = call @chk(v107, -22)
+    cnt = add cnt, c107
+    !c107
+    !v107
+    v108 = call @sa_std_http3_response_status(5, 0, &np)
+    c108 = call @chk(v108, -22)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    store slot+0, 77 as i64
+    v109 = call @sa_std_http3_response_status(5, 0, &slot)
+    c109 = call @chk(v109, -22)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    v110 = load slot+0 as i64
+    c110 = call @chk(v110, 0)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    v111 = call @sa_std_http3_stream_read(5, 0, &buf, 64, &np, &slot2)
+    c111 = call @chk(v111, -22)
+    cnt = add cnt, c111
+    !c111
+    !v111
+    store slot+0, 77 as i64
+    store slot2+0, 9 as i64
+    v112 = call @sa_std_http3_stream_read(5, 0, &buf, 64, &slot, &slot2)
+    c112 = call @chk(v112, -22)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    v113 = load slot+0 as i64
+    c113 = call @chk(v113, 0)
+    cnt = add cnt, c113
+    !c113
+    !v113
+    v114 = load slot2+0 as i64
+    c114 = call @chk(v114, 0)
+    cnt = add cnt, c114
+    !c114
+    !v114
+    store slot+0, 77 as i64
+    store slot2+0, 9 as i64
+    v115 = call @sa_std_http3_stream_read(0, 0, &buf, 64, &slot, &slot2)
+    c115 = call @chk(v115, -22)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    v116 = load slot+0 as i64
+    c116 = call @chk(v116, 0)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    v117 = load slot2+0 as i64
+    c117 = call @chk(v117, 0)
+    cnt = add cnt, c117
+    !c117
+    !v117
+    le1 = call @sa_std_last_error()
+    c118 = call @chk(le1, le0)
+    cnt = add cnt, c118
+    !c118
+    !le1
+    !le0
+    !neg
+    !slot
+    !slot2
+    !buf
+    done = eq cnt, 118
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let wsclient1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const SCRIPTB = utf8:"import socket,hashlib,base64\nsrv=socket.socket();srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\nsrv.bind(('127.0.0.1',18295));srv.listen(8)\ndef hs(c):\n    data=b''\n    while b'\\r\\n\\r\\n' not in data:\n        x=c.recv(8192)\n        if not x: raise EOFError\n        data+=x\n    head,rest=data.split(b'\\r\\n\\r\\n',1)\n    key=[l.split(b':',1)[1].strip() for l in head.split(b'\\r\\n') if l.lower().startswith(b'sec-websocket-key:')][0]\n    acc=base64.b64encode(hashlib.sha1(key+b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest())\n    c.sendall(b'HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: '+acc+b'\\r\\n\\r\\n')\n    return rest\nclass R:\n    def __init__(s,c,buf): s.c=c;s.buf=buf\n    def exact(s,n):\n        while len(s.buf)<n:\n            x=s.c.recv(65536)\n            if not x: raise EOFError\n            s.buf+=x\n        out,s.buf=s.buf[:n],s.buf[n:];return out\n    def frame(s):\n        h=s.exact(2);fin=h[0]>>7;op=h[0]&15;masked=h[1]>>7;ln=h[1]&127\n        if ln==126: ln=int.from_bytes(s.exact(2),'big')\n        elif ln==127: ln=int.from_bytes(s.exact(8),'big')\n        mask=s.exact(4) if masked else b'\\0\\0\\0\\0'\n        p=bytes(b^mask[i%4] for i,b in enumerate(s.exact(ln))) if ln else b''\n        return fin,op,masked,p\ndef send(c,op,p,fin=1,masked=0):\n    ln=len(p);b0=(fin<<7)|op\n    if ln<126: hdr=bytes([b0,(masked<<7)|ln])\n    elif ln<=65535: hdr=bytes([b0,(masked<<7)|126])+ln.to_bytes(2,'big')\n    else: hdr=bytes([b0,(masked<<7)|127])+ln.to_bytes(8,'big')\n    if masked:\n        m=b'\\x01\\x02\\x03\\x04';c.sendall(hdr+m+bytes(p[i]^m[i%4] for i in range(ln)))\n    else: c.sendall(hdr+p)\n# conn1\nc,_=srv.accept();c.settimeout(10);r=R(c,hs(c))\nassert r.frame()==(1,1,1,b'hi')\nsend(c,1,b'hello')\nassert r.frame()==(1,2,1,b'\\x00\\x01\\x02')\nsend(c,2,b'\\x07\\x08')\nassert r.frame()==(1,9,1,b'p')\nsend(c,10,b'p');send(c,1,b'after-ping')\nsend(c,1,b'fra',fin=0);send(c,0,b'g')\nsend(c,9,b'q')\nassert r.frame()==(1,10,1,b'q')\nsend(c,1,b'done')\nsend(c,8,b'\\x03\\xe8bye')\nassert r.frame()==(1,8,1,b'\\x03\\xe8bye')\nc.close()\n# conn2 masked server frame\nc,_=srv.accept();c.settimeout(10);r=R(c,hs(c))\nsend(c,1,b'bad',masked=1)\ntry:\n    while c.recv(4096): pass\nexcept OSError: pass\nc.close()\n# conn3 big echo, then EOF (oversized close reason sends nothing)\nc,_=srv.accept();c.settimeout(10);r=R(c,hs(c))\nfin,op,masked,p=r.frame();assert (fin,op,masked,len(p))==(1,1,1,200) and p==b'x'*200\nsend(c,1,b'y'*200)\nassert c.recv(4096)==b''\nc.close()\n# conn4 EOF (null reason close sends nothing)\nc,_=srv.accept();c.settimeout(10);r=R(c,hs(c))\nassert c.recv(4096)==b''\nc.close()"
+@const HOSTS = utf8:"/etc/hosts"
+@const MISSING = utf8:"/tmp/sa-js-wsclient-missing-ca.pem"
+@const URL = utf8:"ws://127.0.0.1:18295/chat?x=1"
+@const REFUSED = utf8:"ws://127.0.0.1:18296/"
+@const WSSREF = utf8:"wss://127.0.0.1:18296/"
+@const BADURL = utf8:"http://127.0.0.1:18295/"
+@const HI = utf8:"hi"
+@const HELLO = utf8:"hello"
+@const P1 = utf8:"p"
+@const AFTER = utf8:"after-ping"
+@const FRAG = utf8:"frag"
+@const DONE = utf8:"done"
+@const BYE = utf8:"bye"
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: i32, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_ws_client_buffer_data(h: u64) -> ptr
+@extern sa_std_ws_client_buffer_len(h: u64) -> u64
+@extern sa_std_ws_client_buffer_free(h: u64) -> i32
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 512
+    argv = alloc 48
+    np = 0 as ptr
+    neg = sub 0, 1
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_std_ws_client_supported(&np)
+    c1 = call @chk(v1, -22)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 77 as i64
+    v2 = call @sa_std_ws_client_supported(&slot)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as u32
+    c3 = call @chk(v3, 1)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_std_ws_client_add_ca_file(&np, 3)
+    c4 = call @chk(v4, -22)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    v5 = call @sa_std_ws_client_add_ca_file(&HOSTS, 0)
+    c5 = call @chk(v5, -22)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = call @sa_std_ws_client_add_ca_file(&HOSTS, neg)
+    c6 = call @chk(v6, -22)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = call @sa_std_ws_client_add_ca_file(&MISSING, 34)
+    c7 = call @chk(v7, -22)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    v8 = call @sa_std_ws_client_add_ca_file(&HOSTS, 10)
+    c8 = call @chk(v8, 0)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    v9 = call @sa_std_ws_client_connect(&URL, 29, &np)
+    c9 = call @chk(v9, -22)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    store slot+0, 77 as i64
+    v10 = call @sa_std_ws_client_connect(&np, 29, &slot)
+    c10 = call @chk(v10, -22)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = load slot+0 as i64
+    c11 = call @chk(v11, 0)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = call @sa_std_ws_client_connect(&URL, 0, &slot)
+    c12 = call @chk(v12, -22)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_std_ws_client_connect(&URL, neg, &slot)
+    c13 = call @chk(v13, -22)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_std_ws_client_connect(&BADURL, 23, &slot)
+    c14 = call @chk(v14, -22)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_std_ws_client_connect(&REFUSED, 21, &slot)
+    c15 = call @chk(v15, -5)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = load slot+0 as i64
+    c16 = call @chk(v16, 0)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_std_ws_client_connect(&WSSREF, 22, &slot)
+    c17 = call @chk(v17, -5)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_std_ws_client_send_text(424242, &HI, 2)
+    c18 = call @chk(v18, -22)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_std_ws_client_send_binary(424242, &HI, 2)
+    c19 = call @chk(v19, -22)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_std_ws_client_ping(424242, &HI, 2)
+    c20 = call @chk(v20, -22)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    store slot+0, 77 as i64
+    store slot2+0, 88 as i64
+    v21 = call @sa_std_ws_client_recv(424242, &slot, &slot2)
+    c21 = call @chk(v21, -22)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = load slot+0 as u32
+    c22 = call @chk(v22, 0)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = load slot2+0 as i64
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    store slot+0, 77 as i64
+    v24 = call @sa_std_ws_client_recv(424242, &np, &slot)
+    c24 = call @chk(v24, -22)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    v25 = load slot+0 as i64
+    c25 = call @chk(v25, 77)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = call @sa_std_ws_client_recv(424242, &slot, &np)
+    c26 = call @chk(v26, -22)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = load slot+0 as i64
+    c27 = call @chk(v27, 77)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_std_ws_client_close(424242, 1000, &BYE, 3)
+    c28 = call @chk(v28, -22)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPTB as ptr
+    store argv+40, 2619 as u64
+    v29 = call @sa_std_process_spawn(&argv, 3, &slot)
+    c29 = call @chk(v29, 0)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    ph = load slot+0 as i64
+    v30 = call @sa_time_sleep_ms(700)
+    c30 = call @chk(v30, 0)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = call @sa_std_ws_client_connect(&URL, 29, &slot)
+    c31 = call @chk(v31, 0)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    h = load slot+0 as i64
+    p32 = sgt h, 0
+    c32 = call @chk(p32, 1)
+    cnt = add cnt, c32
+    !c32
+    !p32
+    v33 = call @sa_std_ws_client_send_text(h, &HI, 2)
+    c33 = call @chk(v33, 0)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c34 = call @chk(v34, 0)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = load slot+0 as u32
+    c35 = call @chk(v35, 1)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    bh = load slot2+0 as i64
+    v36 = load slot2+0 as i64
+    c36 = call @chk(v36, 1000001)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = call @sa_std_ws_client_buffer_len(bh)
+    c37 = call @chk(v37, 5)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    bp = call @sa_std_ws_client_buffer_data(bh)
+    v38 = call @memcmp(&bp, &HELLO, 5)
+    c38 = call @chk(v38, 0)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    !bp
+    v39 = call @sa_std_ws_client_buffer_free(bh)
+    c39 = call @chk(v39, 0)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    !bh
+    store buf+0, 0 as u8
+    store buf+1, 1 as u8
+    store buf+2, 2 as u8
+    v40 = call @sa_std_ws_client_send_binary(h, &buf, 3)
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c41 = call @chk(v41, 0)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = load slot+0 as u32
+    c42 = call @chk(v42, 2)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    bh = load slot2+0 as i64
+    v43 = load slot2+0 as i64
+    c43 = call @chk(v43, 1000002)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = call @sa_std_ws_client_buffer_len(bh)
+    c44 = call @chk(v44, 2)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    bp = call @sa_std_ws_client_buffer_data(bh)
+    v45 = load bp+0 as u8
+    c45 = call @chk(v45, 7)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = load bp+1 as u8
+    c46 = call @chk(v46, 8)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    !bp
+    v47 = call @sa_std_ws_client_buffer_free(bh)
+    c47 = call @chk(v47, 0)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    !bh
+    v48 = call @sa_std_ws_client_ping(h, &P1, 1)
+    c48 = call @chk(v48, 0)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c49 = call @chk(v49, 0)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = load slot+0 as u32
+    c50 = call @chk(v50, 1)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    bh = load slot2+0 as i64
+    v51 = load slot2+0 as i64
+    c51 = call @chk(v51, 1000003)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = call @sa_std_ws_client_buffer_len(bh)
+    c52 = call @chk(v52, 10)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    bp = call @sa_std_ws_client_buffer_data(bh)
+    v53 = call @memcmp(&bp, &AFTER, 10)
+    c53 = call @chk(v53, 0)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    !bp
+    v54 = call @sa_std_ws_client_buffer_free(bh)
+    c54 = call @chk(v54, 0)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    !bh
+    v55 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c55 = call @chk(v55, 0)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = load slot+0 as u32
+    c56 = call @chk(v56, 1)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    bh = load slot2+0 as i64
+    v57 = load slot2+0 as i64
+    c57 = call @chk(v57, 1000004)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    bp = call @sa_std_ws_client_buffer_data(bh)
+    v58 = call @memcmp(&bp, &FRAG, 4)
+    c58 = call @chk(v58, 0)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    !bp
+    v59 = call @sa_std_ws_client_buffer_free(bh)
+    c59 = call @chk(v59, 0)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    !bh
+    v60 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    v61 = load slot+0 as u32
+    c61 = call @chk(v61, 1)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    bh = load slot2+0 as i64
+    v62 = load slot2+0 as i64
+    c62 = call @chk(v62, 1000005)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    bp = call @sa_std_ws_client_buffer_data(bh)
+    v63 = call @memcmp(&bp, &DONE, 4)
+    c63 = call @chk(v63, 0)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    !bp
+    v64 = call @sa_std_ws_client_buffer_free(bh)
+    c64 = call @chk(v64, 0)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    !bh
+    v65 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c65 = call @chk(v65, 0)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = load slot+0 as u32
+    c66 = call @chk(v66, 8)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    bh = load slot2+0 as i64
+    v67 = load slot2+0 as i64
+    c67 = call @chk(v67, 1000006)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    v68 = call @sa_std_ws_client_buffer_len(bh)
+    c68 = call @chk(v68, 0)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_std_ws_client_buffer_free(bh)
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    !bh
+    v70 = call @sa_std_ws_client_ping(h, &buf, 126)
+    c70 = call @chk(v70, -22)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = call @sa_std_ws_client_send_text(h, &HI, neg)
+    c71 = call @chk(v71, -22)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = call @sa_std_ws_client_send_text(h, &np, 1)
+    c72 = call @chk(v72, -22)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    v73 = call @sa_std_ws_client_close(h, 1000, &BYE, 3)
+    c73 = call @chk(v73, 0)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    v74 = call @sa_std_ws_client_close(h, 1000, &BYE, 3)
+    c74 = call @chk(v74, -22)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    v75 = call @sa_std_ws_client_send_text(h, &HI, 2)
+    c75 = call @chk(v75, -22)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    !h
+    v76 = call @sa_std_ws_client_connect(&URL, 29, &slot)
+    c76 = call @chk(v76, 0)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    h = load slot+0 as i64
+    store slot+0, 77 as i64
+    store slot2+0, 88 as i64
+    v77 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c77 = call @chk(v77, -5)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    v78 = load slot+0 as u32
+    c78 = call @chk(v78, 0)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = load slot2+0 as i64
+    c79 = call @chk(v79, 0)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    v80 = call @sa_std_ws_client_close(h, 1000, &BYE, 3)
+    c80 = call @chk(v80, 0)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    !h
+    i = 0
+L_FILL:
+    fill_done = eq i, 200
+    br fill_done -> L_FILLED, L_FILL1
+L_FILL1:
+    !fill_done
+    dp = ptr_add buf, i
+    store dp+0, 120 as u8
+    !dp
+    i = add i, 1
+    jmp L_FILL
+L_FILLED:
+    !fill_done
+    !i
+    v81 = call @sa_std_ws_client_connect(&URL, 29, &slot)
+    c81 = call @chk(v81, 0)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    h = load slot+0 as i64
+    v82 = call @sa_std_ws_client_send_text(h, &buf, 200)
+    c82 = call @chk(v82, 0)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    v83 = call @sa_std_ws_client_recv(h, &slot, &slot2)
+    c83 = call @chk(v83, 0)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    v84 = load slot+0 as u32
+    c84 = call @chk(v84, 1)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    bh = load slot2+0 as i64
+    v85 = load slot2+0 as i64
+    c85 = call @chk(v85, 1000007)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    v86 = call @sa_std_ws_client_buffer_len(bh)
+    c86 = call @chk(v86, 200)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    bp = call @sa_std_ws_client_buffer_data(bh)
+    v87 = load bp+0 as u8
+    c87 = call @chk(v87, 121)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = load bp+199 as u8
+    c88 = call @chk(v88, 121)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    !bp
+    v89 = call @sa_std_ws_client_buffer_free(bh)
+    c89 = call @chk(v89, 0)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    !bh
+    v90 = call @sa_std_ws_client_close(h, 3000, &buf, 124)
+    c90 = call @chk(v90, 0)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    !h
+    v91 = call @sa_std_ws_client_connect(&URL, 29, &slot)
+    c91 = call @chk(v91, 0)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    h = load slot+0 as i64
+    v92 = call @sa_std_ws_client_close(h, 1001, &np, 5)
+    c92 = call @chk(v92, 0)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    !h
+    v93 = call @sa_std_process_wait(ph, &slot)
+    c93 = call @chk(v93, 0)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    v94 = load slot+0 as i64
+    c94 = call @chk(v94, 0)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    !ph
+    v95 = call @sa_std_last_error()
+    d95 = sub v95, le0
+    c95 = call @chk(d95, 0)
+    !d95
+    cnt = add cnt, c95
+    !c95
+    !v95
+    !le0
+    !neg
+    !np
+    !argv
+    !buf
+    !slot2
+    !slot
+    done = eq cnt, 95
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let mysql1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const SCRIPTB = utf8:"import socket,hashlib\nsrv=socket.socket();srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\nsrv.bind(('127.0.0.1',18301));srv.listen(8)\nSALT=b'12345678abcdefgh1234'\nSALT2=b'ABCDEFGHabcdefgh1234'\nCAPS=0x1|0x4|0x8|0x200|0x2000|0x8000|0x80000\nclass C:\n    def __init__(s,c): s.c=c;s.buf=b'';s.seq=0\n    def exact(s,n):\n        while len(s.buf)<n:\n            x=s.c.recv(65536)\n            if not x: raise EOFError\n            s.buf+=x\n        o,s.buf=s.buf[:n],s.buf[n:];return o\n    def read(s):\n        h=s.exact(4);ln=int.from_bytes(h[:3],'little')\n        assert h[3]==s.seq,(h,s.seq)\n        s.seq=(s.seq+1)&255\n        return s.exact(ln)\n    def send(s,p):\n        s.c.sendall(len(p).to_bytes(3,'little')+bytes([s.seq])+p)\n        s.seq=(s.seq+1)&255\n    def cmd(s):\n        s.seq=0;return s.read()\n    def eof(s):\n        assert s.c.recv(4096)==b''\ndef hs(c,plugin=b'mysql_native_password'):\n    p=b'\\x0a8.0.36-test\\0'+(4242).to_bytes(4,'little')+SALT[:8]+b'\\0'+(CAPS&0xffff).to_bytes(2,'little')+bytes([45])+b'\\x02\\x00'+((CAPS>>16)&0xffff).to_bytes(2,'little')+bytes([21])+b'\\0'*10+SALT[8:20]+b'\\0'+plugin+b'\\0'\n    c.send(p)\ndef token(plugin,pw,salt):\n    if not pw: return b''\n    if plugin==b'mysql_native_password':\n        s1=hashlib.sha1(pw).digest();s2=hashlib.sha1(s1).digest();m=hashlib.sha1(salt+s2).digest()\n    else:\n        s1=hashlib.sha256(pw).digest();s2=hashlib.sha256(s1).digest();m=hashlib.sha256(s2+salt).digest()\n    return bytes(a^b for a,b in zip(s1,m))\ndef auth(c,plugin=b'mysql_native_password',pw=b'secret',db=b'appdb'):\n    p=c.read()\n    caps=int.from_bytes(p[:4],'little')\n    base=(0x1|0x4|0x200|0x2000|0x8000|0x80000)&CAPS\n    want=base|0x200|0x8000|0x80000|(8 if db else 0)\n    assert caps==want,(hex(caps),hex(want))\n    assert int.from_bytes(p[4:8],'little')==0\n    assert p[8]==45 and p[9:32]==b'\\0'*23\n    rest=p[32:]\n    u,rest=rest.split(b'\\0',1);assert u==b'root',u\n    tl=rest[0];tok=rest[1:1+tl];rest=rest[1+tl:]\n    assert tok==token(plugin,pw,SALT),tok.hex()\n    if db:\n        d,rest=rest.split(b'\\0',1);assert d==db\n    assert rest==plugin+b'\\0',rest\ndef le(n):\n    if n<251: return bytes([n])\n    if n<65536: return b'\\xfc'+n.to_bytes(2,'little')\n    return b'\\xfd'+n.to_bytes(3,'little')\ndef ok(aff=0,ins=0,status=2,warn=0):\n    return b'\\0'+le(aff)+le(ins)+status.to_bytes(2,'little')+warn.to_bytes(2,'little')\ndef err(code,state,msg):\n    return b'\\xff'+code.to_bytes(2,'little')+b'#'+state+msg\ndef eofp(warn=0,status=2):\n    return b'\\xfe'+warn.to_bytes(2,'little')+status.to_bytes(2,'little')\ndef ls(b): return b'\\xfb' if b is None else bytes([len(b)])+b\ndef col(name,typ,flags=0):\n    return ls(b'def')+ls(b'')+ls(b't')+ls(b't')+ls(name)+ls(name)+b'\\x0c'+(45).to_bytes(2,'little')+(1024).to_bytes(4,'little')+bytes([typ])+flags.to_bytes(2,'little')+b'\\0\\0\\0'\ndef accept():\n    c,_=srv.accept();c.settimeout(10);return C(c)\n# A bad plugin\nc=accept();hs(c,b'sha256_password');c.eof();c.c.close()\n# B handshake ERR\nc=accept();c.send(err(1045,b'28000',b'Access denied for user'));c.eof();c.c.close()\n# G garbage handshake\nc=accept();c.send(b'\\x0a8.0\\0short');c.eof();c.c.close()\n# C main\nc=accept();hs(c);auth(c);c.send(ok())\nassert c.cmd()==b'\\x0e';c.send(ok())\nassert c.cmd()==b'\\x03SELECT id, name, note FROM t'\nc.send(b'\\x03');c.send(col(b'id',3,0x23));c.send(col(b'name',253));c.send(col(b'note',253));c.send(eofp())\nc.send(ls(b'1')+ls(b'hello')+ls(None))\nc.send(ls(b'2')+ls('wörld'.encode())+ls(b''))\nc.send(eofp(warn=1))\nassert c.cmd()==b'\\x03UPDATE t SET x=1'\nc.send(ok(aff=3,ins=42,warn=2))\nassert c.cmd()==b'\\x03DELETE FROM nope'\nc.send(err(1064,b'42000',b'You have an error in your SQL syntax'))\nassert c.cmd()==b'\\x0e';c.send(ok())\nassert c.cmd()==b'\\x16SELECT ? + ?'\nc.send(b'\\0'+(7).to_bytes(4,'little')+(1).to_bytes(2,'little')+(2).to_bytes(2,'little')+b'\\0\\0\\0')\nc.send(col(b'?',253));c.send(col(b'?',253));c.send(eofp())\nc.send(col(b'sum',8));c.send(eofp())\np=c.cmd()\nwant=b'\\x17'+(7).to_bytes(4,'little')+b'\\0\\x01\\0\\0\\0'+b'\\0'+b'\\x01'+bytes([8,0,253,0])+(-5).to_bytes(8,'little',signed=True)+b'\\x02xy'\nassert p==want,p.hex()\nc.send(b'\\x01');c.send(col(b'sum',8));c.send(eofp())\nc.send(b'\\0\\0'+(-5).to_bytes(8,'little',signed=True))\nc.send(b'\\0\\x04');c.send(eofp())\np=c.cmd()\nimport struct\nwant=b'\\x17'+(7).to_bytes(4,'little')+b'\\0\\x01\\0\\0\\0'+b'\\x01'+b'\\x01'+bytes([6,0,5,0])+struct.pack('<d',1.5)\nassert p==want,p.hex()\nc.send(ok(aff=1))\nassert c.cmd()==b'\\x19'+(7).to_bytes(4,'little')\nassert c.cmd()==b'\\x03SELECT multi'\nc.send(b'\\x01');c.send(col(b'x',3));c.send(eofp())\nc.send(ls(b'9'));c.send(eofp(status=0x000a));c.send(ok(aff=9))\nassert c.cmd()==b'\\x03LOAD DATA LOCAL INFILE'\nc.send(b'\\xfb/etc/passwd');c.eof();c.c.close()\n# D caching_sha2 fast auth, empty db\nc=accept();hs(c,b'caching_sha2_password');auth(c,b'caching_sha2_password',db=b'')\nc.send(b'\\x01\\x03');c.send(ok())\nassert c.cmd()==b'\\x0e';c.send(ok())\nassert c.cmd()==b'\\x01';c.c.close()\n# E auth switch native -> caching\nc=accept();hs(c);auth(c)\nc.send(b'\\xfe'+b'caching_sha2_password\\0'+SALT2+b'\\0')\nassert c.read()==token(b'caching_sha2_password',b'secret',SALT2)\nc.send(ok())\nassert c.cmd()==b'\\x01';c.c.close()\n# F caching full auth\nc=accept();hs(c,b'caching_sha2_password');auth(c,b'caching_sha2_password',db=b'')\nc.send(b'\\x01\\x04');c.eof();c.c.close()\n# H auth ERR, conn not dead\nc=accept();hs(c);auth(c)\nc.send(err(1045,b'28000',b'Access denied for user'))\nassert c.cmd()==b'\\x0e';c.send(ok())\nassert c.cmd()==b'\\x01';c.c.close()"
+@const HOST = utf8:"127.0.0.1"
+@const USER = utf8:"root"
+@const PASS = utf8:"secret"
+@const DB = utf8:"appdb"
+@const SQL_SEL = utf8:"SELECT id, name, note FROM t"
+@const SQL_UPD = utf8:"UPDATE t SET x=1"
+@const SQL_BAD = utf8:"DELETE FROM nope"
+@const SQL_PREP = utf8:"SELECT ? + ?"
+@const SQL_MULTI = utf8:"SELECT multi"
+@const SQL_INFILE = utf8:"LOAD DATA LOCAL INFILE"
+@const SQL_NUL = utf8:"SELECT\01"
+@const VER = utf8:"8.0.36-test"
+@const STATE0 = utf8:"00000"
+@const STATE28 = utf8:"28000"
+@const STATE42 = utf8:"42000"
+@const ERRACC = utf8:"Access denied for user"
+@const ERRSYN = utf8:"You have an error in your SQL syntax"
+@const CID = utf8:"id"
+@const CNAME = utf8:"name"
+@const CNOTE = utf8:"note"
+@const CSUM = utf8:"sum"
+@const HELLO = utf8:"hello"
+@const ONE = utf8:"1"
+@const NINE = utf8:"9"
+@const NEG5 = utf8:"-5"
+@const WORL = utf8:"wörld"
+@const XY = utf8:"xy"
+@const HOSTNUL = utf8:"127.0.0.1\0x"
+@extern sa_mysql_supported(&out: ptr) -> i32
+@extern sa_mysql_connect(&host: ptr, host_len: u64, port: u32, &user: ptr, user_len: u64, &pass: ptr, pass_len: u64, &db: ptr, db_len: u64, &out_conn: ptr) -> i32
+@extern sa_mysql_close(conn: u64) -> i32
+@extern sa_mysql_ping(conn: u64) -> i32
+@extern sa_mysql_query(conn: u64, &sql: ptr, sql_len: u64, &out_result: ptr) -> i32
+@extern sa_mysql_prepare(conn: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_mysql_stmt_bind_null(stmt: u64, idx: u64) -> i32
+@extern sa_mysql_stmt_bind_i64(stmt: u64, idx: u64, value: i64) -> i32
+@extern sa_mysql_stmt_bind_u64(stmt: u64, idx: u64, value: u64) -> i32
+@extern sa_mysql_stmt_bind_f64(stmt: u64, idx: u64, value: f64) -> i32
+@extern sa_mysql_stmt_bind_bytes(stmt: u64, idx: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_mysql_stmt_param_count(stmt: u64) -> u64
+@extern sa_mysql_stmt_execute(stmt: u64, &out_result: ptr) -> i32
+@extern sa_mysql_stmt_close(stmt: u64) -> i32
+@extern sa_mysql_errno(conn: u64) -> u32
+@extern sa_mysql_sqlstate(conn: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_mysql_error_message(conn: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_mysql_server_version(conn: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_mysql_connection_id(conn: u64) -> u32
+@extern sa_mysql_result_free(result: u64) -> i32
+@extern sa_mysql_result_has_result_set(result: u64) -> u32
+@extern sa_mysql_result_column_count(result: u64) -> u64
+@extern sa_mysql_result_column_name(result: u64, idx: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_mysql_result_column_type(result: u64, idx: u64) -> u32
+@extern sa_mysql_result_row_count(result: u64) -> u64
+@extern sa_mysql_result_next(result: u64, &out_row: ptr) -> i32
+@extern sa_mysql_result_value(result: u64, row_idx: u64, col_idx: u64, &out_ptr: ptr, &out_len: ptr, &out_is_null: ptr) -> i32
+@extern sa_mysql_affected_rows(result: u64) -> u64
+@extern sa_mysql_last_insert_id(result: u64) -> u64
+@extern sa_mysql_result_warnings(result: u64) -> u64
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    argv = alloc 48
+    np = 0 as ptr
+    neg = sub 0, 1
+    neg5 = sub 0, 5
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_mysql_supported(&np)
+    c1 = call @chk(v1, -22)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 77 as i64
+    v2 = call @sa_mysql_supported(&slot)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as u32
+    c3 = call @chk(v3, 1)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_mysql_ping(999)
+    c4 = call @chk(v4, -22)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    v5 = call @sa_mysql_close(999)
+    c5 = call @chk(v5, -22)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = call @sa_mysql_errno(999)
+    c6 = call @chk(v6, 0)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = call @sa_mysql_connection_id(999)
+    c7 = call @chk(v7, 0)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    v8 = call @sa_mysql_sqlstate(999, &slot, &slot2)
+    c8 = call @chk(v8, -22)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    v9 = call @sa_mysql_error_message(999, &slot, &slot2)
+    c9 = call @chk(v9, -22)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = call @sa_mysql_server_version(999, &slot, &slot2)
+    c10 = call @chk(v10, -22)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    store slot+0, 77 as i64
+    v11 = call @sa_mysql_query(999, &SQL_SEL, 28, &slot)
+    c11 = call @chk(v11, -22)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = load slot+0 as i64
+    c12 = call @chk(v12, 0)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_mysql_query(999, &SQL_SEL, 28, &np)
+    c13 = call @chk(v13, -22)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    store slot+0, 77 as i64
+    v14 = call @sa_mysql_prepare(999, &SQL_PREP, 12, &slot)
+    c14 = call @chk(v14, -22)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = load slot+0 as i64
+    c15 = call @chk(v15, 0)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_mysql_stmt_bind_null(999, 0)
+    c16 = call @chk(v16, -22)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_mysql_stmt_bind_i64(999, 0, 5)
+    c17 = call @chk(v17, -22)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_mysql_stmt_bind_u64(999, 0, 5)
+    c18 = call @chk(v18, -22)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_mysql_stmt_bind_f64(999, 0, 1.5)
+    c19 = call @chk(v19, -22)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_mysql_stmt_bind_bytes(999, 0, &XY, 2)
+    c20 = call @chk(v20, -22)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = call @sa_mysql_stmt_param_count(999)
+    c21 = call @chk(v21, 0)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    store slot+0, 77 as i64
+    v22 = call @sa_mysql_stmt_execute(999, &slot)
+    c22 = call @chk(v22, -22)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = load slot+0 as i64
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = call @sa_mysql_stmt_close(999)
+    c24 = call @chk(v24, -22)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    v25 = call @sa_mysql_result_free(999)
+    c25 = call @chk(v25, -22)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = call @sa_mysql_result_has_result_set(999)
+    c26 = call @chk(v26, 0)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = call @sa_mysql_result_column_count(999)
+    c27 = call @chk(v27, 0)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_mysql_result_column_name(999, 0, &slot, &slot2)
+    c28 = call @chk(v28, -22)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    v29 = call @sa_mysql_result_column_type(999, 0)
+    c29 = call @chk(v29, 4294967295)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    v30 = call @sa_mysql_result_row_count(999)
+    c30 = call @chk(v30, 0)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    store slot+0, 77 as i64
+    v31 = call @sa_mysql_result_next(999, &slot)
+    c31 = call @chk(v31, -22)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = load slot+0 as i64
+    c32 = call @chk(v32, 77)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    v33 = call @sa_mysql_result_value(999, 0, 0, &slot, &slot2, &slot3)
+    c33 = call @chk(v33, -22)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = call @sa_mysql_affected_rows(999)
+    c34 = call @chk(v34, 0)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = call @sa_mysql_last_insert_id(999)
+    c35 = call @chk(v35, 0)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    v36 = call @sa_mysql_result_warnings(999)
+    c36 = call @chk(v36, 0)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = call @sa_mysql_connect(&HOST, 9, 18301, &USER, 4, &PASS, 6, &DB, 5, &np)
+    c37 = call @chk(v37, -22)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    store slot+0, 77 as i64
+    v38 = call @sa_mysql_connect(&HOST, 0, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c38 = call @chk(v38, -22)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    v39 = load slot+0 as i64
+    c39 = call @chk(v39, 0)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = call @sa_mysql_connect(&HOST, 9, 18301, &USER, 0, &PASS, 6, &DB, 5, &slot)
+    c40 = call @chk(v40, -22)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = call @sa_mysql_connect(&HOST, 9, 0, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c41 = call @chk(v41, -22)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = call @sa_mysql_connect(&HOST, 9, 65536, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c42 = call @chk(v42, -22)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    v43 = call @sa_mysql_connect(&np, 9, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c43 = call @chk(v43, -22)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = call @sa_mysql_connect(&HOST, neg, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c44 = call @chk(v44, -22)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    v45 = call @sa_mysql_connect(&HOSTNUL, 11, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c45 = call @chk(v45, -22)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPTB as ptr
+    store argv+40, 5484 as u64
+    v46 = call @sa_std_process_spawn(&argv, 3, &slot)
+    c46 = call @chk(v46, 0)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    ph = load slot+0 as i64
+    v47 = call @sa_time_sleep_ms(700)
+    c47 = call @chk(v47, 0)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = call @sa_mysql_connect(&HOST, 9, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c48 = call @chk(v48, -104)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = load slot+0 as i64
+    c49 = call @chk(v49, 100000)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    h = load slot+0 as i64
+    v50 = call @sa_mysql_server_version(h, &slot, &slot2)
+    c50 = call @chk(v50, 0)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = load slot2+0 as u64
+    c51 = call @chk(v51, 11)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    p52 = load slot+0 as ptr
+    v52 = call @memcmp(&p52, &VER, 11)
+    c52 = call @chk(v52, 0)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    !p52
+    v53 = call @sa_mysql_connection_id(h)
+    c53 = call @chk(v53, 4242)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_mysql_errno(h)
+    c54 = call @chk(v54, 0)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = call @sa_mysql_sqlstate(h, &slot, &slot2)
+    c55 = call @chk(v55, 0)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = load slot2+0 as u64
+    c56 = call @chk(v56, 5)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    p57 = load slot+0 as ptr
+    v57 = call @memcmp(&p57, &STATE0, 5)
+    c57 = call @chk(v57, 0)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    !p57
+    v58 = call @sa_mysql_ping(h)
+    c58 = call @chk(v58, -102)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    v59 = call @sa_mysql_query(h, &SQL_SEL, 28, &slot)
+    c59 = call @chk(v59, -102)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = call @sa_mysql_close(h)
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    v61 = call @sa_mysql_close(h)
+    c61 = call @chk(v61, -22)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    v62 = call @sa_mysql_errno(h)
+    c62 = call @chk(v62, 0)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    !h
+    v63 = call @sa_mysql_connect(&HOST, 9, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c63 = call @chk(v63, -101)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    v64 = load slot+0 as i64
+    c64 = call @chk(v64, 100001)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    h = load slot+0 as i64
+    v65 = call @sa_mysql_errno(h)
+    c65 = call @chk(v65, 1045)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = call @sa_mysql_sqlstate(h, &slot, &slot2)
+    c66 = call @chk(v66, 0)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = load slot2+0 as u64
+    c67 = call @chk(v67, 5)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    p68 = load slot+0 as ptr
+    v68 = call @memcmp(&p68, &STATE28, 5)
+    c68 = call @chk(v68, 0)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    !p68
+    v69 = call @sa_mysql_error_message(h, &slot, &slot2)
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    v70 = load slot2+0 as u64
+    c70 = call @chk(v70, 22)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    p71 = load slot+0 as ptr
+    v71 = call @memcmp(&p71, &ERRACC, 22)
+    c71 = call @chk(v71, 0)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    !p71
+    v72 = call @sa_mysql_server_version(h, &slot, &slot2)
+    c72 = call @chk(v72, 0)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    v73 = load slot2+0 as u64
+    c73 = call @chk(v73, 0)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    v74 = call @sa_mysql_connection_id(h)
+    c74 = call @chk(v74, 0)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    v75 = call @sa_mysql_ping(h)
+    c75 = call @chk(v75, -102)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    v76 = call @sa_mysql_close(h)
+    c76 = call @chk(v76, 0)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    !h
+    v77 = call @sa_mysql_connect(&HOST, 9, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c77 = call @chk(v77, -102)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    v78 = load slot+0 as i64
+    c78 = call @chk(v78, 100002)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    h = load slot+0 as i64
+    v79 = call @sa_mysql_close(h)
+    c79 = call @chk(v79, 0)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    !h
+    v80 = call @sa_mysql_connect(&HOST, 9, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c80 = call @chk(v80, 0)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = load slot+0 as i64
+    c81 = call @chk(v81, 100003)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    h = load slot+0 as i64
+    v82 = call @sa_mysql_server_version(h, &slot, &slot2)
+    c82 = call @chk(v82, 0)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    v83 = load slot2+0 as u64
+    c83 = call @chk(v83, 11)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    p84 = load slot+0 as ptr
+    v84 = call @memcmp(&p84, &VER, 11)
+    c84 = call @chk(v84, 0)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    !p84
+    v85 = call @sa_mysql_connection_id(h)
+    c85 = call @chk(v85, 4242)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    v86 = call @sa_mysql_ping(h)
+    c86 = call @chk(v86, 0)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    v87 = call @sa_mysql_query(h, &SQL_SEL, 28, &np)
+    c87 = call @chk(v87, -22)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = call @sa_mysql_query(h, &SQL_SEL, 0, &slot)
+    c88 = call @chk(v88, -22)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    v89 = call @sa_mysql_query(h, &SQL_NUL, 8, &slot)
+    c89 = call @chk(v89, -22)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    v90 = call @sa_mysql_query(h, &SQL_SEL, 28, &slot)
+    c90 = call @chk(v90, 0)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = load slot+0 as i64
+    c91 = call @chk(v91, 100004)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    res = load slot+0 as i64
+    v92 = call @sa_mysql_result_has_result_set(res)
+    c92 = call @chk(v92, 1)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = call @sa_mysql_result_column_count(res)
+    c93 = call @chk(v93, 3)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    v94 = call @sa_mysql_result_row_count(res)
+    c94 = call @chk(v94, 2)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    v95 = call @sa_mysql_affected_rows(res)
+    c95 = call @chk(v95, 0)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    v96 = call @sa_mysql_result_warnings(res)
+    c96 = call @chk(v96, 1)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    v97 = call @sa_mysql_result_column_name(res, 0, &slot, &slot2)
+    c97 = call @chk(v97, 0)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    v98 = load slot2+0 as u64
+    c98 = call @chk(v98, 2)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    p99 = load slot+0 as ptr
+    v99 = call @memcmp(&p99, &CID, 2)
+    c99 = call @chk(v99, 0)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    !p99
+    v100 = call @sa_mysql_result_column_name(res, 1, &slot, &slot2)
+    c100 = call @chk(v100, 0)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    v101 = load slot2+0 as u64
+    c101 = call @chk(v101, 4)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    p102 = load slot+0 as ptr
+    v102 = call @memcmp(&p102, &CNAME, 4)
+    c102 = call @chk(v102, 0)
+    cnt = add cnt, c102
+    !c102
+    !v102
+    !p102
+    v103 = call @sa_mysql_result_column_name(res, 2, &slot, &slot2)
+    c103 = call @chk(v103, 0)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = load slot2+0 as u64
+    c104 = call @chk(v104, 4)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    p105 = load slot+0 as ptr
+    v105 = call @memcmp(&p105, &CNOTE, 4)
+    c105 = call @chk(v105, 0)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    !p105
+    v106 = call @sa_mysql_result_column_name(res, 3, &slot, &slot2)
+    c106 = call @chk(v106, -22)
+    cnt = add cnt, c106
+    !c106
+    !v106
+    v108 = call @sa_mysql_result_column_name(res, 0, &np, &slot2)
+    c108 = call @chk(v108, -22)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    v109 = call @sa_mysql_result_column_type(res, 0)
+    c109 = call @chk(v109, 3)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    v110 = call @sa_mysql_result_column_type(res, 1)
+    c110 = call @chk(v110, 253)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    v111 = call @sa_mysql_result_column_type(res, 3)
+    c111 = call @chk(v111, 4294967295)
+    cnt = add cnt, c111
+    !c111
+    !v111
+    v112 = call @sa_mysql_result_next(res, &slot)
+    c112 = call @chk(v112, 1)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    v113 = load slot+0 as i64
+    c113 = call @chk(v113, 0)
+    cnt = add cnt, c113
+    !c113
+    !v113
+    v114 = call @sa_mysql_result_next(res, &slot)
+    c114 = call @chk(v114, 1)
+    cnt = add cnt, c114
+    !c114
+    !v114
+    v115 = load slot+0 as i64
+    c115 = call @chk(v115, 1)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    store slot+0, 77 as i64
+    v116 = call @sa_mysql_result_next(res, &slot)
+    c116 = call @chk(v116, 0)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    v117 = load slot+0 as i64
+    c117 = call @chk(v117, 77)
+    cnt = add cnt, c117
+    !c117
+    !v117
+    v118 = call @sa_mysql_result_next(res, &np)
+    c118 = call @chk(v118, -22)
+    cnt = add cnt, c118
+    !c118
+    !v118
+    v119 = call @sa_mysql_result_value(res, 0, 0, &slot, &slot2, &slot3)
+    c119 = call @chk(v119, 0)
+    cnt = add cnt, c119
+    !c119
+    !v119
+    v120 = load slot3+0 as u32
+    c120 = call @chk(v120, 0)
+    cnt = add cnt, c120
+    !c120
+    !v120
+    v121 = load slot2+0 as u64
+    c121 = call @chk(v121, 1)
+    cnt = add cnt, c121
+    !c121
+    !v121
+    p122 = load slot+0 as ptr
+    v122 = call @memcmp(&p122, &ONE, 1)
+    c122 = call @chk(v122, 0)
+    cnt = add cnt, c122
+    !c122
+    !v122
+    !p122
+    v123 = call @sa_mysql_result_value(res, 0, 1, &slot, &slot2, &slot3)
+    c123 = call @chk(v123, 0)
+    cnt = add cnt, c123
+    !c123
+    !v123
+    v124 = load slot3+0 as u32
+    c124 = call @chk(v124, 0)
+    cnt = add cnt, c124
+    !c124
+    !v124
+    v125 = load slot2+0 as u64
+    c125 = call @chk(v125, 5)
+    cnt = add cnt, c125
+    !c125
+    !v125
+    p126 = load slot+0 as ptr
+    v126 = call @memcmp(&p126, &HELLO, 5)
+    c126 = call @chk(v126, 0)
+    cnt = add cnt, c126
+    !c126
+    !v126
+    !p126
+    v127 = call @sa_mysql_result_value(res, 0, 2, &slot, &slot2, &slot3)
+    c127 = call @chk(v127, 0)
+    cnt = add cnt, c127
+    !c127
+    !v127
+    v128 = load slot3+0 as u32
+    c128 = call @chk(v128, 1)
+    cnt = add cnt, c128
+    !c128
+    !v128
+    v129 = load slot2+0 as u64
+    c129 = call @chk(v129, 0)
+    cnt = add cnt, c129
+    !c129
+    !v129
+    v130 = call @sa_mysql_result_value(res, 1, 1, &slot, &slot2, &slot3)
+    c130 = call @chk(v130, 0)
+    cnt = add cnt, c130
+    !c130
+    !v130
+    v131 = load slot3+0 as u32
+    c131 = call @chk(v131, 0)
+    cnt = add cnt, c131
+    !c131
+    !v131
+    v132 = load slot2+0 as u64
+    c132 = call @chk(v132, 6)
+    cnt = add cnt, c132
+    !c132
+    !v132
+    p133 = load slot+0 as ptr
+    v133 = call @memcmp(&p133, &WORL, 6)
+    c133 = call @chk(v133, 0)
+    cnt = add cnt, c133
+    !c133
+    !v133
+    !p133
+    v134 = call @sa_mysql_result_value(res, 1, 2, &slot, &slot2, &slot3)
+    c134 = call @chk(v134, 0)
+    cnt = add cnt, c134
+    !c134
+    !v134
+    v135 = load slot3+0 as u32
+    c135 = call @chk(v135, 0)
+    cnt = add cnt, c135
+    !c135
+    !v135
+    v136 = load slot2+0 as u64
+    c136 = call @chk(v136, 0)
+    cnt = add cnt, c136
+    !c136
+    !v136
+    v137 = call @sa_mysql_result_value(res, 2, 0, &slot, &slot2, &slot3)
+    c137 = call @chk(v137, -22)
+    cnt = add cnt, c137
+    !c137
+    !v137
+    v138 = call @sa_mysql_result_value(res, 0, 3, &slot, &slot2, &slot3)
+    c138 = call @chk(v138, -22)
+    cnt = add cnt, c138
+    !c138
+    !v138
+    v140 = call @sa_mysql_result_value(res, 0, 0, &np, &slot2, &slot3)
+    c140 = call @chk(v140, -22)
+    cnt = add cnt, c140
+    !c140
+    !v140
+    v141 = call @sa_mysql_query(h, &SQL_UPD, 16, &slot)
+    c141 = call @chk(v141, 0)
+    cnt = add cnt, c141
+    !c141
+    !v141
+    v142 = load slot+0 as i64
+    c142 = call @chk(v142, 100005)
+    cnt = add cnt, c142
+    !c142
+    !v142
+    res2 = load slot+0 as i64
+    v143 = call @sa_mysql_result_has_result_set(res2)
+    c143 = call @chk(v143, 0)
+    cnt = add cnt, c143
+    !c143
+    !v143
+    v144 = call @sa_mysql_result_column_count(res2)
+    c144 = call @chk(v144, 0)
+    cnt = add cnt, c144
+    !c144
+    !v144
+    v145 = call @sa_mysql_result_row_count(res2)
+    c145 = call @chk(v145, 0)
+    cnt = add cnt, c145
+    !c145
+    !v145
+    v146 = call @sa_mysql_affected_rows(res2)
+    c146 = call @chk(v146, 3)
+    cnt = add cnt, c146
+    !c146
+    !v146
+    v147 = call @sa_mysql_last_insert_id(res2)
+    c147 = call @chk(v147, 42)
+    cnt = add cnt, c147
+    !c147
+    !v147
+    v148 = call @sa_mysql_result_warnings(res2)
+    c148 = call @chk(v148, 2)
+    cnt = add cnt, c148
+    !c148
+    !v148
+    v149 = call @sa_mysql_result_next(res2, &slot)
+    c149 = call @chk(v149, 0)
+    cnt = add cnt, c149
+    !c149
+    !v149
+    v150 = call @sa_mysql_result_free(res2)
+    c150 = call @chk(v150, 0)
+    cnt = add cnt, c150
+    !c150
+    !v150
+    v151 = call @sa_mysql_result_free(res2)
+    c151 = call @chk(v151, -22)
+    cnt = add cnt, c151
+    !c151
+    !v151
+    !res2
+    store slot+0, 77 as i64
+    v152 = call @sa_mysql_query(h, &SQL_BAD, 16, &slot)
+    c152 = call @chk(v152, -101)
+    cnt = add cnt, c152
+    !c152
+    !v152
+    v153 = load slot+0 as i64
+    c153 = call @chk(v153, 0)
+    cnt = add cnt, c153
+    !c153
+    !v153
+    v154 = call @sa_mysql_errno(h)
+    c154 = call @chk(v154, 1064)
+    cnt = add cnt, c154
+    !c154
+    !v154
+    v155 = call @sa_mysql_sqlstate(h, &slot, &slot2)
+    c155 = call @chk(v155, 0)
+    cnt = add cnt, c155
+    !c155
+    !v155
+    v156 = load slot2+0 as u64
+    c156 = call @chk(v156, 5)
+    cnt = add cnt, c156
+    !c156
+    !v156
+    p157 = load slot+0 as ptr
+    v157 = call @memcmp(&p157, &STATE42, 5)
+    c157 = call @chk(v157, 0)
+    cnt = add cnt, c157
+    !c157
+    !v157
+    !p157
+    v158 = call @sa_mysql_error_message(h, &slot, &slot2)
+    c158 = call @chk(v158, 0)
+    cnt = add cnt, c158
+    !c158
+    !v158
+    v159 = load slot2+0 as u64
+    c159 = call @chk(v159, 36)
+    cnt = add cnt, c159
+    !c159
+    !v159
+    p160 = load slot+0 as ptr
+    v160 = call @memcmp(&p160, &ERRSYN, 36)
+    c160 = call @chk(v160, 0)
+    cnt = add cnt, c160
+    !c160
+    !v160
+    !p160
+    v161 = call @sa_mysql_ping(h)
+    c161 = call @chk(v161, 0)
+    cnt = add cnt, c161
+    !c161
+    !v161
+    v162 = call @sa_mysql_errno(h)
+    c162 = call @chk(v162, 0)
+    cnt = add cnt, c162
+    !c162
+    !v162
+    v163 = call @sa_mysql_sqlstate(h, &slot, &slot2)
+    c163 = call @chk(v163, 0)
+    cnt = add cnt, c163
+    !c163
+    !v163
+    v164 = load slot2+0 as u64
+    c164 = call @chk(v164, 5)
+    cnt = add cnt, c164
+    !c164
+    !v164
+    p165 = load slot+0 as ptr
+    v165 = call @memcmp(&p165, &STATE0, 5)
+    c165 = call @chk(v165, 0)
+    cnt = add cnt, c165
+    !c165
+    !v165
+    !p165
+    v166 = call @sa_mysql_error_message(h, &slot, &slot2)
+    c166 = call @chk(v166, 0)
+    cnt = add cnt, c166
+    !c166
+    !v166
+    v167 = load slot2+0 as u64
+    c167 = call @chk(v167, 0)
+    cnt = add cnt, c167
+    !c167
+    !v167
+    v168 = call @sa_mysql_prepare(h, &SQL_PREP, 0, &slot)
+    c168 = call @chk(v168, -22)
+    cnt = add cnt, c168
+    !c168
+    !v168
+    v169 = call @sa_mysql_prepare(h, &SQL_PREP, 12, &slot)
+    c169 = call @chk(v169, 0)
+    cnt = add cnt, c169
+    !c169
+    !v169
+    v170 = load slot+0 as i64
+    c170 = call @chk(v170, 100006)
+    cnt = add cnt, c170
+    !c170
+    !v170
+    stmt = load slot+0 as i64
+    v171 = call @sa_mysql_stmt_param_count(stmt)
+    c171 = call @chk(v171, 2)
+    cnt = add cnt, c171
+    !c171
+    !v171
+    v172 = call @sa_mysql_stmt_bind_i64(stmt, 2, 5)
+    c172 = call @chk(v172, -22)
+    cnt = add cnt, c172
+    !c172
+    !v172
+    v173 = call @sa_mysql_stmt_bind_i64(stmt, neg, 5)
+    c173 = call @chk(v173, -22)
+    cnt = add cnt, c173
+    !c173
+    !v173
+    v174 = call @sa_mysql_stmt_bind_bytes(stmt, 1, &np, 2)
+    c174 = call @chk(v174, -22)
+    cnt = add cnt, c174
+    !c174
+    !v174
+    v175 = call @sa_mysql_stmt_bind_i64(stmt, 0, neg5)
+    c175 = call @chk(v175, 0)
+    cnt = add cnt, c175
+    !c175
+    !v175
+    v176 = call @sa_mysql_stmt_bind_bytes(stmt, 1, &XY, 2)
+    c176 = call @chk(v176, 0)
+    cnt = add cnt, c176
+    !c176
+    !v176
+    v177 = call @sa_mysql_stmt_execute(stmt, &np)
+    c177 = call @chk(v177, -22)
+    cnt = add cnt, c177
+    !c177
+    !v177
+    v178 = call @sa_mysql_stmt_execute(stmt, &slot)
+    c178 = call @chk(v178, 0)
+    cnt = add cnt, c178
+    !c178
+    !v178
+    v179 = load slot+0 as i64
+    c179 = call @chk(v179, 100007)
+    cnt = add cnt, c179
+    !c179
+    !v179
+    res2 = load slot+0 as i64
+    v180 = call @sa_mysql_result_has_result_set(res2)
+    c180 = call @chk(v180, 1)
+    cnt = add cnt, c180
+    !c180
+    !v180
+    v181 = call @sa_mysql_result_column_count(res2)
+    c181 = call @chk(v181, 1)
+    cnt = add cnt, c181
+    !c181
+    !v181
+    v182 = call @sa_mysql_result_row_count(res2)
+    c182 = call @chk(v182, 2)
+    cnt = add cnt, c182
+    !c182
+    !v182
+    v183 = call @sa_mysql_result_column_name(res2, 0, &slot, &slot2)
+    c183 = call @chk(v183, 0)
+    cnt = add cnt, c183
+    !c183
+    !v183
+    v184 = load slot2+0 as u64
+    c184 = call @chk(v184, 3)
+    cnt = add cnt, c184
+    !c184
+    !v184
+    p185 = load slot+0 as ptr
+    v185 = call @memcmp(&p185, &CSUM, 3)
+    c185 = call @chk(v185, 0)
+    cnt = add cnt, c185
+    !c185
+    !v185
+    !p185
+    v186 = call @sa_mysql_result_column_type(res2, 0)
+    c186 = call @chk(v186, 8)
+    cnt = add cnt, c186
+    !c186
+    !v186
+    res3 = res
+    res = res2
+    v187 = call @sa_mysql_result_value(res, 0, 0, &slot, &slot2, &slot3)
+    c187 = call @chk(v187, 0)
+    cnt = add cnt, c187
+    !c187
+    !v187
+    v188 = load slot3+0 as u32
+    c188 = call @chk(v188, 0)
+    cnt = add cnt, c188
+    !c188
+    !v188
+    v189 = load slot2+0 as u64
+    c189 = call @chk(v189, 2)
+    cnt = add cnt, c189
+    !c189
+    !v189
+    p190 = load slot+0 as ptr
+    v190 = call @memcmp(&p190, &NEG5, 2)
+    c190 = call @chk(v190, 0)
+    cnt = add cnt, c190
+    !c190
+    !v190
+    !p190
+    v191 = call @sa_mysql_result_value(res, 1, 0, &slot, &slot2, &slot3)
+    c191 = call @chk(v191, 0)
+    cnt = add cnt, c191
+    !c191
+    !v191
+    v192 = load slot3+0 as u32
+    c192 = call @chk(v192, 1)
+    cnt = add cnt, c192
+    !c192
+    !v192
+    v193 = load slot2+0 as u64
+    c193 = call @chk(v193, 0)
+    cnt = add cnt, c193
+    !c193
+    !v193
+    res = res3
+    !res3
+    v194 = call @sa_mysql_stmt_bind_u64(stmt, 0, 7)
+    c194 = call @chk(v194, 0)
+    cnt = add cnt, c194
+    !c194
+    !v194
+    v195 = call @sa_mysql_stmt_bind_null(stmt, 0)
+    c195 = call @chk(v195, 0)
+    cnt = add cnt, c195
+    !c195
+    !v195
+    v196 = call @sa_mysql_stmt_bind_f64(stmt, 1, 1.5)
+    c196 = call @chk(v196, 0)
+    cnt = add cnt, c196
+    !c196
+    !v196
+    v197 = call @sa_mysql_stmt_execute(stmt, &slot)
+    c197 = call @chk(v197, 0)
+    cnt = add cnt, c197
+    !c197
+    !v197
+    v198 = load slot+0 as i64
+    c198 = call @chk(v198, 100008)
+    cnt = add cnt, c198
+    !c198
+    !v198
+    res2 = load slot+0 as i64
+    v199 = call @sa_mysql_result_has_result_set(res2)
+    c199 = call @chk(v199, 0)
+    cnt = add cnt, c199
+    !c199
+    !v199
+    v200 = call @sa_mysql_affected_rows(res2)
+    c200 = call @chk(v200, 1)
+    cnt = add cnt, c200
+    !c200
+    !v200
+    v201 = call @sa_mysql_stmt_close(stmt)
+    c201 = call @chk(v201, 0)
+    cnt = add cnt, c201
+    !c201
+    !v201
+    v202 = call @sa_mysql_stmt_close(stmt)
+    c202 = call @chk(v202, -22)
+    cnt = add cnt, c202
+    !c202
+    !v202
+    v203 = call @sa_mysql_stmt_param_count(stmt)
+    c203 = call @chk(v203, 0)
+    cnt = add cnt, c203
+    !c203
+    !v203
+    v204 = call @sa_mysql_stmt_execute(stmt, &slot)
+    c204 = call @chk(v204, -22)
+    cnt = add cnt, c204
+    !c204
+    !v204
+    !stmt
+    !res2
+    v205 = call @sa_mysql_query(h, &SQL_MULTI, 12, &slot)
+    c205 = call @chk(v205, 0)
+    cnt = add cnt, c205
+    !c205
+    !v205
+    v206 = load slot+0 as i64
+    c206 = call @chk(v206, 100009)
+    cnt = add cnt, c206
+    !c206
+    !v206
+    res2 = load slot+0 as i64
+    v207 = call @sa_mysql_result_has_result_set(res2)
+    c207 = call @chk(v207, 1)
+    cnt = add cnt, c207
+    !c207
+    !v207
+    v208 = call @sa_mysql_result_row_count(res2)
+    c208 = call @chk(v208, 1)
+    cnt = add cnt, c208
+    !c208
+    !v208
+    res3 = res
+    res = res2
+    v209 = call @sa_mysql_result_value(res, 0, 0, &slot, &slot2, &slot3)
+    c209 = call @chk(v209, 0)
+    cnt = add cnt, c209
+    !c209
+    !v209
+    v210 = load slot3+0 as u32
+    c210 = call @chk(v210, 0)
+    cnt = add cnt, c210
+    !c210
+    !v210
+    v211 = load slot2+0 as u64
+    c211 = call @chk(v211, 1)
+    cnt = add cnt, c211
+    !c211
+    !v211
+    p212 = load slot+0 as ptr
+    v212 = call @memcmp(&p212, &NINE, 1)
+    c212 = call @chk(v212, 0)
+    cnt = add cnt, c212
+    !c212
+    !v212
+    !p212
+    res = res3
+    !res3
+    !res2
+    store slot+0, 77 as i64
+    v213 = call @sa_mysql_query(h, &SQL_INFILE, 22, &slot)
+    c213 = call @chk(v213, -1)
+    cnt = add cnt, c213
+    !c213
+    !v213
+    v214 = load slot+0 as i64
+    c214 = call @chk(v214, 0)
+    cnt = add cnt, c214
+    !c214
+    !v214
+    v215 = call @sa_mysql_ping(h)
+    c215 = call @chk(v215, -102)
+    cnt = add cnt, c215
+    !c215
+    !v215
+    v216 = call @sa_mysql_close(h)
+    c216 = call @chk(v216, 0)
+    cnt = add cnt, c216
+    !c216
+    !v216
+    v217 = call @sa_mysql_result_next(res, &slot)
+    c217 = call @chk(v217, -22)
+    cnt = add cnt, c217
+    !c217
+    !v217
+    v218 = call @sa_mysql_errno(h)
+    c218 = call @chk(v218, 0)
+    cnt = add cnt, c218
+    !c218
+    !v218
+    !res
+    !h
+    v219 = call @sa_mysql_connect(&HOST, 9, 18301, &USER, 4, &PASS, 6, &DB, 0, &slot)
+    c219 = call @chk(v219, 0)
+    cnt = add cnt, c219
+    !c219
+    !v219
+    v220 = load slot+0 as i64
+    c220 = call @chk(v220, 100010)
+    cnt = add cnt, c220
+    !c220
+    !v220
+    h = load slot+0 as i64
+    v221 = call @sa_mysql_ping(h)
+    c221 = call @chk(v221, 0)
+    cnt = add cnt, c221
+    !c221
+    !v221
+    v222 = call @sa_mysql_close(h)
+    c222 = call @chk(v222, 0)
+    cnt = add cnt, c222
+    !c222
+    !v222
+    !h
+    v223 = call @sa_mysql_connect(&HOST, 9, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c223 = call @chk(v223, 0)
+    cnt = add cnt, c223
+    !c223
+    !v223
+    v224 = load slot+0 as i64
+    c224 = call @chk(v224, 100011)
+    cnt = add cnt, c224
+    !c224
+    !v224
+    h = load slot+0 as i64
+    v225 = call @sa_mysql_close(h)
+    c225 = call @chk(v225, 0)
+    cnt = add cnt, c225
+    !c225
+    !v225
+    !h
+    v226 = call @sa_mysql_connect(&HOST, 9, 18301, &USER, 4, &PASS, 6, &DB, 0, &slot)
+    c226 = call @chk(v226, -103)
+    cnt = add cnt, c226
+    !c226
+    !v226
+    v227 = load slot+0 as i64
+    c227 = call @chk(v227, 100012)
+    cnt = add cnt, c227
+    !c227
+    !v227
+    h = load slot+0 as i64
+    v228 = call @sa_mysql_ping(h)
+    c228 = call @chk(v228, -102)
+    cnt = add cnt, c228
+    !c228
+    !v228
+    v229 = call @sa_mysql_close(h)
+    c229 = call @chk(v229, 0)
+    cnt = add cnt, c229
+    !c229
+    !v229
+    !h
+    v230 = call @sa_mysql_connect(&HOST, 9, 18301, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c230 = call @chk(v230, -101)
+    cnt = add cnt, c230
+    !c230
+    !v230
+    v231 = load slot+0 as i64
+    c231 = call @chk(v231, 100013)
+    cnt = add cnt, c231
+    !c231
+    !v231
+    h = load slot+0 as i64
+    v232 = call @sa_mysql_errno(h)
+    c232 = call @chk(v232, 1045)
+    cnt = add cnt, c232
+    !c232
+    !v232
+    v233 = call @sa_mysql_ping(h)
+    c233 = call @chk(v233, 0)
+    cnt = add cnt, c233
+    !c233
+    !v233
+    v234 = call @sa_mysql_errno(h)
+    c234 = call @chk(v234, 0)
+    cnt = add cnt, c234
+    !c234
+    !v234
+    v235 = call @sa_mysql_close(h)
+    c235 = call @chk(v235, 0)
+    cnt = add cnt, c235
+    !c235
+    !v235
+    !h
+    v236 = call @sa_mysql_connect(&HOST, 9, 18302, &USER, 4, &PASS, 6, &DB, 5, &slot)
+    c236 = call @chk(v236, -5)
+    cnt = add cnt, c236
+    !c236
+    !v236
+    v237 = load slot+0 as i64
+    c237 = call @chk(v237, 100014)
+    cnt = add cnt, c237
+    !c237
+    !v237
+    h = load slot+0 as i64
+    v238 = call @sa_mysql_ping(h)
+    c238 = call @chk(v238, -102)
+    cnt = add cnt, c238
+    !c238
+    !v238
+    v239 = call @sa_mysql_close(h)
+    c239 = call @chk(v239, 0)
+    cnt = add cnt, c239
+    !c239
+    !v239
+    !h
+    v240 = call @sa_std_last_error()
+    c240 = eq v240, le0
+    cnt = add cnt, c240
+    !c240
+    !v240
+    v241 = call @sa_std_process_wait(ph, &slot)
+    c241 = call @chk(v241, 0)
+    cnt = add cnt, c241
+    !c241
+    !v241
+    v242 = load slot+0 as i64
+    c242 = call @chk(v242, 0)
+    cnt = add cnt, c242
+    !c242
+    !v242
+    !ph
+    okc = eq cnt, 240
+    br okc -> L_OK, L_ERR
+L_OK:
+    !okc
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !okc
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let pg1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const SCRIPTB = utf8:"import socket,hashlib,hmac,base64\nsrv=socket.socket();srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\nsrv.bind(('127.0.0.1',18311));srv.listen(8)\nclass C:\n    def __init__(s,c): s.c=c;s.buf=b''\n    def exact(s,n):\n        while len(s.buf)<n:\n            x=s.c.recv(65536)\n            if not x: raise EOFError\n            s.buf+=x\n        o,s.buf=s.buf[:n],s.buf[n:];return o\n    def msg(s):\n        h=s.exact(5);ln=int.from_bytes(h[1:],'big')\n        return h[:1],s.exact(ln-4)\n    def send(s,k,body=b''):\n        s.c.sendall(k+(len(body)+4).to_bytes(4,'big')+body)\n    def startup(s):\n        ln=int.from_bytes(s.exact(4),'big')\n        body=s.exact(ln-4)\n        assert int.from_bytes(body[:4],'big')==196608\n        kv=body[4:].split(b'\\0')\n        assert kv==[b'user',b'bear',b'database',b'appdb',b'client_encoding',b'UTF8',b'application_name',b'sa_std_pg',b'',b''],kv\n    def eof(s):\n        assert s.c.recv(4096)==b''\ndef accept():\n    c,_=srv.accept();c.settimeout(10);return C(c)\ndef err(c,code,msg,det=None):\n    body=b'SERROR\\0VERROR\\0C'+code+b'\\0M'+msg+b'\\0'\n    if det: body+=b'D'+det+b'\\0'\n    c.send(b'E',body+b'\\0')\ndef ready(c,ver=b'16.2-test'):\n    c.send(b'S',b'server_version\\0'+ver+b'\\0')\n    c.send(b'K',(1234).to_bytes(4,'big')+(5678).to_bytes(4,'big'))\n    c.send(b'Z',b'I')\ndef clear_auth(c,pw=b'secret'):\n    c.startup();c.send(b'R',(3).to_bytes(4,'big'))\n    k,body=c.msg();assert k==b'p' and body==pw+b'\\0',(k,body)\n    c.send(b'R',(0).to_bytes(4,'big'));ready(c)\ndef field(name,oid):\n    return name+b'\\0'+(0).to_bytes(4,'big')+(0).to_bytes(2,'big')+oid.to_bytes(4,'big')+( -1).to_bytes(2,'big',signed=True)+(-1).to_bytes(4,'big',signed=True)+(0).to_bytes(2,'big')\ndef rowdesc(c,cols):\n    c.send(b'T',len(cols).to_bytes(2,'big')+b''.join(field(n,o) for n,o in cols))\ndef datarow(c,vals):\n    body=len(vals).to_bytes(2,'big')\n    for v in vals:\n        body+=(-1).to_bytes(4,'big',signed=True) if v is None else len(v).to_bytes(4,'big')+v\n    c.send(b'D',body)\ndef expect_q(c,sql):\n    k,body=c.msg();assert k==b'Q' and body==sql+b'\\0',(k,body)\n# A main cleartext\nc=accept();clear_auth(c)\nexpect_q(c,b'select id, name, flag, score from t')\nrowdesc(c,[(b'id',23),(b'name',25),(b'flag',16),(b'score',701)])\ndatarow(c,[b'42',b'hello',b't',b'1.5'])\ndatarow(c,[b'-7','wörld'.encode(),b'f',None])\nc.send(b'C',b'SELECT 2\\0');c.send(b'Z',b'T')\nexpect_q(c,b'insert into t values (1)')\nc.send(b'C',b'INSERT 0 3\\0');c.send(b'Z',b'I')\nexpect_q(c,b';')\nc.send(b'I');c.send(b'Z',b'I')\nexpect_q(c,b'bad syntax')\nerr(c,b'42601',b'syntax error at or near \"bad\"',b'position 1')\nc.send(b'Z',b'E')\nexpect_q(c,b'select vals')\nrowdesc(c,[(b'v',25)])\nfor v in [b' 0x1F ',b'1_000',b'2.5e2',b'Infinity',b'true',b'99999999999999999999',b'abc']:\n    datarow(c,[v])\nc.send(b'C',b'SELECT 7\\0');c.send(b'Z',b'I')\nexpect_q(c,b'select 1; select 2')\nrowdesc(c,[(b'a',23)]);datarow(c,[b'1']);c.send(b'C',b'SELECT 1\\0')\nc.send(b'N',b'SNOTICE\\0Mhi\\0\\0')\nc.send(b'S',b'server_version\\0'+b'16.3-test\\0')\nrowdesc(c,[(b'b',23)]);datarow(c,[b'2']);datarow(c,[b'3'])\nc.send(b'C',b'SELECT 2\\0');c.send(b'Z',b'I')\nexpect_q(c,b'weird')\nc.send(b'C',b'5\\0');c.send(b'Z',b'I')\n# prepare 1\nk,body=c.msg();assert k==b'P' and body==b'sa_pg_1\\0select $1, $2, $3, $4, $5\\0\\0\\0',body\nk,body=c.msg();assert k==b'D' and body==b'Ssa_pg_1\\0'\nk,body=c.msg();assert k==b'S' and body==b''\nc.send(b'1');c.send(b't',(5).to_bytes(2,'big')+(25).to_bytes(4,'big')*5)\nrowdesc(c,[(b'v',25)]);c.send(b'Z',b'I')\n# B md5 while A open\nb=accept();b.startup()\nb.send(b'R',(5).to_bytes(4,'big')+b'salt')\nk,body=b.msg()\ninner=hashlib.md5(b'secretbear').hexdigest()\nwant=b'md5'+hashlib.md5(inner.encode()+b'salt').hexdigest().encode()+b'\\0'\nassert k==b'p' and body==want,(k,body)\nb.send(b'R',(0).to_bytes(4,'big'));ready(b,b'15.0-md5')\nk,body=b.msg();assert k==b'X';b.eof();b.c.close()\n# execute stmt1 on A\nk,body=c.msg()\nwant=b'\\0sa_pg_1\\0'+(0).to_bytes(2,'big')+(5).to_bytes(2,'big')\nfor v in [b'hello',b'-99',b'1.5',b't',None]:\n    want+=(-1).to_bytes(4,'big',signed=True) if v is None else len(v).to_bytes(4,'big')+v\nwant+=(0).to_bytes(2,'big')\nassert k==b'B' and body==want,(k,body.hex(),want.hex())\nk,body=c.msg();assert k==b'D' and body==b'P\\0'\nk,body=c.msg();assert k==b'E' and body==b'\\0'+(0).to_bytes(4,'big')\nk,body=c.msg();assert k==b'S'\nc.send(b'2');rowdesc(c,[(b'v',25)])\nfor v in [b'hello',b'-99',b'1.5',b't',None]:\n    datarow(c,[v])\nc.send(b'C',b'SELECT 5\\0');c.send(b'Z',b'I')\n# prepare bad\nk,body=c.msg();assert k==b'P' and body.startswith(b'sa_pg_2\\0bad prep\\0'),body\nk,body=c.msg();assert k==b'D'\nk,body=c.msg();assert k==b'S'\nerr(c,b'42601',b'prepare syntax error')\nc.send(b'Z',b'I')\n# prepare 3 then close cascade\nk,body=c.msg();assert k==b'P' and body.startswith(b'sa_pg_3\\0select $1\\0'),body\nk,body=c.msg();assert k==b'D'\nk,body=c.msg();assert k==b'S'\nc.send(b'1');c.send(b't',(1).to_bytes(2,'big')+(25).to_bytes(4,'big'))\nc.send(b'n');c.send(b'Z',b'I')\n# stmt_free poisons conn (drain rejects CloseComplete)\nk,body=c.msg();assert k==b'C' and body==b'Ssa_pg_1\\0'\nk,body=c.msg();assert k==b'S'\nc.send(b'3');c.send(b'Z',b'I')\nc.eof();c.c.close()\n# C scram\nc=accept();c.startup()\nc.send(b'R',(10).to_bytes(4,'big')+b'SCRAM-SHA-256\\0\\0')\nk,body=c.msg();assert k==b'p'\nmech,rest=body.split(b'\\0',1)\nln=int.from_bytes(rest[:4],'big');first=rest[4:]\nassert mech==b'SCRAM-SHA-256' and ln==len(first)\nassert first.startswith(b'n,,n=bear,r='),first\ncnonce=first[12:].decode()\nsalt=bytes(range(16));saltb64=base64.b64encode(salt).decode()\nsnonce=cnonce+'ServerNonceXYZ'\nsfirst='r=%s,s=%s,i=4096'%(snonce,saltb64)\nc.send(b'R',(11).to_bytes(4,'big')+sfirst.encode())\nk,body=c.msg();assert k==b'p'\nbare='n=bear,r='+cnonce\nwithout='c=biws,r='+snonce\nauthmsg=bare+','+sfirst+','+without\nsalted=hashlib.pbkdf2_hmac('sha256',b'secret',salt,4096)\nckey=hmac.new(salted,b'Client Key',hashlib.sha256).digest()\nskey=hashlib.sha256(ckey).digest()\ncsig=hmac.new(skey,authmsg.encode(),hashlib.sha256).digest()\nproof=bytes(a^b for a,b in zip(ckey,csig))\nwant=(without+',p='+base64.b64encode(proof).decode()).encode()\nassert body==want,(body,want)\nsrvkey=hmac.new(salted,b'Server Key',hashlib.sha256).digest()\nssig=hmac.new(srvkey,authmsg.encode(),hashlib.sha256).digest()\nc.send(b'R',(12).to_bytes(4,'big')+b'v='+base64.b64encode(ssig))\nc.send(b'R',(0).to_bytes(4,'big'));ready(c,b'16.2-scram')\nk,body=c.msg();assert k==b'X';c.eof();c.c.close()\n# D scram not offered\nc=accept();c.startup()\nc.send(b'R',(10).to_bytes(4,'big')+b'SCRAM-SHA-256-PLUS\\0\\0')\nc.eof();c.c.close()\n# E auth error\nc=accept();c.startup();c.send(b'R',(3).to_bytes(4,'big'))\nk,body=c.msg();assert k==b'p'\nerr(c,b'28P01',b'password authentication failed')\nc.eof();c.c.close()\n# F unsupported auth\nc=accept();c.startup();c.send(b'R',(7).to_bytes(4,'big'))\nc.eof();c.c.close()\n# G garbage auth kind\nc=accept();c.startup();c.send(b'Q',b'select 1\\0')\nc.eof();c.c.close()\n# H tail error\nc=accept();c.startup();c.send(b'R',(3).to_bytes(4,'big'))\nk,body=c.msg();assert k==b'p'\nc.send(b'R',(0).to_bytes(4,'big'))\nerr(c,b'3D000',b'database \"appdb\" does not exist')\nc.eof();c.c.close()\n# I exec proto death\nc=accept();clear_auth(c)\nexpect_q(c,b'select boom')\nc.send(b'Q',b'nope\\0')\nc.eof();c.c.close()\n# J exec io death: close without X expected (dead)\nc=accept();clear_auth(c)\nexpect_q(c,b'select drop')\nc.c.close()"
+@const HOST = utf8:"127.0.0.1"
+@const USER = utf8:"bear"
+@const PASS = utf8:"secret"
+@const DB = utf8:"appdb"
+@const HOSTNUL = utf8:"127.0.0.1\0x"
+@const USERNUL = utf8:"be\0ar"
+@const PASSNUL = utf8:"sec\0ret"
+@const DBNUL = utf8:"app\0db"
+@const SQL_SEL = utf8:"select id, name, flag, score from t"
+@const SQL_INS = utf8:"insert into t values (1)"
+@const SQL_SEMI = utf8:";"
+@const SQL_BAD = utf8:"bad syntax"
+@const SQL_VALS = utf8:"select vals"
+@const SQL_MULTI = utf8:"select 1; select 2"
+@const SQL_WEIRD = utf8:"weird"
+@const SQL_PREP = utf8:"select $1, $2, $3, $4, $5"
+@const SQL_BADPREP = utf8:"bad prep"
+@const SQL_PREP1 = utf8:"select $1"
+@const SQL_BOOM = utf8:"select boom"
+@const SQL_DROP = utf8:"select drop"
+@const SQL_NUL = utf8:"select\01"
+@const TXT = utf8:"hello"
+@const VER = utf8:"16.2-test"
+@const VER3 = utf8:"16.3-test"
+@const VERMD5 = utf8:"15.0-md5"
+@const VERSCRAM = utf8:"16.2-scram"
+@const STATE42 = utf8:"42601"
+@const ERRSYN = utf8:"syntax error at or near "bad""
+@const ERRDET = utf8:"position 1"
+@const CID = utf8:"id"
+@const CNAME = utf8:"name"
+@const HELLO = utf8:"hello"
+@const WORL = utf8:"wörld"
+@extern sa_pg_connect(&host: ptr, host_len: u64, port: u32, &user: ptr, user_len: u64, &password: ptr, password_len: u64, &database: ptr, database_len: u64, timeout_ms: u32, ssl_mode: u32, &out_handle: ptr) -> i32
+@extern sa_pg_close(handle: u64) -> i32
+@extern sa_pg_server_version(handle: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_pg_txn_status(handle: u64, &out_status: ptr) -> i32
+@extern sa_pg_last_sqlstate(handle: u64, &out: ptr) -> i32
+@extern sa_pg_last_error(handle: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_pg_last_error_detail(handle: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_pg_exec(handle: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_pg_prepare(handle: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_pg_stmt_param_count(stmt: u64, &out_count: ptr) -> i32
+@extern sa_pg_stmt_free(stmt: u64) -> i32
+@extern sa_pg_bind_null(stmt: u64, index: u32) -> i32
+@extern sa_pg_bind_text(stmt: u64, index: u32, &value: ptr, value_len: u64) -> i32
+@extern sa_pg_bind_i64(stmt: u64, index: u32, value: i64) -> i32
+@extern sa_pg_bind_f64(stmt: u64, index: u32, value: f64) -> i32
+@extern sa_pg_bind_bool(stmt: u64, index: u32, value: u32) -> i32
+@extern sa_pg_execute(handle: u64, stmt: u64) -> i32
+@extern sa_pg_result_rows(handle: u64, &out_rows: ptr) -> i32
+@extern sa_pg_result_cols(handle: u64, &out_cols: ptr) -> i32
+@extern sa_pg_col_name(handle: u64, col: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_pg_col_type_oid(handle: u64, col: u64, &out_oid: ptr) -> i32
+@extern sa_pg_cell_is_null(handle: u64, row: u64, col: u64, &out_is_null: ptr) -> i32
+@extern sa_pg_cell_len(handle: u64, row: u64, col: u64, &out_len: ptr) -> i32
+@extern sa_pg_cell_copy(handle: u64, row: u64, col: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_pg_cell_i64(handle: u64, row: u64, col: u64, &out_value: ptr) -> i32
+@extern sa_pg_cell_f64(handle: u64, row: u64, col: u64, &out_value: ptr) -> i32
+@extern sa_pg_cell_bool(handle: u64, row: u64, col: u64, &out_value: ptr) -> i32
+@extern sa_pg_rows_affected(handle: u64, &out_count: ptr) -> i32
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 512
+    argv = alloc 48
+    np = 0 as ptr
+    neg = sub 0, 1
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_pg_close(999)
+    c1 = call @chk(v1, 2)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    v2 = call @sa_pg_server_version(999, &buf, 64, &slot)
+    c2 = call @chk(v2, 2)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = call @sa_pg_txn_status(999, &slot)
+    c3 = call @chk(v3, 2)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_pg_last_sqlstate(999, &buf)
+    c4 = call @chk(v4, 2)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    v5 = call @sa_pg_last_error(999, &buf, 64, &slot)
+    c5 = call @chk(v5, 2)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = call @sa_pg_last_error_detail(999, &buf, 64, &slot)
+    c6 = call @chk(v6, 2)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = call @sa_pg_exec(999, &SQL_SEL, 35)
+    c7 = call @chk(v7, 2)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    store slot+0, 77 as i64
+    v8 = call @sa_pg_prepare(999, &SQL_PREP, 25, &slot)
+    c8 = call @chk(v8, 2)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    v9 = load slot+0 as i64
+    c9 = call @chk(v9, 0)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = call @sa_pg_stmt_param_count(999, &slot)
+    c10 = call @chk(v10, 2)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = call @sa_pg_stmt_free(999)
+    c11 = call @chk(v11, 2)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = call @sa_pg_bind_null(999, 1)
+    c12 = call @chk(v12, 2)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_pg_bind_text(999, 1, &TXT, 5)
+    c13 = call @chk(v13, 2)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_pg_bind_i64(999, 1, 5)
+    c14 = call @chk(v14, 2)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_pg_bind_f64(999, 1, 1.5)
+    c15 = call @chk(v15, 2)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_pg_bind_bool(999, 1, 1)
+    c16 = call @chk(v16, 2)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_pg_execute(999, 888)
+    c17 = call @chk(v17, 2)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_pg_result_rows(999, &slot)
+    c18 = call @chk(v18, 3)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_pg_result_cols(999, &slot)
+    c19 = call @chk(v19, 3)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_pg_col_name(999, 0, &buf, 64, &slot)
+    c20 = call @chk(v20, 3)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = call @sa_pg_col_type_oid(999, 0, &slot)
+    c21 = call @chk(v21, 3)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = call @sa_pg_cell_is_null(999, 0, 0, &slot)
+    c22 = call @chk(v22, 3)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = call @sa_pg_cell_len(999, 0, 0, &slot)
+    c23 = call @chk(v23, 3)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = call @sa_pg_cell_copy(999, 0, 0, &buf, 64, &slot)
+    c24 = call @chk(v24, 3)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    v25 = call @sa_pg_cell_i64(999, 0, 0, &slot)
+    c25 = call @chk(v25, 3)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = call @sa_pg_cell_f64(999, 0, 0, &slot)
+    c26 = call @chk(v26, 3)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = call @sa_pg_cell_bool(999, 0, 0, &slot)
+    c27 = call @chk(v27, 3)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_pg_rows_affected(999, &slot)
+    c28 = call @chk(v28, 3)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    v29 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &np)
+    c29 = call @chk(v29, 1)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    store slot+0, 77 as i64
+    v30 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 1, &slot)
+    c30 = call @chk(v30, 8)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = load slot+0 as i64
+    c31 = call @chk(v31, 0)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = call @sa_pg_connect(&HOST, 0, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c32 = call @chk(v32, 1)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    v33 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 0, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c33 = call @chk(v33, 1)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 0, 5000, 0, &slot)
+    c34 = call @chk(v34, 1)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = call @sa_pg_connect(&HOSTNUL, 11, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c35 = call @chk(v35, 1)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    v36 = call @sa_pg_connect(&HOST, 9, 18311, &USERNUL, 5, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c36 = call @chk(v36, 1)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASSNUL, 7, &DB, 5, 5000, 0, &slot)
+    c37 = call @chk(v37, 1)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    v38 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DBNUL, 6, 5000, 0, &slot)
+    c38 = call @chk(v38, 1)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    v39 = call @sa_pg_connect(&HOST, 9, 65536, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c39 = call @chk(v39, 1)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = call @sa_pg_connect(&HOST, 9, neg, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c40 = call @chk(v40, 1)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = call @sa_pg_connect(&np, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c41 = call @chk(v41, 1)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = call @sa_pg_connect(&HOST, neg, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c42 = call @chk(v42, 1)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPTB as ptr
+    store argv+40, 7333 as u64
+    v43 = call @sa_std_process_spawn(&argv, 3, &slot)
+    c43 = call @chk(v43, 0)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    ph = load slot+0 as i64
+    v44 = call @sa_time_sleep_ms(700)
+    c44 = call @chk(v44, 0)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    store slot+0, 77 as i64
+    v45 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c45 = call @chk(v45, 0)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = load slot+0 as i64
+    c46 = call @chk(v46, 100000)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    h = load slot+0 as i64
+    v47 = call @sa_pg_server_version(h, &buf, 64, &slot)
+    c47 = call @chk(v47, 0)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = load slot+0 as u64
+    c48 = call @chk(v48, 9)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = call @memcmp(&buf, &VER, 9)
+    c49 = call @chk(v49, 0)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = call @sa_pg_server_version(h, &buf, 4, &slot)
+    c50 = call @chk(v50, 9)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = load slot+0 as u64
+    c51 = call @chk(v51, 9)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = call @sa_pg_server_version(h, &np, 64, &slot)
+    c52 = call @chk(v52, 1)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = load slot+0 as u64
+    c53 = call @chk(v53, 9)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_pg_server_version(h, &buf, 64, &np)
+    c54 = call @chk(v54, 0)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = call @sa_pg_txn_status(h, &slot)
+    c55 = call @chk(v55, 0)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = load slot+0 as u32
+    c56 = call @chk(v56, 0)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = call @sa_pg_txn_status(h, &np)
+    c57 = call @chk(v57, 1)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    v58 = call @sa_pg_last_sqlstate(h, &buf)
+    c58 = call @chk(v58, 3)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    v59 = call @sa_pg_last_error(h, &buf, 64, &slot)
+    c59 = call @chk(v59, 3)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = call @sa_pg_last_error_detail(h, &buf, 64, &slot)
+    c60 = call @chk(v60, 3)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    v61 = call @sa_pg_result_rows(h, &slot)
+    c61 = call @chk(v61, 3)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    v62 = call @sa_pg_exec(h, &SQL_SEL, 0)
+    c62 = call @chk(v62, 1)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = call @sa_pg_exec(h, &SQL_NUL, 8)
+    c63 = call @chk(v63, 1)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    v64 = call @sa_pg_exec(h, &np, 5)
+    c64 = call @chk(v64, 1)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    v65 = call @sa_pg_exec(h, &SQL_SEL, neg)
+    c65 = call @chk(v65, 1)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = call @sa_pg_exec(h, &SQL_SEL, 35)
+    c66 = call @chk(v66, 0)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = call @sa_pg_txn_status(h, &slot)
+    c67 = call @chk(v67, 0)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    v68 = load slot+0 as u32
+    c68 = call @chk(v68, 1)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_pg_result_rows(h, &slot)
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    v70 = load slot+0 as u64
+    c70 = call @chk(v70, 2)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = call @sa_pg_result_rows(h, &np)
+    c71 = call @chk(v71, 1)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = call @sa_pg_result_cols(h, &slot)
+    c72 = call @chk(v72, 0)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    v73 = load slot+0 as u64
+    c73 = call @chk(v73, 4)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    v74 = call @sa_pg_col_name(h, 1, &buf, 64, &slot)
+    c74 = call @chk(v74, 0)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    v75 = load slot+0 as u64
+    c75 = call @chk(v75, 4)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    v76 = call @memcmp(&buf, &CNAME, 4)
+    c76 = call @chk(v76, 0)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    v77 = call @sa_pg_col_name(h, 4, &buf, 64, &slot)
+    c77 = call @chk(v77, 1)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    v78 = call @sa_pg_col_type_oid(h, 0, &slot)
+    c78 = call @chk(v78, 0)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = load slot+0 as u32
+    c79 = call @chk(v79, 23)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    v80 = call @sa_pg_col_type_oid(h, 3, &slot)
+    c80 = call @chk(v80, 0)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = load slot+0 as u32
+    c81 = call @chk(v81, 701)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    v82 = call @sa_pg_col_type_oid(h, 4, &slot)
+    c82 = call @chk(v82, 1)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    v83 = call @sa_pg_col_type_oid(h, 0, &np)
+    c83 = call @chk(v83, 1)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    v84 = call @sa_pg_cell_i64(h, 0, 0, &slot)
+    c84 = call @chk(v84, 0)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    v85 = load slot+0 as i64
+    c85 = call @chk(v85, 42)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    v86 = call @sa_pg_cell_i64(h, 1, 0, &slot)
+    c86 = call @chk(v86, 0)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    v87 = load slot+0 as i64
+    c87 = call @chk(v87, -7)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = call @sa_pg_cell_copy(h, 0, 1, &buf, 64, &slot)
+    c88 = call @chk(v88, 0)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    v89 = load slot+0 as u64
+    c89 = call @chk(v89, 5)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    v90 = call @memcmp(&buf, &HELLO, 5)
+    c90 = call @chk(v90, 0)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = call @sa_pg_cell_copy(h, 0, 1, &buf, 2, &slot)
+    c91 = call @chk(v91, 9)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    v92 = load slot+0 as u64
+    c92 = call @chk(v92, 5)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = call @sa_pg_cell_copy(h, 1, 1, &buf, 64, &slot)
+    c93 = call @chk(v93, 0)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    v94 = load slot+0 as u64
+    c94 = call @chk(v94, 6)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    v95 = call @memcmp(&buf, &WORL, 6)
+    c95 = call @chk(v95, 0)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    v96 = call @sa_pg_cell_bool(h, 0, 2, &slot)
+    c96 = call @chk(v96, 0)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    v97 = load slot+0 as u32
+    c97 = call @chk(v97, 1)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    v98 = call @sa_pg_cell_bool(h, 1, 2, &slot)
+    c98 = call @chk(v98, 0)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = load slot+0 as u32
+    c99 = call @chk(v99, 0)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    v100 = call @sa_pg_cell_f64(h, 0, 3, &slot)
+    c100 = call @chk(v100, 0)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    v101 = load slot+0 as i64
+    c101 = call @chk(v101, 4609434218613702656)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    v102 = call @sa_pg_cell_is_null(h, 1, 3, &slot)
+    c102 = call @chk(v102, 0)
+    cnt = add cnt, c102
+    !c102
+    !v102
+    v103 = load slot+0 as u32
+    c103 = call @chk(v103, 1)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = call @sa_pg_cell_is_null(h, 0, 3, &slot)
+    c104 = call @chk(v104, 0)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    v105 = load slot+0 as u32
+    c105 = call @chk(v105, 0)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    v106 = call @sa_pg_cell_len(h, 1, 3, &slot)
+    c106 = call @chk(v106, 0)
+    cnt = add cnt, c106
+    !c106
+    !v106
+    v107 = load slot+0 as u64
+    c107 = call @chk(v107, 0)
+    cnt = add cnt, c107
+    !c107
+    !v107
+    v108 = call @sa_pg_cell_len(h, 0, 1, &slot)
+    c108 = call @chk(v108, 0)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    v109 = load slot+0 as u64
+    c109 = call @chk(v109, 5)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    v110 = call @sa_pg_cell_copy(h, 1, 3, &buf, 64, &slot)
+    c110 = call @chk(v110, 3)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    v111 = call @sa_pg_cell_i64(h, 1, 3, &slot)
+    c111 = call @chk(v111, 3)
+    cnt = add cnt, c111
+    !c111
+    !v111
+    v112 = call @sa_pg_cell_f64(h, 1, 3, &slot)
+    c112 = call @chk(v112, 3)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    v113 = call @sa_pg_cell_bool(h, 1, 3, &slot)
+    c113 = call @chk(v113, 3)
+    cnt = add cnt, c113
+    !c113
+    !v113
+    v114 = call @sa_pg_cell_i64(h, 2, 0, &slot)
+    c114 = call @chk(v114, 1)
+    cnt = add cnt, c114
+    !c114
+    !v114
+    v115 = call @sa_pg_cell_i64(h, 0, 4, &slot)
+    c115 = call @chk(v115, 1)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    v116 = call @sa_pg_cell_i64(h, neg, 0, &slot)
+    c116 = call @chk(v116, 1)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    v117 = call @sa_pg_cell_i64(h, 0, neg, &slot)
+    c117 = call @chk(v117, 1)
+    cnt = add cnt, c117
+    !c117
+    !v117
+    v118 = call @sa_pg_cell_i64(h, 0, 0, &np)
+    c118 = call @chk(v118, 1)
+    cnt = add cnt, c118
+    !c118
+    !v118
+    v119 = call @sa_pg_rows_affected(h, &slot)
+    c119 = call @chk(v119, 0)
+    cnt = add cnt, c119
+    !c119
+    !v119
+    v120 = load slot+0 as u64
+    c120 = call @chk(v120, 2)
+    cnt = add cnt, c120
+    !c120
+    !v120
+    v121 = call @sa_pg_rows_affected(h, &np)
+    c121 = call @chk(v121, 1)
+    cnt = add cnt, c121
+    !c121
+    !v121
+    v122 = call @sa_pg_exec(h, &SQL_INS, 24)
+    c122 = call @chk(v122, 0)
+    cnt = add cnt, c122
+    !c122
+    !v122
+    v123 = call @sa_pg_result_rows(h, &slot)
+    c123 = call @chk(v123, 0)
+    cnt = add cnt, c123
+    !c123
+    !v123
+    v124 = load slot+0 as u64
+    c124 = call @chk(v124, 0)
+    cnt = add cnt, c124
+    !c124
+    !v124
+    v125 = call @sa_pg_result_cols(h, &slot)
+    c125 = call @chk(v125, 0)
+    cnt = add cnt, c125
+    !c125
+    !v125
+    v126 = load slot+0 as u64
+    c126 = call @chk(v126, 0)
+    cnt = add cnt, c126
+    !c126
+    !v126
+    v127 = call @sa_pg_rows_affected(h, &slot)
+    c127 = call @chk(v127, 0)
+    cnt = add cnt, c127
+    !c127
+    !v127
+    v128 = load slot+0 as u64
+    c128 = call @chk(v128, 3)
+    cnt = add cnt, c128
+    !c128
+    !v128
+    v129 = call @sa_pg_txn_status(h, &slot)
+    c129 = call @chk(v129, 0)
+    cnt = add cnt, c129
+    !c129
+    !v129
+    v130 = load slot+0 as u32
+    c130 = call @chk(v130, 0)
+    cnt = add cnt, c130
+    !c130
+    !v130
+    v131 = call @sa_pg_exec(h, &SQL_SEMI, 1)
+    c131 = call @chk(v131, 0)
+    cnt = add cnt, c131
+    !c131
+    !v131
+    v132 = call @sa_pg_result_rows(h, &slot)
+    c132 = call @chk(v132, 0)
+    cnt = add cnt, c132
+    !c132
+    !v132
+    v133 = load slot+0 as u64
+    c133 = call @chk(v133, 0)
+    cnt = add cnt, c133
+    !c133
+    !v133
+    v134 = call @sa_pg_rows_affected(h, &slot)
+    c134 = call @chk(v134, 3)
+    cnt = add cnt, c134
+    !c134
+    !v134
+    v135 = call @sa_pg_exec(h, &SQL_BAD, 10)
+    c135 = call @chk(v135, 12)
+    cnt = add cnt, c135
+    !c135
+    !v135
+    v136 = call @sa_pg_result_rows(h, &slot)
+    c136 = call @chk(v136, 3)
+    cnt = add cnt, c136
+    !c136
+    !v136
+    v137 = call @sa_pg_txn_status(h, &slot)
+    c137 = call @chk(v137, 0)
+    cnt = add cnt, c137
+    !c137
+    !v137
+    v138 = load slot+0 as u32
+    c138 = call @chk(v138, 2)
+    cnt = add cnt, c138
+    !c138
+    !v138
+    v139 = call @sa_pg_last_sqlstate(h, &buf)
+    c139 = call @chk(v139, 0)
+    cnt = add cnt, c139
+    !c139
+    !v139
+    v140 = call @memcmp(&buf, &STATE42, 5)
+    c140 = call @chk(v140, 0)
+    cnt = add cnt, c140
+    !c140
+    !v140
+    v141 = call @sa_pg_last_sqlstate(h, &np)
+    c141 = call @chk(v141, 1)
+    cnt = add cnt, c141
+    !c141
+    !v141
+    v142 = call @sa_pg_last_error(h, &buf, 64, &slot)
+    c142 = call @chk(v142, 0)
+    cnt = add cnt, c142
+    !c142
+    !v142
+    v143 = load slot+0 as u64
+    c143 = call @chk(v143, 29)
+    cnt = add cnt, c143
+    !c143
+    !v143
+    v144 = call @memcmp(&buf, &ERRSYN, 29)
+    c144 = call @chk(v144, 0)
+    cnt = add cnt, c144
+    !c144
+    !v144
+    v145 = call @sa_pg_last_error(h, &buf, 4, &slot)
+    c145 = call @chk(v145, 9)
+    cnt = add cnt, c145
+    !c145
+    !v145
+    v146 = load slot+0 as u64
+    c146 = call @chk(v146, 29)
+    cnt = add cnt, c146
+    !c146
+    !v146
+    v147 = call @sa_pg_last_error_detail(h, &buf, 64, &slot)
+    c147 = call @chk(v147, 0)
+    cnt = add cnt, c147
+    !c147
+    !v147
+    v148 = load slot+0 as u64
+    c148 = call @chk(v148, 10)
+    cnt = add cnt, c148
+    !c148
+    !v148
+    v149 = call @memcmp(&buf, &ERRDET, 10)
+    c149 = call @chk(v149, 0)
+    cnt = add cnt, c149
+    !c149
+    !v149
+    v150 = call @sa_pg_exec(h, &SQL_VALS, 11)
+    c150 = call @chk(v150, 0)
+    cnt = add cnt, c150
+    !c150
+    !v150
+    v151 = call @sa_pg_last_error(h, &buf, 64, &slot)
+    c151 = call @chk(v151, 3)
+    cnt = add cnt, c151
+    !c151
+    !v151
+    v152 = call @sa_pg_result_rows(h, &slot)
+    c152 = call @chk(v152, 0)
+    cnt = add cnt, c152
+    !c152
+    !v152
+    v153 = load slot+0 as u64
+    c153 = call @chk(v153, 7)
+    cnt = add cnt, c153
+    !c153
+    !v153
+    v154 = call @sa_pg_cell_i64(h, 0, 0, &slot)
+    c154 = call @chk(v154, 0)
+    cnt = add cnt, c154
+    !c154
+    !v154
+    v155 = load slot+0 as i64
+    c155 = call @chk(v155, 31)
+    cnt = add cnt, c155
+    !c155
+    !v155
+    v156 = call @sa_pg_cell_i64(h, 1, 0, &slot)
+    c156 = call @chk(v156, 0)
+    cnt = add cnt, c156
+    !c156
+    !v156
+    v157 = load slot+0 as i64
+    c157 = call @chk(v157, 1000)
+    cnt = add cnt, c157
+    !c157
+    !v157
+    v158 = call @sa_pg_cell_f64(h, 2, 0, &slot)
+    c158 = call @chk(v158, 0)
+    cnt = add cnt, c158
+    !c158
+    !v158
+    v159 = load slot+0 as i64
+    c159 = call @chk(v159, 4643000109586448384)
+    cnt = add cnt, c159
+    !c159
+    !v159
+    v160 = call @sa_pg_cell_f64(h, 3, 0, &slot)
+    c160 = call @chk(v160, 0)
+    cnt = add cnt, c160
+    !c160
+    !v160
+    v161 = load slot+0 as i64
+    c161 = call @chk(v161, 9218868437227405312)
+    cnt = add cnt, c161
+    !c161
+    !v161
+    v162 = call @sa_pg_cell_bool(h, 4, 0, &slot)
+    c162 = call @chk(v162, 1)
+    cnt = add cnt, c162
+    !c162
+    !v162
+    v163 = call @sa_pg_cell_i64(h, 5, 0, &slot)
+    c163 = call @chk(v163, 1)
+    cnt = add cnt, c163
+    !c163
+    !v163
+    v164 = call @sa_pg_cell_f64(h, 6, 0, &slot)
+    c164 = call @chk(v164, 1)
+    cnt = add cnt, c164
+    !c164
+    !v164
+    v165 = call @sa_pg_cell_i64(h, 6, 0, &slot)
+    c165 = call @chk(v165, 1)
+    cnt = add cnt, c165
+    !c165
+    !v165
+    v166 = call @sa_pg_exec(h, &SQL_MULTI, 18)
+    c166 = call @chk(v166, 0)
+    cnt = add cnt, c166
+    !c166
+    !v166
+    v167 = call @sa_pg_result_rows(h, &slot)
+    c167 = call @chk(v167, 0)
+    cnt = add cnt, c167
+    !c167
+    !v167
+    v168 = load slot+0 as u64
+    c168 = call @chk(v168, 2)
+    cnt = add cnt, c168
+    !c168
+    !v168
+    v169 = call @sa_pg_col_name(h, 0, &buf, 64, &slot)
+    c169 = call @chk(v169, 0)
+    cnt = add cnt, c169
+    !c169
+    !v169
+    v170 = load slot+0 as u64
+    c170 = call @chk(v170, 1)
+    cnt = add cnt, c170
+    !c170
+    !v170
+    v171 = call @sa_pg_cell_i64(h, 1, 0, &slot)
+    c171 = call @chk(v171, 0)
+    cnt = add cnt, c171
+    !c171
+    !v171
+    v172 = load slot+0 as i64
+    c172 = call @chk(v172, 3)
+    cnt = add cnt, c172
+    !c172
+    !v172
+    v173 = call @sa_pg_rows_affected(h, &slot)
+    c173 = call @chk(v173, 0)
+    cnt = add cnt, c173
+    !c173
+    !v173
+    v174 = load slot+0 as u64
+    c174 = call @chk(v174, 2)
+    cnt = add cnt, c174
+    !c174
+    !v174
+    v175 = call @sa_pg_server_version(h, &buf, 64, &slot)
+    c175 = call @chk(v175, 0)
+    cnt = add cnt, c175
+    !c175
+    !v175
+    v176 = load slot+0 as u64
+    c176 = call @chk(v176, 9)
+    cnt = add cnt, c176
+    !c176
+    !v176
+    v177 = call @memcmp(&buf, &VER3, 9)
+    c177 = call @chk(v177, 0)
+    cnt = add cnt, c177
+    !c177
+    !v177
+    v178 = call @sa_pg_exec(h, &SQL_WEIRD, 5)
+    c178 = call @chk(v178, 0)
+    cnt = add cnt, c178
+    !c178
+    !v178
+    v179 = call @sa_pg_rows_affected(h, &slot)
+    c179 = call @chk(v179, 0)
+    cnt = add cnt, c179
+    !c179
+    !v179
+    v180 = load slot+0 as u64
+    c180 = call @chk(v180, 5)
+    cnt = add cnt, c180
+    !c180
+    !v180
+    v181 = call @sa_pg_prepare(h, &SQL_PREP, 25, &np)
+    c181 = call @chk(v181, 1)
+    cnt = add cnt, c181
+    !c181
+    !v181
+    v182 = call @sa_pg_prepare(h, &SQL_PREP, 0, &slot)
+    c182 = call @chk(v182, 1)
+    cnt = add cnt, c182
+    !c182
+    !v182
+    v183 = call @sa_pg_prepare(h, &SQL_NUL, 8, &slot)
+    c183 = call @chk(v183, 1)
+    cnt = add cnt, c183
+    !c183
+    !v183
+    store slot+0, 77 as i64
+    v184 = call @sa_pg_prepare(h, &SQL_PREP, 25, &slot)
+    c184 = call @chk(v184, 0)
+    cnt = add cnt, c184
+    !c184
+    !v184
+    v185 = load slot+0 as i64
+    c185 = call @chk(v185, 100001)
+    cnt = add cnt, c185
+    !c185
+    !v185
+    stmt = load slot+0 as i64
+    v186 = call @sa_pg_stmt_param_count(stmt, &slot)
+    c186 = call @chk(v186, 0)
+    cnt = add cnt, c186
+    !c186
+    !v186
+    v187 = load slot+0 as u64
+    c187 = call @chk(v187, 5)
+    cnt = add cnt, c187
+    !c187
+    !v187
+    v188 = call @sa_pg_stmt_param_count(stmt, &np)
+    c188 = call @chk(v188, 1)
+    cnt = add cnt, c188
+    !c188
+    !v188
+    v189 = call @sa_pg_bind_text(stmt, 0, &TXT, 5)
+    c189 = call @chk(v189, 1)
+    cnt = add cnt, c189
+    !c189
+    !v189
+    v190 = call @sa_pg_bind_text(stmt, 6, &TXT, 5)
+    c190 = call @chk(v190, 1)
+    cnt = add cnt, c190
+    !c190
+    !v190
+    v191 = call @sa_pg_bind_text(stmt, 1, &np, 5)
+    c191 = call @chk(v191, 1)
+    cnt = add cnt, c191
+    !c191
+    !v191
+    v192 = call @sa_pg_bind_text(stmt, 1, &TXT, 5)
+    c192 = call @chk(v192, 0)
+    cnt = add cnt, c192
+    !c192
+    !v192
+    v193 = call @sa_pg_bind_i64(stmt, 2, -99)
+    c193 = call @chk(v193, 0)
+    cnt = add cnt, c193
+    !c193
+    !v193
+    v194 = call @sa_pg_bind_f64(stmt, 3, 1.5)
+    c194 = call @chk(v194, 0)
+    cnt = add cnt, c194
+    !c194
+    !v194
+    v195 = call @sa_pg_bind_bool(stmt, 4, 1)
+    c195 = call @chk(v195, 0)
+    cnt = add cnt, c195
+    !c195
+    !v195
+    v196 = call @sa_pg_bind_null(stmt, 5)
+    c196 = call @chk(v196, 0)
+    cnt = add cnt, c196
+    !c196
+    !v196
+    v197 = call @sa_pg_bind_text(stmt, 1, &np, 3)
+    c197 = call @chk(v197, 1)
+    cnt = add cnt, c197
+    !c197
+    !v197
+    store slot+0, 77 as i64
+    v198 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c198 = call @chk(v198, 0)
+    cnt = add cnt, c198
+    !c198
+    !v198
+    v199 = load slot+0 as i64
+    c199 = call @chk(v199, 100002)
+    cnt = add cnt, c199
+    !c199
+    !v199
+    h2 = load slot+0 as i64
+    v200 = call @sa_pg_server_version(h2, &buf, 64, &slot)
+    c200 = call @chk(v200, 0)
+    cnt = add cnt, c200
+    !c200
+    !v200
+    v201 = load slot+0 as u64
+    c201 = call @chk(v201, 8)
+    cnt = add cnt, c201
+    !c201
+    !v201
+    v202 = call @memcmp(&buf, &VERMD5, 8)
+    c202 = call @chk(v202, 0)
+    cnt = add cnt, c202
+    !c202
+    !v202
+    v203 = call @sa_pg_execute(h2, stmt)
+    c203 = call @chk(v203, 1)
+    cnt = add cnt, c203
+    !c203
+    !v203
+    v204 = call @sa_pg_execute(h, 999)
+    c204 = call @chk(v204, 2)
+    cnt = add cnt, c204
+    !c204
+    !v204
+    v205 = call @sa_pg_close(h2)
+    c205 = call @chk(v205, 0)
+    cnt = add cnt, c205
+    !c205
+    !v205
+    !h2
+    v206 = call @sa_pg_close(h2)
+    c206 = call @chk(v206, 2)
+    cnt = add cnt, c206
+    !c206
+    !v206
+    v207 = call @sa_pg_execute(h, stmt)
+    c207 = call @chk(v207, 0)
+    cnt = add cnt, c207
+    !c207
+    !v207
+    v208 = call @sa_pg_result_rows(h, &slot)
+    c208 = call @chk(v208, 0)
+    cnt = add cnt, c208
+    !c208
+    !v208
+    v209 = load slot+0 as u64
+    c209 = call @chk(v209, 5)
+    cnt = add cnt, c209
+    !c209
+    !v209
+    v210 = call @sa_pg_cell_copy(h, 0, 0, &buf, 64, &slot)
+    c210 = call @chk(v210, 0)
+    cnt = add cnt, c210
+    !c210
+    !v210
+    v211 = load slot+0 as u64
+    c211 = call @chk(v211, 5)
+    cnt = add cnt, c211
+    !c211
+    !v211
+    v212 = call @memcmp(&buf, &HELLO, 5)
+    c212 = call @chk(v212, 0)
+    cnt = add cnt, c212
+    !c212
+    !v212
+    v213 = call @sa_pg_cell_i64(h, 1, 0, &slot)
+    c213 = call @chk(v213, 0)
+    cnt = add cnt, c213
+    !c213
+    !v213
+    v214 = load slot+0 as i64
+    c214 = call @chk(v214, -99)
+    cnt = add cnt, c214
+    !c214
+    !v214
+    v215 = call @sa_pg_cell_f64(h, 2, 0, &slot)
+    c215 = call @chk(v215, 0)
+    cnt = add cnt, c215
+    !c215
+    !v215
+    v216 = load slot+0 as i64
+    c216 = call @chk(v216, 4609434218613702656)
+    cnt = add cnt, c216
+    !c216
+    !v216
+    v217 = call @sa_pg_cell_bool(h, 3, 0, &slot)
+    c217 = call @chk(v217, 0)
+    cnt = add cnt, c217
+    !c217
+    !v217
+    v218 = load slot+0 as u32
+    c218 = call @chk(v218, 1)
+    cnt = add cnt, c218
+    !c218
+    !v218
+    v219 = call @sa_pg_cell_is_null(h, 4, 0, &slot)
+    c219 = call @chk(v219, 0)
+    cnt = add cnt, c219
+    !c219
+    !v219
+    v220 = load slot+0 as u32
+    c220 = call @chk(v220, 1)
+    cnt = add cnt, c220
+    !c220
+    !v220
+    v221 = call @sa_pg_rows_affected(h, &slot)
+    c221 = call @chk(v221, 0)
+    cnt = add cnt, c221
+    !c221
+    !v221
+    v222 = load slot+0 as u64
+    c222 = call @chk(v222, 5)
+    cnt = add cnt, c222
+    !c222
+    !v222
+    stmt1 = stmt
+    store slot+0, 77 as i64
+    v223 = call @sa_pg_prepare(h, &SQL_BADPREP, 8, &slot)
+    c223 = call @chk(v223, 12)
+    cnt = add cnt, c223
+    !c223
+    !v223
+    v224 = load slot+0 as i64
+    c224 = call @chk(v224, 0)
+    cnt = add cnt, c224
+    !c224
+    !v224
+    v225 = call @sa_pg_last_sqlstate(h, &buf)
+    c225 = call @chk(v225, 0)
+    cnt = add cnt, c225
+    !c225
+    !v225
+    v226 = call @memcmp(&buf, &STATE42, 5)
+    c226 = call @chk(v226, 0)
+    cnt = add cnt, c226
+    !c226
+    !v226
+    store slot+0, 77 as i64
+    v227 = call @sa_pg_prepare(h, &SQL_PREP1, 9, &slot)
+    c227 = call @chk(v227, 0)
+    cnt = add cnt, c227
+    !c227
+    !v227
+    v228 = load slot+0 as i64
+    c228 = call @chk(v228, 100003)
+    cnt = add cnt, c228
+    !c228
+    !v228
+    stmt = load slot+0 as i64
+    v229 = call @sa_pg_stmt_param_count(stmt, &slot)
+    c229 = call @chk(v229, 0)
+    cnt = add cnt, c229
+    !c229
+    !v229
+    v230 = load slot+0 as u64
+    c230 = call @chk(v230, 1)
+    cnt = add cnt, c230
+    !c230
+    !v230
+    v231 = call @sa_pg_stmt_free(stmt1)
+    c231 = call @chk(v231, 0)
+    cnt = add cnt, c231
+    !c231
+    !v231
+    !stmt1
+    v232 = call @sa_pg_stmt_free(stmt1)
+    c232 = call @chk(v232, 2)
+    cnt = add cnt, c232
+    !c232
+    !v232
+    v233 = call @sa_pg_exec(h, &SQL_SEL, 35)
+    c233 = call @chk(v233, 7)
+    cnt = add cnt, c233
+    !c233
+    !v233
+    v234 = call @sa_pg_close(h)
+    c234 = call @chk(v234, 0)
+    cnt = add cnt, c234
+    !c234
+    !v234
+    !h
+    v235 = call @sa_pg_close(h)
+    c235 = call @chk(v235, 2)
+    cnt = add cnt, c235
+    !c235
+    !v235
+    v236 = call @sa_pg_stmt_free(stmt)
+    c236 = call @chk(v236, 2)
+    cnt = add cnt, c236
+    !c236
+    !v236
+    !stmt
+    v237 = call @sa_pg_exec(h, &SQL_SEL, 35)
+    c237 = call @chk(v237, 2)
+    cnt = add cnt, c237
+    !c237
+    !v237
+    store slot+0, 77 as i64
+    v238 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c238 = call @chk(v238, 0)
+    cnt = add cnt, c238
+    !c238
+    !v238
+    v239 = load slot+0 as i64
+    c239 = call @chk(v239, 100004)
+    cnt = add cnt, c239
+    !c239
+    !v239
+    h = load slot+0 as i64
+    v240 = call @sa_pg_server_version(h, &buf, 64, &slot)
+    c240 = call @chk(v240, 0)
+    cnt = add cnt, c240
+    !c240
+    !v240
+    v241 = load slot+0 as u64
+    c241 = call @chk(v241, 10)
+    cnt = add cnt, c241
+    !c241
+    !v241
+    v242 = call @memcmp(&buf, &VERSCRAM, 10)
+    c242 = call @chk(v242, 0)
+    cnt = add cnt, c242
+    !c242
+    !v242
+    v243 = call @sa_pg_close(h)
+    c243 = call @chk(v243, 0)
+    cnt = add cnt, c243
+    !c243
+    !v243
+    !h
+    store slot+0, 77 as i64
+    v244 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c244 = call @chk(v244, 8)
+    cnt = add cnt, c244
+    !c244
+    !v244
+    v245 = load slot+0 as i64
+    c245 = call @chk(v245, 0)
+    cnt = add cnt, c245
+    !c245
+    !v245
+    store slot+0, 77 as i64
+    v246 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c246 = call @chk(v246, 12)
+    cnt = add cnt, c246
+    !c246
+    !v246
+    v247 = load slot+0 as i64
+    c247 = call @chk(v247, 0)
+    cnt = add cnt, c247
+    !c247
+    !v247
+    store slot+0, 77 as i64
+    v248 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c248 = call @chk(v248, 8)
+    cnt = add cnt, c248
+    !c248
+    !v248
+    v249 = load slot+0 as i64
+    c249 = call @chk(v249, 0)
+    cnt = add cnt, c249
+    !c249
+    !v249
+    store slot+0, 77 as i64
+    v250 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c250 = call @chk(v250, 7)
+    cnt = add cnt, c250
+    !c250
+    !v250
+    v251 = load slot+0 as i64
+    c251 = call @chk(v251, 0)
+    cnt = add cnt, c251
+    !c251
+    !v251
+    store slot+0, 77 as i64
+    v252 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c252 = call @chk(v252, 12)
+    cnt = add cnt, c252
+    !c252
+    !v252
+    v253 = load slot+0 as i64
+    c253 = call @chk(v253, 0)
+    cnt = add cnt, c253
+    !c253
+    !v253
+    store slot+0, 77 as i64
+    v254 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c254 = call @chk(v254, 0)
+    cnt = add cnt, c254
+    !c254
+    !v254
+    v255 = load slot+0 as i64
+    c255 = call @chk(v255, 100005)
+    cnt = add cnt, c255
+    !c255
+    !v255
+    h = load slot+0 as i64
+    v256 = call @sa_pg_exec(h, &SQL_BOOM, 11)
+    c256 = call @chk(v256, 7)
+    cnt = add cnt, c256
+    !c256
+    !v256
+    v257 = call @sa_pg_exec(h, &SQL_SEL, 35)
+    c257 = call @chk(v257, 7)
+    cnt = add cnt, c257
+    !c257
+    !v257
+    v258 = call @sa_pg_prepare(h, &SQL_PREP1, 9, &slot)
+    c258 = call @chk(v258, 7)
+    cnt = add cnt, c258
+    !c258
+    !v258
+    v259 = call @sa_pg_close(h)
+    c259 = call @chk(v259, 0)
+    cnt = add cnt, c259
+    !c259
+    !v259
+    !h
+    store slot+0, 77 as i64
+    v260 = call @sa_pg_connect(&HOST, 9, 18311, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c260 = call @chk(v260, 0)
+    cnt = add cnt, c260
+    !c260
+    !v260
+    v261 = load slot+0 as i64
+    c261 = call @chk(v261, 100006)
+    cnt = add cnt, c261
+    !c261
+    !v261
+    h = load slot+0 as i64
+    v262 = call @sa_pg_exec(h, &SQL_DROP, 11)
+    c262 = call @chk(v262, 6)
+    cnt = add cnt, c262
+    !c262
+    !v262
+    v263 = call @sa_pg_exec(h, &SQL_SEL, 35)
+    c263 = call @chk(v263, 7)
+    cnt = add cnt, c263
+    !c263
+    !v263
+    v264 = call @sa_pg_close(h)
+    c264 = call @chk(v264, 0)
+    cnt = add cnt, c264
+    !c264
+    !v264
+    !h
+    store slot+0, 77 as i64
+    v265 = call @sa_pg_connect(&HOST, 9, 18312, &USER, 4, &PASS, 6, &DB, 5, 5000, 0, &slot)
+    c265 = call @chk(v265, 7)
+    cnt = add cnt, c265
+    !c265
+    !v265
+    v266 = load slot+0 as i64
+    c266 = call @chk(v266, 0)
+    cnt = add cnt, c266
+    !c266
+    !v266
+    v267 = call @sa_std_last_error()
+    c267 = eq v267, le0
+    cnt = add cnt, c267
+    !c267
+    !v267
+    v268 = call @sa_std_process_wait(ph, &slot)
+    c268 = call @chk(v268, 0)
+    cnt = add cnt, c268
+    !c268
+    !v268
+    v269 = load slot+0 as i64
+    c269 = call @chk(v269, 0)
+    cnt = add cnt, c269
+    !c269
+    !v269
+    !ph
+    !slot
+    !slot2
+    !buf
+    !argv
+    !np
+    !neg
+    !le0
+    okc = eq cnt, 269
+    br okc -> L_OK, L_ERR
+L_OK:
+    !okc
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !okc
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1|}
+
+let ts1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const LANG = utf8:"typescript"
+@const BADLANG = utf8:"TypeScript"
+@const BADLANG2 = utf8:"type-script"
+@const SRC = utf8:"let x = 1;"
+@const FIELD = utf8:"name"
+@extern sa_ts_available() -> u32
+@extern sa_ts_parser_new(&out: ptr) -> i32
+@extern sa_ts_parser_free(h: u64) -> i32
+@extern sa_ts_parser_set_language(h: u64, &name: ptr, n: u64) -> i32
+@extern sa_ts_parse(h: u64, &src: ptr, n: u64, &out: ptr) -> i32
+@extern sa_ts_parse_incremental(h: u64, old: u64, &src: ptr, n: u64, &out: ptr) -> i32
+@extern sa_ts_tree_free(h: u64) -> i32
+@extern sa_ts_tree_root(h: u64, &out: ptr) -> i32
+@extern sa_ts_tree_sexp(h: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ts_tree_edit(h: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, i: u32, j: u32) -> i32
+@extern sa_ts_node_free(h: u64) -> i32
+@extern sa_ts_node_type(h: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ts_node_text(h: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ts_node_byte_range(h: u64, &a: ptr, &b: ptr) -> i32
+@extern sa_ts_node_child_count(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_named_child_count(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_child(h: u64, i: u32, named: u32, &out: ptr) -> i32
+@extern sa_ts_node_child_by_field(h: u64, &f: ptr, n: u64, &out: ptr) -> i32
+@extern sa_ts_node_parent(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_is_named(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_is_missing(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_has_error(h: u64, &out: ptr) -> i32
+@extern sa_ts_node_start_point(h: u64, &a: ptr, &b: ptr) -> i32
+@extern sa_ts_node_end_point(h: u64, &a: ptr, &b: ptr) -> i32
+@extern sa_ts_query_new(&lang: ptr, ln: u64, &src: ptr, sn: u64, &out: ptr, &eo: ptr, &ek: ptr) -> i32
+@extern sa_ts_query_free(h: u64) -> i32
+@extern sa_ts_query_pattern_count(h: u64, &out: ptr) -> i32
+@extern sa_ts_query_capture_count(h: u64, &out: ptr) -> i32
+@extern sa_ts_query_capture_name(h: u64, i: u32, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_ts_query_cursor_new(&out: ptr) -> i32
+@extern sa_ts_query_cursor_free(h: u64) -> i32
+@extern sa_ts_query_exec(c: u64, q: u64, n: u64) -> i32
+@extern sa_ts_query_next_match(c: u64, &a: ptr, &b: ptr, &d: ptr) -> i32
+@extern sa_ts_query_match_capture(c: u64, i: u32, &out: ptr, &cap: ptr) -> i32
+@extern sa_std_last_error() -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    neg = sub 0, 1
+    s4 = ptr_add slot, 4
+    s8 = ptr_add slot, 8
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_ts_parser_new(&np)
+    c1 = call @chk(v1, 1)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    v2 = call @sa_ts_query_cursor_new(&np)
+    c2 = call @chk(v2, 1)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = call @sa_ts_query_new(&LANG, 10, &SRC, 10, &np, &slot, &slot)
+    c3 = call @chk(v3, 1)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_ts_parse(0, &SRC, 10, &np)
+    c4 = call @chk(v4, 1)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    v5 = call @sa_ts_parse_incremental(0, 0, &SRC, 10, &np)
+    c5 = call @chk(v5, 1)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = call @sa_ts_parse_incremental(0, 7, &SRC, 10, &np)
+    c6 = call @chk(v6, 1)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = call @sa_ts_tree_root(0, &np)
+    c7 = call @chk(v7, 1)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    v8 = call @sa_ts_node_parent(0, &np)
+    c8 = call @chk(v8, 1)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    v9 = call @sa_ts_node_child_count(0, &np)
+    c9 = call @chk(v9, 1)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = call @sa_ts_node_named_child_count(0, &np)
+    c10 = call @chk(v10, 1)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = call @sa_ts_node_is_named(0, &np)
+    c11 = call @chk(v11, 1)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = call @sa_ts_node_is_missing(0, &np)
+    c12 = call @chk(v12, 1)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_ts_node_has_error(0, &np)
+    c13 = call @chk(v13, 1)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_ts_query_pattern_count(0, &np)
+    c14 = call @chk(v14, 1)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_ts_query_capture_count(0, &np)
+    c15 = call @chk(v15, 1)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_ts_node_byte_range(0, &np, &slot)
+    c16 = call @chk(v16, 1)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_ts_node_byte_range(0, &slot, &np)
+    c17 = call @chk(v17, 1)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_ts_node_start_point(0, &np, &slot)
+    c18 = call @chk(v18, 1)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_ts_node_end_point(0, &slot, &np)
+    c19 = call @chk(v19, 1)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_ts_node_child(0, 0, 0, &np)
+    c20 = call @chk(v20, 1)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = call @sa_ts_node_child_by_field(0, &FIELD, 4, &np)
+    c21 = call @chk(v21, 1)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = call @sa_ts_query_next_match(0, &np, &slot, &slot)
+    c22 = call @chk(v22, 1)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = call @sa_ts_query_next_match(0, &slot, &np, &slot)
+    c23 = call @chk(v23, 1)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = call @sa_ts_query_next_match(0, &slot, &slot, &np)
+    c24 = call @chk(v24, 1)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    v25 = call @sa_ts_query_match_capture(0, 0, &np, &slot)
+    c25 = call @chk(v25, 1)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = call @sa_ts_query_match_capture(0, 0, &slot, &np)
+    c26 = call @chk(v26, 1)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = call @sa_ts_parser_set_language(0, &BADLANG, 10)
+    c27 = call @chk(v27, 1)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_ts_parser_set_language(0, &BADLANG2, 11)
+    c28 = call @chk(v28, 1)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    v29 = call @sa_ts_parser_set_language(0, &LANG, 0)
+    c29 = call @chk(v29, 1)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    v30 = call @sa_ts_parser_set_language(0, &np, 10)
+    c30 = call @chk(v30, 1)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = call @sa_ts_parser_set_language(0, &LANG, 65)
+    c31 = call @chk(v31, 1)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = call @sa_ts_parser_set_language(0, &LANG, neg)
+    c32 = call @chk(v32, 1)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    store slot+0, 99 as i64
+    store slot+8, 99 as i64
+    store slot+16, 99 as i64
+    v33 = call @sa_ts_query_new(&BADLANG, 10, &SRC, 10, &slot, &s8, &s4)
+    c33 = call @chk(v33, 1)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = load slot+0 as i64
+    c34 = call @chk(v34, 0)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = load slot+8 as i64
+    c35 = call @chk(v35, 0)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    v36 = call @sa_ts_query_new(&LANG, 0, &SRC, 10, &slot, &np, &np)
+    c36 = call @chk(v36, 1)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = call @sa_ts_query_new(&np, 10, &SRC, 10, &slot, &np, &np)
+    c37 = call @chk(v37, 1)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    v38 = call @sa_ts_query_new(&LANG, 65, &SRC, 10, &slot, &np, &np)
+    c38 = call @chk(v38, 1)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    v39 = call @sa_ts_query_new(&LANG, neg, &SRC, 10, &slot, &np, &np)
+    c39 = call @chk(v39, 1)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = call @sa_ts_query_new(&LANG, 10, &np, 10, &slot, &np, &np)
+    c40 = call @chk(v40, 1)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = call @sa_ts_query_new(&LANG, 10, &SRC, neg, &slot, &np, &np)
+    c41 = call @chk(v41, 1)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    store slot+0, 99 as i64
+    v42 = call @sa_ts_parse(0, &np, 10, &slot)
+    c42 = call @chk(v42, 1)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    v43 = load slot+0 as i64
+    c43 = call @chk(v43, 0)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    store slot+0, 99 as i64
+    v44 = call @sa_ts_parse(0, &SRC, neg, &slot)
+    c44 = call @chk(v44, 1)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    v45 = load slot+0 as i64
+    c45 = call @chk(v45, 0)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    store slot+0, 99 as i64
+    v46 = call @sa_ts_parse_incremental(0, 7, &np, 10, &slot)
+    c46 = call @chk(v46, 1)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    v47 = load slot+0 as i64
+    c47 = call @chk(v47, 0)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    store slot+0, 99 as i64
+    v48 = call @sa_ts_node_child_by_field(0, &FIELD, 0, &slot)
+    c48 = call @chk(v48, 1)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = load slot+0 as i64
+    c49 = call @chk(v49, 0)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    store slot+0, 99 as i64
+    v50 = call @sa_ts_node_child_by_field(0, &np, 4, &slot)
+    c50 = call @chk(v50, 1)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = load slot+0 as i64
+    c51 = call @chk(v51, 0)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    store slot+0, 99 as i64
+    v52 = call @sa_ts_node_child_by_field(0, &FIELD, 65, &slot)
+    c52 = call @chk(v52, 1)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = load slot+0 as i64
+    c53 = call @chk(v53, 0)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_ts_parser_free(999)
+    c54 = call @chk(v54, 2)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = call @sa_ts_parser_free(neg)
+    c55 = call @chk(v55, 2)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = call @sa_ts_tree_free(999)
+    c56 = call @chk(v56, 2)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = call @sa_ts_tree_free(neg)
+    c57 = call @chk(v57, 2)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    v58 = call @sa_ts_node_free(999)
+    c58 = call @chk(v58, 2)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    v59 = call @sa_ts_node_free(neg)
+    c59 = call @chk(v59, 2)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = call @sa_ts_query_free(999)
+    c60 = call @chk(v60, 2)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    v61 = call @sa_ts_query_free(neg)
+    c61 = call @chk(v61, 2)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    v62 = call @sa_ts_query_cursor_free(999)
+    c62 = call @chk(v62, 2)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = call @sa_ts_query_cursor_free(neg)
+    c63 = call @chk(v63, 2)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    store slot+0, 99 as i64
+    v64 = call @sa_ts_tree_root(999, &slot)
+    c64 = call @chk(v64, 2)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    v65 = load slot+0 as i64
+    c65 = call @chk(v65, 0)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    store slot+0, 99 as i64
+    v66 = call @sa_ts_node_parent(999, &slot)
+    c66 = call @chk(v66, 2)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = load slot+0 as i64
+    c67 = call @chk(v67, 0)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    store slot+0, 99 as i64
+    v68 = call @sa_ts_node_child(999, 0, 1, &slot)
+    c68 = call @chk(v68, 2)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = load slot+0 as i64
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    store slot+0, 99 as i64
+    v70 = call @sa_ts_node_child_by_field(999, &FIELD, 4, &slot)
+    c70 = call @chk(v70, 2)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = load slot+0 as i64
+    c71 = call @chk(v71, 0)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    store slot+0, neg as i64
+    v72 = call @sa_ts_node_child_count(999, &slot)
+    c72 = call @chk(v72, 2)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    v73 = load slot+0 as i64
+    w73 = mul neg, 4294967296
+    c73 = call @chk(v73, w73)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    !w73
+    store slot+0, neg as i64
+    v74 = call @sa_ts_node_named_child_count(999, &slot)
+    c74 = call @chk(v74, 2)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    v75 = load slot+0 as i64
+    w75 = mul neg, 4294967296
+    c75 = call @chk(v75, w75)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    !w75
+    store slot+0, neg as i64
+    v76 = call @sa_ts_node_is_named(999, &slot)
+    c76 = call @chk(v76, 2)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    v77 = load slot+0 as i64
+    w77 = mul neg, 4294967296
+    c77 = call @chk(v77, w77)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    !w77
+    store slot+0, neg as i64
+    v78 = call @sa_ts_node_is_missing(999, &slot)
+    c78 = call @chk(v78, 2)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = load slot+0 as i64
+    w79 = mul neg, 4294967296
+    c79 = call @chk(v79, w79)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    !w79
+    store slot+0, neg as i64
+    v80 = call @sa_ts_node_has_error(999, &slot)
+    c80 = call @chk(v80, 2)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = load slot+0 as i64
+    w81 = mul neg, 4294967296
+    c81 = call @chk(v81, w81)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    !w81
+    store slot+0, neg as i64
+    v82 = call @sa_ts_query_pattern_count(999, &slot)
+    c82 = call @chk(v82, 2)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    v83 = load slot+0 as i64
+    w83 = mul neg, 4294967296
+    c83 = call @chk(v83, w83)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    !w83
+    store slot+0, neg as i64
+    v84 = call @sa_ts_query_capture_count(999, &slot)
+    c84 = call @chk(v84, 2)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    v85 = load slot+0 as i64
+    w85 = mul neg, 4294967296
+    c85 = call @chk(v85, w85)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    !w85
+    store slot+0, neg as i64
+    store slot+8, 77 as i64
+    v86 = call @sa_ts_node_byte_range(999, &slot, &s4)
+    c86 = call @chk(v86, 2)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    v87 = load slot+8 as i64
+    c87 = call @chk(v87, 77)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    store slot+0, neg as i64
+    store slot+8, 77 as i64
+    v88 = call @sa_ts_node_start_point(999, &slot, &s4)
+    c88 = call @chk(v88, 2)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    v89 = load slot+8 as i64
+    c89 = call @chk(v89, 77)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    store slot+0, neg as i64
+    store slot+8, 77 as i64
+    v90 = call @sa_ts_node_end_point(999, &slot, &s4)
+    c90 = call @chk(v90, 2)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = load slot+8 as i64
+    c91 = call @chk(v91, 77)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    store slot+0, 99 as i64
+    store slot+8, 99 as i64
+    store slot+16, 88 as i64
+    v92 = call @sa_ts_query_next_match(999, &slot, &s4, &s8)
+    c92 = call @chk(v92, 2)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = load slot+16 as i64
+    c93 = call @chk(v93, 88)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    store slot+0, 99 as i64
+    store slot+8, neg as i64
+    v94 = call @sa_ts_query_match_capture(999, 0, &slot, &s8)
+    c94 = call @chk(v94, 2)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    v95 = load slot+0 as i64
+    c95 = call @chk(v95, 0)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    store slot+0, 99 as i64
+    v96 = call @sa_ts_tree_sexp(999, &buf, 64, &slot)
+    c96 = call @chk(v96, 2)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    v97 = load slot+0 as i64
+    c97 = call @chk(v97, 99)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    store slot+0, 99 as i64
+    v98 = call @sa_ts_node_type(999, &buf, 64, &slot)
+    c98 = call @chk(v98, 2)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = load slot+0 as i64
+    c99 = call @chk(v99, 99)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    store slot+0, 99 as i64
+    v100 = call @sa_ts_node_text(999, &np, 0, &slot)
+    c100 = call @chk(v100, 2)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    v101 = load slot+0 as i64
+    c101 = call @chk(v101, 99)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    store slot+0, 99 as i64
+    v102 = call @sa_ts_query_capture_name(999, 0, &buf, 64, &slot)
+    c102 = call @chk(v102, 2)
+    cnt = add cnt, c102
+    !c102
+    !v102
+    v103 = load slot+0 as i64
+    c103 = call @chk(v103, 99)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = call @sa_ts_tree_sexp(999, &buf, 64, &np)
+    c104 = call @chk(v104, 2)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    v105 = call @sa_ts_node_type(999, &buf, 64, &np)
+    c105 = call @chk(v105, 2)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    v106 = call @sa_ts_query_capture_name(999, 5, &buf, 64, &np)
+    c106 = call @chk(v106, 2)
+    cnt = add cnt, c106
+    !c106
+    !v106
+    v107 = call @sa_ts_query_exec(999, 888, 777)
+    c107 = call @chk(v107, 2)
+    cnt = add cnt, c107
+    !c107
+    !v107
+    v108 = call @sa_ts_tree_edit(999, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+    c108 = call @chk(v108, 2)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    v109 = call @sa_std_last_error()
+    c109 = call @chk(v109, le0)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    !le0
+    !neg
+    !np
+    !s4
+    !s8
+    !buf
+    !slot
+    done = eq cnt, 109
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let wsframe1_src = {|@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const HI = utf8:"Hi"
+@const PATH = utf8:"/tmp/sa-js-wsframe1.txt"
+@const PAYLOAD = utf8:"hello-wsframe"
+@const U1 = utf8:"ftp://h:21/a@b"
+@const U2 = utf8:"http://a@b@c/"
+@const U3 = utf8:"http://h:/"
+@const U4 = utf8:"http://h:0/"
+@const U5 = utf8:"HTTP://H"
+@const U6 = utf8:"example.com/x"
+@const U7 = utf8:"://h"
+@const U8 = utf8:"http://"
+@const U9 = utf8:"http://h:65536/"
+@const U10 = utf8:"https://h"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_std_ws_accept_key(&key: ptr, key_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, data_len: u64, &out_fin: ptr, &out_opcode: ptr, &out_masked: ptr, &out_payload_offset: ptr, &out_payload_len: ptr, &out_frame_len: ptr, &out_mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, payload_len: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: i32, fin: i32, &payload: ptr, payload_len: u64, &mask: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: i32, fin: i32, &payload: ptr, payload_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_url_parse(&url: ptr, url_len: u64, &scheme_out: ptr, scheme_cap: u64, &scheme_len: ptr, &host_out: ptr, host_cap: u64, &host_len: ptr, &path_out: ptr, path_cap: u64, &path_len: ptr, &out_port: ptr) -> i32
+@extern sa_std_read(handle: u64, &out: ptr, out_cap: u64, &out_read: ptr) -> i32
+@extern sa_host_is_bun() -> i32
+@extern sa_fs_file_open(&path: ptr, path_len: u64, flags: u32) -> i64
+@extern sa_fs_file_write(file: u64, &buf: ptr, len: u64) -> i32
+@extern sa_fs_file_close(file: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    !v
+    !want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_E:
+    q = ptr_add p, idx
+    v = load q+0 as u8
+    !q
+    !idx
+    !p
+    c = call @chk(v, want)
+    !v
+    !want
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    buf = alloc 70000
+    out = alloc 70000
+    slot = alloc 64
+    olen = alloc 8
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    np = 0 as ptr
+    m1 = sub 0, 1
+    le0 = call @sa_std_last_error()
+    store olen+0, 777 as i64
+    v = call @sa_std_ws_accept_key(&KEY, 24, &out, 27, &olen)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_accept_key(&KEY, 24, &out, 28, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 112)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 76)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 66)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 7, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 8, 84)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 9, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 10, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 11, 81)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 12, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 13, 107)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 14, 89)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 71)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 16, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 17, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 18, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 19, 90)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 20, 82)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 21, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 22, 75)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 23, 43)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 24, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 25, 79)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 26, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 27, 61)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_accept_key(&KEY, 24, &np, 28, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_accept_key(&np, 0, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 75)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 81)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 73)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 7, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 8, 86)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 9, 90)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 10, 99)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 11, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 12, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 13, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 14, 69)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 15, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 16, 89)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 17, 120)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 18, 80)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 19, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 20, 122)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 21, 87)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 22, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 23, 83)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 24, 90)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 25, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 26, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 27, 61)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_accept_key(&KEY, m1, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    store olen+0, 777 as i64
+    v = call @sa_std_ws_accept_key(&np, 3, &out, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_accept_key(&KEY, 24, &out, m1, &olen)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    finp = alloc 8
+    opp = alloc 8
+    maskedp = alloc 8
+    offp = alloc 8
+    plenp = alloc 8
+    framep = alloc 8
+    maskp = alloc 8
+    store buf+0, 129 as u8
+    store buf+1, 2 as u8
+    store buf+2, 72 as u8
+    store buf+3, 105 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 4, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load finp+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load opp+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load maskedp+0 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load offp+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load plenp+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load framep+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&maskp, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&maskp, 1, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&maskp, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&maskp, 3, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_parse(&buf, 4, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 129 as u8
+    store buf+1, 130 as u8
+    store buf+2, 1 as u8
+    store buf+3, 2 as u8
+    store buf+4, 3 as u8
+    store buf+5, 4 as u8
+    store buf+6, 73 as u8
+    store buf+7, 107 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 8, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load maskedp+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load offp+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load framep+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&maskp, 0, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&maskp, 1, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&maskp, 2, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&maskp, 3, 4)
+    cnt = add cnt, c
+    !c
+    store buf+0, 0 as u8
+    store buf+1, 0 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 2, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load finp+0 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load opp+0 as u8
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load plenp+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load framep+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 241 as u8
+    store buf+1, 0 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 2, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load finp+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load opp+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 130 as u8
+    store buf+1, 126 as u8
+    store buf+2, 0 as u8
+    store buf+3, 3 as u8
+    store buf+4, 97 as u8
+    store buf+5, 98 as u8
+    store buf+6, 99 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 7, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load offp+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load plenp+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load framep+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 130 as u8
+    store buf+1, 127 as u8
+    store buf+2, 0 as u8
+    store buf+3, 0 as u8
+    store buf+4, 0 as u8
+    store buf+5, 0 as u8
+    store buf+6, 0 as u8
+    store buf+7, 0 as u8
+    store buf+8, 0 as u8
+    store buf+9, 3 as u8
+    store buf+10, 97 as u8
+    store buf+11, 98 as u8
+    store buf+12, 99 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 13, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load offp+0 as i64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load framep+0 as i64
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_parse(&buf, 0, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_parse(&buf, 1, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 129 as u8
+    store buf+1, 126 as u8
+    store buf+2, 0 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 3, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 129 as u8
+    store buf+1, 127 as u8
+    store buf+2, 0 as u8
+    store buf+3, 0 as u8
+    store buf+4, 0 as u8
+    store buf+5, 0 as u8
+    store buf+6, 0 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 7, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 129 as u8
+    store buf+1, 130 as u8
+    store buf+2, 1 as u8
+    store buf+3, 2 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 4, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 129 as u8
+    store buf+1, 5 as u8
+    store buf+2, 97 as u8
+    store buf+3, 98 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 4, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 130 as u8
+    store buf+1, 127 as u8
+    store buf+2, 0 as u8
+    store buf+3, 0 as u8
+    store buf+4, 0 as u8
+    store buf+5, 0 as u8
+    store buf+6, 5 as u8
+    store buf+7, 245 as u8
+    store buf+8, 225 as u8
+    store buf+9, 1 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 10, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 130 as u8
+    store buf+1, 127 as u8
+    store buf+2, 128 as u8
+    store buf+3, 0 as u8
+    store buf+4, 0 as u8
+    store buf+5, 0 as u8
+    store buf+6, 0 as u8
+    store buf+7, 0 as u8
+    store buf+8, 0 as u8
+    store buf+9, 0 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 10, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 130 as u8
+    store buf+1, 127 as u8
+    store buf+2, 0 as u8
+    store buf+3, 0 as u8
+    store buf+4, 0 as u8
+    store buf+5, 0 as u8
+    store buf+6, 5 as u8
+    store buf+7, 245 as u8
+    store buf+8, 225 as u8
+    store buf+9, 0 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 10, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_parse(&np, 2, &finp, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 129 as u8
+    store buf+1, 0 as u8
+    store opp+0, 55 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 2, &np, &opp, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load opp+0 as u8
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    store finp+0, 55 as u8
+    v = call @sa_std_ws_frame_parse(&buf, 2, &finp, &np, &maskedp, &offp, &plenp, &framep, &maskp)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load finp+0 as u8
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_parse(&buf, 2, &finp, &opp, &maskedp, &offp, &plenp, &framep, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 73 as u8
+    store buf+1, 107 as u8
+    store buf+2, 104 as u8
+    store buf+3, 105 as u8
+    store maskp+0, 1 as u8
+    store maskp+1, 2 as u8
+    store maskp+2, 3 as u8
+    store maskp+3, 4 as u8
+    v = call @sa_std_ws_unmask(&buf, 4, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 107)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 109)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_unmask(&np, 0, &maskp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_unmask(&buf, 0, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_unmask(&np, 2, &maskp)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_unmask(&buf, m1, &maskp)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_build_unmasked(1, 1, &HI, 2, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 129)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 105)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build_unmasked(0, 0, &np, 0, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build_unmasked(33, 1, &np, 0, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 129)
+    cnt = add cnt, c
+    !c
+    store olen+0, 777 as i64
+    v = call @sa_std_ws_frame_build_unmasked(1, 1, &HI, 2, &out, 3, &olen)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_build_unmasked(1, 1, &HI, 2, &np, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_build_unmasked(1, 1, &np, 2, &out, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_build_unmasked(1, 1, &HI, m1, &out, 64, &olen)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_build_unmasked(2, 1, &buf, 125, &out, 70000, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 127)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 130)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 125)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build_unmasked(2, 1, &buf, 126, &out, 70000, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 130)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 1, 126)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 126)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build_unmasked(2, 1, &buf, 65535, &out, 70000, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 65539)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 1, 126)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 255)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 255)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build_unmasked(2, 1, &buf, 65536, &out, 70000, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 65546)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 1, 127)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 7, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 9, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build_unmasked(2, 1, &buf, 65536, &out, 65545, &olen)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_ws_frame_build(1, 1, &HI, 2, &maskp, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 129)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 130)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 4)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 73)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 7, 107)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build(1, 1, &HI, 2, &np, &out, 64, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 1, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_ws_frame_build(1, 1, &HI, 2, &maskp, &out, 7, &olen)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U1, 14, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load sl+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load hl+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load pl+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load po+0 as i64
+    c = call @chk(v, 21)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&sb, 0, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&hb, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pb, 0, 47)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&pb, 3, 98)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_url_parse(&U2, 13, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load hl+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&hb, 0, 98)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&hb, 1, 64)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&hb, 2, 99)
+    cnt = add cnt, c
+    !c
+    v = load po+0 as i64
+    c = call @chk(v, 80)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U3, 9, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U4, 10, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load po+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U5, 8, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load po+0 as i64
+    c = call @chk(v, 80)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&sb, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&hb, 0, 72)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_url_parse(&U6, 13, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U7, 4, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U8, 7, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U9, 15, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U10, 9, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load pl+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load po+0 as i64
+    c = call @chk(v, 443)
+    cnt = add cnt, c
+    !c
+    !v
+    store po+0, 555 as i64
+    v = call @sa_std_url_parse(&U1, 14, &sb, 64, &sl, &hb, 64, &hl, &pb, 2, &pl, &po)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load sl+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load hl+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load pl+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load po+0 as i64
+    c = call @chk(v, 555)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U1, 14, &sb, 64, &sl, &hb, 0, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load sl+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load hl+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U1, 14, &sb, m1, &sl, &hb, m1, &hl, &pb, m1, &pl, &po)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U1, 14, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&np, 3, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_url_parse(&U1, 0, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    fh = call @sa_fs_file_open(&PATH, 23, 14)
+    g = gt fh, 0
+    c = call @chk(g, 1)
+    cnt = add cnt, c
+    !c
+    !g
+    v = call @sa_fs_file_write(fh, &PAYLOAD, 13)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_file_close(fh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !fh
+    fh = call @sa_fs_file_open(&PATH, 23, 1)
+    store olen+0, 777 as i64
+    v = call @sa_std_read(fh, &out, 5, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 111)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_read(fh, &out, 100, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 45)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 119)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 115)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 102)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 114)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 7, 101)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_read(fh, &out, 100, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_read(fh, &out, 0, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_read(fh, &out, m1, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store olen+0, 777 as i64
+    v = call @sa_std_read(424242, &out, 5, &olen)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_file_close(fh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_read(fh, &out, 5, &olen)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    !fh
+    fh = call @sa_fs_file_open(&PATH, 23, 1)
+    v = call @sa_std_read(fh, &np, 4, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_read(fh, &out, 100, &olen)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load olen+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 111)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_file_close(fh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !fh
+    v = call @sa_host_is_bun()
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_last_error()
+    c = call @chk(v, le0)
+    cnt = add cnt, c
+    !c
+    !v
+    !le0
+    !buf
+    !out
+    !slot
+    !olen
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    !np
+    !m1
+    !finp
+    !opp
+    !maskedp
+    !offp
+    !plenp
+    !framep
+    !maskp
+    ok = eq cnt, 261
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let netx1_src = {|@const HOST = utf8:"127.0.0.1"
+@const BADHOST = utf8:"256.256.256.256"
+@const NULHOST = utf8:"a\0b"
+@const RESP = utf8:"hello"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const SCRIPTB = utf8:"import socket,time,os\nPORT=18421\ndef conn(port=PORT):\n    for _ in range(300):\n        try:\n            c=socket.create_connection(('127.0.0.1',port),timeout=30)\n            c.settimeout(30)\n            return c\n        except OSError:\n            time.sleep(0.1)\n    raise RuntimeError('connect failed')\ndef exact(c,n):\n    data=b''\n    while len(data)<n:\n        x=c.recv(n-len(data))\n        if not x: raise EOFError('eof want %d got %r'%(n,data))\n        data+=x\n    return data\ndef reply(c,want):\n    got=exact(c,len(want))\n    assert got==want,(got,want)\n# conn1 http -> ws upgrade -> frames\nc=conn()\nc.sendall(b'GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n'); reply(c,b'R1')\nc.sendall(b'POST /x HTTP/1.1\\r\\nContent-Length: 0\\r\\n\\r\\n'); reply(c,b'R2')\nc.sendall(b'GET /ws HTTP/1.1\\r\\nUpgrade: websocket\\r\\n\\r\\n'); reply(c,b'R3')\nc.sendall(bytes([0x81,0x82,1,2,3,4,0x68^1,0x69^2])); reply(c,b'R4')\nc.sendall(bytes([0x81,3])+b'abc'); reply(c,b'B1'); reply(c,b'B2')\nc.sendall(bytes([0x81,3])+b'one'+bytes([0x81,3])+b'two'); reply(c,b'R5')\nc.sendall(bytes([0x81,5])+b'three'); reply(c,b'R6')\nc.sendall(bytes([0x81])); reply(c,b'R7')\nc.sendall(bytes([0x82,1,2,3,4])); reply(c,b'R8')\nc.sendall(bytes([0x69,0x6b])); reply(c,b'R9')\nc.sendall(b'X'); reply(c,b'RA')\nc.sendall(bytes([0x81,0xfe,0,3,1,2,3,4,0x61^1,0x62^2,0x63^3])); reply(c,b'RB')\nc.sendall(bytes([0x81,0xff,0,0,0,0,1,0,0,1])); reply(c,b'RC')\nc.sendall(bytes([0x81,2])+b'ok'); reply(c,b'RD')\nc.sendall(bytes([0x81,0x85,1,2,3,4])); reply(c,b'RE')\nc.sendall(bytes([0x81,2])+b'zz'); reply(c,b'RF')\nc.close()\n# conn2 raw -> http reclassify -> raw, closed by server\nc=conn()\nc.sendall(b'hello-raw'); reply(c,b'S1')\nc.sendall(b'GET / HTTP/1.1\\r\\n\\r\\n'); reply(c,b'S2')\nc.sendall(b'zzz')\nassert c.recv(4096)==b''\nc.close()\n# capacity: cap=2, slots 3,4 live, 5th closed silently\nc3=conn(); c4=conn(); c5=conn()\nc3.sendall(b'cap3')\nassert c5.recv(4096)==b''\nc5.close()\nreply(c3,b'T3')\nc4.sendall(b'cap4')\nreply(c3,b'BC'); reply(c4,b'BC')\nassert c3.recv(4096)==b''; assert c4.recv(4096)==b''\nc3.close(); c4.close()\n# final phase after marker file\nfor _ in range(600):\n    if os.path.exists('/tmp/sa-js-netx1-go'): break\n    time.sleep(0.1)\nc=conn(18422)\nc.sendall(b'again'); reply(c,b'END')\nc.close()"
+@const GOPATH = utf8:"/tmp/sa-js-netx1-go"
+@const GODATA = utf8:"go"
+@const REQ1 = utf8:"GET / HTTP/1.1\r\nHost: x\r\n\r\n"
+@const REQ2 = utf8:"POST /x HTTP/1.1\r\nContent-Length: 0\r\n\r\n"
+@const REQ3 = utf8:"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\n\r\n"
+@const REQ4 = utf8:"GET / HTTP/1.1\r\n\r\n"
+@const HI = utf8:"hi"
+@const ABC = utf8:"abc"
+@const ONE = utf8:"one"
+@const TWO = utf8:"two"
+@const THREE = utf8:"three"
+@const P34 = hex:\x03\x04
+@const PX = utf8:"X"
+@const OKP = utf8:"ok"
+@const ZZ = utf8:"zz"
+@const RAW1 = utf8:"hello-raw"
+@const ZZZ = utf8:"zzz"
+@const CAP3 = utf8:"cap3"
+@const CAP4 = utf8:"cap4"
+@const AGAIN = utf8:"again"
+@const R1 = utf8:"R1"
+@const R2 = utf8:"R2"
+@const R3 = utf8:"R3"
+@const R4 = utf8:"R4"
+@const R5 = utf8:"R5"
+@const R6 = utf8:"R6"
+@const R7 = utf8:"R7"
+@const R8 = utf8:"R8"
+@const R9 = utf8:"R9"
+@const RA = utf8:"RA"
+@const RB = utf8:"RB"
+@const RC = utf8:"RC"
+@const RD = utf8:"RD"
+@const RE = utf8:"RE"
+@const RF = utf8:"RF"
+@const S1 = utf8:"S1"
+@const S2 = utf8:"S2"
+@const T3 = utf8:"T3"
+@const BC = utf8:"BC"
+@const B1 = utf8:"B1"
+@const B2 = utf8:"B2"
+@const ENDP = utf8:"END"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_netx_init(slot_capacity: u64, reactor_count: u32) -> i32
+@extern sa_netx_listen(&host: ptr, host_len: u64, port: u16) -> i32
+@extern sa_netx_recv_ticket(reactor_id: u32, &out_ticket: ptr) -> i32
+@extern sa_netx_push_outbound(reactor_id: u32, slot_id: u32, &msg: ptr, len: u32) -> i32
+@extern sa_netx_broadcast(reactor_id: u32, &slot_ids: ptr, n: u32, &msg: ptr, len: u32) -> i32
+@extern sa_netx_close_slot(slot_id: u32) -> i32
+@extern sa_netx_shutdown() -> i32
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_fs_remove_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    !v
+    !want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@memeq(&a: ptr, &b: ptr, n: i64) -> i64:
+L_E:
+    i = 0
+L_LOOP:
+    done = sge i, n
+    br done -> L_YES, L_CMP
+L_CMP:
+    pa = ptr_add a, i
+    pb = ptr_add b, i
+    ba = load pa+0 as u8
+    bb = load pb+0 as u8
+    !pa
+    !pb
+    eqb = eq ba, bb
+    !ba
+    !bb
+    br eqb -> L_NEXT, L_NO
+L_NEXT:
+    !eqb
+    !done
+    i = add i, 1
+    jmp L_LOOP
+L_YES:
+    !done
+    !i
+    !n
+    !a
+    !b
+    return 1
+L_NO:
+    !eqb
+    !done
+    !i
+    !n
+    !a
+    !b
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    ticket = alloc 24
+    slot = alloc 8
+    ids = alloc 16
+    np = 0 as ptr
+    store ids+0, 999 as u32
+    store ids+4, 1 as u32
+    le0 = call @sa_std_last_error()
+    r = call @sa_netx_shutdown()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&HOST, 9, 18421)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(0, 1, &RESP, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_broadcast(0, &ids, 1, &RESP, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_close_slot(1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(0, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(16, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(-1, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(4294967296, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(2, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(16, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(2, &ticket)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(-1, &ticket)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(1, &ticket)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(2, 1, &RESP, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(0, 999, &RESP, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(0, 999, &np, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_broadcast(0, &ids, 0, &RESP, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_broadcast(0, &ids, -3, &RESP, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_broadcast(0, &ids, 1, &np, 5)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(0, 1, &np, -1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_close_slot(999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_close_slot(-1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&np, 9, 18421)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&HOST, -1, 18421)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&NULHOST, 3, 18421)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&BADHOST, 15, 18421)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&HOST, 9, 18421)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&HOST, 9, 18421)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_remove_file(&GOPATH, 19)
+    !r
+    argv = alloc 48
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPTB as ptr
+    store argv+40, 2239 as u64
+    r = call @sa_std_process_spawn(&argv, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    ph = load slot+0 as i64
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 27)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &REQ1, 27)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R1, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 39)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &REQ2, 39)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(1, 1, &R2, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 40)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &REQ3, 40)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R3, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 8)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &HI, 2)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R4, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &ABC, 3)
+    cnt = add cnt, c
+    !c
+    !pp
+    store ids+0, 1 as u32
+    store ids+4, 999 as u32
+    r = call @sa_netx_broadcast(0, &ids, 2, &B1, 2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store ids+0, 999 as u32
+    store ids+4, 1 as u32
+    r = call @sa_netx_broadcast(0, &ids, 2, &B2, 2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &ONE, 3)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R5, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &TWO, 3)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R6, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &THREE, 5)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R7, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 8)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R8, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &R9, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &PX, 1)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &RA, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 8)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &ABC, 3)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &RB, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 8)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &RC, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &OKP, 2)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &RD, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 8)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &RE, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &ZZ, 2)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &RF, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 6)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_close_slot(1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(0, 1, &RESP, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 9)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &RAW1, 9)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 2, &S1, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 18)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &REQ4, 18)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 2, &S2, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &ZZZ, 3)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_close_slot(2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_close_slot(2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &CAP3, 4)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 3, &T3, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &CAP4, 4)
+    cnt = add cnt, c
+    !c
+    !pp
+    store ids+0, 3 as u32
+    store ids+4, 4 as u32
+    r = call @sa_netx_broadcast(0, &ids, 2, &BC, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_shutdown()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_shutdown()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&HOST, 9, 18421)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(1, -1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_push_outbound(0, 1, &RESP, 5)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&HOST, 9, 18423)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_shutdown()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_init(4, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_listen(&np, 0, 18422)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_write_file(&GOPATH, 19, &GODATA, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    c = call @memeq(&pp, &AGAIN, 5)
+    cnt = add cnt, c
+    !c
+    !pp
+    r = call @sa_netx_push_outbound(0, 1, &ENDP, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_netx_recv_ticket(0, &ticket)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ticket+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+4 as u16
+    c = call @chk(iv, 6)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+6 as u8
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+7 as u8
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ticket+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    pp = load ticket+8 as ptr
+    pv = pp as i64
+    nz = sgt pv, 0
+    c = call @chk(nz, 1)
+    cnt = add cnt, c
+    !c
+    !nz
+    !pv
+    !pp
+    r = call @sa_netx_shutdown()
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_last_error()
+    c = call @chk(r, le0)
+    cnt = add cnt, c
+    !c
+    !r
+    !le0
+    r = call @sa_std_process_wait(ph, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    !ph
+    done = eq cnt, 324
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let netmisc1_src = {|@const HOST = utf8:"127.0.0.1"
+@const HOST6 = utf8:"::1"
+@const ABC = utf8:"abc"
+@const HELLO = utf8:"hello"
+@const HI = utf8:"hi"
+@const NEEDLE = utf8:"127.0.0.1"
+@const LOCALHOST = utf8:"localhost"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_std_net_interface_addresses_json(&out_handle: ptr) -> i32
+@extern sa_fs_read_buffer_data(buffer: u64) -> ptr
+@extern sa_fs_read_buffer_len(buffer: u64) -> u64
+@extern sa_fs_read_buffer_free(buffer: u64) -> i32
+@extern sa_std_net_sha256_hex(&input: ptr, input_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_ja3_hash(&input: ptr, input_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_ja4_hash12(&input: ptr, input_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_socket_setsockopt(handle: u64, level: i32, opt: i32, &value: ptr, value_len: u64) -> i32
+@extern sa_std_net_socket_getsockopt(handle: u64, level: i32, opt: i32, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_socket_setsockopt_int(handle: u64, level: i32, opt: i32, value: i32) -> i32
+@extern sa_std_net_socket_getsockopt_int(handle: u64, level: i32, opt: i32, &out: ptr) -> i32
+@extern sa_std_net_error_code_from_status(status: i32) -> i32
+@extern sa_std_net_error_code_from_posix_errno(errno: i32) -> i32
+@extern sa_std_net_error_code_from_wsa_error(error: i32) -> i32
+@extern sa_std_net_error_code_from_native_error(error: i32) -> i32
+@extern sa_std_net_error_platform() -> i32
+@extern sa_std_net_error_code_name(code: i32, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_poll_wait(&handles: ptr, &interests: ptr, count: u64, timeout_ms: i64, &masks: ptr, &out_count: ptr) -> i32
+@extern sa_std_net_raw_socket(domain: i32, type: i32, protocol: i32, &out_handle: ptr) -> i32
+@extern sa_std_net_addr_reverse_lookup(addr: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_hostname(&out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(&host: ptr, host_len: u64, port: u32, &out_handle: ptr) -> i32
+@extern sa_net_addr_free(addr: u64) -> i32!
+@extern sa_net_addr_port(addr: u64) -> u32
+@extern sa_std_net_tcp_listen(&host: ptr, host_len: u64, port: u32, &out_handle: ptr, &out_bound_port: ptr) -> i32
+@extern sa_std_net_tcp_connect(&host: ptr, host_len: u64, port: u32, &out_handle: ptr) -> i32
+@extern sa_std_net_tcp_accept(listener: u64, &out_handle: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(stream: u64, &buf: ptr, len: u64, &out_len: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(stream: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_net_udp_bind(&host: ptr, host_len: u64, port: u32, &out_handle: ptr) -> i32
+@extern sa_std_net_udp_local_addr(sock: u64, &out_addr: ptr) -> i32
+@extern sa_std_net_udp_connect(sock: u64, &host: ptr, host_len: u64, port: u32) -> i32
+@extern sa_std_net_udp_send(sock: u64, &buf: ptr, len: u64, &out_len: ptr) -> i32
+@extern sa_std_net_udp_recv(sock: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_close(handle: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@contains(&hay: ptr, hlen: u64, &ndl: ptr, nlen: u64) -> i64:
+L_ENTRY:
+    i = 0
+L_OUTER:
+    lim = sub hlen, nlen
+    over = gt i, lim
+    br over -> L_NO, L_INNER_INIT
+L_INNER_INIT:
+    j = 0
+L_INNER:
+    done_j = eq j, nlen
+    br done_j -> L_YES, L_CMP
+L_CMP:
+    hp = ptr_add hay, i
+    hp2 = ptr_add hp, j
+    hb = load hp2+0 as u8
+    np = ptr_add ndl, j
+    nb = load np+0 as u8
+    eqb = eq hb, nb
+    !hp
+    !hp2
+    !hb
+    !np
+    !nb
+    br eqb -> L_NEXTJ, L_NEXTI
+L_NEXTJ:
+    !eqb
+    j = add j, 1
+    jmp L_INNER
+L_NEXTI:
+    !eqb
+    i = add i, 1
+    jmp L_OUTER
+L_YES:
+    !i
+    !j
+    !lim
+    !over
+    return 1
+L_NO:
+    !i
+    !lim
+    !over
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    handles = alloc 64
+    interests = alloc 64
+    masks = alloc 64
+    np = 0
+    v = call @sa_std_last_error()
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_status(0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_status(1)
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_status(4)
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_status(9)
+    c = call @chk(v, 14)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_status(10)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_status(-1)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_posix_errno(0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_posix_errno(13)
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_posix_errno(2)
+    c = call @chk(v, 12)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_posix_errno(11)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_posix_errno(98)
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_posix_errno(111)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_posix_errno(-2)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_posix_errno(-11)
+    c = call @chk(v, 14)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_posix_errno(999)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_wsa_error(0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_wsa_error(10013)
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_wsa_error(10035)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_wsa_error(10061)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_wsa_error(11001)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_wsa_error(11002)
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_wsa_error(5)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_native_error(111)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_from_native_error(1)
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_platform()
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_error_code_name(3, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 0
+    b = load p+0 as u8
+    c = call @chk(b, 99)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    p = ptr_add buf, 17
+    b = load p+0 as u8
+    c = call @chk(b, 100)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    store slot+0, 99 as i64
+    v = call @sa_std_net_error_code_name(3, &buf, 5, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 4
+    b = load p+0 as u8
+    c = call @chk(b, 101)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    store slot+0, 99 as i64
+    v = call @sa_std_net_error_code_name(3, &np, 0, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_name(3, &np, 5, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_error_code_name(99, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 0
+    b = load p+0 as u8
+    c = call @chk(b, 117)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    store slot+0, 99 as i64
+    v = call @sa_std_net_error_code_name(1, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_error_code_name(28, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_error_code_name(0, &buf, 64, &np)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 0
+    b = load p+0 as u8
+    c = call @chk(b, 111)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    p = ptr_add buf, 1
+    b = load p+0 as u8
+    c = call @chk(b, 107)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    store slot+0, 99 as i64
+    v = call @sa_std_net_sha256_hex(&ABC, 3, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 0
+    b = load p+0 as u8
+    c = call @chk(b, 98)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    p = ptr_add buf, 1
+    b = load p+0 as u8
+    c = call @chk(b, 97)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    p = ptr_add buf, 63
+    b = load p+0 as u8
+    c = call @chk(b, 100)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    store slot+0, 99 as i64
+    v = call @sa_std_net_sha256_hex(&ABC, 3, &buf, 63, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_sha256_hex(&np, 3, &buf, 64, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_sha256_hex(&np, 0, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 0
+    b = load p+0 as u8
+    c = call @chk(b, 101)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    p = ptr_add buf, 1
+    b = load p+0 as u8
+    c = call @chk(b, 51)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    store slot+0, 99 as i64
+    v = call @sa_std_net_sha256_hex(&ABC, -1, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 0
+    b = load p+0 as u8
+    c = call @chk(b, 101)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    store slot+0, 99 as i64
+    v = call @sa_std_net_sha256_hex(&ABC, 3, &np, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_ja3_hash(&ABC, 3, &buf, 32, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 0
+    b = load p+0 as u8
+    c = call @chk(b, 57)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    p = ptr_add buf, 31
+    b = load p+0 as u8
+    c = call @chk(b, 50)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    store slot+0, 99 as i64
+    v = call @sa_std_net_ja3_hash(&ABC, 3, &buf, 31, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_ja4_hash12(&ABC, 3, &buf, 12, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 12)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 0
+    b = load p+0 as u8
+    c = call @chk(b, 98)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    p = ptr_add buf, 11
+    b = load p+0 as u8
+    c = call @chk(b, 49)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    store slot+0, 99 as i64
+    v = call @sa_std_net_ja4_hash12(&ABC, 3, &buf, 11, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt(424242, 1, 2, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt_int(424242, 1, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_socket_setsockopt(424242, 1, 2, &HELLO, 5)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt(424242, 1, 2, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 0
+    b = load p+0 as u8
+    c = call @chk(b, 104)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    p = ptr_add buf, 4
+    b = load p+0 as u8
+    c = call @chk(b, 111)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt(424242, 1, 2, &buf, 3, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 2
+    b = load p+0 as u8
+    c = call @chk(b, 108)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt_int(424242, 1, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1819043176)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_socket_setsockopt_int(424242, 1, 2, -2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt_int(424242, 1, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 4294967294)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt(424242, 1, 2, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 0
+    b = load p+0 as u8
+    c = call @chk(b, 254)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    p = ptr_add buf, 1
+    b = load p+0 as u8
+    c = call @chk(b, 255)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    v = call @sa_std_net_socket_setsockopt(424242, 1, 2, &np, 3)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt_int(424242, 1, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 4294967294)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt(424242, 1, 3, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt(424243, 1, 2, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_socket_setsockopt(424242, 1, 2, &np, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt(424242, 1, 2, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt_int(424242, 1, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_socket_setsockopt_int(0, 6, 1, 7)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_socket_getsockopt_int(0, 6, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_hostname(&buf, 256, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    hnlen = load slot+0 as i64
+    big = gt hnlen, 0
+    v = big
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_hostname(&buf, 0, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_hostname(&buf, 256, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, hnlen)
+    cnt = add cnt, c
+    !c
+    !v
+    !hnlen
+    v = call @sa_std_net_interface_addresses_json(&np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_interface_addresses_json(&slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    fh = load slot+0 as i64
+    flen = call @sa_fs_read_buffer_len(fh)
+    big = gt flen, 50
+    v = big
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    fdata = call @sa_fs_read_buffer_data(fh)
+    p = ptr_add fdata, 0
+    b = load p+0 as u8
+    c = call @chk(b, 91)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    lasti = sub flen, 1
+    lp = ptr_add fdata, lasti
+    b = load lp+0 as u8
+    c = call @chk(b, 93)
+    cnt = add cnt, c
+    !c
+    !b
+    !lp
+    !lasti
+    v = call @contains(&fdata, flen, &NEEDLE, 9)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_fs_read_buffer_free(fh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !fh
+    !flen
+    !fdata
+    store slot+0, 99 as i64
+    v = call @sa_std_net_interface_addresses_json(&slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    fh = load slot+0 as i64
+    v = call @sa_fs_read_buffer_free(fh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !fh
+    v = call @sa_std_last_error()
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_to_socket_addr_first(&HOST, 9, 80, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1000000)
+    cnt = add cnt, c
+    !c
+    !v
+    ah = load slot+0 as i64
+    store slot+0, 99 as i64
+    v = call @sa_std_net_addr_reverse_lookup(ah, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @contains(&buf, 9, &LOCALHOST, 9)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_last_error()
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store buf+0, 65 as u8
+    store slot+0, 99 as i64
+    v = call @sa_std_net_addr_reverse_lookup(ah, &buf, 5, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 0
+    b = load p+0 as u8
+    c = call @chk(b, 65)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    v = call @sa_std_last_error()
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_to_socket_addr_first(&HOST6, 3, 80, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1000001)
+    cnt = add cnt, c
+    !c
+    !v
+    ah6 = load slot+0 as i64
+    store slot+0, 99 as i64
+    v = call @sa_std_net_addr_reverse_lookup(ah6, &buf, 64, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 99)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_last_error()
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_addr_reverse_lookup(999999, &buf, 64, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_addr_reverse_lookup(ah, &buf, 64, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_last_error()
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_addr_reverse_lookup(999999, &buf, 64, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_poll_wait(&handles, &interests, 0, 10, &masks, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_poll_wait(&handles, &interests, -1, 0, &masks, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_poll_wait(&handles, &interests, 4097, 0, &masks, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_poll_wait(&np, &interests, 1, 0, &masks, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_poll_wait(&handles, &interests, 1, 0, &masks, &np)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    store slot2+0, 99 as i64
+    v = call @sa_std_net_tcp_listen(&HOST, 9, 0, &slot, &slot2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1000002)
+    cnt = add cnt, c
+    !c
+    !v
+    lh = load slot+0 as i64
+    bport = load slot2+0 as i64
+    big = gt bport, 0
+    v = big
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store handles+0, lh as i64
+    store interests+0, 1 as i32
+    store masks+0, 99 as i32
+    store slot+0, 99 as i64
+    v = call @sa_std_net_poll_wait(&handles, &interests, 1, 0, &masks, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load masks+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_tcp_connect(&HOST, 9, bport, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1000003)
+    cnt = add cnt, c
+    !c
+    !v
+    sh = load slot+0 as i64
+    store slot+0, 99 as i64
+    v = call @sa_std_net_poll_wait(&handles, &interests, 1, 1000, &masks, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load masks+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_tcp_accept(lh, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1000004)
+    cnt = add cnt, c
+    !c
+    !v
+    sh2 = load slot+0 as i64
+    store handles+0, sh2 as i64
+    store interests+0, 1 as i32
+    store slot+0, 99 as i64
+    v = call @sa_std_net_poll_wait(&handles, &interests, 1, 0, &masks, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load masks+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_tcp_stream_write(sh, &HI, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_poll_wait(&handles, &interests, 1, 1000, &masks, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load masks+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_tcp_stream_read(sh2, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = ptr_add buf, 0
+    b = load p+0 as u8
+    c = call @chk(b, 104)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    p = ptr_add buf, 1
+    b = load p+0 as u8
+    c = call @chk(b, 105)
+    cnt = add cnt, c
+    !c
+    !b
+    !p
+    store handles+0, lh as i64
+    store handles+8, sh2 as i64
+    store interests+0, 1 as i32
+    store interests+4, 3 as i32
+    store masks+0, 99 as i32
+    store masks+4, 99 as i32
+    store slot+0, 99 as i64
+    v = call @sa_std_net_poll_wait(&handles, &interests, 2, 0, &masks, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load masks+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load masks+4 as i32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    store handles+8, 999999 as i64
+    store masks+0, 99 as i32
+    store masks+4, 99 as i32
+    store slot+0, 99 as i64
+    v = call @sa_std_net_poll_wait(&handles, &interests, 2, 0, &masks, &slot)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load masks+0 as i32
+    c = call @chk(v, 99)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load masks+4 as i32
+    c = call @chk(v, 99)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_udp_bind(&HOST, 9, 0, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1000005)
+    cnt = add cnt, c
+    !c
+    !v
+    uh = load slot+0 as i64
+    store slot+0, 99 as i64
+    v = call @sa_std_net_udp_local_addr(uh, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1000006)
+    cnt = add cnt, c
+    !c
+    !v
+    uah = load slot+0 as i64
+    uport = call @sa_net_addr_port(uah)
+    big = gt uport, 0
+    v = big
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store handles+0, uh as i64
+    store interests+0, 1 as i32
+    store slot+0, 99 as i64
+    v = call @sa_std_net_poll_wait(&handles, &interests, 1, 0, &masks, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_net_udp_connect(uh, &HOST, 9, uport)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_udp_send(uh, &HI, 2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_poll_wait(&handles, &interests, 1, 1000, &masks, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load masks+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_udp_recv(uh, &buf, 64, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_raw_socket(1, 3, 1, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_raw_socket(2, 1, 1, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_raw_socket(2, 3, 256, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_raw_socket(2, 3, -1, &slot)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot+0, 99 as i64
+    v = call @sa_std_net_raw_socket(2, 2, 0, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 1000007)
+    cnt = add cnt, c
+    !c
+    !v
+    rh = load slot+0 as i64
+    v = call @sa_std_close(rh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    !rh
+    store slot+0, 99 as i64
+    rr = call @sa_std_net_raw_socket(2, 3, 1, &slot)
+    c1 = eq rr, 4
+    c2 = eq rr, 0
+    ssum = add c1, c2
+    v = ssum
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    !c1
+    !c2
+    !rr
+    v = call @sa_std_close(uh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_close(sh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_close(sh2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_close(lh)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    !ah
+    !ah6
+    !lh
+    !sh
+    !sh2
+    !uh
+    !uah
+    !bport
+    !uport
+    !slot
+    !slot2
+    !buf
+    !handles
+    !interests
+    !masks
+    !np
+    done = eq cnt, 225
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let tui1_src = {|@const HI = utf8:"Hi"
+@const TXT = hex:\x41\x0a\x42\x0d\x43\x01\x7f\xc3\xa9\xff\x5a
+@const SURR = hex:\xed\xa0\x80\x41
+@const EV1 = hex:\x61\x01\x09\x0d
+@const EV2 = hex:\x1b\x5b\x41\x1b\x5b\x31\x3b\x35\x41\x1b\x5b\x5a\x1b\x5b\x33\x7e\x1b\x5b\x31\x35\x7e\x1b\x5b\x32\x34\x3b\x32\x7e\x1b\x5b\x39\x39\x7e\x1b\x5b\x75\x1b\x4f\x50\x1b\x4f\x78\x1b\x78
+@const EVM = hex:\x1b\x5b\x3c\x30\x3b\x31\x30\x3b\x35\x4d\x1b\x5b\x3c\x30\x3b\x31\x30\x3b\x35\x6d\x1b\x5b\x3c\x36\x34\x3b\x31\x3b\x31\x4d\x1b\x5b\x3c\x36\x35\x3b\x31\x3b\x31\x4d\x1b\x5b\x3c\x33\x32\x3b\x32\x3b\x32\x4d\x1b\x5b\x3c\x32\x38\x3b\x33\x3b\x33\x4d
+@const EVINC = hex:\x1b\x5b\x31
+@const EVUTF = hex:\xc3
+@const EVUTF2 = hex:\xa9
+@const EVESC = hex:\x1b
+@const BIG = hex:\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61\x61
+@const ONE = hex:\x61
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_std_tui_supported(&out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out_written: ptr) -> i32
+@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out_event: ptr) -> i32
+@extern sa_std_last_error() -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    !v
+    !want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_E:
+    q = ptr_add p, idx
+    v = load q+0 as u8
+    !q
+    !idx
+    !p
+    c = call @chk(v, want)
+    !v
+    !want
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 8192
+    olen = alloc 8
+    ev = alloc 32
+    np = 0 as ptr
+    defc = 4294967295 as u64
+    m1 = sub 0, 1
+    le0 = call @sa_std_last_error()
+    r = call @sa_std_tui_supported(&np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_std_tui_supported(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as u32
+    c = call @chk(iv, 15)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_create(4, 3, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 777 as i64
+    r = call @sa_std_tui_create(0, 3, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    store slot+0, 777 as i64
+    r = call @sa_std_tui_create(513, 3, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    store slot+0, 777 as i64
+    r = call @sa_std_tui_create(4, 0, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    store slot+0, 777 as i64
+    r = call @sa_std_tui_create(4, 257, &slot)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_create(4, 3, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h = load slot+0 as i64
+    c = call @chk(h, 100000)
+    cnt = add cnt, c
+    !c
+    store slot+0, 55 as i64
+    store slot2+0, 66 as i64
+    r = call @sa_std_tui_size(999999, &slot, &slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 55)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load slot2+0 as i64
+    c = call @chk(iv, 66)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_size(h, &np, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot2+0 as i64
+    c = call @chk(iv, 66)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_size(h, &slot, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 55)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_size(h, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load slot2+0 as i64
+    c = call @chk(iv, 3)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_enter(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_enter(h)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_leave(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_leave(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(h, 0, 0, &HI, 2, 16711680, defc, 1, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    store buf+0, 65 as u8
+    r = call @sa_std_tui_render(h, &buf, 1, &olen)
+    c = call @chk(r, 9)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 166)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load buf+0 as u8
+    c = call @chk(iv, 65)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_render(h, &np, 8192, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 166)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_render(h, &buf, 8192, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_render(999999, &buf, 8192, &olen)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 166)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_render(h, &buf, 166, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 166)
+    cnt = add cnt, c
+    !c
+    !iv
+    c = call @chkb(&buf, 0, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 40, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 41, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 42, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 43, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 44, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 45, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 46, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 47, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 48, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 49, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 50, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 51, 105)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 52, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 53, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 54, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 55, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 56, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 57, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 58, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 59, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 60, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 61, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 62, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 63, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 64, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 65, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 66, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 67, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 68, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 69, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 70, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 71, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 72, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 73, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 74, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 75, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 76, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 77, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 78, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 79, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 80, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 81, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 82, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 83, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 84, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 85, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 86, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 87, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 88, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 89, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 90, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 91, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 92, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 93, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 94, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 95, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 96, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 97, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 98, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 99, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 100, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 101, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 102, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 103, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 104, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 105, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 106, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 107, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 108, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 109, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 110, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 111, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 112, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 113, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 114, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 115, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 116, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 117, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 118, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 119, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 120, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 121, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 122, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 123, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 124, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 125, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 126, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 127, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 128, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 129, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 130, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 131, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 132, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 133, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 134, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 135, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 136, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 137, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 138, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 139, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 140, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 141, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 142, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 143, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 144, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 145, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 146, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 147, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 148, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 149, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 150, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 151, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 152, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 153, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 154, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 155, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 156, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 157, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 158, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 159, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 160, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 161, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 162, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 163, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 164, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 165, 109)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tui_render(h, &buf, 8192, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_render(h, &np, 0, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_flush(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_flush(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(h, 4, 0, 65, 0, defc, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(h, 0, 3, 65, 0, defc, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(h, m1, 0, 65, 0, defc, 0)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(999999, 0, 0, 65, 0, defc, 0)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(h, 0, 0, 55296, 0, defc, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(h, 0, 0, 1114112, 0, defc, 0)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_set_cell(h, 0, 0, 65, 66051, 263430, 255)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_render(h, &buf, 8192, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 51)
+    cnt = add cnt, c
+    !c
+    !iv
+    c = call @chkb(&buf, 0, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 57)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 40, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 41, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 42, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 43, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 44, 54)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 45, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 46, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 47, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 48, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 49, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 50, 109)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tui_clear(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_invalidate(999999)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_clear(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_render(h, &buf, 8192, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    pos = sgt iv, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    !iv
+    r = call @sa_std_tui_render(h, &buf, 8192, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_invalidate(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_render(h, &buf, 8192, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 136)
+    cnt = add cnt, c
+    !c
+    !iv
+    c = call @chkb(&buf, 0, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 132, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 135, 109)
+    cnt = add cnt, c
+    !c
+    store olen+0, 77 as i64
+    r = call @sa_std_tui_write_text(999999, 0, 0, &HI, 2, 0, defc, 0, &olen)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 77)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_write_text(h, 0, 0, &HI, 2, 0, defc, 0, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(h, 4, 0, &HI, 2, 0, defc, 0, &olen)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_write_text(h, 0, m1, &HI, 2, 0, defc, 0, &olen)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(h, 0, 0, &HI, m1, 0, defc, 0, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_write_text(h, 0, 0, &HI, 1048577, 0, defc, 0, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(h, 0, 0, &np, 1, 0, defc, 0, &olen)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(h, 0, 0, &np, 0, 0, defc, 0, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_write_text(h, 1, 0, &TXT, 10, 255, defc, 0, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 5)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_render(h, &buf, 8192, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 102)
+    cnt = add cnt, c
+    !c
+    !iv
+    c = call @chkb(&buf, 0, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 28, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 29, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 30, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 32, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 33, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 34, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 35, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 36, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 37, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 38, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 39, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 40, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 41, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 42, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 43, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 44, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 45, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 46, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 47, 67)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 48, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 49, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 50, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 51, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 52, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 53, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 54, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 55, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 56, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 57, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 58, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 59, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 60, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 61, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 62, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 63, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 64, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 65, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 66, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 67, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 68, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 69, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 70, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 71, 195)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 72, 169)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 73, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 74, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 75, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 76, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 77, 52)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 78, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 79, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 80, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 81, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 82, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 83, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 84, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 85, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 86, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 87, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 88, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 89, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 90, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 91, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 92, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 93, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 94, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 95, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 96, 195)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 97, 191)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 98, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 99, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 100, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 101, 109)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tui_clear(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_render(h, &buf, 8192, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_write_text(h, 0, 0, &SURR, 4, 255, defc, 0, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_render(h, &buf, 8192, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 28)
+    cnt = add cnt, c
+    !c
+    !iv
+    c = call @chkb(&buf, 0, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 49)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 51)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 11, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 12, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 13, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 14, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 15, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 16, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 17, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 18, 59)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 19, 50)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 20, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 21, 53)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 22, 109)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 23, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 24, 27)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 25, 91)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 48)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 27, 109)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tui_resize(999999, 2, 2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_resize(h, 0, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_resize(h, 513, 2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_resize(h, 2, 2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_size(h, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load slot2+0 as i64
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_render(h, &buf, 8192, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 61)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_resize(h, 4, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_render(h, &buf, 8192, &olen)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_feed(999999, &ONE, 1)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_feed(h, &ONE, m1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_feed(h, &ONE, 1048577)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_feed(h, &np, 1)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_feed(h, &np, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(999999, 0, &ev)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, &np)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_feed(h, &EV1, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 97)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 9)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 13)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_feed(h, &EV2, 44)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 1001)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 1001)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 1023)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 1010)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 1015)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 1022)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 1011)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 120)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_feed(h, &EVM, 60)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 9)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 9)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 4)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 64)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 65)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 2)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 7)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_feed(h, &EVINC, 3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 27)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 91)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 49)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_feed(h, &EVUTF, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_feed(h, &EVUTF2, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 233)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_feed(h, &EVESC, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load ev+0 as u32
+    c = call @chk(iv, 1)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+4 as u32
+    c = call @chk(iv, 27)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+8 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+12 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+16 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+20 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+24 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    iv = load ev+28 as u32
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_create(2, 2, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h2 = load slot+0 as i64
+    c = call @chk(h2, 100001)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tui_feed(h2, &BIG, 4096)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_feed(h2, &ONE, 1)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_destroy(h2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !h2
+    r = call @sa_std_tui_destroy(h2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100002)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 0
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100003)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 8
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100004)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 16
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100005)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 24
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100006)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 32
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100007)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 40
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100008)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 48
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100009)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 56
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100010)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 64
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100011)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 72
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100012)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 80
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100013)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 88
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100014)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 96
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100015)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 104
+    store q+0, iv
+    !q
+    !iv
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 100016)
+    cnt = add cnt, c
+    !c
+    q = ptr_add buf, 112
+    store q+0, iv
+    !q
+    !iv
+    store slot+0, 777 as i64
+    r = call @sa_std_tui_create(1, 1, &slot)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load slot+0 as i64
+    c = call @chk(iv, 0)
+    cnt = add cnt, c
+    !c
+    !iv
+    q = ptr_add buf, 0
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 8
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 16
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 24
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 32
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 40
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 48
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 56
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 64
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 72
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 80
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 88
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 96
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 104
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    q = ptr_add buf, 112
+    iv = load q+0 as i64
+    !q
+    r = call @sa_std_tui_destroy(iv)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !iv
+    r = call @sa_std_tui_destroy(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_destroy(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    store olen+0, 77 as i64
+    r = call @sa_std_tui_render(h, &buf, 8192, &olen)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    iv = load olen+0 as i64
+    c = call @chk(iv, 77)
+    cnt = add cnt, c
+    !c
+    !iv
+    r = call @sa_std_tui_clear(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_tui_enter(h)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    le1 = call @sa_std_last_error()
+    c = call @chk(le1, le0)
+    cnt = add cnt, c
+    !c
+    !le1
+    !le0
+    !h
+    !defc
+    !m1
+    !np
+    !slot
+    !slot2
+    !buf
+    !olen
+    !ev
+    done = eq cnt, 798
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let ssh1_src = {|@const SCRIPTB = utf8:"import socket, hashlib, base64, ctypes, os, sys\nlib = ctypes.CDLL(\"libcrypto.so.3\")\nlib.EVP_PKEY_new_raw_private_key.restype = ctypes.c_void_p\nlib.EVP_PKEY_new_raw_private_key.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]\nlib.EVP_PKEY_new_raw_public_key.restype = ctypes.c_void_p\nlib.EVP_PKEY_new_raw_public_key.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]\nfor f in (\"EVP_MD_CTX_new\", \"EVP_PKEY_CTX_new_id\", \"EVP_aes_256_gcm\", \"EVP_aes_128_gcm\", \"EVP_CIPHER_CTX_new\"):\n    getattr(lib, f).restype = ctypes.c_void_p\nVP = ctypes.c_void_p\nfor _f, _a in {\n \"EVP_PKEY_get_raw_public_key\": [VP, VP, VP],\n \"EVP_PKEY_free\": [VP], \"EVP_MD_CTX_free\": [VP], \"EVP_PKEY_CTX_free\": [VP],\n \"EVP_DigestSignInit\": [VP, VP, VP, VP, VP], \"EVP_DigestVerifyInit\": [VP, VP, VP, VP, VP],\n \"EVP_DigestSign\": [VP, VP, VP, ctypes.c_char_p, ctypes.c_size_t],\n \"EVP_DigestVerify\": [VP, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t],\n \"EVP_PKEY_keygen_init\": [VP], \"EVP_PKEY_keygen\": [VP, VP],\n \"EVP_PKEY_CTX_new\": [VP, VP], \"EVP_PKEY_derive_init\": [VP],\n \"EVP_PKEY_derive_set_peer\": [VP, VP], \"EVP_PKEY_derive\": [VP, VP, VP],\n \"EVP_EncryptInit_ex\": [VP, VP, VP, ctypes.c_char_p, ctypes.c_char_p],\n \"EVP_DecryptInit_ex\": [VP, VP, VP, ctypes.c_char_p, ctypes.c_char_p],\n \"EVP_CIPHER_CTX_ctrl\": [VP, ctypes.c_int, ctypes.c_int, VP],\n \"EVP_EncryptUpdate\": [VP, VP, VP, ctypes.c_char_p, ctypes.c_int],\n \"EVP_DecryptUpdate\": [VP, VP, VP, ctypes.c_char_p, ctypes.c_int],\n \"EVP_EncryptFinal_ex\": [VP, VP, VP], \"EVP_DecryptFinal_ex\": [VP, VP, VP],\n \"EVP_CIPHER_CTX_free\": [VP],\n}.items():\n    getattr(lib, _f).argtypes = _a\nlib.EVP_PKEY_CTX_new.restype = VP\ndef ed_pub(seed):\n    p = lib.EVP_PKEY_new_raw_private_key(1087, None, seed, 32)\n    buf = ctypes.create_string_buffer(32); ln = ctypes.c_size_t(32)\n    assert lib.EVP_PKEY_get_raw_public_key(p, buf, ctypes.byref(ln)) == 1\n    lib.EVP_PKEY_free(p)\n    return buf.raw\ndef ed_sign(seed, msg):\n    p = lib.EVP_PKEY_new_raw_private_key(1087, None, seed, 32)\n    ctx = lib.EVP_MD_CTX_new()\n    assert lib.EVP_DigestSignInit(ctx, None, None, None, p) == 1\n    sig = ctypes.create_string_buffer(64); ln = ctypes.c_size_t(64)\n    assert lib.EVP_DigestSign(ctx, sig, ctypes.byref(ln), msg, len(msg)) == 1\n    lib.EVP_MD_CTX_free(ctx); lib.EVP_PKEY_free(p)\n    return sig.raw[:ln.value]\ndef ed_verify(pub, msg, sig):\n    p = lib.EVP_PKEY_new_raw_public_key(1087, None, pub, 32)\n    ctx = lib.EVP_MD_CTX_new()\n    ok = lib.EVP_DigestVerifyInit(ctx, None, None, None, p) == 1 and \\\n         lib.EVP_DigestVerify(ctx, sig, len(sig), msg, len(msg)) == 1\n    lib.EVP_MD_CTX_free(ctx); lib.EVP_PKEY_free(p)\n    return ok\ndef x25519_keypair():\n    ctx = lib.EVP_PKEY_CTX_new_id(1034, None)\n    assert lib.EVP_PKEY_keygen_init(ctx) == 1\n    p = ctypes.c_void_p(0)\n    assert lib.EVP_PKEY_keygen(ctx, ctypes.byref(p)) == 1\n    buf = ctypes.create_string_buffer(32); ln = ctypes.c_size_t(32)\n    assert lib.EVP_PKEY_get_raw_public_key(p, buf, ctypes.byref(ln)) == 1\n    lib.EVP_PKEY_CTX_free(ctx)\n    return p, buf.raw\ndef x25519_derive(priv, peer_pub):\n    peer = lib.EVP_PKEY_new_raw_public_key(1034, None, peer_pub, 32)\n    ctx = lib.EVP_PKEY_CTX_new(priv, None)\n    assert lib.EVP_PKEY_derive_init(ctx) == 1\n    assert lib.EVP_PKEY_derive_set_peer(ctx, peer) == 1\n    buf = ctypes.create_string_buffer(32); ln = ctypes.c_size_t(32)\n    assert lib.EVP_PKEY_derive(ctx, buf, ctypes.byref(ln)) == 1\n    lib.EVP_PKEY_CTX_free(ctx); lib.EVP_PKEY_free(peer)\n    return buf.raw[:ln.value]\ndef gcm(key, nonce, aad, data, tag=None):\n    ctx = lib.EVP_CIPHER_CTX_new()\n    cipher = lib.EVP_aes_256_gcm() if len(key) == 32 else lib.EVP_aes_128_gcm()\n    out = ctypes.create_string_buffer(len(data) + 16)\n    outl = ctypes.c_int(0); finl = ctypes.c_int(0)\n    if tag is None:\n        assert lib.EVP_EncryptInit_ex(ctx, cipher, None, None, None) == 1\n        assert lib.EVP_CIPHER_CTX_ctrl(ctx, 9, len(nonce), None) == 1\n        assert lib.EVP_EncryptInit_ex(ctx, None, None, key, nonce) == 1\n        assert lib.EVP_EncryptUpdate(ctx, None, ctypes.byref(outl), aad, len(aad)) == 1\n        assert lib.EVP_EncryptUpdate(ctx, out, ctypes.byref(outl), data, len(data)) == 1\n        n = outl.value\n        assert lib.EVP_EncryptFinal_ex(ctx, ctypes.byref(out, n), ctypes.byref(finl)) == 1\n        n += finl.value\n        tbuf = ctypes.create_string_buffer(16)\n        assert lib.EVP_CIPHER_CTX_ctrl(ctx, 16, 16, tbuf) == 1\n        lib.EVP_CIPHER_CTX_free(ctx)\n        return out.raw[:n], tbuf.raw\n    assert lib.EVP_DecryptInit_ex(ctx, cipher, None, None, None) == 1\n    assert lib.EVP_CIPHER_CTX_ctrl(ctx, 9, len(nonce), None) == 1\n    assert lib.EVP_DecryptInit_ex(ctx, None, None, key, nonce) == 1\n    assert lib.EVP_DecryptUpdate(ctx, None, ctypes.byref(outl), aad, len(aad)) == 1\n    assert lib.EVP_DecryptUpdate(ctx, out, ctypes.byref(outl), data, len(data)) == 1\n    n = outl.value\n    assert lib.EVP_CIPHER_CTX_ctrl(ctx, 17, 16, tag) == 1\n    assert lib.EVP_DecryptFinal_ex(ctx, ctypes.byref(out, n), ctypes.byref(finl)) == 1\n    n += finl.value\n    lib.EVP_CIPHER_CTX_free(ctx)\n    return out.raw[:n]\ndef S(b):\n    if isinstance(b, str): b = b.encode()\n    return len(b).to_bytes(4, \"big\") + b\ndef mpint(b):\n    b = b.lstrip(b\"\\0\")\n    if not b: return S(b\"\")\n    if b[0] & 128: b = b\"\\0\" + b\n    return S(b)\nclass R:\n    def __init__(s, buf): s.buf = buf; s.pos = 0\n    def bytes(s, n):\n        o = s.buf[s.pos:s.pos+n]; assert len(o) == n; s.pos += n; return o\n    def u8(s): return s.bytes(1)[0]\n    def u32(s): return int.from_bytes(s.bytes(4), \"big\")\n    def string(s): return s.bytes(s.u32())\n    def boolean(s): return s.u8() != 0\n    def names(s):\n        t = s.string().decode()\n        return t.split(\",\") if t else []\nHOST_SEED = bytes(range(32))\nHOST_PUB = ed_pub(HOST_SEED)\nHOST_BLOB = S(\"ssh-ed25519\") + S(HOST_PUB)\nclass Conn:\n    def __init__(s, c, role):\n        s.c = c; s.role = role; s.buf = b\"\"\n        s.send_cipher = None; s.recv_cipher = None\n    def exact(s, n):\n        while len(s.buf) < n:\n            x = s.c.recv(65536)\n            if not x: raise EOFError\n            s.buf += x\n        o, s.buf = s.buf[:n], s.buf[n:]\n        return o\n    def line(s):\n        while b\"\\n\" not in s.buf:\n            x = s.c.recv(65536)\n            if not x: raise EOFError\n            s.buf += x\n        i = s.buf.index(b\"\\n\")\n        o, s.buf = s.buf[:i].rstrip(b\"\\r\"), s.buf[i+1:]\n        return o.decode()\n    def send_raw(s, data): s.c.sendall(data)\n    def send_packet(s, payload):\n        if s.send_cipher is None:\n            base = 4 + 1 + len(payload)\n            pad = (8 - base % 8) % 8\n            if pad < 4: pad += 8\n            wire = (1 + len(payload) + pad).to_bytes(4, \"big\") + bytes([pad]) + payload + os.urandom(pad)\n            s.c.sendall(wire)\n        else:\n            key, iv, counter = s.send_cipher\n            base = 1 + len(payload)\n            pad = (16 - base % 16) % 16\n            if pad < 4: pad += 16\n            body = bytes([pad]) + payload + os.urandom(pad)\n            lenstr = len(body).to_bytes(4, \"big\")\n            nonce = iv[:4] + ((int.from_bytes(iv[4:], \"big\") + counter) % (1 << 64)).to_bytes(8, \"big\")\n            ct, tag = gcm(key, nonce, lenstr, body)\n            s.send_cipher = (key, iv, counter + 1)\n            s.c.sendall(lenstr + ct + tag)\n    def recv_packet(s):\n        lenstr = s.exact(4)\n        plen = int.from_bytes(lenstr, \"big\")\n        assert 5 <= plen <= 35000, plen\n        if s.recv_cipher is None:\n            body = s.exact(plen)\n            pad = body[0]\n            return body[1:1 + plen - 1 - pad]\n        rest = s.exact(plen + 16)\n        key, iv, counter = s.recv_cipher\n        nonce = iv[:4] + ((int.from_bytes(iv[4:], \"big\") + counter) % (1 << 64)).to_bytes(8, \"big\")\n        body = gcm(key, nonce, lenstr, rest[:plen], rest[plen:])\n        s.recv_cipher = (key, iv, counter + 1)\n        pad = body[0]\n        return body[1:len(body) - pad]\n    def recv_msg(s):\n        while True:\n            p = s.recv_packet()\n            if p[0] in (2, 3, 4, 7):\n                continue\n            assert p[0] != 1, \"disconnect\"\n            return p\n    def kexinit(s, enc=(\"aes256-gcm@openssh.com\", \"aes128-gcm@openssh.com\"),\n                kex=(\"curve25519-sha256\", \"curve25519-sha256@libssh.org\")):\n        lists = [kex, (\"ssh-ed25519\",), enc, enc,\n                 (\"hmac-sha2-256\",), (\"hmac-sha2-256\",),\n                 (\"none\",), (\"none\",), (), ()]\n        return b\"\\x14\" + os.urandom(16) + b\"\".join(S(\",\".join(l)) for l in lists) + b\"\\0\" + (0).to_bytes(4, \"big\")\n    def parse_kexinit(s, payload):\n        r = R(payload)\n        assert r.u8() == 20\n        r.bytes(16)\n        return [r.names() for _ in range(10)]\n    def handshake(s, enc=None, bad_sig=False, banner=()):\n        for b in banner:\n            s.send_raw(b + b\"\\r\\n\")\n        s.send_raw(b\"SSH-2.0-fakepeer\\r\\n\")\n        peer_version = None\n        while True:\n            line = s.line()\n            if line.startswith(\"SSH-\"):\n                peer_version = line\n                break\n        ours = s.kexinit(enc=enc) if enc else s.kexinit()\n        s.send_packet(ours)\n        peer_payload = s.recv_msg()\n        peer_lists = s.parse_kexinit(peer_payload)\n        our_lists = s.parse_kexinit(ours)\n        client_lists = our_lists if s.role == \"client\" else peer_lists\n        server_lists = peer_lists if s.role == \"client\" else our_lists\n        def neg(i):\n            for a in client_lists[i]:\n                if a in server_lists[i]: return a\n            raise AssertionError(\"no common alg %d\" % i)\n        enc_c, enc_s = neg(2), neg(3)\n        v_c = \"SSH-2.0-fakepeer\" if s.role == \"client\" else peer_version\n        v_s = peer_version if s.role == \"client\" else \"SSH-2.0-fakepeer\"\n        i_c = ours if s.role == \"client\" else peer_payload\n        i_s = peer_payload if s.role == \"client\" else ours\n        priv, q_ours = x25519_keypair()\n        if s.role == \"client\":\n            s.send_packet(b\"\\x1e\" + S(q_ours))\n            reply = s.recv_msg()\n            r = R(reply)\n            assert r.u8() == 31\n            blob = r.string(); q_s = r.string(); sig_blob = r.string()\n            q_c = q_ours\n            k = x25519_derive(priv, q_s)\n            h = hashlib.sha256(S(v_c) + S(v_s) + S(i_c) + S(i_s) + S(blob)\n                               + S(q_c) + S(q_s) + mpint(k)).digest()\n            sr = R(sig_blob)\n            assert sr.string() == b\"ssh-ed25519\"\n            sig = sr.string()\n            br = R(blob)\n            assert br.string() == b\"ssh-ed25519\"\n            pub = br.string()\n            assert ed_verify(pub, h, sig), \"host sig\"\n            s.host_blob = blob\n        else:\n            init = s.recv_msg()\n            r = R(init)\n            assert r.u8() == 30\n            q_c = r.string()\n            q_s = q_ours\n            k = x25519_derive(priv, q_c)\n            h = hashlib.sha256(S(v_c) + S(v_s) + S(i_c) + S(i_s) + S(HOST_BLOB)\n                               + S(q_c) + S(q_s) + mpint(k)).digest()\n            sig = ed_sign(HOST_SEED, h)\n            if bad_sig: sig = bytes([sig[0] ^ 1]) + sig[1:]\n            s.send_packet(b\"\\x1f\" + S(HOST_BLOB) + S(q_s)\n                          + S(S(\"ssh-ed25519\") + S(sig)))\n        s.session_id = h\n        def derive(letter, ln):\n            km = mpint(k)\n            acc = hashlib.sha256(km + h + letter + h).digest()\n            while len(acc) < ln:\n                acc += hashlib.sha256(km + h + acc).digest()\n            return acc[:ln]\n        keylen = lambda e: 32 if e.startswith(\"aes256\") else 16\n        iv_c, iv_s = derive(b\"A\", 12), derive(b\"B\", 12)\n        key_c, key_s = derive(b\"C\", keylen(enc_c)), derive(b\"D\", keylen(enc_s))\n        if s.role == \"client\":\n            s.send_cipher = (key_c, iv_c, 0)\n            recv_cipher = (key_s, iv_s, 0)\n        else:\n            s.send_cipher = (key_s, iv_s, 0)\n            recv_cipher = (key_c, iv_c, 0)\n        plain_send = s.send_cipher\n        s.send_cipher = None\n        s.send_packet(b\"\\x15\")\n        s.send_cipher = plain_send\n        nk = s.recv_msg()\n        assert nk[0] == 21, nk\n        s.recv_cipher = recv_cipher\n    def expect_service(s):\n        p = s.recv_msg()\n        r = R(p)\n        assert r.u8() == 5 and r.string() == b\"ssh-userauth\"\n        s.send_packet(b\"\\x06\" + S(\"ssh-userauth\"))\n    def auth_failure(s, methods=b\"password,publickey\"):\n        s.send_packet(bytes([51]) + S(methods) + b\"\\0\")\n    def close(s):\n        try: s.c.close()\n        except Exception: pass\n\nPLAIN_PEM = \"\"\"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACC46FjlvkGVf71bUC4ZvI/RtrMmj7aagoWiuPzkeOt8UgAAAJiALuKjgC7i\nowAAAAtzc2gtZWQyNTUxOQAAACC46FjlvkGVf71bUC4ZvI/RtrMmj7aagoWiuPzkeOt8Ug\nAAAEASYx0jRPrQDBV4xDYVVHSOVTe22HqAKSJkdiyClKcXorjoWOW+QZV/vVtQLhm8j9G2\nsyaPtpqChaK4/OR463xSAAAAEXJvb3RAaHRjaC1ydW50aW1lAQIDBA==\n-----END OPENSSH PRIVATE KEY-----\n\"\"\"\nENC_PEM = \"\"\"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABAl6FMuPu\nzlcYO8GDH+3WZYAAAAGAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIFnOTET61tFxyYSF\nAmAGPhe6biYjpvO2XYIwjKuFm9VmAAAAoCKGiBIWKw+CVt++32hzHIM2h/Gx145AQzKmsE\nVwizo/QU4UrPIJJ5aJflTV8K0nmvncMQDCAXVs1OacyLxIfIfER+sgoWkhmASv+vIX3Hou\n0fX9v0mclma10dHcUiODTyxj5ojzrGSqJ1BxQZzsVGAMIA5baXDbPGEya/RcLyPrG5KKAp\niA3rPTcas2mG7oB0y8zW2f5vgD3G4NCxKiSjw=\n-----END OPENSSH PRIVATE KEY-----\n\"\"\"\nPKCS8_PEM = \"\"\"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEINCjg91fTjpkHUQPO4u+9YBoeftwp/kxN4odGyhpa/Lc\n-----END PRIVATE KEY-----\n\"\"\"\nPLAIN_BLOB = bytes.fromhex(\"0000000b7373682d6564323535313900000020b8e858e5be41957fbd5b502e19bc8fd1b6b3268fb69a8285a2b8fce478eb7c52\")\nENC_BLOB = bytes.fromhex(\"0000000b7373682d656432353531390000002059ce4c44fad6d171c984850260063e17ba6e2623a6f3b65d82308cab859bd566\")\nPKCS8_PUB = bytes.fromhex(\"7e574093057a2655ceae249c32e40c6edab8eb792857d4ad1e2571a8e7fb5691\")\nPKCS8_BLOB = S(\"ssh-ed25519\") + S(PKCS8_PUB)\ndef write_keys():\n    pub = HOST_PUB\n    priv = (0x11223344).to_bytes(4, \"big\") * 2 + S(\"ssh-ed25519\") + S(pub) \\\n        + S(HOST_SEED + pub) + S(\"\")\n    pad = (8 - len(priv) % 8) % 8\n    priv += bytes(range(1, pad + 1))\n    body = b\"openssh-key-v1\\0\" + S(\"none\") + S(\"none\") + S(\"\") \\\n        + (1).to_bytes(4, \"big\") + S(HOST_BLOB) + S(priv)\n    b64 = base64.b64encode(body).decode()\n    lines = [b64[i:i+70] for i in range(0, len(b64), 70)]\n    pem = \"-----BEGIN OPENSSH PRIVATE KEY-----\\n\" + \"\\n\".join(lines) \\\n        + \"\\n-----END OPENSSH PRIVATE KEY-----\\n\"\n    open(\"/tmp/sa_ssh1_hostkey\", \"w\").write(pem)\n    open(\"/tmp/sa_ssh1_plain\", \"w\").write(PLAIN_PEM)\n    open(\"/tmp/sa_ssh1_enc\", \"w\").write(ENC_PEM)\n    open(\"/tmp/sa_ssh1_pkcs8\", \"w\").write(PKCS8_PEM)\ndef pubkey_auth(conn, blob):\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 50 and r.string() == b\"bear\"\n    assert r.string() == b\"ssh-connection\"\n    assert r.string() == b\"publickey\"\n    assert r.boolean() == False\n    assert r.string() == b\"ssh-ed25519\"\n    assert r.string() == blob\n    conn.send_packet(bytes([60]) + S(\"ssh-ed25519\") + S(blob))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 50 and r.string() == b\"bear\"\n    r.string(); assert r.string() == b\"publickey\"\n    assert r.boolean() == True\n    assert r.string() == b\"ssh-ed25519\"\n    assert r.string() == blob\n    sig_blob = r.string()\n    sr = R(sig_blob)\n    assert sr.string() == b\"ssh-ed25519\"\n    sig = sr.string()\n    data = S(conn.session_id) + bytes([50]) + S(\"bear\") + S(\"ssh-connection\") \\\n        + S(\"publickey\") + b\"\\x01\" + S(\"ssh-ed25519\") + S(blob)\n    br = R(blob); br.string(); pub = br.string()\n    assert ed_verify(pub, data, sig)\n    conn.send_packet(bytes([52]))\ndef exec_channel(conn, cmd, out, err, code):\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 90 and r.string() == b\"session\"\n    sender = r.u32(); r.u32(); r.u32()\n    conn.send_packet(bytes([91]) + sender.to_bytes(4, \"big\") + (7).to_bytes(4, \"big\")\n                     + (2097152).to_bytes(4, \"big\") + (32768).to_bytes(4, \"big\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 98 and r.u32() == 7 and r.string() == b\"exec\"\n    assert r.boolean() == True\n    assert r.string() == cmd\n    conn.send_packet(bytes([99]) + sender.to_bytes(4, \"big\"))\n    if out:\n        conn.send_packet(bytes([94]) + sender.to_bytes(4, \"big\") + S(out))\n    if err:\n        conn.send_packet(bytes([95]) + sender.to_bytes(4, \"big\")\n                         + (1).to_bytes(4, \"big\") + S(err))\n    conn.send_packet(bytes([98]) + sender.to_bytes(4, \"big\")\n                     + S(\"exit-status\") + b\"\\0\" + code.to_bytes(4, \"big\"))\n    conn.send_packet(bytes([96]) + sender.to_bytes(4, \"big\"))\n    conn.send_packet(bytes([97]) + sender.to_bytes(4, \"big\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 97 and r.u32() == 7\ndef server_mode(port):\n    write_keys()\n    srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n    srv.bind((\"127.0.0.1\", port)); srv.listen(8)\n    def accept():\n        c, _ = srv.accept(); c.settimeout(15)\n        return c\n    # A main\n    conn = Conn(accept(), \"server\")\n    conn.handshake(enc=(\"aes128-gcm@openssh.com\",), banner=(b\"hello banner\",))\n    conn.expect_service()\n    for want_pw, ok in ((b\"wrong\", False), (b\"secret\", True)):\n        p = conn.recv_msg(); r = R(p)\n        assert r.u8() == 50 and r.string() == b\"bear\"\n        assert r.string() == b\"ssh-connection\"\n        assert r.string() == b\"password\"\n        assert r.boolean() == False\n        assert r.string() == want_pw\n        if ok:\n            conn.send_packet(bytes([52]))\n        else:\n            conn.auth_failure()\n    exec_channel(conn, b\"echo hi\", b\"hello out\\n\", b\"oops\\n\", 7)\n    # sftp\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 90 and r.string() == b\"session\"\n    sender = r.u32(); r.u32(); r.u32()\n    conn.send_packet(bytes([91]) + sender.to_bytes(4, \"big\") + (8).to_bytes(4, \"big\")\n                     + (2097152).to_bytes(4, \"big\") + (32768).to_bytes(4, \"big\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 98 and r.u32() == 8 and r.string() == b\"subsystem\"\n    assert r.boolean() == True and r.string() == b\"sftp\"\n    conn.send_packet(bytes([99]) + sender.to_bytes(4, \"big\"))\n    def sftp_recv():\n        data = b\"\"\n        while len(data) < 4 or len(data) < 4 + int.from_bytes(data[:4], \"big\"):\n            p = conn.recv_msg(); r = R(p)\n            assert r.u8() == 94; r.u32(); data += r.string()\n        return data[4:4 + int.from_bytes(data[:4], \"big\")]\n    def sftp_send(payload):\n        conn.send_packet(bytes([94]) + sender.to_bytes(4, \"big\")\n                         + S(len(payload).to_bytes(4, \"big\") + payload))\n    def status(rid, code):\n        sftp_send(bytes([101]) + rid.to_bytes(4, \"big\")\n                  + code.to_bytes(4, \"big\") + S(\"\") + S(\"\"))\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 1 and r.u32() == 3\n    sftp_send(bytes([2]) + (3).to_bytes(4, \"big\"))\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 3; rid = r.u32()\n    assert r.string() == b\"/tmp/x.txt\" and r.u32() == 1 and r.u32() == 0\n    sftp_send(bytes([102]) + rid.to_bytes(4, \"big\") + S(b\"h1\"))\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 5; rid = r.u32(); assert r.string() == b\"h1\"\n    assert int.from_bytes(r.bytes(8), \"big\") == 0 and r.u32() == 32768\n    sftp_send(bytes([103]) + rid.to_bytes(4, \"big\") + S(b\"filedata\"))\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 5; rid = r.u32(); r.string()\n    assert int.from_bytes(r.bytes(8), \"big\") == 8\n    status(rid, 1)\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 4; rid = r.u32(); assert r.string() == b\"h1\"\n    status(rid, 0)\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 3; rid = r.u32()\n    assert r.string() == b\"/tmp/y.txt\" and r.u32() == (2 | 8 | 16) and r.u32() == 0\n    sftp_send(bytes([102]) + rid.to_bytes(4, \"big\") + S(b\"h2\"))\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 6; rid = r.u32(); assert r.string() == b\"h2\"\n    assert int.from_bytes(r.bytes(8), \"big\") == 0\n    assert r.string() == b\"wdata\"\n    status(rid, 0)\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 4; rid = r.u32(); assert r.string() == b\"h2\"\n    status(rid, 0)\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 16; rid = r.u32(); assert r.string() == b\"/tmp\"\n    attrs = (1 | 2 | 4).to_bytes(4, \"big\") + (4096).to_bytes(8, \"big\") \\\n        + (1000).to_bytes(4, \"big\") + (1000).to_bytes(4, \"big\") \\\n        + (0o40755).to_bytes(4, \"big\")\n    sftp_send(bytes([104]) + rid.to_bytes(4, \"big\") + attrs)\n    p = sftp_recv(); r = R(p)\n    assert r.u8() == 16; rid = r.u32(); assert r.string() == b\"/nope\"\n    status(rid, 2)\n    p = conn.recv_packet()\n    assert p[0] == 1\n    conn.close()\n    # B garbage banner then EOF\n    c = accept(); c.sendall(b\"hello\\n\"); c.close()\n    # C old version\n    c = accept(); c.sendall(b\"SSH-1.5-old\\r\\n\")\n    try:\n        while c.recv(4096): pass\n    except Exception: pass\n    c.close()\n    # D no common kex\n    conn = Conn(accept(), \"server\")\n    conn.send_raw(b\"SSH-2.0-fakepeer\\r\\n\")\n    while True:\n        if conn.line().startswith(\"SSH-\"): break\n    conn.send_packet(conn.kexinit(kex=(\"diffie-hellman-group14-sha256\",)))\n    p = conn.recv_msg()\n    assert p[0] == 20\n    conn.close()\n    # E bad host signature\n    conn = Conn(accept(), \"server\")\n    try:\n        conn.handshake(bad_sig=True)\n    except Exception:\n        pass\n    conn.close()\n    # F plain keyfile\n    conn = Conn(accept(), \"server\")\n    conn.handshake()\n    conn.expect_service()\n    pubkey_auth(conn, PLAIN_BLOB)\n    exec_channel(conn, b\"keycmd\", b\"keyout\", b\"\", 0)\n    p = conn.recv_packet(); assert p[0] == 1\n    conn.close()\n    # G enc + pkcs8 keyfiles on one connection\n    conn = Conn(accept(), \"server\")\n    conn.handshake()\n    conn.expect_service()\n    pubkey_auth(conn, ENC_BLOB)\n    p = conn.recv_packet(); assert p[0] == 1\n    conn.close()\n    srv.close()\ndef client_mode(port):\n    seed = bytes(range(32, 64))\n    pub = ed_pub(seed)\n    blob = S(\"ssh-ed25519\") + S(pub)\n    # conn1 password + exec\n    c = socket.create_connection((\"127.0.0.1\", port), timeout=15)\n    conn = Conn(c, \"client\")\n    conn.handshake()\n    assert conn.host_blob == HOST_BLOB\n    conn.send_packet(b\"\\x05\" + S(\"ssh-userauth\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 6 and r.string() == b\"ssh-userauth\"\n    for pw, want in ((b\"wrong\", 51), (b\"secret\", 52)):\n        conn.send_packet(bytes([50]) + S(\"bear\") + S(\"ssh-connection\")\n                         + S(\"password\") + b\"\\0\" + S(pw))\n        p = conn.recv_msg(); r = R(p)\n        assert r.u8() == want, p\n        if want == 51:\n            assert r.string() == b\"password,publickey\"\n            assert r.boolean() == False\n    conn.send_packet(bytes([90]) + S(\"session\") + (5).to_bytes(4, \"big\")\n                     + (2097152).to_bytes(4, \"big\") + (32768).to_bytes(4, \"big\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 91 and r.u32() == 5\n    remote = r.u32(); r.u32(); r.u32()\n    conn.send_packet(bytes([98]) + remote.to_bytes(4, \"big\") + S(\"exec\")\n                     + b\"\\x01\" + S(\"srv cmd\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 99 and r.u32() == 5\n    conn.send_packet(bytes([94]) + remote.to_bytes(4, \"big\") + S(b\"pingdata\"))\n    got = []\n    while True:\n        p = conn.recv_msg(); r = R(p)\n        t = r.u8(); assert r.u32() == 5\n        if t == 94: got.append((b\"out\", r.string()))\n        elif t == 95:\n            assert r.u32() == 1\n            got.append((b\"err\", r.string()))\n        elif t == 98:\n            assert r.string() == b\"exit-status\"\n            assert r.boolean() == False\n            got.append((b\"exit\", r.u32()))\n        elif t == 96: got.append((b\"eof\", None))\n        elif t == 97:\n            got.append((b\"close\", None))\n            break\n        else: raise AssertionError(t)\n    assert got == [(b\"out\", b\"srv out\\n\"), (b\"err\", b\"srv err\\n\"),\n                   (b\"exit\", 3), (b\"eof\", None), (b\"close\", None)], got\n    conn.send_packet(bytes([97]) + remote.to_bytes(4, \"big\"))\n    p = conn.recv_packet()\n    assert p[0] == 1\n    conn.close()\n    # conn2 pubkey query + signed + shell\n    c = socket.create_connection((\"127.0.0.1\", port), timeout=15)\n    conn = Conn(c, \"client\")\n    conn.handshake()\n    conn.send_packet(b\"\\x05\" + S(\"ssh-userauth\"))\n    p = conn.recv_msg(); assert p[0] == 6\n    conn.send_packet(bytes([50]) + S(\"bear\") + S(\"ssh-connection\")\n                     + S(\"publickey\") + b\"\\0\" + S(\"ssh-ed25519\") + S(blob))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 60 and r.string() == b\"ssh-ed25519\" and r.string() == blob\n    data = S(conn.session_id) + bytes([50]) + S(\"bear\") + S(\"ssh-connection\") \\\n        + S(\"publickey\") + b\"\\x01\" + S(\"ssh-ed25519\") + S(blob)\n    sig = ed_sign(seed, data)\n    conn.send_packet(bytes([50]) + S(\"bear\") + S(\"ssh-connection\")\n                     + S(\"publickey\") + b\"\\x01\" + S(\"ssh-ed25519\") + S(blob)\n                     + S(S(\"ssh-ed25519\") + S(sig)))\n    p = conn.recv_msg(); assert p[0] == 52\n    conn.send_packet(bytes([90]) + S(\"session\") + (9).to_bytes(4, \"big\")\n                     + (2097152).to_bytes(4, \"big\") + (32768).to_bytes(4, \"big\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 91 and r.u32() == 9\n    remote = r.u32(); r.u32(); r.u32()\n    conn.send_packet(bytes([98]) + remote.to_bytes(4, \"big\") + S(\"pty-req\")\n                     + b\"\\x01\" + S(\"xterm\") + (80).to_bytes(4, \"big\")\n                     + (24).to_bytes(4, \"big\") + (0).to_bytes(4, \"big\")\n                     + (0).to_bytes(4, \"big\") + S(b\"\"))\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 99 and r.u32() == 9\n    conn.send_packet(bytes([98]) + remote.to_bytes(4, \"big\") + S(\"shell\") + b\"\\x01\")\n    p = conn.recv_msg(); r = R(p)\n    assert r.u8() == 99 and r.u32() == 9\n    got = []\n    while True:\n        p = conn.recv_msg(); r = R(p)\n        t = r.u8(); assert r.u32() == 9\n        if t == 94: got.append((b\"out\", r.string()))\n        elif t == 98:\n            assert r.string() == b\"exit-status\"\n            r.boolean()\n            got.append((b\"exit\", r.u32()))\n        elif t == 96: got.append((b\"eof\", None))\n        elif t == 97:\n            got.append((b\"close\", None))\n            break\n        else: raise AssertionError(t)\n    assert got == [(b\"out\", b\"sh\\n\"), (b\"exit\", 0),\n                   (b\"eof\", None), (b\"close\", None)], got\n    conn.send_packet(bytes([97]) + remote.to_bytes(4, \"big\"))\n    p = conn.recv_packet()\n    assert p[0] == 1\n    conn.close()\nif __name__ == \"__main__\":\n    if sys.argv[1] == \"server\":\n        server_mode(int(sys.argv[2]))\n    else:\n        client_mode(int(sys.argv[2]))\n"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const MODE_S = utf8:"server"
+@const MODE_C = utf8:"client"
+@const PORT_S = utf8:"18411"
+@const PORT_C = utf8:"18412"
+@const HOST = utf8:"127.0.0.1"
+@const USER = utf8:"bear"
+@const WRONG = utf8:"wrong"
+@const PASS = utf8:"secret"
+@const CMD = utf8:"echo hi"
+@const KEYCMD = utf8:"keycmd"
+@const FP = utf8:"lbmsoA0yIEcEiVDRnMWuzm+nV+3ZEEpVIURqFoeSspg="
+@const HELLOUT = utf8:"hello out\n"
+@const OOPS = utf8:"oops\n"
+@const FILEDATA = utf8:"filedata"
+@const WDATA = utf8:"wdata"
+@const KEYOUT = utf8:"keyout"
+@const PATH_X = utf8:"/tmp/x.txt"
+@const PATH_Y = utf8:"/tmp/y.txt"
+@const PATH_TMP = utf8:"/tmp"
+@const PATH_NOPE = utf8:"/nope"
+@const HKPATH = utf8:"/tmp/sa_ssh1_hostkey"
+@const PLAINPATH = utf8:"/tmp/sa_ssh1_plain"
+@const ENCPATH = utf8:"/tmp/sa_ssh1_enc"
+@const PKCS8PATH = utf8:"/tmp/sa_ssh1_pkcs8"
+@const BADPATH = utf8:"/tmp/sa_ssh1_missing"
+@const HUNTER = utf8:"hunter2"
+@const BADPASS = utf8:"nope"
+@const SRVCMD = utf8:"srv cmd"
+@const PINGDATA = utf8:"pingdata"
+@const SRVOUT = utf8:"srv out\n"
+@const SRVERR = utf8:"srv err\n"
+@const SHOUT = utf8:"sh\n"
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_buffer_data(buffer: u64) -> ptr
+@extern sa_std_ssh_buffer_len(buffer: u64) -> u64
+@extern sa_std_ssh_buffer_free(buffer: u64) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_server_listen(&addr: ptr, addr_len: u64, port: u32, &hostkey: ptr, hostkey_len: u64, &out: ptr) -> i32
+@extern sa_std_ssh_server_accept(bind: ptr, &out: ptr) -> i32
+@extern sa_std_ssh_server_bind_close(bind: ptr) -> i32
+@extern sa_std_ssh_server_auth_next(session: ptr, &out_kind: ptr, &out_user: ptr, &out_secret: ptr, &out_state: ptr) -> i32
+@extern sa_std_ssh_server_auth_accept(session: ptr) -> i32
+@extern sa_std_ssh_server_auth_deny(session: ptr) -> i32
+@extern sa_std_ssh_server_channel_accept(session: ptr, &out: ptr) -> i32
+@extern sa_std_ssh_server_channel_exec(session: ptr, &out_kind: ptr, &out_command: ptr) -> i32
+@extern sa_std_ssh_server_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &buf: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: u32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    slot3 = alloc 8
+    slot4 = alloc 8
+    buf = alloc 512
+    argv = alloc 80
+    np = 0 as ptr
+    neg = sub 0, 1
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_std_ssh_supported(&np)
+    c1 = call @chk(v1, 1)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 77 as i64
+    v2 = call @sa_std_ssh_supported(&slot)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as u32
+    c3 = call @chk(v3, 3)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_std_ssh_buffer_data(424242)
+    c4 = call @chk(v4, 0)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    v5 = call @sa_std_ssh_buffer_len(424242)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = call @sa_std_ssh_buffer_free(424242)
+    c6 = call @chk(v6, 2)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = call @sa_std_ssh_buffer_free(0)
+    c7 = call @chk(v7, 2)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    v8 = call @sa_std_ssh_hostkey_fingerprint(999, &buf, 64, &slot)
+    c8 = call @chk(v8, 2)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    v9 = call @sa_std_ssh_auth_password(999, &USER, 4, &PASS, 6)
+    c9 = call @chk(v9, 2)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = call @sa_std_ssh_auth_keyfile(999, &USER, 4, &np, 0, &PLAINPATH, 18, &np, 0)
+    c10 = call @chk(v10, 2)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = call @sa_std_ssh_exec(999, &CMD, 7, &slot, &slot2, &slot3)
+    c11 = call @chk(v11, 2)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = call @sa_std_ssh_sftp_read(999, &PATH_X, 10, &slot)
+    c12 = call @chk(v12, 2)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_std_ssh_sftp_write(999, &PATH_Y, 10, &WDATA, 5)
+    c13 = call @chk(v13, 2)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_std_ssh_sftp_stat(999, &PATH_TMP, 4, &slot, &slot2)
+    c14 = call @chk(v14, 2)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_std_ssh_session_close(999)
+    c15 = call @chk(v15, 2)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_std_ssh_server_accept(999, &slot)
+    c16 = call @chk(v16, 2)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_std_ssh_server_bind_close(999)
+    c17 = call @chk(v17, 2)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_std_ssh_server_auth_next(999, &slot, &slot2, &slot3, &slot4)
+    c18 = call @chk(v18, 2)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_std_ssh_server_auth_accept(999)
+    c19 = call @chk(v19, 2)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_std_ssh_server_auth_deny(999)
+    c20 = call @chk(v20, 2)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = call @sa_std_ssh_server_channel_accept(999, &slot)
+    c21 = call @chk(v21, 2)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = call @sa_std_ssh_server_channel_exec(999, &slot, &slot2)
+    c22 = call @chk(v22, 2)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = call @sa_std_ssh_server_session_close(999)
+    c23 = call @chk(v23, 2)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    v24 = call @sa_std_ssh_channel_write(999, 0, &WDATA, 5, &slot)
+    c24 = call @chk(v24, 2)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    v25 = call @sa_std_ssh_channel_read(999, 0, &buf, 64, &slot)
+    c25 = call @chk(v25, 2)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = call @sa_std_ssh_channel_send_exit(999, 0)
+    c26 = call @chk(v26, 2)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = call @sa_std_ssh_channel_close(999)
+    c27 = call @chk(v27, 2)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &np)
+    c28 = call @chk(v28, 1)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    store slot+0, 55 as i64
+    v29 = call @sa_std_ssh_client_connect(&np, 9, 18411, &slot)
+    c29 = call @chk(v29, 1)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    v30 = load slot+0 as i64
+    c30 = call @chk(v30, 0)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    store slot+0, 55 as i64
+    v31 = call @sa_std_ssh_client_connect(&HOST, 65537, 18411, &slot)
+    c31 = call @chk(v31, 1)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = load slot+0 as i64
+    c32 = call @chk(v32, 0)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    v33 = call @sa_std_ssh_client_connect(&HOST, 9, 0, &slot)
+    c33 = call @chk(v33, 1)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = call @sa_std_ssh_client_connect(&HOST, 9, 65536, &slot)
+    c34 = call @chk(v34, 1)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = call @sa_std_ssh_client_connect(&HOST, 9, 18419, &slot)
+    c35 = call @chk(v35, 7)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    v36 = load slot+0 as i64
+    c36 = call @chk(v36, 0)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPTB as ptr
+    store argv+40, 26724 as u64
+    store argv+48, &MODE_S as ptr
+    store argv+56, 6 as u64
+    store argv+64, &PORT_S as ptr
+    store argv+72, 5 as u64
+    v37 = call @sa_std_process_spawn(&argv, 5, &slot4)
+    c37 = call @chk(v37, 0)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    v38 = load slot4+0 as i64
+    proc = v38
+    v39 = call @sa_time_sleep_ms(700)
+    c39 = call @chk(v39, 0)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = load slot+0 as i64
+    sess = v41
+    v42 = call @chk(sess, 100000)
+    cnt = add cnt, v42
+    !v42
+    v43 = call @sa_std_ssh_hostkey_fingerprint(sess, &buf, 10, &slot)
+    c43 = call @chk(v43, 9)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = load slot+0 as i64
+    c44 = call @chk(v44, 44)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    v45 = call @sa_std_ssh_hostkey_fingerprint(sess, &buf, 64, &np)
+    c45 = call @chk(v45, 1)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = call @sa_std_ssh_hostkey_fingerprint(sess, &np, 64, &slot)
+    c46 = call @chk(v46, 1)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    v47 = load slot+0 as i64
+    c47 = call @chk(v47, 44)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = call @sa_std_ssh_hostkey_fingerprint(sess, &buf, 44, &slot)
+    c48 = call @chk(v48, 0)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = load slot+0 as i64
+    c49 = call @chk(v49, 44)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = call @memcmp(&buf, &FP, 44)
+    c50 = call @chk(v50, 0)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = call @sa_std_ssh_auth_password(sess, &np, 4, &PASS, 6)
+    c51 = call @chk(v51, 1)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = call @sa_std_ssh_auth_password(sess, &USER, 4, &WRONG, 5)
+    c52 = call @chk(v52, 4)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = call @sa_std_ssh_auth_password(sess, &USER, 4, &PASS, 6)
+    c53 = call @chk(v53, 0)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_std_ssh_exec(sess, &np, 7, &slot, &slot2, &slot3)
+    c54 = call @chk(v54, 1)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = call @sa_std_ssh_exec(sess, &CMD, 7, &np, &slot2, &slot3)
+    c55 = call @chk(v55, 1)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    store slot+0, 55 as i64
+    store slot2+0, 55 as i64
+    store slot3+0, 55 as i32
+    v56 = call @sa_std_ssh_exec(sess, &CMD, 7, &slot, &slot2, &slot3)
+    c56 = call @chk(v56, 0)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = load slot+0 as i64
+    obuf = v57
+    v58 = call @chk(obuf, 1000001)
+    cnt = add cnt, v58
+    !v58
+    v59 = load slot2+0 as i64
+    ebuf = v59
+    v60 = call @chk(ebuf, 1000002)
+    cnt = add cnt, v60
+    !v60
+    v61 = load slot3+0 as i32
+    c61 = call @chk(v61, 7)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    v62 = call @sa_std_ssh_buffer_len(obuf)
+    c62 = call @chk(v62, 10)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = load slot+0 as i64
+    v64 = call @sa_std_ssh_buffer_data(obuf)
+    optr = v64
+    v65 = call @memcmp(&optr, &HELLOUT, 10)
+    c65 = call @chk(v65, 0)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = call @sa_std_ssh_buffer_len(ebuf)
+    c66 = call @chk(v66, 5)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = call @sa_std_ssh_buffer_data(ebuf)
+    eptr = v67
+    v68 = call @memcmp(&eptr, &OOPS, 5)
+    c68 = call @chk(v68, 0)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_std_ssh_buffer_free(obuf)
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    v70 = call @sa_std_ssh_buffer_free(obuf)
+    c70 = call @chk(v70, 2)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = call @sa_std_ssh_buffer_free(ebuf)
+    c71 = call @chk(v71, 0)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = call @sa_std_ssh_sftp_read(sess, &PATH_X, 10, &np)
+    c72 = call @chk(v72, 1)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    v73 = call @sa_std_ssh_sftp_read(sess, &np, 10, &slot)
+    c73 = call @chk(v73, 1)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    v74 = load slot+0 as i64
+    c74 = call @chk(v74, 0)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    v75 = call @sa_std_ssh_sftp_read(sess, &PATH_X, 10, &slot)
+    c75 = call @chk(v75, 0)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    v76 = load slot+0 as i64
+    rbuf = v76
+    v77 = call @chk(rbuf, 1000003)
+    cnt = add cnt, v77
+    !v77
+    v78 = call @sa_std_ssh_buffer_len(rbuf)
+    c78 = call @chk(v78, 8)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = call @sa_std_ssh_buffer_data(rbuf)
+    rptr = v79
+    v80 = call @memcmp(&rptr, &FILEDATA, 8)
+    c80 = call @chk(v80, 0)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = call @sa_std_ssh_buffer_free(rbuf)
+    c81 = call @chk(v81, 0)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    v82 = call @sa_std_ssh_sftp_write(sess, &PATH_Y, 10, &WDATA, 5)
+    c82 = call @chk(v82, 0)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    v83 = call @sa_std_ssh_sftp_write(sess, &PATH_Y, 10, &np, 5)
+    c83 = call @chk(v83, 1)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    v84 = call @sa_std_ssh_sftp_stat(sess, &PATH_TMP, 4, &np, &slot2)
+    c84 = call @chk(v84, 1)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    v85 = call @sa_std_ssh_sftp_stat(sess, &PATH_TMP, 4, &slot, &slot2)
+    c85 = call @chk(v85, 0)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    v86 = load slot+0 as i64
+    c86 = call @chk(v86, 4096)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    v87 = load slot2+0 as u32
+    c87 = call @chk(v87, 1)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = call @sa_std_ssh_sftp_stat(sess, &PATH_NOPE, 5, &slot, &slot2)
+    c88 = call @chk(v88, 3)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    v89 = call @sa_std_ssh_session_close(sess)
+    c89 = call @chk(v89, 0)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    v90 = call @sa_std_ssh_session_close(sess)
+    c90 = call @chk(v90, 2)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = call @sa_std_ssh_auth_password(sess, &USER, 4, &PASS, 6)
+    c91 = call @chk(v91, 2)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    store slot+0, 55 as i64
+    v92 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c92 = call @chk(v92, 7)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = load slot+0 as i64
+    c93 = call @chk(v93, 0)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    store slot+0, 55 as i64
+    v94 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c94 = call @chk(v94, 8)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    v95 = load slot+0 as i64
+    c95 = call @chk(v95, 0)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    store slot+0, 55 as i64
+    v96 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c96 = call @chk(v96, 8)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    v97 = load slot+0 as i64
+    c97 = call @chk(v97, 0)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    store slot+0, 55 as i64
+    v98 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c98 = call @chk(v98, 7)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = load slot+0 as i64
+    c99 = call @chk(v99, 0)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    v100 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c100 = call @chk(v100, 0)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    v101 = load slot+0 as i64
+    sess = v101
+    v102 = call @chk(sess, 100001)
+    cnt = add cnt, v102
+    !v102
+    v103 = call @sa_std_ssh_auth_keyfile(sess, &USER, 4, &np, 0, &BADPATH, 19, &np, 0)
+    c103 = call @chk(v103, 4)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = call @sa_std_ssh_auth_keyfile(sess, &USER, 4, &np, 0, &PLAINPATH, 18, &np, 0)
+    c104 = call @chk(v104, 0)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    v105 = call @sa_std_ssh_exec(sess, &KEYCMD, 6, &slot, &slot2, &slot3)
+    c105 = call @chk(v105, 0)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    v106 = load slot+0 as i64
+    obuf = v106
+    v107 = call @chk(obuf, 1000004)
+    cnt = add cnt, v107
+    !v107
+    v108 = load slot2+0 as i64
+    c108 = call @chk(v108, 1000005)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    v109 = load slot3+0 as i32
+    c109 = call @chk(v109, 0)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    v110 = call @sa_std_ssh_buffer_len(obuf)
+    c110 = call @chk(v110, 6)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    v111 = call @sa_std_ssh_buffer_data(obuf)
+    optr = v111
+    v112 = call @memcmp(&optr, &KEYOUT, 6)
+    c112 = call @chk(v112, 0)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    v113 = call @sa_std_ssh_buffer_free(obuf)
+    c113 = call @chk(v113, 0)
+    cnt = add cnt, c113
+    !c113
+    !v113
+    v114 = load slot2+0 as i64
+    ebuf = v114
+    v115 = call @sa_std_ssh_buffer_len(ebuf)
+    c115 = call @chk(v115, 0)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    v116 = call @sa_std_ssh_buffer_free(ebuf)
+    c116 = call @chk(v116, 0)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    v117 = call @sa_std_ssh_session_close(sess)
+    c117 = call @chk(v117, 0)
+    cnt = add cnt, c117
+    !c117
+    !v117
+    v118 = call @sa_std_ssh_client_connect(&HOST, 9, 18411, &slot)
+    c118 = call @chk(v118, 0)
+    cnt = add cnt, c118
+    !c118
+    !v118
+    v119 = load slot+0 as i64
+    sess = v119
+    v120 = call @chk(sess, 100002)
+    cnt = add cnt, v120
+    !v120
+    v121 = call @sa_std_ssh_auth_keyfile(sess, &USER, 4, &np, 0, &ENCPATH, 16, &BADPASS, 4)
+    c121 = call @chk(v121, 4)
+    cnt = add cnt, c121
+    !c121
+    !v121
+    v122 = call @sa_std_ssh_auth_keyfile(sess, &USER, 4, &np, 0, &PKCS8PATH, 18, &np, 0)
+    c122 = call @chk(v122, 4)
+    cnt = add cnt, c122
+    !c122
+    !v122
+    v123 = call @sa_std_ssh_auth_keyfile(sess, &USER, 4, &np, 0, &ENCPATH, 16, &HUNTER, 7)
+    c123 = call @chk(v123, 0)
+    cnt = add cnt, c123
+    !c123
+    !v123
+    v124 = call @sa_std_ssh_session_close(sess)
+    c124 = call @chk(v124, 0)
+    cnt = add cnt, c124
+    !c124
+    !v124
+    v125 = call @sa_std_process_wait(proc, &slot)
+    c125 = call @chk(v125, 0)
+    cnt = add cnt, c125
+    !c125
+    !v125
+    v126 = load slot+0 as i32
+    c126 = call @chk(v126, 0)
+    cnt = add cnt, c126
+    !c126
+    !v126
+    v127 = call @sa_std_ssh_server_listen(&HOST, 9, 18412, &HKPATH, 20, &np)
+    c127 = call @chk(v127, 1)
+    cnt = add cnt, c127
+    !c127
+    !v127
+    store slot+0, 55 as i64
+    v128 = call @sa_std_ssh_server_listen(&HOST, 9, 18412, &BADPATH, 19, &slot)
+    c128 = call @chk(v128, 6)
+    cnt = add cnt, c128
+    !c128
+    !v128
+    v129 = load slot+0 as i64
+    c129 = call @chk(v129, 0)
+    cnt = add cnt, c129
+    !c129
+    !v129
+    v130 = call @sa_std_ssh_server_listen(&HOST, 9, 65536, &HKPATH, 20, &slot)
+    c130 = call @chk(v130, 1)
+    cnt = add cnt, c130
+    !c130
+    !v130
+    v131 = call @sa_std_ssh_server_listen(&np, 9, 18412, &HKPATH, 20, &slot)
+    c131 = call @chk(v131, 1)
+    cnt = add cnt, c131
+    !c131
+    !v131
+    v132 = call @sa_std_ssh_server_listen(&HOST, 9, 18412, &np, 19, &slot)
+    c132 = call @chk(v132, 1)
+    cnt = add cnt, c132
+    !c132
+    !v132
+    v133 = call @sa_std_ssh_server_listen(&HOST, 9, 18412, &HKPATH, 20, &slot)
+    c133 = call @chk(v133, 0)
+    cnt = add cnt, c133
+    !c133
+    !v133
+    v134 = load slot+0 as i64
+    bind = v134
+    v135 = call @chk(bind, 100003)
+    cnt = add cnt, v135
+    !v135
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPTB as ptr
+    store argv+40, 26724 as u64
+    store argv+48, &MODE_C as ptr
+    store argv+56, 6 as u64
+    store argv+64, &PORT_C as ptr
+    store argv+72, 5 as u64
+    v136 = call @sa_std_process_spawn(&argv, 5, &slot4)
+    c136 = call @chk(v136, 0)
+    cnt = add cnt, c136
+    !c136
+    !v136
+    v137 = load slot4+0 as i64
+    proc = v137
+    v138 = call @sa_time_sleep_ms(700)
+    c138 = call @chk(v138, 0)
+    cnt = add cnt, c138
+    !c138
+    !v138
+    v139 = call @sa_std_ssh_server_accept(bind, &np)
+    c139 = call @chk(v139, 1)
+    cnt = add cnt, c139
+    !c139
+    !v139
+    v140 = call @sa_std_ssh_server_accept(bind, &slot)
+    c140 = call @chk(v140, 0)
+    cnt = add cnt, c140
+    !c140
+    !v140
+    v141 = load slot+0 as i64
+    ssess = v141
+    v142 = call @chk(ssess, 100004)
+    cnt = add cnt, v142
+    !v142
+    v143 = call @sa_std_ssh_server_auth_next(ssess, &np, &slot2, &slot3, &slot4)
+    c143 = call @chk(v143, 1)
+    cnt = add cnt, c143
+    !c143
+    !v143
+    v144 = call @sa_std_ssh_server_auth_accept(ssess)
+    c144 = call @chk(v144, 1)
+    cnt = add cnt, c144
+    !c144
+    !v144
+    v145 = call @sa_std_ssh_server_auth_deny(ssess)
+    c145 = call @chk(v145, 1)
+    cnt = add cnt, c145
+    !c145
+    !v145
+    v146 = call @sa_std_ssh_server_auth_next(ssess, &slot, &slot2, &slot3, &slot4)
+    c146 = call @chk(v146, 0)
+    cnt = add cnt, c146
+    !c146
+    !v146
+    v147 = load slot+0 as u32
+    c147 = call @chk(v147, 1)
+    cnt = add cnt, c147
+    !c147
+    !v147
+    v148 = load slot2+0 as i64
+    ubuf = v148
+    v149 = call @chk(ubuf, 1000007)
+    cnt = add cnt, v149
+    !v149
+    v150 = load slot3+0 as i64
+    sbuf = v150
+    v151 = call @chk(sbuf, 1000008)
+    cnt = add cnt, v151
+    !v151
+    v152 = load slot4+0 as i32
+    c152 = call @chk(v152, 0)
+    cnt = add cnt, c152
+    !c152
+    !v152
+    v153 = call @sa_std_ssh_buffer_len(ubuf)
+    c153 = call @chk(v153, 4)
+    cnt = add cnt, c153
+    !c153
+    !v153
+    v154 = call @sa_std_ssh_buffer_data(ubuf)
+    uptr = v154
+    v155 = call @memcmp(&uptr, &USER, 4)
+    c155 = call @chk(v155, 0)
+    cnt = add cnt, c155
+    !c155
+    !v155
+    v156 = call @sa_std_ssh_buffer_len(sbuf)
+    c156 = call @chk(v156, 5)
+    cnt = add cnt, c156
+    !c156
+    !v156
+    v157 = call @sa_std_ssh_buffer_data(sbuf)
+    sptr = v157
+    v158 = call @memcmp(&sptr, &WRONG, 5)
+    c158 = call @chk(v158, 0)
+    cnt = add cnt, c158
+    !c158
+    !v158
+    v159 = call @sa_std_ssh_buffer_free(ubuf)
+    c159 = call @chk(v159, 0)
+    cnt = add cnt, c159
+    !c159
+    !v159
+    v160 = call @sa_std_ssh_buffer_free(sbuf)
+    c160 = call @chk(v160, 0)
+    cnt = add cnt, c160
+    !c160
+    !v160
+    v161 = call @sa_std_ssh_server_auth_next(ssess, &slot, &slot2, &slot3, &slot4)
+    c161 = call @chk(v161, 1)
+    cnt = add cnt, c161
+    !c161
+    !v161
+    v162 = call @sa_std_ssh_server_auth_deny(ssess)
+    c162 = call @chk(v162, 0)
+    cnt = add cnt, c162
+    !c162
+    !v162
+    v163 = call @sa_std_ssh_server_auth_next(ssess, &slot, &slot2, &slot3, &slot4)
+    c163 = call @chk(v163, 0)
+    cnt = add cnt, c163
+    !c163
+    !v163
+    v164 = load slot+0 as u32
+    c164 = call @chk(v164, 1)
+    cnt = add cnt, c164
+    !c164
+    !v164
+    v165 = load slot2+0 as i64
+    c165 = call @chk(v165, 1000009)
+    cnt = add cnt, c165
+    !c165
+    !v165
+    v166 = load slot3+0 as i64
+    sbuf = v166
+    v167 = call @chk(sbuf, 1000010)
+    cnt = add cnt, v167
+    !v167
+    v168 = call @sa_std_ssh_buffer_len(sbuf)
+    c168 = call @chk(v168, 6)
+    cnt = add cnt, c168
+    !c168
+    !v168
+    v169 = call @sa_std_ssh_buffer_data(sbuf)
+    sptr = v169
+    v170 = call @memcmp(&sptr, &PASS, 6)
+    c170 = call @chk(v170, 0)
+    cnt = add cnt, c170
+    !c170
+    !v170
+    v171 = load slot2+0 as i64
+    ubuf = v171
+    v172 = call @sa_std_ssh_buffer_free(ubuf)
+    c172 = call @chk(v172, 0)
+    cnt = add cnt, c172
+    !c172
+    !v172
+    v173 = call @sa_std_ssh_buffer_free(sbuf)
+    c173 = call @chk(v173, 0)
+    cnt = add cnt, c173
+    !c173
+    !v173
+    v174 = call @sa_std_ssh_server_auth_accept(ssess)
+    c174 = call @chk(v174, 0)
+    cnt = add cnt, c174
+    !c174
+    !v174
+    v175 = call @sa_std_ssh_server_channel_accept(ssess, &slot)
+    c175 = call @chk(v175, 0)
+    cnt = add cnt, c175
+    !c175
+    !v175
+    v176 = load slot+0 as i64
+    chan = v176
+    v177 = call @chk(chan, 100005)
+    cnt = add cnt, v177
+    !v177
+    v178 = call @sa_std_ssh_server_channel_exec(ssess, &np, &slot2)
+    c178 = call @chk(v178, 1)
+    cnt = add cnt, c178
+    !c178
+    !v178
+    store slot2+0, 55 as i64
+    v179 = call @sa_std_ssh_server_channel_exec(ssess, &slot, &slot2)
+    c179 = call @chk(v179, 0)
+    cnt = add cnt, c179
+    !c179
+    !v179
+    v180 = load slot+0 as u32
+    c180 = call @chk(v180, 1)
+    cnt = add cnt, c180
+    !c180
+    !v180
+    v181 = load slot2+0 as i64
+    cbuf = v181
+    v182 = call @chk(cbuf, 1000011)
+    cnt = add cnt, v182
+    !v182
+    v183 = call @sa_std_ssh_buffer_len(cbuf)
+    c183 = call @chk(v183, 7)
+    cnt = add cnt, c183
+    !c183
+    !v183
+    v184 = call @sa_std_ssh_buffer_data(cbuf)
+    cptr = v184
+    v185 = call @memcmp(&cptr, &SRVCMD, 7)
+    c185 = call @chk(v185, 0)
+    cnt = add cnt, c185
+    !c185
+    !v185
+    v186 = call @sa_std_ssh_buffer_free(cbuf)
+    c186 = call @chk(v186, 0)
+    cnt = add cnt, c186
+    !c186
+    !v186
+    v187 = call @sa_std_ssh_channel_read(chan, 0, &np, 64, &slot)
+    c187 = call @chk(v187, 1)
+    cnt = add cnt, c187
+    !c187
+    !v187
+    v188 = call @sa_std_ssh_channel_read(chan, 0, &buf, 64, &slot)
+    c188 = call @chk(v188, 0)
+    cnt = add cnt, c188
+    !c188
+    !v188
+    v189 = load slot+0 as i64
+    c189 = call @chk(v189, 8)
+    cnt = add cnt, c189
+    !c189
+    !v189
+    v190 = call @memcmp(&buf, &PINGDATA, 8)
+    c190 = call @chk(v190, 0)
+    cnt = add cnt, c190
+    !c190
+    !v190
+    v191 = call @sa_std_ssh_channel_write(chan, 0, &np, 8, &slot)
+    c191 = call @chk(v191, 1)
+    cnt = add cnt, c191
+    !c191
+    !v191
+    v192 = call @sa_std_ssh_channel_write(chan, 0, &SRVOUT, 8, &slot)
+    c192 = call @chk(v192, 0)
+    cnt = add cnt, c192
+    !c192
+    !v192
+    v193 = load slot+0 as i64
+    c193 = call @chk(v193, 8)
+    cnt = add cnt, c193
+    !c193
+    !v193
+    v194 = call @sa_std_ssh_channel_write(chan, 1, &SRVERR, 8, &slot)
+    c194 = call @chk(v194, 0)
+    cnt = add cnt, c194
+    !c194
+    !v194
+    v195 = load slot+0 as i64
+    c195 = call @chk(v195, 8)
+    cnt = add cnt, c195
+    !c195
+    !v195
+    v196 = call @sa_std_ssh_channel_send_exit(chan, 3)
+    c196 = call @chk(v196, 0)
+    cnt = add cnt, c196
+    !c196
+    !v196
+    v197 = call @sa_std_ssh_channel_close(chan)
+    c197 = call @chk(v197, 0)
+    cnt = add cnt, c197
+    !c197
+    !v197
+    v198 = call @sa_std_ssh_channel_close(chan)
+    c198 = call @chk(v198, 2)
+    cnt = add cnt, c198
+    !c198
+    !v198
+    v199 = call @sa_std_ssh_server_session_close(ssess)
+    c199 = call @chk(v199, 0)
+    cnt = add cnt, c199
+    !c199
+    !v199
+    v200 = call @sa_std_ssh_server_session_close(ssess)
+    c200 = call @chk(v200, 2)
+    cnt = add cnt, c200
+    !c200
+    !v200
+    v201 = call @sa_std_ssh_server_accept(bind, &slot)
+    c201 = call @chk(v201, 0)
+    cnt = add cnt, c201
+    !c201
+    !v201
+    v202 = load slot+0 as i64
+    ssess = v202
+    v203 = call @chk(ssess, 100006)
+    cnt = add cnt, v203
+    !v203
+    v204 = call @sa_std_ssh_server_auth_next(ssess, &slot, &slot2, &slot3, &slot4)
+    c204 = call @chk(v204, 0)
+    cnt = add cnt, c204
+    !c204
+    !v204
+    v205 = load slot+0 as u32
+    c205 = call @chk(v205, 2)
+    cnt = add cnt, c205
+    !c205
+    !v205
+    v206 = load slot2+0 as i64
+    c206 = call @chk(v206, 1000012)
+    cnt = add cnt, c206
+    !c206
+    !v206
+    v207 = load slot3+0 as i64
+    sbuf = v207
+    v208 = call @chk(sbuf, 1000013)
+    cnt = add cnt, v208
+    !v208
+    v209 = load slot4+0 as i32
+    c209 = call @chk(v209, 0)
+    cnt = add cnt, c209
+    !c209
+    !v209
+    v210 = call @sa_std_ssh_buffer_len(sbuf)
+    c210 = call @chk(v210, 68)
+    cnt = add cnt, c210
+    !c210
+    !v210
+    v211 = load slot2+0 as i64
+    ubuf = v211
+    v212 = call @sa_std_ssh_buffer_free(ubuf)
+    c212 = call @chk(v212, 0)
+    cnt = add cnt, c212
+    !c212
+    !v212
+    v213 = call @sa_std_ssh_buffer_free(sbuf)
+    c213 = call @chk(v213, 0)
+    cnt = add cnt, c213
+    !c213
+    !v213
+    v214 = call @sa_std_ssh_server_auth_accept(ssess)
+    c214 = call @chk(v214, 0)
+    cnt = add cnt, c214
+    !c214
+    !v214
+    v215 = call @sa_std_ssh_server_auth_next(ssess, &slot, &slot2, &slot3, &slot4)
+    c215 = call @chk(v215, 0)
+    cnt = add cnt, c215
+    !c215
+    !v215
+    v216 = load slot+0 as u32
+    c216 = call @chk(v216, 2)
+    cnt = add cnt, c216
+    !c216
+    !v216
+    v217 = load slot2+0 as i64
+    c217 = call @chk(v217, 1000014)
+    cnt = add cnt, c217
+    !c217
+    !v217
+    v218 = load slot3+0 as i64
+    c218 = call @chk(v218, 1000015)
+    cnt = add cnt, c218
+    !c218
+    !v218
+    v219 = load slot4+0 as i32
+    c219 = call @chk(v219, 1)
+    cnt = add cnt, c219
+    !c219
+    !v219
+    v220 = load slot2+0 as i64
+    ubuf = v220
+    v221 = load slot3+0 as i64
+    sbuf = v221
+    v222 = call @sa_std_ssh_buffer_free(ubuf)
+    c222 = call @chk(v222, 0)
+    cnt = add cnt, c222
+    !c222
+    !v222
+    v223 = call @sa_std_ssh_buffer_free(sbuf)
+    c223 = call @chk(v223, 0)
+    cnt = add cnt, c223
+    !c223
+    !v223
+    v224 = call @sa_std_ssh_server_auth_accept(ssess)
+    c224 = call @chk(v224, 0)
+    cnt = add cnt, c224
+    !c224
+    !v224
+    v225 = call @sa_std_ssh_server_channel_accept(ssess, &slot)
+    c225 = call @chk(v225, 0)
+    cnt = add cnt, c225
+    !c225
+    !v225
+    v226 = load slot+0 as i64
+    chan = v226
+    v227 = call @chk(chan, 100007)
+    cnt = add cnt, v227
+    !v227
+    store slot2+0, 55 as i64
+    v228 = call @sa_std_ssh_server_channel_exec(ssess, &slot, &slot2)
+    c228 = call @chk(v228, 0)
+    cnt = add cnt, c228
+    !c228
+    !v228
+    v229 = load slot+0 as u32
+    c229 = call @chk(v229, 2)
+    cnt = add cnt, c229
+    !c229
+    !v229
+    v230 = load slot2+0 as i64
+    c230 = call @chk(v230, 0)
+    cnt = add cnt, c230
+    !c230
+    !v230
+    v231 = call @sa_std_ssh_channel_write(chan, 0, &SHOUT, 3, &slot)
+    c231 = call @chk(v231, 0)
+    cnt = add cnt, c231
+    !c231
+    !v231
+    v232 = load slot+0 as i64
+    c232 = call @chk(v232, 3)
+    cnt = add cnt, c232
+    !c232
+    !v232
+    v233 = call @sa_std_ssh_channel_send_exit(chan, 0)
+    c233 = call @chk(v233, 0)
+    cnt = add cnt, c233
+    !c233
+    !v233
+    v234 = call @sa_std_ssh_channel_close(chan)
+    c234 = call @chk(v234, 0)
+    cnt = add cnt, c234
+    !c234
+    !v234
+    v235 = call @sa_std_ssh_server_session_close(ssess)
+    c235 = call @chk(v235, 0)
+    cnt = add cnt, c235
+    !c235
+    !v235
+    v236 = call @sa_std_ssh_server_bind_close(bind)
+    c236 = call @chk(v236, 0)
+    cnt = add cnt, c236
+    !c236
+    !v236
+    v237 = call @sa_std_ssh_server_bind_close(bind)
+    c237 = call @chk(v237, 2)
+    cnt = add cnt, c237
+    !c237
+    !v237
+    v238 = call @sa_std_process_wait(proc, &slot)
+    c238 = call @chk(v238, 0)
+    cnt = add cnt, c238
+    !c238
+    !v238
+    v239 = load slot+0 as i32
+    c239 = call @chk(v239, 0)
+    cnt = add cnt, c239
+    !c239
+    !v239
+    v240 = call @sa_std_last_error()
+    c240 = call @chk(v240, le0)
+    cnt = add cnt, c240
+    !c240
+    !v240
+    okc = eq cnt, 207
+    br okc -> L_OK, L_ERR
+L_OK:
+    !okc
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !okc
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+let h2real1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const PYB = utf8:"python3"
+@const DASHC = utf8:"-c"
+@const SCRIPTB = utf8:"import socket\nsrv=socket.socket();srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\nsrv.bind(('127.0.0.1',18297));srv.listen(8)\ndef frame(t,flags,sid,payload):\n    return len(payload).to_bytes(3,'big')+bytes([t,flags])+sid.to_bytes(4,'big')+payload\nclass R:\n    def __init__(s,c): s.c=c;s.buf=b''\n    def exact(s,n):\n        while len(s.buf)<n:\n            x=s.c.recv(65536)\n            if not x: raise EOFError\n            s.buf+=x\n        out,s.buf=s.buf[:n],s.buf[n:];return out\n    def frame(s):\n        h=s.exact(9);ln=int.from_bytes(h[:3],'big')\n        return h[3],h[4],int.from_bytes(h[5:],'big')&0x7fffffff,(s.exact(ln) if ln else b'')\ndef read_req(r):\n    assert r.exact(24)==b'PRI * HTTP/2.0\\r\\n\\r\\nSM\\r\\n\\r\\n'\n    settings=None;headers=b'';body=b''\n    while True:\n        t,fl,sid,p=r.frame()\n        if t==4: settings=p\n        elif t==1:\n            headers=p\n            if fl&1: break\n        elif t==0:\n            body+=p\n            if fl&1: break\n    return settings,headers,body\n# conn1 with_settings POST, huffman response, ping\nc,_=srv.accept();c.settimeout(10);r=R(c)\nsettings,headers,body=read_req(r)\nassert settings==bytes.fromhex('0063000000070004000186a0'),settings.hex()\nassert b':method' in headers and b'POST' in headers and b'/echo?q=1' in headers\nassert body==b'ping-body',body\nc.sendall(frame(4,0,0,b'\\x00\\x03\\x00\\x00\\x00\\x64'))\nc.sendall(frame(6,0,0,b'abcdefgh'))\nresp=bytes.fromhex('885f87497ca58ae819aa4085f2b24a84ff919cb450753c1eca245272d141d4f07b2893')\nc.sendall(frame(1,0x4,1,resp))\nc.sendall(frame(0,0,1,b'hello '))\nc.sendall(frame(0,1,1,b'h2c!'))\nacks=[]\ntry:\n    while True:\n        t,fl,sid,p=r.frame();acks.append((t,fl,p))\nexcept Exception:\n    pass\nassert (4,1,b'') in acks and (6,1,b'abcdefgh') in acks,acks\nc.close()\n# conn2 plain GET, literal 404 headers end-stream\nc,_=srv.accept();c.settimeout(10);r=R(c)\nsettings,headers,body=read_req(r)\nassert settings==b'' and b'GET' in headers and body==b''\nlit=b'\\x00\\x07:status\\x03'+b'404'+b'\\x00\\x03x-a\\x01b'\nc.sendall(frame(1,0x5,1,lit))\nc.close()\n# conn3 garbage\nc,_=srv.accept();c.settimeout(10);r=R(c)\nsettings,headers,body=read_req(r)\nc.sendall(b'garbage!');c.close()\n# conn4 goaway only\nc,_=srv.accept();c.settimeout(10);r=R(c)\nsettings,headers,body=read_req(r)\nc.sendall(frame(7,0,0,(1).to_bytes(4,'big')+(0).to_bytes(4,'big')))\nc.close()\n# conn5 bad settings: dial then close, nothing sent\nc,_=srv.accept();c.settimeout(10)\nassert c.recv(4096)==b''\nc.close()"
+@const SET1 = utf8:"{\"headerTableSize\":4096,\"enablePush\":false,\"initialWindowSize\":65535,\"customSettings\":{\"99\":7,\"1\":123,\"0x64\":9}}"
+@const SET1_UNPACKED = utf8:"{\"headerTableSize\":4096,\"initialWindowSize\":65535,\"enablePush\":false,\"customSettings\":{\"99\":7,\"100\":9}}"
+@const BADJSON = utf8:"{bad"
+@const EMPTYJSON = utf8:"{}"
+@const SET11 = utf8:"{\"customSettings\":{\"100\":1,\"101\":1,\"102\":1,\"103\":1,\"104\":1,\"105\":1,\"106\":1,\"107\":1,\"108\":1,\"109\":1,\"110\":1}}"
+@const SET_MFS = utf8:"{\"maxFrameSize\":100}"
+@const SET_EP1 = utf8:"{\"enablePush\":1}"
+@const SET_IWS = utf8:"{\"initialWindowSize\":2147483648}"
+@const SET_NEG = utf8:"{\"headerTableSize\":-1}"
+@const SET_FRAC = utf8:"{\"headerTableSize\":1.5}"
+@const SET_FLOAT = utf8:"{\"headerTableSize\":4096.0,\"unknownKey\":[1,2]}"
+@const SET_DUP = utf8:"{\"headerTableSize\":1,\"headerTableSize\":8192}"
+@const SET_MHLS = utf8:"{\"maxHeaderListSize\":12345,\"maxHeaderSize\":999}"
+@const UNPACKED0 = utf8:"{}"
+@const PREFACE = utf8:"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+@const SET_PUSH = utf8:"{\"enablePush\":true}"
+@const META1 = utf8:"{\"preface\":true,\"clientSettings\":{\"maxConcurrentStreams\":100},\"clientSettingsBytes\":6,\"serverSettingsBytes\":0,\"outboundBytes\":18,\"frames\":[\"SETTINGS\",\"SETTINGS_ACK\"]}"
+@const ERR_URL = utf8:"{\"error\":\"url\"}"
+@const ERR_CONNECT = utf8:"{\"error\":\"connect\"}"
+@const FTPURL = utf8:"ftp://127.0.0.1/"
+@const HTTPSURL = utf8:"https://127.0.0.1/"
+@const REFUSED = utf8:"http://127.0.0.1:18298/"
+@const V6URL = utf8:"http://[::1]:18298/"
+@const URL1 = utf8:"http://127.0.0.1:18297/echo?q=1"
+@const URL2 = utf8:"http://127.0.0.1:18297/"
+@const METHOD = utf8:"POST"
+@const BODY = utf8:"ping-body"
+@const SET_REQ = utf8:"{\"initialWindowSize\":100000,\"customSettings\":{\"99\":7}}"
+@const RESP1 = utf8:"{\"status\":200,\"headers\":{\"content-type\":\"text/plain\",\"x-test\":\"hello world hello world\"},\"body\":\"hello h2c!\",\"bodyLen\":10,\"frames\":5}"
+@const RESP2 = utf8:"{\"status\":404,\"headers\":{\"x-a\":\"b\"},\"body\":\"\",\"bodyLen\":0,\"frames\":1}"
+@extern sa_std_http2_get_packed_settings(&j: ptr, jlen: u64, &out: ptr) -> i32
+@extern sa_std_http2_get_unpacked_settings_json(b: ptr, blen: u64, &out: ptr) -> i32
+@extern sa_std_http2_perform_server_handshake(&i: ptr, ilen: u64, &j: ptr, jlen: u64, &ob: ptr, &oj: ptr) -> i32
+@extern sa_std_http2_client_request(&u: ptr, ulen: u64, &m: ptr, mlen: u64, &b: ptr, blen: u64, &out: ptr) -> i32
+@extern sa_std_http2_client_request_with_settings(&u: ptr, ulen: u64, &m: ptr, mlen: u64, &b: ptr, blen: u64, &s: ptr, slen: u64, &out: ptr) -> i32
+@extern sa_std_http2_buffer_data(h: u64) -> &ptr
+@extern sa_std_http2_buffer_len(h: u64) -> u64
+@extern sa_std_http2_buffer_free(h: u64) -> i32
+@extern sa_std_process_spawn(&argv: ptr, argv_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_time_sleep_ms(ms: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 512
+    argv = alloc 48
+    np = 0 as ptr
+    neg = sub 0, 1
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_std_http2_get_packed_settings(&BADJSON, 4, &np)
+    c1 = call @chk(v1, -22)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 777 as i64
+    v2 = call @sa_std_http2_get_packed_settings(&BADJSON, 4, &slot)
+    c2 = call @chk(v2, -22)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as i64
+    c3 = call @chk(v3, 0)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_std_http2_get_packed_settings(&np, 5, &slot)
+    c4 = call @chk(v4, -22)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    v5 = call @sa_std_http2_get_packed_settings(&SET1, neg, &slot)
+    c5 = call @chk(v5, -22)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = call @sa_std_http2_get_packed_settings(&SET1, 112, &slot)
+    c6 = call @chk(v6, 0)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = load slot+0 as i64
+    c7 = call @chk(v7, 1000000)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    h = load slot+0 as i64
+    v8 = call @sa_std_http2_buffer_len(h)
+    c8 = call @chk(v8, 30)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    bp = call @sa_std_http2_buffer_data(h)
+    v9 = load bp+0 as u8
+    c9 = call @chk(v9, 0)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    v10 = load bp+1 as u8
+    c10 = call @chk(v10, 99)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    v11 = load bp+5 as u8
+    c11 = call @chk(v11, 7)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    v12 = load bp+6 as u8
+    c12 = call @chk(v12, 0)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = load bp+7 as u8
+    c13 = call @chk(v13, 100)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = load bp+11 as u8
+    c14 = call @chk(v14, 9)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = load bp+13 as u8
+    c15 = call @chk(v15, 1)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = load bp+16 as u8
+    c16 = call @chk(v16, 16)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = load bp+17 as u8
+    c17 = call @chk(v17, 0)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = load bp+19 as u8
+    c18 = call @chk(v18, 4)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = load bp+22 as u8
+    c19 = call @chk(v19, 255)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = load bp+23 as u8
+    c20 = call @chk(v20, 255)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = load bp+25 as u8
+    c21 = call @chk(v21, 2)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = load bp+29 as u8
+    c22 = call @chk(v22, 0)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    !bp
+    bp = call @sa_std_http2_buffer_data(h)
+    v23 = call @sa_std_http2_get_unpacked_settings_json(bp, 30, &slot)
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    !bp
+    v24 = load slot+0 as i64
+    c24 = call @chk(v24, 1000001)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    uh = load slot+0 as i64
+    p25 = call @sa_std_http2_buffer_data(uh)
+    v26 = call @sa_std_http2_buffer_len(uh)
+    c26 = call @chk(v26, 103)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = call @memcmp(p25, &SET1_UNPACKED, 103)
+    c27 = call @chk(v27, 0)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    !p25
+    v28 = call @sa_std_http2_buffer_free(uh)
+    c28 = call @chk(v28, 0)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    !uh
+    v29 = call @sa_std_http2_buffer_free(h)
+    c29 = call @chk(v29, 0)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    !h
+    v30 = call @sa_std_http2_get_packed_settings(&SET11, 108, &slot)
+    c30 = call @chk(v30, -22)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = call @sa_std_http2_get_packed_settings(&SET_MFS, 20, &slot)
+    c31 = call @chk(v31, -22)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = call @sa_std_http2_get_packed_settings(&SET_EP1, 16, &slot)
+    c32 = call @chk(v32, -22)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    v33 = call @sa_std_http2_get_packed_settings(&SET_IWS, 32, &slot)
+    c33 = call @chk(v33, -22)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    v34 = call @sa_std_http2_get_packed_settings(&SET_NEG, 22, &slot)
+    c34 = call @chk(v34, -22)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    v35 = call @sa_std_http2_get_packed_settings(&SET_FRAC, 23, &slot)
+    c35 = call @chk(v35, -22)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    v36 = call @sa_std_http2_get_packed_settings(&SET_FLOAT, 45, &slot)
+    c36 = call @chk(v36, 0)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    v37 = load slot+0 as i64
+    c37 = call @chk(v37, 1000002)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    h = load slot+0 as i64
+    v38 = call @sa_std_http2_buffer_len(h)
+    c38 = call @chk(v38, 6)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    bp = call @sa_std_http2_buffer_data(h)
+    v39 = load bp+4 as u8
+    c39 = call @chk(v39, 16)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    !bp
+    v40 = call @sa_std_http2_buffer_free(h)
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    !h
+    v41 = call @sa_std_http2_get_packed_settings(&SET_DUP, 44, &slot)
+    c41 = call @chk(v41, 0)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = load slot+0 as i64
+    c42 = call @chk(v42, 1000003)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    h = load slot+0 as i64
+    bp = call @sa_std_http2_buffer_data(h)
+    v43 = load bp+4 as u8
+    c43 = call @chk(v43, 32)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    !bp
+    v44 = call @sa_std_http2_buffer_free(h)
+    c44 = call @chk(v44, 0)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    !h
+    v45 = call @sa_std_http2_get_packed_settings(&SET_MHLS, 47, &slot)
+    c45 = call @chk(v45, 0)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = load slot+0 as i64
+    c46 = call @chk(v46, 1000004)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    h = load slot+0 as i64
+    v47 = call @sa_std_http2_buffer_len(h)
+    c47 = call @chk(v47, 6)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    bp = call @sa_std_http2_buffer_data(h)
+    v48 = load bp+1 as u8
+    c48 = call @chk(v48, 6)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = load bp+4 as u8
+    c49 = call @chk(v49, 3)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = load bp+5 as u8
+    c50 = call @chk(v50, 231)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    !bp
+    v51 = call @sa_std_http2_buffer_free(h)
+    c51 = call @chk(v51, 0)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    !h
+    v52 = call @sa_std_http2_get_unpacked_settings_json(&buf, 0, &np)
+    c52 = call @chk(v52, -22)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = call @sa_std_http2_get_unpacked_settings_json(&np, 0, &slot)
+    c53 = call @chk(v53, -22)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_std_http2_get_unpacked_settings_json(&buf, 5, &slot)
+    c54 = call @chk(v54, -22)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = call @sa_std_http2_get_unpacked_settings_json(&buf, neg, &slot)
+    c55 = call @chk(v55, -22)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = call @sa_std_http2_get_unpacked_settings_json(&buf, 0, &slot)
+    c56 = call @chk(v56, 0)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = load slot+0 as i64
+    c57 = call @chk(v57, 1000005)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    uh = load slot+0 as i64
+    p58 = call @sa_std_http2_buffer_data(uh)
+    v59 = call @sa_std_http2_buffer_len(uh)
+    c59 = call @chk(v59, 2)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = call @memcmp(p58, &UNPACKED0, 2)
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    !p58
+    v61 = call @sa_std_http2_buffer_free(uh)
+    c61 = call @chk(v61, 0)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    !uh
+    store buf+0, 0 as u8
+    store buf+1, 6 as u8
+    store buf+2, 0 as u8
+    store buf+3, 0 as u8
+    store buf+4, 0 as u8
+    store buf+5, 100 as u8
+    store buf+6, 0 as u8
+    store buf+7, 8 as u8
+    store buf+8, 0 as u8
+    store buf+9, 0 as u8
+    store buf+10, 0 as u8
+    store buf+11, 1 as u8
+    store buf+12, 0 as u8
+    store buf+13, 7 as u8
+    store buf+14, 0 as u8
+    store buf+15, 0 as u8
+    store buf+16, 0 as u8
+    store buf+17, 42 as u8
+    v62 = call @sa_std_http2_get_unpacked_settings_json(&buf, 18, &slot)
+    c62 = call @chk(v62, 0)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = load slot+0 as i64
+    c63 = call @chk(v63, 1000006)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    uh = load slot+0 as i64
+    v64 = call @sa_std_http2_buffer_len(uh)
+    c64 = call @chk(v64, 100)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    v65 = call @sa_std_http2_buffer_free(uh)
+    c65 = call @chk(v65, 0)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    !uh
+    i = 0
+L_COPY:
+    done_copy = eq i, 24
+    br done_copy -> L_FRAME, L_COPY1
+L_COPY1:
+    !done_copy
+    src = &PREFACE
+    sp = ptr_add src, i
+    bb = load sp+0 as u8
+    dp = ptr_add buf, i
+    store dp+0, bb as u8
+    !src
+    !sp
+    !bb
+    !dp
+    i = add i, 1
+    jmp L_COPY
+L_FRAME:
+    !done_copy
+    !i
+    store buf+24, 0 as u8
+    store buf+25, 0 as u8
+    store buf+26, 6 as u8
+    store buf+27, 4 as u8
+    store buf+28, 0 as u8
+    store buf+29, 0 as u8
+    store buf+30, 0 as u8
+    store buf+31, 0 as u8
+    store buf+32, 0 as u8
+    store buf+33, 0 as u8
+    store buf+34, 3 as u8
+    store buf+35, 0 as u8
+    store buf+36, 0 as u8
+    store buf+37, 0 as u8
+    store buf+38, 100 as u8
+    v66 = call @sa_std_http2_perform_server_handshake(&buf, 39, &EMPTYJSON, 2, &np, &slot)
+    c66 = call @chk(v66, -22)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    store slot+0, 777 as i64
+    v67 = call @sa_std_http2_perform_server_handshake(&buf, 39, &EMPTYJSON, 2, &slot, &np)
+    c67 = call @chk(v67, -22)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    v68 = load slot+0 as i64
+    c68 = call @chk(v68, 0)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_std_http2_perform_server_handshake(&np, 39, &EMPTYJSON, 2, &slot, &slot2)
+    c69 = call @chk(v69, -22)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    v70 = call @sa_std_http2_perform_server_handshake(&buf, 10, &EMPTYJSON, 2, &slot, &slot2)
+    c70 = call @chk(v70, -22)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = call @sa_std_http2_perform_server_handshake(&buf, 39, &BADJSON, 4, &slot, &slot2)
+    c71 = call @chk(v71, -22)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    store buf+28, 1 as u8
+    v72 = call @sa_std_http2_perform_server_handshake(&buf, 39, &EMPTYJSON, 2, &slot, &slot2)
+    c72 = call @chk(v72, -22)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    store buf+28, 0 as u8
+    v73 = call @sa_std_http2_perform_server_handshake(&buf, 39, &EMPTYJSON, 2, &slot, &slot2)
+    c73 = call @chk(v73, 0)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    v74 = load slot+0 as i64
+    c74 = call @chk(v74, 1000007)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    v75 = load slot2+0 as i64
+    c75 = call @chk(v75, 1000008)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    bh = load slot+0 as i64
+    v76 = call @sa_std_http2_buffer_len(bh)
+    c76 = call @chk(v76, 18)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    bp = call @sa_std_http2_buffer_data(bh)
+    v77 = load bp+2 as u8
+    c77 = call @chk(v77, 0)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    v78 = load bp+3 as u8
+    c78 = call @chk(v78, 4)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = load bp+4 as u8
+    c79 = call @chk(v79, 0)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    v80 = load bp+11 as u8
+    c80 = call @chk(v80, 0)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = load bp+12 as u8
+    c81 = call @chk(v81, 4)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    v82 = load bp+13 as u8
+    c82 = call @chk(v82, 1)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    !bp
+    v83 = call @sa_std_http2_buffer_free(bh)
+    c83 = call @chk(v83, 0)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    !bh
+    jh = load slot2+0 as i64
+    p84 = call @sa_std_http2_buffer_data(jh)
+    v85 = call @sa_std_http2_buffer_len(jh)
+    c85 = call @chk(v85, 166)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    v86 = call @memcmp(p84, &META1, 166)
+    c86 = call @chk(v86, 0)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    !p84
+    v87 = call @sa_std_http2_buffer_free(jh)
+    c87 = call @chk(v87, 0)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    !jh
+    v88 = call @sa_std_http2_perform_server_handshake(&buf, 39, &SET_PUSH, 19, &slot, &slot2)
+    c88 = call @chk(v88, 0)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    v89 = load slot+0 as i64
+    c89 = call @chk(v89, 1000009)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    bh = load slot+0 as i64
+    v90 = call @sa_std_http2_buffer_len(bh)
+    c90 = call @chk(v90, 24)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    bp = call @sa_std_http2_buffer_data(bh)
+    v91 = load bp+2 as u8
+    c91 = call @chk(v91, 6)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    v92 = load bp+10 as u8
+    c92 = call @chk(v92, 2)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = load bp+14 as u8
+    c93 = call @chk(v93, 1)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    !bp
+    v94 = call @sa_std_http2_buffer_free(bh)
+    c94 = call @chk(v94, 0)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    !bh
+    jh = load slot2+0 as i64
+    v95 = call @sa_std_http2_buffer_free(jh)
+    c95 = call @chk(v95, 0)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    !jh
+    v96 = call @sa_std_http2_client_request(&URL2, 23, &np, 0, &np, 0, &np)
+    c96 = call @chk(v96, -22)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    store slot+0, 777 as i64
+    v97 = call @sa_std_http2_client_request(&np, 0, &np, 0, &np, 0, &slot)
+    c97 = call @chk(v97, -22)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    v98 = load slot+0 as i64
+    c98 = call @chk(v98, 0)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = call @sa_std_http2_client_request(&URL2, neg, &np, 0, &np, 0, &slot)
+    c99 = call @chk(v99, -22)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    v100 = call @sa_std_http2_client_request(&FTPURL, 16, &np, 0, &np, 0, &slot)
+    c100 = call @chk(v100, 1000011)
+    cnt = add cnt, c100
+    !c100
+    eh = v100
+    v101 = load slot+0 as i64
+    c101 = call @chk(v101, 0)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    p102 = call @sa_std_http2_buffer_data(eh)
+    v103 = call @sa_std_http2_buffer_len(eh)
+    c103 = call @chk(v103, 15)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = call @memcmp(p102, &ERR_URL, 15)
+    c104 = call @chk(v104, 0)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    !p102
+    v105 = call @sa_std_http2_buffer_free(eh)
+    c105 = call @chk(v105, 0)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    !eh
+    v106 = call @sa_std_http2_client_request(&HTTPSURL, 18, &METHOD, 4, &BODY, 9, &slot)
+    c106 = call @chk(v106, 1000012)
+    cnt = add cnt, c106
+    !c106
+    eh = v106
+    p107 = call @sa_std_http2_buffer_data(eh)
+    v108 = call @sa_std_http2_buffer_len(eh)
+    c108 = call @chk(v108, 15)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    v109 = call @memcmp(p107, &ERR_URL, 15)
+    c109 = call @chk(v109, 0)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    !p107
+    v110 = call @sa_std_http2_buffer_free(eh)
+    c110 = call @chk(v110, 0)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    !eh
+    v111 = call @sa_std_http2_client_request(&REFUSED, 23, &np, 0, &np, 0, &slot)
+    c111 = call @chk(v111, 1000013)
+    cnt = add cnt, c111
+    !c111
+    eh = v111
+    v112 = load slot+0 as i64
+    c112 = call @chk(v112, 0)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    p113 = call @sa_std_http2_buffer_data(eh)
+    v114 = call @sa_std_http2_buffer_len(eh)
+    c114 = call @chk(v114, 19)
+    cnt = add cnt, c114
+    !c114
+    !v114
+    v115 = call @memcmp(p113, &ERR_CONNECT, 19)
+    c115 = call @chk(v115, 0)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    !p113
+    v116 = call @sa_std_http2_buffer_free(eh)
+    c116 = call @chk(v116, 0)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    !eh
+    v117 = call @sa_std_http2_client_request_with_settings(&V6URL, 19, &np, 0, &np, 0, &BADJSON, 4, &slot)
+    c117 = call @chk(v117, 1000014)
+    cnt = add cnt, c117
+    !c117
+    eh = v117
+    p118 = call @sa_std_http2_buffer_data(eh)
+    v119 = call @sa_std_http2_buffer_len(eh)
+    c119 = call @chk(v119, 19)
+    cnt = add cnt, c119
+    !c119
+    !v119
+    v120 = call @memcmp(p118, &ERR_CONNECT, 19)
+    c120 = call @chk(v120, 0)
+    cnt = add cnt, c120
+    !c120
+    !v120
+    !p118
+    v121 = call @sa_std_http2_buffer_free(eh)
+    c121 = call @chk(v121, 0)
+    cnt = add cnt, c121
+    !c121
+    !v121
+    !eh
+    store argv+0, &PYB as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &SCRIPTB as ptr
+    store argv+40, 2466 as u64
+    v122 = call @sa_std_process_spawn(&argv, 3, &slot)
+    c122 = call @chk(v122, 0)
+    cnt = add cnt, c122
+    !c122
+    !v122
+    v123 = load slot+0 as i64
+    c123 = call @chk(v123, 1000015)
+    cnt = add cnt, c123
+    !c123
+    !v123
+    ph = load slot+0 as i64
+    v124 = call @sa_time_sleep_ms(700)
+    c124 = call @chk(v124, 0)
+    cnt = add cnt, c124
+    !c124
+    !v124
+    v125 = call @sa_std_http2_client_request_with_settings(&URL1, 31, &METHOD, 4, &BODY, 9, &SET_REQ, 54, &slot)
+    c125 = call @chk(v125, 0)
+    cnt = add cnt, c125
+    !c125
+    !v125
+    v126 = load slot+0 as i64
+    c126 = call @chk(v126, 1000016)
+    cnt = add cnt, c126
+    !c126
+    !v126
+    rh = load slot+0 as i64
+    p127 = call @sa_std_http2_buffer_data(rh)
+    v128 = call @sa_std_http2_buffer_len(rh)
+    c128 = call @chk(v128, 133)
+    cnt = add cnt, c128
+    !c128
+    !v128
+    v129 = call @memcmp(p127, &RESP1, 133)
+    c129 = call @chk(v129, 0)
+    cnt = add cnt, c129
+    !c129
+    !v129
+    !p127
+    v130 = call @sa_std_http2_buffer_free(rh)
+    c130 = call @chk(v130, 0)
+    cnt = add cnt, c130
+    !c130
+    !v130
+    !rh
+    v131 = call @sa_std_http2_client_request(&URL2, 23, &np, 0, &np, 0, &slot)
+    c131 = call @chk(v131, 0)
+    cnt = add cnt, c131
+    !c131
+    !v131
+    v132 = load slot+0 as i64
+    c132 = call @chk(v132, 1000017)
+    cnt = add cnt, c132
+    !c132
+    !v132
+    rh = load slot+0 as i64
+    p133 = call @sa_std_http2_buffer_data(rh)
+    v134 = call @sa_std_http2_buffer_len(rh)
+    c134 = call @chk(v134, 69)
+    cnt = add cnt, c134
+    !c134
+    !v134
+    v135 = call @memcmp(p133, &RESP2, 69)
+    c135 = call @chk(v135, 0)
+    cnt = add cnt, c135
+    !c135
+    !v135
+    !p133
+    v136 = call @sa_std_http2_buffer_free(rh)
+    c136 = call @chk(v136, 0)
+    cnt = add cnt, c136
+    !c136
+    !v136
+    !rh
+    store slot+0, 777 as i64
+    v137 = call @sa_std_http2_client_request(&URL2, 23, &np, 0, &np, 0, &slot)
+    c137 = call @chk(v137, -22)
+    cnt = add cnt, c137
+    !c137
+    !v137
+    v138 = load slot+0 as i64
+    c138 = call @chk(v138, 0)
+    cnt = add cnt, c138
+    !c138
+    !v138
+    v139 = call @sa_std_http2_client_request(&URL2, 23, &np, 0, &np, 0, &slot)
+    c139 = call @chk(v139, -22)
+    cnt = add cnt, c139
+    !c139
+    !v139
+    v140 = call @sa_std_http2_client_request_with_settings(&URL2, 23, &np, 0, &np, 0, &BADJSON, 4, &slot)
+    c140 = call @chk(v140, -22)
+    cnt = add cnt, c140
+    !c140
+    !v140
+    v141 = call @sa_std_process_wait(ph, &slot)
+    c141 = call @chk(v141, 0)
+    cnt = add cnt, c141
+    !c141
+    !v141
+    v142 = load slot+0 as i32
+    c142 = call @chk(v142, 0)
+    cnt = add cnt, c142
+    !c142
+    !v142
+    !ph
+    v143 = call @sa_std_last_error()
+    c143 = call @chk(v143, le0)
+    cnt = add cnt, c143
+    !c143
+    !v143
+    !le0
+    !np
+    !slot
+    !slot2
+    !buf
+    !argv
+    !neg
+    done = eq cnt, 134
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let h2ws1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const STATUS = utf8:"{\"module\":\"http2\",\"backend\":\"libnghttp2\",\"supported\":true,\"protocolMachine\":true,\"exports\":[\"client_request\",\"supported\",\"status\",\"version\",\"getDefaultSettings\",\"getPackedSettings\",\"getUnpackedSettings\",\"performServerHandshake\",\"constants\",\"sensitiveHeaders\"]}"
+@const CONST = utf8:"{\"NGHTTP2_NV_FLAG_NONE\":0,\"NGHTTP2_NV_FLAG_NO_INDEX\":1,\"NGHTTP2_NV_FLAG_NO_EMIT_NAME\":2,\"NGHTTP2_NV_FLAG_NO_EMIT_VALUE\":4,\"NGHTTP2_NV_FLAG_NO_NEVER_INDEX\":8,\"FRAME_SETTINGS\":4,\"FRAME_HEADERS\":1,\"FRAME_DATA\":0,\"FRAME_PING\":6,\"FRAME_GOAWAY\":7,\"FRAME_WINDOW_UPDATE\":8,\"FRAME_PRIORITY\":2,\"FRAME_RST_STREAM\":3,\"FLAG_ACK\":1,\"FLAG_END_STREAM\":1,\"FLAG_END_HEADERS\":4,\"DEFAULT_HEADER_TABLE_SIZE\":4096,\"DEFAULT_MAX_CONCURRENT_STREAMS\":4294967295,\"DEFAULT_INITIAL_WINDOW_SIZE\":65535,\"DEFAULT_MAX_FRAME_SIZE\":16384,\"NGHTTP2_SETTINGS_ENABLE_PUSH\":2,\"NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE\":4,\"HTTP_STATUS_OK\":200,\"HTTP2_HEADER_PATH\":\":path\",\"HTTP2_METHOD_GET\":\"GET\"}"
+@const SETTINGS = utf8:"{\"headerTableSize\":4096,\"enablePush\":true,\"initialWindowSize\":65535,\"maxFrameSize\":16384,\"maxConcurrentStreams\":4294967295,\"maxHeaderListSize\":65535,\"maxHeaderSize\":65535,\"enableConnectProtocol\":false}"
+@const SENS = utf8:"[\"authorization\",\"proxy-authorization\",\"cookie\",\"set-cookie\",\"x-api-key\",\"x-auth-token\"]"
+@const WSSTATUS = utf8:"{\"module\":\"ws_client\",\"backend\":\"pure-zig-rfc6455\",\"supported\":true,\"wss\":true}"
+@extern sa_std_http2_supported(&out: ptr) -> i32
+@extern sa_std_http2_status_json(&out: ptr) -> i32
+@extern sa_std_http2_constants_json(&out: ptr) -> i32
+@extern sa_std_http2_get_default_settings_json(&out: ptr) -> i32
+@extern sa_std_http2_sensitive_headers(&out: ptr) -> i32
+@extern sa_std_http2_nghttp2_version_json(&out: ptr) -> i32
+@extern sa_std_ws_client_status_json(&out: ptr) -> i32
+@extern sa_std_http2_buffer_data(h: u64) -> ptr
+@extern sa_std_http2_buffer_len(h: u64) -> u64
+@extern sa_std_http2_buffer_free(h: u64) -> i32
+@extern sa_std_ws_client_buffer_data(h: u64) -> ptr
+@extern sa_std_ws_client_buffer_len(h: u64) -> u64
+@extern sa_std_ws_client_buffer_free(h: u64) -> i32
+@extern sa_std_quic_buffer_data(h: u64) -> ptr
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    np = 0 as ptr
+    neg = sub 0, 1
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_std_http2_supported(&np)
+    c1 = call @chk(v1, -22)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 77 as i64
+    v2 = call @sa_std_http2_supported(&slot)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as u32
+    c3 = call @chk(v3, 1)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_std_http2_status_json(&np)
+    c4 = call @chk(v4, -22)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    store slot+0, 77 as i64
+    v5 = call @sa_std_http2_status_json(&slot)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    h0 = load slot+0 as i64
+    c6 = call @chk(h0, 1000000)
+    cnt = add cnt, c6
+    !c6
+    v7 = call @sa_std_http2_buffer_len(h0)
+    c7 = call @chk(v7, 260)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    bp0 = call @sa_std_http2_buffer_data(h0)
+    v8 = call @memcmp(&bp0, &STATUS, 260)
+    c8 = call @chk(v8, 0)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    !bp0
+    v9 = call @sa_std_http2_constants_json(&np)
+    c9 = call @chk(v9, -22)
+    cnt = add cnt, c9
+    !c9
+    !v9
+    store slot+0, 77 as i64
+    v10 = call @sa_std_http2_constants_json(&slot)
+    c10 = call @chk(v10, 0)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    h1 = load slot+0 as i64
+    c11 = call @chk(h1, 1000001)
+    cnt = add cnt, c11
+    !c11
+    v12 = call @sa_std_http2_buffer_len(h1)
+    c12 = call @chk(v12, 651)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    bp1 = call @sa_std_http2_buffer_data(h1)
+    v13 = call @memcmp(&bp1, &CONST, 651)
+    c13 = call @chk(v13, 0)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    !bp1
+    v14 = call @sa_std_http2_get_default_settings_json(&np)
+    c14 = call @chk(v14, -22)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    store slot+0, 77 as i64
+    v15 = call @sa_std_http2_get_default_settings_json(&slot)
+    c15 = call @chk(v15, 0)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    h2 = load slot+0 as i64
+    c16 = call @chk(h2, 1000002)
+    cnt = add cnt, c16
+    !c16
+    v17 = call @sa_std_http2_buffer_len(h2)
+    c17 = call @chk(v17, 201)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    bp2 = call @sa_std_http2_buffer_data(h2)
+    v18 = call @memcmp(&bp2, &SETTINGS, 201)
+    c18 = call @chk(v18, 0)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    !bp2
+    v19 = call @sa_std_http2_sensitive_headers(&np)
+    c19 = call @chk(v19, -22)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    store slot+0, 77 as i64
+    v20 = call @sa_std_http2_sensitive_headers(&slot)
+    c20 = call @chk(v20, 0)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    h3 = load slot+0 as i64
+    c21 = call @chk(h3, 1000003)
+    cnt = add cnt, c21
+    !c21
+    v22 = call @sa_std_http2_buffer_len(h3)
+    c22 = call @chk(v22, 88)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    bp3 = call @sa_std_http2_buffer_data(h3)
+    v23 = call @memcmp(&bp3, &SENS, 88)
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    !bp3
+    v24 = call @sa_std_ws_client_buffer_len(h0)
+    c24 = call @chk(v24, 0)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    v25 = call @sa_std_ws_client_buffer_data(h0)
+    c25 = call @chk(v25, 0)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    v26 = call @sa_std_ws_client_buffer_free(h0)
+    c26 = call @chk(v26, -22)
+    cnt = add cnt, c26
+    !c26
+    !v26
+    v27 = call @sa_std_quic_buffer_len(h0)
+    c27 = call @chk(v27, 0)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    v28 = call @sa_std_quic_buffer_free(h0)
+    c28 = call @chk(v28, -22)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    v29 = call @sa_std_http2_nghttp2_version_json(&np)
+    c29 = call @chk(v29, -22)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    store slot+0, 77 as i64
+    v30 = call @sa_std_http2_nghttp2_version_json(&slot)
+    c30 = call @chk(v30, -22)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    v31 = load slot+0 as i64
+    c31 = call @chk(v31, 0)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    v32 = call @sa_std_ws_client_status_json(&np)
+    c32 = call @chk(v32, -22)
+    cnt = add cnt, c32
+    !c32
+    !v32
+    store slot+0, 77 as i64
+    v33 = call @sa_std_ws_client_status_json(&slot)
+    c33 = call @chk(v33, 0)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    hw = load slot+0 as i64
+    c34 = call @chk(hw, 1000004)
+    cnt = add cnt, c34
+    !c34
+    v35 = call @sa_std_ws_client_buffer_len(hw)
+    c35 = call @chk(v35, 79)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    bpw = call @sa_std_ws_client_buffer_data(hw)
+    v36 = call @memcmp(&bpw, &WSSTATUS, 79)
+    c36 = call @chk(v36, 0)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    !bpw
+    v37 = call @sa_std_http2_buffer_len(hw)
+    c37 = call @chk(v37, 0)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    v38 = call @sa_std_http2_buffer_data(hw)
+    c38 = call @chk(v38, 0)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    v39 = call @sa_std_http2_buffer_free(hw)
+    c39 = call @chk(v39, -22)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = call @sa_std_http2_buffer_len(424242)
+    c40 = call @chk(v40, 0)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = call @sa_std_http2_buffer_data(424242)
+    c41 = call @chk(v41, 0)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = call @sa_std_http2_buffer_free(424242)
+    c42 = call @chk(v42, -22)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    v43 = call @sa_std_http2_buffer_free(0)
+    c43 = call @chk(v43, 0)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = call @sa_std_http2_buffer_len(neg)
+    c44 = call @chk(v44, 0)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    v45 = call @sa_std_http2_buffer_data(neg)
+    c45 = call @chk(v45, 0)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = call @sa_std_http2_buffer_free(neg)
+    c46 = call @chk(v46, -22)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    v47 = call @sa_std_ws_client_buffer_len(424242)
+    c47 = call @chk(v47, 0)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = call @sa_std_ws_client_buffer_data(424242)
+    c48 = call @chk(v48, 0)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = call @sa_std_ws_client_buffer_free(424242)
+    c49 = call @chk(v49, -22)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = call @sa_std_ws_client_buffer_free(0)
+    c50 = call @chk(v50, 0)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = call @sa_std_ws_client_buffer_len(neg)
+    c51 = call @chk(v51, 0)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = call @sa_std_ws_client_buffer_data(neg)
+    c52 = call @chk(v52, 0)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = call @sa_std_ws_client_buffer_free(neg)
+    c53 = call @chk(v53, -22)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_std_http2_buffer_free(h0)
+    c54 = call @chk(v54, 0)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = call @sa_std_http2_buffer_free(h0)
+    c55 = call @chk(v55, -22)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = call @sa_std_http2_buffer_len(h0)
+    c56 = call @chk(v56, 0)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    v57 = call @sa_std_http2_buffer_data(h0)
+    c57 = call @chk(v57, 0)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    v58 = call @sa_std_http2_buffer_free(h1)
+    c58 = call @chk(v58, 0)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    v59 = call @sa_std_http2_buffer_free(h1)
+    c59 = call @chk(v59, -22)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = call @sa_std_http2_buffer_len(h1)
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    v61 = call @sa_std_http2_buffer_data(h1)
+    c61 = call @chk(v61, 0)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    v62 = call @sa_std_http2_buffer_free(h2)
+    c62 = call @chk(v62, 0)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = call @sa_std_http2_buffer_free(h2)
+    c63 = call @chk(v63, -22)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    v64 = call @sa_std_http2_buffer_len(h2)
+    c64 = call @chk(v64, 0)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    v65 = call @sa_std_http2_buffer_data(h2)
+    c65 = call @chk(v65, 0)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = call @sa_std_http2_buffer_free(h3)
+    c66 = call @chk(v66, 0)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = call @sa_std_http2_buffer_free(h3)
+    c67 = call @chk(v67, -22)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    v68 = call @sa_std_http2_buffer_len(h3)
+    c68 = call @chk(v68, 0)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_std_http2_buffer_data(h3)
+    c69 = call @chk(v69, 0)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    v70 = call @sa_std_ws_client_buffer_free(hw)
+    c70 = call @chk(v70, 0)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = call @sa_std_ws_client_buffer_free(hw)
+    c71 = call @chk(v71, -22)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    v72 = call @sa_std_ws_client_buffer_len(hw)
+    c72 = call @chk(v72, 0)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    le1 = call @sa_std_last_error()
+    c73 = call @chk(le1, le0)
+    cnt = add cnt, c73
+    !c73
+    !le1
+    !le0
+    !neg
+    !h0
+    !h1
+    !h2
+    !h3
+    !hw
+    !slot
+    done = eq cnt, 73
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 
 let udp_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
@@ -137369,6 +153648,818 @@ let test_fn_size_and_oom () =
 (* stdout must agree.  Sunny-js segment, user order 2026-12-17.      *)
 (* ------------------------------------------------------------------ *)
 
+(* corpus differential batch 1 (muse DM 64300): real-program
+   divergences found by tools/js_corpus_runner.py over the sci
+   rosetta/js/support corpus, distilled: zext/lshr source-width
+   masking (338/347/383), bitcast reinterpret int<->float and
+   int->int (343/400/402), sitofp f32 rounding (400), unsigned
+   rem/ult/ugt on a loaded u64max (388), atomic_load/rmw/cmpxchg/
+   store + fence + empty native asm (108/109/117/363), a register
+   literally named [null] under try/br_null (372), mmap/munmap
+   (182), sys_write_file/sys_read_file (sys_runtime_probe). *)
+let corpus1_src =
+  prog
+    "@extern fd_open(*path: ptr) -> i32\n\
+     @extern fd_close(fd: i32) -> i32\n\
+     @extern mmap(fd: i32, len: i32) -> ptr\n\
+     @extern munmap(map: ptr, len: i32) -> i32\n\
+     @extern sys_write_file(*path: ptr, path_len: u64, *data: ptr, data_len: u64) -> i64\n\
+     @extern sys_read_file(*path: ptr, path_len: u64, *len_slot: ptr) -> ptr\n\
+     @const ZERO_PATH = utf8:\"/dev/zero\\0\"\n\
+     @const SYS_PATH = utf8:\"/tmp/sa_js_corpus1.txt\"\n\
+     @const PAYLOAD = utf8:\"saasm\"\n\
+     @maybe_alloc(which: i64) -> ptr!:\n\
+     L_ENTRY:\n\
+    \    c = eq which, 0\n\
+    \    br c -> L_NULL, L_ALLOC\n\
+     L_NULL:\n\
+    \    !which\n\
+    \    !c\n\
+    \    null = 0 as ptr\n\
+    \    return null\n\
+     L_ALLOC:\n\
+    \    !which\n\
+    \    !c\n\
+    \    p = alloc 8\n\
+    \    return p\n\
+     @main() -> i32:\n\
+     L_E:\n\
+    \    big = 4294967295 as u64\n\
+    \    m1 = trunc big as i32\n\
+    \    z = zext m1 as i64\n\
+    \    c_zext = eq z, 4294967295\n\
+    \    u = bitcast m1 as u32\n\
+    \    c_bc = eq u, 4294967295\n\
+    \    back = bitcast u as i32\n\
+    \    c_back = eq back, m1\n\
+    \    s0 = lshr m1, 0\n\
+    \    c_lshr = eq s0, 4294967295\n\
+    \    s1 = lshr m1, 1\n\
+    \    c_lshr1 = eq s1, 2147483647\n\
+    \    buf = alloc 8\n\
+    \    store buf+0, 128 as u8\n\
+    \    lb = load buf+0 as i8\n\
+    \    zb = zext lb as i64\n\
+    \    c_zb = eq zb, 128\n\
+    \    max = 18446744073709551615 as u64\n\
+    \    store buf+0, max as u64\n\
+    \    ld = load buf+0 as u64\n\
+    \    two = 2 as i64\n\
+    \    two64 = trunc two as u64\n\
+    \    r = rem ld, two64\n\
+    \    c_rem = eq r, 1\n\
+    \    c_ult = ult two64, ld\n\
+    \    c_ugt = ugt ld, two64\n\
+    \    seven = 7 as i32\n\
+    \    f = sitofp seven as f32\n\
+    \    fi = bitcast f as i32\n\
+    \    c_f32 = eq fi, 1088421888\n\
+    \    bits = 1065353216 as u64\n\
+    \    bc = trunc bits as i32\n\
+    \    ff = bitcast bc as f32\n\
+    \    one = 1 as i32\n\
+    \    o = sitofp one as f64\n\
+    \    c_ff = fcmp_eq ff, o\n\
+    \    cell = alloc 8\n\
+    \    store cell+0, 41 as i64\n\
+    \    av = atomic_load cell+0 as i64 seq_cst\n\
+    \    old = atomic_rmw_add cell+0, 1 as i64 seq_cst\n\
+    \    nv = atomic_load cell+0 as i64 acquire\n\
+    \    cold, cok = cmpxchg cell+0, 42, 43 as i64 seq_cst seq_cst\n\
+    \    atomic_store cell+0, 44 as i64 release\n\
+    \    fv = atomic_load cell+0 as i64 seq_cst\n\
+    \    fence seq_cst\n\
+    \    $call void asm sideeffect \"\", \"\"()$\n\
+    \    c_av = eq av, 41\n\
+    \    c_old = eq old, 41\n\
+    \    c_nv = eq nv, 42\n\
+    \    c_cold = eq cold, 42\n\
+    \    c_cok = eq cok, 1\n\
+    \    c_fv = eq fv, 44\n\
+    \    fd = call @fd_open(*ZERO_PATH)\n\
+    \    mp = call @mmap(fd, 4)\n\
+    \    mb = load mp+0 as u8\n\
+    \    un = call @munmap(mp, 4)\n\
+    \    cl = call @fd_close(fd)\n\
+    \    c_mb = eq mb, 0\n\
+    \    c_un = eq un, 0\n\
+    \    c_cl = eq cl, 0\n\
+    \    written = call @sys_write_file(*SYS_PATH, 22, *PAYLOAD, 5)\n\
+    \    len_slot = stack_alloc 8\n\
+    \    rb = call @sys_read_file(*SYS_PATH, 22, *len_slot)\n\
+    \    rl = load len_slot+0 as u64\n\
+    \    rb0 = load rb+0 as u8\n\
+    \    c_wr = eq written, 5\n\
+    \    c_rl = eq rl, 5\n\
+    \    c_rb0 = eq rb0, 115\n\
+    \    zz = 0 as i64\n\
+    \    r0 = call @maybe_alloc(zz)\n\
+    \    v0 = ?r0\n\
+    \    oo = 1 as i64\n\
+    \    r1 = call @maybe_alloc(oo)\n\
+    \    v1 = ?r1\n\
+    \    c_v0 = eq v0, 0\n\
+    \    c_v1 = ne v1, 0\n\
+    \    a1 = and c_zext, c_bc\n\
+    \    a2 = and a1, c_back\n\
+    \    a3 = and a2, c_lshr\n\
+    \    a4 = and a3, c_lshr1\n\
+    \    a5 = and a4, c_zb\n\
+    \    a6 = and a5, c_rem\n\
+    \    a7 = and a6, c_ult\n\
+    \    a8 = and a7, c_ugt\n\
+    \    a9 = and a8, c_f32\n\
+    \    a10 = and a9, c_ff\n\
+    \    a11 = and a10, c_av\n\
+    \    a12 = and a11, c_old\n\
+    \    a13 = and a12, c_nv\n\
+    \    a14 = and a13, c_cold\n\
+    \    a15 = and a14, c_cok\n\
+    \    a16 = and a15, c_fv\n\
+    \    a17 = and a16, c_mb\n\
+    \    a18 = and a17, c_un\n\
+    \    a19 = and a18, c_cl\n\
+    \    a20 = and a19, c_wr\n\
+    \    a21 = and a20, c_rl\n\
+    \    a22 = and a21, c_rb0\n\
+    \    a23 = and a22, c_v0\n\
+    \    ok = and a23, c_v1\n\
+    \    !big\n    \    !m1\n    \    !z\n    \    !u\n    \    !back\n    \    !s0\n    \    !s1\n    \    !buf\n    \    !lb\n    \    !zb\n    \    !max\n    \    !ld\n    \    !two\n    \    !two64\n    \    !r\n    \    !seven\n    \    !f\n    \    !fi\n    \    !bits\n    \    !bc\n    \    !ff\n    \    !one\n    \    !o\n    \    !cell\n    \    !av\n    \    !old\n    \    !nv\n    \    !cold\n    \    !cok\n    \    !fv\n    \    !fd\n    \    !mp\n    \    !mb\n    \    !un\n    \    !cl\n    \    !written\n\
+    \    !rb\n\
+    \    !rl\n\
+    \    !rb0\n\
+    \    !zz\n\
+    \    !r0\n\
+    \    !v0\n\
+    \    !oo\n\
+    \    !r1\n\
+    \    !v1\n\
+    \    !c_zext\n\
+    \    !c_bc\n\
+    \    !c_back\n\
+    \    !c_lshr\n\
+    \    !c_lshr1\n\
+    \    !c_zb\n\
+    \    !c_rem\n\
+    \    !c_ult\n\
+    \    !c_ugt\n\
+    \    !c_f32\n\
+    \    !c_ff\n\
+    \    !c_av\n\
+    \    !c_old\n\
+    \    !c_nv\n\
+    \    !c_cold\n\
+    \    !c_cok\n\
+    \    !c_fv\n\
+    \    !c_mb\n\
+    \    !c_un\n\
+    \    !c_cl\n\
+    \    !c_wr\n\
+    \    !c_rl\n\
+    \    !c_rb0\n\
+    \    !c_v0\n\
+    \    !c_v1\n\
+    \    !a1\n\
+    \    !a2\n\
+    \    !a3\n\
+    \    !a4\n\
+    \    !a5\n\
+    \    !a6\n\
+    \    !a7\n\
+    \    !a8\n\
+    \    !a9\n\
+    \    !a10\n\
+    \    !a11\n\
+    \    !a12\n\
+    \    !a13\n\
+    \    !a14\n\
+    \    !a15\n\
+    \    !a16\n\
+    \    !a17\n\
+    \    !a18\n\
+    \    !a19\n\
+    \    !a20\n\
+    \    !a21\n\
+    \    !a22\n\
+    \    !a23\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n\
+    \    !ok\n\
+    \    call @sa_print_bytes(&OK_MSG, 3)\n\
+    \    return 0\n\
+     L_N:\n\
+    \    !ok\n\
+    \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    \    return 1\n"
+
+(* corpus batch 2: f64 bitcast roundtrips (404 NaN all-ones and
+   narrow targets of a 64-bit pattern; the raw pattern must be
+   masked/sign-converted in BigInt, not rounded through Number) *)
+let corpus2_src =
+  prog
+    "@main() -> i32:\n\
+     L_E:\n\
+    \    m = -1 as i64\n\
+    \    f = bitcast m as f64\n\
+    \    b = bitcast f as i64\n\
+    \    c_nan = eq b, -1\n\
+    \    lo = bitcast f as i32\n\
+    \    c_lo = eq lo, -1\n\
+    \    lou = bitcast f as u32\n\
+    \    c_lou = eq lou, 4294967295\n\
+    \    pat = 283686952306183 as i64\n\
+    \    pf = bitcast pat as f64\n\
+    \    pb = bitcast pf as i64\n\
+    \    c_pat = eq pb, pat\n\
+    \    plo = bitcast pf as i32\n\
+    \    c_plo = eq plo, 67438087\n\
+    \    pbyte = bitcast pf as i8\n\
+    \    c_pbyte = eq pbyte, 7\n\
+    \    m2 = -2 as i64\n\
+    \    f2 = bitcast m2 as f64\n\
+    \    lo2 = bitcast f2 as u32\n\
+    \    c_lo2 = eq lo2, 4294967294\n\
+    \    a1 = and c_nan, c_lo\n\
+    \    a2 = and a1, c_lou\n\
+    \    a3 = and a2, c_pat\n\
+    \    a4 = and a3, c_plo\n\
+    \    a5 = and a4, c_pbyte\n\
+    \    ok = and a5, c_lo2\n\
+    \    !m\n\
+    \    !f\n\
+    \    !b\n\
+    \    !lo\n\
+    \    !lou\n\
+    \    !pat\n\
+    \    !pf\n\
+    \    !pb\n\
+    \    !plo\n\
+    \    !pbyte\n\
+    \    !m2\n\
+    \    !f2\n\
+    \    !lo2\n\
+    \    !c_nan\n\
+    \    !c_lo\n\
+    \    !c_lou\n\
+    \    !c_pat\n\
+    \    !c_plo\n\
+    \    !c_pbyte\n\
+    \    !c_lo2\n\
+    \    !a1\n\
+    \    !a2\n\
+    \    !a3\n\
+    \    !a4\n\
+    \    !a5\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n\
+    \    !ok\n\
+    \    call @sa_print_bytes(&OK_MSG, 3)\n\
+    \    return 0\n\
+     L_N:\n\
+    \    !ok\n\
+    \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    \    return 1\n"
+
+(* process stream raw-fd roundtrip: child stdout/stderr handles
+   hand out a stable raw fd (synthetic in JS, where the pipe end
+   lives in the python3 supervisor) that into_raw/from_raw/
+   dup_raw/close_raw rewrap onto the same pipe *)
+let procfd_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const TRUEB = utf8:"true"
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_process_spawn_stream(&argv: ptr, argv_len: u64, &out_proc: ptr, &out_stdout: ptr, &out_stderr: ptr) -> i32
+@extern sa_std_process_wait(handle: u64, &out_code: ptr) -> i32
+@extern sa_std_process_close(handle: u64) -> i32
+@extern sa_std_fd_as_raw(handle: u64, &out_fd: ptr) -> i32
+@extern sa_std_fd_into_raw(handle: u64, &out_fd: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i32, &out_handle: ptr) -> i32
+@extern sa_std_fd_dup_raw(fd: i32, &out_handle: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i32) -> i32
+@extern sa_fs_file_read(file: u64, &buf: ptr, cap: u64) -> i32
+@extern sa_fs_file_close(file: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = ne v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    argv = alloc 32
+    s1 = alloc 16
+    s2 = alloc 16
+    s3 = alloc 16
+    slot = alloc 16
+    buf = alloc 64
+    store argv+0, &TRUEB as ptr
+    store argv+8, 4 as u64
+    v = call @sa_std_process_spawn_stream(&argv, 1, &s1, &s2, &s3)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    hp = load s1+0 as u64
+    ho = load s2+0 as u64
+    he = load s3+0 as u64
+    v = call @sa_std_fd_as_raw(ho, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    fd1 = load slot+0 as i32
+    c = call @chkne(fd1, -1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_fd_as_raw(ho, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    fd2 = load slot+0 as i32
+    c = call @chk(fd2, fd1)
+    cnt = add cnt, c
+    !c
+    !fd2
+    v = call @sa_std_fd_into_raw(ho, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    fd3 = load slot+0 as i32
+    c = call @chk(fd3, fd1)
+    cnt = add cnt, c
+    !c
+    !fd3
+    v = call @sa_std_fd_from_raw(fd1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    ho2 = load slot+0 as u64
+    c = call @chkne(ho2, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_fd_as_raw(ho2, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    fd4 = load slot+0 as i32
+    c = call @chk(fd4, fd1)
+    cnt = add cnt, c
+    !c
+    !fd4
+    !fd1
+    v = call @sa_std_fd_as_raw(he, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    fde = load slot+0 as i32
+    c = call @chkne(fde, -1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_fd_dup_raw(fde, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    hd = load slot+0 as u64
+    c = call @chkne(hd, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_file_close(hd)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !hd
+    v = call @sa_std_process_wait(hp, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    code = load slot+0 as i32
+    c = call @chk(code, 0)
+    cnt = add cnt, c
+    !c
+    !code
+    v = call @sa_fs_file_close(ho2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !ho2
+    v = call @sa_std_fd_close_raw(fde)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !fde
+    v = call @sa_fs_file_read(he, &buf, 64)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_file_close(he)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !he
+    !ho
+    v = call @sa_std_process_close(hp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !hp
+    !argv
+    !s1
+    !s2
+    !s3
+    !slot
+    !buf
+    done = eq cnt, 23
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+(* BigInt value model: wide literals (529: 2^53+1), 64-bit
+   arithmetic/hash mixing past 2^53, u64 load/store roundtrip,
+   unsigned div/rem/cmp on u64max, fmt_i64 of a wide value *)
+let corpus3_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const WANT = utf8:"-3520439933403132911"
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64(val: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    x = 9007199254740993 as i64
+    y = sub x, 9007199254740992
+    c = call @chk(y, 1)
+    cnt = add cnt, c
+    !c
+    !y
+    h = 1469598103934665603 as i64
+    h = xor h, 44
+    h = mul h, 1099511628211
+    h = xor h, 55
+    h = mul h, 1099511628211
+    h = xor h, 66
+    h = mul h, 1099511628211
+    buf = alloc 64
+    store buf+0, h as i64
+    h2 = load buf+0 as i64
+    c = call @chk(h2, h)
+    cnt = add cnt, c
+    !c
+    !h2
+    fb = call @sa_fmt_i64(h, 10)
+    fp = call @sa_fmt_buffer_data(fb)
+    fl = call @sa_fmt_buffer_len(fb)
+    c = call @chk(fl, 19)
+    cnt = add cnt, c
+    !c
+    b0 = load fp+0 as u8
+    c = call @chk(b0, 50)
+    cnt = add cnt, c
+    !c
+    !b0
+    b19 = load fp+18 as u8
+    c = call @chk(b19, 48)
+    cnt = add cnt, c
+    !c
+    !b19
+    !fb
+    !fp
+    !fl
+    !h
+    m = -1 as u64
+    store buf+8, m as u64
+    m2 = load buf+8 as u64
+    c = call @chk(m2, -1)
+    cnt = add cnt, c
+    !c
+    r = urem m2, 2
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    q = udiv m2, 3
+    c = call @chk(q, 6148914691236517205)
+    cnt = add cnt, c
+    !c
+    !q
+    u = ugt m2, 9223372036854775807
+    c = call @chk(u, 1)
+    cnt = add cnt, c
+    !c
+    !u
+    !m
+    !m2
+    !x
+    !buf
+    done = eq cnt, 9
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+(* wide1: extern i64/u64 boundary exactness (2026-12-19 audit).
+   Wide value arguments (checked arith, json/toml/yaml/global/
+   idmap/modstate stores, cookie expiry, fmt_into) must not round
+   past 2^53 at the extern boundary; wide producers (unix_ns,
+   instant_ns) are shape-checked (ms-aligned / monotonic), the
+   only nondeterministic caliber here. *)
+let wide1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const OBJ = utf8:"{}"
+@const KEY = utf8:"k"
+@const NAME = utf8:"wide1g"
+@const PATH = utf8:"n"
+@const CK = utf8:"a=b"
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_num_add_checked(a: i64, b: i64) -> i64
+@extern sa_num_sub_checked(a: i64, b: i64) -> i64
+@extern sa_num_mul_checked(a: i64, b: i64) -> i64
+@extern sa_assert_eq_i64(actual: i64, expected: i64, code: i64) -> void
+@extern sa_fmt_i64_into(v: i64, base: i64, &out: ptr, cap: u64, &len: ptr) -> i32
+@extern sa_json_parse(&b: ptr, len: u64) -> u64
+@extern sa_json_object_set_i64(node: u64, &key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_get_i64(node: u64, &key: ptr, key_len: u64, &out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_toml_new() -> u64
+@extern sa_toml_set_i64(doc: u64, &path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_get_i64(doc: u64, &path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_set_i64(doc: u64, &path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_get_i64(doc: u64, &path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_global_u64_set(&name: ptr, name_len: u64, value: u64) -> i32
+@extern sa_global_u64_get(&name: ptr, name_len: u64, &out: ptr) -> i32
+@extern sa_global_u64_add(&name: ptr, name_len: u64, delta: i64, &out: ptr) -> i32
+@extern sa_idmap_new(&out: ptr) -> i32
+@extern sa_idmap_set_u64(handle: u64, key: u64, value: u64) -> i32
+@extern sa_idmap_get_u64(handle: u64, key: u64, &out: ptr) -> i32
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_cookie_parse_set_cookie(&b: ptr, len: u64) -> u64
+@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32
+@extern sa_cookie_expires(handle: u64, &out: ptr) -> i32
+@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32
+@extern sa_cookie_max_age(handle: u64, &out: ptr) -> i32
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_instant_ns() -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    w = 9007199254740993 as i64
+    v = call @sa_num_add_checked(w, 1)
+    c = call @chk(v, 9007199254740994)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_num_sub_checked(w, 9007199254740992)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_num_mul_checked(3037000499, 3037000499)
+    c = call @chk(v, 9223372030926249001)
+    cnt = add cnt, c
+    !c
+    !v
+    call @sa_assert_eq_i64(w, 9007199254740993, 777)
+    lenp = alloc 16
+    v = call @sa_fmt_i64_into(w, 10, &slot, 32, &lenp)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    b15 = load slot+15 as u8
+    c = call @chk(b15, 51)
+    cnt = add cnt, c
+    !c
+    !b15
+    j = call @sa_json_parse(&OBJ, 2)
+    v = call @sa_json_object_set_i64(j, &KEY, 1, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_json_object_get_i64(j, &KEY, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    v = call @sa_json_free(j)
+    !v
+    !j
+    d = call @sa_toml_new()
+    v = call @sa_toml_set_i64(d, &PATH, 1, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_toml_get_i64(d, &PATH, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    !d
+    d = call @sa_yaml_new()
+    v = call @sa_yaml_set_i64(d, &PATH, 1, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_yaml_get_i64(d, &PATH, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    !d
+    v = call @sa_global_u64_set(&NAME, 6, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_global_u64_add(&NAME, 6, 1, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, 9007199254740994)
+    cnt = add cnt, c
+    !c
+    !got
+    v = call @sa_global_u64_get(&NAME, 6, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, 9007199254740994)
+    cnt = add cnt, c
+    !c
+    !got
+    v = call @sa_idmap_new(&slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    im = load slot+0 as u64
+    v = call @sa_idmap_set_u64(im, 7, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_idmap_get_u64(im, 7, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    !im
+    v = call @sa_modstate_set_u64(99, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = call @sa_modstate_get_u64(99)
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    ck = call @sa_cookie_parse_set_cookie(&CK, 3)
+    v = call @sa_cookie_set_expires(ck, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_cookie_expires(ck, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    v = call @sa_cookie_set_max_age(ck, w)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_cookie_max_age(ck, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    got = load slot+0 as i64
+    c = call @chk(got, w)
+    cnt = add cnt, c
+    !c
+    !got
+    !ck
+    ns = call @sa_time_unix_ns()
+    r = srem ns, 1000000
+    c = sle r, 999999
+    cnt = add cnt, c
+    !c
+    !r
+    big = sgt ns, 9007199254740992
+    c = call @chk(big, 1)
+    cnt = add cnt, c
+    !c
+    !big
+    !ns
+    t1 = call @sa_time_instant_ns()
+    t2 = call @sa_time_instant_ns()
+    mono = sle t1, t2
+    c = call @chk(mono, 1)
+    cnt = add cnt, c
+    !c
+    !mono
+    !t1
+    !t2
+    !w
+    !slot
+    !lenp
+    done = eq cnt, 34
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let test_js_e2e () =
   let have_node =
     Sys.command "command -v node >/dev/null 2>&1" = 0
@@ -137384,10 +154475,10 @@ let test_js_e2e () =
       Unix.mkdir base 0o755;
       base
     in
-    let run_node ?stdin ?err_path name src format =
+    let run_node ?stdin ?err_path ?(test_mode = false) name src format =
       let m = Compile.load_source ~filename:"<test>" src in
       ignore (Compile.verify m);
-      let js = Emit_js.emit_js m ~format in
+      let js = Emit_js.emit_js m ~format ~test_mode in
       let ext = match format with `Esm -> ".mjs" | `Cjs -> ".cjs" in
       let path = Filename.concat dir (name ^ ext) in
       let oc = open_out_bin path in
@@ -146847,6 +163938,274 @@ L_N:\n\
            feeding shaped trust, last_error untouched;
            exact except peer fingerprint/serial/dates *)
         ("tls3", tls3_src);
+        (* dtls server core over loopback (openssl certs
+           generated in-program, python3/libssl DTLS 1.2
+           client verifying the CA on 127.0.0.1:18291):
+           supported, status exact bytes with the first
+           handle at 1000000, probe trio family isolation
+           and double-free, unknown-handle matrix with
+           out-slot discipline, ctx_create file matrix
+           (missing/junk -5, null/negative/4096 -22,
+           empty path -5, mismatch creating and failing
+           accept -5 before IO without consuming the udp
+           handle, tls_server ctx_free cross-access -22),
+           accept fd -1 -22 and bogus fd -5, echo with
+           partial-cap leftover, cap 0/len 0/null/negative
+           io edges, close_notify read -5 then dead read/
+           write -5, close/double-close, udp handle still
+           closable after session close, consecutive
+           ctx/session/status handles, last_error
+           untouched; exact *)
+        ("dtls1", dtls1_src);
+        (* quic/http3 probe surface (no protocol stack
+           linked): supported storing 0, capabilities/
+           constants/http3-constants json exact bytes
+           with consecutive handles from 1000000 in the
+           quic probe family (dtls trio cross-checks,
+           double-free and unknown/negative handles),
+           constructors zeroing the out slot at -1 with
+           null out -22, destroy/close 0 succeeding and
+           nonzero -22, server_listen endpoint/port
+           validation, server_poll/accept, conn_poll
+           0/nonzero split, handshake_completed and
+           request_field out slots untouched, stream_open
+           storing -1, stream_write zeroing, stream_read
+           zeroing out_read/out_fin with -11 for a
+           nonzero quic conn and -22 for http3/zero conn,
+           session bind/create/destroy, submit/next
+           storing -1, response_status zeroing,
+           last_error untouched; exact, 118 checks *)
+        ("quic1", quic1_src);
+        (* http2/ws_client probe surface: http2 supported
+           storing 1, status/constants/default-settings/
+           sensitive-headers and ws_client status json
+           exact bytes with consecutive handles from
+           1000000 in their own probe families (cross-
+           family and quic trio checks), nghttp2_version
+           zeroing the out slot at -22 without allocating
+           (next handle proves it), null out -22,
+           unknown/negative handles, free of 0, double-
+           free and data/len after free, last_error
+           untouched; exact, 73 checks *)
+        ("h2ws1", h2ws1_src);
+        (* ws_client real surface over loopback (python
+           ws server spawned in-program on 18295):
+           supported, add_ca_file existing/missing/null/
+           empty/negative, connect null out/url, empty
+           and negative length, bad scheme -22, refused
+           ws and wss -5 with the slot zeroed, unknown
+           send/recv/close -22 with recv slots zeroed
+           and null-out slots untouched, text/binary
+           echo with consecutive probe buffer handles
+           from 1000001 (spawn takes 1000000), ping with the server pong
+           skipped, fragmented reassembly, server ping
+           auto-pong, close delivered as opcode 8 with
+           an empty buffer, ping over 125 and negative/
+           null send arguments -22, close handshake,
+           double close and send-after-close -22, a
+           masked server frame recv -5, a 200-byte
+           text echo, oversized-reason and null-reason
+           closes sending nothing, last_error
+           untouched; exact, 95 checks *)
+        ("wsclient1", wsclient1_src);
+        (* http2 real surface: packed/unpacked settings
+           dialect matrix (customSettings first with known
+           ids skipped and hex ids, float/unknown-key/dup
+           handling, invalid matrix), unpacked exact json
+           incl. id 6 dual keys, server handshake slot
+           discipline and exact meta/outbound bytes, client
+           url/connect error-JSON handles as the result,
+           bracket-IPv6 connect error, then loopback
+           (python h2 server on 18297): with_settings POST
+           against a Huffman response with SETTINGS/PING
+           acks verified server-side, plain GET literal
+           404, garbage and GOAWAY -22, bad settings after
+           dial -22, consecutive handles from 1000000,
+           last_error untouched; exact, 134 checks *)
+        ("h2real1", h2real1_src);
+        (* mysql surface over loopback (python fake
+           server spawned in-program on 18301): supported,
+           unknown-handle matrix, connect validation
+           without allocating, bad plugin -104, handshake
+           ERR -101 with errno/sqlstate/message, garbage
+           handshake -102, native auth with capability and
+           token bytes verified server-side, ping, text
+           resultset (column names/types, next cursor,
+           values incl. NULL and utf8), OK packet
+           affected/insert/warnings, server ERR query
+           -101 then ping clearing the error, prepare
+           with param/column drain, binds (i64/bytes then
+           u64/null/f64) with COM_STMT_EXECUTE bytes
+           verified server-side, binary rows incl. NULL,
+           stmt_close, more-results drain, local-infile
+           -1 dead with close cascading to results,
+           caching_sha2 fast auth with empty db, auth
+           switch native to caching, caching full auth
+           -103, auth ERR -101 not dead, refused -5,
+           consecutive handles from 100000,
+           last_error untouched; negative column/row
+           indexes excluded (the interpreter crashes
+           List.nth there, JS returns -22); exact,
+           240 checks *)
+        ("mysql1", mysql1_src);
+        (* pg wire v3 (sa_pg_* 28 names): fake server
+           loopback 18311, cleartext/md5/SCRAM-SHA-256
+           auth with startup and proof bytes verified
+           server-side, scram-not-offered and unsupported
+           auth 8, auth and startup-tail errors 12,
+           garbage 7, select/insert/empty/error/multi/
+           weird-tag exec with txn status, sqlstate/
+           error/detail, typed cells incl. hex/underscore
+           i64, Infinity f64, NULL matrix, copy-out cap
+           9, prepare/bind/execute with Bind bytes
+           verified, wrong-conn execute 1, stmt_free,
+           bad prepare 12, close cascade, exec protocol
+           death 7 and io death 6, refused 7, handles
+           from 100000 allocated only on success,
+           last_error untouched; negative column indexes
+           excluded (the interpreter crashes List.nth_opt
+           there, JS returns 1); exact, 269 checks *)
+        ("pg1", pg1_src);
+        (* tree-sitter probe surface (sa_ts_* 34 names,
+           no core on this machine): available 0,
+           constructors/set_language/parse/query_new 8,
+           registry-only unknown handles 2, negative
+           lengths invalid, u32 out-slot clearing,
+           copy-out out_len untouched on handle error;
+           exact, 62 checks *)
+        ("probe5", probe5_src);
+        (* tree-sitter validation matrix (invariant to
+           core presence): null out slots 1, invalid
+           grammar names 1 before unsupported, query/
+           parse/child_by_field validation after slot
+           clearing, unknown handles 2 with u32/u64
+           slot discipline, copy-out handle-before-
+           buffer order, last_error untouched; exact,
+           109 checks *)
+        ("ts1", ts1_src);
+        (* ssh full family (sa_std_ssh_* 26 names) vs a
+           python3 ctypes-libcrypto fake peer on loopback
+           18411/18412: supported 3, unknown handles 2,
+           buffer trio, connect validation/refused/
+           garbage-banner 7, old version and no-common-kex
+           8, bad host signature 7, fingerprint exact +
+           cap 9, password auth, exec stdout/stderr/exit,
+           sftp read/write/stat, plain + bcrypt-encrypted
+           keyfile auth, PKCS#8 keyfile 4 (the
+           interpreter's octal-escaped OID literal never
+           matches a real key; JS mirrors it), server
+           listen/accept, pending password auth deny/
+           accept, channel exec + read/write/exit,
+           publickey query/signed auth, pty+shell kind 2,
+           handles from 100000, buffers from the shared
+           1000000 counter (process spawns consume one
+           each), last_error untouched; exact, 207
+           checks *)
+        ("ssh1", ssh1_src);
+        (* ssh unknown-handle matrix (existing probe4,
+           now also JS): supported 3, connect refused
+           127.0.0.1:22 -> 7, bad hostkey listen 6, all
+           unknown handles 2, buffer data/len 0, free 2;
+           exact, 29 checks *)
+        ("probe4", probe4_src);
+        (* net misc family (the remaining sa_std_net_* 18
+           names): error_code_from_* maps, error_platform
+           1, error_code_name cap matrix, sha256_hex/
+           ja3_hash/ja4_hash12 known vectors + cap/null/
+           negative-len matrix, socket_setsockopt/
+           getsockopt + _int bookkeeping on unknown
+           handles (bytes/int crossover, truncation with
+           full length, null value 6), hostname shape
+           (nonempty, cap 0 -> 9 with out_len left 0,
+           stable length), interface_addresses_json fmt
+           handles 1/2 with loopback needle, addr_reverse_
+           lookup 127.0.0.1 -> localhost exact, short cap
+           9 buffer untouched, ::1 -> 6 (the interpreter's
+           Unix.gethostbyaddr rejects inet6; JS mirrors),
+           unknown 2, null out_len 1, last_error tracked
+           and untouched by the rest of the family,
+           poll_wait validation matrix + tcp listener/
+           stream and udp loopback readiness, multi poll,
+           unknown handle 2 masks untouched, raw_socket
+           validation 1s, dgram success handle + close,
+           raw icmp shape (0 or permission 4); exact
+           handles from the shared 1000000 counter, 225
+           checks *)
+        ("netmisc1", netmisc1_src);
+        (* tui full family (sa_std_tui_* 15 names):
+           supported 15, create validation with slot
+           zeroing and exact handles from 100000, size
+           handle-before-null order with slots untouched,
+           enter 8 off-tty (harness stdin is not a tty)
+           and leave, write_text + render exact diff
+           bytes (cap 9 and null out 1 leaving the diff
+           uncommitted, empty render with null out),
+           flush, set_cell range/cp validation and attrs
+           mask exact SGR, clear/invalidate, write_text
+           validation order, LF/CR/control/utf8/invalid-
+           byte text with exact render, surrogate sequence
+           counting written while the cell stays default,
+           resize preserve + invalid, feed validation and
+           4096 queue cap 5, poll_event timeout-0 matrix:
+           empty no-event, keys/ctrl/tab/CR, CSI specials
+           with modifiers, backtab, unknown CSI/SS3
+           no-event, Alt key, SGR mouse press/release/
+           wheel/drag/modifiers, incomplete CSI flushing
+           ESC then literal bytes, incomplete utf8
+           no-event then completion, lone ESC, session
+           cap 16 -> 5, destroy/unknown matrix,
+           last_error untouched; exact, 798 checks *)
+        ("tui1", tui1_src);
+        ("tui", tui_src);
+        (* sa_netx_* full family (7 names): pre-init/init/
+           reactor/listen validation matrix (bad host 7,
+           already-listened 1 before host validation,
+           negative reactor count passing init then
+           rejecting every id, wildcard len-0 listen),
+           loopback lockstep client: accept/http/http-
+           again/ws-upgrade tickets with exact payloads,
+           masked/unmasked/extended-length/over-cap-64bit
+           ws frames, leftover frame delivered on next
+           chunk, truncated-mask and incomplete-frame
+           empty payloads, broadcast partial failure both
+           orders, raw->http reclassification, close_slot
+           EOF, capacity-2 silent close of the third
+           connection, shutdown matrix, slot ids reset on
+           re-init, last_error untouched; exact, 324
+           checks. Excluded: a masked ws frame whose
+           header overruns the buffered bytes crashes the
+           interpreter (String.sub) where JS delivers an
+           empty-payload ticket. *)
+        ("netx1", netx1_src);
+        ("netx", netx_src);
+        (* ws frame helpers + url parse + bare read +
+           host_is_bun (sa_std_ws_accept_key/frame_parse/
+           frame_build/frame_build_unmasked/unmask,
+           sa_std_url_parse, sa_std_read, sa_host_is_bun):
+           accept-key exact bytes incl. empty key, cap 9
+           with out_len pre-cleared, null out reporting
+           28, null key 1; frame_parse fin/opcode/masked/
+           offset/len/frame_len/mask exact, ext16/ext64,
+           truncation and over-cap/sign-bit 64-bit
+           lengths 9, null-out store order; unmask
+           exact with mask read at length 0; frame_build
+           masked/unmasked/null-mask exact bytes, opcode
+           masked to 4 bits, ext-length headers at
+           125/126/65535/65536, cap 9; url_parse
+           userinfo/bracket/default-port/port-grammar
+           and copy-out truncation order; std_read over
+           a real file with EOF, cap 0/negative, unknown
+           and closed handle 2 with out_read pre-cleared,
+           null buffer consuming; host_is_bun 0;
+           last_error untouched; exact, 261 checks.
+           Excluded: the C-stub singles
+           sa_if_nametoindex/sa_ifaddrs_json/
+           sa_monotonic_ns, which the interpreter
+           rejects as unknown externs. *)
+        ("wsframe1", wsframe1_src);
+        ("wslen", wslen_src);
+        ("urlparse", url_src);
+        ("http2settings", http2settings_src);
         (* tcp options/timeout/peek/vectored/clone/raw-fd/
            send-file (the remaining sa_std_net_tcp_* names):
            options are bookkeeping remembered per bare
@@ -147147,6 +164506,11 @@ L_N:\n\
         ("httpwsunix", httpwsunix_src);
         ("httpjoined", httpjoined_src);
         ("httpclientvar", httpclientvar_src);
+        ("corpus1", corpus1_src);
+        ("corpus2", corpus2_src);
+        ("procfd", procfd_src);
+        ("corpus3", corpus3_src);
+        ("wide1", wide1_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
@@ -151875,6 +169239,55 @@ L_N:\n\
          (Printf.sprintf "code=%d" ncode)
      with Emit_js.Emit_error msg ->
        report "js div-zero panic" false ("emit: " ^ msg));
+    (* panic exit parity (corpus support/panic_code +
+       panic_msg_probe): PANIC line on stderr, exit
+       128 + (code & 0x7f), exactly as the interpreter *)
+    (try
+       let err_path = Filename.concat dir "panic99.err" in
+       let src = prog "@main() -> i32:\nL_E:\n    panic(99)\n" in
+       let (ncode, nout) = run_node ~err_path "panic99" src `Esm in
+       let ic = open_in_bin err_path in
+       let nerr = really_input_string ic (in_channel_length ic) in
+       close_in ic;
+       report "js panic exit parity"
+         (ncode = 227 && nout = "" && nerr = "PANIC: code=99 panic\n")
+         (Printf.sprintf "code=%d out=[%s] err=[%s]" ncode nout nerr)
+     with Emit_js.Emit_error msg ->
+       report "js panic exit parity" false ("emit: " ^ msg));
+    (* @test harness parity (build-js --test): pass/fail/should_panic/
+       ignored/void/int/fallible classification, test stdout discarded,
+       identical lines + summary + exit as interp sa test *)
+    (try
+       let src =
+         prog
+           ("@const NOISE = utf8:\"noise\\n\"\n\
+          @test \"alpha passes\"() -> i32:\n\
+          L_E:\n\
+          \    call @sa_print_bytes(&NOISE, 6)\n\
+          \    return 0\n\
+          @test \"beta fails\"() -> i32:\n\
+          L_E:\n\
+          \    return 3\n\
+          @test should_panic \"gamma panics\"():\n\
+          L_E:\n\
+          \    panic(42)\n\
+          @test ignored \"delta skipped\"():\n\
+          L_E:\n\
+          \    panic(43)\n\
+          @test \"epsilon void\"():\n\
+          L_E:\n\
+          \    return\n")
+       in
+       let (ncode, nout) = run_node ~test_mode:true "testharness" src `Esm in
+       report "js test harness parity"
+         (ncode = 1
+          && nout
+             = "test alpha passes ... ok\ntest beta fails ... FAILED\n\
+                test gamma panics ... ok\ntest epsilon void ... ok\n\
+                3 passed; 1 failed; 1 skipped\n")
+         (Printf.sprintf "code=%d out=[%s]" ncode nout)
+     with Emit_js.Emit_error msg ->
+       report "js test harness parity" false ("emit: " ^ msg));
     (* checked arithmetic overflow panics loudly under node *)
     (try
        let src =
