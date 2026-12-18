@@ -20,9 +20,11 @@
      to link a real runtime instead.
 
    Unsupported here (Emit_error): [$native$] escapes and va_*.
-   Atomics lower to plain (non-locked) instructions: correct for
-   the single-threaded programs the other backends target, noted
-   as a limitation in docs/MIGRATION.md. *)
+   Atomics are width-aware and locked (lock xadd/cmpxchg, xchg
+   for exchange and seq_cst store); on x86 TSO plain mov already
+   satisfies acquire load / release store, and only seq_cst
+   fences emit mfence.  Invalid load/store orderings strengthen
+   to seq_cst, mirroring emit_c. *)
 
 open Syntax
 open Sa_types
@@ -178,6 +180,62 @@ let emit_store ctx base offset value ty =
    | I32 | U32 ->
        emit ctx (Printf.sprintf "    mov %s, ecx" (mem_ref "rax" offset))
    | _ -> emit ctx (Printf.sprintf "    mov %s, rcx" (mem_ref "rax" offset)))
+
+(* sub-register name at [ty] width for rax/rcx/rdx (al/ax/eax/rax) *)
+let sub_reg reg ty =
+  let stem = String.sub reg 1 1 in
+  match ty with
+  | I1 | I8 | U8 -> stem ^ "l"
+  | I16 | U16 -> stem ^ "x"
+  | I32 | U32 | F32 -> "e" ^ stem ^ "x"
+  | _ -> reg
+
+(* extend the low [ty]-width bits of [reg] to 64 bits the way the
+   interpreter's mem_load does (signed types sign-extend); the
+   movsx/movzx/mov forms used here do not disturb flags, so this
+   is safe between lock cmpxchg and sete *)
+let emit_extend ctx reg ty =
+  match ty with
+  | I8 -> emit ctx (Printf.sprintf "    movsx %s, %s" reg (sub_reg reg ty))
+  | I1 | U8 -> emit ctx (Printf.sprintf "    movzx %s, %s" reg (sub_reg reg ty))
+  | I16 -> emit ctx (Printf.sprintf "    movsx %s, %s" reg (sub_reg reg ty))
+  | U16 -> emit ctx (Printf.sprintf "    movzx %s, %s" reg (sub_reg reg ty))
+  | I32 -> emit ctx (Printf.sprintf "    movsxd %s, %s" reg (sub_reg reg ty))
+  | U32 | F32 ->
+      emit ctx (Printf.sprintf "    mov %s, %s" (sub_reg reg ty) (sub_reg reg ty))
+  | _ -> ()
+
+(* load [ty]-width memory at [addr] into rax, extended like mem_load *)
+let emit_load_extend ctx addr ty =
+  match ty with
+  | I8 -> emit ctx (Printf.sprintf "    movsx rax, byte ptr %s" addr)
+  | I1 | U8 -> emit ctx (Printf.sprintf "    movzx rax, byte ptr %s" addr)
+  | I16 -> emit ctx (Printf.sprintf "    movsx rax, word ptr %s" addr)
+  | U16 -> emit ctx (Printf.sprintf "    movzx rax, word ptr %s" addr)
+  | I32 -> emit ctx (Printf.sprintf "    movsxd rax, dword ptr %s" addr)
+  | U32 | F32 -> emit ctx (Printf.sprintf "    mov eax, dword ptr %s" addr)
+  | _ -> emit ctx (Printf.sprintf "    mov rax, %s" addr)
+
+(* seq_cst atomic store (acquire/acq_rel strengthen to seq_cst,
+   mirroring emit_c store_order): xchg with memory is implicitly
+   locked and drains the store buffer, which plain mov does not.
+   Weaker orderings keep the plain store (release is free on TSO). *)
+let emit_atomic_store ctx base offset value ty ordering =
+  match ordering with
+  | Seq_cst | Acquire | Acq_rel ->
+      let sty = match ty with Some t -> t | None -> U64 in
+      load_op ctx "rcx" value;
+      load_op ctx "rax" (Reg base);
+      (match sty with
+       | F32 ->
+           emit ctx "    movq xmm0, rcx";
+           emit ctx "    cvtsd2ss xmm0, xmm0";
+           emit ctx "    movd ecx, xmm0"
+       | _ -> ());
+      emit ctx
+        (Printf.sprintf "    xchg %s %s, %s" (width_suffix sty)
+           (mem_ref "rax" offset) (sub_reg "rcx" sty))
+  | Relaxed | Release -> emit_store ctx base offset value ty
 
 let emit_op ctx dst op a b c target_ty =
   let lhs_ty =
@@ -753,74 +811,96 @@ let emit_function m fsig texts =
          emit_load ctx dst ty base offset
      | Store { base; offset; value; ty } -> emit_store ctx base offset value ty
      | Atomic_load { dst; base; offset; ty; ordering = _ } ->
+         (* plain mov is an acquire/seq_cst load on x86 TSO given
+            seq_cst stores use xchg; release/acq_rel loads strengthen
+            to seq_cst (emit_c load_order), same instruction *)
          emit_load ctx dst ty base offset
-     | Atomic_store { base; offset; value; ordering = _; ty } ->
-         emit_store ctx base offset value ty
+     | Atomic_store { base; offset; value; ordering; ty } ->
+         emit_atomic_store ctx base offset value ty ordering
      | Cmpxchg { dst; ok; base; offset; expected; new_value; ty; _ } ->
+         (* lock cmpxchg compares only the low ty-width bits, like
+            the interpreter's width-masked equality; rax ends with
+            the old cell bits either way and is extended to the
+            mem_load form.  Ordering needs no extra instruction:
+            the locked op is a full barrier. *)
          let cty = match ty with Some t -> t | None -> U64 in
          load_op ctx "rdi" (Reg base);
          let addr = mem_ref "rdi" offset in
-         (match cty with
-          | U32 -> emit ctx (Printf.sprintf "    mov eax, %s" addr)
-          | I32 -> emit ctx (Printf.sprintf "    movsxd rax, %s" addr)
-          | I64 | U64 | Ptr | Blob_handle ->
-              emit ctx (Printf.sprintf "    mov rax, %s" addr)
-          | _ -> emit ctx (Printf.sprintf "    movzx rax, %s %s" (width_suffix cty) addr));
-         load_op ctx "rcx" expected;
-         emit ctx "    cmp rax, rcx";
-         let l_ok = fresh_label ctx "cmpxchg_ok" in
-         let l_done = fresh_label ctx "cmpxchg_done" in
-         emit ctx (Printf.sprintf "    je %s" l_ok);
-         (match ok with
-          | Some o ->
-              emit ctx "    xor edx, edx";
-              store_op ctx "rdx" o
-          | None -> ());
-         emit ctx (Printf.sprintf "    jmp %s" l_done);
-         emit ctx (Printf.sprintf "%s:" l_ok);
+         load_op ctx "rax" expected;
          load_op ctx "rdx" new_value;
-         (match cty with
-          | I1 | I8 | U8 -> emit ctx (Printf.sprintf "    mov %s, dl" addr)
-          | I16 | U16 -> emit ctx (Printf.sprintf "    mov %s, dx" addr)
-          | I32 | U32 -> emit ctx (Printf.sprintf "    mov %s, edx" addr)
-          | _ -> emit ctx (Printf.sprintf "    mov %s, rdx" addr));
+         emit ctx
+           (Printf.sprintf "    lock cmpxchg %s %s, %s" (width_suffix cty)
+              addr (sub_reg "rdx" cty));
+         emit_extend ctx "rax" cty;
          (match ok with
           | Some o ->
-              emit ctx "    mov edx, 1";
+              emit ctx "    sete dl";
+              emit ctx "    movzx edx, dl";
               store_op ctx "rdx" o
           | None -> ());
-         emit ctx (Printf.sprintf "%s:" l_done);
          store_op ctx "rax" dst
-     | Atomic_rmw { dst; base; offset; value; rmw_op; _ } ->
+     | Atomic_rmw { dst; base; offset; value; rmw_op; ty; _ } ->
+         (* width-aware locked rmw; dst is the old value extended
+            like mem_load.  add/sub/xchg are single locked ops;
+            and/or/xor/min/max run a lock cmpxchg loop so the old
+            value is exact.  min/max compare the full 64-bit
+            operand against the ty-extended current value and the
+            store truncates, mirroring the interpreter.  Locked
+            ops are full barriers, covering every ordering. *)
+         let cty = match ty with Some t -> t | None -> U64 in
          load_op ctx "rdi" (Reg base);
-         emit ctx (Printf.sprintf "    mov rax, %s" (mem_ref "rdi" offset));
+         let addr = mem_ref "rdi" offset in
          load_op ctx "rcx" value;
          (match rmw_op with
-          | Rmw_add -> emit ctx "    mov rdx, rax"; emit ctx "    add rdx, rcx"
-          | Rmw_sub -> emit ctx "    mov rdx, rax"; emit ctx "    sub rdx, rcx"
-          | Rmw_and -> emit ctx "    mov rdx, rax"; emit ctx "    and rdx, rcx"
-          | Rmw_or -> emit ctx "    mov rdx, rax"; emit ctx "    or rdx, rcx"
-          | Rmw_xor -> emit ctx "    mov rdx, rax"; emit ctx "    xor rdx, rcx"
-          | Rmw_xchg -> emit ctx "    mov rdx, rcx"
-          | Rmw_min ->
-              emit ctx "    cmp rax, rcx";
-              emit ctx "    cmovl rdx, rax";
-              emit ctx "    cmovge rdx, rcx"
-          | Rmw_max ->
-              emit ctx "    cmp rax, rcx";
-              emit ctx "    cmovg rdx, rax";
-              emit ctx "    cmovle rdx, rcx"
-          | Rmw_umin ->
-              emit ctx "    cmp rax, rcx";
-              emit ctx "    cmovb rdx, rax";
-              emit ctx "    cmovae rdx, rcx"
-          | Rmw_umax ->
-              emit ctx "    cmp rax, rcx";
-              emit ctx "    cmova rdx, rax";
-              emit ctx "    cmovbe rdx, rcx");
-         emit ctx (Printf.sprintf "    mov %s, rdx" (mem_ref "rdi" offset));
-         store_op ctx "rax" dst
-     | Fence _ -> emit ctx "    mfence"
+          | Rmw_add | Rmw_sub | Rmw_xchg ->
+              (match rmw_op with
+               | Rmw_sub -> emit ctx "    neg rcx"
+               | _ -> ());
+              emit ctx
+                (Printf.sprintf "    %s %s %s, %s"
+                   (if rmw_op = Rmw_xchg then "xchg" else "lock xadd")
+                   (width_suffix cty) addr (sub_reg "rcx" cty));
+              emit_extend ctx "rcx" cty;
+              store_op ctx "rcx" dst
+          | Rmw_and | Rmw_or | Rmw_xor
+          | Rmw_min | Rmw_max | Rmw_umin | Rmw_umax ->
+              emit_load_extend ctx addr cty;
+              let l_loop = fresh_label ctx "rmw_loop" in
+              let l_done = fresh_label ctx "rmw_done" in
+              emit ctx (Printf.sprintf "%s:" l_loop);
+              emit ctx "    mov rdx, rax";
+              (match rmw_op with
+               | Rmw_and -> emit ctx "    and rdx, rcx"
+               | Rmw_or -> emit ctx "    or rdx, rcx"
+               | Rmw_xor -> emit ctx "    xor rdx, rcx"
+               | Rmw_min ->
+                   emit ctx "    cmp rax, rcx";
+                   emit ctx "    cmovge rdx, rcx"
+               | Rmw_max ->
+                   emit ctx "    cmp rax, rcx";
+                   emit ctx "    cmovle rdx, rcx"
+               | Rmw_umin ->
+                   emit ctx "    cmp rax, rcx";
+                   emit ctx "    cmovae rdx, rcx"
+               | Rmw_umax ->
+                   emit ctx "    cmp rax, rcx";
+                   emit ctx "    cmovbe rdx, rcx"
+               | _ -> assert false);
+              emit ctx
+                (Printf.sprintf "    lock cmpxchg %s %s, %s"
+                   (width_suffix cty) addr (sub_reg "rdx" cty));
+              emit ctx (Printf.sprintf "    je %s" l_done);
+              emit_extend ctx "rax" cty;
+              emit ctx (Printf.sprintf "    jmp %s" l_loop);
+              emit ctx (Printf.sprintf "%s:" l_done);
+              store_op ctx "rax" dst)
+     | Fence ordering ->
+         (match ordering with
+          | Some Seq_cst | None -> emit ctx "    mfence"
+          | Some o ->
+              emit ctx
+                (Printf.sprintf "    # fence %s (no-op on x86 TSO)"
+                   (ordering_name o)))
      | Borrow { dst; src; _ } ->
          if find_const m src <> None then begin
            emit ctx (Printf.sprintf "    lea rax, [rip + sa_const_%s]" (sanitize src));
