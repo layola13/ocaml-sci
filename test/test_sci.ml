@@ -98174,6 +98174,80 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* resweep14 combo: optimization-era arms read-back
+     (alloc/store/load fastpath sum 42, esc_html stage/out
+     len 9 bytes 38/59, libc malloc registry store/load 7;
+     5 checks, expectations verified both ends ok exit 0). *)
+  run_case "sweep_opt_combo_resweep14" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const SRC = utf8:"<a>"
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr, cap: u64) -> i64
+@extern malloc(size: u64) -> ptr
+@extern free(&p: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    p = alloc 16
+    store p+0, 41 as u64
+    store p+8, 1 as u64
+    x = load p+0 as u64
+    y = load p+8 as u64
+    s = add x, y
+    c = call @chk(s, 42)
+    cnt = add cnt, c
+    !c
+    !x
+    !y
+    !s
+    out = alloc 16
+    n = call @sa_esc_html(&SRC, 3, &out, 16)
+    c = call @chk(n, 9)
+    cnt = add cnt, c
+    !c
+    !n
+    b0 = load out+0 as u8
+    c = call @chk(b0, 38)
+    cnt = add cnt, c
+    !c
+    !b0
+    b8 = load out+8 as u8
+    c = call @chk(b8, 59)
+    cnt = add cnt, c
+    !c
+    !b8
+    m = call @malloc(8)
+    store m+0, 7 as u64
+    v = load m+0 as u64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(&m)
+    !m
+    !out
+    !p
+    ok = eq cnt, 5
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
