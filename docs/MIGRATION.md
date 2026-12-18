@@ -197,13 +197,14 @@ prepare/query/exec 报错 1 且 out 槽清零）、
 sqlite WHERE IN（单元 18，interp 与 ASM 同语义：
 col [NOT] IN (v, ...) 至多 8 个值、空表亦可（IN ()
 永不命中、NOT IN () 恒命中），值字面量或 ? 参数按
-书写顺序绑定，不支持子查询；与第二条件 AND/OR
+书写顺序绑定（子查询见单元 70）；与第二条件 AND/OR
 组合（两侧均可、双 IN 亦可，8 值表在第一侧亦可），
 SELECT/UPDATE/DELETE 全支持。三值逻辑同等值 OR：
 有等值则 IN 命中、NOT IN 不命中；无等值而格或表内
 有 NULL/NaN 时 IN 与 NOT IN 均不命中（如 score
 NOT IN (20, NULL) 零行）；否则 NOT IN 命中（NULL 格
-仍不命中）。缺括号/闭括号、尾逗号、子查询、9 值、
+仍不命中）。缺括号/闭括号、尾逗号、嵌套子查询（单元 70 起单层
+子查询支持）、9 值、
 NOT 后非 BETWEEN/IN、未知列、第三条件均
 prepare/query/exec 报错 1 且 out 槽清零）、
 sqlite WHERE LIKE（单元 19，interp 与 ASM 同语义：
@@ -1042,6 +1043,38 @@ DESC 尾）/LIMIT 同单元 68 口径可组合；行数界仍 128 且
 LEFT INNER、裸 OUTER 均报错 1 且 out 槽清零。ASM 左连
 接标志于 scratch 120008、补行 WHERE 求值经 scratch
 124096 零 NULL 单元、物化补行 u 区清零，既有布局不动，
+sqlite 子查询 IN 最小形（单元 70，interp 与 ASM
+同语义）：WHERE col [NOT] IN (SELECT col FROM u
+[WHERE ...])，单列、单表、无相关子查询，子查询条件
+作一个条件原子参与外层统一界 32 与 AND 优先、单层
+括号分组（可多个子查询条件、双子查询亦可），
+SELECT（聚合/GROUP BY/HAVING/DISTINCT/ORDER BY/
+LIMIT/JOIN 组合，外层列可限定）、UPDATE、DELETE、
+INSERT..SELECT 全支持。子查询 SELECT 只收单个非限定
+列：*、多列、聚合、DISTINCT、GROUP BY、HAVING、
+ORDER BY、LIMIT、JOIN、列/表别名、限定列（含相关
+引用 t.col 与内层 WHERE 限定列）、内层再嵌子查询
+IN 均报错 1 且 out 槽清零（逐形测试）。内层 WHERE
+与外层同套条件形（比较、IS/IS NOT、IS NULL、
+BETWEEN、IN 列表、LIKE、GLOB、AND/OR、单层括号）
+到统一界 32；外层与内层 ? 按书写序绑定，
+prepare/step/query/exec 全路径一致，未绑定为 NULL
+同既有。NULL 三值逻辑同 IN 列表：有等值命中决定，
+无等值而子查询结果含 NULL/NaN 或外层格 NULL/NaN
+时 IN 与 NOT IN 均不命中；空子查询结果 IN 永不
+命中、NOT IN 恒命中（含 NULL 格，同空 IN 列表
+口径）；类型比较同 IN 列表（int/real 数值等值、
+text/blob 同类字节等值、异类按类型序）。子查询
+结果至多 32 值（内表行界）。子查询按语句开始时
+快照求值：UPDATE/DELETE/INSERT..SELECT 改同表时
+结果不随改动漂移（测试钉死）。未知表/未知列
+（外层列、子查询列、内层 WHERE 列）prepare/query/
+exec 报错 1 且 out 槽清零。ASM 描述符于 scratch
+262160 起（每外层条件 stride 21504：表/列名、内层
+条件槽 stride 608 至多 32、结果格至多 32），
+parser scratch 262144 扩至 1048576，既有布局不动；
+op 18/19 在通用/JOIN WHERE 求值映射为 IN 列表
+op 10/11 over 物化结果格，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

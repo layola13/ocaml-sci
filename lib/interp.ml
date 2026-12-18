@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-68),
+(* Bounded in-memory sqlite engine (db segment units 5-70),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -478,7 +478,20 @@ type my_result = {
    col [NOT] IN (v, ...) with at most 8 values (the empty
    list is allowed: IN () never hits, NOT IN () always
    hits; values are literals or ? parameters in written
-   order, no subquery).  IN is three-valued as an OR of
+   order), or col [NOT] IN (SELECT col FROM u
+   [WHERE ...]) (unit 70: single unqualified column,
+   single table, no correlation -- a qualified column
+   anywhere inside, *, a second column, an aggregate,
+   DISTINCT, GROUP BY, HAVING, ORDER BY, LIMIT, JOIN,
+   an alias, and a nested IN subquery are all
+   SQLITE_ERROR; the inner WHERE takes the same
+   condition forms as the outer one to the same bound
+   of 32 with one parenthesis pair, its ? parameters
+   binding in written order among the outer ones; the
+   subquery is evaluated on the pre-statement snapshot,
+   so UPDATE/DELETE/INSERT..SELECT against the same
+   table do not feed it; at most 32 result values, the
+   inner table row bound).  IN is three-valued as an OR of
    equalities: a hit needs an equal value; with no equal
    value, a NULL/NaN cell or list value makes IN and
    NOT IN both not true, otherwise NOT IN hits, or
@@ -642,8 +655,20 @@ type sqlite_cond =
   | Sq_cond_is of sqlite_colref * bool * sqlite_value
   | Sq_cond_between of sqlite_colref * bool * sqlite_value * sqlite_value
   | Sq_cond_in of sqlite_colref * bool * sqlite_value list
+  | Sq_cond_in_sub of sqlite_colref * bool * sqlite_sub
   | Sq_cond_like of sqlite_colref * bool * sqlite_value * char option
   | Sq_cond_glob of sqlite_colref * bool * sqlite_value
+
+(* IN subquery (unit 70): SELECT col FROM table
+   [WHERE ...], single unqualified column, no
+   correlation, no nested IN subquery inside. *)
+and sqlite_sub = {
+  sq_sub_table : string;
+  sq_sub_col : string;
+  sq_sub_where : sqlite_where;
+}
+
+and sqlite_where = sqlite_cond list * bool list * int
 
 (* 0 to 32 conditions in written order, the connectors
    between them (true = OR, false = AND), and the
@@ -653,8 +678,9 @@ type sqlite_cond =
    k+1.  A pair only occurs in the three- to
    thirty-two-condition form; no WHERE is ([], [], 0).
    Unit 67: WHERE/HAVING/ORDER BY/GROUP BY share one
-   list bound of 32 (SQL itself is <= 511 bytes; raised in unit 67 so the 32 bound is reachable for HAVING). *)
-type sqlite_where = sqlite_cond list * bool list * int
+   list bound of 32 (SQL itself is <= 511 bytes; raised in unit 67 so the 32 bound is reachable for HAVING).
+   (The type itself is declared with sqlite_cond above,
+   mutually recursive through the unit-70 subquery.) *)
 
 (* ORDER BY: up to thirty-two (column, descending) keys in written
    order; [] is no ORDER BY.  LIMIT/OFFSET values are
@@ -857,7 +883,7 @@ let sq_parse (sql : string) : sqlite_parsed =
     | '>', _ -> incr pos; Sq_gt
     | _ -> err ()
   in
-  let opt_where () =
+  let rec opt_where_gen allow_sub =
     let cond () =
       let col = colref () in
       if accept_kw "IS" then begin
@@ -885,19 +911,54 @@ let sq_parse (sql : string) : sqlite_parsed =
             Sq_cond_between (col, neg, lo, hi)
         | Some (neg, 1) ->
             expect_char '(';
-            let vals =
-              if accept_char ')' then []
-              else begin
-                let rec go acc =
-                  if List.length acc >= 8 then err ();
-                  let acc = value () :: acc in
-                  if accept_char ',' then go acc
-                  else begin expect_char ')'; List.rev acc end
-                in
-                go []
-              end
-            in
-            Sq_cond_in (col, neg, vals)
+            if accept_char ')' then Sq_cond_in (col, neg, [])
+            else if accept_kw "SELECT" then begin
+              (* unit 70 subquery: SELECT col FROM u
+                 [WHERE ...]; a nested IN subquery
+                 (allow_sub false inside) is an error,
+                 as are a qualified column (correlation),
+                 *, a second column, an aggregate,
+                 DISTINCT, GROUP BY, HAVING, ORDER BY,
+                 LIMIT, JOIN and aliases -- all fail the
+                 name / FROM / close-paren checks. *)
+              if not allow_sub then err ();
+              let scol = name () in
+              if accept_char '.' then err ();
+              expect_kw "FROM";
+              let stable = name () in
+              let swhere = opt_where_gen false in
+              (* inner columns unqualified only *)
+              List.iter
+                (fun c ->
+                   let cc =
+                     match c with
+                     | Sq_cond_cmp (cc, _, _) -> cc
+                     | Sq_cond_null (cc, _) -> cc
+                     | Sq_cond_is (cc, _, _) -> cc
+                     | Sq_cond_between (cc, _, _, _) -> cc
+                     | Sq_cond_in (cc, _, _) -> cc
+                     | Sq_cond_in_sub (cc, _, _) -> cc
+                     | Sq_cond_like (cc, _, _, _) -> cc
+                     | Sq_cond_glob (cc, _, _) -> cc
+                   in
+                   match cc with
+                   | (Some _, _) -> err ()
+                   | (None, _) -> ())
+                (let (cs, _, _) = swhere in cs);
+              expect_char ')';
+              Sq_cond_in_sub
+                (col, neg,
+                 { sq_sub_table = stable; sq_sub_col = scol;
+                   sq_sub_where = swhere })
+            end else begin
+              let rec go acc =
+                if List.length acc >= 8 then err ();
+                let acc = value () :: acc in
+                if accept_char ',' then go acc
+                else begin expect_char ')'; List.rev acc end
+              in
+              Sq_cond_in (col, neg, go [])
+            end
         | Some (neg, 2) ->
             let pat = value () in
             let esc =
@@ -989,6 +1050,7 @@ let sq_parse (sql : string) : sqlite_parsed =
       (List.rev !conds, List.rev !conns, !paren)
     end else ([], [], 0)
   in
+  let opt_where () = opt_where_gen true in
   let limit_value () =
     skip ();
     if !pos >= n then err ();
@@ -1440,7 +1502,25 @@ let sq_glob_matches text pat =
   in
   go 0 0 (-1) 0
 
-let sq_where_matches cell_of binds (conds, conns, paren) =
+(* IN three-valued rule, shared by the value list and
+   the unit-70 subquery: an equal value decides (IN
+   hits, NOT IN misses); with no equal value, any
+   NULL/NaN comparison (cell or value) makes both
+   forms not true; otherwise NOT IN hits (including
+   the empty set, where IN never hits and NOT IN
+   always does). *)
+let sq_in_matches cell neg vals =
+  let rec go saw_null = function
+    | [] -> if saw_null then false else neg
+    | v :: rest ->
+        (match sq_cell_cmp cell v with
+         | Some 0 -> not neg
+         | Some _ -> go saw_null rest
+         | None -> go true rest)
+  in
+  go false vals
+
+let rec sq_where_matches db cell_of binds (conds, conns, paren) =
   let one = function
     | Sq_cond_cmp (col, op, v) ->
         (match sq_cell_cmp (cell_of col) (sq_resolve binds v) with
@@ -1481,21 +1561,41 @@ let sq_where_matches cell_of binds (conds, conns, paren) =
          | Some true, Some true -> not neg
          | _ -> false)
     | Sq_cond_in (col, neg, vals) ->
-        let cell = cell_of col in
-        (* Three-valued, as an OR of equalities: an equal
-           value decides (IN hits, NOT IN misses); with no
-           equal value, any NULL/NaN comparison makes both
-           forms not true; otherwise NOT IN hits (including
-           the empty list, where IN never hits). *)
-        let rec go saw_null = function
-          | [] -> if saw_null then false else neg
-          | v :: rest ->
-              (match sq_cell_cmp cell (sq_resolve binds v) with
-               | Some 0 -> not neg
-               | Some _ -> go saw_null rest
-               | None -> go true rest)
+        sq_in_matches (cell_of col) neg
+          (List.map (sq_resolve binds) vals)
+    | Sq_cond_in_sub (col, neg, sub) ->
+        (* unit 70: evaluate the subquery on the current
+           (pre-statement) table contents; callers judge
+           every row against the pre-statement rows, so
+           a same-table UPDATE/DELETE/INSERT..SELECT
+           never feeds its own subquery.  Same
+           three-valued rule as the value list, empty
+           result included. *)
+        let st =
+          match sq_table_of db sub.sq_sub_table with
+          | Some st -> st
+          | None -> raise (Sq_error 1)
         in
-        go false vals
+        let ci =
+          match sq_col_index st sub.sq_sub_col with
+          | Some i -> i
+          | None -> raise (Sq_error 1)
+        in
+        let vals =
+          List.filter_map
+            (fun row ->
+               if sq_where_matches db
+                    (fun (_, c) ->
+                       List.nth row
+                         (match sq_col_index st c with
+                          | Some i -> i
+                          | None -> raise (Sq_error 1)))
+                    binds sub.sq_sub_where
+               then Some (List.nth row ci)
+               else None)
+            st.sq_rows
+        in
+        sq_in_matches (cell_of col) neg vals
     | Sq_cond_like (col, neg, pat, esc) ->
         (* Only text/blob bytes take part; an int/real/
            NULL/NaN cell or pattern never matches, either
@@ -1558,19 +1658,42 @@ let sq_cond_col = function
   | Sq_cond_is (c, _, _) -> c
   | Sq_cond_between (c, _, _, _) -> c
   | Sq_cond_in (c, _, _) -> c
+  | Sq_cond_in_sub (c, _, _) -> c
   | Sq_cond_like (c, _, _, _) -> c
   | Sq_cond_glob (c, _, _) -> c
+
+(* Unit 70 subquery reference validation: the inner
+   table and column and every inner WHERE column must
+   exist (prepare/query/exec all error 1 otherwise). *)
+let sq_validate_sub db sub =
+  match sq_table_of db sub.sq_sub_table with
+  | None -> raise (Sq_error 1)
+  | Some st ->
+      if sq_col_index st sub.sq_sub_col = None then
+        raise (Sq_error 1);
+      let (conds, _, _) = sub.sq_sub_where in
+      List.iter
+        (fun cond ->
+           match sq_cond_col cond with
+           | (Some _, _) -> raise (Sq_error 1)
+           | (None, c) ->
+               if sq_col_index st c = None then
+                 raise (Sq_error 1))
+        conds
 
 (* WHERE validation outside SELECT (UPDATE / DELETE /
    INSERT .. SELECT): qualified references are outside the
    slice there. *)
-let sq_validate_where t (conds, _, _) =
+let sq_validate_where db t (conds, _, _) =
   List.iter
     (fun cond ->
-       match sq_cond_col cond with
-       | (Some _, _) -> raise (Sq_error 1)
-       | (None, c) ->
-           if sq_col_index t c = None then raise (Sq_error 1))
+       (match sq_cond_col cond with
+        | (Some _, _) -> raise (Sq_error 1)
+        | (None, c) ->
+            if sq_col_index t c = None then raise (Sq_error 1));
+       match cond with
+       | Sq_cond_in_sub (_, _, sub) -> sq_validate_sub db sub
+       | _ -> ())
     conds
 
 (* SELECT FROM tables as (written name, table, joined-row
@@ -1701,7 +1824,7 @@ let sq_validate db = function
                  List.length cs
            in
            if arity <> src_arity then raise (Sq_error 1);
-           sq_validate_where st where
+           sq_validate_where db st where
        | _ -> raise (Sq_error 1))
   | Sq_select (distinct, tname, join, cols, where, group,
                having, order, _, _) ->
@@ -1766,7 +1889,11 @@ let sq_validate db = function
            List.iter
              (fun cond ->
                 ignore
-                  (sq_resolve_ref tables (sq_cond_col cond)))
+                  (sq_resolve_ref tables (sq_cond_col cond));
+                match cond with
+                | Sq_cond_in_sub (_, _, sub) ->
+                    sq_validate_sub db sub
+                | _ -> ())
              (let (conds, _, _) = where in conds);
            List.iter
              (fun ((qual, c) as ref, _) ->
@@ -1819,11 +1946,11 @@ let sq_validate db = function
              (fun (c, _) ->
                 if sq_col_index t c = None then raise (Sq_error 1))
              sets;
-           sq_validate_where t where)
+           sq_validate_where db t where)
   | Sq_delete (tname, where) ->
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
-       | Some t -> sq_validate_where t where)
+       | Some t -> sq_validate_where db t where)
 
 (* Execute a non-SELECT statement; returns unit or raises Sq_error. *)
 let sq_execute db binds = function
@@ -1889,7 +2016,7 @@ let sq_execute db binds = function
       let copied =
         List.filter_map
           (fun row ->
-             if sq_where_matches
+             if sq_where_matches db
                   (fun (_, c) ->
                      List.nth row
                        (Option.get (sq_col_index st c)))
@@ -1917,7 +2044,7 @@ let sq_execute db binds = function
       t.sq_rows <-
         List.map
           (fun row ->
-             if sq_where_matches
+             if sq_where_matches db
                   (fun (_, c) ->
                      List.nth row
                        (Option.get (sq_col_index t c)))
@@ -1938,7 +2065,7 @@ let sq_execute db binds = function
         List.filter
           (fun row ->
              not
-               (sq_where_matches
+               (sq_where_matches db
                   (fun (_, c) ->
                      List.nth row
                        (Option.get (sq_col_index t c)))
@@ -2001,7 +2128,7 @@ let sq_select db binds = function
         | Some u, Some (on_t, on_u) ->
             let acc = ref [] in
             let emit row =
-              if sq_where_matches
+              if sq_where_matches db
                    (fun ref ->
                       List.nth row (sq_resolve_ref tables ref))
                    binds where
@@ -2032,7 +2159,7 @@ let sq_select db binds = function
         | _ ->
             List.filter
               (fun row ->
-                 sq_where_matches
+                 sq_where_matches db
                    (fun ref ->
                       List.nth row (sq_resolve_ref tables ref))
                    binds where)
