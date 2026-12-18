@@ -856,3 +856,29 @@ mem_copy 18 + thread_local 20
 检查双路 ok。缺口 136→128，
 普查 1942/1942，test_wasm 76/76。
 详见 RESULT-WASM-UNIT71.md。
+
+
+单元 72 完整度续：pty 四合
+pty_ioctl int/ptr_int 2 +
+term_raw enter/leave 2 +
+term_winsize 1 + pty_close 1
+（1 名族自选）清。全入 ext。
+ioctl 为 interp C stub 名
+（直呼 unknown extern），
+宿主 fd 投影：坏 fd -9、
+std tty 0、非 tty -25；
+term_raw out 先验先置零、
+std 句柄非 tty 回 8、缺席
+回 2、tty 注册 session；
+term_winsize out 先验先置零、
+tty 时 LINES/COLUMNS 环境
+rows/cols u16、非 tty 回 8；
+pty_close 无 pty 表全回 2。
+pty_ioctl 8 wasm +
+term_raw 17 + term_winsize 12
++ pty_close 6 检查双路 ok
+（ioctl interp 路 unknown
+extern）。缺口 128→122，
+普查 1942/1942，
+test_wasm 76/76。
+详见 RESULT-WASM-UNIT72.md。
