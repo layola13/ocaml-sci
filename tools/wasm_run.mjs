@@ -827,7 +827,7 @@ const loadNet = () => {
 const NET_NAME = /^(sa_http_|sa_net_|sa_netx_|sa_mysql_|sa_pg_|sa_std_(?!compress_|multipart_|process_))/;
 // Pure names (unit 29): http2 pure + quic/http3 missing-library
 // surface; http2 client_request stays net (real h2c connection).
-const PURE_NAME = /^(sa_b64dec|sa_hexdec|sa_base64url_|sa_x509_subject|sa_rsa_pkcs1_|sa_hmac_sha256|sa_hmac_sha1|sa_sha1$|sa_sha256$|sa_sha384$|sa_sha512$|sa_md5$|sa_hmac_sha512$|sa_hkdf_sha256$|sa_pbkdf2_hmac_sha256$|sa_aes_gcm_|sa_ecdsa_p256_|sa_ecdsa_signature_|sa_ed25519_public_|sa_string_index_|sa_string_last_|sa_str_trim_|sa_str_utf8_|sa_str_is_ascii$|sa_parse_float$|sa_str_eq_ignore_ascii_case$|sa_bytes_buffer_|sa_ts_|sa_cookie_|sa_toml_|sa_yaml_|sa_regex_|sa_std_(quic_|http3_|http2_(?!client_request)|ws_(accept_key|frame_|unmask|client_(supported|status_json|buffer_))|tui_))/;
+const PURE_NAME = /^(sa_b64dec|sa_hexdec|sa_base64url_|sa_esc_html$|sa_pem_decode$|sa_x509_subject|sa_rsa_pkcs1_|sa_hmac_sha256|sa_hmac_sha1|sa_sha1$|sa_sha256$|sa_sha384$|sa_sha512$|sa_md5$|sa_hmac_sha512$|sa_hkdf_sha256$|sa_pbkdf2_hmac_sha256$|sa_aes_gcm_|sa_ecdsa_p256_|sa_ecdsa_signature_|sa_ed25519_public_|sa_string_index_|sa_string_last_|sa_str_trim_|sa_str_utf8_|sa_str_is_ascii$|sa_parse_float$|sa_str_eq_ignore_ascii_case$|sa_bytes_buffer_|sa_ts_|sa_cookie_|sa_toml_|sa_yaml_|sa_regex_|sa_std_(quic_|http3_|http2_(?!client_request)|ws_(accept_key|frame_|unmask|client_(supported|status_json|buffer_))|tui_))/;
 const env = new Proxy(envTarget, {
   get(target, name) {
     if (name in target) return target[name];

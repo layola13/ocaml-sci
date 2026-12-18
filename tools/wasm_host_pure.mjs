@@ -6966,5 +6966,84 @@ export function makePureEnv(H) {
       } catch { return 1n; }
     },
   });
+  // ---- html escape (unit 79d; interp try-wrapped like
+  // the hex pair: len>0 null data/out -> 0, escape
+  // <>&"' as &lt; &gt; &amp; &quot; &#39;, return length)
+  // + pem decode (out_len null -> 1 first; BEGIN/END
+  // label markers missing -> store 0, return 3; body
+  // lines trimmed, empty and ':' header lines skipped,
+  // strict 4-group decode incl. interp "AB=C" quirk
+  // (byte0+byte2 emitted); out_len stored before signed
+  // cap -> 9 and out null -> 1; faults -> 1) ----
+  Object.assign(env, {
+    sa_esc_html: (data, len, out) => {
+      try {
+        const n = suI63(len);
+        if (n > 0 && BigInt(data) === 0n) return 0n;
+        if (n > 0 && BigInt(out) === 0n) return 0n;
+        const buf = n <= 0 ? Buffer.alloc(0) : memBytes(data, BigInt(n));
+        const parts = [];
+        for (const c of buf) {
+          if (c === 60) parts.push("&lt;");
+          else if (c === 62) parts.push("&gt;");
+          else if (c === 38) parts.push("&amp;");
+          else if (c === 34) parts.push("&quot;");
+          else if (c === 39) parts.push("&#39;");
+          else parts.push(String.fromCharCode(c));
+        }
+        const esc = Buffer.from(parts.join(""), "latin1");
+        if (esc.length > 0) writeMem(out, esc);
+        return BigInt(esc.length);
+      } catch { return 0n; }
+    },
+    sa_pem_decode: (pem, pemLen, label, labelLen, out, cap, outLen) => {
+      if (BigInt(outLen) === 0n) return 1n;
+      try {
+        const read = (ptr, len) => {
+          const n = suI63(len);
+          if (n <= 0) return Buffer.alloc(0);
+          if (BigInt(ptr) === 0n) throw new Error("expected pointer");
+          return memBytes(ptr, BigInt(n));
+        };
+        const pemB = read(pem, pemLen), labelB = read(label, labelLen);
+        const begin = Buffer.concat(
+          [Buffer.from("-----BEGIN "), labelB, Buffer.from("-----")]);
+        const end = Buffer.concat(
+          [Buffer.from("-----END "), labelB, Buffer.from("-----")]);
+        const bpos = pemB.indexOf(begin);
+        if (bpos < 0) { storeU64(outLen, 0n); return 3n; }
+        const bodyStart = bpos + begin.length;
+        const epos = pemB.indexOf(end, bodyStart);
+        if (epos < 0) { storeU64(outLen, 0n); return 3n; }
+        const body = pemB.subarray(bodyStart, epos).toString("latin1");
+        let b64 = "";
+        for (const rawLine of body.split("\n")) {
+          const line = rawLine.replace(/^[\t\n\r\f ]+|[\t\n\r\f ]+$/g, "");
+          if (line === "" || line.includes(":")) continue;
+          b64 += line;
+        }
+        // strict group decode, interp base64_decode_exn port
+        const bytes = [];
+        for (let i = 0; i < b64.length; i += 4) {
+          if (b64.length - i < 4) throw new Error("base64");
+          const c2 = b64[i + 2], c3 = b64[i + 3];
+          const v0 = b64Val(b64.charCodeAt(i));
+          const v1 = b64Val(b64.charCodeAt(i + 1));
+          const v2 = c2 === "=" ? 0 : b64Val(b64.charCodeAt(i + 2));
+          const v3 = c3 === "=" ? 0 : b64Val(b64.charCodeAt(i + 3));
+          if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0)
+            throw new Error("base64");
+          bytes.push((v0 << 2) | (v1 >> 4));
+          if (c2 !== "=") bytes.push(((v1 & 15) << 4) | (v2 >> 2));
+          if (c3 !== "=") bytes.push(((v2 & 3) << 6) | v3);
+        }
+        storeU64(outLen, BigInt(bytes.length));
+        if (bytes.length > suI63(cap)) return 9n;
+        if (BigInt(out) === 0n) return 1n;
+        if (bytes.length > 0) writeMem(out, Buffer.from(bytes));
+        return 0n;
+      } catch { return 1n; }
+    },
+  });
   return env;
 }
