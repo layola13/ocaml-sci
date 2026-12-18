@@ -1,0 +1,94 @@
+// checked i64 arithmetic (unit 83d): exact result in
+// i64 range returns it; overflow panics 9001 (separate
+// probe). Boundary values here must not panic.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_num_add_checked(a: i64, b: i64) -> i64
+@extern sa_num_sub_checked(a: i64, b: i64) -> i64
+@extern sa_num_mul_checked(a: i64, b: i64) -> i64
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    max = 9223372036854775807
+    min = sub 0, max
+    min = sub min, 1
+    neg1 = sub 0, 1
+    r = call @sa_num_add_checked(max, 0)
+    c = call @chk(r, max)
+    cnt = add cnt, c
+    r = call @sa_num_add_checked(max, neg1)
+    want = sub max, 1
+    c = call @chk(r, want)
+    cnt = add cnt, c
+    r = call @sa_num_add_checked(min, 0)
+    c = call @chk(r, min)
+    cnt = add cnt, c
+    r = call @sa_num_add_checked(min, 1)
+    want = add min, 1
+    c = call @chk(r, want)
+    cnt = add cnt, c
+    r = call @sa_num_add_checked(5, 8)
+    c = call @chk(r, 13)
+    cnt = add cnt, c
+    neg5 = sub 0, 5
+    r = call @sa_num_add_checked(neg5, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_num_sub_checked(min, 0)
+    c = call @chk(r, min)
+    cnt = add cnt, c
+    r = call @sa_num_sub_checked(min, neg1)
+    want = add min, 1
+    c = call @chk(r, want)
+    cnt = add cnt, c
+    r = call @sa_num_sub_checked(max, 1)
+    want = sub max, 1
+    c = call @chk(r, want)
+    cnt = add cnt, c
+    r = call @sa_num_sub_checked(5, 8)
+    want = sub 0, 3
+    c = call @chk(r, want)
+    cnt = add cnt, c
+    r = call @sa_num_sub_checked(neg1, neg1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_num_mul_checked(0, min)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_num_mul_checked(1, min)
+    c = call @chk(r, min)
+    cnt = add cnt, c
+    r = call @sa_num_mul_checked(neg1, max)
+    want = sub 0, max
+    c = call @chk(r, want)
+    cnt = add cnt, c
+    r = call @sa_num_mul_checked(3037000499, 3037000499)
+    c = call @chk(r, 9223372030926249001)
+    cnt = add cnt, c
+    negbig = sub 0, 3037000499
+    r = call @sa_num_mul_checked(negbig, 3037000499)
+    want = sub 0, 9223372030926249001
+    c = call @chk(r, want)
+    cnt = add cnt, c
+    r = call @sa_num_mul_checked(6, 7)
+    c = call @chk(r, 42)
+    cnt = add cnt, c
+    done = eq cnt, 17
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

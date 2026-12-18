@@ -134,6 +134,13 @@ const hostMalloc = (n) => {
 };
 const modstate = new Map();
 const tlCells = new Map(); // unit 71d thread_local cells
+const numChecked = (r) => { // unit 83d checked i64 arithmetic
+  if (r > 9223372036854775807n || r < -9223372036854775808n) {
+    FS().writeSync(2, "PANIC: code=9001 arithmetic overflow\n");
+    throw { __wasm_exit: 169 };
+  }
+  return r;
+};
 const envXdgHome = (key, subdir) => {
   const v = process.env[key];
   if (v) return fmtHandle(v);
@@ -275,6 +282,20 @@ const envTarget = {
     },
     sa_assert_eq_i64_at(actual, expected, code) {
       return envTarget.sa_assert_eq_i64(actual, expected, code);
+    },
+    // checked i64 arithmetic (unit 83d; interp raises
+    // Panic_exn(9001, "arithmetic overflow") on overflow,
+    // mirrored as stderr + exit 128+(9001&0x7f)=169).
+    // Exact BigInt result range-checked against i64,
+    // same verdicts as interp's branchy checks.
+    sa_num_add_checked(a, b) {
+      return numChecked(BigInt(a) + BigInt(b));
+    },
+    sa_num_sub_checked(a, b) {
+      return numChecked(BigInt(a) - BigInt(b));
+    },
+    sa_num_mul_checked(a, b) {
+      return numChecked(BigInt(a) * BigInt(b));
     },
     sys_print(ptr, len) { process.stdout.write(memBytes(ptr, len)); },
     sa_std_println(ptr, len) {
