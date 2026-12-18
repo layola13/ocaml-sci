@@ -1006,5 +1006,25 @@ L_ENTRY:
     return 0
 |})
        "\x44\x00\x00\x00\x00\x00\x00\x00\x00" = 0);
+  (* unit 31 identity const-op: x+0 emits byte-equal to x *)
+  check "wasm identity add-zero byte-equal"
+    (emit {|
+@f(x: i64) -> i64:
+L_ENTRY:
+    y = add x, 0
+    return y
+@main() -> i32:
+L_ENTRY:
+    r = call @f(7)
+    return 0
+|} = emit {|
+@f(x: i64) -> i64:
+L_ENTRY:
+    return x
+@main() -> i32:
+L_ENTRY:
+    r = call @f(7)
+    return 0
+|});
   Printf.printf "wasm tests: %d passed, %d failed\n%!" !passed !failed;
   if !failed > 0 then exit 1

@@ -2973,7 +2973,7 @@ let rec emit_range ctx b uses segments targets lo hi =
    the decoded instruction stream, so a pair split by end/else
    never rewrites; unknown opcodes abort the whole pass for that
    body. *)
-let peephole_body (n_params : int) (s : string) : string =
+let peephole_once (n_params : int) (s : string) : string =
   let n = String.length s in
   let get i = Char.code s.[i] in
   let read_uleb i =
@@ -3040,7 +3040,8 @@ let peephole_body (n_params : int) (s : string) : string =
            let (_, j) = read_uleb j in i := j
        | 0x3f | 0x40 -> incr i
        | 0x41 ->
-           let (_, j) = read_sleb !i in i := j
+           let (v, j) = read_sleb !i in
+           operand := v; i := j
        | 0x42 ->
            let (v, j) = read_sleb !i in
            operand := v; i := j
@@ -3187,6 +3188,30 @@ let peephole_body (n_params : int) (s : string) : string =
           byte out 0x50 (* i64.eqz *);
           byte out 0x45 (* i32.eqz *);
           k := !k + 2
+      | (0xac | 0xad), Some (0x50, _, _, _) ->
+          (* unit 31: extend_i32_{s,u}; i64.eqz -> i32.eqz *)
+          byte out 0x45 (* i32.eqz *);
+          k := !k + 2
+      | 0x42, Some (op2, _, _, _)
+        when (operand = 0L
+              && (op2 = 0x7c || op2 = 0x7d || op2 = 0x84 || op2 = 0x85
+                  || op2 = 0x86 || op2 = 0x87 || op2 = 0x88
+                  || op2 = 0x89 || op2 = 0x8a))
+             || (operand = 1L && op2 = 0x7e)
+             || (operand = -1L && op2 = 0x83) ->
+          (* unit 31: x+0 x-0 x|0 x^0 x<<0 x>>0 x*1 x&-1 identity *)
+          k := !k + 2
+      | 0x41, Some (op2, _, _, _)
+        when (operand = 0L
+              && (op2 = 0x6a || op2 = 0x6b || op2 = 0x72 || op2 = 0x73
+                  || op2 = 0x74 || op2 = 0x75 || op2 = 0x76
+                  || op2 = 0x77 || op2 = 0x78))
+             || (operand = 1L && op2 = 0x6c)
+             || (operand = -1L && op2 = 0x71) ->
+          k := !k + 2
+      | (0x41 | 0x42 | 0x43 | 0x44 | 0x20 | 0x23), Some (0x1a, _, _, _) ->
+          (* unit 31: pure producer; drop deletes both *)
+          k := !k + 2
       | (0x20 | 0x21 | 0x22), _ ->
           emit_local_op op (Int64.to_int operand);
           incr k
@@ -3196,6 +3221,16 @@ let peephole_body (n_params : int) (s : string) : string =
     done;
     Buffer.contents out
   with Exit | Invalid_argument _ -> s
+
+(* unit 31: iterate to a fixpoint -- one rewrite can expose the
+   next adjacency (identity deletion joining extend;eqz, a
+   set-only local becoming drop after a pure get) *)
+let peephole_body (n_params : int) (s : string) : string =
+  let rec go fuel s =
+    let s' = peephole_once n_params s in
+    if fuel <= 0 || s' = s then s' else go (fuel - 1) s'
+  in
+  go 3 s
 
 let emit_function m lay type_index_of returns_owning alloc_helper
     release_helper (sig_ : func_sig) : Buffer.t =
