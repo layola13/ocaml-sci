@@ -78194,6 +78194,210 @@ let test_tui_pty () =
 (* stdout must agree.  Sunny-js segment, user order 2026-12-17.      *)
 (* ------------------------------------------------------------------ *)
 
+(* corpus differential batch 1 (muse DM 64300): real-program
+   divergences found by tools/js_corpus_runner.py over the sci
+   rosetta/js/support corpus, distilled: zext/lshr source-width
+   masking (338/347/383), bitcast reinterpret int<->float and
+   int->int (343/400/402), sitofp f32 rounding (400), unsigned
+   rem/ult/ugt on a loaded u64max (388), atomic_load/rmw/cmpxchg/
+   store + fence + empty native asm (108/109/117/363), a register
+   literally named [null] under try/br_null (372), mmap/munmap
+   (182), sys_write_file/sys_read_file (sys_runtime_probe). *)
+let corpus1_src =
+  prog
+    "@extern fd_open(*path: ptr) -> i32\n\
+     @extern fd_close(fd: i32) -> i32\n\
+     @extern mmap(fd: i32, len: i32) -> ptr\n\
+     @extern munmap(map: ptr, len: i32) -> i32\n\
+     @extern sys_write_file(*path: ptr, path_len: u64, *data: ptr, data_len: u64) -> i64\n\
+     @extern sys_read_file(*path: ptr, path_len: u64, *len_slot: ptr) -> ptr\n\
+     @const ZERO_PATH = utf8:\"/dev/zero\\0\"\n\
+     @const SYS_PATH = utf8:\"/tmp/sa_js_corpus1.txt\"\n\
+     @const PAYLOAD = utf8:\"saasm\"\n\
+     @maybe_alloc(which: i64) -> ptr!:\n\
+     L_ENTRY:\n\
+    \    c = eq which, 0\n\
+    \    br c -> L_NULL, L_ALLOC\n\
+     L_NULL:\n\
+    \    !which\n\
+    \    !c\n\
+    \    null = 0 as ptr\n\
+    \    return null\n\
+     L_ALLOC:\n\
+    \    !which\n\
+    \    !c\n\
+    \    p = alloc 8\n\
+    \    return p\n\
+     @main() -> i32:\n\
+     L_E:\n\
+    \    big = 4294967295 as u64\n\
+    \    m1 = trunc big as i32\n\
+    \    z = zext m1 as i64\n\
+    \    c_zext = eq z, 4294967295\n\
+    \    u = bitcast m1 as u32\n\
+    \    c_bc = eq u, 4294967295\n\
+    \    back = bitcast u as i32\n\
+    \    c_back = eq back, m1\n\
+    \    s0 = lshr m1, 0\n\
+    \    c_lshr = eq s0, 4294967295\n\
+    \    s1 = lshr m1, 1\n\
+    \    c_lshr1 = eq s1, 2147483647\n\
+    \    buf = alloc 8\n\
+    \    store buf+0, 128 as u8\n\
+    \    lb = load buf+0 as i8\n\
+    \    zb = zext lb as i64\n\
+    \    c_zb = eq zb, 128\n\
+    \    max = 18446744073709551615 as u64\n\
+    \    store buf+0, max as u64\n\
+    \    ld = load buf+0 as u64\n\
+    \    two = 2 as i64\n\
+    \    two64 = trunc two as u64\n\
+    \    r = rem ld, two64\n\
+    \    c_rem = eq r, 1\n\
+    \    c_ult = ult two64, ld\n\
+    \    c_ugt = ugt ld, two64\n\
+    \    seven = 7 as i32\n\
+    \    f = sitofp seven as f32\n\
+    \    fi = bitcast f as i32\n\
+    \    c_f32 = eq fi, 1088421888\n\
+    \    bits = 1065353216 as u64\n\
+    \    bc = trunc bits as i32\n\
+    \    ff = bitcast bc as f32\n\
+    \    one = 1 as i32\n\
+    \    o = sitofp one as f64\n\
+    \    c_ff = fcmp_eq ff, o\n\
+    \    cell = alloc 8\n\
+    \    store cell+0, 41 as i64\n\
+    \    av = atomic_load cell+0 as i64 seq_cst\n\
+    \    old = atomic_rmw_add cell+0, 1 as i64 seq_cst\n\
+    \    nv = atomic_load cell+0 as i64 acquire\n\
+    \    cold, cok = cmpxchg cell+0, 42, 43 as i64 seq_cst seq_cst\n\
+    \    atomic_store cell+0, 44 as i64 release\n\
+    \    fv = atomic_load cell+0 as i64 seq_cst\n\
+    \    fence seq_cst\n\
+    \    $call void asm sideeffect \"\", \"\"()$\n\
+    \    c_av = eq av, 41\n\
+    \    c_old = eq old, 41\n\
+    \    c_nv = eq nv, 42\n\
+    \    c_cold = eq cold, 42\n\
+    \    c_cok = eq cok, 1\n\
+    \    c_fv = eq fv, 44\n\
+    \    fd = call @fd_open(*ZERO_PATH)\n\
+    \    mp = call @mmap(fd, 4)\n\
+    \    mb = load mp+0 as u8\n\
+    \    un = call @munmap(mp, 4)\n\
+    \    cl = call @fd_close(fd)\n\
+    \    c_mb = eq mb, 0\n\
+    \    c_un = eq un, 0\n\
+    \    c_cl = eq cl, 0\n\
+    \    written = call @sys_write_file(*SYS_PATH, 22, *PAYLOAD, 5)\n\
+    \    len_slot = stack_alloc 8\n\
+    \    rb = call @sys_read_file(*SYS_PATH, 22, *len_slot)\n\
+    \    rl = load len_slot+0 as u64\n\
+    \    rb0 = load rb+0 as u8\n\
+    \    c_wr = eq written, 5\n\
+    \    c_rl = eq rl, 5\n\
+    \    c_rb0 = eq rb0, 115\n\
+    \    zz = 0 as i64\n\
+    \    r0 = call @maybe_alloc(zz)\n\
+    \    v0 = ?r0\n\
+    \    oo = 1 as i64\n\
+    \    r1 = call @maybe_alloc(oo)\n\
+    \    v1 = ?r1\n\
+    \    c_v0 = eq v0, 0\n\
+    \    c_v1 = ne v1, 0\n\
+    \    a1 = and c_zext, c_bc\n\
+    \    a2 = and a1, c_back\n\
+    \    a3 = and a2, c_lshr\n\
+    \    a4 = and a3, c_lshr1\n\
+    \    a5 = and a4, c_zb\n\
+    \    a6 = and a5, c_rem\n\
+    \    a7 = and a6, c_ult\n\
+    \    a8 = and a7, c_ugt\n\
+    \    a9 = and a8, c_f32\n\
+    \    a10 = and a9, c_ff\n\
+    \    a11 = and a10, c_av\n\
+    \    a12 = and a11, c_old\n\
+    \    a13 = and a12, c_nv\n\
+    \    a14 = and a13, c_cold\n\
+    \    a15 = and a14, c_cok\n\
+    \    a16 = and a15, c_fv\n\
+    \    a17 = and a16, c_mb\n\
+    \    a18 = and a17, c_un\n\
+    \    a19 = and a18, c_cl\n\
+    \    a20 = and a19, c_wr\n\
+    \    a21 = and a20, c_rl\n\
+    \    a22 = and a21, c_rb0\n\
+    \    a23 = and a22, c_v0\n\
+    \    ok = and a23, c_v1\n\
+    \    !big\n    \    !m1\n    \    !z\n    \    !u\n    \    !back\n    \    !s0\n    \    !s1\n    \    !buf\n    \    !lb\n    \    !zb\n    \    !max\n    \    !ld\n    \    !two\n    \    !two64\n    \    !r\n    \    !seven\n    \    !f\n    \    !fi\n    \    !bits\n    \    !bc\n    \    !ff\n    \    !one\n    \    !o\n    \    !cell\n    \    !av\n    \    !old\n    \    !nv\n    \    !cold\n    \    !cok\n    \    !fv\n    \    !fd\n    \    !mp\n    \    !mb\n    \    !un\n    \    !cl\n    \    !written\n\
+    \    !rb\n\
+    \    !rl\n\
+    \    !rb0\n\
+    \    !zz\n\
+    \    !r0\n\
+    \    !v0\n\
+    \    !oo\n\
+    \    !r1\n\
+    \    !v1\n\
+    \    !c_zext\n\
+    \    !c_bc\n\
+    \    !c_back\n\
+    \    !c_lshr\n\
+    \    !c_lshr1\n\
+    \    !c_zb\n\
+    \    !c_rem\n\
+    \    !c_ult\n\
+    \    !c_ugt\n\
+    \    !c_f32\n\
+    \    !c_ff\n\
+    \    !c_av\n\
+    \    !c_old\n\
+    \    !c_nv\n\
+    \    !c_cold\n\
+    \    !c_cok\n\
+    \    !c_fv\n\
+    \    !c_mb\n\
+    \    !c_un\n\
+    \    !c_cl\n\
+    \    !c_wr\n\
+    \    !c_rl\n\
+    \    !c_rb0\n\
+    \    !c_v0\n\
+    \    !c_v1\n\
+    \    !a1\n\
+    \    !a2\n\
+    \    !a3\n\
+    \    !a4\n\
+    \    !a5\n\
+    \    !a6\n\
+    \    !a7\n\
+    \    !a8\n\
+    \    !a9\n\
+    \    !a10\n\
+    \    !a11\n\
+    \    !a12\n\
+    \    !a13\n\
+    \    !a14\n\
+    \    !a15\n\
+    \    !a16\n\
+    \    !a17\n\
+    \    !a18\n\
+    \    !a19\n\
+    \    !a20\n\
+    \    !a21\n\
+    \    !a22\n\
+    \    !a23\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n\
+    \    !ok\n\
+    \    call @sa_print_bytes(&OK_MSG, 3)\n\
+    \    return 0\n\
+     L_N:\n\
+    \    !ok\n\
+    \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    \    return 1\n"
+
 let test_js_e2e () =
   let have_node =
     Sys.command "command -v node >/dev/null 2>&1" = 0
@@ -88240,6 +88444,7 @@ L_N:\n\
         ("httpwsunix", httpwsunix_src);
         ("httpjoined", httpjoined_src);
         ("httpclientvar", httpclientvar_src);
+        ("corpus1", corpus1_src);
         ("exit_code",
          prog "@main() -> i32:\nL_E:\n    return 7\n") ]
     in
@@ -92968,6 +93173,21 @@ L_N:\n\
          (Printf.sprintf "code=%d" ncode)
      with Emit_js.Emit_error msg ->
        report "js div-zero panic" false ("emit: " ^ msg));
+    (* panic exit parity (corpus support/panic_code +
+       panic_msg_probe): PANIC line on stderr, exit
+       128 + (code & 0x7f), exactly as the interpreter *)
+    (try
+       let err_path = Filename.concat dir "panic99.err" in
+       let src = prog "@main() -> i32:\nL_E:\n    panic(99)\n" in
+       let (ncode, nout) = run_node ~err_path "panic99" src `Esm in
+       let ic = open_in_bin err_path in
+       let nerr = really_input_string ic (in_channel_length ic) in
+       close_in ic;
+       report "js panic exit parity"
+         (ncode = 227 && nout = "" && nerr = "PANIC: code=99 panic\n")
+         (Printf.sprintf "code=%d out=[%s] err=[%s]" ncode nout nerr)
+     with Emit_js.Emit_error msg ->
+       report "js panic exit parity" false ("emit: " ^ msg));
     (* checked arithmetic overflow panics loudly under node *)
     (try
        let src =

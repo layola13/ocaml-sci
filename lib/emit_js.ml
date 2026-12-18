@@ -1274,7 +1274,25 @@ function __exit(code) {
   throw new Error("sa-js: exit " + code);
 }
 function __panic(code, msg) {
-  throw new Error("sa-js: panic " + code + (msg ? ": " + msg : ""));
+  const e = new Error("sa-js: panic " + code + (msg ? ": " + msg : ""));
+  e.__sa_panic_code = Math.trunc(code);
+  e.__sa_panic_msg = msg || "panic";
+  throw e;
+}
+function __run_main() {
+  try {
+    __exit(__exit_code(f_main()));
+  } catch (e) {
+    if (e && e.__sa_panic_code !== undefined) {
+      /* interpreter parity: PANIC line on stderr, exit
+         128 + (code & 0x7f) */
+      if (typeof process !== "undefined" && process.stderr)
+        process.stderr.write(
+          "PANIC: code=" + e.__sa_panic_code + " " + e.__sa_panic_msg + "\n");
+      __exit(128 + (e.__sa_panic_code & 0x7f));
+    }
+    throw e;
+  }
 }
 let __fns = [];
 function __call_indirect(fn, args) {
@@ -1285,8 +1303,14 @@ function __call_indirect(fn, args) {
 function __sdiv(a, b) { if (b === 0) __panic(100, "division by zero"); return Math.trunc(a / b); }
 function __srem(a, b) { if (b === 0) __panic(100, "division by zero"); return a % b; }
 function __u(a) { return a < 0 ? a + 18446744073709551616 : a; }
-function __udiv(a, b) { if (b === 0) __panic(100, "division by zero"); return Math.trunc(__u(a) / __u(b)); }
-function __urem(a, b) { if (b === 0) __panic(100, "division by zero"); return __u(a) % __u(b); }
+/* Unsigned 64-bit ops go through BigInt on the signed-held value:
+   __u(-1) rounds to 2^64 as a double, losing the low bits (388:
+   u64max rem 2 is 1, not 0).  Results are exact to 2^53. */
+function __u64(a) { return BigInt.asUintN(64, BigInt(Math.trunc(a))); }
+function __udiv(a, b) { if (b === 0) __panic(100, "division by zero"); return Number(__u64(a) / __u64(b)); }
+function __urem(a, b) { if (b === 0) __panic(100, "division by zero"); return Number(__u64(a) % __u64(b)); }
+function __ucmp(a, b) { const x = __u64(a), y = __u64(b); return x < y ? -1 : x > y ? 1 : 0; }
+function __lshr64(a, s) { return Number(__u64(a) >> BigInt(Math.trunc(s) & 63)); }
 function __band(a, b) { return Number(BigInt(Math.trunc(a)) & BigInt(Math.trunc(b))); }
 function __bor(a, b) { return Number(BigInt(Math.trunc(a)) | BigInt(Math.trunc(b))); }
 function __bxor(a, b) { return Number(BigInt(Math.trunc(a)) ^ BigInt(Math.trunc(b))); }
@@ -1303,6 +1327,55 @@ function __sext(v, bits) {
   const x = __trunc(v, bits);
   return x >= 2 ** (bits - 1) ? x - 2 ** bits : x;
 }
+const __bc_dv = new DataView(new ArrayBuffer(8));
+function __bitcast_f2i(v, srcBits, dstBits, signed) {
+  let x;
+  if (srcBits === 32) { __bc_dv.setFloat32(0, v, true); x = __bc_dv.getUint32(0, true); }
+  else { __bc_dv.setFloat64(0, v, true); x = Number(__bc_dv.getBigUint64(0, true)); }
+  return signed ? __sext(x, dstBits) : __trunc(x, dstBits);
+}
+function __bitcast_i2f32(v) {
+  __bc_dv.setUint32(0, __trunc(v, 32), true);
+  return __bc_dv.getFloat32(0, true);
+}
+function __bitcast_i2f64(v) {
+  __bc_dv.setBigUint64(0, BigInt.asUintN(64, BigInt(Math.trunc(v))), true);
+  return __bc_dv.getFloat64(0, true);
+}
+/* mmap/munmap/mprotect + sys_write_file/sys_read_file mirror the
+   interpreter's native_sys shapes (182/sys_runtime_probe corpus):
+   mmap is a fresh zeroed block ignoring the fd, negative length is
+   null; sys_write_file creates/truncates and returns the byte
+   count or -1; sys_read_file reads the whole file into a fresh
+   buffer with the length via the out slot, null on any failure. */
+function __mmap(fd, len) {
+  len = Math.trunc(len);
+  if (len < 0) return 0;
+  return __alloc(Math.max(1, len));
+}
+function __sys_write_file(pathPtr, pathLen, dataPtr, dataLen) {
+  const fs = __node_fs();
+  if (!fs) return -1;
+  try {
+    const path = __latin1(__mem.subarray(pathPtr, pathPtr + Math.trunc(pathLen)));
+    fs.writeFileSync(path,
+      Buffer.from(__mem.subarray(dataPtr, dataPtr + Math.trunc(dataLen))));
+    return Math.trunc(dataLen);
+  } catch (e) { return -1; }
+}
+function __sys_read_file(pathPtr, pathLen, lenSlot) {
+  __store(lenSlot, "u64", 0);
+  const fs = __node_fs();
+  if (!fs) return 0;
+  try {
+    const path = __latin1(__mem.subarray(pathPtr, pathPtr + Math.trunc(pathLen)));
+    const data = fs.readFileSync(path);
+    const p = __alloc(Math.max(1, data.length));
+    __mem.set(data, p);
+    __store(lenSlot, "u64", data.length);
+    return p;
+  } catch (e) { return 0; }
+}
 function __load(ptr, ty) {
   switch (ty) {
     case "i1": case "i8": return __dv.getInt8(ptr);
@@ -1312,7 +1385,10 @@ function __load(ptr, ty) {
     case "i32": return __dv.getInt32(ptr, true);
     case "u32": return __dv.getUint32(ptr, true);
     case "i64": return Number(__dv.getBigInt64(ptr, true));
-    case "u64": case "ptr": return Number(__dv.getBigUint64(ptr, true));
+    /* u64 loads are signed-held like the interpreter's int64
+       values (u64max loads as -1, 388); unsigned ops reinterpret
+       via __u64/__ucmp.  Pointers are small offsets either way. */
+    case "u64": case "ptr": return Number(__dv.getBigInt64(ptr, true));
     case "f32": return __dv.getFloat32(ptr, true);
     case "f64": return __dv.getFloat64(ptr, true);
     default: throw new Error("sa-js: load of unsupported type " + ty);
@@ -28338,13 +28414,23 @@ type ctx = {
   text_addr : (string, string) Hashtbl.t;
   mutable text_count : int;
   mutable cur_fallible : bool;
+  (* Per-function register types, mirroring the interpreter's
+     dynamic [ty_of_reg] tracking statically: conversion/shift/
+     unsigned-alias lowering needs the *source* width, which the
+     flat IR only carries via the defining instruction.  Refilled
+     by [emit_function] before each body; a register absent here
+     has unknown type (lowering falls back to the 64-bit form). *)
+  reg_tys : (string, prim_type) Hashtbl.t;
   out : Buffer.t;
 }
 
 let emit ctx s = Buffer.add_string ctx.out s
 
 let value_js ctx = function
-  | Reg "null" -> "0"
+  (* [null] is the null literal unless the function defines a
+     register of that name (372: [null = 0 as ptr]), in which case
+     it is an ordinary register. *)
+  | Reg "null" when not (Hashtbl.mem ctx.reg_tys "null") -> "0"
   | Reg r ->
       (match Hashtbl.find_opt ctx.const_addr r with
        | Some e -> e
@@ -28373,6 +28459,22 @@ let need_b op = function
       raise (Emit_error ("build-js: op " ^ op_kind_name op ^ " missing operand"))
 
 let op_js ctx dst op a b c target_ty =
+  (* Source type of the lhs, as the interpreter's [value_ty]:
+     zext/lshr mask to the source width and the div/rem/lt/gt
+     aliases are unsigned exactly when the lhs type is. *)
+  let lhs_ty =
+    match a with
+    | Reg r -> Hashtbl.find_opt ctx.reg_tys r
+    | Const_ref _ | Text_lit _ -> Some Ptr
+    | Float_lit _ -> Some F64
+    | Imm _ | Imm_u _ -> Some I64
+  in
+  let lhs_bits =
+    match lhs_ty with Some t -> prim_type_bits t | None -> 64
+  in
+  let unsigned_lhs =
+    match lhs_ty with Some (U8 | U16 | U32 | U64) -> true | _ -> false
+  in
   let a = value_js ctx a in
   let b () = value_js ctx (need_b op b) in
   let bits =
@@ -28386,9 +28488,15 @@ let op_js ctx dst op a b c target_ty =
     | Op_add -> trunc (Printf.sprintf "(%s + %s)" a (b ()))
     | Op_sub -> trunc (Printf.sprintf "(%s - %s)" a (b ()))
     | Op_mul -> trunc (Printf.sprintf "(%s * %s)" a (b ()))
-    | Op_sdiv | Op_div -> trunc (Printf.sprintf "__sdiv(%s, %s)" a (b ()))
+    | Op_sdiv -> trunc (Printf.sprintf "__sdiv(%s, %s)" a (b ()))
+    | Op_div ->
+        if unsigned_lhs then trunc (Printf.sprintf "__udiv(%s, %s)" a (b ()))
+        else trunc (Printf.sprintf "__sdiv(%s, %s)" a (b ()))
     | Op_udiv -> trunc (Printf.sprintf "__udiv(%s, %s)" a (b ()))
-    | Op_srem | Op_rem -> trunc (Printf.sprintf "__srem(%s, %s)" a (b ()))
+    | Op_srem -> trunc (Printf.sprintf "__srem(%s, %s)" a (b ()))
+    | Op_rem ->
+        if unsigned_lhs then trunc (Printf.sprintf "__urem(%s, %s)" a (b ()))
+        else trunc (Printf.sprintf "__srem(%s, %s)" a (b ()))
     | Op_urem -> trunc (Printf.sprintf "__urem(%s, %s)" a (b ()))
     | Op_neg -> trunc (Printf.sprintf "(-%s)" a)
     | Op_and -> trunc (Printf.sprintf "__band(%s, %s)" a (b ()))
@@ -28398,19 +28506,42 @@ let op_js ctx dst op a b c target_ty =
     | Op_shl ->
         trunc (Printf.sprintf "(%s * 2 ** (%s & 63))" a (b ()))
     | Op_lshr ->
-        Printf.sprintf "Math.floor(__u(%s) / 2 ** (%s & 63))" a (b ())
-    | Op_ashr | Op_shr ->
+        (* mask to the source width first (347: i32 -1 lshr 0 is
+           4294967295, not 2^64-1) *)
+        if lhs_bits < 64 then
+          Printf.sprintf "Math.floor(__trunc(%s, %d) / 2 ** (%s & 63))"
+            a lhs_bits (b ())
+        else
+          Printf.sprintf "__lshr64(%s, %s)" a (b ())
+    | Op_ashr ->
         trunc (Printf.sprintf "Math.floor(%s / 2 ** (%s & 63))" a (b ()))
+    | Op_shr ->
+        if unsigned_lhs then
+          if lhs_bits < 64 then
+            Printf.sprintf "Math.floor(__trunc(%s, %d) / 2 ** (%s & 63))"
+              a lhs_bits (b ())
+          else
+            Printf.sprintf "__lshr64(%s, %s)" a (b ())
+        else
+          trunc (Printf.sprintf "Math.floor(%s / 2 ** (%s & 63))" a (b ()))
     | Op_eq -> Printf.sprintf "(%s === %s ? 1 : 0)" a (b ())
     | Op_ne -> Printf.sprintf "(%s !== %s ? 1 : 0)" a (b ())
-    | Op_slt | Op_lt -> Printf.sprintf "(%s < %s ? 1 : 0)" a (b ())
+    | Op_slt -> Printf.sprintf "(%s < %s ? 1 : 0)" a (b ())
+    | Op_lt ->
+        if unsigned_lhs then
+          Printf.sprintf "(__ucmp(%s, %s) < 0 ? 1 : 0)" a (b ())
+        else Printf.sprintf "(%s < %s ? 1 : 0)" a (b ())
     | Op_sle -> Printf.sprintf "(%s <= %s ? 1 : 0)" a (b ())
-    | Op_sgt | Op_gt -> Printf.sprintf "(%s > %s ? 1 : 0)" a (b ())
+    | Op_sgt -> Printf.sprintf "(%s > %s ? 1 : 0)" a (b ())
+    | Op_gt ->
+        if unsigned_lhs then
+          Printf.sprintf "(__ucmp(%s, %s) > 0 ? 1 : 0)" a (b ())
+        else Printf.sprintf "(%s > %s ? 1 : 0)" a (b ())
     | Op_sge -> Printf.sprintf "(%s >= %s ? 1 : 0)" a (b ())
-    | Op_ult -> Printf.sprintf "(__u(%s) < __u(%s) ? 1 : 0)" a (b ())
-    | Op_ule -> Printf.sprintf "(__u(%s) <= __u(%s) ? 1 : 0)" a (b ())
-    | Op_ugt -> Printf.sprintf "(__u(%s) > __u(%s) ? 1 : 0)" a (b ())
-    | Op_uge -> Printf.sprintf "(__u(%s) >= __u(%s) ? 1 : 0)" a (b ())
+    | Op_ult -> Printf.sprintf "(__ucmp(%s, %s) < 0 ? 1 : 0)" a (b ())
+    | Op_ule -> Printf.sprintf "(__ucmp(%s, %s) <= 0 ? 1 : 0)" a (b ())
+    | Op_ugt -> Printf.sprintf "(__ucmp(%s, %s) > 0 ? 1 : 0)" a (b ())
+    | Op_uge -> Printf.sprintf "(__ucmp(%s, %s) >= 0 ? 1 : 0)" a (b ())
     | Op_fadd -> Printf.sprintf "(%s + %s)" a (b ())
     | Op_fsub -> Printf.sprintf "(%s - %s)" a (b ())
     | Op_fmul -> Printf.sprintf "(%s * %s)" a (b ())
@@ -28430,13 +28561,48 @@ let op_js ctx dst op a b c target_ty =
         in
         if signed then Printf.sprintf "__sext(%s, %d)" a bits
         else Printf.sprintf "__trunc(%s, %d)" a bits
-    | Op_zext -> a
+    | Op_zext ->
+        (* zero-extend from the source width (338/383/384/399:
+           i32 -1 zext i64 is 4294967295) *)
+        if lhs_bits < 64 then Printf.sprintf "__trunc(%s, %d)" a lhs_bits
+        else a
     | Op_sext -> Printf.sprintf "__sext(%s, %d)" a bits
     | Op_fptosi -> trunc (Printf.sprintf "Math.trunc(%s)" a)
-    | Op_sitofp | Op_uitofp | Op_fpext -> a
+    | Op_sitofp | Op_uitofp ->
+        (* f32 targets round to float32 (400); uitofp of a
+           negative-held u64 goes through __u (388 class) *)
+        let v =
+          if op = Op_uitofp then Printf.sprintf "__u(%s)" a else a
+        in
+        if target_ty = Some F32 then Printf.sprintf "Math.fround(%s)" v
+        else v
+    | Op_fpext -> a
     | Op_fptrunc ->
         if target_ty = Some F32 then Printf.sprintf "Math.fround(%s)" a else a
-    | Op_bitcast -> a
+    | Op_bitcast ->
+        (* reinterpret, mirroring the interpreter: float<->int
+           goes through the bit pattern (400/402), int->int masks
+           to the target width with signed targets sign-extended
+           (343) *)
+        (match (lhs_ty, target_ty) with
+         | Some (F32 | F64), Some t when is_integer t ->
+             let signed =
+               match t with I1 | I8 | I16 | I32 | I64 -> true | _ -> false
+             in
+             Printf.sprintf "__bitcast_f2i(%s, %d, %d, %s)" a
+               (if lhs_ty = Some F32 then 32 else 64) bits
+               (if signed then "true" else "false")
+         | Some t, Some (F32 | F64) when is_integer t ->
+             if target_ty = Some F32 then
+               Printf.sprintf "__bitcast_i2f32(%s)" a
+             else Printf.sprintf "__bitcast_i2f64(%s)" a
+         | _, Some t when is_integer t ->
+             let signed =
+               match t with I1 | I8 | I16 | I32 | I64 -> true | _ -> false
+             in
+             if signed then Printf.sprintf "__sext(%s, %d)" a bits
+             else Printf.sprintf "__trunc(%s, %d)" a bits
+         | _ -> a)
     | Op_ctsel ->
         let cond = a and x = b () in
         let y = value_js ctx (need_b op c) in
@@ -30695,7 +30861,17 @@ let call_js ctx dst func args =
                 (arg 0) (arg 1) (arg 2) (arg 3))
        | "fd_open" | "fd_read" -> assign "3"
        | "fd_close" | "sqlite3_prepare" | "sqlite3_finalize"
-       | "dlclose" -> assign "0"
+       | "dlclose" | "munmap" | "mprotect" -> assign "0"
+       | "mmap" ->
+           assign (Printf.sprintf "__mmap(%s, %s)" (arg 0) (arg 1))
+       | "sys_write_file" ->
+           assign
+             (Printf.sprintf "__sys_write_file(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sys_read_file" ->
+           assign
+             (Printf.sprintf "__sys_read_file(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
        | "signal" -> assign (arg 0)
        | "sqlite3_step" -> assign "1"
        | "dlopen" | "dlsym" -> assign "__dl_block()"
@@ -32916,15 +33092,92 @@ let inst_js ctx jump body =
          (value_js ctx val_byte) (value_js ctx dst) (value_js ctx dst)
          (value_js ctx n),
        false)
-  | Atomic_load _ | Atomic_store _ | Cmpxchg _ | Atomic_rmw _ | Fence _
-  | Va_op _ | Rdtsc _ | Native _ ->
-      unsupported body
+  | Atomic_load { dst; base; offset; ty; ordering = _ } ->
+      (* single-threaded JS: atomics are plain memory ops, as in
+         the interpreter (108/109/363 corpus class) *)
+      (Printf.sprintf "%s = __load(%s + %Ld, %s);"
+         (reg_name dst) (reg_name base) offset
+         (js_string (prim_type_name ty)),
+       false)
+  | Atomic_store { base; offset; value; ordering = _; ty } ->
+      let ty = match ty with Some t -> t | None -> I64 in
+      (Printf.sprintf "__store(%s + %Ld, %s, %s);"
+         (reg_name base) offset (js_string (prim_type_name ty))
+         (value_js ctx value),
+       false)
+  | Cmpxchg { dst; ok; base; offset; expected; new_value; ty; _ } ->
+      let ty = match ty with Some t -> t | None -> U64 in
+      let bits = prim_type_bits ty in
+      let cmp =
+        if bits < 64 then
+          Printf.sprintf "__trunc(__cur, %d) === __trunc(%s, %d)" bits
+            (value_js ctx expected) bits
+        else Printf.sprintf "__ucmp(__cur, %s) === 0" (value_js ctx expected)
+      in
+      (Printf.sprintf
+         "{ const __cur = __load(%s + %Ld, %s); %s = __cur; \
+          if (%s) { __store(%s + %Ld, %s, %s);%s }%s }"
+         (reg_name base) offset (js_string (prim_type_name ty))
+         (reg_name dst) cmp (reg_name base) offset
+         (js_string (prim_type_name ty)) (value_js ctx new_value)
+         (match ok with
+          | Some o -> Printf.sprintf " %s = 1;" (reg_name o)
+          | None -> "")
+         (match ok with
+          | Some o -> Printf.sprintf " else { %s = 0; }" (reg_name o)
+          | None -> ""),
+       false)
+  | Atomic_rmw { dst; base; offset; value; rmw_op; ty; _ } ->
+      let ty = match ty with Some t -> t | None -> U64 in
+      let y = value_js ctx value in
+      let nv =
+        match rmw_op with
+        | Rmw_add -> Printf.sprintf "(__cur + %s)" y
+        | Rmw_sub -> Printf.sprintf "(__cur - %s)" y
+        | Rmw_and -> Printf.sprintf "__band(__cur, %s)" y
+        | Rmw_or -> Printf.sprintf "__bor(__cur, %s)" y
+        | Rmw_xor -> Printf.sprintf "__bxor(__cur, %s)" y
+        | Rmw_xchg -> y
+        | Rmw_min -> Printf.sprintf "(__cur < %s ? __cur : %s)" y y
+        | Rmw_max -> Printf.sprintf "(__cur > %s ? __cur : %s)" y y
+        | Rmw_umin ->
+            Printf.sprintf "(__ucmp(__cur, %s) < 0 ? __cur : %s)" y y
+        | Rmw_umax ->
+            Printf.sprintf "(__ucmp(__cur, %s) > 0 ? __cur : %s)" y y
+      in
+      (Printf.sprintf
+         "{ const __cur = __load(%s + %Ld, %s); \
+          __store(%s + %Ld, %s, %s); %s = __cur; }"
+         (reg_name base) offset (js_string (prim_type_name ty))
+         (reg_name base) offset (js_string (prim_type_name ty)) nv
+         (reg_name dst),
+       false)
+  | Fence _ -> ("", false)
+  | Rdtsc dst ->
+      (Printf.sprintf "%s = Date.now() * 1000;" (reg_name dst), false)
+  | Native text ->
+      (* empty template is a no-op (117); non-empty inline asm
+         panics 102, exactly as the interpreter *)
+      let trimmed = String.trim text in
+      let empty_template =
+        trimmed = ""
+        || (try
+              let i = String.index trimmed '"' in
+              let j = String.index_from trimmed (i + 1) '"' in
+              j = i + 1
+            with Not_found -> false)
+      in
+      if empty_template then ("", false)
+      else
+        ("__panic(102, \"native escape ($) unsupported in interpreter\");",
+         false)
+  | Va_op _ -> unsupported body
 
 let collect_regs sig_ insts =
   let seen = Hashtbl.create 64 in
   let acc = ref [] in
   let add r =
-    if r <> "null" && not (Hashtbl.mem seen r) then begin
+    if not (Hashtbl.mem seen r) then begin
       Hashtbl.replace seen r ();
       acc := r :: !acc
     end
@@ -32936,8 +33189,12 @@ let collect_regs sig_ insts =
       | Alloc { dst; _ } | Load { dst; _ } | Borrow { dst; _ }
       | Assign { dst; _ } | Op { dst; _ } | Ptr_add { dst; _ }
       | Raw_cast { dst; _ } | Assume_safe { dst; _ }
-      | Assume_borrow { dst; _ } ->
+      | Assume_borrow { dst; _ } | Atomic_load { dst; _ }
+      | Atomic_rmw { dst; _ } | Rdtsc dst ->
           add dst
+      | Cmpxchg { dst; ok; _ } ->
+          add dst;
+          Option.iter add ok
       | Call { dst = Some dst; _ } -> add dst
       | Try_op { dst; _ } -> add dst
       | Call_indirect { dst = Some dst; _ } -> add dst
@@ -32945,10 +33202,79 @@ let collect_regs sig_ insts =
     insts;
   List.rev !acc
 
+(* Static mirror of the interpreter's per-register type tracking
+   ([ty_of_reg]/[value_ty]/op dst_ty in interp.ml).  Definitions are
+   scanned in stream order, last definition wins; registers whose
+   type cannot be derived stay absent (64-bit fallback lowering). *)
+let infer_reg_tys ctx sig_ insts =
+  Hashtbl.clear ctx.reg_tys;
+  let set r ty = Hashtbl.replace ctx.reg_tys r ty in
+  let value_ty = function
+    | Reg r -> Hashtbl.find_opt ctx.reg_tys r
+    | Const_ref _ | Text_lit _ -> Some Ptr
+    | Float_lit _ -> Some F64
+    | Imm _ | Imm_u _ -> Some I64
+  in
+  List.iter (fun p -> set p.pname p.pty) sig_.params;
+  Array.iter
+    (fun inst ->
+      match inst.body with
+      | Alloc { dst; _ } -> set dst Ptr
+      | Load { dst; ty; _ } -> set dst ty
+      | Borrow { dst; src; _ } ->
+          set dst
+            (match Hashtbl.find_opt ctx.reg_tys src with
+             | Some t -> t
+             | None -> Ptr)
+      | Assign { dst; src } ->
+          Option.iter (set dst) (value_ty src)
+      | Op { dst; op; a; target_ty; _ } ->
+          let lhs_ty = value_ty a in
+          let dst_ty =
+            if op_is_float op && not (op_is_compare op) then
+              (match op with
+               | Op_fptrunc -> Some F32
+               | Op_fpext -> Some F64
+               | Op_sitofp | Op_uitofp ->
+                   Some (match target_ty with Some t -> t | None -> F64)
+               | Op_fptosi -> Some I64
+               | Op_bitcast ->
+                   (match target_ty with Some t -> Some t | None -> lhs_ty)
+               | _ -> Some F64)
+            else if op_is_compare op then Some I1
+            else if op_is_conversion op then
+              (match target_ty with Some t -> Some t | None -> lhs_ty)
+            else
+              (match lhs_ty with
+               | Some (U8 | U16 | U32 | U64) -> Some U64
+               | _ -> Some I64)
+          in
+          Option.iter (set dst) dst_ty
+      | Ptr_add { dst; _ } -> set dst Ptr
+      | Call { dst = Some dst; func; _ } ->
+          (match find_sig ctx.m func with
+           | Some s -> set dst s.return_ty
+           | None -> ())
+      | Raw_cast { dst; src } | Assume_safe { dst; src }
+      | Assume_borrow { dst; src; _ } ->
+          (match Hashtbl.find_opt ctx.reg_tys src with
+           | Some t -> set dst t
+           | None -> set dst Ptr)
+      | Atomic_load { dst; ty; _ } -> set dst ty
+      | Cmpxchg { dst; ok; ty; _ } ->
+          set dst (match ty with Some t -> t | None -> U64);
+          Option.iter (fun o -> set o I1) ok
+      | Atomic_rmw { dst; ty; _ } ->
+          set dst (match ty with Some t -> t | None -> U64)
+      | Rdtsc dst -> set dst U64
+      | _ -> ())
+    insts
+
 let emit_function ctx sig_ =
   ctx.cur_fallible <- sig_.return_fallible;
   let lo, hi = func_range ctx.m sig_ in
   let insts = Array.sub ctx.m.insts lo (hi - lo) in
+  infer_reg_tys ctx sig_ insts;
   (* Split into label blocks; block 0 is the entry fallthrough. *)
   let blocks = ref [ [] ] in
   let label_block = Hashtbl.create 16 in
@@ -33037,6 +33363,7 @@ let emit_js m ~format =
       text_addr = Hashtbl.create 32;
       text_count = 0;
       cur_fallible = false;
+      reg_tys = Hashtbl.create 64;
       out = Buffer.create 8192;
     }
   in
@@ -33160,10 +33487,10 @@ let emit_js m ~format =
            "if (typeof process !== \"undefined\" && process.argv && \
             process.argv[1] && \
             import.meta.url.endsWith(process.argv[1].split(\"/\").pop())) {\n\
-            \  __exit(__exit_code(f_main()));\n}\n"
+            \  __run_main();\n}\n"
      | `Cjs ->
          emit ctx
            "if (typeof require !== \"undefined\" && typeof module !== \
             \"undefined\" && require.main === module) {\n\
-            \  __exit(__exit_code(f_main()));\n}\n");
+            \  __run_main();\n}\n");
   Buffer.contents ctx.out
