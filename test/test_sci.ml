@@ -51746,6 +51746,7 @@ L_N:
      registered divergence.  Expectations verified against
      the interpreter (main.exe run ok) before encoding. *)
   run_case "core_proc_huge_argv" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const TRUE = utf8:"/bin/true"
 @const DOT = utf8:"."
 @extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
 @extern sa_std_process_spawn_cwd(argv: ptr, alen: u64, cwd: ptr, clen: u64, out: ptr) -> i32

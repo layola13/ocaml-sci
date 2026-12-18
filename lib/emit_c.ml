@@ -20614,7 +20614,7 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_evict_expired(uint64_t h, int64_t now,
 static SA_UNUSED int sa_cx_ck_path_arg(void *ptr, int64_t len, char **out) {
   if (len > 0 && !ptr) return 1;
   if (len == 0) return 1;
-  if (len < 0) return 6;
+  if (len < 0 || len > 1048576LL) return 6;
   const char *raw = (const char *)ptr;
   if (memchr(raw, 0, (size_t)len)) return 6;
   *out = sa_cx_ck_dup(raw, (uint64_t)len);
@@ -26843,8 +26843,8 @@ static SA_UNUSED int sa_cx_net_unix_sockaddr(
     return 1;
   }
   if (kind == 1) {
-    if (memchr(bytes, 0, (size_t)len)) { *err = 3; return 0; }
     if (len > 107) { *err = 6; return 0; }
+    if (memchr(bytes, 0, (size_t)len)) { *err = 3; return 0; }
     memcpy(un->sun_path, bytes, (size_t)len);
     *slen = (socklen_t)(off + len + 1);
     return 1;
@@ -30821,8 +30821,12 @@ static SA_UNUSED int32_t sa_cx_proc_parse_argv(void *argv_v,
   *out_argc = 0;
   *out_nul = 0;
   if (count <= 0) return 1;
+  /* huge count/length over-read cap: interpreter bounds-catch
+     returns 6 (count arm loops there, registered divergence) */
+  if (count > 65536) return 6;
   if (!argv_v) return 6;
   argv = malloc(((uint64_t)count + 1) * sizeof(char *));
+  if (!argv) return 6;
   for (i = 0; i < count; i++) {
     const unsigned char *ent =
         (const unsigned char *)argv_v + (uint64_t)i * 16;
@@ -30834,9 +30838,15 @@ static SA_UNUSED int32_t sa_cx_proc_parse_argv(void *argv_v,
     slen = sa_cx_fs_i63(slen);
     if (slen <= 0) {
       s = malloc(1);
+      if (!s) {
+        int64_t j;
+        for (j = 0; j < i; j++) free(argv[j]);
+        free(argv);
+        return 6;
+      }
       s[0] = 0;
     } else {
-      if (!sp) {
+      if (!sp || slen > 1048576LL) {
         int64_t j;
         for (j = 0; j < i; j++) free(argv[j]);
         free(argv);
@@ -30845,6 +30855,12 @@ static SA_UNUSED int32_t sa_cx_proc_parse_argv(void *argv_v,
       if (memchr((const void *)(uintptr_t)sp, 0, (size_t)slen))
         *out_nul = 1;
       s = malloc((size_t)slen + 1);
+      if (!s) {
+        int64_t j;
+        for (j = 0; j < i; j++) free(argv[j]);
+        free(argv);
+        return 6;
+      }
       memcpy(s, (const void *)(uintptr_t)sp, (size_t)slen);
       s[slen] = 0;
     }
@@ -30867,9 +30883,10 @@ static SA_UNUSED int32_t sa_cx_proc_str(void *p, int64_t len_v,
     *out = s;
     return 0;
   }
-  if (!p) return 6;
+  if (!p || len > 1048576LL) return 6;
   if (memchr(p, 0, (size_t)len)) *out_nul = 1;
   s = malloc((size_t)len + 1);
+  if (!s) return 6;
   memcpy(s, p, (size_t)len);
   s[len] = 0;
   *out = s;
@@ -30951,9 +30968,11 @@ static SA_UNUSED int32_t sa_cx_proc_arm(
   if (has_groups) {
     int64_t gc = sa_cx_fs_i63(gcount);
     int64_t i;
+    if (gc > 65536) { rc = 6; goto done; }
     if (gc > 0 && !groups_p) { rc = 6; goto done; }
     if (gc > 0) {
       groups = malloc((uint64_t)gc * sizeof(unsigned int));
+      if (!groups) { rc = 6; goto done; }
       for (i = 0; i < gc; i++) {
         uint32_t v;
         memcpy(&v, (const unsigned char *)groups_p
@@ -35599,6 +35618,7 @@ static SA_UNUSED int32_t sa_cx_pty_spawn(const void *file,
   if (!out) return 1;
   *(uint64_t *)out = 0;
   if (!file || flen <= 0 || !argv || alen <= 0) return 1;
+  if (flen > 1048576LL || alen > 65536) return 6;
   for (i = 0; i < alen; i++) {
     const unsigned char *e =
       (const unsigned char *)argv + (uint64_t)i * 16;
@@ -35607,7 +35627,7 @@ static SA_UNUSED int32_t sa_cx_pty_spawn(const void *file,
     memcpy(&sp, e, 8);
     memcpy(&slen, e + 8, 8);
     slen = sa_cx_tm_i63((uint64_t)slen);
-    if (!sp || slen < 0) return 1;
+    if (!sp || slen < 0 || slen > 1048576LL) return 6;
   }
 #if SA_CX_TM_POSIX
   {
