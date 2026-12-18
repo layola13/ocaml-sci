@@ -6838,5 +6838,39 @@ export function makePureEnv(H) {
     sa_x509_subject: x509SubjectEntry(false),
     sa_x509_subject_cn: x509SubjectEntry(true),
   });
+  // ---- b64 decode pair (unit 79a; interp stops at first
+  // non-alphabet char incl '=', partial group 2->1B 3->2B
+  // 1->0B; null out writes nothing, count still returned;
+  // len<=0 reads empty; bad data ptr with len>0 raises in
+  // interp (no try) -> throw here, crash mirror) ----
+  const b64Val = (c) =>
+    c >= 65 && c <= 90 ? c - 65 :
+    c >= 97 && c <= 122 ? c - 71 :
+    c >= 48 && c <= 57 ? c + 4 :
+    c === 43 ? 62 : c === 47 ? 63 : -1;
+  const b64dec = (data, len, out) => {
+    const n = suI63(len);
+    let buf = Buffer.alloc(0);
+    if (n > 0) {
+      if (BigInt(data) === 0n) throw new Error("expected pointer");
+      buf = memBytes(data, BigInt(n));
+    }
+    const bytes = [];
+    let acc = 0, nch = 0;
+    for (let i = 0; i < buf.length; i++) {
+      const v = b64Val(buf[i]);
+      if (v < 0) break;
+      acc = (acc << 6) | v; nch++;
+      if (nch === 4) {
+        bytes.push((acc >> 16) & 255, (acc >> 8) & 255, acc & 255);
+        acc = 0; nch = 0;
+      }
+    }
+    if (nch === 2) bytes.push((acc >> 4) & 255);
+    else if (nch === 3) bytes.push((acc >> 10) & 255, (acc >> 2) & 255);
+    if (BigInt(out) !== 0n) writeMem(out, Buffer.from(bytes));
+    return BigInt(bytes.length);
+  };
+  Object.assign(env, { sa_b64dec: b64dec, sa_b64dec_simd: b64dec });
   return env;
 }

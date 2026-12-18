@@ -1,0 +1,143 @@
+// b64dec pair (unit 79a): stop-at-invalid, partial
+// groups, null out count-only, len<=0 empty.
+@extern sa_b64dec(data: ptr, len: u64, out: ptr) -> i64
+@extern sa_b64dec_simd(data: ptr, len: u64, out: ptr) -> i64
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const S_MAN = hex:\x54\x57\x46\x75
+@const S_MA = hex:\x54\x57\x45\x3d
+@const S_M = hex:\x54\x51\x3d\x3d
+@const S_T = hex:\x54
+@const S_MAN2 = hex:\x54\x57\x46\x75\x54\x57\x46\x75
+@const S_SP = hex:\x54\x57\x20\x46\x75
+@const S_PLUS = hex:\x2b\x2f\x38\x3d
+@const S_HASH = hex:\x23\x23\x23\x23
+@const S_LONG = hex:\x54\x57\x46\x75\x58\x58\x58\x58
+@const S_EMPTY = hex:
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    neg1 = sub 0, 1
+    nullp = 0 as ptr
+    out = alloc 64
+    r = call @sa_b64dec(&S_MAN, 4, out)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 110)
+    cnt = add cnt, c
+    r = call @sa_b64dec(&S_MA, 4, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 97)
+    cnt = add cnt, c
+    r = call @sa_b64dec(&S_M, 4, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    r = call @sa_b64dec(&S_T, 1, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_b64dec(&S_MAN2, 8, out)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 110)
+    cnt = add cnt, c
+    c = call @chkb(out, 3, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 4, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 5, 110)
+    cnt = add cnt, c
+    r = call @sa_b64dec(&S_SP, 5, out)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    r = call @sa_b64dec(&S_PLUS, 4, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 251)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 255)
+    cnt = add cnt, c
+    r = call @sa_b64dec(&S_HASH, 4, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_b64dec(&S_LONG, 4, out)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 110)
+    cnt = add cnt, c
+    r = call @sa_b64dec(&S_EMPTY, 0, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_b64dec(&S_MAN, neg1, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_b64dec(nullp, 0, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_b64dec(&S_MAN, 4, nullp)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    r = call @sa_b64dec_simd(&S_MAN, 4, out)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 97)
+    cnt = add cnt, c
+    c = call @chkb(out, 2, 110)
+    cnt = add cnt, c
+    r = call @sa_b64dec_simd(&S_MA, 4, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    c = call @chkb(out, 0, 77)
+    cnt = add cnt, c
+    c = call @chkb(out, 1, 97)
+    cnt = add cnt, c
+    r = call @sa_b64dec_simd(&S_HASH, 4, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 39
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
