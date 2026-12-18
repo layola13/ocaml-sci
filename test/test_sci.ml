@@ -172380,6 +172380,7 @@ L_E:
     ok = eq r, 0
     bad = sub 1, ok
     fails = add fails, bad
+    !buf
     ok = eq fails, 0
     br ok -> L_Y, L_N
 L_Y:
@@ -172632,6 +172633,9 @@ L_E:
     ok = eq n, 0
     bad = sub 1, ok
     fails = add fails, bad
+    !addr
+    !out
+    !slot
     ok = eq fails, 0
     br ok -> L_Y, L_N
 L_Y:
@@ -172911,6 +172915,9 @@ L_E:
     ok = eq r, 1
     bad = sub 1, ok
     fails = add fails, bad
+    !out
+    !raw
+    !slot
     ok = eq fails, 0
     br ok -> L_Y, L_N
 L_Y:
@@ -173078,6 +173085,7 @@ L_E:
     ok = eq r, 0
     bad = sub 1, ok
     fails = add fails, bad
+    !out
     ok = eq fails, 0
     br ok -> L_Y, L_N
 L_Y:
@@ -173299,6 +173307,14 @@ L_E:
     ok = eq r, 0
     bad = sub 1, ok
     fails = add fails, bad
+    !cs
+    !fin
+    !fr
+    !mask
+    !mk
+    !op
+    !pl
+    !ps
     ok = eq fails, 0
     br ok -> L_Y, L_N
 L_Y:
@@ -173633,6 +173649,13 @@ L_E:
     ok = eq n, 5
     bad = sub 1, ok
     fails = add fails, bad
+    !hl
+    !host
+    !path
+    !pl
+    !port
+    !sch
+    !sl
     ok = eq fails, 0
     br ok -> L_Y, L_N
 L_Y:
@@ -173843,6 +173866,7 @@ L_E:
     ok = eq f, 0
     bad = sub 1, ok
     fails = add fails, bad
+    !d
     h = call @sa_time_iso_from_unix_ms(-1)
     d = call @sa_fmt_buffer_data(h)
     n = call @sa_fmt_buffer_len(h)
@@ -173855,6 +173879,7 @@ L_E:
     ok = eq f, 0
     bad = sub 1, ok
     fails = add fails, bad
+    !d
     h = call @sa_time_iso_from_unix_ms(1700000000123)
     d = call @sa_fmt_buffer_data(h)
     n = call @sa_fmt_buffer_len(h)
@@ -173970,6 +173995,7 @@ L_E:
     ok = eq v, 0
     bad = sub 1, ok
     fails = add fails, bad
+    !d
     h = call @sa_time_format_utc(0, 0)
     d = call @sa_fmt_buffer_data(h)
     n = call @sa_fmt_buffer_len(h)
@@ -173982,6 +174008,7 @@ L_E:
     ok = eq f, 0
     bad = sub 1, ok
     fails = add fails, bad
+    !d
     h = call @sa_time_format_utc(0, 1)
     d = call @sa_fmt_buffer_data(h)
     n = call @sa_fmt_buffer_len(h)
@@ -173994,6 +174021,7 @@ L_E:
     ok = eq f, 0
     bad = sub 1, ok
     fails = add fails, bad
+    !d
     h = call @sa_time_format_utc(0, 2)
     d = call @sa_fmt_buffer_data(h)
     n = call @sa_fmt_buffer_len(h)
@@ -174006,6 +174034,7 @@ L_E:
     ok = eq f, 0
     bad = sub 1, ok
     fails = add fails, bad
+    !d
     h = call @sa_time_format_utc(0, 3)
     d = call @sa_fmt_buffer_data(h)
     n = call @sa_fmt_buffer_len(h)
@@ -174018,6 +174047,7 @@ L_E:
     ok = eq f, 0
     bad = sub 1, ok
     fails = add fails, bad
+    !d
     h = call @sa_time_format_utc(0, 9)
     d = call @sa_fmt_buffer_data(h)
     n = call @sa_fmt_buffer_len(h)
@@ -174030,6 +174060,8 @@ L_E:
     ok = eq f, 0
     bad = sub 1, ok
     fails = add fails, bad
+    !d
+    !slot
     ok = eq fails, 0
     br ok -> L_Y, L_N
 L_Y:
@@ -174234,6 +174266,7 @@ L_E:
     ok = fcmp_gt r, x
     bad = sub 1, ok
     fails = add fails, bad
+    !slot
     ok = eq fails, 0
     br ok -> L_Y, L_N
 L_Y:

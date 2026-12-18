@@ -45,6 +45,7 @@ let f_moved = 16
 let f_alias0 = 32
 let f_alias_moved = 64
 let f_arena = 128
+let f_borrowed_out = 256
 
 (* origin kinds *)
 let o_none = 0
@@ -433,6 +434,10 @@ let leak_check st fctx inst ~trap ~returned_id =
         m = Cap.mask_untracked ||
         has_flag st id f_stack ||
         has_flag st id f_arena ||
+        (* alloc root handed out by borrow across a call may be
+           retained by the callee; exit-leak exempt, but the mask
+           stays active so a later Release still frees (nginx) *) 
+        has_flag st id f_borrowed_out ||
         (m land Cap.mask_immutable <> 0) ||
         (m land Cap.mask_interior_ptr <> 0 && root_escapes st returned_id id)
       in
@@ -628,7 +633,12 @@ let do_call st fctx inst ~dst ~func ~args =
                  every alloc ever passed by borrow: slanginx
                  dec_u64_into's scratch buffer, 2x32B + 64B per
                  request, exhausting the 16MiB arena in ~20k
-                 requests.) *)
+                 requests.)  Mark borrowed-out for the exit-leak
+                 exemption only; mask stays active. *)
+              if mask_of st id land Cap.mask_borrow_view = 0 &&
+                 mask_of st id land Cap.mask_interior_ptr = 0 &&
+                 has_flag st id f_alloc_root
+              then set_flag st id f_borrowed_out
           | Borrow, Const_ref _ -> ()
           | Borrow, Imm _ | Borrow, Imm_u _ -> ()
           | Borrow, _ ->
