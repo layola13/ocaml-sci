@@ -422,6 +422,37 @@ for line in sys.stdin:
                         break
                     written += n
                 out = {"status": status, "n": written}
+        elif op == "poll":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                po = select.poll()
+                po.register(p["master"], select.POLLIN)
+                try:
+                    ev = po.poll(req["timeout_ms"])
+                except OSError as e:
+                    if e.errno == errno.EINTR:
+                        out = {"status": 0, "events": 0}
+                    else:
+                        out = {"status": 6}
+                else:
+                    events = 0
+                    for _, e in ev:
+                        if e & select.POLLIN:
+                            events |= 1
+                        if e & (select.POLLHUP | select.POLLERR):
+                            events |= 2
+                    out = {"status": 0, "events": events}
+        elif op == "resize":
+            p = ptys.get(req["id"])
+            if p is None:
+                out = {"status": 2}
+            else:
+                fcntl.ioctl(p["master"], termios.TIOCSWINSZ,
+                            struct.pack("HHHH", req["rows"],
+                                        req["cols"], 0, 0))
+                out = {"status": 0}
         elif op == "winsize":
             p = ptys.get(req["id"])
             if p is None:

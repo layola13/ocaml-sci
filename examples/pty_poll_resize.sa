@@ -1,0 +1,124 @@
+// pty poll+resize (unit 85c): idle poll 0 events, write
+// then readable bit, resize+winsize round trip, hangup bit
+// after /bin/true, absent/null order mirror.
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_pty_spawn(file: ptr, file_len: u64, argv: ptr, argv_len: u64, cols: u64, rows: u64, out: ptr) -> i32
+@extern sa_pty_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_pty_poll(h: u64, timeout_ms: i64, out: ptr) -> i32
+@extern sa_pty_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_pty_winsize(h: u64, cols: ptr, rows: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const CAT_P = utf8:"/bin/cat"
+@const TRUE_P = utf8:"/bin/true"
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_ENTRY:
+    cnt = 0
+    out = alloc 64
+    seg = alloc 32
+    buf = alloc 64
+    nullp = 0 as ptr
+    store seg+0, &CAT_P as ptr
+    store seg+8, 8 as u64
+    r = call @sa_pty_spawn(&CAT_P, 8, seg, 1, 80, 24, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load out+0 as u64
+    store out+0, 777 as u32
+    r = call @sa_pty_poll(h, 0, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    ev = load out+0 as u32
+    c = call @chk(ev, 0)
+    cnt = add cnt, c
+    store buf+0, 120 as u8
+    store buf+1, 10 as u8
+    r = call @sa_pty_write(h, buf, 2, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pty_poll(h, 2000, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    ev = load out+0 as u32
+    bit = and ev, 1
+    c = call @chk(bit, 1)
+    cnt = add cnt, c
+    r = call @sa_pty_resize(h, 100, 40)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    rptr = ptr_add out, 2
+    r = call @sa_pty_winsize(h, out, rptr)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    cols = load out+0 as u16
+    c = call @chk(cols, 100)
+    cnt = add cnt, c
+    rows = load out+2 as u16
+    c = call @chk(rows, 40)
+    cnt = add cnt, c
+    r = call @sa_pty_resize(h, 65561, 65560)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    r = call @sa_pty_winsize(h, out, rptr)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    cols = load out+0 as u16
+    c = call @chk(cols, 25)
+    cnt = add cnt, c
+    rows = load out+2 as u16
+    c = call @chk(rows, 24)
+    cnt = add cnt, c
+    r = call @sa_pty_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    store out+0, 777 as u32
+    r = call @sa_pty_poll(h, 0, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    ev = load out+0 as u32
+    c = call @chk(ev, 0)
+    cnt = add cnt, c
+    r = call @sa_pty_resize(h, 80, 24)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pty_poll(999, 0, out)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    r = call @sa_pty_poll(h, 0, nullp)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    store seg+0, &TRUE_P as ptr
+    store seg+8, 9 as u64
+    r = call @sa_pty_spawn(&TRUE_P, 9, seg, 1, 80, 24, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    h = load out+0 as u64
+    r = call @sa_pty_poll(h, 2000, out)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    ev = load out+0 as u32
+    bit = and ev, 2
+    c = call @chk(bit, 2)
+    cnt = add cnt, c
+    r = call @sa_pty_close(h)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    done = eq cnt, 24
+    br done -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

@@ -2379,6 +2379,33 @@ export function makeExtEnv(H) {
               storeU64(out, BigInt(r.n));
               return r.status === 0 ? 0n : 6n;
             },
+            // unit 85c: poll+resize. interp poll: out null
+            // -> 1, out u32 zeroed, absent -> 2, timeout i32
+            // sign-extended (negative blocks, bridge rpc cap
+            // 120s disclosed), events 1 readable / 2 hup|err,
+            // EINTR -> 0 zero events, other io -> 6. resize:
+            // absent -> 2, cols/rows u16 masked, ioctl fail
+            // -> 6.
+            sa_pty_poll(h, timeoutMs, out) {
+              if (out === 0n) return 1n;
+              storeU32(out, 0);
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const t = Number(BigInt.asIntN(32, BigInt(timeoutMs)));
+              const r = ptyRpc({ op: "poll", id: p.wid,
+                                 timeout_ms: t });
+              if (!r || r.status !== 0) return 6n;
+              storeU32(out, r.events);
+              return 0n;
+            },
+            sa_pty_resize(h, cols, rows) {
+              const p = ptys.get(hid(h));
+              if (!p) return 2n;
+              const r = ptyRpc({ op: "resize", id: p.wid,
+                cols: Number(BigInt(cols) & 0xFFFFn),
+                rows: Number(BigInt(rows) & 0xFFFFn) });
+              return r && r.status === 0 ? 0n : 6n;
+            },
             sa_pty_winsize(h, colsOut, rowsOut) {
               if (colsOut === 0n || rowsOut === 0n) return 1n;
               const p = ptys.get(hid(h));
