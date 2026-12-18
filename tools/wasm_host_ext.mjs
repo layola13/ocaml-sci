@@ -1046,6 +1046,110 @@ export function makeExtEnv(H) {
             sa_fs_metadata_st_ctime_nsec: acc((s) => nsec(s.ctimeMs)),
           };
         })(),
+        // unit 40: sa_fs_dir family + fallible read_dir variants,
+        // sharing the entries table with sa_std_fs_read_dir_entries.
+        sa_fs_read_dir_json(ptr, len, maxe) {
+          try {
+            const path = pathOf(ptr, len);
+            const names = FS().readdirSync(path).slice(0, Number(maxe));
+            const items = names.map((n) => {
+              let isd = false, isf = false;
+              try {
+                const st = FS().lstatSync(path + "/" + n);
+                isd = st.isDirectory(); isf = st.isFile();
+              } catch {}
+              return { name: n, isDirectory: isd, isFile: isf };
+            });
+            return [0n, fmtHandle(JSON.stringify({ entries: items }))];
+          } catch (e) { return [errCode(e), 0n]; }
+        },
+        sa_fs_read_dir_entries(ptr, len, maxe) {
+          try {
+            const path = pathOf(ptr, len);
+            const names = FS().readdirSync(path).slice(0, Number(maxe));
+            const list = names.map((n) => {
+              try {
+                const st = FS().lstatSync(path + "/" + n);
+                const kind = st.isFile() ? 1 : st.isDirectory() ? 2
+                  : st.isSymbolicLink() ? 3 : 255;
+                return { name: n, kind, ino: st.ino };
+              } catch { return { name: n, kind: 255, ino: 0 }; }
+            });
+            const h = allocHandle();
+            entries.set(h, list);
+            return [0n, BigInt(h)];
+          } catch (e) { return [errCode(e), 0n]; }
+        },
+        sa_fs_dir_buffer_data(h) {
+          const v = handles.get(Number(h));
+          return v === undefined ? 0n
+            : hostAlloc(Buffer.isBuffer(v) ? v : Buffer.from(v, "utf8"));
+        },
+        sa_fs_dir_buffer_len(h) {
+          const v = handles.get(Number(h));
+          return BigInt(v === undefined ? 0
+            : Buffer.isBuffer(v) ? v.length : Buffer.byteLength(v));
+        },
+        sa_fs_dir_buffer_free(h) { handles.delete(Number(h)); return 0n; },
+        sa_fs_dir_entries_len(h) {
+          const list = entries.get(Number(h));
+          return BigInt(list ? list.length : 0);
+        },
+        sa_fs_dir_entries_entry(eh, idx, outPtr, outLen, outKind) {
+          const list = entries.get(Number(eh));
+          if (!list) return 2n;
+          const i = Number(idx);
+          if (i < 0 || i >= list.length) return 3n;
+          const e = list[i];
+          storeU64(outPtr, hostAlloc(Buffer.from(e.name, "utf8")));
+          storeU64(outLen, BigInt(Buffer.byteLength(e.name)));
+          storeU32(outKind, e.kind);
+          return 0n;
+        },
+        sa_fs_dir_entries_free(h) { entries.delete(Number(h)); return 0n; },
+        sa_fs_dir_entries_bulk(h, out, cap) {
+          const list = entries.get(Number(h));
+          if (!list || cap <= 0n || out === 0n) return 0n;
+          const n = Math.min(Number(cap), list.length);
+          for (let i = 0; i < n; i++) {
+            const e = list[i];
+            const nameBytes = Buffer.from(e.name, "utf8");
+            const strRec = hostMalloc(16);
+            storeU64(strRec, hostAlloc(nameBytes));
+            storeU64(strRec + 8n, BigInt(nameBytes.length));
+            const rec = hostMalloc(24);
+            storeU64(rec, strRec);
+            storeU64(rec + 8n, e.kind === 2 ? 1n : 0n);
+            storeU64(rec + 16n, BigInt(e.kind));
+            storeU64(out + BigInt(i * 8), rec);
+          }
+          return BigInt(n);
+        },
+        sa_fs_dir_entry_name_ptr(h) {
+          const list = entries.get(Number(h));
+          return list && list.length
+            ? hostAlloc(Buffer.from(list[0].name, "utf8")) : 0n;
+        },
+        sa_fs_dir_entry_file_name_ptr(h) {
+          return this.sa_fs_dir_entry_name_ptr(h);
+        },
+        sa_fs_dir_entry_name_len(h) {
+          const list = entries.get(Number(h));
+          return BigInt(list && list.length
+            ? Buffer.byteLength(list[0].name) : 0);
+        },
+        sa_fs_dir_entry_file_name_len(h) {
+          return this.sa_fs_dir_entry_name_len(h);
+        },
+        sa_fs_dir_entry_kind(h) {
+          const list = entries.get(Number(h));
+          return BigInt(list && list.length ? list[0].kind : 0);
+        },
+        sa_fs_dir_entry_ino(h) {
+          const list = entries.get(Number(h));
+          return BigInt(list && list.length ? list[0].ino : 0);
+        },
+        sa_fs_dir_entry_free(h) { entries.delete(Number(h)); return 0n; },
         sa_std_fs_canonicalize(ptr, len, out) {
           storeU64(out, 0n);
           const path = pathOf(ptr, len);
