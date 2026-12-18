@@ -400,6 +400,13 @@ const envTarget = {
     // the same handle space io_read/io_write check)
     sa_io_stdin() { return 1n; },
     sa_io_stdout() { return 2n; },
+    sa_io_stderr() { return 3n; },
+    // io_close (unit 78b; interp: handles 1..3 return 0,
+    // anything else 2; no stream is actually closed)
+    sa_io_close(h) {
+      const hh = BigInt.asIntN(63, BigInt(h));
+      return hh >= 1n && hh <= 3n ? 0n : 2n;
+    },
     // io_buffer trio (unit 63b; interp fmt_buffers table, same
     // Map and codes as env_buffer above)
     sa_io_buffer_data(h) {
