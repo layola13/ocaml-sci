@@ -1,0 +1,27 @@
+P500 start 10:51:34 memavail_kb=260860
+PATCH ok 2 sites
+patch rc=0
+a04483c795db88fa1497df89d9e599ed  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell10/slanginx-O.sa
+89f54da3fac4d6b7ce482dd048d6f245  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/slanginx-P500.sa
+39865c39865
+<     tmp_11909 = 50
+---
+>     tmp_11909 = 500
+39939c39939
+<     tmp_11936 = 50
+---
+>     tmp_11936 = 500
+build-asm rc=0 10:51:36
+link rc=0
+00bda45730d2d0a72772d28b273689e2  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/slanginx-P500
+base50w ready=1 pid=17209
+base50w churn rc=0 CHURN n=4000 fails=11 elapsed=11.3s
+probe500 ready=1 pid=17244
+probe500 churn rc=0 CHURN n=4000 fails=0 elapsed=10.67s
+probe500 fails=0
+probe500b ready=1 pid=17271
+probe500b churn rc=0 CHURN n=4000 fails=0 elapsed=10.6s
+fcbde26a94f3d23a79b7d1ebf7650bc9  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_base50w_churn.json
+5a35859db3c14b7c6de0828f78382a45  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_probe500_churn.json
+87e848ac9c45ed8c3aa4d9ffbe1bc211  /home/hatch/workspace/ocaml-nginx/ocaml-sci/test/nginx-cell11/p_probe500b_churn.json
+P500 DONE 10:52:16
