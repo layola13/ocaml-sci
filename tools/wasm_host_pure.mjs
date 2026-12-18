@@ -6986,7 +6986,7 @@ export function makePureEnv(H) {
   // out_len null -> 1, store len, len > cap -> 9, out null
   // -> 1, all inside try (bad ptr -> 1). clen < 0 or null
   // cert with clen > 0 -> 1 before any store.
-  const x509CertSubject = (cert) => {
+  const x509CertParts = (cert) => {
     const outer = derRead(cert, 0);
     if (outer === null || outer.tag !== 0x30 ||
         outer.next !== cert.length) return null;
@@ -6997,9 +6997,15 @@ export function makePureEnv(H) {
     if (kids === null) return null;
     if (kids.length > 0 && kids[0].tag === 0xa0) kids = kids.slice(1);
     if (kids.length < 6) return null;
-    const subject = kids[4];
-    return { subject,
-             full: tbs.content.subarray(subject.start, subject.next) };
+    const wrap = (e) => ({ elem: e,
+      full: tbs.content.subarray(e.start, e.next) });
+    return { validity: wrap(kids[3]), subject: wrap(kids[4]),
+             spki: wrap(kids[5]) };
+  };
+  const x509CertSubject = (cert) => {
+    const parts = x509CertParts(cert);
+    return parts === null ? null
+      : { subject: parts.subject.elem, full: parts.subject.full };
   };
   const x509SubjectCn = (subject) => {
     // returns Buffer cn, null = absent, undefined = error
@@ -7057,6 +7063,54 @@ export function makePureEnv(H) {
   Object.assign(env, {
     sa_x509_subject: x509SubjectEntry(false),
     sa_x509_subject_cn: x509SubjectEntry(true),
+  });
+  // ---- x509 spki/public_key pair (unit 84c) ----
+  // spki (cert,clen,out,cap,out_len) writes the SPKI
+  // element full TLV, same order as subject. public_key
+  // (cert,clen,out,cap,out_len,algo_out): algo_out null
+  // -> 1 first; alg oid rsa/ec/ed25519/rsa-pss -> 1/2/3/4,
+  // unknown -> 1; bits must be BITSTRING with 0 unused
+  // bits; algo u32 stored before write-out of the key
+  // bytes (cap -> 9 keeps algo). Faults inside try -> 1.
+  const X509_ALGO = [
+    ["2a864886f70d010101", 1], ["2a8648ce3d0201", 2],
+    ["2b6570", 3], ["2a864886f70d01010a", 4],
+  ];
+  Object.assign(env, {
+    sa_x509_spki(cert, clen, out, cap, outLen) {
+      const n = suI63(clen);
+      if (n < 0 || (n > 0 && BigInt(cert) === 0n)) return 1n;
+      try {
+        const parts = x509CertParts(
+          n === 0 ? Buffer.alloc(0) : memBytes(cert, BigInt(n)));
+        if (parts === null) return 1n;
+        return x509WriteOut(out, cap, outLen, parts.spki.full);
+      } catch { return 1n; }
+    },
+    sa_x509_public_key(cert, clen, out, cap, outLen, algoOut) {
+      if (BigInt(algoOut) === 0n) return 1n;
+      const n = suI63(clen);
+      if (n < 0 || (n > 0 && BigInt(cert) === 0n)) return 1n;
+      try {
+        const parts = x509CertParts(
+          n === 0 ? Buffer.alloc(0) : memBytes(cert, BigInt(n)));
+        if (parts === null) return 1n;
+        const kids = derChildren(parts.spki.elem);
+        if (kids === null || kids.length < 2) return 1n;
+        const algKids = derChildren(kids[0]);
+        if (algKids === null || algKids.length < 1) return 1n;
+        let algo = 0;
+        for (const [hex, code] of X509_ALGO)
+          if (oidIs(algKids[0], hex)) algo = code;
+        if (algo === 0) return 1n;
+        const bits = kids[1];
+        if (bits.tag !== 0x03 || bits.content.length === 0 ||
+            bits.content[0] !== 0) return 1n;
+        storeU32(algoOut, algo);
+        return x509WriteOut(out, cap, outLen,
+                            bits.content.subarray(1));
+      } catch { return 1n; }
+    },
   });
   // ---- rsa jwk/spki pair (unit 84a) ----
   // jwk_to_spki (n_b64,n_len,e_b64,e_len,out,cap,out_len):
