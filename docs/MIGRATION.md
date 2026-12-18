@@ -687,7 +687,8 @@ DESC 尾）、同值稳定保插入序，同列多键合法（后键
 不生效）；与 WHERE/GROUP BY 七列/HAVING 八条件/
 DISTINCT/LIMIT/OFFSET 可组合，聚合查询八键均须指
 别名或分组列（含未选出的分组列），DISTINCT 八键
-均须指结果列。第九键、任一键未知列/序数/尾逗号、
+均须指结果列。第九键（当时，单元 56 起九键）、
+任一键未知列/序数/尾逗号、
 UPDATE/DELETE 带 ORDER BY 均 prepare/query/exec
 报错 1 且 out 槽清零，
 query_json/step_json 按八键字典序产行；
@@ -742,6 +743,23 @@ GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
 prepare/query/exec 报错 1 且 out 槽清零；
 ASM 第九条件区落 scratch 62520、conn8 在 62616、
 having9_cells 落 62624（pseudo-item sel_n+8），
+既有布局不动）、
+sqlite 九键 ORDER BY（单元 56，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+[, col3 [ASC|DESC][, col4 [ASC|DESC]
+[, col5 [ASC|DESC][, col6 [ASC|DESC]
+[, col7 [ASC|DESC][, col8 [ASC|DESC]
+[, col9 [ASC|DESC]]]]]]]]]，至多九键、
+各带方向，字典序比较，SQLite 类型序，NULL/NaN 每键
+最小（ASC 首、DESC 尾）、同值稳定保插入序，同列多键
+合法（后键不生效）；与 WHERE 十条件/GROUP BY 八列/
+HAVING 九条件/DISTINCT/LIMIT/OFFSET 可组合，聚合查询
+九键均须指别名或分组列（含未选出的分组列），
+DISTINCT 九键均须指结果列。第十键、任一键未知列/
+序数/尾逗号、UPDATE/DELETE 带 ORDER BY 均
+prepare/query/exec 报错 1 且 out 槽清零，
+query_json/step_json 按九键字典序产行；
+ASM 第九键区落 scratch 64160（col/name/desc/item），
 既有布局不动）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
