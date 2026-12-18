@@ -382,7 +382,7 @@ type my_result = {
 }
 
 
-(* Bounded in-memory sqlite engine (db segment units 5-49),
+(* Bounded in-memory sqlite engine (db segment units 5-50),
    mirrored exactly by the ASM runtime in emit_asm.ml: up to
    four tables per db, each <= 8 columns, <= 32 rows, table/
    column names <= 15 bytes, text/blob cells <= 31 bytes,
@@ -411,26 +411,29 @@ type my_result = {
    SELECT *|col,... FROM t [WHERE cond
    [(AND|OR) cond [(AND|OR) cond [(AND|OR) cond
    [(AND|OR) cond [(AND|OR) cond [(AND|OR) cond
-   [(AND|OR) cond]]]]]]]],
+   [(AND|OR) cond [(AND|OR) cond]]]]]]]]],
    UPDATE t SET
    col = v[, ...] [WHERE ...],
    DELETE FROM t [WHERE ...], DROP TABLE [IF EXISTS] t,
    optional trailing semicolon.  Values: integer, real,
    'text' ('' escape), NULL, TRUE, FALSE, ? parameters
-   (unbound = NULL).  WHERE is one to eight conditions
+   (unbound = NULL).  WHERE is one to nine conditions
    joined by AND/OR (same or different columns; mixed
    AND/OR follows SQLite precedence, AND binding tighter
    than OR; one parenthesis pair may group two adjacent
-   conditions of a three- to eight-condition WHERE, at
+   conditions of a three- to nine-condition WHERE, at
    any position -- (a conn b) conn c [conn d [conn e
-   [conn f [conn g [conn h]]]]], a conn (b conn c) [conn d
-   [conn e [conn f [conn g [conn h]]]]], a conn b conn
-   (c conn d) [conn e [conn f [conn g [conn h]]]],
-   a conn b conn c conn (d conn e) [conn f [conn g
-   [conn h]]], a conn b conn c conn d conn (e conn f)
-   [conn g [conn h]], a conn b conn c conn d conn e conn
-   (f conn g) [conn h], or a conn b conn c conn d conn e
-   conn f conn (g conn h)
+   [conn f [conn g [conn h [conn i]]]]]], a conn
+   (b conn c) [conn d [conn e [conn f [conn g [conn h
+   [conn i]]]]]], a conn b conn (c conn d) [conn e
+   [conn f [conn g [conn h [conn i]]]]], a conn b conn
+   c conn (d conn e) [conn f [conn g [conn h [conn i]]]],
+   a conn b conn c conn d conn (e conn f) [conn g
+   [conn h [conn i]]], a conn b conn c conn d conn e
+   conn (f conn g) [conn h [conn i]], a conn b conn c
+   conn d conn e conn f conn (g conn h) [conn i], or
+   a conn b conn c conn d conn e conn f conn g conn
+   (h conn i)
    -- and grouping overrides precedence, the remaining
    conditions then combining with the group as one atom
    under the same precedence; nested or second pairs, a
@@ -540,7 +543,7 @@ type my_result = {
    GROUP BY, or HAVING, COUNT(DISTINCT col), and ORDER BY
    a column outside the result are SQLITE_ERROR.
    A fifth table, a
-   ninth WHERE condition, and anything else (JOIN, ...)
+   tenth WHERE condition, and anything else (JOIN, ...)
    is SQLITE_ERROR (1);
    a full table is SQLITE_FULL (13); lifecycle misuse stays
    SQLITE_MISUSE (21).  No joins, indexes, transactions,
@@ -580,7 +583,7 @@ type sqlite_cond =
   | Sq_cond_like of string * bool * sqlite_value * char option
   | Sq_cond_glob of string * bool * sqlite_value
 
-(* 0 to 8 conditions in written order, the connectors
+(* 0 to 9 conditions in written order, the connectors
    between them (true = OR, false = AND), and the
    parenthesis position: 0 = no pair (mixed AND/OR then
    follows SQLite precedence, AND binding tighter than
@@ -588,8 +591,9 @@ type sqlite_cond =
    groups conditions 2-3, 3 = the pair groups conditions
    3-4, 4 = the pair groups conditions 4-5, 5 = the pair
    groups conditions 5-6, 6 = the pair groups conditions
-   6-7, 7 = the pair groups conditions 7-8.  A pair only
-   occurs in the three- to eight-condition form; no WHERE
+   6-7, 7 = the pair groups conditions 7-8, 8 = the pair
+   groups conditions 8-9.  A pair only
+   occurs in the three- to nine-condition form; no WHERE
    is ([], [], 0). *)
 type sqlite_where = sqlite_cond list * bool list * int
 
@@ -880,10 +884,10 @@ let sq_parse (sql : string) : sqlite_parsed =
       match conn () with Some c -> c | None -> err ()
     in
     if accept_kw "WHERE" then begin
-      (* At most 8 conditions, with at most one
+      (* At most 9 conditions, with at most one
          parenthesis pair grouping two adjacent
          conditions (any position) of a three- to
-         eight-condition WHERE; a ninth connector is left
+         nine-condition WHERE; a tenth connector is left
          unconsumed and fails the trailing-token check.
          A pair with no condition outside it, a single or
          three conditions inside the pair, a second pair,
@@ -896,7 +900,7 @@ let sq_parse (sql : string) : sqlite_parsed =
       let item () =
         if accept_char '(' then begin
           if !paren <> 0 then err ();
-          if List.length !conds > 6 then err ();
+          if List.length !conds > 7 then err ();
           paren := List.length !conds + 1;
           conds := cond () :: !conds;
           conns := conn_req () :: !conns;
@@ -907,7 +911,7 @@ let sq_parse (sql : string) : sqlite_parsed =
       in
       item ();
       let rec more () =
-        if List.length !conds < 8 then
+        if List.length !conds < 9 then
           match conn () with
           | None -> ()
           | Some k -> conns := k :: !conns; item (); more ()
