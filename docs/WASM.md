@@ -1090,3 +1090,29 @@ fd_read_write 18 检查
 普查 1942/1942，
 test_wasm 76/76。详见
 RESULT-WASM-UNIT78.md。
+
+单元 79 encoding 八合
+（b64dec/simd、hexdec/
+simd、base64url
+encode/decode、esc_html、
+pem_decode）清。全入
+pure。b64dec 遇非字母表
+即停、部分组 2→1/3→2
+字节、null out 只回计数、
+坏 data 指针 throw 镜像；
+hexdec try 形 null 先回
+0、成对停于无效 nibble；
+base64url 无填充、decode
+剥尾 '='、len%4=1 回 1
+out_len 不动、坏组前
+前缀已写；esc_html 五
+实体；pem 标记缺失回 3、
+跳 ':' 头行、严格组
+解码含 "AB=C" quirk。
+b64dec 39 + hexdec 28 +
+base64url 77 +
+esc_html_pem 83 检查
+双路 ok。缺口 74→66，
+普查 1942/1942，
+test_wasm 76/76。详见
+RESULT-WASM-UNIT79.md。
