@@ -98501,6 +98501,333 @@ L_N:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* unknown-pointer A+F (muse 64169: A keep registered,
+     F register libc malloc family, B deferred): malloc /
+     realloc / free call sites route to registry helpers so
+     malloc blocks get the full cut1-4 treatment (zero-fill,
+     slack shadow, funnel out, realloc shadow migration,
+     shrink/zero identity, interior/double free, dead and
+     interior realloc fresh blocks, alloc-block free/realloc,
+     esc_html funnel into a 4-byte malloc); 35 checks,
+     expectations verified against the interpreter first
+     (ok exit 0), C panic 101 fail-before (unregistered
+     slack store) and ASan heap-buffer-overflow.  Negative
+     size panics mirror the interpreter: malloc 107 exit
+     235, realloc 1704 exit 168; C returned ok fail-before. *)
+  run_case "core_libc_malloc_registry" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HTML = utf8:"<a>"
+@extern malloc(size: u64) -> ptr
+@extern realloc(p: ptr, size: u64) -> ptr
+@extern free(p: ptr) -> void
+@extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@isnull(p: ptr) -> i64:
+L_E:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@sameptr(a: ptr, b: ptr) -> i64:
+L_E:
+    slot = alloc 16
+    store slot+0, a as ptr
+    store slot+8, b as ptr
+    va = load slot+0 as u64
+    vb = load slot+8 as u64
+    !slot
+    c = eq va, vb
+    !va
+    !vb
+    !a
+    !b
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    zp = 0
+    p = call @malloc(16)
+    t = call @isnull(p)
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = load p+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+0, 41 as i64
+    v = load p+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    store p+4096, 77 as i64
+    v = load p+4096 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @realloc(p, 8192)
+    t = call @isnull(r)
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = load r+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load r+4096 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load r+8184 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    s = call @realloc(r, 16)
+    t = call @sameptr(s, r)
+    c = call @chk(t, 1)
+    cnt = add cnt, c
+    !c
+    !t
+    v = load s+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load s+4096 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    z = call @realloc(s, 0)
+    t = call @sameptr(z, s)
+    c = call @chk(t, 1)
+    cnt = add cnt, c
+    !c
+    !t
+    t = call @isnull(z)
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = load z+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(z)
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    t2 = call @realloc(zp, 32)
+    t = call @isnull(t2)
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    v = load t2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store t2+0, 7 as i64
+    v = load t2+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(t2)
+    m = call @malloc(0)
+    t = call @isnull(m)
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    !t
+    store m+0, 5 as i64
+    v = load m+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(m)
+    u = call @malloc(64)
+    store u+0, 9 as i64
+    ui = ptr_add u, 8
+    call @free(ui)
+    !ui
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    w = call @malloc(64)
+    store w+0, 11 as i64
+    v = load w+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(w)
+    call @free(w)
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    call @free(zp)
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    a = call @malloc(64)
+    store a+8, 9 as i64
+    ai = ptr_add a, 8
+    b = call @realloc(ai, 32)
+    !ai
+    v = load b+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load a+8 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(b)
+    call @free(a)
+    d = call @realloc(a, 32)
+    v = load d+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store d+0, 3 as i64
+    v = load d+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(d)
+    e = alloc 16
+    store e+0, 21 as i64
+    call @free(e)
+    c = call @chk(1, 1)
+    cnt = add cnt, c
+    !c
+    !e
+    f = alloc 16
+    store f+0, 33 as i64
+    store f+4096, 44 as i64
+    g = call @realloc(f, 8192)
+    v = load g+0 as i64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load g+4096 as i64
+    c = call @chk(v, 44)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load g+8184 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(g)
+    !f
+    h = call @malloc(4)
+    n = call @sa_esc_html(&HTML, 3, &h)
+    c = call @chk(n, 9)
+    cnt = add cnt, c
+    !c
+    !n
+    v = load h+8 as u8
+    c = call @chk(v, 59)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load h+0 as u8
+    c = call @chk(v, 38)
+    cnt = add cnt, c
+    !c
+    !v
+    call @free(h)
+    !h
+    !g
+    !d
+    !b
+    !a
+    !w
+    !u
+    !m
+    !t2
+    !z
+    !s
+    !r
+    !p
+    !zp
+    ok = eq cnt, 35
+    !cnt
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "core_libc_malloc_neg_panic" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern malloc(size: u64) -> ptr
+@main() -> i32:
+L_E:
+    p = call @malloc(-1)
+    !p
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 235 "";
+  run_case "core_libc_realloc_neg_panic" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern realloc(p: ptr, size: u64) -> ptr
+@main() -> i32:
+L_E:
+    zp = 0
+    p = call @realloc(zp, -1)
+    !p
+    !zp
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}) 168 "";
   let shadow_c =
     emit_src
       (prelude
