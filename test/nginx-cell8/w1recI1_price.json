@@ -1,0 +1,118 @@
+{
+ "c8": [
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 4332,
+   "cpu_s_per_1k": 0.2017,
+   "utime_s_per_1k": 0.0933,
+   "stime_s_per_1k": 0.1083,
+   "ctxt_vol_per_1k": 2798,
+   "ctxt_inv_per_1k": 673,
+   "threads": 33,
+   "arm": "CLK",
+   "pair": 0
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 4710,
+   "cpu_s_per_1k": 0.1854,
+   "utime_s_per_1k": 0.085,
+   "stime_s_per_1k": 0.1004,
+   "ctxt_vol_per_1k": 2548,
+   "ctxt_inv_per_1k": 596,
+   "threads": 33,
+   "arm": "I1",
+   "pair": 0
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 4737,
+   "cpu_s_per_1k": 0.185,
+   "utime_s_per_1k": 0.0887,
+   "stime_s_per_1k": 0.0963,
+   "ctxt_vol_per_1k": 1977,
+   "ctxt_inv_per_1k": 583,
+   "threads": 33,
+   "arm": "I1",
+   "pair": 1
+  },
+  {
+   "ok": 24000,
+   "bad": 0,
+   "err": 0,
+   "rps": 4688,
+   "cpu_s_per_1k": 0.19,
+   "utime_s_per_1k": 0.0875,
+   "stime_s_per_1k": 0.1025,
+   "ctxt_vol_per_1k": 2477,
+   "ctxt_inv_per_1k": 627,
+   "threads": 33,
+   "arm": "CLK",
+   "pair": 1
+  }
+ ],
+ "c32": [
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3080,
+   "cpu_s_per_1k": 0.25,
+   "utime_s_per_1k": 0.099,
+   "stime_s_per_1k": 0.151,
+   "ctxt_vol_per_1k": 3744,
+   "ctxt_inv_per_1k": 826,
+   "threads": 33,
+   "arm": "CLK",
+   "pair": 0
+  },
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3353,
+   "cpu_s_per_1k": 0.2238,
+   "utime_s_per_1k": 0.0929,
+   "stime_s_per_1k": 0.1308,
+   "ctxt_vol_per_1k": 2901,
+   "ctxt_inv_per_1k": 707,
+   "threads": 33,
+   "arm": "I1",
+   "pair": 0
+  },
+  {
+   "ok": 46500,
+   "bad": 0,
+   "err": 1,
+   "rps": 3143,
+   "cpu_s_per_1k": 0.2368,
+   "utime_s_per_1k": 0.0968,
+   "stime_s_per_1k": 0.14,
+   "ctxt_vol_per_1k": 3643,
+   "ctxt_inv_per_1k": 779,
+   "threads": 33,
+   "arm": "I1",
+   "pair": 1
+  },
+  {
+   "ok": 48000,
+   "bad": 0,
+   "err": 0,
+   "rps": 3480,
+   "cpu_s_per_1k": 0.2158,
+   "utime_s_per_1k": 0.0919,
+   "stime_s_per_1k": 0.124,
+   "ctxt_vol_per_1k": 2501,
+   "ctxt_inv_per_1k": 686,
+   "threads": 33,
+   "arm": "CLK",
+   "pair": 1
+  }
+ ]
+}

@@ -1,0 +1,75 @@
+{
+ "ok": 24000,
+ "bad": 0,
+ "err": 0,
+ "rps": 4271,
+ "tsc_hz": 1198615560.0,
+ "slot0_find_sub_crlf": {
+  "n": 23997,
+  "cyc_per_call": 204,
+  "ns_per_req": 170.2,
+  "calls_per_req": 1.0
+ },
+ "slot1_hv_cl": {
+  "n": 23989,
+  "cyc_per_call": 219,
+  "ns_per_req": 182.7,
+  "calls_per_req": 1.0
+ },
+ "slot2_hv_te": {
+  "n": 23996,
+  "cyc_per_call": 173,
+  "ns_per_req": 144.7,
+  "calls_per_req": 1.0
+ },
+ "slot3_recv_syscall": {
+  "n": 24000,
+  "cyc_per_call": 9103,
+  "ns_per_req": 7594.3,
+  "calls_per_req": 1.0
+ },
+ "slot4_poll_probe": {
+  "n": 24001,
+  "cyc_per_call": 5548,
+  "ns_per_req": 4628.7,
+  "calls_per_req": 1.0
+ },
+ "slot5_accept4": {
+  "n": 67,
+  "cyc_per_call": 36219,
+  "ns_per_req": 84.4,
+  "calls_per_req": 0.003
+ },
+ "slot7_store_parse": {
+  "n": 23986,
+  "cyc_per_call": 127,
+  "ns_per_req": 105.6,
+  "calls_per_req": 0.999
+ },
+ "slot8_allocbuf": {
+  "n": 6,
+  "cyc_per_call": 6782,
+  "ns_per_req": 1.4,
+  "calls_per_req": 0.0
+ },
+ "slot9_parse_total": {
+  "n": 23991,
+  "cyc_per_call": 798,
+  "ns_per_req": 665.3,
+  "calls_per_req": 1.0
+ },
+ "slot10_empty": {
+  "n": 23992,
+  "cyc_per_call": 23,
+  "ns_per_req": 18.9,
+  "calls_per_req": 1.0
+ },
+ "slot11_acc_entry_recvdone": {
+  "n": 23991,
+  "cyc_per_call": 252349,
+  "ns_per_req": 210455.1,
+  "calls_per_req": 1.0
+ },
+ "parse_residual_ns_per_req": 167.7,
+ "acc_preparse_ns_per_req": 197481.1
+}
