@@ -299,11 +299,23 @@ eager 判定排除 core envTarget 名后 host_text 84.2ms，
 192.0、tcp 216.1 vs 225.0）。地板仍是 node 本身
 ~83-85ms；剩余最大宿主片是 net 首 import parse
 3.59ms/152KB。普查仍 1942/1942，test_wasm 69/69。
-详见 RESULT-WASM-UNIT35.md。
+详见 RESULT-WASM-UNIT35.md。单元 36 性能再优化：
+审计扩 rel_fresh/call 形状计数（语料 rel_fresh 55/202、
+call_leaf_small 157/278）；leaf 内联定价持平（V8 已
+内联）不实施。fresh-release 快路径：owning、每 def 皆
+非 arena Alloc、单 release 站、同段 alloc 在前、无别名/
+逃逸使用的寄存器，free-list 空时跳过 range/magic/size
+校验直链 head，非空回落全校验（double-release/coalesce
+行为不变）；alloc exact-fit 改 br_if slow-block、folded
+size 比较用立即数不预置 tmp。alloc500k ABAB 0.754x，
+其余合成例持平；fresh inline 每站约 +26B 已披露。
+validated release 校验合并定价反慢 1.07x 不实施。
+普查仍 1942/1942，test_wasm 70/70。
+详见 RESULT-WASM-UNIT36.md。
 
 ```bash
 dune build -j 2
-./_build/default/test/test_wasm.exe          # 结构测试 69 项
+./_build/default/test/test_wasm.exe          # 结构测试 70 项
 for e in hello fib vtable loop_mem host_text try_release argv_fs release_provenance; do
   ./_build/default/bin/main.exe build-wasm examples/$e.sa -o /tmp/$e.wasm
   node tools/wasm_run.mjs /tmp/$e.wasm       # 均输出 ok/hello 且 rc=0
