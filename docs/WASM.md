@@ -961,7 +961,40 @@ fs_link 24 + fs_copy 31
 普查 1942/1942，
 test_wasm 76/76。
 详见 RESULT-WASM-UNIT75.md。
-剩余 98 名全 1 名族：
+单元 76 fmt 八合（fmt
+i64/u64/bool/bytes_into、
+buffer_write_to 五名 +
+parse_float/str_is_ascii/
+str_eq_ignore_ascii_case）
+清，fmt 族清零。into 五名
+入 ext：i64/u64 base16 皆
+%Lx、i64 其他 base 有符号
+十进制、u64 无符号；尾部
+全长先存、min(cap,slen)
+拷、cap<=0/null out 不拷。
+bytes_into 镜像 interp
+arg-shift bug（slen 写 cap
+位指针、不拷、out/lenp
+忽略，ASM 为正确语义，
+待 bear 修 interp）。附带
+修 handle 形 fmt_i64
+base16/8 为 %Lx/%Lo。
+write_to 缺席→2、wh1/2
+写 stdout/stderr、余→2
+（ext 无 net 表披露）。
+parse_float 入 pure 镜像
+float_of_string(trim)：
+全域去下划线、hex float
+BigInt 精确半偶舍入、
+失败→0.0。fmt_int_into
+66 + fmt_bool_bytes_into
+30 + fmt_write_to 16 +
+parse_float 40 检查双路
+ok。缺口 98→90，普查
+1942/1942，test_wasm
+76/76。详见
+RESULT-WASM-UNIT76.md。
+剩余 90 名全 1 名族：
 b64dec/simd、base64url
 decode/encode、bcrypt
 hash/verify、crypto
@@ -971,9 +1004,7 @@ random_uuid、ed25519
 seed_from_pkcs8/sign/
 verify、env_split_paths_
 json、esc_html、fd
-close/read/write、fmt
-bool/bytes/i64/u64_into、
-buffer_write_to、fs
+close/read/write、fs
 chroot/fchown/lchown、
 growvec 九名、
 hexdec/simd、host_is_bun、
@@ -983,16 +1014,15 @@ flush/stderr/stdin/stdout、
 last_errno、mfind u32/u8、
 monotonic_ns、num
 add/mul/sub_checked、
-parse_float、pem_decode、
+pem_decode、
 pty kill/pid/poll/pts_
 number/read/resize/spawn/
 try_wait/write、rsa
 generate_keypair/jwk_to_
 spki/oaep_sha256_decrypt/
 spki_to_jwk、std_read/
-url_parse、str_eq_ignore_
-ascii_case/is_ascii、
-string code_point_at/
+url_parse、string
+code_point_at/
 concat/ends_with/repeat/
 replace/starts_with、task
 monitor/net_wait、test
