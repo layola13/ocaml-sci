@@ -967,6 +967,32 @@ export function makeExtEnv(H) {
     sa_task_live_count(outp) { storeU64(outp, 0n); return 0n; },
     sa_task_deadlock_guard_arm: () => 0n,
     sa_task_trap_info: () => 2n,
+    // unit 87d: monitor mirror: done task -> fresh chan
+    // (cap 1) preloaded (handle, 0), status 0; absent
+    // -> out zeroed, 2. Null out crashes (mem_store).
+    // net_wait mirror: out_ready u32 zeroed first (null
+    // crashes), interest 0 or bits outside 1|2|4 -> 1,
+    // else 2 (no net task ever ready in interp model).
+    sa_task_monitor(h, out) {
+      if (out === 0n) throw new Error("store to non-pointer");
+      const id = Number(BigInt.asIntN(63, BigInt(h)));
+      if (tasksDone.has(id)) {
+        const ch = allocHandle();
+        chans.set(ch, { q: [[BigInt(id), 0n]], cap: 1,
+                        closed: false });
+        storeU64(out, BigInt(ch));
+        return 0n;
+      }
+      storeU64(out, 0n);
+      return 2n;
+    },
+    sa_task_net_wait(_h, interest, _timeout, outReady) {
+      if (outReady === 0n) throw new Error("store to non-pointer");
+      storeU32(outReady, 0);
+      const i = BigInt.asIntN(63, BigInt(interest));
+      if (i === 0n || (i & ~7n) !== 0n) return 1n;
+      return 2n;
+    },
     sa_task_yield: () => 0n,
     sa_task_sleep_ms(ms) {
       if (BigInt.asUintN(64, ms) > 18446744073709n) return 1n;
