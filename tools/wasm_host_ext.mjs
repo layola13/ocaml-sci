@@ -306,15 +306,17 @@ export function makeExtEnv(H) {
   // min(cap, slen) bytes (cap 63-bit truncated; cap <= 0 or
   // null out copies nothing), always return 0. Null/OOB
   // lenp or OOB out throws, mirroring interp's raise.
-  const fmtInto = (text, out, cap, lenp) => {
-    storeU64(lenp, BigInt(text.length));
+  const fmtIntoBytes = (buf, out, cap, lenp) => {
+    storeU64(lenp, BigInt(buf.length));
     const capN = Number(BigInt.asIntN(63, BigInt(cap)));
-    const toCopy = Math.min(capN, text.length);
+    const toCopy = Math.min(capN, buf.length);
     if (toCopy > 0 && out !== 0n)
       new Uint8Array(memory.buffer).set(
-        Buffer.from(text, "utf8").subarray(0, toCopy), Number(out));
+        buf.subarray(0, toCopy), Number(out));
     return 0n;
   };
+  const fmtInto = (text, out, cap, lenp) =>
+    fmtIntoBytes(Buffer.from(text, "utf8"), out, cap, lenp);
   // unit 70c string_pad helper (see sa_string_pad_* below).
   const stringPad = (ptr, len, target, pptr, plen, atStart) => {
     const i63 = (v) => Number(BigInt.asIntN(63, BigInt(v)));
@@ -360,14 +362,31 @@ export function makeExtEnv(H) {
     } catch { return 0n; }
   };
   return {
-    // fmt family (interp fmt_new handles)
+    // fmt family (interp fmt_new handles). Handle i64 base
+    // 16/8 is Printf %Lx/%Lo (unsigned two's-complement
+    // digits, unit 76a fix; previously signed "-ff" form);
+    // u64 base 8 falls through to unsigned decimal.
     sa_fmt_i64(v, base) {
-      return fmtHandle(base === 16n ? v.toString(16)
-        : base === 8n ? v.toString(8) : v.toString(10));
+      const u = BigInt.asUintN(64, v);
+      return fmtHandle(base === 16n ? u.toString(16)
+        : base === 8n ? u.toString(8) : v.toString(10));
     },
     sa_fmt_u64(v, base) {
       const u = BigInt.asUintN(64, v);
       return fmtHandle(base === 16n ? u.toString(16) : u.toString(10));
+    },
+    // unit 76a fmt i64/u64 *_into: interp base 16 is %Lx for
+    // both; i64 other bases (incl. 8) signed decimal, u64
+    // other bases unsigned decimal. Tail is fmtInto.
+    sa_fmt_i64_into(v, base, out, cap, lenp) {
+      const text = base === 16n
+        ? BigInt.asUintN(64, v).toString(16) : v.toString(10);
+      return fmtInto(text, out, cap, lenp);
+    },
+    sa_fmt_u64_into(v, base, out, cap, lenp) {
+      const u = BigInt.asUintN(64, v);
+      return fmtInto(base === 16n ? u.toString(16) : u.toString(10),
+                     out, cap, lenp);
     },
     // unit 68b: handle forms share the exact text helpers
     // with the *_into forms below (previously toFixed/String,
