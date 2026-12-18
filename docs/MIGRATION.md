@@ -539,7 +539,8 @@ HAVING agg op value 以 AND/OR 连接至多六条件，聚合均
 GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
 可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
 逻辑同单元 26；六侧聚合恒求值，任一 int SUM 溢出
-即使他侧已决定仍报错 1。第七条件、括号、任一侧别名
+即使他侧已决定仍报错 1。第七条件（当时，单元 47 起
+七条件）、括号、任一侧别名
 引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
 prepare/query/exec 报错 1 且 out 槽清零；
 ASM 第六条件区落 scratch 55552、conn5 在 55648、
@@ -593,6 +594,20 @@ UPDATE、DELETE 全支持。第九条件、第二对括号、嵌套
 且 out 槽清零；ASM 第八条件区落 scratch 57264 起
 （flag/col/name/val/op/val2/in_vals/in_n/like tokens），
 conn7 在 57864，既有布局不动）、
+sqlite HAVING 七条件（单元 47，interp 与 ASM 同语义：
+HAVING agg op value 以 AND/OR 连接至多七条件，聚合均
+写全形、可为不同聚合/列，value 为字面量或 ? 参数按
+书写顺序绑定（WHERE 参数在前）；混合 AND/OR 按 SQLite
+优先级 AND 高于 OR（OR 的 AND 组，判别形测试钉死）；
+GROUP BY 后与纯聚合均支持，与 WHERE/ORDER BY/LIMIT
+可组合。NULL/NaN 聚合或比较值使该条件为未知，三值
+逻辑同单元 26；七侧聚合恒求值，任一 int SUM 溢出
+即使他侧已决定仍报错 1。第八条件、括号、任一侧别名
+引用/未知列/未知函数/缺算子、无聚合查询的 HAVING 均
+prepare/query/exec 报错 1 且 out 槽清零；
+ASM 第七条件区落 scratch 57872、conn6 在 57968、
+having7_cells 落 57976（pseudo-item sel_n+6），
+既有布局不动）、
 sys 文件内在函数与 sa_std_read。
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
