@@ -6414,6 +6414,13 @@ export function makePureEnv(H) {
     sa_sha384: digestRaw("sha384"),
     sa_sha512: digestRaw("sha512"),
   });
+  // ---- md5+hmac_sha512 (unit 73c) ----
+  // md5 same digestRaw shape; hmac_sha512 reuses hmacRaw
+  // (unit 66a shape, raw 64B, no _hex arm in interp).
+  Object.assign(env, {
+    sa_md5: digestRaw("md5"),
+    sa_hmac_sha512: hmacRaw("sha512"),
+  });
   // ---- rsa_pkcs1 family (unit 66c; interp sa_rsa_pkcs1_*) ----
   // verify (key,klen,hash_alg,digest,dlen,sig,slen,out_valid),
   // sign (key,klen,hash_alg,digest,dlen,out,cap,out_len).
