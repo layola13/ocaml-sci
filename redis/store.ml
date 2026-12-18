@@ -887,7 +887,7 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
  | "XREVRANGE"::_, _::k::_ -> Resp.Array (Some (match Hashtbl.find_opt streams k with Some r->List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) !r|None->[]))
  | "XREAD"::_, _ -> Resp.Array (Some [])
  | "XTRIM"::_, _::_::_ -> Resp.Int 0L
- | "XDEL"::_, _::_::_ -> Resp.Int 0L
+ | "XDEL"::_, _::k::ids -> (match Hashtbl.find_opt streams k with None->Resp.Int 0L|Some r->let before=List.length !r in r:=List.filter (fun ((ms,seq),_)->not (List.mem (Printf.sprintf "%Ld-%Ld" ms seq) ids)) !r;Resp.Int (Int64.of_int (before-List.length !r)))
  | "XINFO"::_, _ -> Resp.Array (Some [])
  | "XGROUP"::_, _ -> Resp.Simple "OK"
  | "XPENDING"::_, _ -> Resp.Array (Some [Resp.Int 0L;Resp.Bulk None;Resp.Bulk None;Resp.Array (Some [])])
