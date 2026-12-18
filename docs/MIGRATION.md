@@ -1323,9 +1323,9 @@ HAVING 仍只收单列/聚合形），JOIN ON 表达式、
 INSERT VALUES 表达式、ORDER BY 单独整数序数
 均报错 1。? 参数按书写序跨 SELECT 项、WHERE
 （含子查询）、ORDER BY、LIMIT/OFFSET 绑定，未
-绑定为 NULL 同既有。函数调用（聚合五形除外）、
-CASE、CAST、字符串拼接 ||、.5/5./指数/十六进
-制/blob literal 均界外报错 1。路径面：exec/
+绑定为 NULL 同既有。CASE、CAST、字符串拼接
+||、.5/5./指数/十六进制/blob literal 均界外
+报错 1（标量函数调用见单元 76）。路径面：exec/
 query_json/prepare+bind+step_json/sqlite3_prepare
 +step 同既有口径，坏形/未知列/歧义报错 1 且 out
 槽清零，prepare 只校验引用不求值。real 绝对值
@@ -1334,6 +1334,70 @@ query_json/prepare+bind+step_json/sqlite3_prepare
 表达式节点池于 scratch+1700000（512 节点
 stride 128），
 既有布局不动，
+sqlite 标量函数最小形（单元 76，interp 与 ASM
+同语义，丑小鸭自定方向）：abs/coalesce/length/
+typeof/upper/lower/round 七函数为表达式节点
+（函数名大小写不敏感、名与 '(' 间可空白；
+abs/length/typeof/upper/lower 恰 1 参、round
+1–2 参、coalesce 2–8 参，参数为表达式、逗号
+分隔；节点计数为函数节点 1 加参数子树，仍受
+每表达式 32 节点、嵌套深度 16（函数嵌套计
+一层）、每语句节点池 512 约束）。组合面同
+单元 75：SELECT 项（无别名列名为原文子串）、
+WHERE 比较两侧（含子查询内层）、ORDER BY 键、
+DISTINCT、JOIN 项/WHERE（限定与歧义口径同
+单元 68）、UNION 两分支、INSERT..SELECT 项
+（列不带限定）、UPDATE SET 值（按更新前行
+求值）；? 按书写序绑定、未绑定为 NULL。
+聚合名 count/sum/min/max/avg 在表达式位置
+报错 1（min/max 多参标量形亦然，SQLite 合法，
+明记偏离），标量函数在聚合位置（聚合参数、
+HAVING、与聚合/GROUP BY 混用）报错 1；未知
+函数、参数个数错、限定函数名 t.abs(...)、
+IS/BETWEEN/IN/LIKE/GLOB 左侧函数形、JOIN ON、
+INSERT VALUES 内函数形均报错 1 且 out 槽
+清零、不造行。prepare 只校验形与引用，step
+执行同既有。NULL/NaN 为 nullish：abs/length/
+upper/lower/round 遇 nullish 出 NULL，typeof
+出 'null'，coalesce 自左向右求值、首个非
+nullish 原样返回（类型保留、短路，其后参数
+不求值，但 ? 绑定序仍按书写序）、全 nullish
+出 NULL。abs：整数保整数，int64 min 转 real
+9223372036854775808.0（SQLite 报 integer
+overflow，明记偏离，同单元 75 一元负溢出
+口径）；real 取绝对值（-0.0 保号、Inf 出
+Inf）；text/blob 按数值前缀转换后出 real
+（如 abs('-3')=3.0、abs('x')=0.0）。length：
+text 数 Unicode 字符（非 UTF-8 续字节的字节
+数，无效序列同 SQLite 计数口径）、blob 数
+字节、数值数其 text 转换长度（length(123)=3、
+length(1.0)=3、length(-123)=4）。typeof 出
+'integer'/'real'/'text'/'blob'/'null' 五类名。
+upper/lower 只折 ASCII 字母（同 SQLite 无
+ICU 口径，é 等非 ASCII 不变），text/blob 字节
+其余不变、结果恒 text（typeof(upper(blob))
+='text'），数值先 text 转换再折。数值 text
+转换：整数十进制，real 为 15 位有效数字
+渲染（Inf/-Inf 拼 'Inf'/'-Inf'、零为 '0.0'、
+绝对值在 [1e-4,1e15) 外用指数形 e±NN，如
+upper(0.00001)='1.0E-05'；双侧同 IEEE 缩放
+算法逐字节一致，末位数字可与 SQLite 正确
+舍入渲染差一位，明记偏离）。round 恒出
+real：精度缺省 0，精度值按数值转换截断为
+32 位整数（同 SQLite sqlite3_value_int，如
+round(2.567,2147483648)=3.0）再钳 0..30
+（负精度为 0，同 SQLite，如 round(123.456,
+-1)=123.0）；值按数值转换（text/blob 前缀、
+round('x')=0.0），任一参 nullish 出 NULL；
+半值远离零，二进制缩放 floor(|x|*10^n+0.5)
+/10^n 并以 Dekker 双积误差项判定半值界
+（10^n 为正确舍入表值，如 round(2.675,2)
+=2.67、round(0.125,2)=0.13），|x|*10^n
+不小于 2^52 或 x 为 Inf 时原样返回，末位
+ulp 仍可与 SQLite 更宽缩放差，明记偏离。
+ASM 函数节点 kind 4（arg roots[8] 于节点
++16、nargs 于 +80、函数 id 于 +8），既有
+布局不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

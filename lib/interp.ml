@@ -803,8 +803,48 @@ type my_result = {
    overflow (+ - *, unary -) yields real.  Aggregate/
    GROUP BY/HAVING with expression items, JOIN ON,
    INSERT VALUES and ORDER BY ordinal expressions
-   are SQLITE_ERROR, as are function calls, CASE,
-   CAST and ||.  No persistence in this slice. *)
+   are SQLITE_ERROR, as are CASE, CAST and ||.
+   Unit 76 adds scalar functions as expression nodes:
+   abs/coalesce/length/typeof/upper/lower/round
+   (case-insensitive; abs/length/typeof/upper/lower
+   take 1 argument, round 1-2, coalesce 2-8; a
+   function node plus its argument subtrees count
+   toward the 32-node expression bound, function
+   nesting toward depth 16).  Unknown functions and
+   wrong argument counts are SQLITE_ERROR, as are
+   the aggregate names count/sum/min/max/avg in
+   expression position and scalar functions in
+   aggregate position (HAVING, aggregate arguments).
+   NULL/NaN is nullish throughout: abs/length/typeof/
+   upper/lower/round of nullish is NULL (typeof
+   gives 'null'), coalesce returns its first
+   non-nullish argument (evaluated left to right,
+   short-circuiting) or NULL.  abs keeps integers
+   integral (abs of int64 min yields real, where
+   SQLite errors: documented deviation, as unary
+   minus overflow), reals real, and text/blob take
+   numeric-prefix conversion to a real result.
+   length counts Unicode characters in text (bytes
+   that are not UTF-8 continuation bytes), bytes in
+   a blob, and the text-conversion length of a
+   number.  typeof names the five classes.  upper/
+   lower fold ASCII only (as SQLite without ICU),
+   text/blob bytes otherwise unchanged, numbers via
+   text conversion, result always text.  Number to
+   text conversion is decimal for integers and a
+   15-significant-digit rendering for reals (Inf/
+   -Inf spelled so; the last digit may differ from
+   SQLite's correctly rounded rendering).  round
+   always yields real: the precision truncates to
+   a 32-bit integer and clamps to 0..30 (negative
+   precision is 0, as SQLite), the value scales by
+   10^n, rounds half away from zero in binary
+   (floor(|x|*10^n+0.5)/10^n with a Dekker
+   two-product error term for the half-way case;
+   |x|*10^n >= 2^52 and Inf pass through
+   unchanged), so last-ulp results may still
+   differ from SQLite's wider scaling.
+   No persistence in this slice. *)
 type sqlite_cell =
   | Sq_null
   | Sq_int of int64
@@ -858,13 +898,16 @@ type sqlite_colref = string option * string
 
 (* Arithmetic expression (unit 75): column, literal,
    ? parameter, unary minus (unary plus is identity at
-   parse), binary + - * / %. *)
+   parse), binary + - * / %.  Unit 76: scalar function
+   call, id 0 abs, 1 coalesce, 2 length, 3 typeof,
+   4 upper, 5 lower, 6 round, with 1-8 arguments. *)
 type sqlite_expr =
   | Sq_expr_lit of sqlite_cell
   | Sq_expr_param of int
   | Sq_expr_col of sqlite_colref
   | Sq_expr_neg of sqlite_expr
   | Sq_expr_bin of char * sqlite_expr * sqlite_expr
+  | Sq_expr_func of int * sqlite_expr list
 
 type sqlite_cond =
   | Sq_cond_expr of sqlite_expr * sqlite_op * sqlite_expr
@@ -1007,6 +1050,8 @@ let rec sq_expr_cols = function
   | Sq_expr_col r -> [ r ]
   | Sq_expr_neg e -> sq_expr_cols e
   | Sq_expr_bin (_, a, b) -> sq_expr_cols a @ sq_expr_cols b
+  | Sq_expr_func (_, args) ->
+      List.concat_map sq_expr_cols args
 
 let sq_cond_cols = function
   | Sq_cond_expr (a, _, b) -> sq_expr_cols a @ sq_expr_cols b
@@ -1242,15 +1287,53 @@ let sq_parse (sql : string) : sqlite_parsed =
       end else if uw = "FALSE" then begin
         expr_node (); Sq_expr_lit (Sq_int 0L)
       end else begin
-        let ref_ =
-          if accept_char '.' then (Some w, name ())
-          else (None, w)
-        in
-        (* function call: outside the slice *)
         skip ();
-        if !pos < n && sql.[!pos] = '(' then err ();
-        expr_node ();
-        Sq_expr_col ref_
+        if !pos < n && sql.[!pos] = '(' then begin
+          (* unit 76 scalar function call; an unknown
+             name (the aggregate names included) is an
+             error in expression position *)
+          let fid =
+            match uw with
+            | "ABS" -> 0
+            | "COALESCE" -> 1
+            | "LENGTH" -> 2
+            | "TYPEOF" -> 3
+            | "UPPER" -> 4
+            | "LOWER" -> 5
+            | "ROUND" -> 6
+            | _ -> err ()
+          in
+          incr pos;
+          let args =
+            if accept_char ')' then []
+            else begin
+              let rec go acc =
+                if List.length acc >= 8 then err ();
+                let a = expr_add (depth + 1) in
+                let acc = a :: acc in
+                if accept_char ',' then go acc
+                else begin expect_char ')'; List.rev acc end
+              in
+              go []
+            end
+          in
+          (match fid, List.length args with
+           | (0 | 2 | 3 | 4 | 5), 1 -> ()
+           | 6, (1 | 2) -> ()
+           | 1, k when k >= 2 -> ()
+           | _ -> err ());
+          expr_node ();
+          Sq_expr_func (fid, args)
+        end else begin
+          let ref_ =
+            if accept_char '.' then (Some w, name ())
+            else (None, w)
+          in
+          skip ();
+          if !pos < n && sql.[!pos] = '(' then err ();
+          expr_node ();
+          Sq_expr_col ref_
+        end
       end
     end else err ()
   in
@@ -2276,6 +2359,78 @@ let sq_arith op a b =
              Sq_real 0.0
            else Sq_real (Int64.to_float (Int64.rem xi yi)))
 
+(* Unit 76 scalar functions.  Number-to-text conversion
+   for length/upper/lower: integers decimal, reals a
+   15-significant-digit rendering computed by the same
+   IEEE scaling steps in ASM (.Lsq_real_text), so both
+   sides agree byte for byte; the last digit may
+   differ from SQLite's correctly rounded rendering.
+   Inf/-Inf spell "Inf"/"-Inf", zero (either sign)
+   "0.0", exponent form outside [1e-4, 1e15) with a
+   signed at-least-two-digit exponent, as SQLite. *)
+let sq_real_text f =
+  if f = infinity then "Inf"
+  else if f = neg_infinity then "-Inf"
+  else if f = 0.0 then "0.0"
+  else begin
+    let sign = if f < 0.0 then "-" else "" in
+    let a = ref (abs_float f) in
+    let e = ref 0 in
+    while !a >= 1e16 do a := !a /. 1e16; e := !e + 16 done;
+    if !a >= 1e8 then begin a := !a /. 1e8; e := !e + 8 end;
+    if !a >= 1e4 then begin a := !a /. 1e4; e := !e + 4 end;
+    if !a >= 100.0 then begin a := !a /. 100.0; e := !e + 2 end;
+    if !a >= 10.0 then begin a := !a /. 10.0; e := !e + 1 end;
+    while !a < 1e-15 do a := !a *. 1e16; e := !e - 16 done;
+    if !a < 1e-7 then begin a := !a *. 1e8; e := !e - 8 end;
+    if !a < 1e-3 then begin a := !a *. 1e4; e := !e - 4 end;
+    if !a < 0.1 then begin a := !a *. 100.0; e := !e - 2 end;
+    if !a < 1.0 then begin a := !a *. 10.0; e := !e - 1 end;
+    let m = Float.floor (!a *. 1e14 +. 0.5) in
+    let (m, e) =
+      if m >= 1e15 then (m /. 10.0, !e + 1) else (m, !e)
+    in
+    let raw = Int64.to_string (Int64.of_float m) in
+    let digits =
+      String.make (15 - String.length raw) '0' ^ raw
+    in
+    let rec trim k =
+      if k > 1 && digits.[k - 1] = '0' then trim (k - 1) else k
+    in
+    let k = trim 15 in
+    let d = String.sub digits 0 k in
+    if e < -4 || e >= 15 then
+      Printf.sprintf "%s%c.%se%s%02d" sign d.[0]
+        (if k > 1 then String.sub d 1 (k - 1) else "0")
+        (if e >= 0 then "+" else "-") (abs e)
+    else if e >= 0 then begin
+      let intpart =
+        if k > e + 1 then String.sub d 0 (e + 1)
+        else d ^ String.make (e + 1 - k) '0'
+      in
+      let frac =
+        if k > e + 1 then String.sub d (e + 1) (k - e - 1)
+        else "0"
+      in
+      sign ^ intpart ^ "." ^ frac
+    end else
+      sign ^ "0." ^ String.make (-e - 1) '0' ^ d
+  end
+
+let sq_cell_text = function
+  | Sq_int i -> Int64.to_string i
+  | Sq_real f -> sq_real_text f
+  | Sq_text s | Sq_blob s -> s
+  | Sq_null -> ""
+
+(* 10^n for n in 0..30, correctly rounded (the ASM
+   table carries the same bit patterns) *)
+let sq_pow10 =
+  [| 1e0; 1e1; 1e2; 1e3; 1e4; 1e5; 1e6; 1e7; 1e8; 1e9;
+     1e10; 1e11; 1e12; 1e13; 1e14; 1e15; 1e16; 1e17;
+     1e18; 1e19; 1e20; 1e21; 1e22; 1e23; 1e24; 1e25;
+     1e26; 1e27; 1e28; 1e29; 1e30 |]
+
 let rec sq_expr_eval binds cell_of = function
   | Sq_expr_lit c -> c
   | Sq_expr_param i ->
@@ -2293,6 +2448,137 @@ let rec sq_expr_eval binds cell_of = function
   | Sq_expr_bin (op, a, b) ->
       sq_arith op (sq_expr_eval binds cell_of a)
         (sq_expr_eval binds cell_of b)
+  | Sq_expr_func (fid, args) ->
+      sq_func_eval fid args binds cell_of
+
+and sq_func_eval fid args binds cell_of =
+  let eval e = sq_expr_eval binds cell_of e in
+  match fid, args with
+  | 1, _ ->
+      (* coalesce: first non-nullish, short-circuit *)
+      let rec go = function
+        | [] -> Sq_null
+        | e :: rest ->
+            let c = eval e in
+            if sq_cell_is_null c then go rest else c
+      in
+      go args
+  | 0, [ e ] ->
+      (match eval e with
+       | Sq_null -> Sq_null
+       | Sq_real x when x <> x -> Sq_null
+       | Sq_int x ->
+           if x = Int64.min_int then
+             Sq_real 9223372036854775808.0
+           else Sq_int (if x < 0L then Int64.neg x else x)
+       | Sq_real x -> Sq_real (if x < 0.0 then -. x else x)
+       | (Sq_text _ | Sq_blob _) as c ->
+           (match sq_cell_numeric c with
+            | Sq_num_null -> Sq_null
+            | Sq_num_int x ->
+                let f = Int64.to_float x in
+                Sq_real (if f < 0.0 then -. f else f)
+            | Sq_num_real x ->
+                Sq_real (if x < 0.0 then -. x else x)))
+  | 2, [ e ] ->
+      (match eval e with
+       | Sq_null -> Sq_null
+       | Sq_real x when x <> x -> Sq_null
+       | Sq_text s ->
+           (* Unicode characters: bytes that are not
+              UTF-8 continuation bytes *)
+           let cnt = ref 0 in
+           String.iter
+             (fun ch ->
+                if Char.code ch land 0xC0 <> 0x80 then
+                  incr cnt)
+             s;
+           Sq_int (Int64.of_int !cnt)
+       | Sq_blob s -> Sq_int (Int64.of_int (String.length s))
+       | (Sq_int _ | Sq_real _) as c ->
+           Sq_int (Int64.of_int (String.length (sq_cell_text c))))
+  | 3, [ e ] ->
+      Sq_text
+        (match eval e with
+         | Sq_null -> "null"
+         | Sq_real x when x <> x -> "null"
+         | Sq_int _ -> "integer"
+         | Sq_real _ -> "real"
+         | Sq_text _ -> "text"
+         | Sq_blob _ -> "blob")
+  | (4 | 5), [ e ] ->
+      (match eval e with
+       | Sq_null -> Sq_null
+       | Sq_real x when x <> x -> Sq_null
+       | c ->
+           let s = sq_cell_text c in
+           Sq_text
+             (String.map
+                (fun ch ->
+                   if fid = 4 then
+                     if ch >= 'a' && ch <= 'z' then
+                       Char.chr (Char.code ch - 32)
+                     else ch
+                   else if ch >= 'A' && ch <= 'Z' then
+                     Char.chr (Char.code ch + 32)
+                   else ch)
+                s))
+  | 6, e :: rest ->
+      let c = eval e in
+      let nc =
+        match rest with [] -> Sq_int 0L | [ e2 ] -> eval e2
+        | _ -> Sq_null
+      in
+      if sq_cell_is_null c || sq_cell_is_null nc then Sq_null
+      else begin
+        let x = sq_num_float (sq_cell_numeric c) in
+        let n64 =
+          match sq_cell_numeric nc with
+          | Sq_num_null -> 0L
+          | Sq_num_int i -> i
+          | Sq_num_real r ->
+              if r >= 9223372036854775808.0 then Int64.max_int
+              else if r <= -9223372036854775808.0 then
+                Int64.min_int
+              else Int64.of_float r
+        in
+        (* precision truncates to 32 bits, as SQLite's
+           sqlite3_value_int, then clamps to 0..30 *)
+        let n32 = Int32.to_int (Int64.to_int32 n64) in
+        let n = if n32 < 0 then 0 else if n32 > 30 then 30
+                else n32 in
+        if x = infinity || x = neg_infinity then Sq_real x
+        else begin
+          let p = sq_pow10.(n) in
+          let ax = abs_float x in
+          let y = ax *. p in
+          if y >= 4503599627370496.0 then Sq_real x
+          else begin
+            (* Dekker two-product error term, so the
+               half-way decision uses the exact scaled
+               value (round(2.675,2) = 2.67 as SQLite,
+               whose scaling is wider than double) *)
+            let split = 134217729.0 in
+            let cx = split *. ax in
+            let x_hi = cx -. (cx -. ax) in
+            let x_lo = ax -. x_hi in
+            let cp = split *. p in
+            let p_hi = cp -. (cp -. p) in
+            let p_lo = p -. p_hi in
+            let err =
+              ((x_hi *. p_hi -. y) +. x_hi *. p_lo
+               +. x_lo *. p_hi) +. x_lo *. p_lo
+            in
+            let s = y +. 0.5 in
+            let f = Float.floor s in
+            let f = if s = f && err < 0.0 then f -. 1.0
+                    else f in
+            let y = f /. p in
+            Sq_real (if x < 0.0 then -. y else y)
+          end
+        end
+      end
+  | _ -> Sq_null
 
 let rec sq_where_matches db cell_of binds (conds, conns, paren) =
   let one = function
