@@ -791,6 +791,21 @@
      synthetic raw fd with other fds at -5, one record
      per read, without python3/libssl creation and
      accept reporting -5),
+     the QUIC/HTTP3 probe surface ([sa_std_quic_*] 17
+     names, [sa_std_http3_*] 11 names; no protocol
+     stack linked, matching sci without
+     ngtcp2/nghttp3): supported stores 0, constructors
+     zero the out slot and report -1, null out -22,
+     destroy/close of 0 succeed and of nonzero -22,
+     server_listen endpoint/port validation -22 before
+     -1, conn_poll/session_bind 0 at -22 and nonzero
+     at -1, stream_open/submit out slots stored -1,
+     stream_read zeroing out_read/out_fin with -11 for
+     a nonzero quic conn, server_poll/handshake/
+     request_field/submit_response -22 with out slots
+     untouched, capabilities/constants json probe
+     buffers from the shared 1000000 counter in the
+     quic family, none touching [sa_std_last_error]),
      the http client/request construction core
      ([sa_http_client_new]/[sa_http_client_new_with_profile]/
      [sa_http_client_new_with_proxy]/
@@ -17812,6 +17827,125 @@ function __dtls_buffer_free(h) {
   __dtls_probe.delete(h);
   return 0;
 }
+/* QUIC/HTTP3 probe surface (sa_std_quic_* 17 names,
+   sa_std_http3_* 11 names), mirroring the interpreter:
+   no protocol stack is linked, matching sci without
+   ngtcp2/nghttp3, so supported stores 0, constructors
+   (endpoint_create, client_connect, session_create)
+   zero the out slot and report -1 (UNSUPPORTED), a
+   null out slot reports -22, destroy/close of handle
+   0 succeed and of any nonzero handle report -22 (no
+   valid handle can ever be created), server_listen
+   validates endpoint/port (-22) before -1, conn_poll
+   and session_bind split 0 (-22) from nonzero (-1),
+   stream_open/submit_request/server_next_request
+   store -1 in the out slot, stream_read zeroes
+   out_read and out_fin (when non-null) and reports
+   -11 for a nonzero quic conn, -22 otherwise,
+   server_accept/stream_write/response_status zero
+   their out slot and report -22, server_poll/
+   conn_handshake_completed/request_field/
+   submit_response report -22 without touching any
+   out slot.  capabilities_json/constants_json and
+   http3 constants_json hand out probe buffers from
+   the shared 1000000 counter in the "quic" family
+   (buffer_data/len/free family-scoped, free of 0
+   succeeding, unknown -22); none of the surface
+   touches sa_std_last_error. */
+const __quic_probe = new Map();
+function __quic_supported(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u32", 0);
+  return 0;
+}
+function __quic_create(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  return -1;
+}
+function __quic_destroy(h) {
+  return Math.trunc(h) === 0 ? 0 : -22;
+}
+function __quic_server_accept(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  return -22;
+}
+function __quic_server_listen(ep, port) {
+  ep = Math.trunc(ep);
+  port = Math.trunc(port);
+  if (ep === 0 || port === 0 || port < 0 || port > 65535)
+    return -22;
+  return -1;
+}
+function __quic_conn_poll(conn) {
+  return Math.trunc(conn) === 0 ? -22 : -1;
+}
+function __quic_stream_open(conn, out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "i64", -1);
+  return Math.trunc(conn) === 0 ? -22 : -1;
+}
+function __quic_stream_write(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  return -22;
+}
+function __quic_stream_read(conn, outRead, outFin, isQuic) {
+  outRead = Math.trunc(outRead);
+  if (outRead === 0) return -22;
+  __store(outRead, "u64", 0);
+  outFin = Math.trunc(outFin);
+  if (outFin !== 0) __store(outFin, "u32", 0);
+  if (Math.trunc(conn) === 0) return -22;
+  return isQuic ? -11 : -22;
+}
+function __http3_session_bind(sess, conn) {
+  if (Math.trunc(sess) === 0 || Math.trunc(conn) === 0)
+    return -22;
+  return -1;
+}
+function __http3_submit(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "i64", -1);
+  return -22;
+}
+function __http3_response_status(out) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u32", 0);
+  return -22;
+}
+function __quic_json(out, text) {
+  out = Math.trunc(out);
+  if (out === 0) return -22;
+  __store(out, "u64", 0);
+  const h = __fs_next++;
+  __quic_probe.set(h, __encoder.encode(text));
+  __store(out, "u64", h);
+  return 0;
+}
+function __quic_buffer_data(h) {
+  const bytes = __quic_probe.get(Math.trunc(h));
+  return bytes === undefined ? 0 : __intern(bytes);
+}
+function __quic_buffer_len(h) {
+  const bytes = __quic_probe.get(Math.trunc(h));
+  return bytes === undefined ? 0 : bytes.length;
+}
+function __quic_buffer_free(h) {
+  h = Math.trunc(h);
+  if (h === 0) return 0;
+  if (!__quic_probe.has(h)) return -22;
+  __quic_probe.delete(h);
+  return 0;
+}
 /* Net tcp step3: the rest of sa_std_net_tcp_* (connect
    timeout forms, peek, vectored read/write, send_file,
    try_clone, from_raw_fd, set_nonblocking and every
@@ -24215,6 +24349,78 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__dtls_buffer_len(%s)" (arg 0))
        | "sa_std_dtls_buffer_free" ->
            assign (Printf.sprintf "__dtls_buffer_free(%s)" (arg 0))
+       | "sa_std_quic_supported" | "sa_std_http3_supported" ->
+           assign (Printf.sprintf "__quic_supported(%s)" (arg 0))
+       | "sa_std_quic_endpoint_create"
+       | "sa_std_http3_session_create" ->
+           assign (Printf.sprintf "__quic_create(%s)" (arg 0))
+       | "sa_std_quic_client_connect" ->
+           assign (Printf.sprintf "__quic_create(%s)" (arg 10))
+       | "sa_std_quic_endpoint_destroy" | "sa_std_quic_conn_close"
+       | "sa_std_http3_session_destroy" ->
+           assign (Printf.sprintf "__quic_destroy(%s)" (arg 0))
+       | "sa_std_quic_server_accept" ->
+           assign (Printf.sprintf "__quic_server_accept(%s)" (arg 1))
+       | "sa_std_quic_server_listen" ->
+           assign
+             (Printf.sprintf "__quic_server_listen(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_quic_server_poll"
+       | "sa_std_quic_conn_handshake_completed"
+       | "sa_std_http3_request_field"
+       | "sa_std_http3_submit_response" ->
+           assign "-22"
+       | "sa_std_quic_conn_poll" ->
+           assign (Printf.sprintf "__quic_conn_poll(%s)" (arg 0))
+       | "sa_std_quic_stream_open" ->
+           assign
+             (Printf.sprintf "__quic_stream_open(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_quic_stream_write" ->
+           assign (Printf.sprintf "__quic_stream_write(%s)" (arg 5))
+       | "sa_std_quic_stream_read" ->
+           assign
+             (Printf.sprintf "__quic_stream_read(%s, %s, %s, true)"
+                (arg 0) (arg 4) (arg 5))
+       | "sa_std_http3_stream_read" ->
+           assign
+             (Printf.sprintf "__quic_stream_read(%s, %s, %s, false)"
+                (arg 0) (arg 4) (arg 5))
+       | "sa_std_http3_session_bind" ->
+           assign
+             (Printf.sprintf "__http3_session_bind(%s, %s)"
+                (arg 0) (arg 1))
+       | "sa_std_http3_submit_request" ->
+           assign (Printf.sprintf "__http3_submit(%s)" (arg 9))
+       | "sa_std_http3_server_next_request" ->
+           assign (Printf.sprintf "__http3_submit(%s)" (arg 1))
+       | "sa_std_http3_response_status" ->
+           assign
+             (Printf.sprintf "__http3_response_status(%s)" (arg 2))
+       | "sa_std_quic_capabilities_json" ->
+           assign
+             (Printf.sprintf
+                "__quic_json(%s, %s)" (arg 0)
+                (js_string
+                   "{\"module\":\"quic\",\"supported\":false,\"ngtcp2\":false,\"nghttp3\":false,\"gnutls\":true,\"openssl\":false,\"alpn\":[\"h3\"],\"protocolMachine\":false,\"reason\":\"libngtcp2, libngtcp2_crypto_gnutls, libgnutls and libnghttp3 are required for QUIC sessions\"}"))
+       | "sa_std_quic_constants_json" ->
+           assign
+             (Printf.sprintf
+                "__quic_json(%s, %s)" (arg 0)
+                (js_string
+                   "{\"cc\":{\"RENO\":\"reno\",\"CUBIC\":\"cubic\",\"BBR\":\"bbr\"},\"DEFAULT_CIPHERS\":\"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256\",\"DEFAULT_GROUPS\":\"X25519:P-256:P-384:P-521\",\"ALPN_H3\":\"h3\",\"STREAM_DIRECTION_BIDIRECTIONAL\":0,\"STREAM_DIRECTION_UNIDIRECTIONAL\":1}"))
+       | "sa_std_http3_constants_json" ->
+           assign
+             (Printf.sprintf
+                "__quic_json(%s, %s)" (arg 0)
+                (js_string
+                   "{\"ALPN_H3\":\"h3\",\"RFC_HTTP3\":9114,\"RFC_QPACK\":9204,\"RFC_HTTP_DATAGRAM\":9297,\"RFC_WEBSOCKETS_OVER_HTTP3\":9220}"))
+       | "sa_std_quic_buffer_data" ->
+           assign (Printf.sprintf "__quic_buffer_data(%s)" (arg 0))
+       | "sa_std_quic_buffer_len" ->
+           assign (Printf.sprintf "__quic_buffer_len(%s)" (arg 0))
+       | "sa_std_quic_buffer_free" ->
+           assign (Printf.sprintf "__quic_buffer_free(%s)" (arg 0))
        | "sa_std_net_tcp_listen" ->
            assign
              (Printf.sprintf "__net_tcp_open(%s, %s, %s, %s, %s, true)"

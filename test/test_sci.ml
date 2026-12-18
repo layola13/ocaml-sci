@@ -21091,6 +21091,710 @@ L_BAD:
     return 1
 |}
 
+let quic1_src = {|@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@const HOST = utf8:"127.0.0.1"
+@const CERT = utf8:"cert.pem"
+@const CAP = utf8:"{\"module\":\"quic\",\"supported\":false,\"ngtcp2\":false,\"nghttp3\":false,\"gnutls\":true,\"openssl\":false,\"alpn\":[\"h3\"],\"protocolMachine\":false,\"reason\":\"libngtcp2, libngtcp2_crypto_gnutls, libgnutls and libnghttp3 are required for QUIC sessions\"}"
+@const CONST = utf8:"{\"cc\":{\"RENO\":\"reno\",\"CUBIC\":\"cubic\",\"BBR\":\"bbr\"},\"DEFAULT_CIPHERS\":\"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256\",\"DEFAULT_GROUPS\":\"X25519:P-256:P-384:P-521\",\"ALPN_H3\":\"h3\",\"STREAM_DIRECTION_BIDIRECTIONAL\":0,\"STREAM_DIRECTION_UNIDIRECTIONAL\":1}"
+@const H3CONST = utf8:"{\"ALPN_H3\":\"h3\",\"RFC_HTTP3\":9114,\"RFC_QPACK\":9204,\"RFC_HTTP_DATAGRAM\":9297,\"RFC_WEBSOCKETS_OVER_HTTP3\":9220}"
+@extern sa_std_quic_supported(&out: ptr) -> i32
+@extern sa_std_http3_supported(&out: ptr) -> i32
+@extern sa_std_quic_capabilities_json(&out: ptr) -> i32
+@extern sa_std_quic_constants_json(&out: ptr) -> i32
+@extern sa_std_http3_constants_json(&out: ptr) -> i32
+@extern sa_std_quic_buffer_data(h: u64) -> ptr
+@extern sa_std_quic_buffer_len(h: u64) -> u64
+@extern sa_std_quic_buffer_free(h: u64) -> i32
+@extern sa_std_dtls_buffer_len(h: u64) -> u64
+@extern sa_std_dtls_buffer_free(h: u64) -> i32
+@extern sa_std_quic_endpoint_create(&out_handle: ptr) -> i32
+@extern sa_std_quic_endpoint_destroy(endpoint: u64) -> i32
+@extern sa_std_quic_client_connect(endpoint: u64, &host: ptr, host_len: u64, port: u32, &server_name: ptr, server_name_len: u64, &ca_file: ptr, ca_file_len: u64, &alpn: ptr, alpn_len: u64, &out_conn: ptr) -> i32
+@extern sa_std_quic_server_listen(endpoint: u64, port: u32, &cert_file: ptr, cert_file_len: u64, &key_file: ptr, key_file_len: u64) -> i32
+@extern sa_std_quic_server_poll(endpoint: u64, timeout_ms: u32) -> i32
+@extern sa_std_quic_server_accept(endpoint: u64, &out_conn: ptr) -> i32
+@extern sa_std_quic_conn_poll(conn: u64, timeout_ms: u32) -> i32
+@extern sa_std_quic_conn_handshake_completed(conn: u64, &out_done: ptr) -> i32
+@extern sa_std_quic_conn_close(conn: u64) -> i32
+@extern sa_std_quic_stream_open(conn: u64, &out_stream_id: ptr) -> i32
+@extern sa_std_quic_stream_write(conn: u64, stream_id: i64, &data: ptr, data_len: u64, fin: u32, &out_written: ptr) -> i32
+@extern sa_std_quic_stream_read(conn: u64, stream_id: i64, &out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32
+@extern sa_std_http3_session_create(&out_handle: ptr) -> i32
+@extern sa_std_http3_session_bind(session: u64, quic_conn: u64) -> i32
+@extern sa_std_http3_session_destroy(session: u64) -> i32
+@extern sa_std_http3_submit_request(session: u64, &method: ptr, method_len: u64, &authority: ptr, authority_len: u64, &path: ptr, path_len: u64, &body: ptr, body_len: u64, &out_stream_id: ptr) -> i32
+@extern sa_std_http3_server_next_request(session: u64, &out_stream_id: ptr) -> i32
+@extern sa_std_http3_request_field(session: u64, stream_id: i64, &name: ptr, name_len: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32
+@extern sa_std_http3_submit_response(session: u64, stream_id: i64, status: u32, &body: ptr, body_len: u64) -> i32
+@extern sa_std_http3_response_status(session: u64, stream_id: i64, &out_status: ptr) -> i32
+@extern sa_std_http3_stream_read(session: u64, stream_id: i64, &out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32
+@extern sa_std_last_error() -> i32
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 64
+    np = 0 as ptr
+    neg = sub 0, 1
+    le0 = call @sa_std_last_error()
+    v1 = call @sa_std_quic_supported(&np)
+    c1 = call @chk(v1, -22)
+    cnt = add cnt, c1
+    !c1
+    !v1
+    store slot+0, 77 as i64
+    v2 = call @sa_std_quic_supported(&slot)
+    c2 = call @chk(v2, 0)
+    cnt = add cnt, c2
+    !c2
+    !v2
+    v3 = load slot+0 as u32
+    c3 = call @chk(v3, 0)
+    cnt = add cnt, c3
+    !c3
+    !v3
+    v4 = call @sa_std_http3_supported(&np)
+    c4 = call @chk(v4, -22)
+    cnt = add cnt, c4
+    !c4
+    !v4
+    store slot+0, 77 as i64
+    v5 = call @sa_std_http3_supported(&slot)
+    c5 = call @chk(v5, 0)
+    cnt = add cnt, c5
+    !c5
+    !v5
+    v6 = load slot+0 as u32
+    c6 = call @chk(v6, 0)
+    cnt = add cnt, c6
+    !c6
+    !v6
+    v7 = call @sa_std_quic_capabilities_json(&np)
+    c7 = call @chk(v7, -22)
+    cnt = add cnt, c7
+    !c7
+    !v7
+    store slot+0, 77 as i64
+    v8 = call @sa_std_quic_capabilities_json(&slot)
+    c8 = call @chk(v8, 0)
+    cnt = add cnt, c8
+    !c8
+    !v8
+    bh = load slot+0 as i64
+    c9 = call @chk(bh, 1000000)
+    cnt = add cnt, c9
+    !c9
+    v10 = call @sa_std_quic_buffer_len(bh)
+    c10 = call @chk(v10, 237)
+    cnt = add cnt, c10
+    !c10
+    !v10
+    bp = call @sa_std_quic_buffer_data(bh)
+    v11 = call @memcmp(&bp, &CAP, 237)
+    c11 = call @chk(v11, 0)
+    cnt = add cnt, c11
+    !c11
+    !v11
+    !bp
+    v12 = call @sa_std_dtls_buffer_len(bh)
+    c12 = call @chk(v12, 0)
+    cnt = add cnt, c12
+    !c12
+    !v12
+    v13 = call @sa_std_dtls_buffer_free(bh)
+    c13 = call @chk(v13, -22)
+    cnt = add cnt, c13
+    !c13
+    !v13
+    v14 = call @sa_std_quic_buffer_len(424242)
+    c14 = call @chk(v14, 0)
+    cnt = add cnt, c14
+    !c14
+    !v14
+    v15 = call @sa_std_quic_buffer_data(424242)
+    c15 = call @chk(v15, 0)
+    cnt = add cnt, c15
+    !c15
+    !v15
+    v16 = call @sa_std_quic_buffer_free(424242)
+    c16 = call @chk(v16, -22)
+    cnt = add cnt, c16
+    !c16
+    !v16
+    v17 = call @sa_std_quic_buffer_free(0)
+    c17 = call @chk(v17, 0)
+    cnt = add cnt, c17
+    !c17
+    !v17
+    v18 = call @sa_std_quic_buffer_len(neg)
+    c18 = call @chk(v18, 0)
+    cnt = add cnt, c18
+    !c18
+    !v18
+    v19 = call @sa_std_quic_buffer_free(neg)
+    c19 = call @chk(v19, -22)
+    cnt = add cnt, c19
+    !c19
+    !v19
+    v20 = call @sa_std_quic_buffer_free(bh)
+    c20 = call @chk(v20, 0)
+    cnt = add cnt, c20
+    !c20
+    !v20
+    v21 = call @sa_std_quic_buffer_free(bh)
+    c21 = call @chk(v21, -22)
+    cnt = add cnt, c21
+    !c21
+    !v21
+    v22 = call @sa_std_quic_buffer_len(bh)
+    c22 = call @chk(v22, 0)
+    cnt = add cnt, c22
+    !c22
+    !v22
+    v23 = call @sa_std_quic_buffer_data(bh)
+    c23 = call @chk(v23, 0)
+    cnt = add cnt, c23
+    !c23
+    !v23
+    !bh
+    v24 = call @sa_std_quic_constants_json(&np)
+    c24 = call @chk(v24, -22)
+    cnt = add cnt, c24
+    !c24
+    !v24
+    store slot+0, 77 as i64
+    v25 = call @sa_std_quic_constants_json(&slot)
+    c25 = call @chk(v25, 0)
+    cnt = add cnt, c25
+    !c25
+    !v25
+    bh2 = load slot+0 as i64
+    c26 = call @chk(bh2, 1000001)
+    cnt = add cnt, c26
+    !c26
+    v27 = call @sa_std_quic_buffer_len(bh2)
+    c27 = call @chk(v27, 298)
+    cnt = add cnt, c27
+    !c27
+    !v27
+    bp = call @sa_std_quic_buffer_data(bh2)
+    v28 = call @memcmp(&bp, &CONST, 298)
+    c28 = call @chk(v28, 0)
+    cnt = add cnt, c28
+    !c28
+    !v28
+    !bp
+    v29 = call @sa_std_quic_buffer_free(bh2)
+    c29 = call @chk(v29, 0)
+    cnt = add cnt, c29
+    !c29
+    !v29
+    !bh2
+    v30 = call @sa_std_http3_constants_json(&np)
+    c30 = call @chk(v30, -22)
+    cnt = add cnt, c30
+    !c30
+    !v30
+    store slot+0, 77 as i64
+    v31 = call @sa_std_http3_constants_json(&slot)
+    c31 = call @chk(v31, 0)
+    cnt = add cnt, c31
+    !c31
+    !v31
+    bh3 = load slot+0 as i64
+    c32 = call @chk(bh3, 1000002)
+    cnt = add cnt, c32
+    !c32
+    v33 = call @sa_std_quic_buffer_len(bh3)
+    c33 = call @chk(v33, 108)
+    cnt = add cnt, c33
+    !c33
+    !v33
+    bp = call @sa_std_quic_buffer_data(bh3)
+    v34 = call @memcmp(&bp, &H3CONST, 108)
+    c34 = call @chk(v34, 0)
+    cnt = add cnt, c34
+    !c34
+    !v34
+    !bp
+    v35 = call @sa_std_quic_buffer_free(bh3)
+    c35 = call @chk(v35, 0)
+    cnt = add cnt, c35
+    !c35
+    !v35
+    !bh3
+    v36 = call @sa_std_quic_endpoint_create(&np)
+    c36 = call @chk(v36, -22)
+    cnt = add cnt, c36
+    !c36
+    !v36
+    store slot+0, 77 as i64
+    v37 = call @sa_std_quic_endpoint_create(&slot)
+    c37 = call @chk(v37, -1)
+    cnt = add cnt, c37
+    !c37
+    !v37
+    v38 = load slot+0 as i64
+    c38 = call @chk(v38, 0)
+    cnt = add cnt, c38
+    !c38
+    !v38
+    v39 = call @sa_std_quic_endpoint_destroy(0)
+    c39 = call @chk(v39, 0)
+    cnt = add cnt, c39
+    !c39
+    !v39
+    v40 = call @sa_std_quic_endpoint_destroy(5)
+    c40 = call @chk(v40, -22)
+    cnt = add cnt, c40
+    !c40
+    !v40
+    v41 = call @sa_std_quic_endpoint_destroy(neg)
+    c41 = call @chk(v41, -22)
+    cnt = add cnt, c41
+    !c41
+    !v41
+    v42 = call @sa_std_quic_client_connect(0, &HOST, 9, 443, &HOST, 0, &HOST, 0, &HOST, 0, &np)
+    c42 = call @chk(v42, -22)
+    cnt = add cnt, c42
+    !c42
+    !v42
+    store slot+0, 77 as i64
+    v43 = call @sa_std_quic_client_connect(0, &HOST, 9, 443, &HOST, 0, &HOST, 0, &HOST, 0, &slot)
+    c43 = call @chk(v43, -1)
+    cnt = add cnt, c43
+    !c43
+    !v43
+    v44 = load slot+0 as i64
+    c44 = call @chk(v44, 0)
+    cnt = add cnt, c44
+    !c44
+    !v44
+    store slot+0, 77 as i64
+    v45 = call @sa_std_quic_client_connect(5, &HOST, 9, 443, &HOST, 0, &HOST, 0, &HOST, 0, &slot)
+    c45 = call @chk(v45, -1)
+    cnt = add cnt, c45
+    !c45
+    !v45
+    v46 = load slot+0 as i64
+    c46 = call @chk(v46, 0)
+    cnt = add cnt, c46
+    !c46
+    !v46
+    v47 = call @sa_std_quic_server_listen(0, 443, &CERT, 8, &CERT, 8)
+    c47 = call @chk(v47, -22)
+    cnt = add cnt, c47
+    !c47
+    !v47
+    v48 = call @sa_std_quic_server_listen(5, 0, &CERT, 8, &CERT, 8)
+    c48 = call @chk(v48, -22)
+    cnt = add cnt, c48
+    !c48
+    !v48
+    v49 = call @sa_std_quic_server_listen(5, 65536, &CERT, 8, &CERT, 8)
+    c49 = call @chk(v49, -22)
+    cnt = add cnt, c49
+    !c49
+    !v49
+    v50 = call @sa_std_quic_server_listen(5, neg, &CERT, 8, &CERT, 8)
+    c50 = call @chk(v50, -22)
+    cnt = add cnt, c50
+    !c50
+    !v50
+    v51 = call @sa_std_quic_server_listen(5, 443, &CERT, 8, &CERT, 8)
+    c51 = call @chk(v51, -1)
+    cnt = add cnt, c51
+    !c51
+    !v51
+    v52 = call @sa_std_quic_server_listen(5, 65535, &CERT, 8, &CERT, 8)
+    c52 = call @chk(v52, -1)
+    cnt = add cnt, c52
+    !c52
+    !v52
+    v53 = call @sa_std_quic_server_listen(5, 1, &CERT, 8, &CERT, 8)
+    c53 = call @chk(v53, -1)
+    cnt = add cnt, c53
+    !c53
+    !v53
+    v54 = call @sa_std_quic_server_poll(0, 0)
+    c54 = call @chk(v54, -22)
+    cnt = add cnt, c54
+    !c54
+    !v54
+    v55 = call @sa_std_quic_server_poll(5, 0)
+    c55 = call @chk(v55, -22)
+    cnt = add cnt, c55
+    !c55
+    !v55
+    v56 = call @sa_std_quic_server_accept(5, &np)
+    c56 = call @chk(v56, -22)
+    cnt = add cnt, c56
+    !c56
+    !v56
+    store slot+0, 77 as i64
+    v57 = call @sa_std_quic_server_accept(0, &slot)
+    c57 = call @chk(v57, -22)
+    cnt = add cnt, c57
+    !c57
+    !v57
+    v58 = load slot+0 as i64
+    c58 = call @chk(v58, 0)
+    cnt = add cnt, c58
+    !c58
+    !v58
+    store slot+0, 77 as i64
+    v59 = call @sa_std_quic_server_accept(5, &slot)
+    c59 = call @chk(v59, -22)
+    cnt = add cnt, c59
+    !c59
+    !v59
+    v60 = load slot+0 as i64
+    c60 = call @chk(v60, 0)
+    cnt = add cnt, c60
+    !c60
+    !v60
+    v61 = call @sa_std_quic_conn_poll(0, 0)
+    c61 = call @chk(v61, -22)
+    cnt = add cnt, c61
+    !c61
+    !v61
+    v62 = call @sa_std_quic_conn_poll(5, 0)
+    c62 = call @chk(v62, -1)
+    cnt = add cnt, c62
+    !c62
+    !v62
+    v63 = call @sa_std_quic_conn_poll(neg, 0)
+    c63 = call @chk(v63, -1)
+    cnt = add cnt, c63
+    !c63
+    !v63
+    store slot+0, 77 as i64
+    v64 = call @sa_std_quic_conn_handshake_completed(5, &slot)
+    c64 = call @chk(v64, -22)
+    cnt = add cnt, c64
+    !c64
+    !v64
+    v65 = load slot+0 as i64
+    c65 = call @chk(v65, 77)
+    cnt = add cnt, c65
+    !c65
+    !v65
+    v66 = call @sa_std_quic_conn_handshake_completed(0, &np)
+    c66 = call @chk(v66, -22)
+    cnt = add cnt, c66
+    !c66
+    !v66
+    v67 = call @sa_std_quic_conn_close(0)
+    c67 = call @chk(v67, 0)
+    cnt = add cnt, c67
+    !c67
+    !v67
+    v68 = call @sa_std_quic_conn_close(5)
+    c68 = call @chk(v68, -22)
+    cnt = add cnt, c68
+    !c68
+    !v68
+    v69 = call @sa_std_quic_stream_open(5, &np)
+    c69 = call @chk(v69, -22)
+    cnt = add cnt, c69
+    !c69
+    !v69
+    store slot+0, 77 as i64
+    v70 = call @sa_std_quic_stream_open(0, &slot)
+    c70 = call @chk(v70, -22)
+    cnt = add cnt, c70
+    !c70
+    !v70
+    v71 = load slot+0 as i64
+    c71 = call @chk(v71, -1)
+    cnt = add cnt, c71
+    !c71
+    !v71
+    store slot+0, 77 as i64
+    v72 = call @sa_std_quic_stream_open(5, &slot)
+    c72 = call @chk(v72, -1)
+    cnt = add cnt, c72
+    !c72
+    !v72
+    v73 = load slot+0 as i64
+    c73 = call @chk(v73, -1)
+    cnt = add cnt, c73
+    !c73
+    !v73
+    v74 = call @sa_std_quic_stream_write(5, 0, &buf, 1, 0, &np)
+    c74 = call @chk(v74, -22)
+    cnt = add cnt, c74
+    !c74
+    !v74
+    store slot+0, 77 as i64
+    v75 = call @sa_std_quic_stream_write(5, 0, &buf, 1, 0, &slot)
+    c75 = call @chk(v75, -22)
+    cnt = add cnt, c75
+    !c75
+    !v75
+    v76 = load slot+0 as i64
+    c76 = call @chk(v76, 0)
+    cnt = add cnt, c76
+    !c76
+    !v76
+    store slot+0, 77 as i64
+    v77 = call @sa_std_quic_stream_write(0, 0, &buf, 1, 0, &slot)
+    c77 = call @chk(v77, -22)
+    cnt = add cnt, c77
+    !c77
+    !v77
+    v78 = load slot+0 as i64
+    c78 = call @chk(v78, 0)
+    cnt = add cnt, c78
+    !c78
+    !v78
+    v79 = call @sa_std_quic_stream_read(5, 0, &buf, 64, &np, &slot2)
+    c79 = call @chk(v79, -22)
+    cnt = add cnt, c79
+    !c79
+    !v79
+    store slot+0, 77 as i64
+    store slot2+0, 9 as i64
+    v80 = call @sa_std_quic_stream_read(5, 0, &buf, 64, &slot, &slot2)
+    c80 = call @chk(v80, -11)
+    cnt = add cnt, c80
+    !c80
+    !v80
+    v81 = load slot+0 as i64
+    c81 = call @chk(v81, 0)
+    cnt = add cnt, c81
+    !c81
+    !v81
+    v82 = load slot2+0 as i64
+    c82 = call @chk(v82, 0)
+    cnt = add cnt, c82
+    !c82
+    !v82
+    store slot+0, 77 as i64
+    store slot2+0, 9 as i64
+    v83 = call @sa_std_quic_stream_read(0, 0, &buf, 64, &slot, &slot2)
+    c83 = call @chk(v83, -22)
+    cnt = add cnt, c83
+    !c83
+    !v83
+    v84 = load slot+0 as i64
+    c84 = call @chk(v84, 0)
+    cnt = add cnt, c84
+    !c84
+    !v84
+    v85 = load slot2+0 as i64
+    c85 = call @chk(v85, 0)
+    cnt = add cnt, c85
+    !c85
+    !v85
+    store slot+0, 77 as i64
+    v86 = call @sa_std_quic_stream_read(5, 0, &buf, 64, &slot, &np)
+    c86 = call @chk(v86, -11)
+    cnt = add cnt, c86
+    !c86
+    !v86
+    v87 = load slot+0 as i64
+    c87 = call @chk(v87, 0)
+    cnt = add cnt, c87
+    !c87
+    !v87
+    v88 = call @sa_std_http3_session_create(&np)
+    c88 = call @chk(v88, -22)
+    cnt = add cnt, c88
+    !c88
+    !v88
+    store slot+0, 77 as i64
+    v89 = call @sa_std_http3_session_create(&slot)
+    c89 = call @chk(v89, -1)
+    cnt = add cnt, c89
+    !c89
+    !v89
+    v90 = load slot+0 as i64
+    c90 = call @chk(v90, 0)
+    cnt = add cnt, c90
+    !c90
+    !v90
+    v91 = call @sa_std_http3_session_bind(0, 5)
+    c91 = call @chk(v91, -22)
+    cnt = add cnt, c91
+    !c91
+    !v91
+    v92 = call @sa_std_http3_session_bind(5, 0)
+    c92 = call @chk(v92, -22)
+    cnt = add cnt, c92
+    !c92
+    !v92
+    v93 = call @sa_std_http3_session_bind(0, 0)
+    c93 = call @chk(v93, -22)
+    cnt = add cnt, c93
+    !c93
+    !v93
+    v94 = call @sa_std_http3_session_bind(5, 6)
+    c94 = call @chk(v94, -1)
+    cnt = add cnt, c94
+    !c94
+    !v94
+    v95 = call @sa_std_http3_session_destroy(0)
+    c95 = call @chk(v95, 0)
+    cnt = add cnt, c95
+    !c95
+    !v95
+    v96 = call @sa_std_http3_session_destroy(5)
+    c96 = call @chk(v96, -22)
+    cnt = add cnt, c96
+    !c96
+    !v96
+    v97 = call @sa_std_http3_submit_request(5, &CERT, 3, &HOST, 9, &CERT, 1, &buf, 0, &np)
+    c97 = call @chk(v97, -22)
+    cnt = add cnt, c97
+    !c97
+    !v97
+    store slot+0, 77 as i64
+    v98 = call @sa_std_http3_submit_request(5, &CERT, 3, &HOST, 9, &CERT, 1, &buf, 0, &slot)
+    c98 = call @chk(v98, -22)
+    cnt = add cnt, c98
+    !c98
+    !v98
+    v99 = load slot+0 as i64
+    c99 = call @chk(v99, -1)
+    cnt = add cnt, c99
+    !c99
+    !v99
+    v100 = call @sa_std_http3_server_next_request(5, &np)
+    c100 = call @chk(v100, -22)
+    cnt = add cnt, c100
+    !c100
+    !v100
+    store slot+0, 77 as i64
+    v101 = call @sa_std_http3_server_next_request(5, &slot)
+    c101 = call @chk(v101, -22)
+    cnt = add cnt, c101
+    !c101
+    !v101
+    v102 = load slot+0 as i64
+    c102 = call @chk(v102, -1)
+    cnt = add cnt, c102
+    !c102
+    !v102
+    store slot+0, 77 as i64
+    v103 = call @sa_std_http3_server_next_request(0, &slot)
+    c103 = call @chk(v103, -22)
+    cnt = add cnt, c103
+    !c103
+    !v103
+    v104 = load slot+0 as i64
+    c104 = call @chk(v104, -1)
+    cnt = add cnt, c104
+    !c104
+    !v104
+    store slot+0, 77 as i64
+    v105 = call @sa_std_http3_request_field(5, 0, &CERT, 4, &buf, 64, &slot)
+    c105 = call @chk(v105, -22)
+    cnt = add cnt, c105
+    !c105
+    !v105
+    v106 = load slot+0 as i64
+    c106 = call @chk(v106, 77)
+    cnt = add cnt, c106
+    !c106
+    !v106
+    v107 = call @sa_std_http3_submit_response(5, 0, 200, &buf, 0)
+    c107 = call @chk(v107, -22)
+    cnt = add cnt, c107
+    !c107
+    !v107
+    v108 = call @sa_std_http3_response_status(5, 0, &np)
+    c108 = call @chk(v108, -22)
+    cnt = add cnt, c108
+    !c108
+    !v108
+    store slot+0, 77 as i64
+    v109 = call @sa_std_http3_response_status(5, 0, &slot)
+    c109 = call @chk(v109, -22)
+    cnt = add cnt, c109
+    !c109
+    !v109
+    v110 = load slot+0 as i64
+    c110 = call @chk(v110, 0)
+    cnt = add cnt, c110
+    !c110
+    !v110
+    v111 = call @sa_std_http3_stream_read(5, 0, &buf, 64, &np, &slot2)
+    c111 = call @chk(v111, -22)
+    cnt = add cnt, c111
+    !c111
+    !v111
+    store slot+0, 77 as i64
+    store slot2+0, 9 as i64
+    v112 = call @sa_std_http3_stream_read(5, 0, &buf, 64, &slot, &slot2)
+    c112 = call @chk(v112, -22)
+    cnt = add cnt, c112
+    !c112
+    !v112
+    v113 = load slot+0 as i64
+    c113 = call @chk(v113, 0)
+    cnt = add cnt, c113
+    !c113
+    !v113
+    v114 = load slot2+0 as i64
+    c114 = call @chk(v114, 0)
+    cnt = add cnt, c114
+    !c114
+    !v114
+    store slot+0, 77 as i64
+    store slot2+0, 9 as i64
+    v115 = call @sa_std_http3_stream_read(0, 0, &buf, 64, &slot, &slot2)
+    c115 = call @chk(v115, -22)
+    cnt = add cnt, c115
+    !c115
+    !v115
+    v116 = load slot+0 as i64
+    c116 = call @chk(v116, 0)
+    cnt = add cnt, c116
+    !c116
+    !v116
+    v117 = load slot2+0 as i64
+    c117 = call @chk(v117, 0)
+    cnt = add cnt, c117
+    !c117
+    !v117
+    le1 = call @sa_std_last_error()
+    c118 = call @chk(le1, le0)
+    cnt = add cnt, c118
+    !c118
+    !le1
+    !le0
+    !neg
+    !slot
+    !slot2
+    !buf
+    done = eq cnt, 118
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
 let udp_src = {|@const OK_MSG = utf8:"ok\n"
 @const ERR_MSG = utf8:"err\n"
 @const HOST4 = utf8:"127.0.0.1"
@@ -72218,6 +72922,25 @@ L_N:\n\
            ctx/session/status handles, last_error
            untouched; exact *)
         ("dtls1", dtls1_src);
+        (* quic/http3 probe surface (no protocol stack
+           linked): supported storing 0, capabilities/
+           constants/http3-constants json exact bytes
+           with consecutive handles from 1000000 in the
+           quic probe family (dtls trio cross-checks,
+           double-free and unknown/negative handles),
+           constructors zeroing the out slot at -1 with
+           null out -22, destroy/close 0 succeeding and
+           nonzero -22, server_listen endpoint/port
+           validation, server_poll/accept, conn_poll
+           0/nonzero split, handshake_completed and
+           request_field out slots untouched, stream_open
+           storing -1, stream_write zeroing, stream_read
+           zeroing out_read/out_fin with -11 for a
+           nonzero quic conn and -22 for http3/zero conn,
+           session bind/create/destroy, submit/next
+           storing -1, response_status zeroing,
+           last_error untouched; exact, 118 checks *)
+        ("quic1", quic1_src);
         (* tcp options/timeout/peek/vectored/clone/raw-fd/
            send-file (the remaining sa_std_net_tcp_* names):
            options are bookkeeping remembered per bare
