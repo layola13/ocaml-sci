@@ -1,0 +1,21 @@
+07556be2460304fc10f53af9c6c9f631  /home/hatch/workspace/ocaml-nginx/slanginx/slanginx
+L2G acceptance start 07:51:52
+L2G acceptance rc=0 pass=49 fail=0
+L2G gtdiff start 07:51:54
+L2G gtdiff rc=0 pass=10 fail=0
+Terminated
+L2G silent start 07:51:57
+L2G silent rc=0
+SILENT arm=ours silent_closed=20/20 alive=True
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+L2G counter start 07:51:59
+L2G counter rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.0s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+d22febb2bd7d43b8dd0650030810756f  /home/hatch/workspace/ocaml-nginx/slanginx/slanginx
+d0837588e51c5d83f29c55a0ca780b67  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-cell8
+L2G DONE 07:51:59

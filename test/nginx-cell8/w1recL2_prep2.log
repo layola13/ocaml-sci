@@ -1,0 +1,20 @@
+L2P2 build base start 07:49:54 memavail_kb=845696
+L2P2 base ok 07:49:56
+L2P2 L2 ok 07:49:58
+8c5cab943eb609a0bc4d48fe360c7f0b  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-w1L2base
+07556be2460304fc10f53af9c6c9f631  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-w1L2
+d22febb2bd7d43b8dd0650030810756f  /home/hatch/workspace/ocaml-nginx/cell8-run/slanginx-ours-w1L1
+L2P2 asm diff lines base-vs-L2: 309
+L2P2 price start 07:49:58 load=0.27 0.36 0.89
+L2P2 price rc=0
+c8 pair0 L2base: {"ok": 24000, "bad": 0, "err": 0, "rps": 4784, "cpu_s_per_1k": 0.1458, "utime_s_per_1k": 0.0354, "stime_s_per_1k": 0.1104, "arm": "L2base", "pair": 0}
+c8 pair0 L2: {"ok": 24000, "bad": 0, "err": 0, "rps": 5938, "cpu_s_per_1k": 0.1146, "utime_s_per_1k": 0.0183, "stime_s_per_1k": 0.0963, "arm": "L2", "pair": 0}
+c8 pair1 L2: {"ok": 24000, "bad": 0, "err": 0, "rps": 5501, "cpu_s_per_1k": 0.1217, "utime_s_per_1k": 0.02, "stime_s_per_1k": 0.1017, "arm": "L2", "pair": 1}
+c8 pair1 L2base: {"ok": 24000, "bad": 0, "err": 0, "rps": 5312, "cpu_s_per_1k": 0.1354, "utime_s_per_1k": 0.0354, "stime_s_per_1k": 0.1, "arm": "L2base", "pair": 1}
+c32 pair0 L2base: {"ok": 48000, "bad": 0, "err": 0, "rps": 3701, "cpu_s_per_1k": 0.1765, "utime_s_per_1k": 0.0365, "stime_s_per_1k": 0.14, "arm": "L2base", "pair": 0}
+c32 pair0 L2: {"ok": 48000, "bad": 0, "err": 0, "rps": 3596, "cpu_s_per_1k": 0.1788, "utime_s_per_1k": 0.0292, "stime_s_per_1k": 0.1496, "arm": "L2", "pair": 0}
+c32 pair1 L2: {"ok": 48000, "bad": 0, "err": 0, "rps": 4119, "cpu_s_per_1k": 0.1502, "utime_s_per_1k": 0.0227, "stime_s_per_1k": 0.1275, "arm": "L2", "pair": 1}
+c32 pair1 L2base: {"ok": 48000, "bad": 0, "err": 0, "rps": 3661, "cpu_s_per_1k": 0.1812, "utime_s_per_1k": 0.0362, "stime_s_per_1k": 0.145, "arm": "L2base", "pair": 1}
+L2 PRICE DONE
+cp: cannot create regular file '/home/hatch/workspace/ocaml-nginx/slanginx/slanginx': Text file busy
+L2P2 cp slanginx FAILED
