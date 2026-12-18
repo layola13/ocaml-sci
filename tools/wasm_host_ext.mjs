@@ -207,6 +207,109 @@ export function makeExtEnv(H) {
   };
   // hostMalloc in core records sizes via this hook for realloc
   H.noteAllocSize = (p, len) => allocSizes.set(p, len);
+  // ---- fmt_f64 family (unit 68b; interp Printf "%.*f" and
+  // f64_shortest_text). Exact decimal rounding, half-even on
+  // the true binary value (JS toFixed/toExponential round
+  // half-up and diverge: 2.5 prec 0 -> "2", not "3").
+  // Printf precision is abs(prec); nan keeps its sign bit
+  // ("-nan" for 0/0), shortest drops it ("nan").
+  const f64Dv = new DataView(new ArrayBuffer(8));
+  const f64Bits = (v) => { f64Dv.setFloat64(0, v); return f64Dv.getBigUint64(0); };
+  const f64Decomp = (v) => { // finite: |v| = M * 2^E
+    const bits = f64Bits(v);
+    const exp = Number((bits >> 52n) & 0x7FFn);
+    const frac = bits & ((1n << 52n) - 1n);
+    return exp === 0 ? [frac, -1074] : [frac | (1n << 52n), exp - 1075];
+  };
+  const roundHalfEvenDiv = (num, den) => {
+    const q = num / den, r = num % den, twice = r * 2n;
+    return (twice > den || (twice === den && (q & 1n) === 1n)) ? q + 1n : q;
+  };
+  const fmtF64Text = (v, precIn) => {
+    const bits = f64Bits(v);
+    const neg = (bits >> 63n) !== 0n;
+    if (Number.isNaN(v)) return neg ? "-nan" : "nan";
+    if (!Number.isFinite(v)) return neg ? "-inf" : "inf";
+    let prec = BigInt.asIntN(63, BigInt(precIn));
+    if (prec < 0n) prec = -prec;
+    const p = Number(prec);
+    const [m, e] = f64Decomp(v);
+    const num = m * (10n ** prec);
+    const scaled = e >= 0 ? num << BigInt(e)
+      : roundHalfEvenDiv(num, 1n << BigInt(-e));
+    const digits = scaled.toString().padStart(p + 1, "0");
+    const body = p === 0 ? digits
+      : digits.slice(0, digits.length - p) + "."
+        + digits.slice(digits.length - p);
+    return (neg ? "-" : "") + body;
+  };
+  // exact %.*e mantissa digits: ndig significant digits of
+  // a > 0 rounded half-even, plus decimal exponent
+  const f64ExpDigits = (a, ndig) => {
+    const [m, e] = f64Decomp(a);
+    let exp10 = Math.floor(Math.log10(a));
+    for (;;) {
+      const k = exp10 - ndig + 1; // value = sig * 10^k approx
+      let num = m, den = 1n;
+      if (e >= 0) num <<= BigInt(e); else den <<= BigInt(-e);
+      if (k >= 0) den *= 10n ** BigInt(k); else num *= 10n ** BigInt(-k);
+      const sig = roundHalfEvenDiv(num, den);
+      if (sig >= 10n ** BigInt(ndig)) { exp10++; continue; }
+      if (sig < 10n ** BigInt(ndig - 1)) { exp10--; continue; }
+      return [sig.toString().padStart(ndig, "0"), exp10];
+    }
+  };
+  const f64ShortestText = (v) => {
+    if (Number.isNaN(v)) return "nan";
+    if (v === Infinity) return "inf";
+    if (v === -Infinity) return "-inf";
+    const bits = f64Bits(v);
+    const neg = (bits >> 63n) !== 0n;
+    const a = Math.abs(v);
+    let digits = "0", exp10 = 0;
+    if (a !== 0) {
+      for (let ndig = 1; ; ndig++) {
+        const [mant, ex] = f64ExpDigits(a, ndig > 17 ? 17 : ndig);
+        digits = mant; exp10 = ex;
+        if (ndig > 17) break;
+        const txt = mant[0] + (ndig > 1 ? "." + mant.slice(1) : "")
+          + "e" + ex;
+        if (f64Bits(parseFloat(txt)) === (bits & 0x7FFFFFFFFFFFFFFFn))
+          break;
+      }
+      digits = digits.replace(/0+$/, "") || "0";
+    }
+    const n = digits.length;
+    let body;
+    if (exp10 < -4 || exp10 >= 16) {
+      const frac = n > 1 ? "." + digits.slice(1) : "";
+      const esign = exp10 < 0 ? "-" : "+";
+      const eabs = Math.abs(exp10);
+      body = digits[0] + frac + "e" + esign
+        + (eabs < 10 ? "0" + eabs : String(eabs));
+    } else if (exp10 >= n - 1) {
+      body = digits + "0".repeat(exp10 - (n - 1));
+    } else if (exp10 >= 0) {
+      body = digits.slice(0, exp10 + 1) + "." + digits.slice(exp10 + 1);
+    } else {
+      body = "0." + "0".repeat(-exp10 - 1) + digits;
+    }
+    if (!body.includes(".") && !body.includes("e")) body += ".0";
+    return (neg ? "-" : "") + body;
+  };
+  // interp *_into tail: store full length first, copy
+  // min(cap, slen) bytes (cap 63-bit truncated; cap <= 0 or
+  // null out copies nothing), always return 0. Null/OOB
+  // lenp or OOB out throws, mirroring interp's raise.
+  const fmtInto = (text, out, cap, lenp) => {
+    storeU64(lenp, BigInt(text.length));
+    const capN = Number(BigInt.asIntN(63, BigInt(cap)));
+    const toCopy = Math.min(capN, text.length);
+    if (toCopy > 0 && out !== 0n)
+      new Uint8Array(memory.buffer).set(
+        Buffer.from(text, "utf8").subarray(0, toCopy), Number(out));
+    return 0n;
+  };
   return {
     // fmt family (interp fmt_new handles)
     sa_fmt_i64(v, base) {
@@ -217,8 +320,18 @@ export function makeExtEnv(H) {
       const u = BigInt.asUintN(64, v);
       return fmtHandle(base === 16n ? u.toString(16) : u.toString(10));
     },
-    sa_fmt_f64(v, prec) { return fmtHandle(v.toFixed(Number(prec ?? 6n))); },
-    sa_fmt_f64_shortest: (v) => fmtHandle(String(v)),
+    // unit 68b: handle forms share the exact text helpers
+    // with the *_into forms below (previously toFixed/String,
+    // which diverged on half-even ties, nan/inf, -0, prec
+    // sign/range and shortest exponent thresholds).
+    sa_fmt_f64(v, prec) { return fmtHandle(fmtF64Text(v, prec ?? 6n)); },
+    sa_fmt_f64_shortest: (v) => fmtHandle(f64ShortestText(v)),
+    sa_fmt_f64_into(v, prec, out, cap, lenp) {
+      return fmtInto(fmtF64Text(v, prec ?? 6n), out, cap, lenp);
+    },
+    sa_fmt_f64_shortest_into(v, out, cap, lenp) {
+      return fmtInto(f64ShortestText(v), out, cap, lenp);
+    },
     sa_fmt_bool: (v) => fmtHandle(v !== 0n ? "true" : "false"),
     sa_fmt_bytes(ptr, len) {
       const h = allocHandle();
