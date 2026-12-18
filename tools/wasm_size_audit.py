@@ -13,6 +13,7 @@ Usage: wasm_size_audit.py [corpus_root]
 Env: SA_STD_PATH defaults to <corpus>/sa_std.
 """
 import gzip
+import re
 import os
 import statistics
 import subprocess
@@ -71,6 +72,7 @@ def decode_body(data, i, end, info, finfo=None):
     per-function local reference sets (unit 28a)."""
     ops = info["opcodes"]
     prev = []  # last (op, operand) pairs, newest last
+    entry_phase = [True]  # unit 37a: before first loop/br_table
     depth = 0
     dead_depth = None  # unit 31a: bytes after unconditional terminator
     while i < end:
@@ -81,12 +83,20 @@ def decode_body(data, i, end, info, finfo=None):
         ops[op] = ops.get(op, 0) + 1
         operand = None
         if op in (0x02, 0x03, 0x04):  # block/loop/if + blocktype
-            _, i = sleb(data, i)
+            _bt, i = sleb(data, i)
+            if _bt != -64:
+                info["construct_result"] += 1
+                if op == 0x04:
+                    info["if_result"] += 1
         elif op in (0x0c, 0x0d, 0x10, 0x20, 0x21, 0x22, 0x23, 0x24,
                     0x25, 0x26):
             if op in (0x20, 0x21, 0x22):
                 info["local_ops"] += 1
             operand, i = uleb(data, i)
+            if op in (0x23, 0x24):
+                gk = "global_get" if op == 0x23 else "global_set"
+                info[gk] = info.get(gk, 0) + 1
+                info[gk + str(operand)] = info.get(gk + str(operand), 0) + 1
             if op in (0x20, 0x21, 0x22):
                 if operand >= 128:
                     info["local_ops_wide"] += 1
@@ -107,8 +117,12 @@ def decode_body(data, i, end, info, finfo=None):
             _, i = uleb(data, i)
             _, i = uleb(data, i)
         elif 0x28 <= op <= 0x3e:  # load/store memarg
-            _, i = uleb(data, i)
-            _, i = uleb(data, i)
+            _al, i = uleb(data, i)
+            _off, i = uleb(data, i)
+            if _off:
+                info["mem_off_nz"] += 1
+            if _al >= 128:
+                info["mem_align_wide"] += 1
         elif op in (0x3f, 0x40):  # memory.size/grow + 0x00
             i += 1
         elif op == 0x41:
@@ -200,6 +214,7 @@ def decode_body(data, i, end, info, finfo=None):
                 info["pat_get_eqz"] += 1
             if pop == 0x50 and op in (0x04, 0x0d):
                 info["pat_eqz_branch"] += 1
+                info["pat_eqz_if" if op == 0x04 else "pat_eqz_brif"] += 1
             if 0x46 <= pop <= 0x5a and op == 0xad:
                 info["pat_cmp_extend"] += 1  # bool materialize
             if pop == 0xad and op in (0x21, 0x22):
@@ -231,6 +246,35 @@ def decode_body(data, i, end, info, finfo=None):
                 info["pat_get_get"] += 1
             if pop in (0x20, 0x22) and op == 0x10:
                 info["pat_get_call"] += 1
+            # unit 37a patterns
+            if pop == 0x42 and pval == 0 and op == 0x21 and entry_phase[0]:
+                info["pat_const0_set_entry"] += 1
+            if pop == 0x45 and op == 0xad:
+                info["pat_eqz32_extend"] += 1
+            if pop == 0xad and op == 0x0d:
+                info["pat_extend_brif"] += 1
+            if pop == 0x10 and op == 0x1a:
+                info["pat_call_drop"] += 1
+            if pop == 0x20 and op == 0x21 and pval != operand:
+                info["pat_get_set_diff"] += 1
+            if pop == 0x42 and op == 0x7c:
+                cv2 = info["const_add_vals"]
+                cv2[pval] = cv2.get(pval, 0) + 1
+            if op == 0x0f and pop in (0x20, 0x42):
+                info["pat_val_return"] += 1
+        if len(prev) >= 2:
+            (o1, _v1), (o2, _v2) = prev[-2], prev[-1]
+            if o1 == 0x50 and o2 == 0x45 and op == 0xad:
+                info["pat_eqz_eqz_extend"] += 1
+            if o1 == 0x50 and o2 == 0x45 and op in (0x21, 0x22):
+                info["pat_eqz_eqz_set"] += 1
+            if o1 == 0x20 and o2 == 0x50 and op in (0x0d, 0x04):
+                info["pat_get_eqz_branch"] += 1
+            if o1 == 0x50 and o2 == 0x45:
+                nk = info["eqz_eqz_next"]
+                nk[op] = nk.get(op, 0) + 1
+            if 0x46 <= o1 <= 0x5a and o2 == 0xad and op in (0x21, 0x22):
+                info["pat_cmp_extend_set"] += 1
         if len(prev) >= 3:
             (o1, v1), (o2, _v2), (o3, _v3) = prev[-3], prev[-2], prev[-1]
             if o1 == 0x20 and o2 == 0x42 and o3 == 0x7c and op == 0x21 \
@@ -243,6 +287,8 @@ def decode_body(data, i, end, info, finfo=None):
         if finfo is not None:
             finfo.setdefault("instrs", []).append(
                 (op, operand, i - instr_start))
+        if op in (0x03, 0x0e):
+            entry_phase[0] = False
         prev.append((op, operand))
         if len(prev) > 4:
             prev.pop(0)
@@ -285,7 +331,21 @@ def parse(data):
             "pat_const_const_binop": 0, "pat_const_unary": 0,
             "pat_br0_end": 0, "pat_brif0_end": 0,
             "pat_else_end": 0, "pat_return_end": 0,
-            "pat_empty_block": 0, "pat_empty_if": 0}
+            "pat_empty_block": 0, "pat_empty_if": 0,
+            "pat_const0_set_entry": 0, "pat_eqz32_extend": 0,
+            "pat_extend_brif": 0, "pat_call_drop": 0,
+            "pat_get_set_diff": 0, "pat_val_return": 0,
+            "pat_eqz_eqz_extend": 0, "pat_eqz_eqz_set": 0,
+            "pat_get_eqz_branch": 0, "pat_cmp_extend_set": 0,
+            "construct_result": 0, "if_result": 0,
+            "mem_off_nz": 0, "mem_align_wide": 0,
+            "const_add_vals": {}, "locals_runs": 0,
+            "magic_bodies": [], "fresh_sites": 0,
+            "pat_eqz_if": 0, "pat_eqz_brif": 0, "eqz_eqz_next": {},
+            "data_gaps": [], "if_else_assign": 0,
+            "const0_set_reg": 0, "const0_set_scratch": 0,
+            "eqz_if_else": 0, "const0_set_elig": 0,
+            "const0_tee_elig": 0}
     while i < len(data):
         sid = data[i]
         i += 1
@@ -373,6 +433,7 @@ def parse(data):
                     info["stubs"] += 1
                     info["stub_idx"].append(fi)
                 nruns, k = uleb(data, j)
+                info["locals_runs"] += nruns
                 decl_start = j
                 runs = []
                 for _ in range(nruns):
@@ -427,6 +488,58 @@ def parse(data):
                         info["pat_empty_block"] += 1
                     if o == 0x04 and n1[0] == 0x0b:
                         info["pat_empty_if"] += 1
+                # unit 37a: if/else both assign same local from
+                # const/get (select candidate); const0-set zone
+                for x in range(len(ins) - 6):
+                    w = ins[x:x+7]
+                    if (w[0][0] == 0x04 and w[1][0] in (0x20, 0x42)
+                            and w[2][0] == 0x21 and w[3][0] == 0x05
+                            and w[4][0] in (0x20, 0x42)
+                            and w[5][0] == 0x21 and w[6][0] == 0x0b
+                            and w[2][1] == w[5][1]):
+                        info["if_else_assign"] += 1
+                ty_idx0 = info["func_types"][info["imports"] + fi] \
+                    if info["imports"] + fi < len(info["func_types"]) else None
+                n_params = len(info["type_entries"][ty_idx0][0]) \
+                    if ty_idx0 is not None and ty_idx0 < len(info["type_entries"]) else 0
+                # unit 37a: eqz;if with else (swap saves eqz);
+                # const0 set/tee peephole-eligible: local not a
+                # param, no prior reference in body, not inside a
+                # loop construct
+                seen_ref = set()
+                loop_depth = 0
+                construct_stack = []
+                for x, (o, v, _sz) in enumerate(ins):
+                    if o == 0x50 and x + 1 < len(ins) and ins[x+1][0] == 0x04:
+                        d = 0
+                        for y in range(x + 1, len(ins)):
+                            oy = ins[y][0]
+                            if oy in (0x02, 0x03, 0x04):
+                                d += 1
+                            elif oy == 0x0b:
+                                d -= 1
+                                if d == 0:
+                                    break
+                            elif oy == 0x05 and d == 1:
+                                info["eqz_if_else"] += 1
+                                break
+                    if o == 0x42 and v == 0 and x + 1 < len(ins) \
+                            and ins[x+1][0] in (0x21, 0x22):
+                        tgt = ins[x+1][1]
+                        if (tgt is not None and tgt >= n_params
+                                and tgt not in seen_ref
+                                and loop_depth == 0):
+                            info["const0_set_elig" if ins[x+1][0] == 0x21
+                                 else "const0_tee_elig"] += 1
+                    if o in (0x20, 0x21, 0x22) and v is not None:
+                        seen_ref.add(v)
+                    if o in (0x02, 0x03, 0x04):
+                        construct_stack.append(o)
+                        if o == 0x03:
+                            loop_depth += 1
+                    elif o == 0x0b and construct_stack:
+                        if construct_stack.pop() == 0x03:
+                            loop_depth -= 1
                 # unit 28a: declared non-param locals never referenced,
                 # and set-only locals (set could become drop)
                 n_params = 0
@@ -436,6 +549,13 @@ def parse(data):
                 if ty_idx is not None and ty_idx < len(info["type_entries"]):
                     n_params = len(info["type_entries"][ty_idx][0])
                 n_decl = sum(c for c, _t in runs)
+                for x in range(len(ins) - 1):
+                    if ins[x][0] == 0x42 and ins[x][1] == 0 \
+                            and ins[x+1][0] == 0x21:
+                        zone = ("const0_set_scratch"
+                                if ins[x+1][1] >= n_params + n_decl - 9
+                                else "const0_set_reg")
+                        info[zone] += 1
                 referenced = finfo["gets"] | finfo["sets"] | finfo["tees"]
                 for li in range(n_params, n_params + n_decl):
                     if li not in referenced:
@@ -467,6 +587,8 @@ def parse(data):
             # merging adjacent segments: pay the zero gap, save the
             # following segment's overhead; merge while it wins
             segs.sort()
+            for (a1, l1, _o1), (a2, _l2, _o2) in zip(segs, segs[1:]):
+                info["data_gaps"].append(a2 - (a1 + l1))
             cur_end = None
             for addr, ln, ovh in segs:
                 if cur_end is not None and addr - cur_end < ovh:
@@ -488,6 +610,13 @@ def parse(data):
             out.append(b | 0x80)
     magic = b"\x42" + sleb_bytes(-8191)
     info["magic_sites"] = data.count(magic)
+    info["magic_bodies"] = [len(b) for b in info["body_hashes"]
+                            if magic in b]
+    # unit 36 fresh-release inline pattern:
+    # global.get 1; i64.eqz; if; local.get r; i64.const 16; sub; tee
+    fresh_pat = re.compile(
+        rb"\x23\x01\x50\x04\x40\x20.\x42\x10\x7d\x22", re.S)
+    info["fresh_sites"] = len(fresh_pat.findall(data))
     info["strunc"] = sum(
         data.count(b"\x42" + sleb_bytes(64 - bits) + b"\x86\x42"
                    + sleb_bytes(64 - bits) + b"\x87")
@@ -640,6 +769,64 @@ def report(label, items):
                 "pat_br0_end", "pat_brif0_end", "pat_else_end",
                 "pat_return_end", "pat_empty_block", "pat_empty_if"):
         agg(key)
+    for key in ("pat_const0_set_entry", "pat_eqz32_extend",
+                "pat_extend_brif", "pat_call_drop", "pat_get_set_diff",
+                "pat_val_return", "pat_eqz_eqz_extend",
+                "pat_eqz_eqz_set", "pat_get_eqz_branch",
+                "pat_cmp_extend_set", "construct_result", "if_result",
+                "mem_off_nz", "mem_align_wide", "locals_runs",
+                "fresh_sites"):
+        agg(key)
+    from collections import Counter
+    print("  fresh sites/module dist: " + ", ".join(
+        f"{k}={v}" for k, v in sorted(
+            Counter(r["fresh_sites"] for r in rows).items())))
+    mb = [b for r in rows for b in r["magic_bodies"]]
+    if mb:
+        print(f"  magic bodies {len(mb)} size total {sum(mb)} "
+              f"median {statistics.median(mb):.0f} max {max(mb)} "
+              f"modules with magic body "
+              f"{sum(1 for r in rows if r['magic_bodies'])}/{len(rows)}")
+    print("  global ops: " + ", ".join(
+        f"{k}={sum(r.get(k, 0) for r in rows)}" for k in
+        ("global_get", "global_set", "global_get0", "global_get1",
+         "global_set0", "global_set1")))
+    cav = {}
+    for r in rows:
+        for v, c in r["const_add_vals"].items():
+            cav[v] = cav.get(v, 0) + c
+    print("  top const-add values: " + ", ".join(
+        f"{v}={c}" for v, c in sorted(cav.items(), key=lambda kv: -kv[1])[:10]))
+    for key in ("pat_eqz_if", "pat_eqz_brif", "if_else_assign",
+                "const0_set_reg", "const0_set_scratch",
+                "eqz_if_else", "const0_set_elig", "const0_tee_elig"):
+        agg(key)
+    een = {}
+    for r in rows:
+        for op, c in r["eqz_eqz_next"].items():
+            een[op] = een.get(op, 0) + c
+    print("  eqz_eqz next op: " + ", ".join(
+        f"{op:02x}={c}" for op, c in sorted(een.items(), key=lambda kv: -kv[1])))
+    gaps = [g for r in rows for g in r["data_gaps"]]
+    print(f"  data segs/module dist: " + ", ".join(
+        f"{k}={v}" for k, v in sorted(Counter(
+            r['data_segs'] for r in rows).items()))
+        + f" gaps n={len(gaps)} total={sum(gaps)} max={max(gaps) if gaps else 0}")
+    print("  opcode totals: " + ", ".join(
+        f"{nm}={sum(r['opcodes'].get(op, 0) for r in rows)}" for nm, op in
+        (("br_table", 0x0e), ("return", 0x0f), ("call", 0x10),
+         ("if", 0x04), ("else", 0x05), ("block", 0x02),
+         ("loop", 0x03), ("br", 0x0c), ("br_if", 0x0d))))
+    tsig = Counter()
+    for r in rows:
+        for params, results, _sz in r["type_entries"]:
+            tsig[(len(params), len(results))] += 1
+    print("  type sigs (params,results): " + ", ".join(
+        f"{k}={v}" for k, v in tsig.most_common(8)))
+    print(f"  select {sum(r['opcodes'].get(0x1b, 0) for r in rows)} "
+          f"drop {sum(r['opcodes'].get(0x1a, 0) for r in rows)} "
+          f"tee {sum(r['opcodes'].get(0x22, 0) for r in rows)} "
+          f"table modules {sum(1 for r in rows if 'table' in r['secs'])}/{len(rows)}")
     wrap = sum(r["opcodes"].get(0xa7, 0) for r in rows)
     extu = sum(r["opcodes"].get(0xad, 0) for r in rows)
     print(f"  i32.wrap_i64 {wrap} i64.extend_i32_u {extu}")
