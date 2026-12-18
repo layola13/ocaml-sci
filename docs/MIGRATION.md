@@ -873,7 +873,8 @@ ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
 合法（后键不生效）；与 WHERE 十二条件/GROUP BY 八列/
 HAVING 十一条件/DISTINCT/LIMIT/OFFSET 可组合，聚合查询
 十一键均须指别名或分组列（含未选出的分组列），
-DISTINCT 十一键均须指结果列。第十二键、任一键未知列/
+DISTINCT 十一键均须指结果列。第十二键（当时，单元 66 起
+十二键）、任一键未知列/
 序数/尾逗号、UPDATE/DELETE 带 ORDER BY 均
 prepare/query/exec 报错 1 且 out 槽清零，
 query_json/step_json 按十一键字典序产行；
@@ -959,6 +960,25 @@ prepare/query/exec 报错 1 且 out 槽清零；ASM 第十四
 条件区落 scratch 71040 起（flag/col/name/val/op/val2/
 in_vals/in_n/like tokens），conn13 在 71640，至 71648、
 71680 内余 32、无需扩 scratch，既有布局不动）、
+sqlite 十二键 ORDER BY（单元 66，interp 与 ASM 同语义：
+ORDER BY col [ASC|DESC][, col2 [ASC|DESC]
+[, col3 [ASC|DESC][, col4 [ASC|DESC]
+[, col5 [ASC|DESC][, col6 [ASC|DESC]
+[, col7 [ASC|DESC][, col8 [ASC|DESC]
+[, col9 [ASC|DESC][, col10 [ASC|DESC]
+[, col11 [ASC|DESC][, col12 [ASC|DESC]]]]]]]]]]]]，至多十二键、
+各带方向，字典序比较，SQLite 类型序，NULL/NaN 每键
+最小（ASC 首、DESC 尾）、同值稳定保插入序，同列多键
+合法（后键不生效）；与 WHERE 十四条件/GROUP BY 八列/
+HAVING 十二条件/DISTINCT/LIMIT/OFFSET 可组合，聚合查询
+十二键均须指别名或分组列（含未选出的分组列），
+DISTINCT 十二键均须指结果列。第十三键、任一键未知列/
+序数/尾逗号、UPDATE/DELETE 带 ORDER BY 均
+prepare/query/exec 报错 1 且 out 槽清零，
+query_json/step_json 按十二键字典序产行；
+ASM 第十二键区落 scratch 71648（col/name/desc/item，
+至 71688，parser scratch 71680 扩至 73728，
+既有布局不动）、
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 
