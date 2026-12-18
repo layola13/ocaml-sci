@@ -98085,6 +98085,95 @@ L_BAD:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1
 |}) 0 "ok\n";
+  (* resweep13 combo: fd trio constants 3/3/0, parse_float
+     "1.5" = 1.5, hybrid ruled-family sentinel sum 72
+     (5 checks); fd/parse arms verified interpreter ok,
+     whole combo C ok exit 0 (ruled names succeed in the
+     interpreter, sentinel divergence is the ruled
+     strong-symbol route, no clean differential claimed). *)
+  run_case "sweep_hybrid_combo_resweep13" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const NUM = utf8:"1.5"
+@extern fd_open(&path: ptr, path_len: u64) -> i32
+@extern fd_read(h: u64, &out: ptr, cap: u64) -> i32
+@extern fd_close(h: u64) -> i32
+@extern sa_parse_float(&s: ptr, len: u64) -> f64
+@extern sa_std_tls_client_supported(&out: ptr) -> i32
+@extern sa_ts_available() -> i32
+@extern sa_keyring_available() -> i32
+@extern sa_mysql_supported(&out: ptr) -> i32
+@extern sqlite3_step(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    a = call @fd_open(&NUM, 3)
+    c = call @chk(a, 3)
+    cnt = add cnt, c
+    !c
+    !a
+    slot = alloc 8
+    store slot+0, 77 as u64
+    b = call @fd_read(9, &slot, 8)
+    c = call @chk(b, 3)
+    cnt = add cnt, c
+    !c
+    !b
+    d = call @fd_close(9)
+    c = call @chk(d, 0)
+    cnt = add cnt, c
+    !c
+    !d
+    f = call @sa_parse_float(&NUM, 3)
+    okf = fcmp_eq f, 1.5
+    c = call @chk(okf, 1)
+    cnt = add cnt, c
+    !c
+    !okf
+    !f
+    a = call @sa_std_tls_client_supported(&slot)
+    b = call @sa_ts_available()
+    d = call @sa_keyring_available()
+    e = call @sa_mysql_supported(&slot)
+    g = call @sqlite3_step(1)
+    v = load slot+0 as u64
+    s = add a, b
+    s = add s, d
+    s = add s, e
+    s = add s, g
+    s = add s, v
+    c = call @chk(s, 72)
+    cnt = add cnt, c
+    !c
+    !a
+    !b
+    !d
+    !e
+    !g
+    !v
+    !s
+    !slot
+    ok = eq cnt, 5
+    br ok -> L_OK, L_BAD
+L_OK:
+    !ok
+    !cnt
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !ok
+    !cnt
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* fd/parse_float mirror (abort-sentinel eval found 4 names
      outside the ruled stub families): fd_open/fd_read/fd_close
      constant 3/3/0 ignoring args, sa_parse_float trim +
