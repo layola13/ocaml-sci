@@ -1019,14 +1019,29 @@ LIMIT 不救界）。SELECT 项/WHERE/ORDER BY 列可限定
 项键同单表（别名或裸列名）；? 参数仍只在 WHERE/LIMIT
 按书写序绑定，ON 无参数。界外形一律报错 1 且 out 槽
 清零、不造行：聚合项/GROUP BY/HAVING 配 JOIN、自连接
-（全域无表别名）、三表、LEFT/RIGHT/FULL/CROSS/逗号
+（全域无表别名）、三表、LEFT（单元 68 当时报错，单元
+69 起支持）/RIGHT/FULL/CROSS/逗号
 连接、ON 非等值/多条件/非限定/同表两侧/字面量或 ?
 侧、限定聚合/GROUP BY/HAVING 参数、聚合查询限定
 ORDER BY、UPDATE/DELETE/INSERT..SELECT 限定 WHERE 列。
 ASM 连接行物化于 parser scratch 131072 起（stride 768、
 至多 128 行，scratch 扩至 262144），限定名数组于
 scratch 120000 起，JSON 缓冲扩至 524288 并移至 scratch
-之后（其余符号偏移不变），
+之后（其余符号偏移不变）、
+sqlite LEFT JOIN（单元 69，interp 与 ASM 同语义）：在
+单元 68 形上加 LEFT JOIN 与 LEFT OUTER JOIN 两形，t 行
+无任何 ON 等值命中时补一行、u 侧列全 NULL（补行在 t
+行序位置，有命中只出命中行），WHERE 连接后过滤（补行
+u 列 IS NULL 命中、u 列比较不命中，ON 命中但 WHERE 全
+筛掉不补行），DISTINCT/ORDER BY（NULL 最小，ASC 首、
+DESC 尾）/LIMIT 同单元 68 口径可组合；行数界仍 128 且
+补行计入（ON+WHERE 命中行，超界执行时报错 1、prepare
+只校验引用），ON 仍只等值限定列，聚合/GROUP BY/HAVING
+配 LEFT JOIN 仍报错；RIGHT/FULL/CROSS JOIN、三表、自
+连接、ON 多条件/非等值、裸 LEFT/LEFT OUTER（无 JOIN）、
+LEFT INNER、裸 OUTER 均报错 1 且 out 槽清零。ASM 左连
+接标志于 scratch 120008、补行 WHERE 求值经 scratch
+124096 零 NULL 单元、物化补行 u 区清零，既有布局不动，
 sys 文件内在函数与 sa_std_read.
 sa_std 声明 extern 已全覆盖；剩余工作为语料回归、边界加固与性能。
 

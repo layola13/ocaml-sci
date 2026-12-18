@@ -591,12 +591,20 @@ type my_result = {
    kept) follow SQLite.  Explicit items stay <= 8, * may
    expand to <= 16.  No aggregate item, GROUP BY or HAVING
    with JOIN, no self-join (no table aliases anywhere), no
-   third table, LEFT/RIGHT/FULL/CROSS/comma join, ON with
+   third table, RIGHT/FULL/CROSS/comma join (LEFT since
+   unit 69, below), ON with
    a non-equality, a second condition, an unqualified,
    same-table, literal or ? side, qualified aggregate /
    GROUP BY / HAVING arguments, qualified ORDER BY on an
    aggregate query, or qualified WHERE columns in UPDATE /
-   DELETE / INSERT .. SELECT: all SQLITE_ERROR (1).  No
+   DELETE / INSERT .. SELECT: all SQLITE_ERROR (1).
+   Unit 69 adds LEFT [OUTER] JOIN on the same shape: a t
+   row with no ON equality match yields one row with all
+   u cells NULL (in t-major position), WHERE still
+   applies after the join (so u-column comparisons drop
+   padded rows, IS NULL keeps them), and padded rows
+   count toward the 128 ON+WHERE row bound; RIGHT/FULL/
+   CROSS join and a bare LEFT stay SQLITE_ERROR (1).  No
    indexes, transactions, persistence in this slice. *)
 type sqlite_cell =
   | Sq_null
@@ -682,9 +690,10 @@ type sqlite_parsed =
   | Sq_insert of string * string list option * sqlite_value list list
   | Sq_insert_select of string * string list option * string
                         * string list option * sqlite_where
-  (* join: (second table, ON left ref, ON right ref) *)
+  (* join: (second table, LEFT flag, ON left ref, ON right ref) *)
   | Sq_select of bool * string
-                 * (string * sqlite_colref * sqlite_colref) option
+                 * (string * bool * sqlite_colref
+                    * sqlite_colref) option
                  * sqlite_item list option
                  * sqlite_where
                  * string list * sqlite_having * sqlite_order
@@ -1174,14 +1183,21 @@ let sq_parse (sql : string) : sqlite_parsed =
       let tname = name () in
       let join =
         let inner = accept_kw "INNER" in
-        if inner || accept_kw "JOIN" then begin
-          if inner then expect_kw "JOIN";
+        let left =
+          if inner then false
+          else if accept_kw "LEFT" then begin
+            ignore (accept_kw "OUTER");
+            true
+          end else false
+        in
+        if inner || left || accept_kw "JOIN" then begin
+          if inner || left then expect_kw "JOIN";
           let uname = name () in
           expect_kw "ON";
-          let left = colref () in
+          let lref = colref () in
           expect_char '=';
-          let right = colref () in
-          Some (uname, left, right)
+          let rref = colref () in
+          Some (uname, left, lref, rref)
         end else None
       in
       let where = opt_where () in
@@ -1561,15 +1577,15 @@ let sq_validate_where t (conds, _, _) =
    offset); validates the JOIN shape references that do not
    depend on items/WHERE/ORDER: second table exists, no
    self-join, ON refs qualified one per table with existing
-   columns.  Returns (t, u option, tables, on pair option)
-   with ON as (t column index, u column index). *)
+   columns.  Returns (t, u option, tables, on pair option,
+   LEFT flag) with ON as (t column index, u column index). *)
 let sq_select_tables db tname join =
   match sq_table_of db tname with
   | None -> raise (Sq_error 1)
   | Some t ->
       (match join with
-       | None -> (t, None, [ (tname, t, 0) ], None)
-       | Some (uname, left, right) ->
+       | None -> (t, None, [ (tname, t, 0) ], None, false)
+       | Some (uname, left, lref, rref) ->
            if sq_upper uname = sq_upper tname then
              raise (Sq_error 1);
            (match sq_table_of db uname with
@@ -1585,7 +1601,7 @@ let sq_select_tables db tname join =
                   | (None, _) -> raise (Sq_error 1)
                 in
                 let on =
-                  match side left, side right with
+                  match side lref, side rref with
                   | (0, Some a), (1, Some b) -> (a, b)
                   | (1, Some b), (0, Some a) -> (a, b)
                   | _ -> raise (Sq_error 1)
@@ -1593,7 +1609,7 @@ let sq_select_tables db tname join =
                 (t, Some u,
                  [ (tname, t, 0);
                    (uname, u, List.length t.sq_cols) ],
-                 Some on)))
+                 Some on, left)))
 
 (* Resolve a column reference over the FROM tables to a
    joined-row index; unknown qualifier/column and an
@@ -1689,7 +1705,7 @@ let sq_validate db = function
        | _ -> raise (Sq_error 1))
   | Sq_select (distinct, tname, join, cols, where, group,
                having, order, _, _) ->
-      let (t, _u, tables, _on) =
+      let (t, _u, tables, _on, _left) =
         sq_select_tables db tname join
       in
       begin
@@ -1965,7 +1981,7 @@ let sq_select db binds = function
                having, order, limit, offset)
     as stmt ->
       sq_validate db stmt;
-      let (t, u_opt, tables, on_opt) =
+      let (t, u_opt, tables, on_opt, left_join) =
         sq_select_tables db tname join
       in
       let items = Option.value cols ~default:[] in
@@ -1976,31 +1992,41 @@ let sq_select db binds = function
       (* Plain rows, or joined rows (t cells then u cells)
          in t-major order for a JOIN: ON equality first
          (NULL/NaN never matches), WHERE after, at most
-         128 matching rows (unit 68 bound). *)
+         128 matching rows (unit 68 bound).  LEFT JOIN
+         (unit 69): a t row with no ON match at all (WHERE
+         does not count) yields one padded row, u cells
+         NULL, still WHERE-filtered and inside the bound. *)
       let filtered =
         match u_opt, on_opt with
         | Some u, Some (on_t, on_u) ->
             let acc = ref [] in
+            let emit row =
+              if sq_where_matches
+                   (fun ref ->
+                      List.nth row (sq_resolve_ref tables ref))
+                   binds where
+              then begin
+                if List.length !acc >= 128 then
+                  raise (Sq_error 1);
+                acc := row :: !acc
+              end
+            in
             List.iter
               (fun trow ->
+                 let matched = ref false in
                  List.iter
                    (fun urow ->
                       if sq_cell_cmp (List.nth trow on_t)
                            (List.nth urow on_u) = Some 0
                       then begin
-                        let row = trow @ urow in
-                        if sq_where_matches
-                             (fun ref ->
-                                List.nth row
-                                  (sq_resolve_ref tables ref))
-                             binds where
-                        then begin
-                          if List.length !acc >= 128 then
-                            raise (Sq_error 1);
-                          acc := row :: !acc
-                        end
+                        matched := true;
+                        emit (trow @ urow)
                       end)
-                   u.sq_rows)
+                   u.sq_rows;
+                 if left_join && not !matched then
+                   emit
+                     (trow
+                      @ List.map (fun _ -> Sq_null) u.sq_cols))
               t.sq_rows;
             List.rev !acc
         | _ ->
