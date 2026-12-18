@@ -17,6 +17,7 @@ bear_sysfile_test.txt
 !tools/wasm_perf.mjs
 !tools/wasm_host_pure.mjs
 !tools/wasm_net_bridge.mjs
+!tools/wasm_net_bench.mjs
 !examples/tls_echo_server.mjs
 !examples/tls_echo_client.mjs
 !tools/wasm_ssh_bridge.cjs

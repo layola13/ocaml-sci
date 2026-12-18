@@ -168,6 +168,7 @@ type layout = {
   externs : func_sig list; (* reachable only (unit 17 trim) *)
   externs_all : func_sig list; (* pre-trim, for the audit line *)
   reachable : (string, bool) Hashtbl.t;
+  inline_set : (string, bool) Hashtbl.t; (* unit 88d leaf inline *)
 }
 
 let const_bytes lay_index (c : const_decl) : string =
@@ -255,7 +256,105 @@ let collect_texts (m : module_) : string list =
    everything consistently; vtable slots are roots, so no vtable
    byte ever names a dropped function, and the host Proxy only
    ever sees imports that are actually called. *)
-let compute_reachable (m : module_) sig_of defined =
+(* Unit 88d leaf inlining: process-level hot paths run under
+   Liftoff until tier-up, where a defined-function call per loop
+   iteration costs ~2x the inlined body (call20m net-of-hello
+   74.5 -> 36.4ms hand-inlined; in-process TurboFan only 0.98x).
+   Eligible callees: defined, non-fallible, <= 8 instructions, single call site,
+   no calls (leaf, so one level and no recursion), no alloc /
+   transfer / try / va / native (provenance and status machinery
+   stay call-shaped), no borrowed params or return (an inlined
+   assign chain would make a borrowed result look owning and
+   emit a real release), no float params or return (param binding
+   is a plain assign; int/ptr are all i64 locals).  Call sites
+   expand in emit_function with renamed registers/labels;
+   reachability does not mark a candidate from a direct Call
+   edge (roots and vtable slots still mark it, so an exported or
+   address-taken candidate keeps its body).  Corpus sample:
+   157 of 278 defined calls are leaf-small. *)
+let inline_budget_env name default =
+  match Sys.getenv_opt name with
+  | Some s -> (try int_of_string s with _ -> default)
+  | None -> default
+
+let inline_candidates (m : module_) defined =
+  (* call-site budget: inlining a 16-inst leaf at hundreds of
+     sa_std sites grew examples 644KB -> 1.39MB; cap total
+     expanded instructions per candidate.  Unit 89 pricing:
+     budget knobs are env-tunable for the ladder measurement
+     (tools/wasm_inline_pricing.py); defaults are the landed
+     budget.  MAX_EXPANDED <= 0 means no expanded cap.
+     Unit 89 landed budget, priced on the ladder: tier1
+     <=8 inst at <=8 sites (examples size unchanged, corpus
+     sample slightly smaller; multi4 process net 75.7 ->
+     16-28ms), tier2 <=24 inst at a single site (examples
+     -9B, sample +2.6% median 492 -> 495; leaf13 process
+     net 76 -> ~47ms).  9-24 inst at multiple sites priced
+     sample +10-12% and was not taken (leaf17x4-shaped
+     gains foregone); 16 inst unbounded was examples
+     644KB -> 1.39MB. *)
+  let max_inst =
+    inline_budget_env "SA_WASM_INLINE_MAX_INST" 8 in
+  let max_sites =
+    inline_budget_env "SA_WASM_INLINE_MAX_SITES" 8 in
+  let max_expanded =
+    inline_budget_env "SA_WASM_INLINE_MAX_EXPANDED" 0 in
+  (* second tier (unit 89): a larger leaf may inline at fewer
+     sites; disabled when MAX_INST2 <= 0 *)
+  let max_inst2 =
+    inline_budget_env "SA_WASM_INLINE_MAX_INST2" 24 in
+  let max_sites2 =
+    inline_budget_env "SA_WASM_INLINE_MAX_SITES2" 1 in
+  let sites = Hashtbl.create 64 in
+  Array.iter
+    (fun inst ->
+       match inst.body with
+       | Call { func; _ } ->
+           Hashtbl.replace sites func
+             ((match Hashtbl.find_opt sites func with
+               | Some n -> n | None -> 0) + 1)
+       | _ -> ())
+    m.insts;
+  let set = Hashtbl.create 32 in
+  List.iter
+    (fun s ->
+       if s.fkind <> External && not s.return_fallible
+          && not s.is_variadic && not s.should_panic
+          && not (is_float s.return_ty)
+          && s.return_cap <> Some Borrow
+          && List.for_all
+               (fun p -> not (is_float p.pty) && p.pcap <> Borrow)
+               s.params
+       then begin
+         let (start, stop) = func_range m s in
+         let n_sites =
+           match Hashtbl.find_opt sites s.fname with
+           | Some n -> n | None -> 0
+         in
+         if n_sites >= 1
+            && ((stop - start <= max_inst
+                 && n_sites <= max_sites)
+                || (max_inst2 > 0
+                    && stop - start <= max_inst2
+                    && n_sites <= max_sites2))
+            && (max_expanded <= 0
+                || (stop - start) * n_sites <= max_expanded)
+         then begin
+           let ok = ref true in
+           for i = start to stop - 1 do
+             match m.insts.(i).body with
+             | Call _ | Call_indirect _ | Alloc _ | Transfer _
+             | Try_op _ | Try_bare _ | Early_return | Va_op _
+             | Native _ -> ok := false
+             | _ -> ()
+           done;
+           if !ok then Hashtbl.replace set s.fname true
+         end
+       end)
+    defined;
+  set
+
+let compute_reachable (m : module_) sig_of defined inline_set =
   let reach = Hashtbl.create 64 in
   let work = ref [] in
   let mark name =
@@ -285,7 +384,9 @@ let compute_reachable (m : module_) sig_of defined =
         let (start, stop) = func_range m s in
         for i = start to stop - 1 do
           match m.insts.(i).body with
-          | Call { func; _ } -> mark func
+          | Call { func; _ } ->
+              (* unit 88d: inlined at every direct call site *)
+              if not (Hashtbl.mem inline_set func) then mark func
           | Call_indirect { carried_sig = Some nm; _ } -> mark nm
           | _ -> ()
         done
@@ -301,7 +402,8 @@ let build_layout (m : module_) : layout =
   (* unit 17/28: trim extern imports and defined functions
      unreachable from the DCE roots before assigning function
      indices (see compute_reachable) *)
-  let reachable = compute_reachable m sig_of defined_all in
+  let inline_set = inline_candidates m defined_all in
+  let reachable = compute_reachable m sig_of defined_all inline_set in
   let externs =
     List.filter (fun s -> Hashtbl.mem reachable s.fname) externs_all
   in
@@ -401,7 +503,7 @@ let build_layout (m : module_) : layout =
   let memory_pages = max 1 ((heap_base + 65535) / 65536) in
   { func_index; sig_of; const_addr; text_addr; texts = List.rev !texts;
     heap_base; memory_pages; has_table; defined; defined_all;
-    externs; externs_all; reachable }
+    externs; externs_all; reachable; inline_set }
 
 (* ---------- per-function emission ---------- *)
 
@@ -3925,12 +4027,164 @@ let peephole_body (n_params : int) (s : string) : string =
   in
   go 3 s
 
+(* Unit 88d: expand direct calls to inline candidates.  Registers
+   and labels are renamed with a per-site prefix; params bind by
+   assign (args are side-effect-free values, fresh dsts cannot
+   clobber caller regs); Return becomes assign-to-dst + jmp to a
+   continuation label appended after the body (fall-off-end falls
+   into it).  Float args are excluded at the call site as well as
+   in candidate selection, so every renamed local is i64. *)
+let expand_inline_calls m lay (insts : instruction list) =
+  let counter = ref 0 in
+  let rename_value f = function
+    | Reg r -> Reg (f r)
+    | v -> v
+  in
+  let rename_body f lf = function
+    | Alloc { dst; size; stack; arena } ->
+        Alloc { dst = f dst; size = rename_value f size; stack; arena }
+    | Load { dst; base; offset; ty; is_take } ->
+        Load { dst = f dst; base = f base; offset; ty; is_take }
+    | Store { base; offset; value; ty } ->
+        Store { base = f base; offset; value = rename_value f value; ty }
+    | Atomic_load { dst; base; offset; ty; ordering } ->
+        Atomic_load { dst = f dst; base = f base; offset; ty; ordering }
+    | Atomic_store { base; offset; value; ordering; ty } ->
+        Atomic_store { base = f base; offset;
+                       value = rename_value f value; ordering; ty }
+    | Cmpxchg { dst; ok; base; offset; expected; new_value; ty;
+                succ_ordering; fail_ordering } ->
+        Cmpxchg { dst = f dst;
+                  ok = (match ok with Some r -> Some (f r) | None -> None);
+                  base = f base; offset;
+                  expected = rename_value f expected;
+                  new_value = rename_value f new_value; ty;
+                  succ_ordering; fail_ordering }
+    | Atomic_rmw { dst; base; offset; value; rmw_op; ordering; ty } ->
+        Atomic_rmw { dst = f dst; base = f base; offset;
+                     value = rename_value f value; rmw_op; ordering; ty }
+    | Fence o -> Fence o
+    | Borrow { dst; src; mut } -> Borrow { dst = f dst; src = f src; mut }
+    | Move_inst r -> Move_inst (f r)
+    | Release r -> Release (f r)
+    | Assign { dst; src } -> Assign { dst = f dst; src = rename_value f src }
+    | Op { dst; op; a; b; c; target_ty } ->
+        Op { dst = f dst; op; a = rename_value f a;
+             b = (match b with Some v -> Some (rename_value f v) | None -> None);
+             c = (match c with Some v -> Some (rename_value f v) | None -> None);
+             target_ty }
+    | Ptr_add { dst; base; off } ->
+        Ptr_add { dst = f dst; base = f base; off = rename_value f off }
+    | Jmp l -> Jmp (lf l)
+    | Br { cond; then_label; else_label } ->
+        Br { cond = f cond; then_label = lf then_label;
+             else_label = lf else_label }
+    | Br_null { reg; null_label; notnull_label } ->
+        Br_null { reg = f reg; null_label = lf null_label;
+                  notnull_label = lf notnull_label }
+    | Call _ | Call_indirect _ | Try_op _ | Try_bare _ | Early_return
+    | Va_op _ | Native _ | Transfer _ as b -> b
+    | Panic v -> Panic (rename_value f v)
+    | Panic_msg { code; msg; len } ->
+        Panic_msg { code = rename_value f code;
+                    msg = (match msg with
+                           | Some v -> Some (rename_value f v) | None -> None);
+                    len = (match len with
+                           | Some v -> Some (rename_value f v) | None -> None) }
+    | Return v ->
+        Return (match v with Some v -> Some (rename_value f v) | None -> None)
+    | Raw_cast { dst; src } -> Raw_cast { dst = f dst; src = f src }
+    | Assume_safe { dst; src } -> Assume_safe { dst = f dst; src = f src }
+    | Assume_borrow { dst; src; mut } ->
+        Assume_borrow { dst = f dst; src = f src; mut }
+    | Memcpy { dst; src; n } ->
+        Memcpy { dst = rename_value f dst; src = rename_value f src;
+                 n = rename_value f n }
+    | Memset { dst; val_byte; n } ->
+        Memset { dst = rename_value f dst;
+                 val_byte = rename_value f val_byte;
+                 n = rename_value f n }
+    | Memmove { dst; src; n } ->
+        Memmove { dst = rename_value f dst; src = rename_value f src;
+                  n = rename_value f n }
+    | Rdtsc r -> Rdtsc (f r)
+    | Label l -> Label (lf l)
+  in
+  let expand inst =
+    match inst.body with
+    | Call { dst; func; args }
+      when Hashtbl.mem lay.inline_set func ->
+        (match Hashtbl.find_opt lay.sig_of func with
+         | Some cs
+           when List.length args = List.length cs.params
+                && List.for_all
+                     (fun a -> match a.aval with
+                        | Float_lit _ -> false | _ -> true)
+                     args ->
+             incr counter;
+             let p = Printf.sprintf "__inl%d_" !counter in
+             let f r = p ^ r in
+             let cont = p ^ "cont" in
+             let binds =
+               List.map2
+                 (fun prm arg ->
+                    { inst with
+                      body = Assign { dst = f prm.pname; src = arg.aval } })
+                 cs.params args
+             in
+             let (start, stop) = func_range m cs in
+             let callee =
+               List.init (stop - start) (fun i -> m.insts.(start + i))
+             in
+             (* straight-line shape (no internal branches, at most
+                a trailing Return): no continuation label/jmp, the
+                body merges into the caller's segment -- the cont
+                segment otherwise costs more bytes than the call *)
+             let straight =
+               let rec go = function
+                 | [] -> true
+                 | [ { body = Return _; _ } ] -> true
+                 | { body = (Jmp _ | Br _ | Br_null _ | Return _); _ }
+                   :: _ -> false
+                 | _ :: rest -> go rest
+               in
+               go callee
+             in
+             let body =
+               callee
+               |> List.concat_map (fun ci ->
+                    match ci.body with
+                    | Return v ->
+                        let assign =
+                          match dst, v with
+                          | Some d, Some v ->
+                              [ { ci with
+                                  body = Assign { dst = d;
+                                                  src = rename_value f v } } ]
+                          | Some d, None ->
+                              [ { ci with
+                                  body = Assign { dst = d; src = Imm 0L } } ]
+                          | None, _ -> []
+                        in
+                        if straight then assign
+                        else assign @ [ { ci with body = Jmp cont } ]
+                    | Label _ when straight -> []
+                    | _ -> [ { ci with body = rename_body f f ci.body } ])
+             in
+             if straight then binds @ body
+             else binds @ body @ [ { inst with body = Label cont } ]
+         | _ -> [ inst ])
+    | _ -> [ inst ]
+  in
+  List.concat_map expand insts
+
 let emit_function m lay type_index_of returns_owning alloc_helper
     release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
   let (start, stop) = func_range m sig_ in
   let insts =
     rewrite_copies lay returns_owning sig_
-      (List.init (stop - start) (fun i -> m.insts.(start + i)))
+      (expand_inline_calls m lay
+         (List.init (stop - start) (fun i -> m.insts.(start + i))))
   in
   (* fallible result registers: dst of fallible call, propagated
      through assign/borrow/raw_cast/assume (computed before the

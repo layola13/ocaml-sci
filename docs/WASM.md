@@ -1353,3 +1353,88 @@ net_wait interest 校验
 1942/1942，test_wasm
 76/76。详见
 RESULT-WASM-UNIT87.md。
+
+## unit88 性能轮
+
+启动/体积/热路径对
+bear asm 与 sunny-js
+同案测量（tools/
+wasm_cross_bench.py）：
+wasm 体积百字节级
+（asm bin 23KB、js
+442KB），in-process
+热路径与 asm 同档或
+胜，进程级卡 Liftoff
+tier-up 前；启动
+node 地板 85-88ms，
+完整度轮后 pure/ext/
+net 首导入各约
+11ms。优化三节：
+宿主自启用 V8
+compile cache
+（WASM_COMPILE_
+CACHE=0 可关，pure/
+ext 程序省约
+4-5ms）；ext 462
+方法五 chunk 懒代理
+（首呼只建所属
+chunk，env_get
+105.5→99.0ms）；
+发射器内联 ≤8 inst
+单调用点 leaf 函数
+（call20m 进程 net
+81.9→37.7ms，语料
+样本 +0.43%，
+examples 不变）。
+契约项仍等裁决。
+详见
+RESULT-WASM-UNIT88.md。
+
+## unit89 leaf inline 预算
+
+多点 leaf inline
+预算阶梯定价
+（tools/wasm_inline_
+pricing.py，env 旋钮
+SA_WASM_INLINE_*）：
+小叶多点免费
+（8inst/8点 examples
+不变、样本略缩），
+大叶单点便宜
+（24inst/1点
+examples -9B、样本
++2.6% med 492→495），
+9-24inst 多点样本
++10%+ 不取，16inst
+不限 examples 2.15x。
+落地双档默认
+(8,8)+(24,1)：
+multi4 进程 net
+75.7→16-28ms，
+leaf13 76→~47ms，
+in-process 平
+（收益在 Liftoff）。
+契约项仍等裁决。
+详见
+RESULT-WASM-UNIT89.md。
+
+## unit90 net bridge
+
+rpc 唤醒 postMessage
+替 1ms 轮询：rpc_noop
+1.22→0.15ms，pingpong64
+4.5→0.15ms。SAB 二进制
+旁路（data >8KiB 原始
+字节，host 仍 base64）：
+512K write+read
+11-15→2.8-3.1ms，bulk
+1MiB →66-72MBps。
+启动地板：worker
+isolate boot 73ms
+（requires 免费），
+eager spawn 已重叠
+net import；再提前
+只省 ~2-3ms 不取。
+契约项仍等裁决。
+详见
+RESULT-WASM-UNIT90.md。

@@ -375,7 +375,15 @@ export function makeExtEnv(H) {
       return BigInt(h);
     } catch { return 0n; }
   };
-  return {
+  // Unit 88c startup: the 462-method surface is built in five
+  // source-order chunks (main / fs / process / json / growvec)
+  // behind a lazy proxy: first call to a name builds chunks only
+  // up to its own (makeExtEnv full build measured ~5ms; a fmt/env
+  // program now builds chunk 0 only). Chunk name sets are
+  // disjoint (verified 170+172+56+64=462, no overrides), so
+  // stop-at-first-hit matches the old spread semantics.
+  // Enumeration (ownKeys) builds all chunks.
+  const chunkBuilders = [() => ({
     // fmt family (interp fmt_new handles). Handle i64 base
     // 16/8 is Printf %Lx/%Lo (unsigned two's-complement
     // digits, unit 76a fix; previously signed "-ff" form);
@@ -1394,7 +1402,7 @@ export function makeExtEnv(H) {
     // interp semantics: status codes 1 inval / 2 bad handle /
     // 3 not found / 4 permission / 5 nomem / 6 other; out-params
     // zeroed before the attempt where interp does so.
-    ...(() => {
+  }), () => {
       const errCode = (e) => { noteErrno(e); return ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
         EINVAL: 1n, EFAULT: 1n, EBADF: 2n, ENOMEM: 5n,
         EEXIST: 6n }[e?.code] ?? 6n); };
@@ -3218,7 +3226,7 @@ export function makeExtEnv(H) {
           } catch (e) { return errCode(e); }
         },
       };
-    })(),
+  },
     // ---- unit 41: sa_std_process family, interp semantics.
     // Real children live in the bridge worker (node spawn);
     // status codes mirror fs_err_code (1 inval / 2 bad handle /
@@ -3226,7 +3234,7 @@ export function makeExtEnv(H) {
     // zeroed first where interp does so. Raw status = waitpid
     // encoding (exit<<8 | signal); core-dump bit and stopped
     // status are not observable via node and stay 0/-1.
-    ...(() => {
+  () => {
       const errCode = (e) => { noteErrno(e); return ({ ENOENT: 3n, EACCES: 4n, EPERM: 4n,
         EINVAL: 1n, EFAULT: 1n, EBADF: 2n, ENOMEM: 5n }[e?.code] ?? 6n); };
       const procs = new Map();   // handle -> {wid,pid,pgid,pidfd,status}
@@ -3646,7 +3654,7 @@ export function makeExtEnv(H) {
         sa_std_process_spawn_stream_command_ext_groups(...a) { return commandExt("spawn_stream", "groups", a); },
         sa_std_process_spawn_stream_command_ext_chroot(...a) { return commandExt("spawn_stream", "chroot", a); },
       };
-    })(),
+  },
     // ---- unit 44: sa_json_writer family + sa_json_buffer trio
     // (adjacent: finish results are read back through them).
     // Byte-exact mirror of interp jwriter (lib/interp.ml):
@@ -3657,7 +3665,7 @@ export function makeExtEnv(H) {
     // Codes: 0 ok, 1 invalid/incomplete, 2 bad handle.
     // 44b: node registry + sa_json_parse/sa_json_free (adjacent,
     // write_node needs a node source) + pretty node writing.
-    ...(() => {
+  () => {
       const writers = new Map();  // handle -> writer state
       const buffers = new Map();  // handle -> Buffer
       const nodes = new Map();    // handle -> jval (unit 44b)
@@ -4688,7 +4696,7 @@ export function makeExtEnv(H) {
           return buffers.delete(Number(h)) ? 0n : 2n;
         },
       };
-    })(),
+  }, () => ({
     // unit 77a growvec new+len: max 0 defaults to
     // 1048576; overflow panics 1216 -- interp compares
     // eff_max against Int64.to_int(Int64.max_int/elem),
@@ -4806,5 +4814,25 @@ export function makeExtEnv(H) {
     },
     sa_growvec_free(gv) { return undefined; },
 
+  })];
+  const built = {};
+  let nextChunk = 0;
+  const buildUntil = (name) => {
+    while (!(name in built) && nextChunk < chunkBuilders.length)
+      Object.assign(built, chunkBuilders[nextChunk++]());
+    return built[name];
   };
+  const buildAll = () => {
+    while (nextChunk < chunkBuilders.length)
+      Object.assign(built, chunkBuilders[nextChunk++]());
+  };
+  return new Proxy(built, {
+    get(t, name) { return name in t ? t[name] : buildUntil(name); },
+    has(t, name) { return name in t || buildUntil(name) !== undefined; },
+    ownKeys(t) { buildAll(); return Reflect.ownKeys(t); },
+    getOwnPropertyDescriptor(t, name) {
+      if (!(name in t)) buildUntil(name);
+      return Reflect.getOwnPropertyDescriptor(t, name);
+    },
+  });
 }
