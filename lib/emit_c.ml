@@ -2898,6 +2898,19 @@ let emit_c (m : module_) : string =
   emit "  fprintf(stderr, \"panic %llu\\n\", (unsigned long long)code);";
   emit "  exit((int)(128 + (code & 127)));";
   emit "}";
+  (* Data-arm over-read cap (muse 62170): the interpreter
+     bytes_of_ptr bounds-checks ptr+len against its 1 GiB
+     max_block_bytes and panics 101 past it (arms with a
+     catch-all return their sentinel instead).  Generated C
+     has no bounds table, so a huge positive length on a
+     small buffer over-reads in memcpy/malloc/parser loops.
+     Core entry funnels cap data lengths at the same 1 GiB:
+     sentinel-returning funnels fail with their existing
+     bad-input code, panic arms sa_panic(101).  Sub-cap
+     oversized lengths still over-read (the interpreter
+     zero-grows its block); that class needs an allocation
+     registry and stays registered. *)
+  emit "#define SA_CX_DATA_MAX 1073741824LL";
   emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
   List.iter
     (fun (s : func_sig) ->
@@ -2906,7 +2919,7 @@ let emit_c (m : module_) : string =
          | "sa_print_bytes" | "sys_print" ->
              emit
                (Printf.sprintf
-                  "static void %s(void *msg, uint64_t len) { fwrite(msg, 1, (int64_t)len > 0 ? (size_t)len : 0, stdout); fflush(stdout); }"
+                  "static void %s(void *msg, uint64_t len) { if ((int64_t)len > SA_CX_DATA_MAX) sa_panic(101); fwrite(msg, 1, (int64_t)len > 0 ? (size_t)len : 0, stdout); fflush(stdout); }"
                   (sanitize s.fname))
          | "sys_exit" | "sa_sys_exit" ->
              emit
@@ -2921,7 +2934,7 @@ let emit_c (m : module_) : string =
          | "sys_write_file" ->
              (* interp native_sys: create/truncate, bytes written
                 or -1 on any failure; path is length-delimited *)
-             emit "static int64_t sys_write_file(void *path, uint64_t plen, void *data, uint64_t dlen) {";
+             emit "static int64_t sys_write_file(void *path, uint64_t plen, void *data, uint64_t dlen) { if ((int64_t)plen > SA_CX_DATA_MAX || (int64_t)dlen > SA_CX_DATA_MAX) return -1;";
              emit "  char *p = (char *)malloc((size_t)plen + 1);";
              emit "  if (!p) return -1;";
              emit "  memcpy(p, path, (size_t)plen); p[plen] = 0;";
@@ -2934,7 +2947,7 @@ let emit_c (m : module_) : string =
          | "sys_read_file" ->
              (* interp native_sys: whole file into a fresh buffer,
                 length via out slot (zeroed first), null on failure *)
-             emit "static void *sys_read_file(void *path, uint64_t plen, void *out_len) {";
+             emit "static void *sys_read_file(void *path, uint64_t plen, void *out_len) { if ((int64_t)plen > SA_CX_DATA_MAX) { *(uint64_t *)out_len = 0; return (void *)0; }";
              emit "  *(uint64_t *)out_len = 0;";
              emit "  char *p = (char *)malloc((size_t)plen + 1);";
              emit "  if (!p) return (void *)0;";
@@ -3017,6 +3030,7 @@ let emit_c (m : module_) : string =
 static uint64_t *sa_fmt_lens SA_UNUSED;
 static uint64_t sa_fmt_n SA_UNUSED;
 static SA_UNUSED uint64_t sa_fmt_new(const char *data, uint64_t len) {
+  if ((int64_t)len > SA_CX_DATA_MAX) sa_panic(101);
   sa_fmt_bufs = realloc(sa_fmt_bufs, (sa_fmt_n + 1) * sizeof(char *));
   sa_fmt_lens = realloc(sa_fmt_lens, (sa_fmt_n + 1) * sizeof(uint64_t));
   char *copy = malloc(len ? (size_t)len : 1);
@@ -3497,7 +3511,8 @@ static SA_UNUSED int32_t sa_cx_base64url_encode(void *data, int64_t dlen,
                                                 void *out_len) {
   static const char tbl[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-  if (dlen < 0 || (dlen > 0 && !data)) return 1;
+  if (dlen < 0 || dlen > SA_CX_DATA_MAX || (dlen > 0 && !data))
+    return 1;
   if (!out_len) return 1;
   int64_t rem = dlen % 3;
   uint64_t need = (uint64_t)(dlen / 3) * 4 + (rem ? (uint64_t)rem + 1 : 0);
@@ -3539,7 +3554,8 @@ static SA_UNUSED int sa_cx_b64url_val(unsigned char ch) {
 static SA_UNUSED int32_t sa_cx_base64url_decode(void *data, int64_t dlen0,
                                                 void *out, uint64_t cap,
                                                 void *out_len) {
-  if (dlen0 < 0 || (dlen0 > 0 && !data)) return 1;
+  if (dlen0 < 0 || dlen0 > SA_CX_DATA_MAX || (dlen0 > 0 && !data))
+    return 1;
   const unsigned char *s = (const unsigned char *)data;
   int64_t n = dlen0;
   while (n > 0 && s[n - 1] == '=') n--;
@@ -3568,7 +3584,7 @@ static SA_UNUSED int32_t sa_cx_base64url_decode(void *data, int64_t dlen0,
   return 0;
 }
 static SA_UNUSED uint64_t sa_cx_b64dec(void *in, int64_t len, void *out) {
-  if (len <= 0 || !in) return 0;
+  if (len <= 0 || len > SA_CX_DATA_MAX || !in) return 0;
   const unsigned char *s = (const unsigned char *)in;
   unsigned char *o = (unsigned char *)out;
   uint64_t m = 0;
@@ -3608,7 +3624,7 @@ static SA_UNUSED uint64_t sa_cx_b64dec(void *in, int64_t len, void *out) {
   return m;
 }
 static SA_UNUSED uint64_t sa_cx_hexdec(void *in, int64_t len, void *out) {
-  if (len > 0 && (!in || !out)) return 0;
+  if (len > SA_CX_DATA_MAX || (len > 0 && (!in || !out))) return 0;
   if (len <= 0) return 0;
   const unsigned char *s = (const unsigned char *)in;
   unsigned char *o = (unsigned char *)out;
@@ -3629,7 +3645,9 @@ static SA_UNUSED uint64_t sa_cx_hexdec(void *in, int64_t len, void *out) {
 }
 static SA_UNUSED uint64_t sa_cx_mfind_u8(void *hay, int64_t hlen,
                                          void *ndl, int64_t nlen) {
-  if (hlen > 0 && !hay) return (uint64_t)hlen;
+  if (hlen > SA_CX_DATA_MAX || nlen > SA_CX_DATA_MAX ||
+      (hlen > 0 && !hay))
+    return (uint64_t)hlen;
   int64_t hay_len = hlen <= 0 ? 0 : hlen;
   if (nlen == 0) return 0;
   if (nlen > hay_len) return (uint64_t)hay_len;
@@ -3644,7 +3662,7 @@ static SA_UNUSED uint64_t sa_cx_mfind_u8(void *hay, int64_t hlen,
 static SA_UNUSED uint64_t sa_cx_mfind_u32(void *hay, int64_t cnt,
                                           uint32_t needle) {
   if (cnt <= 0) return (uint64_t)cnt;
-  if (!hay) return (uint64_t)cnt;
+  if (!hay || cnt > SA_CX_DATA_MAX / 4) return (uint64_t)cnt;
   const unsigned char *h = (const unsigned char *)hay;
   for (int64_t i = 0; i < cnt; i++) {
     uint32_t w = (uint32_t)h[i * 4] | ((uint32_t)h[i * 4 + 1] << 8)
@@ -3662,7 +3680,7 @@ static SA_UNUSED uint64_t sa_cx_esc_html(void *in, int64_t len,
      The interpreter reads the whole input before copying out,
      so stage through a temp buffer to keep in == out aliasing
      equivalent. */
-  if (len <= 0 || !in || !out) return 0;
+  if (len <= 0 || len > SA_CX_DATA_MAX || !in || !out) return 0;
   if ((uint64_t)len > (uint64_t)-1 / 6) return 0;
   const unsigned char *s = (const unsigned char *)in;
   char *tmp = malloc((size_t)len * 6);
@@ -9665,6 +9683,7 @@ static SA_UNUSED uint64_t sa_cx_mp_input_len(uint64_t len) {
   return (int64_t)len > 0 ? len : 0;
 }
 static SA_UNUSED char *sa_cx_mp_dup(const char *p, uint64_t len) {
+  if ((int64_t)len > SA_CX_DATA_MAX) sa_panic(101);
   char *copy = malloc(len ? (size_t)len : 1);
   if (len) memcpy(copy, p, (size_t)len);
   return copy;
@@ -10318,7 +10337,7 @@ static SA_UNUSED int sa_cx_rx_input(void *ptr, int64_t len,
     (*out)[0] = 0;
     return 1;
   }
-  if (!ptr || len > (int64_t)1 << 62) return 0;
+  if (!ptr || len > SA_CX_DATA_MAX) return 0;
   const unsigned char *p = (const unsigned char *)ptr;
   uint64_t n = (uint64_t)len;
   if (truncate_nul || reject_nul) {
@@ -12834,7 +12853,7 @@ static SA_UNUSED char *sa_cx_json_bytes(void *p, int64_t len,
     *len_out = 0;
     return sa_cx_json_dup("", 0);
   }
-  if (!p) return 0;
+  if (!p || len > SA_CX_DATA_MAX) return 0;
   *len_out = (uint64_t)len;
   return sa_cx_json_dup(p, (uint64_t)len);
 }
@@ -15582,6 +15601,7 @@ static SA_UNUSED void sa_cx_toml_set_err(const char *s, uint64_t n) {
    mutating so aliased inputs read as the interpreter's. */
 static SA_UNUSED char *sa_cx_toml_snapshot(const void *p, int64_t len,
                                            uint64_t *out_len) {
+  if (len > SA_CX_DATA_MAX) sa_panic(101);
   if (len <= 0) {
     *out_len = 0;
     return sa_cx_toml_dup("", 0);
@@ -15597,7 +15617,7 @@ static SA_UNUSED uint64_t sa_cx_toml_parse(void *bytes, uint64_t len_slot) {
     sa_cx_toml_set_err("toml: invalid argument (null bytes)", 35);
     return 0;
   }
-  if (len < 0) {
+  if (len < 0 || len > SA_CX_DATA_MAX) {
     sa_cx_toml_set_err("toml: invalid argument (null bytes)", 35);
     return 0;
   }
@@ -18480,6 +18500,7 @@ static SA_UNUSED uint64_t sa_cx_yaml_register(sa_cx_yval *root) {
 }
 static SA_UNUSED char *sa_cx_yaml_snapshot(void *ptr, int64_t len,
                                            uint64_t *n_out) {
+  if (len > SA_CX_DATA_MAX) sa_panic(101);
   uint64_t n = len > 0 ? (uint64_t)len : 0;
   *n_out = n;
   return sa_cx_ydup(ptr ? (const char *)ptr : "", n);
@@ -18493,7 +18514,7 @@ static SA_UNUSED uint64_t sa_cx_yaml_parse_common(void *bytes,
                                                   int64_t index) {
   sa_cx_yaml_set_err("", 0);
   int64_t len = (int64_t)len_slot;
-  if (len < 0 || (len > 0 && !bytes)) {
+  if (len < 0 || len > SA_CX_DATA_MAX || (len > 0 && !bytes)) {
     sa_cx_yaml_set_err("yaml: invalid argument (null bytes)", 35);
     return 0;
   }
@@ -18971,6 +18992,7 @@ static SA_UNUSED int32_t sa_cx_comp_encode(int64_t fmt, void *data,
   /* interpreter bytes_of_ptr: len <= 0 (as int64) is empty */
   uint64_t n = len > 0 ? (uint64_t)len : 0;
   if (n && !data) return 1;
+  if (len > SA_CX_DATA_MAX) sa_panic(101);
   const char *src = n ? (const char *)data : "";
   uint64_t body_len;
   char *body = sa_cx_comp_stored(src, n, &body_len);
@@ -19015,6 +19037,7 @@ static SA_UNUSED int32_t sa_cx_comp_decode(int64_t fmt, void *data,
   if (!out) return 1;
   uint64_t n = len > 0 ? (uint64_t)len : 0;
   if (n && !data) return 1;
+  if (len > SA_CX_DATA_MAX) sa_panic(101);
   const unsigned char *src = (const unsigned char *)data;
   char *plain = 0;
   uint64_t plain_len = 0;
@@ -19242,7 +19265,7 @@ static SA_UNUSED sa_cx_jar *sa_cx_jar_find(uint64_t h) {
    truncated length.  Returns 1 when the argument is usable. */
 static SA_UNUSED int sa_cx_ck_bytes(void *ptr, int64_t len, const char **out,
                                     uint64_t *out_len) {
-  if (len > 0 && !ptr) return 0;
+  if (len > SA_CX_DATA_MAX || (len > 0 && !ptr)) return 0;
   *out = len > 0 ? (const char *)ptr : "";
   *out_len = len > 0 ? (uint64_t)len : 0;
   return 1;
@@ -21001,7 +21024,7 @@ static SA_UNUSED void sa_cx_cr_digest(int alg, const unsigned char *data,
 static SA_UNUSED int32_t sa_cx_cr_hash(int alg, void *data, int64_t dlen,
                                        void *out) {
   if (!out) return 1;
-  if (dlen > 0 && !data) return 1;
+  if (dlen > SA_CX_DATA_MAX || (dlen > 0 && !data)) return 1;
   sa_cx_cr_digest(alg, (const unsigned char *)data, dlen,
                   (unsigned char *)out);
   return 0;
@@ -21034,7 +21057,8 @@ static SA_UNUSED int32_t sa_cx_cr_hmac_entry(int alg, int64_t block,
                                              void *msg, int64_t mlen,
                                              void *out) {
   if (!out) return 1;
-  if ((klen > 0 && !key) || (mlen > 0 && !msg)) return 1;
+  if (klen > SA_CX_DATA_MAX || mlen > SA_CX_DATA_MAX ||
+      (klen > 0 && !key) || (mlen > 0 && !msg)) return 1;
   sa_cx_cr_hmac(alg, block, (const unsigned char *)key, klen,
                 (const unsigned char *)msg, mlen, (unsigned char *)out);
   return 0;
@@ -21050,7 +21074,8 @@ static SA_UNUSED int32_t sa_cx_cr_hmac_hex(int alg, void *key, int64_t klen,
   if (!out_len) return 1;
   *(uint64_t *)out_len = (uint64_t)need;
   if (cap < need) return 9;
-  if ((klen > 0 && !key) || (mlen > 0 && !msg) || !out) return 1;
+  if (klen > SA_CX_DATA_MAX || mlen > SA_CX_DATA_MAX ||
+      (klen > 0 && !key) || (mlen > 0 && !msg) || !out) return 1;
   sa_cx_cr_hmac(alg, 64, (const unsigned char *)key, klen,
                 (const unsigned char *)msg, mlen, dig);
   for (i = 0; i < need / 2; i++) {
@@ -21067,7 +21092,8 @@ static SA_UNUSED int32_t sa_cx_cr_pbkdf2(void *pw, int64_t pwlen,
   uint32_t block = 1;
   if (iterations < 1 || out_len < 0) return 1;
   if (out_len > 0 && !out) return 1;
-  if ((pwlen > 0 && !pw) || (slen > 0 && !salt)) return 1;
+  if (pwlen > SA_CX_DATA_MAX || slen > SA_CX_DATA_MAX ||
+      (pwlen > 0 && !pw) || (slen > 0 && !salt)) return 1;
   if (pwlen < 0) pwlen = 0;
   if (slen < 0) slen = 0;
   while (done < out_len) {
@@ -21935,7 +21961,7 @@ static SA_UNUSED sa_cx_st_slice sa_cx_st_in(void *p, int64_t len) {
   len = sa_cx_st_i63(len);
   s.p = (const unsigned char *)p;
   s.n = len > 0 ? len : 0;
-  s.bad = len > 0 && !p;
+  s.bad = len > SA_CX_DATA_MAX || (len > 0 && !p);
   return s;
 }
 static SA_UNUSED unsigned char sa_cx_st_fold(unsigned char c) {
@@ -23025,7 +23051,7 @@ static SA_UNUSED sa_cx_env_slice sa_cx_env_in(void *p, int64_t len) {
   len = sa_cx_env_i63(len);
   s.p = (const unsigned char *)p;
   s.n = len > 0 ? len : 0;
-  s.bad = len > 0 && p == 0;
+  s.bad = len > SA_CX_DATA_MAX || (len > 0 && p == 0);
   return s;
 }
 static SA_UNUSED char *sa_cx_env_dup(const unsigned char *p, int64_t n) {
@@ -25273,7 +25299,7 @@ static SA_UNUSED int sa_cx_fs_write_all(int fd, const void *p,
   const unsigned char *b = (const unsigned char *)p;
   int64_t left = sa_cx_fs_i63(len);
   if (left <= 0) return 1;
-  if (!p) return 0;
+  if (!p || left > SA_CX_DATA_MAX) return 0;
   while (left > 0) {
     long n = (long)SA_CX_FS_WRITE(
         fd, b, left > 1073741824LL ? 1073741824LL : left);
@@ -26007,7 +26033,8 @@ static SA_UNUSED int64_t sa_cx_net_stream_write(int64_t h, void *buf,
   int64_t l = sa_cx_fs_i63(len);
   long n;
   if (!e) return out ? 2 : -2;
-  if (l < 0 || (l > 0 && !buf)) return out ? 6 : -6;
+  if (l < 0 || l > SA_CX_DATA_MAX || (l > 0 && !buf))
+    return out ? 6 : -6;
   n = l == 0 ? 0
              : (long)SA_CX_FS_WRITE(
                    e->fd, buf, l > 1073741824LL ? 1073741824LL : l);
@@ -26359,7 +26386,8 @@ static SA_UNUSED int64_t sa_cx_net_udp_send(int64_t h, void *buf,
   int64_t l = sa_cx_fs_i63(len);
   long n;
   if (!e) return out ? 2 : -2;
-  if (l < 0 || (l > 0 && !buf)) return out ? 6 : -6;
+  if (l < 0 || l > SA_CX_DATA_MAX || (l > 0 && !buf))
+    return out ? 6 : -6;
 #if defined(_WIN32)
   return out ? 6 : -6;
 #else
@@ -26377,7 +26405,8 @@ static SA_UNUSED int64_t sa_cx_net_udp_send_to_na(
     const sa_cx_net_addr *na, void *out) {
   int64_t l = sa_cx_fs_i63(len);
   long n;
-  if (l < 0 || (l > 0 && !buf)) return out ? 6 : -6;
+  if (l < 0 || l > SA_CX_DATA_MAX || (l > 0 && !buf))
+    return out ? 6 : -6;
 #if defined(_WIN32)
   (void)e; (void)na;
   return out ? 6 : -6;
@@ -31170,6 +31199,7 @@ static sa_cx_hs_ws *sa_cx_hs_wss SA_UNUSED;
 static uint64_t sa_cx_hs_wss_n SA_UNUSED;
 typedef uint64_t (*sa_cx_hs_handler)(uint64_t, uint64_t);
 static SA_UNUSED char *sa_cx_hs_dup(const void *p, int64_t len) {
+  if (len > SA_CX_DATA_MAX) sa_panic(101);
   /* interpreter bytes_of_ptr: len <= 0 is empty; a null
      pointer with positive len crashes there, here it
      zero-fills (safe side) */
@@ -32819,6 +32849,7 @@ typedef struct sa_cx_hc_reader {
 static sa_cx_hc_reader *sa_cx_hc_readers SA_UNUSED;
 static uint64_t sa_cx_hc_readers_n SA_UNUSED;
 static SA_UNUSED char *sa_cx_hc_dup(const void *p, int64_t len) {
+  if (len > SA_CX_DATA_MAX) sa_panic(101);
   uint64_t n = len > 0 ? (uint64_t)len : 0;
   char *s = malloc(n + 1);
   if (n) {
