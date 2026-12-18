@@ -134,6 +134,7 @@ const hostMalloc = (n) => {
 };
 const modstate = new Map();
 const tlCells = new Map(); // unit 71d thread_local cells
+const tdScalars = []; // unit 87e test debug scalars
 const numChecked = (r) => { // unit 83d checked i64 arithmetic
   if (r > 9223372036854775807n || r < -9223372036854775808n) {
     FS().writeSync(2, "PANIC: code=9001 arithmetic overflow\n");
@@ -276,6 +277,19 @@ const envTarget = {
     // int (63-bit) for both print and exit computation.
     // unit 87a: interp host probe, always 0 (not bun)
     sa_host_is_bun: () => 0n,
+    // unit 87e: test debug scalar sink (interp keeps
+    // newest 16 (name, value), faults swallowed, void)
+    // + fallible value constructor (status 0, payload
+    // the raw i64 arg).
+    sa_test_debug_i64(name, nlen, v) {
+      try {
+        const n = Number(BigInt.asIntN(63, BigInt(nlen)));
+        const s = n <= 0 ? "" : memStr(name, BigInt(n));
+        tdScalars.unshift([s, BigInt(v)]);
+        if (tdScalars.length > 16) tdScalars.length = 16;
+      } catch {}
+    },
+    sa_test_fallible_i32_value(v) { return [0n, BigInt(v)]; },
     sa_assert_eq_i64(actual, expected, code) {
       if (BigInt(actual) === BigInt(expected)) return;
       const c = BigInt.asIntN(63, BigInt(code));
