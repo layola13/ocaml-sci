@@ -550,5 +550,6 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
                   @ (if wc then [Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%.17g" lon));
                                                     Resp.Bulk (Some (Printf.sprintf "%.17g" lat))])] else [])))) hits)))))
  | "GEOSEARCH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'geosearch' command"
+ | "BITCOUNT"::_, _::k::_ -> Resp.Int (Int64.of_int (match Hashtbl.find_opt tbl k with Some v->String.fold_left (fun a c->let n=Char.code c in a+ (n land 1)+((n lsr 1) land 1)+((n lsr 2) land 1)+((n lsr 3) land 1)+((n lsr 4) land 1)+((n lsr 5) land 1)+((n lsr 6) land 1)+((n lsr 7) land 1)) 0 v|None->0))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
