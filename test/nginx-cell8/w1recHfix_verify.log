@@ -1,0 +1,34 @@
+Hfix price already done v2 (w1recHfix_price2.log)
+Hfix stallrepro1 start 05:07:07
+Hfix stallrepro1 rc=0 END counts=[51843, 52307, 52973, 52799, 52635, 52356, 52940, 52722] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+Hfix stallrepro2 start 05:08:38
+Hfix stallrepro2 rc=0 END counts=[53797, 50575, 54089, 53747, 53388, 50816, 53397, 50611] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+Hfix stallrepro3 start 05:10:08
+Hfix stallrepro3 rc=0 END counts=[53706, 50195, 49850, 53313, 53276, 53538, 53890, 49878] errs=[0, 0, 0, 0, 0, 0, 0, 0] stalled=False
+Hfix test_sci start 05:11:38
+Hfix test_sci rc=0 ok   tls shaped bun asm  456 passed; 0 failed; 0 skipped 
+cp: cannot create regular file '/home/hatch/workspace/ocaml-nginx/slanginx/slanginx': Text file busy
+Hfix acceptance start 05:17:00
+Hfix acceptance rc=0 pass=49 fail=0
+Hfix gtdiff start 05:17:13
+Hfix gtdiff rc=0 pass=10 fail=0
+Hfix silent start 05:17:16
+Hfix silent rc=0 05:17:17
+SILENT arm=ours normal st=200 ok=True wait=0.0s
+SILENT arm=ours silent_closed=20/20 alive=True
+SILENT arm=gt normal st=200 ok=True wait=0.0s
+SILENT arm=gt silent_closed=20/20 alive=True
+SILENT DONE
+Hfix counter ours start 05:17:17
+Hfix counter ours rc=0
+COUNTER arm=ours oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=ours drip_feed class=closed-reset wall=0.1s alive=True
+COUNTER arm=ours conn65 class=served wall=0.1s alive=True
+COUNTER arm=ours pipeline_burst class=served-50 wall=0.0s alive=True
+Hfix counter gt start 05:17:18
+Hfix counter gt rc=0
+COUNTER arm=gt oversized_head class=closed-reset wall=0.0s alive=True
+COUNTER arm=gt drip_feed class=closed-reset wall=0.4s alive=True
+COUNTER arm=gt conn65 class=served wall=0.0s alive=True
+COUNTER arm=gt pipeline_burst class=served-50 wall=0.0s alive=True
+Hfix VERIFY DONE 05:17:18
