@@ -52,6 +52,17 @@ type ctx = {
   plain_structs : (string, struct_decl) Hashtbl.t;
   plain_enums : (string, enum_decl) Hashtbl.t;
   fn_sigs : (string, func_decl) Hashtbl.t;
+  ov_sets : (string, func_decl list) Hashtbl.t;
+  fn_out : (int, string option) Hashtbl.t;
+      (* output name per concrete declaration (keyed by
+         [fspan.start], unit 21 S1c2): [Some key] renames an
+         overload member, [Some name] keeps a singleton, and
+         [None] drops a prototype paired with its
+         definition *)
+      (* plain overload sets (unit 21 S1c1): set name -> member
+         declarations with mangled member keys in [fname]; the
+         members are also registered in [fn_sigs] under those
+         keys, and the plain name itself is not in [fn_sigs] *)
   methods : (string * string, func_decl * bool) Hashtbl.t;
   const_tys : (string, ty) Hashtbl.t;
   inst_structs : (string, struct_decl) Hashtbl.t;
@@ -191,11 +202,16 @@ let rec resolve_ty ctx subst span ty =
              name name)
       else ty
   | Vec_ty t -> Vec_ty (resolve_ty ctx subst span t)
+  | Box_ty t -> Box_ty (resolve_ty ctx subst span t)
+  | Slice_ty t -> Slice_ty (resolve_ty ctx subst span t)
+  | Ref_ty t -> Ref_ty (resolve_ty ctx subst span t)
+  | Iter_ty t -> Iter_ty (resolve_ty ctx subst span t)
   | Closure_ty (ps, r) ->
       Closure_ty
         (List.map (resolve_ty ctx subst span) ps,
          resolve_ty ctx subst span r)
-  | Prim _ | Array_ty _ | Enum_ty _ | Map_ty _ | Set_ty _ -> ty
+  | Array_ty (elem, n) -> Array_ty (resolve_ty ctx subst span elem, n)
+  | Prim _ | Raw_ptr | Enum_ty _ | Map_ty _ | Set_ty _ -> ty
 
 and instantiate_struct ctx span name args =
   let mangled = mangle_args name args in
@@ -263,6 +279,137 @@ let is_int_lit = function
   | { edesc = Unary (Neg, { edesc = Int_lit _; _ }); _ } -> true
   | _ -> false
 
+(* ---- plain overload sets (unit 21 S1c1) ----
+
+   Same-name concrete functions form one overload set when
+   their parameter signatures differ; calls resolve in mono
+   by exact-after-inference matching, with untyped literals
+   adapting to any same-class member parameter.  Members are
+   renamed to member keys [<name>__ov_<tag>] (the referee's
+   [overloadMemberKey] encoding) so the lowering still sees
+   unique names. *)
+
+type lit_class = Int_class | Float_class | No_class
+
+(* An unsuffixed integer/float literal (optionally negated)
+   carries no concrete type of its own and adapts to any
+   same-class member parameter; a suffixed literal ([7i64])
+   is an annotation and matches exactly. *)
+let literal_class_of (e : expr) : lit_class =
+  match e.edesc with
+  | Int_lit (_, None) -> Int_class
+  | Unary (Neg, { edesc = Int_lit (_, None); _ }) -> Int_class
+  | Float_lit _ -> Float_class
+  | Unary (Neg, { edesc = Float_lit _; _ }) -> Float_class
+  | _ -> No_class
+
+let is_integer_class_ty = function
+  | Prim
+      ( Sa_types.I8 | Sa_types.I16 | Sa_types.I32 | Sa_types.I64
+      | Sa_types.U8 | Sa_types.U16 | Sa_types.U32 | Sa_types.U64 ) ->
+      true
+  | _ -> false
+
+let is_float_class_ty = function
+  | Prim (Sa_types.F32 | Sa_types.F64) -> true
+  | _ -> false
+
+(* Canonical type tag for member keys: primitive spelling
+   ([bool] for i1, [ptr] for the string/raw pointer pair),
+   [a<n>_...] arrays, [u<len><Name>] user types with
+   generic arguments appended. *)
+let rec ov_ty_tag = function
+  | Prim Sa_types.I1 -> "bool"
+  | Prim t -> Sa_types.prim_type_name t
+  | Raw_ptr -> "ptr"
+  | Array_ty (elem, n) -> Printf.sprintf "a%d_%s" n (ov_ty_tag elem)
+  | Struct_ty name | Enum_ty name ->
+      Printf.sprintf "u%d%s" (String.length name) name
+  | Vec_ty elem -> "u3Vec_" ^ ov_ty_tag elem
+  | Box_ty elem -> "u3Box_" ^ ov_ty_tag elem
+  | Slice_ty elem -> "s_" ^ ov_ty_tag elem
+  | Ref_ty elem -> "r_" ^ ov_ty_tag elem
+  | Iter_ty elem -> "u4Iter_" ^ ov_ty_tag elem
+  | Map_ty (kind, key) ->
+      let base = match kind with Hash -> "u7HashMap" | Btree -> "u8BTreeMap" in
+      (match !key with
+       | Some Str_key -> base ^ "_u6String"
+       | Some I32_key -> base ^ "_i32"
+       | None -> base)
+  | Set_ty (kind, key) ->
+      let base = match kind with Hash -> "u7HashSet" | Btree -> "u8BTreeSet" in
+      (match !key with
+       | Some Str_key -> base ^ "_u6String"
+       | Some I32_key -> base ^ "_i32"
+       | None -> base)
+  | Closure_ty (ptys, ret) ->
+      "f" ^ String.concat "_" (List.map ov_ty_tag ptys) ^ "_e"
+      ^ ov_ty_tag ret
+  | Ty_var name -> name
+  | Generic_ty (name, args) ->
+      Printf.sprintf "u%d%s" (String.length name) name
+      ^ String.concat "" (List.map (fun a -> "_" ^ ov_ty_tag a) args)
+
+(* A borrow ([^name]) parameter appends [b]; plain parameters
+   append nothing (this frontend has no move-parameter
+   marker, so the referee's [m] suffix cannot arise). *)
+let ov_param_tag (p : param) =
+  ov_ty_tag p.pty ^ if p.pborrow then "b" else ""
+
+let ov_member_key name (params : param list) is_variadic =
+  name ^ "__ov_"
+  ^ (match params with
+     | [] -> "v"
+     | _ -> String.concat "_" (List.map ov_param_tag params))
+  ^ (if is_variadic then "_va_list" else "")
+
+let contains_ov_marker name =
+  let marker = "__ov_" in
+  let nl = String.length name and ml = String.length marker in
+  let rec go i =
+    i + ml <= nl
+    && (String.sub name i ml = marker || go (i + 1))
+  in
+  go 0
+
+(* Source-spelling type rendering for overload diagnostics:
+   [bool] for i1 and [String] for the string primitive. *)
+let rec ov_ty_name = function
+  | Prim Sa_types.I1 -> "bool"
+  | Prim Sa_types.Ptr -> "String"
+  | Prim t -> Sa_types.prim_type_name t
+  | Raw_ptr -> "ptr"
+  | Array_ty (elem, n) -> Printf.sprintf "[%s; %d]" (ov_ty_name elem) n
+  | Struct_ty n -> n
+  | Enum_ty n -> n
+  | Vec_ty t -> Printf.sprintf "Vec<%s>" (ov_ty_name t)
+  | Box_ty t -> Printf.sprintf "Box<%s>" (ov_ty_name t)
+  | Iter_ty t -> Printf.sprintf "Iter<%s>" (ov_ty_name t)
+  | Slice_ty t -> Printf.sprintf "&[%s]" (ov_ty_name t)
+  | Ref_ty t -> Printf.sprintf "&%s" (ov_ty_name t)
+  | Map_ty (Hash, _) -> "HashMap<...>"
+  | Map_ty (Btree, _) -> "BTreeMap<...>"
+  | Set_ty (Hash, _) -> "HashSet<...>"
+  | Set_ty (Btree, _) -> "BTreeSet<...>"
+  | Closure_ty (ptys, ret) ->
+      Printf.sprintf "fn(%s) -> %s"
+        (String.concat ", " (List.map ov_ty_name ptys))
+        (ov_ty_name ret)
+  | Ty_var n -> n
+  | Generic_ty (n, args) ->
+      Printf.sprintf "%s<%s>" n
+        (String.concat ", " (List.map ov_ty_name args))
+
+let ov_candidate_name name (f : func_decl) =
+  Printf.sprintf "%s(%s) -> %s" name
+    (String.concat ", "
+       (List.map (fun (p : param) -> ov_ty_name p.pty) f.params
+        @ (if f.is_variadic then [ "..." ] else [])))
+    (ov_ty_name f.ret_ty)
+
+let ov_candidate_list name fs =
+  String.concat "; " (List.map (ov_candidate_name name) fs)
+
 (* Unit 16: an unsuffixed literal past i32 range infers as
    [i64], matching the lowering's value-aware literal typing
    (the referee reads literals as i64).  The lexeme carries
@@ -319,18 +466,47 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
   | Ident name ->
       (match List.assoc_opt name env with
        | Some t -> Some t
-       | None -> Hashtbl.find_opt ctx.const_tys name)
+       | None ->
+           (match Hashtbl.find_opt ctx.const_tys name with
+            | Some _ as t -> t
+            | None ->
+                (* A function name used as a value (including an
+                   overload member symbol) types as a closure
+                   over its signature; a bare overload-set name
+                   is rejected in [rewrite_expr]. *)
+                (match Hashtbl.find_opt ctx.fn_sigs name with
+                 | Some f ->
+                     Some
+                       (Closure_ty
+                          ( List.map (fun (p : param) -> p.pty) f.params,
+                            f.ret_ty ))
+                 | None -> None)))
   | Call ("str_eq", _) -> Some (Prim Sa_types.I1)
   | Call ("println", _) -> Some (Prim Sa_types.Void)
   | Call ("panic", _) -> Some (Prim Sa_types.Void)
   | Call ("format", _) -> Some (Prim Sa_types.Ptr)
   | Call ("len", _) -> Some (Prim Sa_types.I32)
+  | Call ("va_next_i32", _) -> Some (Prim Sa_types.I32)
+  | Call ("va_next_i64", _) -> Some (Prim Sa_types.I64)
+  | Call ("va_next_f64", _) -> Some (Prim Sa_types.F64)
+  | Call ("va_next_ptr", _) -> Some Raw_ptr
+  | Call ("stack_alloc", _) -> Some Raw_ptr
+  | Call ("PTR_NULL", _) -> Some Raw_ptr
+  | Call ("PTR_READ_U64", _) -> Some (Prim Sa_types.U64)
+  | Call ("PTR_READ_U8", _) -> Some (Prim Sa_types.U8)
+  | Call ("PTR_BYTE_ADD", _) -> Some Raw_ptr
+  | Call ("PTR_BYTE_AT", _) -> Some (Prim Sa_types.U8)
+  | Call ("STR_PTR", _) -> Some Raw_ptr
+  | Call ("STR_LEN", _) -> Some (Prim Sa_types.U64)
+  | Call ("VEC_AS_PTR", _) -> Some Raw_ptr
   | Call (name, args) ->
       (match List.assoc_opt name env with
        | Some (Closure_ty _) -> closure_result_ty ctx subst env name args
        | _ ->
            if Hashtbl.mem ctx.gfns name then
              Some (instantiate_inferred ctx subst env e name args)
+           else if Hashtbl.mem ctx.ov_sets name then
+             Some (resolve_overload ctx subst env e.espan name args).ret_ty
            else
              (match Hashtbl.find_opt ctx.fn_sigs name with
               | Some f -> Some f.ret_ty
@@ -366,10 +542,26 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
        | _ -> None)
   | Method_call (recv, mname, args) ->
       infer_method_ty ctx subst env e recv mname args
-  | Assoc_call (tname, mname, _) ->
+  | Assoc_call (tname, mname, args) ->
       (match Hashtbl.find_opt ctx.methods (tname, mname) with
        | Some (f, _) -> Some f.ret_ty
-       | None -> None)
+       | None ->
+           (* Builtin [Box] (unit 21 S2a2), only when no user
+              type named [Box] claims the name. *)
+           if
+             tname = "Box"
+             && not (Hashtbl.mem ctx.gstructs "Box")
+             && not (Hashtbl.mem ctx.plain_structs "Box")
+             && not (Hashtbl.mem ctx.plain_enums "Box")
+           then
+             (match (mname, args) with
+              | "new", [ v ] ->
+                  (match infer_ty ctx subst env v with
+                   | Some elem -> Some (Box_ty elem)
+                   | None -> None)
+              | "into_raw", [ _ ] -> Some (Prim Sa_types.U64)
+              | _ -> None)
+           else None)
   | Binary (op, a, b) ->
       (match op with
        | Eq | Ne | Lt | Le | Gt | Ge | And | Or -> Some (Prim Sa_types.I1)
@@ -384,6 +576,10 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
   | Unary (Not, _) -> Some (Prim Sa_types.I1)
   | Unary (_, e') -> infer_ty ctx subst env e'
   | Borrow e' -> infer_ty ctx subst env e'
+  | Ref e' ->
+      (match infer_ty ctx subst env e' with
+       | Some t -> Some (Ref_ty t)
+       | None -> None)
   | If_expr (_, then_b, else_b) ->
       (match block_tail_ty ctx subst env then_b with
        | Some _ as t -> t
@@ -409,16 +605,15 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
        | [] -> None
        | first :: _ ->
            (match infer_ty ctx subst env first with
-            | Some (Prim elem) ->
-                Some (Array_ty (elem, List.length elems))
-            | _ -> None))
+            | Some elem -> Some (Array_ty (elem, List.length elems))
+            | None -> None))
   | Array_repeat (v, n) ->
       (match infer_ty ctx subst env v with
-       | Some (Prim elem) -> Some (Array_ty (elem, n))
-       | _ -> None)
+       | Some elem -> Some (Array_ty (elem, n))
+       | None -> None)
   | Index (target, _) ->
       (match infer_ty ctx subst env target with
-       | Some (Array_ty (elem, _)) -> Some (Prim elem)
+       | Some (Array_ty (elem, _)) -> Some elem
        | Some (Vec_ty elem) -> Some elem
        | _ -> None)
   | Closure (params, body) ->
@@ -551,12 +746,14 @@ and infer_method_ty ctx subst env _e recv mname args =
            (match mname with
             | "is_ok" | "is_err" -> Some (Prim Sa_types.I1)
             | "unwrap" | "unwrap_or" -> Some ok_ty
+            | "clone" -> Some ty
             | _ -> None)
        | None ->
       (match opt_payload_of ctx ty with
        | Some payload ->
            (match mname with
             | "is_some" | "is_none" -> Some (Prim Sa_types.I1)
+            | "clone" -> Some ty
             | "unwrap" | "unwrap_or" | "unwrap_or_else" -> Some payload
             | "map" ->
                 (match args with
@@ -575,9 +772,34 @@ and infer_method_ty ctx subst env _e recv mname args =
             | Struct_ty tname | Enum_ty tname ->
                 (match Hashtbl.find_opt ctx.methods (tname, mname) with
                  | Some (f, _) -> Some f.ret_ty
+                 | None when mname = "clone" -> Some ty
                  | None -> None)
-            | Vec_ty _ ->
-                if mname = "push" then Some (Prim Sa_types.Void) else None
+            | Vec_ty elem ->
+                (match mname with
+                 | "push" -> Some (Prim Sa_types.Void)
+                 | "len" -> Some (Prim Sa_types.I32)
+                 | "clone" -> Some (Vec_ty elem)
+                 | "remove" -> Some elem
+                 | "iter" -> Some (Iter_ty elem)
+                 | _ -> None)
+            | Iter_ty elem ->
+                (match mname with
+                 | "rev" | "skip" | "take" -> Some (Iter_ty elem)
+                 | "count" -> Some (Prim Sa_types.I32)
+                 | "sum" -> Some elem
+                 | "find" | "max" -> Some (Enum_ty (register_opt ctx elem))
+                 | "fold" ->
+                     (match args with
+                      | [ init; c ] -> fold_acc_ty ctx subst env init c elem
+                      | _ -> None)
+                 | "map" ->
+                     (match args with
+                      | [ c ] ->
+                          (match closure_result_with ctx subst env c elem with
+                           | Some u -> Some (Vec_ty u)
+                           | None -> None)
+                      | _ -> None)
+                 | _ -> None)
             | Map_ty _ ->
                 (match mname with
                  | "insert" | "clear" -> Some (Prim Sa_types.Void)
@@ -620,6 +842,73 @@ and closure_result_with ctx subst env (c : expr) payload : ty option =
   | Ident name ->
       (match List.assoc_opt name env with
        | Some (Closure_ty (_, ret)) -> Some ret
+       | _ -> None)
+  | _ -> None
+
+(* An integer expression with no width anchor of its own: an
+   unsuffixed literal that fits [i32], possibly negated or
+   combined with other unanchored literals.  Mirrors the
+   lowering's [static_ty] returning [None] for such
+   expressions (unit 16), so mono and lowering agree on the
+   [fold] accumulator type. *)
+and unanchored_int_expr (e : expr) : bool =
+  match e.edesc with
+  | Int_lit (lexeme, None) -> int_lit_fits_i32 lexeme
+  | Unary (_, e') -> unanchored_int_expr e'
+  | Binary (op, a, b) ->
+      (match op with
+       | Eq | Ne | Lt | Le | Gt | Ge | And | Or -> false
+       | _ -> unanchored_int_expr a && unanchored_int_expr b)
+  | _ -> false
+
+(* Accumulator type of [iter().fold(init, |acc, x| body)]
+   (unit 20 slice D): the accumulator parameter annotation
+   wins, then an anchored [init] type; an unanchored integer
+   [init] takes the element type when the body combines the
+   accumulator with the element (the referee typechecks the
+   accumulator parameter from [init] and the body together),
+   and otherwise the body type with the accumulator read as
+   [i32]. *)
+and fold_acc_ty ctx subst env (init : expr) (c : expr) elem : ty option =
+  match c.edesc with
+  | Closure (params, body) ->
+      (match params with
+       | [ pa; px ] ->
+           (match pa.cpty with
+            | Some t -> Some (resolve_ty ctx subst c.espan t)
+            | None ->
+                let init_anchored =
+                  if unanchored_int_expr init then None
+                  else infer_ty ctx subst env init
+                in
+                (match init_anchored with
+                 | Some _ as t -> t
+                 | None ->
+                     let env_e =
+                       (pa.cpname, elem) :: (px.cpname, elem) :: env
+                     in
+                     (match infer_ty ctx subst env_e body with
+                      | Some t when t = elem -> Some elem
+                      | _ ->
+                          let env_i =
+                            (pa.cpname, Prim Sa_types.I32)
+                            :: (px.cpname, elem) :: env
+                          in
+                          (match infer_ty ctx subst env_i body with
+                           | Some (Prim Sa_types.I1) ->
+                               (* An unanchored integer [init]
+                                  cannot seed a bool
+                                  accumulator; read the
+                                  accumulator as [i32] and let
+                                  the body-type check reject a
+                                  bool-returning closure. *)
+                               Some (Prim Sa_types.I32)
+                           | Some _ as t -> t
+                           | None -> Some (Prim Sa_types.I32)))))
+       | _ -> None)
+  | Ident name ->
+      (match List.assoc_opt name env with
+       | Some (Closure_ty ([ a; _ ], _)) -> Some a
        | _ -> None)
   | _ -> None
 
@@ -797,6 +1086,15 @@ and unify ctx span fname subst_ref pat aty (a : expr) =
                 "argument to generic function '%s' has type %s, \
                  expected a Vec"
                 fname (ty_name_of aty)))
+  | Box_ty p ->
+      (match aty with
+       | Box_ty at -> unify ctx span fname subst_ref p at a
+       | _ ->
+           err span
+             (Printf.sprintf
+                "argument to generic function '%s' has type %s, \
+                 expected a Box"
+                fname (ty_name_of aty)))
   | Closure_ty _ ->
       err span
         (Printf.sprintf
@@ -822,11 +1120,16 @@ and check_compat ctx span fname bound aty (_a : expr) =
 
 and ty_name_of = function
   | Prim t -> Sa_types.prim_type_name t
+  | Raw_ptr -> "ptr"
   | Array_ty (elem, n) ->
-      Printf.sprintf "[%s; %d]" (Sa_types.prim_type_name elem) n
+      Printf.sprintf "[%s; %d]" (ty_name_of elem) n
   | Struct_ty n -> n
   | Enum_ty n -> n
   | Vec_ty t -> Printf.sprintf "Vec<%s>" (ty_name_of t)
+  | Box_ty t -> Printf.sprintf "Box<%s>" (ty_name_of t)
+  | Slice_ty t -> Printf.sprintf "&[%s]" (ty_name_of t)
+  | Ref_ty t -> Printf.sprintf "&%s" (ty_name_of t)
+  | Iter_ty t -> Printf.sprintf "Iter<%s>" (ty_name_of t)
   | Map_ty _ -> "HashMap<...>"
   | Set_ty _ -> "HashSet<...>"
   | Closure_ty _ -> "closure"
@@ -834,6 +1137,61 @@ and ty_name_of = function
   | Generic_ty (n, args) ->
       Printf.sprintf "%s<%s>" n
         (String.concat ", " (List.map ty_name_of args))
+
+(* Overload call resolution shared by [infer_ty] and
+   [rewrite_expr] so both paths reject identically: a member
+   matches when the arity is equal and every argument matches
+   its parameter exactly, except that an untyped literal
+   adapts to any same-class parameter.  Zero matches and
+   multiple matches are loud errors naming the candidates. *)
+and resolve_overload ctx subst env span name args : func_decl =
+  let members = Hashtbl.find ctx.ov_sets name in
+  let arg_info =
+    List.map
+      (fun a -> (literal_class_of a, infer_ty ctx subst env a))
+      args
+  in
+  let param_matches (p : param) (cls, aty) =
+    match cls with
+    | Int_class -> is_integer_class_ty p.pty
+    | Float_class -> is_float_class_ty p.pty
+    | No_class ->
+        (match aty with Some t -> t = p.pty | None -> false)
+  in
+  let member_matches (f : func_decl) =
+    let nfixed = List.length f.params in
+    let nargs = List.length args in
+    if f.is_variadic then
+      nargs >= nfixed
+      && List.for_all2 param_matches f.params
+           (List.filteri (fun i _ -> i < nfixed) arg_info)
+    else
+      nargs = nfixed && List.for_all2 param_matches f.params arg_info
+  in
+  let winners = List.filter member_matches members in
+  match winners with
+  | [ f ] -> f
+  | [] ->
+      let arg_desc =
+        String.concat ", "
+          (List.map
+             (fun (_, aty) ->
+                match aty with
+                | Some t -> ov_ty_name t
+                | None -> "unknown")
+             arg_info)
+      in
+      err span
+        (Printf.sprintf
+           "no overload of `%s` matches the argument types (%s); \
+            candidates: %s"
+           name arg_desc (ov_candidate_list name members))
+  | _ ->
+      err span
+        (Printf.sprintf
+           "AmbiguousCall: call to `%s` matches multiple \
+            overloads: %s"
+           name (ov_candidate_list name winners))
 
 let check_ident ctx env (e : expr) name =
   match List.assoc_opt name env with
@@ -848,8 +1206,47 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
   match e.edesc with
   | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ -> e
   | Ident name ->
-      check_ident ctx env e name;
-      e
+      (match List.assoc_opt name env with
+       | Some _ -> e
+       | None ->
+           if Hashtbl.mem ctx.ov_sets name then begin
+             let members = Hashtbl.find ctx.ov_sets name in
+             err e.espan
+               (Printf.sprintf
+                  "AmbiguousCall: `%s` is an overload set and a \
+                   bare function reference cannot choose a \
+                   member; candidates: %s; call it with \
+                   arguments, or reference one member by its \
+                   member symbol (e.g. `%s`)"
+                  name (ov_candidate_list name members)
+                  (List.hd members).fname)
+           end else if Hashtbl.mem ctx.const_tys name then e
+           else
+             (match Hashtbl.find_opt ctx.fn_sigs name with
+              | Some f ->
+                  (* Function value: desugar to a closure over
+                     the signature so the lowering's closure
+                     binding/call surface carries it. *)
+                  let params =
+                    List.map
+                      (fun (p : param) ->
+                         { cpname = p.pname; cpty = Some p.pty })
+                      f.params
+                  in
+                  let call_args =
+                    List.map
+                      (fun (p : param) ->
+                         { edesc = Ident p.pname; espan = e.espan })
+                      f.params
+                  in
+                  mk
+                    (Closure
+                       ( params,
+                         { edesc = Call (name, call_args);
+                           espan = e.espan } ))
+              | None ->
+                  check_ident ctx env e name;
+                  e))
   | Some_ctor v ->
       if ctx.user_option then
         err e.espan
@@ -956,15 +1353,38 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
                  f.params args
              in
              mk (Call (mangled, args'))
+           end else if Hashtbl.mem ctx.ov_sets name then begin
+             let f = resolve_overload ctx subst env e.espan name args in
+             let nfixed = List.length f.params in
+             let args' =
+               List.mapi
+                 (fun i a ->
+                    let expected =
+                      if i < nfixed then
+                        Some (List.nth f.params i).pty
+                      else None
+                    in
+                    rewrite_expr ctx subst env ~expected a)
+                 args
+             in
+             mk (Call (f.fname, args'))
            end else
              (match Hashtbl.find_opt ctx.fn_sigs name with
-              | Some f when List.length f.params = List.length args ->
+              | Some f
+                when (f.is_variadic
+                      && List.length args >= List.length f.params)
+                     || List.length f.params = List.length args ->
+                  let nfixed = List.length f.params in
                   let args' =
-                    List.map2
-                      (fun (p : param) a ->
-                         rewrite_expr ctx subst env
-                           ~expected:(Some p.pty) a)
-                      f.params args
+                    List.mapi
+                      (fun i a ->
+                         let expected =
+                           if i < nfixed then
+                             Some (List.nth f.params i).pty
+                           else None
+                         in
+                         rewrite_expr ctx subst env ~expected a)
+                      args
                   in
                   mk (Call (name, args'))
               | _ ->
@@ -1086,6 +1506,48 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
            ( rewrite_expr ctx subst env ~expected:None target,
              rewrite_expr ctx subst env ~expected:None idx ))
   | Binary (op, a, b) ->
+      (* Operator overloads (unit 21 S1c2): a binary operator
+         on a struct/enum operand with a registered [op_*]
+         method (from [@overload]) dispatches statically to
+         that method. *)
+      let op_dispatch =
+        match op with
+        | Add -> Some "op_add"
+        | Sub -> Some "op_sub"
+        | Mul -> Some "op_mul"
+        | Div -> Some "op_div"
+        | _ -> None
+      in
+      let dispatched =
+        match op_dispatch with
+        | None -> None
+        | Some opname ->
+            (match infer_ty ctx subst env a with
+             | Some ((Struct_ty tname | Enum_ty tname) as aty) ->
+                 (match Hashtbl.find_opt ctx.methods (tname, opname) with
+                  | Some (mf, true) ->
+                      let mangled =
+                        Printf.sprintf "__sla_m_%s_%s" tname opname
+                      in
+                      let a' =
+                        rewrite_expr ctx subst env ~expected:(Some aty) a
+                      in
+                      let b_expected =
+                        match mf.params with
+                        | _ :: (p : param) :: _ -> Some p.pty
+                        | _ -> None
+                      in
+                      let b' =
+                        rewrite_expr ctx subst env
+                          ~expected:b_expected b
+                      in
+                      Some (mk (Call (mangled, [ a'; b' ])))
+                  | _ -> None)
+             | _ -> None)
+      in
+      (match dispatched with
+       | Some e' -> e'
+       | None ->
       let (ea, eb) =
         match op with
         | Eq | Ne ->
@@ -1103,11 +1565,13 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
         (Binary
            ( op,
              rewrite_expr ctx subst env ~expected:ea a,
-             rewrite_expr ctx subst env ~expected:eb b ))
+             rewrite_expr ctx subst env ~expected:eb b )))
   | Unary (op, e') ->
       mk (Unary (op, rewrite_expr ctx subst env ~expected:None e'))
   | Borrow e' ->
       mk (Borrow (rewrite_expr ctx subst env ~expected:None e'))
+  | Ref e' ->
+      mk (Ref (rewrite_expr ctx subst env ~expected:None e'))
   | Cast (e', ty) ->
       mk
         (Cast
@@ -1139,7 +1603,7 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
   | Array_lit elems ->
       let elem_expected =
         match expected with
-        | Some (Array_ty (elem, _)) -> Some (Prim elem)
+        | Some (Array_ty (elem, _)) -> Some elem
         | _ -> None
       in
       mk
@@ -1150,7 +1614,7 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
   | Array_repeat (v, n) ->
       let elem_expected =
         match expected with
-        | Some (Array_ty (elem, _)) -> Some (Prim elem)
+        | Some (Array_ty (elem, _)) -> Some elem
         | _ -> None
       in
       mk
@@ -1249,6 +1713,35 @@ and rewrite_method_call ctx subst env (e : expr) recv mname args =
        | None ->
            let args' =
              match ty with
+             | Iter_ty elem ->
+                 (match (mname, args) with
+                  | "find", [ c ] ->
+                      [ rewrite_iter_closure ctx subst env e c elem ]
+                  | "map", [ c ] ->
+                      [ rewrite_iter_map_closure ctx subst env e c elem ]
+                  | "fold", [ init; c ] ->
+                      (match c.edesc with
+                       | Closure (params, _) when List.length params <> 2 ->
+                           err e.espan
+                             "iterator fold takes a two-parameter \
+                              closure in sla unit 20"
+                       | _ -> ());
+                      let acc_ty =
+                        match fold_acc_ty ctx subst env init c elem with
+                        | Some t -> t
+                        | None ->
+                            err e.espan
+                              "cannot infer the iterator fold \
+                               accumulator type in sla unit 20"
+                      in
+                      [ rewrite_expr ctx subst env
+                          ~expected:(Some acc_ty) init;
+                        rewrite_iter_fold_closure ctx subst env e c
+                          elem acc_ty ]
+                  | _ ->
+                      List.map
+                        (rewrite_expr ctx subst env ~expected:None)
+                        args)
              | Struct_ty tname | Enum_ty tname ->
                  (match Hashtbl.find_opt ctx.methods (tname, mname) with
                   | Some (f, true)
@@ -1271,6 +1764,196 @@ and rewrite_method_call ctx subst env (e : expr) recv mname args =
         (Method_call
            ( recv', mname,
              List.map (rewrite_expr ctx subst env ~expected:None) args ))
+
+and rewrite_iter_closure ctx subst env (e : expr) (c : expr) elem =
+  match c.edesc with
+  | Closure (params, body) ->
+      let params' =
+        List.map
+          (fun (p : closure_param) ->
+             { p with
+               cpty =
+                 Option.map (resolve_ty ctx subst e.espan) p.cpty })
+          params
+      in
+      (match params' with
+       | [ p ] ->
+           (match p.cpty with
+            | Some t when t <> elem ->
+                err e.espan
+                  (Printf.sprintf
+                     "iterator find closure parameter has type \
+                      %s, expected %s"
+                     (ty_name_of t) (ty_name_of elem))
+            | _ -> ());
+           let env' = (p.cpname, elem) :: env in
+           { c with
+             edesc =
+               Closure
+                 ( params',
+                   rewrite_expr ctx subst env'
+                     ~expected:(Some (Prim Sa_types.I1)) body ) }
+       | _ ->
+           err e.espan
+             "iterator find takes a one-parameter closure in \
+              sla unit 20")
+  | Ident name ->
+      check_ident ctx env c name;
+      (match List.assoc_opt name env with
+       | Some (Closure_ty _) -> c
+       | _ ->
+           err e.espan
+             "iterator find argument must be a closure literal \
+              or closure binding in sla unit 20")
+  | _ ->
+      err e.espan
+        "iterator find argument must be a closure literal or \
+         closure binding in sla unit 20"
+
+and rewrite_iter_map_closure ctx subst env (e : expr) (c : expr) elem =
+  match c.edesc with
+  | Closure (params, body) ->
+      let params' =
+        List.map
+          (fun (p : closure_param) ->
+             { p with
+               cpty =
+                 Option.map (resolve_ty ctx subst e.espan) p.cpty })
+          params
+      in
+      (match params' with
+       | [ p ] ->
+           (match p.cpty with
+            | Some t when t <> elem ->
+                err e.espan
+                  (Printf.sprintf
+                     "iterator map closure parameter has type \
+                      %s, expected %s"
+                     (ty_name_of t) (ty_name_of elem))
+            | _ -> ());
+           let env' = (p.cpname, elem) :: env in
+           let u =
+             match infer_ty ctx subst env' body with
+             | Some u -> u
+             | None ->
+                 err e.espan
+                   "cannot infer the iterator map result type \
+                    in sla unit 20"
+           in
+           { c with
+             edesc =
+               Closure
+                 ( params',
+                   rewrite_expr ctx subst env' ~expected:(Some u) body ) }
+       | _ ->
+           err e.espan
+             "iterator map takes a one-parameter closure in \
+              sla unit 20")
+  | Ident name ->
+      check_ident ctx env c name;
+      (match List.assoc_opt name env with
+       | Some (Closure_ty ([ pt ], _)) ->
+           if pt <> elem then
+             err e.espan
+               (Printf.sprintf
+                  "iterator map closure parameter has type %s, \
+                   expected %s"
+                  (ty_name_of pt) (ty_name_of elem));
+           c
+       | Some (Closure_ty _) ->
+           err e.espan
+             "iterator map takes a one-parameter closure in \
+              sla unit 20"
+       | _ ->
+           err e.espan
+             "iterator map argument must be a closure literal \
+              or closure binding in sla unit 20")
+  | _ ->
+      err e.espan
+        "iterator map argument must be a closure literal or \
+         closure binding in sla unit 20"
+
+and rewrite_iter_fold_closure ctx subst env (e : expr) (c : expr) elem
+    acc_ty =
+  match c.edesc with
+  | Closure (params, body) ->
+      let params' =
+        List.map
+          (fun (p : closure_param) ->
+             { p with
+               cpty =
+                 Option.map (resolve_ty ctx subst e.espan) p.cpty })
+          params
+      in
+      (match params' with
+       | [ pa; px ] ->
+           (match pa.cpty with
+            | Some t when t <> acc_ty ->
+                err e.espan
+                  (Printf.sprintf
+                     "iterator fold accumulator parameter has \
+                      type %s, expected %s"
+                     (ty_name_of t) (ty_name_of acc_ty))
+            | _ -> ());
+           (match px.cpty with
+            | Some t when t <> elem ->
+                err e.espan
+                  (Printf.sprintf
+                     "iterator fold closure parameter has type \
+                      %s, expected %s"
+                     (ty_name_of t) (ty_name_of elem))
+            | _ -> ());
+           let env' =
+             (pa.cpname, acc_ty) :: (px.cpname, elem) :: env
+           in
+           (match infer_ty ctx subst env' body with
+            | Some t when t <> acc_ty ->
+                err body.espan
+                  (Printf.sprintf
+                     "iterator fold closure returns %s; it must \
+                      return the accumulator type %s in sla \
+                      unit 20"
+                     (ty_name_of t) (ty_name_of acc_ty))
+            | _ -> ());
+           { c with
+             edesc =
+               Closure
+                 ( params',
+                   rewrite_expr ctx subst env'
+                     ~expected:(Some acc_ty) body ) }
+       | _ ->
+           err e.espan
+             "iterator fold takes a two-parameter closure in \
+              sla unit 20")
+  | Ident name ->
+      check_ident ctx env c name;
+      (match List.assoc_opt name env with
+       | Some (Closure_ty ([ at; pt ], _)) ->
+           if at <> acc_ty then
+             err e.espan
+               (Printf.sprintf
+                  "iterator fold accumulator parameter has \
+                   type %s, expected %s"
+                  (ty_name_of at) (ty_name_of acc_ty));
+           if pt <> elem then
+             err e.espan
+               (Printf.sprintf
+                  "iterator fold closure parameter has type %s, \
+                   expected %s"
+                  (ty_name_of pt) (ty_name_of elem));
+           c
+       | Some (Closure_ty _) ->
+           err e.espan
+             "iterator fold takes a two-parameter closure in \
+              sla unit 20"
+       | _ ->
+           err e.espan
+             "iterator fold argument must be a closure literal \
+              or closure binding in sla unit 20")
+  | _ ->
+      err e.espan
+        "iterator fold argument must be a closure literal or \
+         closure binding in sla unit 20"
 
 and rewrite_opt_closure ctx subst env (e : expr) (c : expr) payload kind =
   match c.edesc with
@@ -1551,8 +2234,13 @@ let rewrite_func ctx subst ?self_ty (f : func_decl) : func_decl =
     | Some t -> ("self", t) :: env
     | None -> env
   in
+  let env =
+    match f.va_name with
+    | Some v -> (v, Raw_ptr) :: env
+    | None -> env
+  in
   let body =
-    if f.is_extern then f.body
+    if f.is_proto then f.body
     else rewrite_block ctx subst env ~expected:(Some ret_ty) f.body
   in
   ctx.cur_ret <- saved_ret;
@@ -1594,7 +2282,9 @@ let make_ctx (prog : program) ~validate =
     { gstructs = Hashtbl.create 8; gfns = Hashtbl.create 8;
       plain_structs = Hashtbl.create 16;
       plain_enums = Hashtbl.create 16;
-      fn_sigs = Hashtbl.create 16; methods = Hashtbl.create 16;
+      fn_sigs = Hashtbl.create 16; ov_sets = Hashtbl.create 8;
+      fn_out = Hashtbl.create 16;
+      methods = Hashtbl.create 16;
       const_tys = Hashtbl.create 8;
       inst_structs = Hashtbl.create 8;
       inst_info = Hashtbl.create 8; opt_enums = Hashtbl.create 8;
@@ -1616,6 +2306,12 @@ let make_ctx (prog : program) ~validate =
                (Printf.sprintf "duplicate type declaration '%s'" sd.sname);
            Hashtbl.add ctx.gstructs sd.sname sd
        | Func f when f.ftparams <> [] ->
+           if contains_ov_marker f.fname then
+             err f.fspan
+               (Printf.sprintf
+                  "function name `%s` uses the reserved `__ov_` \
+                   marker (reserved for overload member symbols)"
+                  f.fname);
            if Hashtbl.mem ctx.gfns f.fname then
              err f.fspan
                (Printf.sprintf "duplicate function '%s'" f.fname);
@@ -1653,11 +2349,36 @@ let make_ctx (prog : program) ~validate =
              { ed with evariants = variants }
        | _ -> ())
     prog.decls;
-  (* Concrete function and method signatures (resolved). *)
+  (* Concrete function signatures (resolved), grouped by name
+     for overload sets (unit 21 S1c1 plain sets, S1c2 extern
+     and variadic members).  Members sharing one signature
+     class (member key: fixed parameters plus the variadic
+     marker) form one class; the only multi-declaration class
+     is an extern prototype paired with its definition, whose
+     representative is the definition.  A single class keeps
+     the legacy plain-name registration; several classes form
+     an overload set whose members register under their
+     member keys. *)
+  let concrete_groups : (string * func_decl list ref) list ref = ref [] in
   List.iter
     (fun d ->
        match d with
        | Func f when f.ftparams = [] ->
+           if contains_ov_marker f.fname then
+             err f.fspan
+               (Printf.sprintf
+                  "function name `%s` uses the reserved `__ov_` \
+                   marker (reserved for overload member symbols)"
+                  f.fname);
+           if Hashtbl.mem ctx.gfns f.fname then
+             err f.fspan
+               (Printf.sprintf
+                  "generic overload conflict for '%s' in sla unit 18 \
+                   (error.GenericOverloadConflict: a generic template \
+                   does not participate in overloading; '%s' may not \
+                   name both a generic function and a concrete \
+                   function)"
+                  f.fname f.fname);
            let params =
              List.map
                (fun (p : param) ->
@@ -1665,7 +2386,95 @@ let make_ctx (prog : program) ~validate =
                f.params
            in
            let ret_ty = resolve_ty ctx [] f.fspan f.ret_ty in
-           Hashtbl.add ctx.fn_sigs f.fname { f with params; ret_ty }
+           let resolved = { f with params; ret_ty } in
+           (match List.assoc_opt f.fname !concrete_groups with
+            | Some cell -> cell := !cell @ [ resolved ]
+            | None ->
+                concrete_groups :=
+                  !concrete_groups @ [ (f.fname, ref [ resolved ]) ])
+       | _ -> ())
+    prog.decls;
+  List.iter
+    (fun (name, cell) ->
+       let members = !cell in
+       (* Group members into signature classes by member key,
+          preserving declaration order. *)
+       let classes : (string * func_decl list ref) list ref = ref [] in
+       List.iter
+         (fun (f : func_decl) ->
+            let key = ov_member_key name f.params f.is_variadic in
+            match List.assoc_opt key !classes with
+            | Some c -> c := !c @ [ f ]
+            | None -> classes := !classes @ [ (key, ref [ f ]) ])
+         members;
+       let redeclaration (f : func_decl) (prev : func_decl) =
+         if prev.ret_ty <> f.ret_ty then
+           err f.fspan
+             (Printf.sprintf
+                "Redeclaration: function `%s` is already \
+                 defined (overloads may not differ by \
+                 return type only)"
+                name)
+         else
+           err f.fspan
+             (Printf.sprintf
+                "Redeclaration: duplicate function `%s` \
+                 is already defined (identical parameters \
+                 and return type)"
+                name)
+       in
+       let reps =
+         List.map
+           (fun (key, c) ->
+              let class_members = !c in
+              let protos =
+                List.filter (fun (f : func_decl) -> f.is_proto) class_members
+              in
+              let defs =
+                List.filter
+                  (fun (f : func_decl) -> not f.is_proto)
+                  class_members
+              in
+              let rep =
+                match (protos, defs) with
+                | [], [ d ] -> d
+                | [ p ], [] -> p
+                | [ p ], [ d ] ->
+                    if p.is_extern && d.is_extern && p.ret_ty = d.ret_ty
+                    then begin
+                      Hashtbl.replace ctx.fn_out p.fspan.start None;
+                      d
+                    end else
+                      redeclaration d p
+                | _ ->
+                    let first = List.hd class_members in
+                    let second = List.nth class_members 1 in
+                    redeclaration second first
+              in
+              (key, rep))
+           !classes
+       in
+       match reps with
+       | [ (_, single) ] ->
+           Hashtbl.add ctx.fn_sigs name single;
+           Hashtbl.replace ctx.fn_out single.fspan.start (Some name)
+       | _ ->
+           let members' =
+             List.map
+               (fun (key, (f : func_decl)) -> { f with fname = key })
+               reps
+           in
+           List.iter
+             (fun (f : func_decl) ->
+                Hashtbl.add ctx.fn_sigs f.fname f;
+                Hashtbl.replace ctx.fn_out f.fspan.start (Some f.fname))
+             members';
+           Hashtbl.add ctx.ov_sets name members')
+    !concrete_groups;
+  (* Method signatures (resolved). *)
+  List.iter
+    (fun d ->
+       match d with
        | Impl im ->
            if Hashtbl.mem ctx.gstructs im.itype then
              err im.ispan
@@ -1699,7 +2508,7 @@ let make_ctx (prog : program) ~validate =
                     params =
                       (if has_self then
                          { pname = "self"; pty = self_ty;
-                           pborrow = false }
+                           pborrow = false; pref = false }
                          :: params
                        else params);
                     ret_ty }
@@ -1737,7 +2546,18 @@ let monomorphize (prog : program) : program =
       (fun d ->
          match d with
          | Func f when f.ftparams <> [] -> None
-         | Func f -> Some (Func (rewrite_func ctx [] f))
+         | Func f ->
+             (match Hashtbl.find_opt ctx.fn_out f.fspan.start with
+              | Some None ->
+                  (* A prototype paired with its definition:
+                     the definition carries the class. *)
+                  None
+              | Some (Some out_name) ->
+                  let decl = rewrite_func ctx [] f in
+                  Some (Func { decl with fname = out_name })
+              | None ->
+                  let decl = rewrite_func ctx [] f in
+                  Some (Func decl))
          | Struct sd when sd.stparams <> [] -> None
          | Struct sd ->
              Some (Struct (Hashtbl.find ctx.plain_structs sd.sname))

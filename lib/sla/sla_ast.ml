@@ -28,9 +28,17 @@ type coll_key = Str_key | I32_key
 
 type ty =
   | Prim of Sa_types.prim_type
-  | Array_ty of Sa_types.prim_type * int
-      (* fixed array: element type (integer/bool in this subset)
-         and compile-time length *)
+  | Raw_ptr
+      (* raw pointer (unit 20 slice B): the referee [ptr] type,
+         distinct from [String]/[string] ([Prim Ptr], the
+         ptr+len pair).  A raw ptr is a single 8-byte address:
+         plain SA [ptr] parameters/returns, 8-byte fields,
+         [len] is a NUL scan, equality is address equality.
+         Non-owning and copyable. *)
+  | Array_ty of ty * int
+      (* fixed array: element type (integer/bool/float/string
+         primitives, or a declared struct/enum since unit 21
+         slice S1b) and compile-time length *)
   | Struct_ty of string
       (* named struct declared in this program *)
   | Enum_ty of string
@@ -39,6 +47,11 @@ type ty =
       (* growable vector [Vec<T>]; [T] is an integer/bool
          primitive, a declared struct/enum, or another [Vec]
          (unit 8) *)
+  | Iter_ty of ty
+      (* lazy Vec iterator (unit 20 slice D): a non-owning
+         descriptor over a borrowed Vec home (source home,
+         first index, remaining count, step +1/-1); adapters
+         rewrite the descriptor, consumers emit the loop *)
   | Map_ty of coll_kind * coll_key option ref
       (* [HashMap<K, i32>] / [BTreeMap<K, i32>] (unit 10).  The
          key type is inferred from the first [insert]/[get]/
@@ -60,6 +73,24 @@ type ty =
       (* type variable (unit 13): only inside a generic
          function/struct template; monomorphization
          substitutes it away before lowering *)
+  | Slice_ty of ty
+      (* borrowed byte slice [&[T]] / [&[T][owner]] (unit 21
+         slice S2): a non-owning (ptr, len) pair view, produced
+         by the [__slice_view] intrinsic and returned by the
+         wrap buffer-data accessors.  The owner annotation is
+         a provenance note only in this subset. *)
+  | Ref_ty of ty
+      (* borrow type [&T] in parameter position (unit 21 slice
+         S2); parameter parsing unwraps it into a [pref]
+         parameter, so it never reaches lowering as a value
+         type. *)
+  | Box_ty of ty
+      (* heap box [Box<T>] (unit 21 S2a2): an owning single
+         [alloc] block whose payload sits at offset +0 (the
+         canonical [Box_value] slot, sa_std/core/box.sal).
+         The value is the alloc-base register, size 8 /
+         align 8 like a raw ptr; [Box::into_raw] consumes the
+         binding and yields the base as a [u64]. *)
   | Generic_ty of string * ty list
       (* generic type application [Name<args>] (unit 13):
          a declared generic struct, or the builtin
@@ -111,6 +142,11 @@ and expr_desc =
   | Cast of expr * ty
       (* [e as T] numeric cast (unit 8; the referee corpus
          casts [len(...)] results and indices) *)
+  | Ref of expr
+      (* [&place] borrow argument (unit 21 slice S2): the
+         address of a place, passed to a [&] parameter or an
+         extern out-parameter; the callee's writes through it
+         are caller-visible and the place is not consumed. *)
   | Borrow of expr
       (* [^place] borrow argument (unit 11); only supported
          in call-argument position against a [^] parameter.
@@ -214,11 +250,15 @@ and stmt_desc =
 
 and block = { stmts : stmt list; tail : expr option }
 
-type param = { pname : string; pty : ty; pborrow : bool }
+type param = { pname : string; pty : ty; pborrow : bool; pref : bool }
 (* [pborrow] marks a [^name] borrow parameter (unit 11): the
    callee receives the caller's home pointer without the
    entry copy plain aggregate/Vec parameters make, so writes
-   through it are caller-visible. *)
+   through it are caller-visible.  [pref] marks an [&name] /
+   [name: &T] borrow parameter (unit 21 slice S2): the callee
+   receives the address of the caller's place (a home for
+   aggregates, a slot pointer for scalars) and reads/writes
+   through it without consuming the place. *)
 
 type func_decl = {
   fname : string;
@@ -229,6 +269,18 @@ type func_decl = {
   ret_ty : ty;
   body : block;
   is_extern : bool;
+      (* extern linkage ([extern fn] / [extern "C" ...]) *)
+  is_proto : bool;
+      (* declaration only (no body): an [extern] prototype.
+         A definition with extern linkage has [is_extern]
+         true and [is_proto] false (unit 21 S1c2) *)
+  is_variadic : bool;
+      (* trailing variadic marker (unit 21 S1c2): [params]
+         holds only the fixed parameters *)
+  va_name : string option;
+      (* the [args: ...] binding name of a variadic
+         definition; [None] for a bare [...] prototype and
+         for non-variadic functions *)
   fspan : Sla_error.span;
 }
 
@@ -295,11 +347,16 @@ type program = { decls : decl list }
    rewrites in the lowering. *)
 let rec ty_mangle = function
   | Prim t -> Sa_types.prim_type_name t
+  | Raw_ptr -> "rawptr"
   | Array_ty (elem, n) ->
-      Printf.sprintf "arr_%s_%d" (Sa_types.prim_type_name elem) n
+      Printf.sprintf "arr_%s_%d" (ty_mangle elem) n
   | Struct_ty name -> name
   | Enum_ty name -> name
   | Vec_ty elem -> "vec_" ^ ty_mangle elem
+  | Slice_ty elem -> "slice_" ^ ty_mangle elem
+  | Box_ty elem -> "box_" ^ ty_mangle elem
+  | Ref_ty elem -> "ref_" ^ ty_mangle elem
+  | Iter_ty elem -> "iter_" ^ ty_mangle elem
   | Map_ty _ -> "map"
   | Set_ty _ -> "set"
   | Closure_ty _ -> "closure"

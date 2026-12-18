@@ -1,0 +1,87 @@
+# sla unit21 Arm F ledger notes (muse 63543, import52 S1+S1b)
+# Sentinel: task112_regression/hollow_body_sentinel.sla (F3, rc=1)
+#   Verdict: sentinel-fails-as-designed (unchanged from unit20).
+#   rc!=0 proves the body survived compilation. Never a
+#   differential failure. Pinned: rc==1 with FAILED marker.
+# Unit21 S1+S1b reconciliation vs unit20 slice-D ledger (1118 files):
+#   F1 196/196 reject-ok (the 9 import-family referee rejects
+#   still reject, incl. neg_file_not_found_a/b now loud
+#   FileNotFound from the real import loader);
+#   F2 pass 156->163, reject 603->596;
+#   F3 pass 30, reject 99 unchanged; DEFERRED 33 unchanged.
+#   7 verdict flips reject->pass, 0 regressions:
+#   import loader (S1): test_unit_import_single_import_chain,
+#   test_unit_import_transitive_type_surface, test_unit_sla_import,
+#   test_unit_sla_import_nested_contract,
+#   test_unit_sla_import_sa_std_output_path;
+#   aggregate fixed arrays (S1b):
+#   test_unit_array_struct_field_cleanup,
+#   test_unit_def_batch1_r4_array_elem_transfer.
+#   Remaining import52 target: S1c overload resolution
+#   (test_unit_overload_imported et al. still duplicate-function
+#   rejects), S2 sla_std/wrap smoke, S3 pkgjson/imported macros,
+#   S4 sa_std surfaces by family.
+# Unit21 S1c1 reconciliation vs S1b ledger (1118 files,
+# unit21-s1c1-gates-armf.jsonl, htch-runtime, tree
+# 503c091+S1c1 sla_mono.ml diff):
+#   F1 196/196 reject-ok unchanged;
+#   F2 pass 163->169, reject 596->590;
+#   F3 pass 30, reject 99 unchanged; DEFERRED 33 unchanged.
+#   6 verdict flips reject->pass, 0 regressions (plain
+#   overload sets, S1c1): test_unit_diag_trio_overloads_ok,
+#   test_unit_overload_fn_by_arity,
+#   test_unit_overload_fn_by_type, test_unit_overload_imported,
+#   test_unit_overload_literal_unique,
+#   test_unit_overload_member_symbol. Moved f2-outside ->
+#   f2-must-pass.
+#   5 diagnostic-only changes (verdict/rc unchanged):
+#   F1 test_error_overload_literal_ambiguous now
+#   AmbiguousCall naming both candidates;
+#   test_error_overload_no_match now names candidates;
+#   test_error_overload_return_only and
+#   test_error_redeclaration_function now Redeclaration with
+#   the specific reason; F2
+#   test_unit_closing_e_once_fn_symbol first diagnostic moves
+#   undefined-variable -> unresolved import (pin updated;
+#   the fn symbol itself now resolves, the import behind it
+#   is the remaining reject).
+#   Remaining import52 target: S1c2 generic overloads
+#   (test_unit_overload_extern_by_type,
+#   test_unit_overload_variadic_arity,
+#   test_unit_def_overload_prune_key,
+#   test_unit_overload_add still loud rejects), S2
+#   sla_std/wrap smoke, S3 pkgjson/imported macros, S4
+#   sa_std surfaces by family.
+# Unit21 S1c2 reconciliation vs S1c1 ledger (1118 files,
+# unit21-s1c2r-gates-armf.jsonl, htch-runtime, tree
+# ca1c985+S1c2; ledger-diff v3 in
+# unit21-s1c2r-ledger-diff-v3.txt):
+#   F1 196/196 reject-ok unchanged;
+#   F2 pass 169->175, reject 590->584;
+#   F3 pass 30, reject 99 unchanged; DEFERRED 33 unchanged.
+#   6 verdict flips reject->pass, 0 regressions (cand-only
+#   failures 0; the only TRIAGE in both runs is the
+#   hollow_body_sentinel above): extern "C"/variadic
+#   overloads + @overload operator (S1c2)
+#   test_unit_overload_extern_by_type,
+#   test_unit_overload_variadic_arity,
+#   test_unit_def_overload_prune_key,
+#   test_unit_overload_add, test_unit_variadic_define;
+#   FB-025 checked const folding
+#   test_unit_const_fold_div_rem_overflow (div/rem
+#   MIN/-1 abandons to the runtime path; pre-fix S1c2 run
+#   had it TRIAGE, S1c2r flips TRIAGE->pass). Moved
+#   f2-outside -> f2-must-pass.
+#   17 diagnostic-only changes (verdict/rc unchanged):
+#   F1 test_error_overload_variadic_too_few now the
+#   specific no-overload diagnostic naming both
+#   candidates; F2 variadic/extern surface files move
+#   from parse rejects to duplicate-function / type /
+#   borrow-type rejects (pins updated); F3 decl_target
+#   trio now expected-a-type (pins updated);
+#   neg_fallible_result_discarded_wrap (F1, no pin) and
+#   borrow/wrap body-start diagnostics sharpen.
+#   Scan 925/925, passing set identical to S1c1.
+#   Remaining import52 target: S2 sla_std/wrap smoke,
+#   S3 pkgjson/imported macros, S4 sa_std surfaces by
+#   family.

@@ -217,7 +217,11 @@ let is_import_line text =
   first_non_ws text = '@'
   &&
   let t = String.trim (Util.strip_comment text) in
+  (* Word boundary: a definition named [@imported_foo] is not an
+     import line (the referee SLA corpus defines such names). *)
   Util.starts_with t "@import"
+  && (String.length t = 7
+      || (match t.[7] with ' ' | '\t' | '"' -> true | _ -> false))
 
 let parse_import_path text ~file ~lineno =
   let t = String.trim (Util.strip_comment text) in

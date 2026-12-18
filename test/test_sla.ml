@@ -78,6 +78,23 @@ let expect_run_stdout name src expected_code expected_out =
       report name false (Printf.sprintf "panic %d %s" c m)
   | Interp.Runtime_error m -> report name false ("runtime: " ^ m)
 
+let expect_panic name src expected_code =
+  try
+    let (code, _out) = Sla_frontend.run_main src in
+    (* a panic escaping main surfaces as exit code 128 + panic code *)
+    report name (code = 128 + expected_code)
+      (Printf.sprintf "exit code %d, expected panic %d" code expected_code)
+  with
+  | Interp.Panic_exn (c, m) ->
+      report name (c = expected_code)
+        (Printf.sprintf "panic %d %s, expected %d" c m expected_code)
+  | Sla_error.Error (span, msg) ->
+      report name false
+        (Sla_error.format ~filename:"<test>" (span, msg))
+  | Trap.Trap_exn r ->
+      report name false ("SA referee trap " ^ Trap.name r.Trap.trap)
+  | Interp.Runtime_error m -> report name false ("runtime: " ^ m)
+
 let expect_tests_pass name src expected_count =
   try
     let m = Sla_frontend.compile_and_verify src in
@@ -230,7 +247,8 @@ let test_frontend () =
      fn main() -> i32 { return grade(75); }"
     2;
   expect_run "compound assign and shadowing"
-    "fn main() -> i32 { let x = 10; x += 5; let x = x * 2; return x; }"
+    "fn main() -> i32 { let x = 10; x += 5; let r = 0; \
+     if x == 15 { let x = x * 2; r = x; }; return r; }"
     30;
   expect_run "shifts and bitwise"
     "fn main() -> i32 { return (1 << 5) | (12 & 10) ^ (256 >> 4); }"
@@ -412,9 +430,10 @@ let test_frontend () =
     "fn main() -> i32 { let x = 1.0e; return 0; }" "expected";
   expect_sla_error "reject type mismatch"
     "fn main() -> i32 { let x: i32 = true; return x; }" "annotated";
-  expect_sla_error "reject borrow param"
-    "fn f(&x: i32) -> i32 { return x; } fn main() -> i32 { return 0; }"
-    "not in the sla unit 7 subset"
+  expect_run "ref scalar param writeback (unit 21 S2)"
+    "fn f(&x: i32) -> i32 { x = 42; return x; } \
+     fn main() -> i32 { let x = 1; let r = f(&x); return x + r; }"
+    84
 
 (* ------------------------------------------------------------------ *)
 (* Unit 4: @import resolution and format println                      *)
@@ -762,6 +781,200 @@ let test_unit5 () =
     "fn main() -> i32 { let a = [\"x\", \"y\"]; \
      let r = 0; if str_eq(a[1], \"y\") { r = 1; }; return r; }"
     1;
+  (* unit 21 slice S1b: struct/enum-element fixed arrays. *)
+  expect_run "agg array lit index field (unit 21)"
+    "struct P { x: i32, y: i32 } fn main() -> i32 { let a = [P { x: 1, y: 2 }, P { x: 3, y: 4 }]; return a[0].x + a[1].y; }"
+    5;
+  expect_run "agg array repeat oob zero (unit 21)"
+    "struct P { x: i32, y: i32 } fn main() -> i32 { let a = [P { x: 10, y: 20 }; 3]; return a[2].y + a[9].x; }"
+    20;
+  expect_run "agg array index assign (unit 21)"
+    "struct P { x: i32, y: i32 } fn main() -> i32 { let a = [P { x: 1, y: 1 }; 2]; a[1] = P { x: 8, y: 9 }; a[0].x = 5; return a[0].x + a[1].y; }"
+    14;
+  expect_run "agg array struct field (unit 21)"
+    "struct E { tag: [u8; 8], w: i32 } struct L { items: [E; 4], len: u64 } fn main() -> i32 { let l = L { items: [E { tag: [0u8; 8], w: 5 }; 4], len: 2 }; let f = l.items[0]; return f.w + l.items[3].w; }"
+    10;
+  expect_run "agg array owned deep copy (unit 21)"
+    "struct W { vs: Vec<i32>, n: i32 } fn make() -> W { let vs: Vec<i32> = Vec::new(); vs.push(7); return W { vs: vs, n: 1 }; } fn main() -> i32 { let a = [make(); 2]; a[0] = W { vs: Vec::new(), n: 5 }; return a[0].n + a[1].vs[0]; }"
+    12;
+  expect_run "agg array method receiver (unit 21)"
+    "struct C { n: i32 } impl C { fn bump(self) -> i32 { self.n = self.n + 1; return self.n; } } fn main() -> i32 { let a = [C { n: 1 }; 2]; return a[1].bump() * 10 + a[1].n; }"
+    21;
+  expect_run "agg array param return (unit 21)"
+    "struct P { x: i32 } fn mk() -> [P; 2] { return [P { x: 3 }, P { x: 4 }]; } fn sum(a: [P; 2]) -> i32 { return a[0].x + a[1].x; } fn main() -> i32 { return sum(mk()); }"
+    7;
+  expect_test_panic "agg array oob write panics 87 (unit 21)"
+    "@test \"agg oob write\"() { let a = [P { x: 1 }; 1]; let i = 5; a[i] = P { x: 2 }; }\nstruct P { x: i32 }\nfn main() -> i32 { return 0; }"
+    87;
+  (* unit 21 slice S1c1: plain overload sets. *)
+  expect_run "overload by type (unit 21 S1c1)"
+    "fn pick(x: i32) -> i32 { return 1; } \
+     fn pick(x: f64) -> i32 { return 2; } \
+     fn pick(x: u64) -> i32 { return 3; } \
+     fn main() -> i32 { let a: i32 = 41; let b: f64 = 2.5; \
+     let c: u64 = 7; \
+     if pick(a) != 1 { return 1; }; \
+     if pick(b) != 2 { return 2; }; \
+     if pick(c) != 3 { return 3; }; return 42; }"
+    42;
+  expect_run "overload by arity (unit 21 S1c1)"
+    "fn acc(x: i32) -> i32 { return x; } \
+     fn acc(x: i32, y: i32) -> i32 { return x + y; } \
+     fn acc(x: i32, y: i32, z: i32) -> i32 { return x + y + z; } \
+     fn main() -> i32 { if acc(10) != 10 { return 1; }; \
+     if acc(10, 20) != 30 { return 2; }; \
+     if acc(10, 20, 12) != 42 { return 3; }; return 42; }"
+    42;
+  expect_run "overload literal unique (unit 21 S1c1)"
+    "fn pick(x: i32) -> i32 { return 1; } \
+     fn pick(x: f64) -> i32 { return 2; } \
+     fn main() -> i32 { if pick(7) != 1 { return 1; }; \
+     if pick(2.5) != 2 { return 2; }; return 42; }"
+    42;
+  expect_run "overload member symbol (unit 21 S1c1)"
+    "fn pick(x: i32) -> i32 { return 1; } \
+     fn pick(x: f64) -> i32 { return 2; } \
+     fn main() -> i32 { let f = pick__ov_i32; \
+     if f(7) != 1 { return 1; }; \
+     if pick__ov_f64(2.5) != 2 { return 2; }; return 42; }"
+    42;
+  expect_run "overload generic stands alone (unit 21 S1c1)"
+    "fn solo<T>(x: T) -> i32 { return 3; } \
+     fn pick(x: i32) -> i32 { return 1; } \
+     fn pick(x: u64) -> i32 { return 2; } \
+     fn main() -> i32 { let a: i32 = 7; let b: u64 = 7; \
+     return pick(a) + pick(b); }"
+    3;
+  expect_sla_error "reject overload literal ambiguous (unit 21 S1c1)"
+    "fn pick(x: i32) -> i32 { return 1; } \
+     fn pick(x: i64) -> i32 { return 2; } \
+     fn main() -> i32 { return pick(7); }"
+    "AmbiguousCall";
+  expect_sla_error "reject overload no match (unit 21 S1c1)"
+    "fn pick(x: i32) -> i32 { return 1; } \
+     fn pick(x: f64) -> i32 { return 2; } \
+     fn main() -> i32 { return pick(true); }"
+    "no overload of";
+  expect_sla_error "reject overload return only (unit 21 S1c1)"
+    "fn pick(x: i32) -> i32 { return 1; } \
+     fn pick(x: i32) -> f64 { return 2.0; } \
+     fn main() -> i32 { return pick(7); }"
+    "may not differ by return type only";
+  expect_sla_error "reject overload bare set name (unit 21 S1c1)"
+    "fn pick(x: i32) -> i32 { return 1; } \
+     fn pick(x: f64) -> i32 { return 2; } \
+     fn main() -> i32 { let f = pick; return f(7); }"
+    "AmbiguousCall";
+  expect_sla_error "reject overload reserved marker (unit 21 S1c1)"
+    "fn pick__ov_i32(x: i32) -> i32 { return 1; } \
+     fn main() -> i32 { return pick__ov_i32(7); }"
+    "reserved";
+  (* unit 21 slice S1c2: extern sets, variadic members,
+     operator overloads. *)
+  expect_tests_pass "overload extern by type (unit 21 S1c2)"
+    "extern \"C\" { fn ext_pick(x: i32) -> i32; \
+     fn ext_pick(x: f64) -> i32; } \
+     @no_mangle pub extern \"C\" fn ext_pick(x: i32) -> i32 \
+     { return 1; } \
+     @no_mangle pub extern \"C\" fn ext_pick(x: f64) -> i32 \
+     { return 2; } \
+     @test \"extern by type\"() { let a: i32 = 41; \
+     let b: f64 = 2.5; \
+     if unsafe { ext_pick(a) } != 1 { panic(801); }; \
+     if unsafe { ext_pick(b) } != 2 { panic(802); }; };"
+    1;
+  expect_tests_pass "overload variadic pair (unit 21 S1c2)"
+    "extern \"C\" { fn pick(x: ptr) -> i64; \
+     fn pick(x: ptr, ...) -> i64; } \
+     @no_mangle pub extern \"C\" fn pick(x: ptr) -> i64 \
+     { return 77; } \
+     extern \"C\" fn pick(x: ptr, args: ...) -> i64 \
+     { let a = va_next_i32(args); return 600 + a as i64; } \
+     @test \"pair\"() { let p = stack_alloc(8); \
+     if unsafe { pick(p, 5) } != 605 { panic(8808); }; \
+     if unsafe { pick(p, 5, 6) } != 605 { panic(8809); }; }"
+    1;
+  expect_tests_pass "variadic singleton legacy (unit 21 S1c2)"
+    "extern \"C\" { fn solo(tag: ptr, ...) -> i64; } \
+     extern \"C\" fn solo(tag: ptr, args: ...) -> i64 \
+     { let a = va_next_i32(args); let b = va_next_i32(args); \
+     return a as i64 + b as i64; } \
+     @test \"solo\"() { let p = stack_alloc(8); \
+     if unsafe { solo(p, 10, 20) } != 30 { panic(8810); }; }"
+    1;
+  expect_tests_pass "variadic floor by type (unit 21 S1c2)"
+    "extern \"C\" fn vsum2(tag: i32, args: ...) -> i64 \
+     { return 2000 + tag as i64; } \
+     fn vsum2(cell: ptr) -> i64 { return 3000; } \
+     @test \"floor\"() { let p = stack_alloc(8); \
+     let seven: i32 = 7; \
+     if unsafe { vsum2(seven) } != 2007 { panic(8803); }; \
+     if unsafe { vsum2(p) } != 3000 { panic(8804); }; \
+     if unsafe { vsum2(seven, 100, 200) } != 2007 \
+     { panic(8805); }; }"
+    1;
+  expect_tests_pass "variadic mixed trailing (unit 21 S1c2)"
+    "extern \"C\" fn va_mix(tag: i32, args: ...) -> f64 \
+     { let wide = va_next_i64(args); \
+     let frac = va_next_f64(args); \
+     let small = va_next_i32(args); \
+     return wide as f64 + frac + small as f64 + tag as f64; } \
+     @test \"mix\"() { \
+     let v = unsafe { va_mix(1, 10000000000, 0.25, -2) }; \
+     if v != 10000000000.25 - 2.0 + 1.0 { panic(7202); }; }"
+    1;
+  expect_tests_pass "overload add operator (unit 21 S1c2)"
+    "struct Vec2 { x: i32, y: i32, } \
+     @overload Vec2 { fn +(self: Vec2, other: Vec2) -> Vec2 \
+     { return Vec2 { x: self.x + other.x, \
+     y: self.y + other.y }; } } \
+     @test \"add\"() { let a = Vec2 { x: 2, y: 3 }; \
+     let b = Vec2 { x: 5, y: 7 }; let c = a + b; \
+     if c.x != 7 { panic(24100); }; \
+     if c.y != 10 { panic(24101); }; };"
+    1;
+  expect_sla_error "reject overload variadic too few (unit 21 S1c2)"
+    "fn tf(code: i32, extra: i32) -> i64 { return 0; } \
+     extern \"C\" fn tf(tag: ptr, args: ...) -> i64 \
+     { return 0; } \
+     fn main() -> i32 { let r = unsafe { tf() }; \
+     return r as i32; }"
+    "no overload of";
+  expect_sla_error "reject bare overload (unit 21 S1c2)"
+    "struct Vec2 { x: i32, y: i32, } \
+     overload Vec2 { fn +(self: Vec2, other: Vec2) -> Vec2 \
+     { return Vec2 { x: 0, y: 0 }; } } \
+     fn main() -> i32 { return 0; }"
+    "'overload' declarations are not";
+  expect_sla_error "reject duplicate extern proto (unit 21 S1c2)"
+    "extern \"C\" { fn f(x: i32) -> i32; fn f(x: i32) -> i32; } \
+     fn main() -> i32 { return 0; }"
+    "Redeclaration";
+  expect_sla_error "reject overload generic mix (unit 21 S1c1)"
+    "fn pick<T>(x: T) -> i32 { return 1; } \
+     fn pick(x: i32) -> i32 { return 2; } \
+     fn main() -> i32 { return pick(7); }"
+    "GenericOverloadConflict";
+  (* FB-025 (unit 21 S1c2): stack_alloc constant sizes use a
+     checked i64 fold; MIN / -1 and MIN % -1 abandon to the
+     default size instead of trapping. *)
+  expect_tests_pass "const fold div rem overflow abandons (unit 21 S1c2)"
+    "const FB025_DIV_OK: int = 7 / 2; \
+     const FB025_MOD_OK: int = 7 % 2; \
+     fn fb025_probe_div() -> int { \
+     let temp = stack_alloc((0 - 9223372036854775807 - 1) / (0 - 1)); \
+     return 1; } \
+     fn fb025_probe_mod() -> int { \
+     let temp = stack_alloc((0 - 9223372036854775807 - 1) % (0 - 1)); \
+     return 2; } \
+     @test \"div abandons\"() { \
+     if fb025_probe_div() != 1 { panic(25021); }; } \
+     @test \"rem abandons\"() { \
+     if fb025_probe_mod() != 2 { panic(25022); }; } \
+     @test \"ordinary folds\"() { \
+     if FB025_DIV_OK != 3 { panic(25023); }; \
+     if FB025_MOD_OK != 1 { panic(25024); }; }"
+    3;
   expect_sla_error "reject index non-array"
     "fn main() -> i32 { let x = 5; return x[0]; }"
     "not an array";
@@ -880,7 +1093,7 @@ let run_file path =
 
 let dump_sa path =
   let src = read_file path in
-  try print_string (Sla_frontend.compile_to_sa src)
+  try print_string (Sla_frontend.compile_to_sa ~filename:path src)
   with Sla_error.Error (span, msg) ->
     Printf.eprintf "%s\n%!" (Sla_error.format ~filename:path (span, msg));
     exit 2
@@ -1283,9 +1496,9 @@ let test_unit6 () =
   expect_sla_error "reject extern struct param"
     "struct P { x: i32 } extern fn f(p: P) -> i32; fn main() -> i32 { return 0; }"
     "extern fn struct/enum parameters";
-  expect_sla_error "reject array of structs"
-    "struct P { x: i32 } fn main() -> i32 { let a = [P { x: 1 }]; return 0; }"
-    "arrays of 'P'";
+  expect_sla_error "reject array of Vec (unit 21)"
+    "fn main() -> i32 { let a: [Vec<i32>; 1] = [Vec::new()]; return 0; }"
+    "arrays of Vec";
   expect_sla_error "reject Result constructor"
     "fn main() -> i32 { let r = Ok(5); return 0; }"
     "cannot infer the error type";
@@ -1458,7 +1671,7 @@ let test_unit7 () =
        return 0; }"
     0 "i=0\ni=1\ni=2\n";
   expect_run_stdout "computed string aliasing"
-    "fn main() -> i32 { let a = format(\"x{}\", 1); let b = a; \
+    "fn main() -> i32 { let a = format(\"x{}\", 1); let b = format(\"{}\", a); \
        println(a); println(b); \
        if str_eq(a, b) { return 1; }; return 0; }"
     1 "x1\nx1\n";
@@ -1800,9 +2013,12 @@ let test_unit8 () =
     "fn main() -> i32 { let v: Vec<i32> = Vec::new(); v.push(1); \
        let x = v.pop(); return 0; }"
     "Option";
-  expect_sla_error "reject vec string elem"
-    "fn main() -> i32 { let v: Vec<string> = Vec::new(); return 0; }"
-    "Vec<string>";
+  expect_run "vec string elem accepted (unit 20 slice C)"
+    "fn main() -> i32 { let v: Vec<string> = Vec::new(); \
+     v.push(\"hello\"); v.push(\"world!\"); \
+     let r = 0; if str_eq(v[0], \"hello\") { r = 1; }; \
+     if str_eq(v[1], \"world!\") { r = r + 2; }; return r; }"
+    3;
   expect_sla_error "reject vec float elem"
     "fn main() -> i32 { let v: Vec<f64> = Vec::new(); return 0; }"
     "Vec<f64>";
@@ -1820,9 +2036,14 @@ let test_unit8 () =
   expect_sla_error "reject vec method on int"
     "fn main() -> i32 { let x = 1; x.push(2); return 0; }"
     "methods exist only";
-  expect_sla_error "reject vec field in struct"
-    "struct S { v: Vec<i32> } fn main() -> i32 { return 0; }"
-    "Vec fields";
+  expect_run "vec field in struct (unit 19)"
+    "struct S { v: Vec<i32>, n: i32 } \
+     fn main() -> i32 { let s = S { v: Vec::new(), n: 7 }; \
+     s.v.push(10); s.v.push(20); \
+     if len(s.v) != 2 { return 1; }; \
+     if s.v[0] + s.v[1] != 30 { return 2; }; \
+     if s.n != 7 { return 3; }; return 7; }"
+    7;
   expect_sla_error "reject vec compare nonvec"
     "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
        if v == 1 { return 1; }; return 0; }"
@@ -2468,10 +2689,14 @@ let test_unit11 () =
     "fn f(^a: [int; 2]) -> i32 { return a[0]; } \
      fn main() -> i32 { let a = [1, 2]; return f(^a[0]); }"
     "must be a place";
-  expect_sla_error "reject borrow scalar param"
-    "fn f(^x: i32) -> i32 { return x; } \
+  expect_run "consume scalar param (unit 21 S2)"
+    "fn f(^x: i32) -> i32 { return x + 1; } \
      fn main() -> i32 { let x = 1; return f(^x); }"
-    "borrow parameters of type";
+    2;
+  expect_sla_error "reject consume scalar reuse (unit 21 S2)"
+    "fn f(^x: i32) -> i32 { return x; } \
+     fn main() -> i32 { let x = 1; let r = f(^x); return x + r; }"
+    "moved";
   expect_sla_error "reject borrow expr outside call arg"
     "fn main() -> i32 { let a = [1, 2]; let b = ^a; return b[0]; }"
     "only supported as call arguments";
@@ -2495,10 +2720,10 @@ let test_unit11 () =
   expect_sla_error "reject array-returning main"
     "fn main() -> [int; 2] { return [1, 2]; }"
     "array-returning main";
-  expect_sla_error "reject amp param still"
-    "fn f(&a: [int; 2]) -> i32 { return a[0]; } \
-     fn main() -> i32 { return 0; }"
-    "borrow parameters (&name)"
+  expect_run "ref array param (unit 21 S2)"
+    "fn f(&a: [int; 2]) -> i32 { return a[0] + a[1]; } \
+     fn main() -> i32 { let a = [1, 2]; return f(&a); }"
+    3
 
 let test_unit12 () =
   expect_run_stdout "closure scalar capture"
@@ -2921,10 +3146,15 @@ let test_unit13 () =
     "fn f<T>(x: T) -> T { return y; } \
      fn main() -> i32 { return 0; }"
     "undefined variable 'y'";
-  expect_sla_error "reject Option vec payload"
+  expect_run "Option vec payload (unit 19)"
     "fn main() -> i32 { let o: Option<Vec<i32>> = None; \
-     return 0; }"
-    "Vec fields";
+     match o { Some(v) => { return 1; }, None => {} }; \
+     let v: Vec<i32> = Vec::new(); v.push(4); \
+     let o2: Option<Vec<i32>> = Some(v); \
+     match o2 { Some(w) => { if w.len() != 1 { return 2; }; \
+     if w[0] != 4 { return 3; }; }, None => { return 4; } }; \
+     return 7; }"
+    7;
   expect_sla_error "reject Some pattern on enum"
     "enum E { A(i32), B } \
      fn main() -> i32 { let e = E::A(1); \
@@ -3147,9 +3377,45 @@ let test_unit17 () =
     "fn main() -> i32 { let f = [\"ab\", \"cd\"]; \
      let r = 0; if str_eq(f[5], \"\") { r = 1; }; return r; }"
     1;
-  expect_sla_error "reject vec of strings still"
-    "fn main() -> i32 { let v: Vec<string> = Vec::new(); return 0; }"
-    "Vec<string>";
+  (* unit 20 slice C: Vec<string> ptr+len pair elements. *)
+  expect_run "vec string pop remove eq (unit 20 slice C)"
+    "fn main() -> i32 { let v: Vec<string> = Vec::new(); \
+     v.push(\"aa\"); v.push(\"bb\"); v.push(\"cc\"); \
+     let x: string = v.pop().unwrap(); \
+     if !str_eq(x, \"cc\") { return 2; }; \
+     let y: string = v.remove(0); \
+     if !str_eq(y, \"aa\") { return 3; }; \
+     if !str_eq(v[0], \"bb\") { return 4; }; \
+     let w: Vec<string> = Vec::new(); w.push(\"bb\"); \
+     if v == w { return 42; }; return 5; }"
+    42;
+  expect_run "vec string index write and copy isolation (unit 20 slice C)"
+    "fn main() -> i32 { let v: Vec<string> = Vec::new(); \
+     v.push(\"ab\"); v.push(\"cd\"); let w = v; w[0] = \"zz\"; \
+     let r = 0; if str_eq(v[0], \"ab\") { r = 1; }; \
+     if str_eq(w[0], \"zz\") { r = r + 2; }; \
+     if str_eq(w[1], \"cd\") { r = r + 4; }; return r; }"
+    7;
+  (* unit 20 slice C fix: a push moves an owned String
+     binding into the container; pushing the same binding
+     twice is UseAfterMove (referee
+     test_error_push_element_reuse). *)
+  expect_sla_error "reject vec string push reuse (unit 20 slice C)"
+    "fn bad(x: string) -> i32 { let v: Vec<string> = Vec::new(); \
+     v.push(x); v.push(x); return len(v) as i32; } \
+     fn main() -> i32 { return bad(format(\"ab\")); }"
+    "UseAfterMove";
+  expect_run "vec string push owned binding once (unit 20 slice C)"
+    "fn main() -> i32 { let v: Vec<string> = Vec::new(); \
+     let s = format(\"ab\"); v.push(s); \
+     if str_eq(v[0], \"ab\") { return 42; }; return 1; }"
+    42;
+  expect_run "vec string struct field (unit 20 slice C)"
+    "struct Bag { items: Vec<string> } \
+     fn main() -> i32 { let b: Bag = Bag { items: Vec::new() }; \
+     b.items.push(\"xy\"); let s: string = b.items[0]; \
+     if str_eq(s, \"xy\") { return 42; }; return 1; }"
+    42;
   (* unit 17: top-level const arrays (demo 136). *)
   expect_run "top const array cross fn"
     "const SCORES: [i32; 3] = [10, 20, 30]; \
@@ -3213,6 +3479,541 @@ let test_unit17 () =
     "fn main() -> i32 { if \"ab\" < 3 { return 1; }; return 0; }"
     "non-string"
 
+let test_unit18 () =
+  expect_sla_error "reject unsigned ge zero"
+    "fn f(n: u64) -> bool { return n >= 0; } fn main() -> i32 { return 0; }"
+    "unsigned zero comparison is always true";
+  expect_sla_error "reject unsigned lt zero"
+    "fn f(n: u64) -> bool { return n < 0; } fn main() -> i32 { return 0; }"
+    "unsigned zero comparison is always false";
+  expect_sla_error "reject unsigned gt zero flipped"
+    "fn f(n: u64) -> bool { return 0 > n; } fn main() -> i32 { return 0; }"
+    "unsigned zero comparison is always false";
+  expect_run "unsigned zero eq legal"
+    "fn main() -> i32 { let n: u64 = 5; let r = 0; \
+     if n == 0 { r = 1; }; if n > 0 { r = r + 2; }; return r; }"
+    2;
+  expect_sla_error "reject redeclaration same scope"
+    "fn main() -> i32 { let v = 1; let v = 2; return v; }"
+    "redeclaration of 'v' in the same scope";
+  expect_sla_error "reject duplicate parameter"
+    "fn f(v: i32, v: i32) -> i32 { return v; } fn main() -> i32 { return f(1, 2); }"
+    "duplicate parameter 'v'";
+  expect_sla_error "reject const redeclares function"
+    "fn g() -> i32 { return 1; } const g: i32 = 2; fn main() -> i32 { return g(); }"
+    "redeclares function";
+  expect_run "legal shadowing nested"
+    "fn main() -> i32 { let v = 1; let r = 0; \
+     if v == 1 { let v = 10; r = v; }; return r + v; }"
+    11;
+  expect_sla_error "reject generic overload mix"
+    "fn pick<T>(x: T) -> i32 { return 1; } \
+     fn pick(x: i32) -> i32 { return 2; } fn main() -> i32 { return pick(3); }"
+    "generic overload conflict for 'pick'";
+  expect_run "generic only legal"
+    "fn pick<T>(x: T) -> i32 { return 1; } \
+     fn main() -> i32 { if pick(7) != 1 { return 1; }; \
+     if pick<int>(9) != 1 { return 2; }; return 7; }"
+    7;
+  expect_sla_error "reject string let move use after"
+    "fn main() -> i32 { let v = format(\"hello\"); let b = v; \
+     return len(v); }"
+    "error.UseAfterMove";
+  expect_sla_error "reject string by-value arg use after"
+    "fn take(s: String) -> u64 { return len(s); } \
+     fn main() -> i32 { let v = format(\"abc\"); let a = take(v); \
+     return len(v); }"
+    "error.UseAfterMove";
+  expect_run "string borrow reads legal"
+    "fn main() -> i32 { let v = format(\"hello\"); \
+     if len(v) != 5 { return 1; }; let w = v + \"!\"; \
+     if len(w) != 6 { return 3; }; if len(v) != 5 { return 4; }; return 7; }"
+    7;
+  expect_run "string explicit copy legal"
+    "fn take(s: String) -> u64 { return len(s); } \
+     fn main() -> i32 { let v = format(\"abc\"); let c = format(\"{}\", v); \
+     if take(v) != 3 { return 1; }; if take(c) != 3 { return 2; }; return 7; }"
+    7;
+  expect_run "string branch move merge legal"
+    "fn take(s: String) -> u64 { return len(s); } \
+     fn f(s: String, c: bool) -> u64 { \
+     if c { let a = take(s); return a; } else { return take(s); }; } \
+     fn main() -> i32 { if f(format(\"abcd\"), true) != 4 { return 1; }; \
+     if f(format(\"abcd\"), false) != 4 { return 2; }; return 7; }"
+    7;
+  expect_sla_error "reject string move both branches then use"
+    "fn take(s: String) -> u64 { return len(s); } \
+     fn f(s: String, c: bool) -> u64 { \
+     if c { let a = take(s); } else { let b = take(s); }; return take(s); } \
+     fn main() -> i32 { return f(format(\"abcd\"), true); }"
+    "error.UseAfterMove"
+
+(* Unit 19: Vec fields, Vec len/clone/remove, aggregate clone        *)
+(* ------------------------------------------------------------------ *)
+
+let test_unit19 () =
+  expect_run "vec field copy independence"
+    "struct Bag { xs: Vec<i32>, n: i32 } \
+     fn main() -> i32 { let b = Bag { xs: Vec::new(), n: 7 }; \
+     b.xs.push(10); b.xs.push(20); b.xs.push(30); \
+     b.xs[1] = 5; \
+     if b.xs[0] + b.xs[1] + b.xs[2] != 45 { return 1; }; \
+     let c = b; c.xs.push(40); \
+     if len(b.xs) != 3 { return 2; }; \
+     if len(c.xs) != 4 { return 3; }; \
+     if c.xs[3] != 40 { return 4; }; \
+     if c.n != 7 { return 5; }; return 7; }"
+    7;
+  expect_run "vec field by-value return and nested field"
+    "struct Bag { xs: Vec<i32> } struct Wrap { bag: Bag } \
+     fn take(b: Bag) -> Vec<i32> { return b.xs; } \
+     fn main() -> i32 { let b = Bag { xs: Vec::new() }; \
+     b.xs.push(1); b.xs.push(2); \
+     let v = take(b); v.push(9); \
+     if len(b.xs) != 2 { return 1; }; \
+     if len(v) != 3 { return 2; }; \
+     let w = Wrap { bag: Bag { xs: Vec::new() } }; \
+     w.bag.xs.push(11); w.bag.xs.push(22); \
+     if w.bag.xs[0] + w.bag.xs[1] != 33 { return 3; }; return 7; }"
+    7;
+  expect_run "vec field reassign and vec of vec field"
+    "struct Nest { rows: Vec<Vec<i32>> } struct Bag { xs: Vec<i32> } \
+     fn main() -> i32 { let b = Bag { xs: Vec::new() }; \
+     b.xs.push(1); b.xs.push(2); b.xs = Vec::new(); \
+     if len(b.xs) != 0 { return 1; }; \
+     b.xs.push(9); if b.xs[0] != 9 { return 2; }; \
+     let n = Nest { rows: Vec::new() }; \
+     n.rows.push(Vec::new()); \
+     n.rows[0].push(5); n.rows[0].push(6); \
+     if n.rows[0][0] + n.rows[0][1] != 11 { return 3; }; return 7; }"
+    7;
+  expect_run "vec of struct field access"
+    "struct Bag { xs: Vec<i32>, n: i32 } \
+     fn main() -> i32 { let bs: Vec<Bag> = Vec::new(); \
+     bs.push(Bag { xs: Vec::new(), n: 2 }); \
+     bs[0].xs.push(3); bs[0].xs.push(4); \
+     if bs[0].xs[0] + bs[0].xs[1] != 7 { return 1; }; \
+     if bs[0].n != 2 { return 2; }; return 7; }"
+    7;
+  expect_run "vec len method and clone independence"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     v.push(10); v.push(20); v.push(30); \
+     if v.len() != 3 { return 1; }; \
+     if len(v) != 3 { return 2; }; \
+     let w = v.clone(); w.push(40); w[0] = 99; \
+     if v.len() != 3 { return 3; }; \
+     if v[0] != 10 { return 4; }; \
+     if w.len() != 4 { return 5; }; \
+     if v.clone().len() != 3 { return 6; }; return 7; }"
+    7;
+  expect_run "vec field len and clone"
+    "struct Bag { xs: Vec<i32> } \
+     fn main() -> i32 { let b = Bag { xs: Vec::new() }; \
+     b.xs.push(5); b.xs.push(6); \
+     if b.xs.len() != 2 { return 1; }; \
+     let c = b.xs.clone(); c.push(7); \
+     if b.xs.len() != 2 { return 2; }; \
+     if c[0] + c[1] + c[2] != 18 { return 3; }; return 7; }"
+    7;
+  expect_run "vec nested clone deep copy"
+    "fn main() -> i32 { let m: Vec<Vec<i32>> = Vec::new(); \
+     let inner: Vec<i32> = Vec::new(); \
+     inner.push(1); inner.push(2); m.push(inner); \
+     let m2 = m.clone(); m2[0].push(3); \
+     if m[0].len() != 2 { return 1; }; \
+     if m2[0].len() != 3 { return 2; }; \
+     if m2[0][2] != 3 { return 3; }; \
+     let e: Vec<i32> = Vec::new(); \
+     let e2 = e.clone(); e2.push(42); \
+     if e.len() != 0 { return 4; }; \
+     if e2[0] != 42 { return 5; }; return 7; }"
+    7;
+  expect_run "struct clone deep copy"
+    "struct Bag { xs: Vec<i32>, n: i32 } \
+     struct Outer { b: Bag, ys: Vec<i32> } \
+     fn main() -> i32 { let b = Bag { xs: Vec::new(), n: 7 }; \
+     b.xs.push(5); b.xs.push(6); \
+     let c = b.clone(); c.xs.push(9); c.xs[0] = 99; \
+     if c.n != 7 { return 1; }; \
+     if b.xs.len() != 2 { return 2; }; \
+     if b.xs[0] != 5 { return 3; }; \
+     let o = Outer { b: Bag { xs: Vec::new(), n: 1 }, ys: Vec::new() }; \
+     o.b.xs.push(11); o.ys.push(22); \
+     let o2 = o.clone(); o2.b.xs.push(12); o2.ys.push(23); \
+     if o.b.xs.len() != 1 { return 4; }; \
+     if o.ys.len() != 1 { return 5; }; \
+     if o2.b.xs.len() != 2 { return 6; }; return 7; }"
+    7;
+  expect_run "enum clone deep copy"
+    "enum Shape { Dot, List(Vec<i32>), Pair(i32, Vec<i32>) } \
+     fn main() -> i32 { let vs: Vec<i32> = Vec::new(); \
+     vs.push(3); vs.push(4); \
+     let s = Shape::List(vs); let s2 = s.clone(); \
+     match s2 { Shape::List(w) => { w.push(5); \
+     if w.len() != 3 { return 1; }; }, _ => { return 2; } }; \
+     match s { Shape::List(w) => { \
+     if w.len() != 2 { return 3; }; }, _ => { return 4; } }; \
+     let d = Shape::Dot; let d2 = d.clone(); \
+     match d2 { Shape::Dot => {}, _ => { return 5; } }; \
+     let p = Shape::Pair(8, vs); let p2 = p.clone(); \
+     match p2 { Shape::Pair(k, w) => { \
+     if k != 8 { return 6; }; w.push(6); \
+     if w.len() != 3 { return 7; }; }, _ => { return 8; } }; \
+     match p { Shape::Pair(k, w) => { \
+     if w.len() != 2 { return 9; }; }, _ => { return 10; } }; \
+     return 7; }"
+    7;
+  expect_run "user clone method wins over builtin"
+    "struct Counter { n: i32 } \
+     impl Counter { fn clone(self) -> Counter { \
+     return Counter { n: self.n + 100 }; } } \
+     fn main() -> i32 { let c = Counter { n: 5 }; \
+     let d = c.clone(); \
+     if d.n != 105 { return 1; }; \
+     if c.n != 5 { return 2; }; return 7; }"
+    7;
+  expect_run "option vec clone deep copy"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     v.push(1); v.push(2); \
+     let o: Option<Vec<i32>> = Some(v); \
+     let o2 = o.clone(); \
+     match o2 { Some(w) => { w.push(3); \
+     if w.len() != 3 { return 1; }; }, None => { return 2; } }; \
+     match o { Some(w) => { \
+     if w.len() != 2 { return 3; }; }, None => { return 4; } }; \
+     return 7; }"
+    7;
+  expect_run "vec of struct clone deep copy"
+    "struct Bag { xs: Vec<i32>, n: i32 } \
+     fn main() -> i32 { let b = Bag { xs: Vec::new(), n: 7 }; \
+     b.xs.push(5); b.xs.push(6); \
+     let e: Vec<Bag> = Vec::new(); e.push(b); \
+     let e2 = e.clone(); e2[0].xs.push(77); \
+     if e[0].xs.len() != 2 { return 1; }; \
+     if e2[0].xs.len() != 3 { return 2; }; \
+     if e2[0].n != 7 { return 3; }; return 7; }"
+    7;
+  expect_run "vec remove scalar shift"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     v.push(10); v.push(20); v.push(30); v.push(40); \
+     let r = v.remove(1); \
+     if r != 20 { return 1; }; \
+     if v.len() != 3 { return 2; }; \
+     if v[0] != 10 { return 3; }; \
+     if v[1] != 30 { return 4; }; \
+     if v[2] != 40 { return 5; }; \
+     let h = v.remove(0); \
+     if h != 10 { return 6; }; \
+     if v[0] != 30 { return 7; }; \
+     let t = v.remove(1); \
+     if t != 40 { return 8; }; \
+     if v.len() != 1 { return 9; }; return 7; }"
+    7;
+  expect_run "vec field remove"
+    "struct Bag { xs: Vec<i32> } \
+     fn main() -> i32 { let b = Bag { xs: Vec::new() }; \
+     b.xs.push(1); b.xs.push(2); b.xs.push(3); \
+     let r = b.xs.remove(2); \
+     if r != 3 { return 1; }; \
+     if b.xs.len() != 2 { return 2; }; \
+     if b.xs[1] != 2 { return 3; }; return 7; }"
+    7;
+  expect_run "vec remove aggregate and nested deep copy"
+    "struct Bag { xs: Vec<i32>, n: i32 } \
+     fn main() -> i32 { let bags: Vec<Bag> = Vec::new(); \
+     let b1 = Bag { xs: Vec::new(), n: 1 }; b1.xs.push(100); \
+     let b2 = Bag { xs: Vec::new(), n: 2 }; b2.xs.push(200); \
+     bags.push(b1); bags.push(b2); \
+     let out = bags.remove(0); \
+     if out.n != 1 { return 1; }; \
+     if out.xs[0] != 100 { return 2; }; \
+     out.xs.push(101); \
+     if bags.len() != 1 { return 3; }; \
+     if bags[0].xs[0] != 200 { return 4; }; \
+     let nest: Vec<Vec<i32>> = Vec::new(); \
+     let inner: Vec<i32> = Vec::new(); \
+     inner.push(7); inner.push(8); nest.push(inner); \
+     let inner2: Vec<i32> = Vec::new(); \
+     inner2.push(9); nest.push(inner2); \
+     let got = nest.remove(0); \
+     if got.len() != 2 { return 5; }; \
+     got.push(10); \
+     if nest[0].len() != 1 { return 6; }; \
+     if nest[0][0] != 9 { return 7; }; return 7; }"
+    7;
+  expect_panic "vec remove out of bounds panic 86"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     v.push(1); v.push(2); let r = v.remove(2); return r; }"
+    86;
+  expect_panic "vec remove negative panic 86"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     v.push(1); let r = v.remove(0 - 1); return r; }"
+    86;
+  expect_sla_error "reject vec len with argument"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     return v.len(1); }"
+    "len takes no arguments";
+  expect_sla_error "reject vec clone with argument"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     let w = v.clone(1); return 0; }"
+    "clone takes no arguments";
+  expect_sla_error "reject vec remove arg count"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     let r = v.remove(); return 0; }"
+    "Vec.remove takes exactly one argument";
+  expect_sla_error "reject vec remove non-integer index"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     let r = v.remove(true); return 0; }"
+    "Vec.remove index must be an integer";
+  expect_sla_error "reject vec unknown method"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     v.clear(); return 0; }"
+    "Vec has no method 'clear'";
+  expect_sla_error "reject field move use after"
+    "struct Holder { data: Vec<i32> } \
+     fn consume(v: Vec<i32>) -> u64 { return len(v); } \
+     fn main() -> i32 { let h = Holder { data: Vec::new() }; \
+     let n = consume(h.data); let m = len(h.data); \
+     if n != 0 { return 1; }; if m != 0 { return 1; }; return 0; }"
+    "UseAfterMove";
+  expect_sla_error "reject field move unmodelled place"
+    "struct Holder { data: Vec<i32> } \
+     fn make() -> Holder { return Holder { data: Vec::new() }; } \
+     fn consume(v: Vec<i32>) -> u64 { return len(v); } \
+     fn main() -> i32 { let n = consume(make().data); \
+     if n != 0 { return 1; }; return 0; }"
+    "temporary";
+  expect_sla_error "reject loop consume fill"
+    "struct LoopHolder { buf: Vec<i32>, tag: i32 } \
+     fn bad(seed: Vec<i32>) -> i32 { \
+     let keep: Vec<LoopHolder> = Vec::new(); let i = 0; \
+     while i < 2 { let h = LoopHolder { buf: seed, tag: i }; \
+     keep.push(h); i = i + 1; } \
+     return len(keep) as i32; } \
+     fn main() -> i32 { let seed: Vec<i32> = Vec::new(); \
+     return bad(seed); }"
+    "LoopConditionalConsume";
+  expect_sla_error "reject field fill move read after"
+    "struct Bag { xs: Vec<i32> } struct Hold { xs: Vec<i32> } \
+     fn main() -> i32 { let b = Bag { xs: Vec::new() }; \
+     b.xs.push(1); let h = Hold { xs: b.xs }; \
+     if len(h.xs) != 1 { return 1; }; \
+     if len(b.xs) != 1 { return 2; }; return 0; }"
+    "UseAfterMove";
+  expect_run "vec field extraction keeps parent live"
+    "struct Bag { xs: Vec<i32> } \
+     fn main() -> i32 { let b = Bag { xs: Vec::new() }; \
+     b.xs.push(5); b.xs.push(6); \
+     let p = b.xs; p.push(7); \
+     if len(p) != 3 { return 1; }; \
+     if len(b.xs) != 2 { return 2; }; \
+     if b.xs[1] != 6 { return 3; }; return 7; }"
+    7;
+  expect_run "vec param by value across loop stays live"
+    "fn eq2(left: Vec<i32>, right: Vec<i32>) -> bool { \
+     if len(left) != len(right) { return false; }; \
+     let i: i64 = 0; let cnt = len(left) as i64; \
+     while i < cnt { if left[i] != right[i] { return false; }; \
+     i = i + 1; } return true; } \
+     fn find(ids: Vec<i32>, cands: Vec<Vec<i32>>) -> i64 { \
+     let i: i64 = 0; let cnt = len(cands) as i64; \
+     while i < cnt { if eq2(cands[i], ids) { return i; }; \
+     i = i + 1; } return -1; } \
+     fn main() -> i32 { let ids: Vec<i32> = Vec::new(); \
+     ids.push(1); ids.push(2); \
+     let cands: Vec<Vec<i32>> = Vec::new(); \
+     let a: Vec<i32> = Vec::new(); a.push(9); cands.push(a); \
+     let b: Vec<i32> = Vec::new(); b.push(1); b.push(2); \
+     cands.push(b); \
+     if find(ids, cands) != 1 { return 1; }; return 7; }"
+    7;
+  expect_run "recursive vec self struct clone independence"
+    "struct Node { n: i32, items: Vec<Node> } \
+     fn observe(x: Node) -> i32 { \
+     return x.n + (len(x.items) as i32); } \
+     fn main() -> i32 { let leaf = Node { n: 100, items: Vec::new() }; \
+     let mid = Node { n: 10, items: Vec::new() }; \
+     mid.items.push(leaf); \
+     let root = Node { n: 1, items: Vec::new() }; \
+     root.items.push(mid); \
+     if observe(root) != 2 { return 1; }; \
+     root.items.push(Node { n: 50, items: Vec::new() }); \
+     if observe(root) != 3 { return 2; }; \
+     let c = root.clone(); c.items[0].items.push(leaf); \
+     if len(root.items[0].items) != 1 { return 3; }; \
+     if len(c.items[0].items) != 2 { return 4; }; \
+     if c.items[0].items[0].n != 100 { return 5; }; return 7; }"
+    7;
+  expect_run "recursive struct field assigned param"
+    "struct Cfg { kind: i32, items: Vec<Cfg> } \
+     fn bump(v: Cfg) -> Cfg { v.kind = v.kind + 1; return v; } \
+     fn main() -> i32 { let a = Cfg { kind: 5, items: Vec::new() }; \
+     a.items.push(Cfg { kind: 9, items: Vec::new() }); \
+     let r = bump(a); \
+     if r.kind != 6 { return 1; }; \
+     if r.items[0].kind != 9 { return 2; }; \
+     if a.kind != 5 { return 3; }; return 7; }"
+    7;
+  expect_sla_error "reject deep literal live binding use after"
+    "struct Deep { xs: Vec<u8>, n: i32 } \
+     struct Wrap { inner: Deep, tag: i32 } \
+     fn bad(d: Deep) -> i32 { \
+     let w: Wrap = Wrap { inner: d, tag: 7 }; \
+     return d.n + w.tag; } \
+     fn main() -> i32 { let xs: Vec<u8> = Vec::new(); \
+     let d = Deep { xs: xs, n: 1 }; return bad(d); }"
+    "UseAfterMove";
+  expect_run "deep literal fill moves binding"
+    "struct Deep { xs: Vec<u8>, n: i32 } \
+     struct Wrap { inner: Deep, tag: i32 } \
+     fn main() -> i32 { let xs: Vec<u8> = Vec::new(); \
+     xs.push(3 as u8); let d = Deep { xs: xs, n: 40 }; \
+     let w = Wrap { inner: d, tag: 2 }; \
+     if w.inner.n + w.tag != 42 { return 1; }; \
+     if len(w.inner.xs) != 1 { return 2; }; \
+     if w.inner.xs[0] != 3 { return 3; }; return 7; }"
+    7;
+  expect_run "fixed array ptr struct direct"
+    "struct FixedArrayPtrArgs { count: i32, values: [ptr; 4] } \
+     fn with1(a0: ptr) -> FixedArrayPtrArgs { \
+     return FixedArrayPtrArgs { count: 1, \
+     values: [a0, \"\", \"\", \"\"] }; } \
+     fn main() -> i32 { let args = with1(\"hello\"); \
+     if args.count != 1 { return 1; }; \
+     if len(args.values[0]) != 5 { return 2; }; \
+     if len(args.values[1]) != 0 { return 3; }; return 7; }"
+    7
+
+let test_unit20 () =
+  (* unit 20 slice D: Vec iterators (referee
+     test_unit_p1_vec_iter_*, test_unit_vec_iter_fold_map,
+     text_ownership/rail). *)
+  expect_run "vec iter count sum rev skip take (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     v.push(1); v.push(2); v.push(3); v.push(4); \
+     if v.iter().count() != 4 { return 1; }; \
+     if v.iter().sum() != 10 { return 2; }; \
+     if v.iter().rev().sum() != 10 { return 3; }; \
+     if v.iter().skip(1).take(2).sum() != 5 { return 4; }; \
+     if v.iter().skip(9).count() != 0 { return 5; }; \
+     return 42; }"
+    42;
+  expect_run "vec iter find first match and miss (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     v.push(5); v.push(8); v.push(8); \
+     let f = v.iter().find(|x| x > 6); \
+     if f.is_none() { return 1; }; \
+     if f.unwrap() != 8 { return 2; }; \
+     let m = v.iter().find(|x| x > 100); \
+     if m.is_some() { return 3; }; \
+     let r = v.iter().rev().find(|x| x > 6); \
+     if r.unwrap() != 8 { return 4; }; \
+     return 42; }"
+    42;
+  expect_run "vec iter max empty single negatives (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     let e = v.iter().max(); \
+     if e.is_some() { return 1; }; \
+     v.push(-7); v.push(9); v.push(3); \
+     let mx = v.iter().max(); \
+     if mx.is_none() { return 2; }; \
+     if mx.unwrap() != 9 { return 3; }; \
+     let neg = v.iter().take(1).max(); \
+     if neg.unwrap() != -7 { return 4; }; \
+     return 42; }"
+    42;
+  expect_run "vec iter max u64 unsigned order (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<u64> = Vec::new(); \
+     v.push(18446744073709551615 as u64); v.push(3 as u64); \
+     let mx = v.iter().max(); \
+     if mx.unwrap() != 18446744073709551615 as u64 { return 1; }; \
+     return 42; }"
+    42;
+  expect_run "vec iter fold i32 product and i64 (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     v.push(2); v.push(3); v.push(4); \
+     if v.iter().fold(0, |acc, x| acc + x) != 9 { return 1; }; \
+     if v.iter().fold(1, |acc, x| acc * x) != 24 { return 2; }; \
+     let w: Vec<i64> = Vec::new(); w.push(10); w.push(20); \
+     let s = w.iter().fold(0, |acc, x| acc + x); \
+     if s != 30 { return 3; }; \
+     let e: Vec<i32> = Vec::new(); \
+     if e.iter().fold(7, |acc, x| acc + x) != 7 { return 4; }; \
+     return 42; }"
+    42;
+  expect_run "vec iter fold captures outer let (unit 20 slice D)"
+    "fn main() -> i32 { let label: string = \"Rail\"; \
+     let amounts: Vec<u64> = Vec::new(); \
+     amounts.push(2); amounts.push(7); amounts.push(11); \
+     let total = amounts.iter().fold(0 as u64, \
+       |acc, n| acc + n + len(label)); \
+     if total != 32 { return 1; }; \
+     let first = amounts.iter().find(|n| n > len(label)); \
+     if first.unwrap() != 7 { return 2; }; \
+     if !str_eq(label, \"Rail\") { return 3; }; \
+     return 42; }"
+    42;
+  expect_run "vec iter fold string accumulator (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<string> = Vec::new(); \
+     v.push(\"ab\"); v.push(\"cd\"); \
+     let s = v.iter().fold(\"\", |acc, x| acc + x); \
+     if !str_eq(s, \"abcd\") { return 1; }; \
+     return 42; }"
+    42;
+  expect_run "vec iter map materialize and empty (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     v.push(1); v.push(2); v.push(3); \
+     let mapped = v.iter().map(|x| x + 1); \
+     if mapped.len() != 3 { return 1; }; \
+     if mapped[0] != 2 { return 2; }; \
+     if mapped[2] != 4 { return 3; }; \
+     if v[0] != 1 { return 4; }; \
+     let e: Vec<i32> = Vec::new(); \
+     let em = e.iter().map(|x| x + 1); \
+     if em.len() != 0 { return 5; }; \
+     let big = v.iter().map(|x| x as i64 * 10); \
+     if big[1] != 20 { return 6; }; \
+     return 42; }"
+    42;
+  expect_run "vec iter map captures outer let (unit 20 slice D)"
+    "fn main() -> i32 { let base = 100; \
+     let v: Vec<i32> = Vec::new(); v.push(1); v.push(2); \
+     let mapped = v.iter().map(|x| x + base); \
+     if mapped[0] != 101 { return 1; }; \
+     if mapped[1] != 102 { return 2; }; \
+     return 42; }"
+    42;
+  expect_run "vec iter let bound chain (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     v.push(1); v.push(2); v.push(3); \
+     let it = v.iter().rev(); \
+     if it.sum() != 6 { return 1; }; \
+     let it2 = v.iter().skip(1); \
+     if it2.count() != 2 { return 2; }; \
+     return 42; }"
+    42;
+  expect_sla_error "reject iter fold one-param closure (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     return v.iter().fold(0, |x| x); }"
+    "two-parameter closure";
+  expect_sla_error "reject iter fold closure returns bool (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     return v.iter().fold(0, |acc, x| acc > x); }"
+    "must return";
+  expect_sla_error "reject iter map two-param closure (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     let m = v.iter().map(|x, y| x + y); return m.len(); }"
+    "one-parameter closure";
+  expect_sla_error "reject iter max string elements (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<string> = Vec::new(); \
+     let mx = v.iter().max(); \
+     if mx.is_some() { return 1; }; return 0; }"
+    "max needs integer elements";
+  expect_sla_error "reject iter unknown method (unit 20 slice D)"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     return v.iter().product(); }"
+    "has no method 'product'"
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -3234,5 +4035,8 @@ let () =
       test_unit14 ();
       test_unit16 ();
       test_unit17 ();
+      test_unit18 ();
+      test_unit19 ();
+      test_unit20 ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

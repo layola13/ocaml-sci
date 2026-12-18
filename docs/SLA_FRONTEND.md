@@ -719,7 +719,723 @@ constructs or unresolved imports, 0 test-fail.
   singletons), first-class closure values, scalar borrow
   parameters, `&` parameters.
 
+## Unit 14 — `Result` via monomorphization (muse 61397)
+
+- `Result<T, E>` joins the unit-13 monomorphization: it
+  becomes a synthetic enum `__sla_res_<T>__<E>` with
+  variants `Ok(T)` = 0 and `Err(E)` = 1 (the SA stdlib tag
+  order), so `Result` values reuse the enum layout, match
+  machinery, and value semantics unchanged. A user type
+  named `Result` (struct or enum) shadows the builtin:
+  `Result<T, E>` then instantiates that type, and the
+  `Ok`/`Err` constructors reject loudly.
+- Constructors `Ok(v)` / `Err(v)` and `Result::Ok(v)` /
+  `Result::Err(v)` (exactly one argument; a payload-less
+  `Ok` is a loud error), and match patterns `Ok(v)` /
+  `Err(v)` / `Result::Ok(v)` / `Result::Err(v)` with
+  exactly one payload binding (or `_`). Construction is
+  expected-type driven, like `None`: `Ok(v)` with no
+  expected `Result` type rejects loudly, naming the side
+  that cannot be inferred ("cannot infer the error type
+  of Ok(...)"); `Ok(v)` where a non-`Result` type is
+  expected rejects likewise. `Ok`/`Err` arguments to
+  generic calls are deferred until sibling arguments bind
+  the variables they mention, as `Some`/`None` are.
+  Patterns on a non-`Result` scrutinee reject loudly.
+- Methods (lowered against the synthetic enum, mirroring
+  the SA stdlib `RESULT_*` macros): `is_ok`/`is_err`
+  compare the tag; `unwrap` panics 17 on `Err` (the
+  referee's `RESULT_UNWRAP` panic); `unwrap_or` evaluates
+  its default eagerly (the macro binds it first). Any
+  other `Result` method (`map`, `and_then`, `expect`,
+  `unwrap_err`, ...) rejects loudly and lists the
+  supported surface. Payloads follow the enum layout
+  rules: integer/bool/string/struct/enum/array payloads
+  work (string payloads travel as the ptr+len pair);
+  `Vec`, `f64`, and map/set payloads keep their loud
+  layout errors.
+- Imports: `sa_std/core/result.sa` resolves.
+- Tests: `test/test_sla.ml` unit-14 section (17 cases:
+  the 192/267 referee shapes, the referee direct tests,
+  match and associated-form constructors/patterns,
+  struct and string payloads, reassignment, a `Result`
+  struct field, `Option<Result<...>>` nesting,
+  `unwrap`-on-`Err` panic 17, and the inference/arity/
+  method/pattern negatives); referee differential
+  (`sla-differential-unit14.py`, 1102 checks): demos
+  `192_result_basic` (stdout `3,false`) and
+  `267_result_or` (stdout `3,9,1`) join Arm A
+  stdout-asserted, referee `test_unit_result_direct`
+  flips to passing in Arm E; full-corpus scan 913/925
+  pass (unit 13: 911, +2 exactly the Result targets),
+  0 test-failures, 0 regressions.
+- Still loudly rejected: unsuffixed literals that
+  overflow `i32` (5 demos), string switch patterns (2),
+  string comparison, const arrays, string arrays, `|=`
+  and chained assignment (5 singletons), `Result`
+  methods beyond `is_ok`/`is_err`/`unwrap`/`unwrap_or`,
+  first-class closure values, scalar borrow parameters,
+  `&` parameters — 12 fail-loud demos remain.
+
+## Unit 15 — string switch (muse 61565)
+
+- `switch` over strings: string-literal arms dispatch
+  through the generated `@__sla_str_eq` helper (the
+  unit-2 string equality surface), comparing the
+  scrutinee's (ptr, len) — taken once — against each
+  arm's literal in order. The scrutinee must be a
+  string literal or a bound string variable (including
+  string parameters); computed scrutinees (`format(...)`,
+  concatenation, string-returning calls) stay loudly
+  rejected.
+- The existing switch discipline carries over: exactly
+  one `default` arm is required, duplicate string arms
+  reject loudly, and loop-carried variables assigned in
+  arm bodies are pinned before dispatch. Pattern kinds
+  must match the scrutinee: a string pattern against a
+  non-string scrutinee and a non-string pattern against
+  a string scrutinee both reject loudly. String switch
+  is a statement form like integer switch, including
+  the all-arms-diverge function-tail shape.
+- Tests: `test/test_sla.ml` gains 5 string-switch cases
+  in the unit-6 section (literal scrutinee, bound
+  scrutinee through a string parameter, duplicate-arm
+  and both pattern/scrutinee mismatch negatives);
+  referee differential (`sla-differential-unit15.py`,
+  1106 checks): demos `126_str_switch` (stdout `1,0`)
+  and `180_swbind_str` (stdout `2,9`) join Arm A
+  stdout-asserted, and the unit-6 `neg_switch_string`
+  probe retires in favour of duplicate-arm and
+  mismatch probes; full-corpus scan 915/925 pass
+  (unit 14: 913, +2 exactly the string-switch targets),
+  0 test-failures, 0 regressions.
+- Still loudly rejected: unsuffixed literals that
+  overflow `i32` (5 demos), string comparison, const
+  arrays, string arrays, `|=` and chained assignment
+  (5 singletons), computed string switch scrutinees,
+  string `match` scrutinees/patterns, first-class
+  closure values, scalar borrow parameters, `&`
+  parameters — 10 fail-loud demos remain.
+
+## Unit 16 — integer literals beyond i32 (muse 61653)
+
+- Literal typing is value-aware. An unsuffixed integer
+  literal that fits `i32` stays unanchored, so existing
+  `i32` contexts keep their typing; one past `i32` range
+  anchors as `i64`, matching the referee, whose parser
+  reads literals as `i64`. A suffixed literal keeps its
+  written type, and a suffixed value past that type
+  still rejects loudly.
+- At an `i32`-expected position (annotated binding,
+  argument, return, element), a past-`i32` literal
+  widens to `i64` and is then coerced by the existing
+  integer conversion, truncating into the `i32` slot:
+  `let x: i32 = 2147483648;` binds `-2147483648`. This
+  follows the referee checker, whose `typesEqual` treats
+  integer widths as interchangeable and performs no
+  literal range check. Narrower expectations keep their
+  type, so `let x: i8 = 200;` still rejects loudly
+  ("does not fit in i8"). A magnitude past `i64` range
+  rejects as out of range, matching the referee
+  parser's `i64` parse bound (decimal magnitudes are
+  bounded by u64 max, hex by 16 digits, before the
+  `i64` fit check). Unary minus folds into the literal
+  for range purposes, so `-2147483648` stays `i32` and
+  `-2147483649` is `i64`.
+- Unanchored literal arithmetic and comparisons take
+  the `i64` literal type: `2147483647 + 1` is
+  `2147483648`, `1 << 31` is a positive 64-bit value,
+  `1 << 33` is `8589934592`. Anchored `i32` arithmetic
+  keeps its `i32` wrap. Bare literal tails of `if`/
+  `match` value slots widen to `i64` when any tail is
+  past `i32`. Monomorphization inference agrees: an
+  unsuffixed past-`i32` literal infers as `i64` for
+  generic type-argument unification.
+- Tests: `test/test_sla.ml` unit-16 section (8 cases:
+  shift/add/hex/negative past-`i32` values, the
+  `i32`-annotated truncation, and suffixed-overflow,
+  past-`i64`, and `i8`-expectation negatives); referee
+  differential (`sla-differential-unit16.py`, 1113
+  checks): the 5 target demos (128, 168, 171, 177, 198)
+  join Arm A stdout-asserted, plus an accept probe for
+  the `i32`-annotated truncation and a past-`i64`
+  negative; full-corpus scan 920/925 pass (unit 15:
+  915, +5 exactly the big-literal targets),
+  0 test-failures, 0 regressions.
+- Still loudly rejected: string comparison, const
+  arrays, string arrays, `|=` and chained assignment
+  (the 5 remaining singletons), suffixed literal
+  overflow, past-`i64` magnitudes, narrower-expectation
+  overflow, first-class closure values, scalar borrow
+  parameters, `&` parameters — 5 fail-loud demos
+  remain.
+
+## Unit 17 — the remaining five singletons (muse 61784)
+
+- Bitwise compound assignment: `|=` and `&=` join the
+  compound set (`+= -= *= /= %= |= &=`), over the
+  existing place machinery (variables, index and field
+  places). Float and bool targets reject loudly
+  (`x |= 2` on an `f64` or a bool is an error, not a
+  coercion). `^=`, `<<=` and `>>=` are not in the
+  grammar.
+- Chained assignment: plain-`=` chains are
+  right-associative and evaluate the value once into a
+  temporary, then assign right-to-left (`a = b = 5`,
+  `a[0] = b = 7`), mirroring the referee parser. Every
+  target must be a place (variable, index, or field
+  path); a non-place mid-chain target rejects loudly,
+  and compound operators cannot appear inside a chain
+  (`a = b += 1` rejects).
+- Const arrays: `const A: [T; N] = ...` over integer/
+  bool/string/`f64` elements, from an array literal, a
+  repeat literal, or an earlier array const; element
+  expressions are const expressions (earlier scalar
+  consts may be referenced, e.g. `[K + 1; 3]`), and the
+  element count must match the declared length. Each
+  use materialises a fresh home, like an array literal,
+  so consts keep value semantics: `let b = A; b[0] = 1;`
+  writes the copy, never the const. A place rooted at
+  a const (`A[0] = 9`) rejects loudly. Indexing,
+  `len(A)`, and cross-function use work as for local
+  arrays.
+- String arrays: `[string; N]` elements are 16-byte
+  ptr+len slots (stride 16), like string struct fields.
+  Storing a frame-local computed string heap-copies its
+  bytes first, so an escaping array cannot dangle;
+  stored elements are durable by construction. Element
+  reads register their length for `str_eq`/`len`/
+  format use; an out-of-bounds read yields the empty
+  string (the string form of the numeric read-0 rule),
+  and out-of-bounds writes keep the array panic-87
+  path. Whole-array copies copy the pairs, so copies
+  are independent. `Vec<string>` stays loudly
+  rejected, as do nested arrays and arrays of
+  structs/enums.
+- String relational comparison: `< <= > >=` over two
+  strings lower through a generated `@__sla_str_cmp`
+  helper returning -1/0/1 (lexicographic byte order,
+  unsigned byte comparison, a proper prefix compares
+  smaller), tested against zero. Operands are any
+  string operands (literals, variables, fields, array
+  elements, computed strings). `==`/`!=` on strings
+  stay rejected with a pointer to `str_eq`, and
+  comparing a string with a non-string rejects loudly.
+- Tests: `test/test_sla.ml` unit-17 section (28 cases:
+  `|=`/`&=` over variables and index places with
+  float/bool negatives, two/three-target chains with
+  evaluate-once and index targets plus non-place and
+  compound-in-chain negatives, string-array
+  read/write/copy/OOB cases, const-array cross-function/
+  copy/repeat/string cases with assign-to-const and
+  length-mismatch negatives, string relational
+  literal/variable/empty-prefix cases with `==` and
+  mixed-operand negatives); referee differential
+  (`sla-differential-unit17.py`, 1115 checks): the five
+  singleton demos are stdout-asserted in Arm A
+  (`122_strcmp_lit` `-1,1,0,-1,1`, `136_top_const_arr`
+  `63,20,3`, `193_str_array` `1,2`, `31_compound` `1`,
+  `56_chain_ops` `5,5`), six new negative probes join
+  Arm D and the `neg_string_array`/`neg_const_array`
+  probes retire; full-corpus scan 925/925 pass
+  (unit 16: 920, +5 exactly the singletons),
+  0 test-failures, 0 regressions — the referee basic
+  corpus is fully covered.
+- Still loudly rejected (no basic-corpus demo needs
+  these): first-class closure values (passing,
+  returning, storing, formatting, reassigning, block
+  bodies, aggregate/array/Vec/map closure results);
+  scalar borrow parameters, `&` parameters, `&self`/
+  `^self`, extern borrow parameters, borrow expressions
+  outside call-argument position (borrow-conflict
+  checking is not modelled); generic enums, generic
+  impls/methods, generic extern functions; `Option`
+  methods beyond `is_some`/`is_none`/`unwrap`/
+  `unwrap_or`/`unwrap_or_else`/`map`/`and_then`
+  (`expect`, plain-`Option` `copied`/
+  `unwrap_or_default`) and `Result` methods beyond
+  `is_ok`/`is_err`/`unwrap`/`unwrap_or`; `Vec<string>`,
+  `Vec<f64>`, `Vec` of arrays/maps, `Vec::with_capacity`,
+  `clear()` and other unlisted methods, bare `pop()`
+  Option values, enum-element `Vec` equality; map/set
+  `remove`, `keys`/`values`, iteration, indexing,
+  equality, formatting, B-tree `i32` keys, non-`i32`
+  map values, map/set parameters, returns, fields and
+  payloads, bare `get`/`copied` values; string `==`/
+  `!=` (use `str_eq`), string indexing, computed
+  string switch scrutinees, string `match`
+  scrutinees/patterns, string assignment inside
+  loops, extern string parameters/returns,
+  string-returning `main`; nested arrays, arrays of
+  structs/enums, `Vec` struct fields, recursive
+  aggregates, tuple/opaque structs, unions, trait
+  impls, enum/struct arithmetic and enum equality,
+  slices, `for` over collections, `while let`,
+  do-while, `..=` ranges, switch as a value; `f32`,
+  float remainder/bit operations/shifts, mixed
+  int/float operations and comparisons, float struct/
+  enum fields, float switch/match scrutinees, float
+  methods; suffixed literal overflow, past-`i64`
+  magnitudes, narrower-expectation overflow; struct/
+  enum/`Vec` const values, forward const references,
+  assignment to consts; optional chaining (`?.`,
+  `??`, `??=`); format specifiers beyond `{}`.
+
+## Unit 18 — differential expansion (muse 62514)
+
+Unit 18 is a referee-differential expansion, not a
+corpus widening: the basic corpus stays 925/925.
+It closes the first Arm F gap batch over the referee
+`tests/` corpus (1118 files).
+
+- Unsigned zero comparisons (R3a): an unsigned value
+  compared against literal zero with `< <= > >=`
+  (either operand order) rejects loudly — the result
+  is always true or always false. `== 0` / `!= 0` and
+  nonzero bounds stay legal.
+- Redeclaration (R3b): a second `let` of the same
+  name in one block, a duplicate parameter name, and
+  a top-level const sharing a function's name reject
+  loudly. Shadowing in a nested block and sibling
+  scopes stay legal.
+- Generic overload conflicts (R3c): a generic
+  template does not participate in overloading; one
+  name may not denote both a generic function and a
+  concrete function (`error.GenericOverloadConflict`),
+  whether or not the template is ever instantiated.
+  Generic-only and plain-only programs stay legal.
+- String move tracking (R3d): a `String` is owned;
+  a plain `let` binding of a String variable, a
+  by-value String argument, and `return` of a String
+  variable each move it. A later use rejects with
+  `error.UseAfterMove`, naming the variable, the
+  first consuming site, and the explicit-copy repair
+  (`format("{}", v)`). Borrow reads (`len`, `str_eq`,
+  printing, concatenation, comparison, format display
+  arguments) do not consume; literal const operands
+  and borrow parameters never enter the moved set,
+  and `Vec`/`GrowVec` keep copy semantics. Moves
+  merge across `if` branches by intersection over
+  the non-diverging arms, so a move inside one
+  returning arm does not poison the other arm.
+- Arm F ledger: the fixed-tree run (1118 files) is
+  pinned in `test/unit18-armf-ledger/` — F1
+  referee-rejects 196/196 reject-ok, F2 must-pass
+  103 with 656 outside-subset rejects pinned by
+  first-diagnostic category, F3 must-pass 27 with
+  102 outside-subset rejects, 33 multi-file cases
+  deferred (single-file runner unsound). The
+  `hollow_body_sentinel` case is pinned as
+  sentinel-fails-as-designed (rc=1 proves the body
+  survived compilation), never a differential
+  failure. `test_unit_unsigned_binary_ops` is pinned
+  reject: its `0u64 > max` constant form is rejected
+  by the referee checker itself (D5 +
+  `literalZero`), a referee self-contradiction; the
+  frontend rejects with the same caliber.
+- Tests: `test/test_sla.ml` unit-18 section (16
+  cases: unsigned-zero rejects in both orders plus
+  the legal `== 0` form, same-scope/parameter/
+  const-function redeclaration rejects plus legal
+  nested shadowing, generic-overload conflict plus
+  generic-only legal, String let-move and
+  by-value-argument `UseAfterMove` rejects,
+  borrow-read and explicit-copy legals, and the
+  branch-merge pair — one-arm move legal, both-arms
+  move then use rejected); Arm F fixed-tree rerun
+  196/103/656/27/102 as above; full-corpus scan
+  925/925 pass, 0 test-failures, 0 regressions.
+  Two pre-unit-18 tests whose programs the referee
+  rejects (same-scope re-let; use after a String
+  let-move) were rewritten to the referee-legal
+  forms (nested-block shadowing; explicit copy).
+
+## Unit 19 — Vec fields and field-place moves (muse 62756)
+
+Slice A of the unit-19 expansion. A `Vec<T>` may now be a
+struct or enum field (layout 24/8 with element validation;
+`Vec<string>` stays rejected — string elements need the
+ptr+len pair surface). Aggregate copy is deep for Vec
+fields: struct Vec fields copy via `vec_copy_into`, nested
+aggregates recurse, and enum payloads dispatch on the tag,
+so clones are independent of the source (recursive
+self-struct clones included). The Vec method surface grows
+to `push`, `len`, `clone`, `remove` and `pop().unwrap()`;
+`remove` returns the element and panics 86 out of bounds.
+Iterator methods stay loudly rejected.
+
+- Field-place move tracking: a by-value read of an owned
+  field place moves that field. A later use of the same
+  place or an ancestor containing it rejects with
+  `error.UseAfterMove`, naming the field and the first
+  consuming site; disjoint sibling fields stay usable
+  (partial moves). Moves merge across `if` branches by
+  reaching-path union over non-diverging arms, and
+  consumption of a place inside a loop body rejects with
+  `error.LoopConditionalConsume`. A by-value field move
+  out of a temporary rejects with the bind-first repair.
+  Extraction into a named binding keeps the parent live
+  for its remaining fields.
+- Arm F ledger: the fix4 run (1118 files) is pinned in
+  `test/unit19-armf-ledger/` — F1 referee-rejects 196/196
+  reject-ok (the candidate run's 3 TRUEFAIL-rc0 cases are
+  cleared by the move tracking above), F2 must-pass 130
+  with 629 outside-subset rejects, F3 must-pass 28 with
+  101 outside-subset rejects, 33 multi-file cases deferred.
+  Against the unit-18 ledger, 28 verdicts flip
+  reject-to-pass; the 39 formerly Vec-field-blocked files
+  reconcile item by item in the ledger notes (25 pass,
+  4 advance to import / `Vec::new` inference blockers,
+  8 F1 reject-ok retained with precise move diagnostics,
+  2 advance to the `Vec<string>` layer). The
+  `hollow_body_sentinel` pin is unchanged.
+- Tests: `test/test_sla.ml` unit-19 cases (Vec fields in
+  structs and enum payloads, deep-copy independence,
+  `len`/`clone`/`remove` including panic-86 bounds,
+  field-move use-after, unmodelled-place and
+  loop-consume rejects, extraction-keeps-parent-live and
+  recursive-clone legals); suite 691 passed / 0 failed /
+  0 skipped; `test_sci` 558/0/0 unchanged; Arm F
+  196/130/629/28/101 as above; full-corpus scan 925/925
+  pass, 0 test-failures, 0 regressions.
+
+## Unit 20 — ptr import resolution and the Raw_ptr surface (muse 63008)
+
+Slice B of the unit-20 expansion: import resolution first.
+`sa_std/ptr.sa` now resolves, and the ptr surface it
+exposes is implemented end to end. The parser splits the
+`ptr` type from `String` into a distinct `Raw_ptr` type;
+the builtins `STR_PTR`, `STR_LEN`, `PTR_BYTE_ADD`,
+`PTR_READ_U8`, `PTR_BYTE_AT` and `VEC_AS_PTR` lower
+directly, `len(rawptr)` scans for the C-string
+terminator, `int` casts to `ptr`, and raw pointers
+compare with `Eq`. A `Raw_ptr` element materializes into
+a `[ptr; N]` array through the C-string pair, so fixed
+arrays of ptr accept both literal and inferred raw
+elements.
+
+- Deep-binding move tracking: filling a struct or enum
+  literal from an owned struct/enum binding moves that
+  binding, so a later read of the moved binding (or a
+  navigation through it) rejects with
+  `error.UseAfterMove`. This clears the candidate run's
+  single F1 TRUEFAIL-rc0
+  (`test_error_deep_copy_literal_live_binding`), which
+  the unit-19 baseline had masked behind the unresolved
+  `sa_std/ptr.sa` import.
+- Arm F ledger: the fix5 run (1118 files) is pinned in
+  `test/unit20-armf-ledger/` — F1 referee-rejects 196/196
+  reject-ok, F2 must-pass 148 with 611 outside-subset
+  rejects, F3 must-pass 28 with 101 outside-subset
+  rejects, 33 multi-file cases deferred. Against the
+  unit-19 ledger, 18 verdicts flip reject-to-pass with
+  zero regressions: 9 of the 10 ptr.sa-only scope files
+  clear (`push_preserved_element` stays at the
+  `Vec<string>` layer) plus 9 ptr-adjacent files. The
+  unresolved-import category drops from 62 to 52. The
+  `hollow_body_sentinel` pin is unchanged.
+- Tests: `test/test_sla.ml` unit-20 cases (ptr builtins,
+  `len(rawptr)`, int-to-ptr cast, raw-ptr `Eq`, ptr
+  fixed arrays, literal deep-binding move rejects);
+  suite 694 passed / 0 failed / 0 skipped; `test_sci`
+  558/0/0 unchanged; Arm F 196/148/611/28/101 as above;
+  full-corpus scan 925/925 pass, 0 test-failures,
+  0 regressions.
+
+Slice C of the unit-20 expansion: `Vec<string>` string
+elements. String elements use a 16-byte ptr+len pair slot:
+push materializes the pair (a frame-local buffer is copied
+to the heap so stored elements are durable, like string
+array element stores), index reads load the pair into
+durable result slots, element copies move both words, and
+the full Vec method surface (`push`, `len`, `clone`,
+`remove`, `pop().unwrap()`, `Eq`) works over string
+elements, including `Vec<string>` struct fields. The
+unit-8 `Vec<string>` loud reject is retired.
+
+- Push move accounting: a vec push moves a non-copy-like
+  element into the container, so pushing an owned String
+  binding records it moved (naming the vec push); a
+  second push of the same binding rejects with
+  `error.UseAfterMove`. Literal const operands are shared
+  and never move, and borrow parameters are not
+  transfers. This clears the candidate run's single F1
+  TRUEFAIL-rc0 (`test_error_push_element_reuse`).
+- Arm F ledger: the slicec6 run (1118 files) is pinned in
+  `test/unit20-armf-ledger/` — F1 referee-rejects 196/196
+  reject-ok, F2 must-pass 149 with 610 outside-subset
+  rejects, F3 must-pass 29 with 100 outside-subset
+  rejects, 33 multi-file cases deferred. Against the
+  slice-B ledger, 2 verdicts flip reject-to-pass with
+  zero regressions (`test_unit_push_preserved_element`,
+  the last ptr.sa-only scope file, and
+  `test_vec_eq_regression/07_string_elements`); 2 F3
+  rejects advance past the `Vec<string>` layer to the
+  undefined-function blocker. The `hollow_body_sentinel`
+  pin is unchanged.
+- Tests: `test/test_sla.ml` unit-20 slice-C cases (string
+  element push/index/pop/remove/`Eq`, index write with
+  copy isolation, struct-field `Vec<string>`, owned
+  push-once legal and push-reuse `UseAfterMove` reject);
+  suite 698 passed / 0 failed / 0 skipped; `test_sci`
+  557/1/0 with the single failure
+  (`tls server asm 1302 mtls openssl`) reproduced with
+  the identical signature on the clean c038d45 baseline
+  arm in the same window (556/2, the extra baseline
+  failure being the baseline build's missing `main.exe`
+  for `tui pty interp`) — a baseline flake, not a slice-C
+  regression, landed under muse 63297's baseline-signature
+  ruling; Arm F 196/149/610/29/100 as above; full-corpus
+  scan 925/925 pass, 0 test-failures, 0 regressions.
+
+
+Slice D of the unit-20 expansion: `Vec` iterator chains.
+`v.iter()` yields a lazy iterator value over the Vec's
+elements; adapters `rev()`, `skip(n)` and `take(n)` compose
+in any order (let-bound chains included), and the terminals
+`count()`, `find(|x| ...)`, `max()`, `fold(init, |acc, x|
+...)` and `map(|x| ...)` (materializing a new `Vec`) close
+the chain. Iteration reads elements without consuming the
+Vec, matching the referee's by-value element copies.
+
+- Typing: `count` returns `i32`; `find` and `max` return
+  `Option<elem>` (`None` on empty / no match); `max`
+  compares in the element's own integer ordering (unsigned
+  elements order unsigned, string elements reject loudly);
+  `fold`'s accumulator type comes from the init value,
+  widened through the closure body (string accumulators
+  supported); `map` materializes `Vec<closure result>`.
+  Closure arity is checked loudly: `fold` takes exactly
+  two parameters, `map`/`find` exactly one, and unknown
+  iterator methods reject by name.
+- Arm F ledger: the sliced run (1118 files) is pinned in
+  `test/unit20-armf-ledger/` — F1 referee-rejects 196/196
+  reject-ok, F2 must-pass 156 with 603 outside-subset
+  rejects, F3 must-pass 30 with 99 outside-subset
+  rejects, 33 multi-file cases deferred. Against the
+  slice-C ledger, 8 verdicts flip reject-to-pass with
+  zero regressions (the 7 F2 iter cases plus
+  `text_ownership/rail`); the Vec-no-method category for
+  iter chains drops 8 to 0. The `hollow_body_sentinel`
+  pin is unchanged.
+- Tests: `test/test_sla.ml` unit-20 slice-D cases (count /
+  rev / skip / take chains, find hit and miss, max over
+  empty / single / negatives / u64, fold product and
+  string accumulator with captures, map materialization,
+  let-bound chains, and loud rejects for fold/map closure
+  arity, string-element max and unknown methods); suite
+  713 passed / 0 failed / 0 skipped; `test_sci` 558/0/0
+  on the single rerun (the five-gate run's lone failure,
+  `asm e2e pty`, passed on rerun in the same window — a
+  pty flake, not a slice-D regression); Arm F
+  196/156/603/30/99 as above; full-corpus scan 925/925
+  pass, 0 test-failures, 0 regressions.
+
+Unit 21 (import52, muse 63543), slices S1+S1b: real import
+expansion and aggregate fixed arrays. `@import "path"` now
+resolves through a real loader (`lib/sla/sla_import.ml`):
+relative paths, `sla_std/` and `import_fixtures/` roots,
+transitive merging with deduplication, and loud
+`FileNotFound` rejection when a path resolves nowhere (the
+F1 `neg_file_not_found_*` referee rejects stay rejected, now
+by the loader itself). Fixed arrays generalize from
+primitive elements to any declared element type: struct/enum
+element arrays lay out by element stride and alignment,
+literals and repeats deep-copy per slot, out-of-bounds index
+reads yield the zero aggregate, index/field writes panic
+(87), method receivers alias the element slot, and
+`deep_fixup`/mono track aggregate elements.
+
+- Arm F ledger: the S1+S1b run (1118 files) is pinned in
+  `test/unit21-armf-ledger/` — F1 referee-rejects 196/196
+  reject-ok, F2 must-pass 163 with 596 outside-subset
+  rejects, F3 must-pass 30 with 99 outside-subset rejects,
+  33 multi-file cases deferred. Against the unit-20
+  slice-D ledger, 7 verdicts flip reject-to-pass with zero
+  regressions (5 import-loader cases:
+  `test_unit_import_single_import_chain`,
+  `test_unit_import_transitive_type_surface`,
+  `test_unit_sla_import`,
+  `test_unit_sla_import_nested_contract`,
+  `test_unit_sla_import_sa_std_output_path`; 2 aggregate
+  fixed-array cases: `test_unit_array_struct_field_cleanup`,
+  `test_unit_def_batch1_r4_array_elem_transfer`). The
+  `hollow_body_sentinel` pin is unchanged. Remaining
+  import52 work after S1c1 (below): S1c2 extern/variadic
+  overloads and S1c3 `@overload` operator sets, S2
+  `sla_std/wrap` smoke, S3 pkgjson/imported macros, S4
+  `sa_std` surfaces by family.
+- Tests: `test/test_sla.ml` unit-21 cases (aggregate array
+  literals/repeats, out-of-bounds zero, index assignment,
+  owned deep-copy isolation, whole-array assignment, import
+  chain probes); suite 721 passed / 0 failed / 0 skipped;
+  `test_sci` 558/0/0; Arm F 196/163/596/30/99 as above;
+  full-corpus scan 925/925 pass, 0 test-failures,
+  0 regressions.
+
+Unit 21 slice S1c1: plain overload sets. Same-name plain
+functions now form an overload set in mono
+(`lib/sla/sla_mono.ml` only; lowering is unchanged):
+members are grouped and mangled to member symbols
+(`name__ov_<tag>`, e.g. `pick__ov_f64`), and each call is
+resolved exact-after-inference against the argument types
+— by type, by arity, and for literals only when exactly
+one candidate fits. Imported sets resolve the same way,
+and a member symbol stays directly callable as the escape
+hatch. The referee rejects stay loud and specific:
+an ambiguous literal is `AmbiguousCall`, a call no member
+matches names the candidates, members differing by return
+type only are `Redeclaration`, a generic template mixed
+into a concrete set is `GenericOverloadConflict` (a lone
+generic still stands alone), a bare set name is
+`AmbiguousCall`, and a user function spelled with the
+reserved `__ov_` marker is rejected. Probes: 12/12
+(6 accepts: by-type, by-arity, literal-unique,
+member-symbol, imported, diag-trio; 6 rejects as above,
+all RC 2). Tests: 11 `test/test_sla.ml` S1c1 cases
+(5 `expect_run`, 6 `expect_sla_error`).
+Candidate gates (htch-runtime, OCaml 4.14.1/dune 3.14.0,
+tree 503c091+S1c1): build RC 0; rebuilt suite 732
+passed / 0 failed / 0 skipped (721 at S1b + the 11 S1c1
+cases); `test_sci` 558/0/0; Arm F 1118 files — F1
+196/196 reject-ok, F2 pass 163→169 / reject 596→590,
+F3 pass 30 / reject 99, DEFERRED 33; ledger-diff against
+S1b is 11 changes with 0 regressions: the 6 overload
+accepts flip reject→pass, and 5 rejects keep their
+verdict with sharper diagnostics (AmbiguousCall and
+no-match naming the candidates, return-only and identical
+redeclarations as `Redeclaration` with the reason, and
+`test_unit_closing_e_once_fn_symbol` moving from
+undefined-variable to the unresolved import behind the
+now-resolving symbol); full-corpus scan 925/925 pass,
+0 test-failures.
+
+Unit 21 slice S1c2: extern, variadic and operator
+overloads, plus FB-025. `extern "C"` blocks and
+`extern "C" fn` declarations parse, and prototypes group
+with definitions per signature into the S1c1 overload
+sets, the variadic marker riding in the member key so an
+identical-fixed fixed/variadic pair stays two distinct
+members. Variadic `...` parameters lower with
+`va_next_i32`; arity matching floors at the fixed count,
+and a too-few call is the specific no-overload diagnostic
+naming the candidates (`test_error_overload_variadic_too_few`
+stays a loud F1 reject). `@overload Type { fn +(self,
+other) }` parses and binary operators dispatch statically
+to the declared member. FB-025: constant folding is
+checked i64 arithmetic — `div`/`rem` overflow at
+`MIN / -1` abandons folding and takes the runtime path
+instead of trapping at compile time. Tests: 10
+`test/test_sla.ml` S1c2 cases (7 `expect_run`: extern
+by-type, variadic pair, variadic singleton legacy,
+variadic floor by type, variadic mixed trailing,
+overload add operator, const-fold div/rem overflow
+abandons; 3 `expect_sla_error`: variadic too-few, bare
+overload, duplicate extern proto).
+Candidate gates (htch-runtime, OCaml 4.14.1/dune 3.14.0,
+tree ca1c985+S1c2): build RC 0; rebuilt suite 742
+passed / 0 failed / 0 skipped (732 at S1c1 + the 10 S1c2
+cases); `test_sci` 558/0/0; Arm F 1118 files — F1
+196/196 reject-ok, F2 pass 169→175 / reject 590→584,
+F3 pass 30 / reject 99, DEFERRED 33; ledger-diff v3
+against S1c1 is 6 verdict flips reject→pass (the 4 S1c2
+referee targets, `test_unit_variadic_define`, and the
+FB-025 `test_unit_const_fold_div_rem_overflow`, which
+the pre-fix S1c2 run had as TRIAGE) with 0 cand-only
+failures — the only TRIAGE in both runs is the
+hollow-body sentinel — and 17 diagnostic-only changes
+(verdicts unchanged, pins updated); full-corpus scan
+925/925 pass with an identical passing set, 0
+test-failures.
+
+Unit 21 slice S2: import52 slice 2 — sla_std wrap
+surfaces, borrow/slice/fallible, Box.
+
+Base: `14ff5e1` (S1c2, muse-booked). Scope (muse 63908): the 11
+`sla_std/wrap` smoke files plus `extern_probe_mem_free`; the F1 negative
+`neg_fallible_result_discarded_wrap` must stay rejected.
+
+S2a1 — i1 and modelled .sai extern surfaces:
+
+- `i1` primitive type in the parser.
+- Modelled `.sai` extern surface table for math / num / modstate /
+  ts_host / print in `sla_import`, with seeded-span independence;
+  `resolved_imports` covers the four import paths and print-extern
+  deduplication in `sla_lower`.
+- Probes: the 5 wrap targets (math, num, modstate, ts_host, print)
+  pass; `test_sla` 742/0 at this step (reported sent63950).
+
+S2a2 — borrow, slice, fallible, Box:
+
+- Borrow/slice surface: `Slice_ty` / `Ref_ty` / `Ref` in the AST,
+  parsing for `&place`, `&name`, `name:&T`, `&[u8][owner]`, pref
+  parameters, `__slice_view` and slice indexing in mono/lower, pref
+  slot write-back.
+- Fallible surface: `T!` return materialization and bare-drop
+  rejection, covering the assert / io / env / fmt / regex / thread
+  wrap surfaces. The discarded-fallible negative stays rejected.
+- Box modelling (mirror of the Vec native modelling, semantics from
+  sci `sa_std/core/memory/raw.sa`, `Box_value=+0`): `Box_ty`,
+  `Box::new` (alloc 8, store value at +0), `Box::into_raw` (base as
+  u64, castable `(raw as ptr)`), `PTR_NULL`, `PTR_READ_U64`,
+  `sa_std/core/box.sa` in `resolved_imports`. `extern_probe_mem_free`
+  passes, including the second roundtrip after `sla_mem_free(^p)`.
+- Scalar `^` marking fix (sent64175), verified by the full
+  `test_sla` rerun 743/0/0.
+
+Arm F cand-only fixes (2, both fixed before the gates)
+
+1. `neg_fallible_sugar_param`: `T!` sugar in parameter position was
+   accepted; the parser now rejects it loudly.
+2. `test_error_view_args_copy_read_move_hazard`: borrowing a root and
+   by-value moving a Vec field of the same root in one call was
+   accepted; `lower_user_call` now raises `error.BorrowConflict` for
+   a same-root owned-field place moved by value (Copy reads exempt).
+
+Gates (htch-runtime, OCaml 4.14.1 / dune 3.14.0, tree 14ff5e1+dirty6, 2401+/65-)
+
+| gate | result |
+|---|---|
+| build | RC 0 |
+| test_sla | 743 passed / 0 failed / 0 skipped, RC 0 |
+| test_sci | 558 passed / 0 failed / 0 skipped, RC 0 (baseline-identical) |
+| scan | 925/925, TESTFAIL 0, RC 0 |
+| Arm F | 1118 files RC 0; F1 reject-ok 196, TRIAGE 1 |
+
+Arm F versus the S1c2r baseline, recomputed per relative path (the
+driver's own ledger-diff keyed on file/name/path and was unusable):
+pass 205 -> 245 (+40 reject->pass), reject 683 -> 643, reject-ok
+196 -> 196, TRIAGE 1 -> 1 (`hollow_body_sentinel`, no main,
+pre-existing), deferred 33 -> 33. Regressions pass->nonpass: 0;
+reject-ok lost: 0; 266 files keep verdict/rc with the diagnostic
+advanced to the next blocker.
+
+The 40 new passes: the 11 wrap smokes (assert, env, fmt, io, math,
+modstate, num, print, regex, thread, ts_host), `extern_probe_mem_free`,
+and 28 files previously blocked on "borrow types (&T) is not in the
+sla unit 7 subset" (borrow_vec_field_call_arg, view_args_copy_read x4,
+vec_index_assign family, text_vecindex temp-retire family, field-move
+cleanup family, and peers; full list in
+`unit21-s2a2-verdict.txt`).
+
+Residual limits (carried, not hidden):
+
+- `from_raw` / `unsafe` / `!restored` are not modelled yet.
+- Box drop is leak-style, following the Vec precedent.
+- Adding `box.sa` to `resolved_imports` changes the
+  unresolved-import diagnostic text; classified in the ledger diff.
+
+Evidence: `ocaml-sci-sla-59527-logs/unit21-s2a2-{verdict.txt,ledger-diff.txt,gates-*.log,gates-armf.jsonl}`,
+final gates report sent64298.
+
 ## Next units (planned)
 
-14. `Result<T, E>` core surface; string ordering/switch.
-15. Reconcile with CB's `cb-ocaml-merge` emit work once it lands.
+The referee basic corpus is fully covered (925/925 at
+unit 17), so further units widen the loudly-rejected
+surface above rather than chasing corpus demos.
+Candidates already pinned by referee `tests/` cases
+that still expect loud rejection in Arm E: map
+`remove` and B-tree `keys`, plain-`Option`
+`copied`/`unwrap_or_default`, and optional chaining.
+Reconcile with CB's `cb-ocaml-merge` emit work once it
+lands.
