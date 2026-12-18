@@ -789,7 +789,21 @@ let process_inst st fctx idx =
       check_value_read st fctx inst value;
       (* only a ^-move store transfers ownership (GT referee): a
          plain register store copies the bits and the register
-         stays live, so an unreleased plain-stored alloc leaks *)
+         stays live.  Merge reconciliation: an alloc root plain-
+         stored into a container slot (sla frontend vec/string/
+         map homes) is escaped into that container, so it is
+         exit-leak exempt like a borrowed-out root; the mask
+         stays active so a later Release still frees. *)
+      if not move then
+        (match value with
+         | Reg rname ->
+             (match Hashtbl.find_opt fctx.reg_id rname with
+              | Some vid
+                when has_flag st vid f_alloc_root &&
+                     mask_of st vid land Cap.mask_borrow_view = 0 ->
+                  set_flag st vid f_borrowed_out
+              | _ -> ())
+         | _ -> ());
       if move then
         (match value with
          | Reg rname ->
