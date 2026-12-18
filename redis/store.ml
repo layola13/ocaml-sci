@@ -849,6 +849,6 @@ let exec args = (match args with _::k::_ -> ignore (expired k) | _ -> ()); match
    if exists k && not (Hashtbl.mem streams k) then Resp.Error wrong
    else Resp.Int (Int64.of_int (match Hashtbl.find_opt streams k with Some r->List.length !r | None->0))
  | "XLEN"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xlen' command"
- | "XRANGE"::_, _::_::_ -> Resp.Array (Some [])
+ | "XRANGE"::_, _::k::_ -> Resp.Array (Some (match Hashtbl.find_opt streams k with Some r->List.rev_map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) !r|None->[]))
  | cmd::_, _ -> Resp.Error ("ERR unknown command '"^String.lowercase_ascii cmd^"'")
  | [], _ -> Resp.Error "ERR empty command"
