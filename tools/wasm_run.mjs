@@ -303,7 +303,11 @@ const mod = new WebAssembly.Module(bytes);
 // WASM_NET_EAGER=0 restores lazy start (A/B measurement).
 if (process.env.WASM_NET_EAGER !== "0" &&
     WebAssembly.Module.imports(mod).some((i) =>
-      NET_NAME.test(i.name) && !PURE_NAME.test(i.name)))
+      NET_NAME.test(i.name) && !PURE_NAME.test(i.name) &&
+      // unit 35: core names matching the net pattern (today only
+      // sa_std_println) never rpc; spawning for them cost a
+      // host_text-class program ~15ms of worker boot + exit delay
+      !(i.name in envTarget)))
   require("./wasm_net_bridge.mjs").startBridge();
 const instance = new WebAssembly.Instance(mod, { env });
 memory = instance.exports.memory;
