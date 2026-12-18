@@ -101422,7 +101422,8 @@ L_END:
   check "emit_c const backing header note"
     (contains pure_c "large repeat"
      && contains pure_c "backing is writable"
-     && contains pure_c "raw write is undefined"
+     && contains pure_c "raw write is"
+     && contains pure_c "undefined -- checked"
      && contains pure_c "no @main"
      && contains pure_c "non-GNU"
      && contains pure_c "before any raw read");
