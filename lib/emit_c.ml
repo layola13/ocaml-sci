@@ -45067,6 +45067,17 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
          (Printf.sprintf "static %s %s(%s);" (ret_c_type s) (fn_name s)
             (params_decl s)))
     defined;
+  (* repeat consts materialise as cbytes followed by count
+     copies of the repeat byte, mirroring the interpreter;
+     cbytes alone is empty for a pure repeat literal *)
+  let const_bytes (c : const_decl) =
+    match c.crepeat_count with
+    | Some n ->
+        c.cbytes
+        ^ String.make n
+            (Char.chr (match c.crepeat_byte with Some b -> b | None -> 0))
+    | None -> c.cbytes
+  in
   List.iter
     (fun (c : const_decl) ->
        match c.ckind with
@@ -45092,7 +45103,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                 (const_name c)
                 (if slots = [] then "0" else String.concat ", " slots))
        | Utf8 | Hex | Repeat | Struct_ ->
-           let bytes = c.cbytes in
+           let bytes = const_bytes c in
            if String.length bytes = 0 then
              emit
                (Printf.sprintf "static const unsigned char %s[1] = { 0 };"
@@ -45124,7 +45135,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
        let size =
          match c.ckind with
          | VTable -> List.length c.vtable_slots * 8
-         | Utf8 | Hex | Repeat | Struct_ -> String.length c.cbytes
+         | Utf8 | Hex | Repeat | Struct_ -> String.length (const_bytes c)
        in
        emit
          (Printf.sprintf "  sa_reg_add((void *)%s, %dULL);"

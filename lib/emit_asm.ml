@@ -842,14 +842,29 @@ let emit_function m fsig texts =
          emit ctx "    syscall";
          emit ctx (Printf.sprintf "%s:" l_done)
      | Alloc { dst; size; stack = true } ->
+         (* size guard mirrors interpreter/C: outside [0, 1 GiB]
+            panics 107 (exit 235).  The frame subtract is at
+            least 16 even for size 0 so rsp stays 16-byte aligned
+            at libc calls (printf %f movaps). *)
          (match size with
           | Imm n | Imm_u n ->
-              let sz = ((Int64.to_int n + 15) / 16) * 16 in
-              emit ctx (Printf.sprintf "    sub rsp, %d" (max 8 sz));
-              emit ctx "    mov rax, rsp";
-              store_op ctx "rax" dst
+              if Int64.compare n 0L < 0
+                 || Int64.compare n 1073741824L > 0 then begin
+                emit ctx "    mov edi, 235";
+                emit ctx "    mov eax, 60";
+                emit ctx "    syscall"
+              end
+              else begin
+                let sz = ((Int64.to_int n + 15) / 16) * 16 in
+                emit ctx (Printf.sprintf "    sub rsp, %d" (max 16 sz));
+                emit ctx "    mov rax, rsp";
+                store_op ctx "rax" dst
+              end
           | _ ->
               load_op ctx "rax" size;
+              emit ctx "    cmp rax, 1073741824";
+              let l_fail = fresh_label ctx "stk_fail" in
+              emit ctx (Printf.sprintf "    ja %s" l_fail);
               emit ctx "    add rax, 15";
               emit ctx "    and rax, -16";
               emit ctx "    test rax, rax";
@@ -859,7 +874,14 @@ let emit_function m fsig texts =
               emit ctx (Printf.sprintf "%s:" l_nz);
               emit ctx "    sub rsp, rax";
               emit ctx "    mov rax, rsp";
-              store_op ctx "rax" dst)
+              store_op ctx "rax" dst;
+              let l_done = fresh_label ctx "stk_done" in
+              emit ctx (Printf.sprintf "    jmp %s" l_done);
+              emit ctx (Printf.sprintf "%s:" l_fail);
+              emit ctx "    mov edi, 235";
+              emit ctx "    mov eax, 60";
+              emit ctx "    syscall";
+              emit ctx (Printf.sprintf "%s:" l_done))
      | Load { dst; base; offset; ty; is_take = _ } ->
          emit_load ctx dst ty base offset
      | Store { base; offset; value; ty } -> emit_store ctx base offset value ty
@@ -127069,13 +127091,19 @@ let emit_asm m =
                  e (Printf.sprintf "    .quad %s" lbl))
               c.vtable_slots
         | _ ->
+       (* trailing NUL terminator, not counted in the SA-visible
+          length, mirroring emit_c: C-string consumers (printf
+          format/%s, libc strlen externs) must not read into
+          the adjacent const *)
        (match c.crepeat_count with
         | Some n ->
             e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes));
             e (Printf.sprintf "    .fill %d, 1, %d" n
-                 (match c.crepeat_byte with Some b -> b | None -> 0))
+                 (match c.crepeat_byte with Some b -> b | None -> 0));
+            e "    .byte 0"
         | None ->
-            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes)))))
+            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes));
+            e "    .byte 0")))
     m.consts;
   e "    .section .data";
   e "    .globl sa_argc";
